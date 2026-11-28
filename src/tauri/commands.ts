@@ -10881,6 +10881,11 @@ export const windowGetSlice = (label: string) =>
 /** Tells the registry this window's listeners have mounted and it holds its slice. */
 export const windowReady = () => invoke<void>("window_ready");
 
+/** Tells the registry `main` has applied its saved state. The registry re-sends the saved
+ *  items still returning to `main` and answers with the recovery notices to show once. */
+export const windowMainStateApplied = () =>
+  invoke<{ notices: string[] }>("window_main_state_applied");
+
 /** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
  *  that already holds `layoutRef`. */
 export const windowSetLayout = (label: string, layoutRef: string | null) =>

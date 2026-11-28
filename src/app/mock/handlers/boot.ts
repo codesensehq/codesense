@@ -106,6 +106,7 @@ export function bootHandlers(scenario: MockScenario): HandlerRegistry {
       owners: {},
     }),
     window_ready: () => undefined,
+    window_main_state_applied: () => ({ notices: [] }),
     set_guest_session: () => undefined,
     // SW-LN-B47: no on-disk guest marker in mock mode.
     get_guest_session: () => false,
