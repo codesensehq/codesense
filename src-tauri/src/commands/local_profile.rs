@@ -229,7 +229,7 @@ impl LocalProfileState {
             io: Mutex::new(()),
             publication: Mutex::new(ProfilePublication::default()),
             revocations: std::sync::atomic::AtomicU64::new(0),
-            authority: PrivateAuthority::default(),
+            authority: Default::default(),
             selection_unpinned: std::sync::atomic::AtomicBool::new(import_pending),
             recovery_error: Mutex::new(None),
             machine_access_revoked: std::sync::atomic::AtomicBool::new(false),
