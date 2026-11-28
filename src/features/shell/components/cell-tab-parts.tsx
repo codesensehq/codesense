@@ -47,7 +47,7 @@ export function controlsOfTab(key: string, replace: (to: string) => void): React
 export function identityOfTab(key: string): ReactNode {
   const ref = tileRefOfKey(key);
   if (ref?.kind !== "file" || !/\.html?$/i.test(ref.path)) return undefined;
-  return <HtmlSourceIdentity source={ref.team} />;
+  return <HtmlSourceIdentity source={`${ref.team} · ${ref.org}`} />;
 }
 
 /** A tab's ⋯ and right-click items: a diff's, for its worktree. */

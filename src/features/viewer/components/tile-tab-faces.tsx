@@ -111,8 +111,9 @@ export function tabFaceOfKey(
     }
     case "file": {
       const ref = tileRefOfKey(key);
-      const { team = "", path = key } = ref?.kind === "file" ? ref : {};
-      const elsewhere = !!seen.onScreen && seen.onScreen.team !== team;
+      const { org = "", team = "", path = key } = ref?.kind === "file" ? ref : {};
+      const elsewhere =
+        !!seen.onScreen && (seen.onScreen.org !== org || seen.onScreen.team !== team);
       return /\.html?$/i.test(path)
         ? htmlTabFace({
             key,
@@ -131,13 +132,15 @@ export function tabFaceOfKey(
       return { key, kind, name: "Notes" };
     case "inbox":
       return { key, kind, name: "Inbox", fullName: `Inbox · ${key.slice("inbox:".length)}` };
-    case "agent":
+    case "agent": {
+      const [, org = "", agent = key] = /^agent:([^:]+):(.+)$/.exec(key) ?? [];
       return {
         key,
         kind,
-        name: key.slice(key.indexOf("/") + 1),
-        fullName: key.slice("agent:".length),
+        name: agent.slice(agent.indexOf("/") + 1),
+        fullName: org ? `${agent} · ${org}` : agent,
       };
+    }
     case "shell":
       return { key, kind, name: key };
   }

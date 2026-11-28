@@ -244,12 +244,12 @@ fn repair_on_load_is_in_memory_and_reaches_the_file_with_the_next_write() {
             "kind": "split",
             "axis": "row",
             "children": [
-                { "kind": "leaf", "id": "agent:core/dev", "workspaceId": "agent:core/dev" },
+                { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" },
                 { "kind": "leaf", "id": "doc:../x", "workspaceId": "doc:../x" },
                 {
                     "kind": "leaf",
-                    "id": "doc:core/notes/missing.md",
-                    "workspaceId": "doc:core/notes/missing.md"
+                    "id": "doc:acme:core/notes/missing.md",
+                    "workspaceId": "doc:acme:core/notes/missing.md"
                 }
             ],
             "sizes": [20, 50, 30]
@@ -262,7 +262,10 @@ fn repair_on_load_is_in_memory_and_reaches_the_file_with_the_next_write() {
     assert_eq!(loaded.dropped, vec!["doc:../x".to_string()]);
     let repaired = split(
         Axis::Row,
-        vec![leaf("agent:core/dev"), leaf("doc:core/notes/missing.md")],
+        vec![
+            leaf("agent:acme:core/dev"),
+            leaf("doc:acme:core/notes/missing.md"),
+        ],
         vec![40.0, 60.0],
     );
     assert_eq!(loaded.file.root, Some(repaired.clone()));
@@ -681,10 +684,14 @@ fn a_restart_restores_splits_and_sizes_exactly() {
     let tree = split(
         Axis::Row,
         vec![
-            leaf("agent:core/dev"),
+            leaf("agent:acme:core/dev"),
             split(
                 Axis::Column,
-                vec![leaf("doc:core/notes/plan.md"), leaf("ws-1"), leaf("tab-7")],
+                vec![
+                    leaf("doc:acme:core/notes/plan.md"),
+                    leaf("ws-1"),
+                    leaf("tab-7"),
+                ],
                 vec![12.5, 37.5, 50.0],
             ),
         ],
@@ -696,10 +703,14 @@ fn a_restart_restores_splits_and_sizes_exactly() {
     let resized = split(
         Axis::Row,
         vec![
-            leaf("agent:core/dev"),
+            leaf("agent:acme:core/dev"),
             split(
                 Axis::Column,
-                vec![leaf("doc:core/notes/plan.md"), leaf("ws-1"), leaf("tab-7")],
+                vec![
+                    leaf("doc:acme:core/notes/plan.md"),
+                    leaf("ws-1"),
+                    leaf("tab-7"),
+                ],
                 vec![25.0, 25.0, 50.0],
             ),
         ],
@@ -1450,7 +1461,11 @@ fn window_pins_round_trip_and_a_fourth_is_refused() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
     assert_eq!(s.window_pins("main"), Ok(vec![]));
-    let three = keys(&["agent:core/dev", "doc:core/notes/plan.md", "ws-1a2b3c"]);
+    let three = keys(&[
+        "agent:acme:core/dev",
+        "doc:acme:core/notes/plan.md",
+        "ws-1a2b3c",
+    ]);
     assert_eq!(s.set_window_pins("main", three.clone()), Ok(()));
     assert_eq!(s.window_pins("main"), Ok(three.clone()));
     let on_disk: serde_json::Value =
@@ -1465,7 +1480,7 @@ fn window_pins_round_trip_and_a_fourth_is_refused() {
     assert_eq!(s.window_pins("main"), Ok(three));
 
     // A replace is one write of the whole list, and an empty list is kept as empty.
-    let swapped = keys(&["tab_7F3e", "agent:core/dev"]);
+    let swapped = keys(&["tab_7F3e", "agent:acme:core/dev"]);
     assert_eq!(s.set_window_pins("main", swapped.clone()), Ok(()));
     assert_eq!(s.window_pins("main"), Ok(swapped));
     assert_eq!(s.set_window_pins("main", vec![]), Ok(()));
@@ -1476,7 +1491,7 @@ fn window_pins_round_trip_and_a_fourth_is_refused() {
 #[test]
 fn a_window_reopened_as_main_reads_its_pins_back() {
     let home = tempdir().unwrap();
-    let pins = keys(&["agent:core/dev", "tab_7F3e"]);
+    let pins = keys(&["agent:acme:core/dev", "tab_7F3e"]);
     {
         let s = store(home.path(), true);
         s.set_window_pins("main", pins.clone()).unwrap();
@@ -1494,7 +1509,7 @@ fn an_entry_no_window_uses_survives_unchanged() {
     let s = store(home.path(), true);
     s.set_window_pins("main", keys(&["ws-1a2b3c"])).unwrap();
     let path = pins_file(home.path());
-    let gone = serde_json::json!({"pins": ["agent:core/dev"], "note": "kept"});
+    let gone = serde_json::json!({"pins": ["agent:acme:core/dev"], "note": "kept"});
     let mut file: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     file["windows"]["gone-window"] = gone.clone();
@@ -1503,7 +1518,10 @@ fn an_entry_no_window_uses_survives_unchanged() {
     let before = std::fs::read(&path).unwrap();
 
     assert_eq!(s.window_pins("main"), Ok(keys(&["ws-1a2b3c"])));
-    assert_eq!(s.window_pins("gone-window"), Ok(keys(&["agent:core/dev"])));
+    assert_eq!(
+        s.window_pins("gone-window"),
+        Ok(keys(&["agent:acme:core/dev"]))
+    );
     assert_eq!(
         std::fs::read(&path).unwrap(),
         before,

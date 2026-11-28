@@ -4,10 +4,13 @@
 //! A tile ref is the tiling kit's opaque leaf id (`leafId` in
 //! `src/shared/tiling/mosaic-tree.ts`). Its kinds:
 //!
-//! - `agent:<team>/<name>`: portable, valid in any layer.
-//! - `doc:<team>/<team-relative path>`: portable, valid in any layer. The path is normalized:
-//!   forward slashes only, no empty, `.` or `..` segment, and no absolute or drive-letter path,
-//!   backslash, `~`, NUL, control character or scheme.
+//! - `agent:<org>:<team>/<name>`: portable, valid in any layer.
+//! - `doc:<org>:<team>/<team-relative path>`: portable, valid in any layer. The path is
+//!   normalized: forward slashes only, no empty, `.` or `..` segment, and no absolute or
+//!   drive-letter path, backslash, `~`, NUL, control character or scheme.
+//!
+//!   An agent or doc ref names its org, `<owner>/<name>` or `<name>`, because two orgs can each
+//!   hold a team of one name and their agents and files are not one tile.
 //! - `generic:<absolute directory>`: the id of a generic workspace, machine-local and valid
 //!   only in the private layer. The directory is absolute (`/…` or a drive letter), local (no
 //!   leading `//`, `/\`, `\\` or `\/`, which Windows reads as a network share) and holds no
@@ -62,18 +65,20 @@ const SEGMENT_MAX: usize = 64;
 /// Why `leaf` can't be stored in `layer`, or `None` when it can.
 pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
     if let Some(rest) = leaf.strip_prefix(AGENT_PREFIX) {
-        let Some((team, name)) = rest.split_once('/') else {
-            return Some(format!("{leaf:?}: an agent ref is agent:<team>/<name>"));
+        let Some((org, team, name)) = org_team_rest(rest) else {
+            return Some(format!(
+                "{leaf:?}: an agent ref is agent:<org>:<team>/<name>"
+            ));
         };
-        return team_problem(leaf, team).or_else(|| {
+        return org_team_problem(leaf, org, team).or_else(|| {
             (!is_segment(name)).then(|| format!("{leaf:?}: the agent name is not valid"))
         });
     }
     if let Some(rest) = leaf.strip_prefix(DOC_PREFIX) {
-        let Some((team, path)) = rest.split_once('/') else {
-            return Some(format!("{leaf:?}: a doc ref is doc:<team>/<path>"));
+        let Some((org, team, path)) = org_team_rest(rest) else {
+            return Some(format!("{leaf:?}: a doc ref is doc:<org>:<team>/<path>"));
         };
-        return team_problem(leaf, team).or_else(|| doc_path_problem(leaf, path));
+        return org_team_problem(leaf, org, team).or_else(|| doc_path_problem(leaf, path));
     }
     if let Some(problem) = content_tab_problem(leaf) {
         return match problem {
@@ -267,7 +272,18 @@ fn is_segment(segment: &str) -> bool {
         && !chars.any(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c)))
 }
 
-fn team_problem(leaf: &str, team: &str) -> Option<String> {
+/// An agent or doc ref's rest, `<org>:<team>/<rest>`, as its org, team and rest. An org may
+/// hold `/` but never `:`, so the org ends at the first `:` and the team at the next `/`.
+fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
+    let (org, rest) = rest.split_once(':')?;
+    let (team, rest) = rest.split_once('/')?;
+    Some((org, team, rest))
+}
+
+fn org_team_problem(leaf: &str, org: &str, team: &str) -> Option<String> {
+    if !is_repo_slug(org) {
+        return Some(format!("{leaf:?}: the org is not valid"));
+    }
     (!is_segment(team)).then(|| format!("{leaf:?}: the team is not valid"))
 }
 
@@ -359,8 +375,10 @@ mod tests {
     #[test]
     fn the_layer_decides_only_the_machine_local_kinds() {
         for leaf in [
-            "agent:core/dev",
-            "doc:core/notes/plan.md",
+            "agent:acme:core/dev",
+            "agent:acme/app:core/dev",
+            "doc:acme:core/notes/plan.md",
+            "doc:acme/app:core/notes/plan.md",
             "story-page:DEMO-63",
             "inbox:acme",
             "dashboard:built-in:acme/inbox",
@@ -396,7 +414,18 @@ mod tests {
             "Z", "a-b", "_",
         ];
         let mut checked = 0;
-        for prefix in ["agent:", "doc:", "", "tab:", "doc:/", "agent:core/"] {
+        for prefix in [
+            "agent:",
+            "agent:acme:",
+            "agent:acme/app:",
+            "doc:",
+            "doc:acme:",
+            "doc:acme/app:",
+            "",
+            "tab:",
+            "doc:/",
+            "agent:acme:core/",
+        ] {
             for a in parts {
                 for b in parts {
                     for c in ["", "/", "/plan.md", "//x"] {
@@ -406,8 +435,9 @@ mod tests {
                             if leaf_ref_problem(&leaf, layer).is_some() {
                                 continue;
                             }
-                            if let Some(path) = leaf.strip_prefix("doc:") {
-                                let path = path.split_once('/').unwrap().1;
+                            if let Some(rest) = leaf.strip_prefix("doc:") {
+                                let (_, rest) = rest.split_once(':').unwrap();
+                                let path = rest.split_once('/').unwrap().1;
                                 assert!(!path.starts_with('/'), "{leaf:?}");
                                 assert!(!path.contains(['\\', '~', ':', '\0']), "{leaf:?}");
                                 assert!(
@@ -427,8 +457,8 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_ref() {
-        let why = leaf_ref_problem("doc:team/a\\b", Layer::Private).unwrap();
-        assert!(why.contains("doc:team/a\\\\b"), "{why}");
+        let why = leaf_ref_problem("doc:acme:team/a\\b", Layer::Private).unwrap();
+        assert!(why.contains("doc:acme:team/a\\\\b"), "{why}");
         assert!(why.contains("backslash"), "{why}");
     }
 }

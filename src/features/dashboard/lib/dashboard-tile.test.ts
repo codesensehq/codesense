@@ -71,7 +71,7 @@ describe("dashboardRefOfKey", () => {
   });
 
   it.each([
-    "doc:core/a.html",
+    "doc:acme:core/a.html",
     "dashboard:team:acme/board",
     "dashboard:other:acme/x",
     "dashboard:private:/x",

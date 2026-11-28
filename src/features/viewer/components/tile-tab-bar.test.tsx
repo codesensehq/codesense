@@ -17,7 +17,11 @@ vi.mock(
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
-const DOC: TileTab = { key: "doc:core/team-handbook.md", kind: "file", name: "team-handbook.md" };
+const DOC: TileTab = {
+  key: "doc:acme:core/team-handbook.md",
+  kind: "file",
+  name: "team-handbook.md",
+};
 
 function bar(props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
   return render(
@@ -60,7 +64,7 @@ describe("TileTabBar", () => {
   it("truncates a long name before its team chip, keeping the full text as tooltip and name", () => {
     const name = "a very long agent name that cannot fit in a narrow tile at all";
     const agent: TileTab = {
-      key: "agent:team-2/review.bot_1",
+      key: "agent:acme:team-2/review.bot_1",
       kind: "agent",
       name,
       fullName: `${name}, Team 2`,

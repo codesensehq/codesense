@@ -19,21 +19,21 @@ import {
 // One ref of every kind, a markdown and an HTML file among them.
 const REFS: Record<string, TileRef> = {
   dashboard: { kind: "dashboard", ref: { scope: "team", org: "acme", team: "core", id: "board" } },
-  "markdown file": { kind: "file", team: "core", path: "notes/plan.md" },
-  "HTML file": { kind: "file", team: "core", path: "dashboards/status.html" },
+  "markdown file": { kind: "file", org: "acme", team: "core", path: "notes/plan.md" },
+  "HTML file": { kind: "file", org: "acme", team: "core", path: "dashboards/status.html" },
   "story page": { kind: "story", storyId: "DEMO-63" },
   diff: { kind: "diff", worktree: { kind: "source", id: "wt-demo-63" } },
   notes: { kind: "notes" },
   inbox: { kind: "inbox", org: "acme" },
-  agent: { kind: "agent", team: "team-2", name: "review.bot_1" },
+  agent: { kind: "agent", org: "acme", team: "team-2", name: "review.bot_1" },
   shell: { kind: "shell", tabId: "tab_7F3e" },
 };
 
 // Host tiles by what they already hold: agents only, content only, both, one shell.
 const HOSTS: Record<string, string[]> = {
-  "an agent tile": ["agent:core/dev", "agent:core/lead"],
-  "a content tile": ["doc:core/README.md", "story-page:DEMO-1"],
-  "a mixed tile": ["agent:core/dev", "dashboard:built-in:acme/inbox", "tab_shell1"],
+  "an agent tile": ["agent:acme:core/dev", "agent:acme:core/lead"],
+  "a content tile": ["doc:acme:core/README.md", "story-page:DEMO-1"],
+  "a mixed tile": ["agent:acme:core/dev", "dashboard:built-in:acme/inbox", "tab_shell1"],
   "a shell tile": ["tab_shell1"],
 };
 
@@ -111,9 +111,11 @@ describe("parseTileRef", () => {
       "a team dashboard with no team",
       { kind: "dashboard", ref: { scope: "team", org: "acme", id: "x" } },
     ],
-    ["a file with no path", { kind: "file", team: "core" }],
+    ["a file with no path", { kind: "file", org: "acme", team: "core" }],
+    ["a file with no org", { kind: "file", team: "core", path: "notes/plan.md" }],
     ["a diff of an unknown worktree kind", { kind: "diff", worktree: { kind: "lead", id: "x" } }],
-    ["an agent with no name", { kind: "agent", team: "core" }],
+    ["an agent with no name", { kind: "agent", org: "acme", team: "core" }],
+    ["an agent with no org", { kind: "agent", team: "core", name: "dev" }],
     ["a shell with no tab", { kind: "shell" }],
     // Parts the group store's leaf-id grammar refuses.
     [
@@ -164,8 +166,8 @@ describe("tileKeyOf and tileKindOf", () => {
   });
 
   it("keys a file and an agent as the leaf-id grammar does", () => {
-    expect(tileKeyOf(REFS["markdown file"])).toBe("doc:core/notes/plan.md");
-    expect(tileKeyOf(REFS.agent)).toBe("agent:team-2/review.bot_1");
+    expect(tileKeyOf(REFS["markdown file"])).toBe("doc:acme:core/notes/plan.md");
+    expect(tileKeyOf(REFS.agent)).toBe("agent:acme:team-2/review.bot_1");
   });
 });
 
@@ -180,12 +182,13 @@ describe("tileRefOfKey", () => {
     "root:acme/app",
     "story:DEMO-63",
     "integration:epic-1:acme/app",
-    "doc:core/../x.md",
+    "doc:acme:core/../x.md",
+    "doc:core/notes/plan.md",
     "dashboard:team:acme/board",
     "dashboard:built-in:acme/Board",
     "diff:lead:x",
     "notes:",
-    "agent:core/a/b",
+    "agent:acme:core/a/b",
     "view:x",
   ])("names no tab kind for %s", (key) => {
     expect(tileRefOfKey(key)).toBeNull();

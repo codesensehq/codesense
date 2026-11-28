@@ -20,7 +20,9 @@ export interface TileAction {
 /** Another team's doc and agent, from the leaf-key fixture rather than typed here. The harness
  *  window belongs to no team, so any of the fixture's docs is another team's. */
 export const OTHER_DOC = fixtureRefs("doc:")[0];
-export const OTHER_AGENT = fixtureRefs("agent:").find((key) => !key.startsWith("agent:core/"))!;
+export const OTHER_AGENT = fixtureRefs("agent:").find(
+  (key) => !key.startsWith("agent:acme:core/"),
+)!;
 
 /** The tree every walk starts from. */
 export const T1_TREE: SavedNode = split("row", [

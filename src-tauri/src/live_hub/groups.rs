@@ -156,7 +156,9 @@ mod tests {
             .subscribe_window("host-groups", GROUPS, ORG, None, None)
             .unwrap();
 
-        let rev = store.commit("focus", 0, put("agent:core/dev")).unwrap();
+        let rev = store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
         let deltas = project(&mut registry, true, &store, "focus").unwrap();
         let sent = registry.deliver(&deltas);
         let to = |id: &str| {
@@ -172,7 +174,7 @@ mod tests {
         assert_eq!(group.upserts[0]["file"]["rev"], rev);
         assert_eq!(
             group.upserts[0]["file"]["root"]["workspaceId"],
-            "agent:core/dev"
+            "agent:acme:core/dev"
         );
         let groups = to("host-groups");
         assert_eq!(groups.topic, GROUPS);
@@ -198,7 +200,9 @@ mod tests {
     fn a_failing_list_updates_no_view() {
         let home = tempfile::tempdir().unwrap();
         let store = store(home.path());
-        let rev = store.commit("focus", 0, put("agent:core/dev")).unwrap();
+        let rev = store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
         let mut registry = TopicRegistry::default();
         project(&mut registry, true, &store, "focus").unwrap();
         let key = group_view_key(ORG, "focus");
@@ -209,7 +213,9 @@ mod tests {
                 .unwrap(),
         );
 
-        store.commit("focus", rev, put("agent:core/qa")).unwrap();
+        store
+            .commit("focus", rev, put("agent:acme:core/qa"))
+            .unwrap();
         let failed = replace_views(
             &mut registry,
             ORG,
@@ -237,7 +243,9 @@ mod tests {
         let other =
             GroupStore::at(home.path(), &Principal::from(42u64), "other/repo", true).unwrap();
         assert_eq!(GroupStore::org(&other), "other/repo");
-        other.commit("focus", 0, put("agent:core/dev")).unwrap();
+        other
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
         let mut registry = TopicRegistry::default();
         project(&mut registry, true, &other, "focus").unwrap();
         assert!(registry.has_view(GROUP, &group_view_key("other/repo", "focus")));
@@ -251,7 +259,9 @@ mod tests {
     fn with_the_flag_off_nothing_is_published() {
         let home = tempfile::tempdir().unwrap();
         let store = store(home.path());
-        store.commit("focus", 0, put("agent:core/dev")).unwrap();
+        store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
         let mut registry = TopicRegistry::default();
         let deltas = project(&mut registry, false, &store, "focus").unwrap();
         assert!(deltas.is_empty());
@@ -264,7 +274,9 @@ mod tests {
     fn the_app_publish_follows_the_session_flag() {
         let home = tempfile::tempdir().unwrap();
         let store = store(home.path());
-        store.commit("focus", 0, put("agent:core/dev")).unwrap();
+        store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
         let key = group_view_key(ORG, "focus");
         for on in [false, true] {
             let app = tauri::test::mock_builder()

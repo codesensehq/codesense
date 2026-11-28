@@ -278,10 +278,13 @@ mod tests {
                 axis: Axis::Row,
                 children: vec![
                     SavedNode::Leaf {
-                        id: "agent:core/dev".into(),
-                        workspace_id: "agent:core/dev".into(),
-                        tabs: vec!["agent:core/dev".into(), "doc:core/README.md".into()],
-                        active: "doc:core/README.md".into(),
+                        id: "agent:acme:core/dev".into(),
+                        workspace_id: "agent:acme:core/dev".into(),
+                        tabs: vec![
+                            "agent:acme:core/dev".into(),
+                            "doc:acme:core/README.md".into(),
+                        ],
+                        active: "doc:acme:core/README.md".into(),
                     },
                     SavedNode::Leaf {
                         id: "ws-1".into(),
@@ -294,7 +297,7 @@ mod tests {
             }),
         };
         let json = serde_json::to_string(&file).unwrap();
-        assert!(json.contains(r#""kind":"leaf","id":"agent:core/dev","workspaceId""#));
+        assert!(json.contains(r#""kind":"leaf","id":"agent:acme:core/dev","workspaceId""#));
         // A one-tab tile writes no tabs and no active tab.
         assert!(json.contains(r#"{"kind":"leaf","id":"ws-1","workspaceId":"ws-1"}"#));
         assert_eq!(serde_json::from_str::<GroupFile>(&json).unwrap(), file);

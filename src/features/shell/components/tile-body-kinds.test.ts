@@ -33,7 +33,7 @@ describe("tileBodyKinds", () => {
     expect(bodyOf(key)).toEqual([kind]);
   });
 
-  it.each(["doc:core/a.html", "doc:core/a.md", "agent:alpha/dev", "tab-1"])(
+  it.each(["doc:acme:core/a.html", "doc:acme:core/a.md", "agent:acme:alpha/dev", "tab-1"])(
     "leaves %s to the host's own bodies",
     (key) => {
       expect(bodyOf(key)).toEqual([]);

@@ -11,9 +11,10 @@
  * Inbox). The terminal kind is listed but matches no leaf until workspace leaves move into the
  * host.
  *
- * Every body keeps the place it first mounts in: the org root and team on screen then
- * (`TilePlace`). A doc key names no org, so a doc resolves against that org's root; a story page
- * reads that team's stories and a built-in dashboard that team's panes. A team or org switch
+ * A doc key names its org, so a doc body resolves its file against that org's root, and two
+ * orgs' trees that each hold a team of one name show two docs. A content body keeps the place it
+ * first mounts in: the org root and team on screen then (`TilePlace`), so a story page reads
+ * that team's stories and a built-in dashboard that team's panes. Either way a team or org switch
  * never re-renders or reloads a body. While the active team or its org root is unknown the host
  * stays mounted with no tree, so every kept body stays mounted, hidden.
  *
@@ -52,22 +53,15 @@ import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 /** The window's pins. Empty until pins reach the window. */
 const PINS: ReadonlySet<string> = new Set();
 
-/** A doc ref's team and path, or null for any other key and for one the group store's leaf-id
- *  grammar refuses. */
-function docRef(key: string): { team: string; path: string } | null {
+/** A doc ref's org, team and path, or null for any other key and for one the group store's
+ *  leaf-id grammar refuses. */
+function docRef(key: string): { org: string; team: string; path: string } | null {
   const ref = tileRefOfKey(key);
   return ref?.kind === "file" ? ref : null;
 }
 
-/** The place on screen, read once by each body as it mounts. */
+/** The place on screen, read once by each content body as it mounts. */
 const PlaceContext = createContext<TilePlace>({ orgRoot: "", team: null });
-
-/** The place on screen when the calling body first mounted. */
-function useFirstPlace(): TilePlace {
-  const live = useContext(PlaceContext);
-  const [place] = useState(live);
-  return place;
-}
 
 interface BodyKind {
   matches(key: string): boolean;
@@ -78,17 +72,17 @@ interface BodyKind {
 const isHtml = (path: string) => /\.html?$/i.test(path);
 const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
-/** A doc's file and its team's content folder, on the org root it first mounted under, which no
- *  team or org switch changes. */
+/** A doc's file and its team's content folder, on its own org's root, which no team or org
+ *  switch changes; null until that root is known. */
 function useDocFile(tileKey: string) {
-  const { orgRoot, team: onScreen } = useFirstPlace();
-  const { team, path } = docRef(tileKey)!;
-  if (!orgRoot || !onScreen) return null;
+  const { org, team, path } = docRef(tileKey)!;
+  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === org)?.org_root ?? "");
+  if (!orgRoot) return null;
   const teamRoot = pathToTeamContentDirSync(orgRoot, team);
   return {
     filePath: join(teamRoot, path),
     teamContentPath: teamRoot,
-    teamKey: buildTeamKey(onScreen.org, team),
+    teamKey: buildTeamKey(org, team),
   };
 }
 
@@ -152,7 +146,8 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
 function onFirstPlace(Body: TileBodyKind["Body"]): BodyKind["Body"] {
   const Pinned = memo(Body);
   return function FirstPlaceBody({ tileKey, context }) {
-    const place = useFirstPlace();
+    const live = useContext(PlaceContext);
+    const [place] = useState(live);
     return <Pinned tileKey={tileKey} context={context} place={place} />;
   };
 }

@@ -36,12 +36,12 @@ interface DashboardTileRef {
 
 export type TileRef =
   | { kind: "dashboard"; ref: DashboardTileRef }
-  | { kind: "file"; team: string; path: string }
+  | { kind: "file"; org: string; team: string; path: string }
   | { kind: "story"; storyId: string }
   | { kind: "diff"; worktree: { kind: "context" | "source"; id: string } }
   | { kind: "notes"; id?: string }
   | { kind: "inbox"; org: string }
-  | { kind: "agent"; team: string; name: string }
+  | { kind: "agent"; org: string; team: string; name: string }
   | { kind: "shell"; tabId: string };
 
 export const TILE_KINDS: readonly TileKind[] = [
@@ -63,7 +63,8 @@ export const LIVE_ELSEWHERE_REASON = "This terminal is already open in another t
 
 const NOTES_DEFAULT = "scratch";
 
-/** The key a ref is held by in a tile's tabs. */
+/** The key a ref is held by in a tile's tabs. A file or agent key names its org: two orgs can
+ *  each hold a team of one name, and their files and agents are not one tab. */
 export function tileKeyOf(ref: TileRef): string {
   switch (ref.kind) {
     case "dashboard": {
@@ -71,7 +72,7 @@ export function tileKeyOf(ref: TileRef): string {
       return `dashboard:${scope}:${org}${scope === "team" ? `:${team}` : ""}/${id}`;
     }
     case "file":
-      return `doc:${ref.team}/${ref.path}`;
+      return `doc:${ref.org}:${ref.team}/${ref.path}`;
     case "story":
       return `story-page:${ref.storyId}`;
     case "diff":
@@ -81,7 +82,7 @@ export function tileKeyOf(ref: TileRef): string {
     case "inbox":
       return `inbox:${ref.org}`;
     case "agent":
-      return `agent:${ref.team}/${ref.name}`;
+      return `agent:${ref.org}:${ref.team}/${ref.name}`;
     case "shell":
       return ref.tabId;
   }
@@ -89,8 +90,8 @@ export function tileKeyOf(ref: TileRef): string {
 
 /** A dashboard key's rest, `<scope>:<owner>/<id>`: an org may hold `/`, a pane id never. */
 const DASHBOARD_REST = /^(built-in|team|private):(.+)\/([^/]+)$/;
-/** An agent or doc key's rest, `<team>/<rest>`. */
-const TEAM_REST = /^([^/]+)\/(.+)$/;
+/** An agent or doc key's rest, `<org>:<team>/<rest>`: an org may hold `/` but never `:`. */
+const ORG_TEAM_REST = /^([^:]+):([^/]+)\/(.+)$/;
 
 /** The ref a key names, its parts unchecked; null for a key no kind reads. */
 function refOfKey(key: string): TileRef | null {
@@ -115,12 +116,12 @@ function refOfKey(key: string): TileRef | null {
       return at < 0 ? null : { kind: "dashboard", ref: { scope, org, team, id } };
     }
     case "doc:": {
-      const [, team, path] = TEAM_REST.exec(rest) ?? [];
-      return path === undefined ? null : { kind: "file", team, path };
+      const [, org, team, path] = ORG_TEAM_REST.exec(rest) ?? [];
+      return path === undefined ? null : { kind: "file", org, team, path };
     }
     case "agent:": {
-      const [, team, name] = TEAM_REST.exec(rest) ?? [];
-      return name === undefined ? null : { kind: "agent", team, name };
+      const [, org, team, name] = ORG_TEAM_REST.exec(rest) ?? [];
+      return name === undefined ? null : { kind: "agent", org, team, name };
     }
     case "story-page:":
       return { kind: "story", storyId: rest };
@@ -189,11 +190,13 @@ export function parseTileRef(value: unknown): TileRefParse {
       };
     }
     case "file":
-      if (!isText(v.team) || !isText(v.path)) return refused("A file ref needs a team and a path.");
-      if (!isSegment(v.team)) return refused("A file ref's team is not valid.");
+      if (!isText(v.org) || !isText(v.team) || !isText(v.path))
+        return refused("A file ref needs an org, a team and a path.");
+      if (!isRepoSlug(v.org) || !isSegment(v.team))
+        return refused("A file ref's org or team is not valid.");
       if (!isDocPath(v.path))
         return refused("A file ref's path is a normalized path in the team's content.");
-      return { ok: true, ref: { kind: "file", team: v.team, path: v.path } };
+      return { ok: true, ref: { kind: "file", org: v.org, team: v.team, path: v.path } };
     case "story":
       if (!isText(v.storyId) || !isLocalId(v.storyId))
         return refused("A story ref needs a valid storyId.");
@@ -220,11 +223,11 @@ export function parseTileRef(value: unknown): TileRefParse {
       if (!isText(v.org) || !isRepoSlug(v.org)) return refused("An inbox ref needs a valid org.");
       return { ok: true, ref: { kind: "inbox", org: v.org } };
     case "agent":
-      if (!isText(v.team) || !isText(v.name))
-        return refused("An agent ref needs a team and a name.");
-      if (!isSegment(v.team) || !isSegment(v.name))
-        return refused("An agent ref's team or name is not valid.");
-      return { ok: true, ref: { kind: "agent", team: v.team, name: v.name } };
+      if (!isText(v.org) || !isText(v.team) || !isText(v.name))
+        return refused("An agent ref needs an org, a team and a name.");
+      if (!isRepoSlug(v.org) || !isSegment(v.team) || !isSegment(v.name))
+        return refused("An agent ref's org, team or name is not valid.");
+      return { ok: true, ref: { kind: "agent", org: v.org, team: v.team, name: v.name } };
     case "shell":
       if (!isText(v.tabId) || !isLocalId(v.tabId))
         return refused("A shell ref needs a valid tabId.");

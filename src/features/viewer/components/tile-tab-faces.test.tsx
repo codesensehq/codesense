@@ -66,7 +66,7 @@ describe("HTML tab", () => {
     bar({
       tabs: [
         htmlTabFace({
-          key: "doc:alpha/panes/board.html",
+          key: "doc:acme:alpha/panes/board.html",
           name: "Board",
           source: "alpha panes",
           team: "alpha",
@@ -83,7 +83,7 @@ describe("HTML tab", () => {
   it("names its source in the bar, in full when cut off", () => {
     const source = "alpha/panes/reports/quarterly";
     bar({
-      tabs: [htmlTabFace({ key: "doc:alpha/board.html", name: "Board", source })],
+      tabs: [htmlTabFace({ key: "doc:acme:alpha/board.html", name: "Board", source })],
       identity: <HtmlSourceIdentity source={source} />,
     });
     const identity = screen.getByTestId("tile-tab-bar").querySelector("[data-tile-identity]")!;
@@ -94,7 +94,7 @@ describe("HTML tab", () => {
     bar({
       tabs: [
         htmlTabFace({
-          key: "doc:alpha/board.html",
+          key: "doc:acme:alpha/board.html",
           name: "Board",
           source: "alpha",
           badge: { count: 0, severity: "info" },
@@ -109,7 +109,7 @@ describe("HTML tab", () => {
 
 describe("file tab", () => {
   it("names the file and keeps its path in full", () => {
-    bar({ tabs: [fileTabFace({ key: "doc:core/guides/setup.md", path: "guides/setup.md" })] });
+    bar({ tabs: [fileTabFace({ key: "doc:acme:core/guides/setup.md", path: "guides/setup.md" })] });
     expect(screen.getByRole("tab", { name: "guides/setup.md" })).toHaveTextContent("setup.md");
   });
 });
@@ -166,8 +166,8 @@ describe("diff tab", () => {
   it("keeps ‹ › drawn, with one tab or several", () => {
     const { nav } = diffBar(ctxRow, [
       diffTabFace({ key: "diff:context:ctx-demo", row: ctxRow }),
-      fileTabFace({ key: "doc:core/a.md", path: "a.md" }),
-      fileTabFace({ key: "doc:core/b.md", path: "b.md" }),
+      fileTabFace({ key: "doc:acme:core/a.md", path: "a.md" }),
+      fileTabFace({ key: "doc:acme:core/b.md", path: "b.md" }),
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Next change" }));
     fireEvent.click(screen.getByRole("button", { name: "Previous change" }));
@@ -219,13 +219,14 @@ describe("a tab's face from its key", () => {
   it.each([
     ["dashboard:team:acme:core/board", "dashboard", "board", "board · core"],
     ["dashboard:built-in:acme/inbox", "dashboard", "inbox", "inbox · acme"],
-    ["doc:core/notes/plan.md", "file", "plan.md", "notes/plan.md"],
-    ["doc:core/dashboards/status.html", "file", "status.html", "status.html · core"],
+    ["doc:acme:core/notes/plan.md", "file", "plan.md", "notes/plan.md"],
+    ["doc:acme:core/dashboards/status.html", "file", "status.html", "status.html · core"],
     ["story-page:DEMO-63", "story", "DEMO-63", "DEMO-63"],
     ["diff:context:ctx-demo", "diff", "Diff", undefined],
     ["notes:scratch", "notes", "Notes", undefined],
     ["inbox:acme", "inbox", "Inbox", "Inbox · acme"],
-    ["agent:team-2/review.bot_1", "agent", "review.bot_1", "team-2/review.bot_1"],
+    ["agent:acme:team-2/review.bot_1", "agent", "review.bot_1", "team-2/review.bot_1 · acme"],
+    ["agent:acme/app:core/dev", "agent", "dev", "core/dev · acme/app"],
     ["tab_7F3e", "shell", "tab_7F3e", undefined],
   ])("%s is a %s tab named %s", (key, kind, name, fullName) => {
     const face = tabFaceOfKey(key);

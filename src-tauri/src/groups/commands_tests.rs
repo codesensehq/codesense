@@ -131,7 +131,7 @@ fn keys(list: &[&str]) -> Vec<String> {
 fn the_pins_commands_reply_on_the_wire() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
-    let three = keys(&["agent:core/dev", "ws-1a2b3c", "tab_7F3e"]);
+    let three = keys(&["agent:acme:core/dev", "ws-1a2b3c", "tab_7F3e"]);
     assert_eq!(
         pins(write_pins(true, Some(&s), "main", three.clone())),
         json!({"ok": true})
@@ -139,7 +139,7 @@ fn the_pins_commands_reply_on_the_wire() {
     assert_eq!(read_pins(true, Some(&s), "main"), Ok(three.clone()));
 
     let mut four = three.clone();
-    four.push(String::from("doc:core/notes/plan.md"));
+    four.push(String::from("doc:acme:core/notes/plan.md"));
     assert_eq!(
         pins(write_pins(true, Some(&s), "main", four)),
         json!({"refused": "fourth"})
