@@ -48,7 +48,7 @@ const COULD_NOT_COUNT = "Couldn't count";
 
 /** Whether a context worktree's name or branch names `storyId`: `<id>`, `<id>-ctx` or
  *  `ctx/<id>`, in any case. A context worktree's record names its story. */
-function namesStory(row: { name: string; branch: string | null }, storyId: string): boolean {
+export function namesStory(row: { name: string; branch: string | null }, storyId: string): boolean {
   const id = storyId.toLowerCase();
   const bare = (s: string) => (s.split("/").pop() ?? "").toLowerCase().replace(/-ctx$/, "");
   return bare(row.name) === id || (row.branch !== null && bare(row.branch) === id);
@@ -266,7 +266,9 @@ export interface WorktreeAction {
 
 /** A row's actions: Open in Finder for a row on this Mac, Copy path for every row
  *  (a machine's labelled with the machine and copying its path there). */
-export function worktreeActions(row: StoryWorktreeRow): WorktreeAction[] {
+export function worktreeActions(
+  row: Pick<StoryWorktreeRow, "path"> & { machine: { label: string } | null },
+): WorktreeAction[] {
   if (row.machine)
     return [
       { id: "copy-path", label: "Copy path", hint: `On ${row.machine.label}`, path: row.path },
