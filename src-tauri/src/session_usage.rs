@@ -12,6 +12,7 @@
 //! leaves earlier usage at the price it was billed at.
 
 pub mod agent_record;
+mod backfill;
 pub mod charge;
 pub(crate) mod contribution;
 pub mod conversation;
@@ -840,6 +841,7 @@ impl UsageStore {
                 tx.execute_batch(&format!("ALTER TABLE session_record ADD COLUMN {column} {kind};")).map_err(db_err)?;
             }
         }
+        tx.execute_batch(backfill::SCHEMA).map_err(db_err)?;
         // A session's charges to stories, before the story totals triggers that watch them.
         tx.execute_batch(charge::SCHEMA).map_err(db_err)?;
         tx.execute_batch(timing::SCHEMA).map_err(db_err)?;
@@ -907,7 +909,10 @@ impl UsageStore {
             }
         }
         tx.commit().map_err(db_err)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        // Older records' root launchers and work item reasons, once per store.
+        backfill::run(&store)?;
+        Ok(store)
     }
 
     /// Set a model's rate from `effective_from` (a local `YYYY-MM-DD`). A later day adds a rate, so

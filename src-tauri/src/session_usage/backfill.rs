@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+//! The one back-fill of older session records: each record written before records kept their
+//! root launcher gets it by its launch chain ([`crate::work_item::walk_root_launcher`]), or the
+//! reason it has none. A record with no work item says it predates them; the back-fill never
+//! mints one. A marker row makes it run once per store.
+
+use rusqlite::params;
+
+use super::record::SessionRecord;
+use super::{db_err, UsageStore};
+
+/// The marker table: one row per back-fill a store has had.
+pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS session_record_backfill (name TEXT PRIMARY KEY);";
+
+/// The root launcher back-fill's marker row.
+const ROOT_LAUNCHER: &str = "root_launcher";
+
+/// Back-fill `store`'s older records once, in one transaction with the marker. Usage rows and
+/// prices are not touched.
+pub(super) fn run(store: &UsageStore) -> Result<(), String> {
+    let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)
+        .map_err(db_err)?;
+    let done: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM session_record_backfill WHERE name = ?1)",
+            params![ROOT_LAUNCHER],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if done {
+        return Ok(());
+    }
+    // Oldest first, so a launcher's root is usually settled before its children are walked.
+    let ids: Vec<String> = {
+        let mut stmt = tx
+            .prepare(
+                "SELECT session_id FROM session_record
+                 WHERE (root_launcher IS NULL AND json_extract(unavailable, '$.rootLauncher') IS NULL)
+                    OR (work_item IS NULL AND json_extract(unavailable, '$.workItem') IS NULL)
+                 ORDER BY recorded_at_ms, session_id",
+            )
+            .map_err(db_err)?;
+        let rows = stmt.query_map([], |r| r.get(0)).map_err(db_err)?;
+        rows.collect::<Result<_, _>>().map_err(db_err)?
+    };
+    for id in ids {
+        let Some(mut record) = UsageStore::read_session_record(store, &id)? else {
+            continue;
+        };
+        if record.session_id != id {
+            continue;
+        }
+        if record.root_launcher.is_none() && !record.unavailable.contains_key("rootLauncher") {
+            let root = crate::work_item::walk_root_launcher(store, &record)?;
+            crate::work_item::set_root_launcher(&mut record, root);
+        }
+        if record.work_item.is_none() && !record.unavailable.contains_key("workItem") {
+            SessionRecord::unavailable(&mut record, "workItem", crate::work_item::PREDATES_WORK_ITEMS);
+        }
+        let unavailable = serde_json::to_string(&record.unavailable).map_err(|e| e.to_string())?;
+        tx.execute(
+            "UPDATE session_record SET root_launcher = ?2, unavailable = ?3 WHERE session_id = ?1",
+            params![id, record.root_launcher, unavailable],
+        )
+        .map_err(db_err)?;
+    }
+    tx.execute(
+        "INSERT INTO session_record_backfill (name) VALUES (?1)",
+        params![ROOT_LAUNCHER],
+    )
+    .map_err(db_err)?;
+    tx.commit().map_err(db_err)
+}
