@@ -38,6 +38,7 @@ test("a satellite probe reads a team file and hears it change @p0", async ({ pag
     .toEqual({
       read: "written after the probe loaded",
       push: "probe-read.txt",
+      visibility: expect.stringMatching(/(^|,)true$/),
       // When the viewer's frame first drew, which the real-app first-paint spec reads.
       painted: expect.stringMatching(/^\d{13}$/),
     });
