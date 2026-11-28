@@ -5,8 +5,10 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use super::event::{Tokens, UsageEvent};
 use super::record::SessionRecord;
-use super::UsageStore;
+use super::{Filter, UsageStore};
+use codesense_pty_core::agent_cli::AgentCli;
 
 const FOREMAN_AGENT: &str = "codesense/docs/getting-started/foreman-claude@2";
 
@@ -61,12 +63,18 @@ fn old_rows() -> Vec<SessionRecord> {
 }
 
 /// A store at `path` holding `rows` as an older build left it: no root launcher column and
-/// no back-fill marker.
-fn old_store(path: &Path, rows: &[SessionRecord]) {
+/// no back-fill marker. The store is returned still open, so it can be read as it was.
+fn old_store(path: &Path, rows: &[SessionRecord]) -> UsageStore {
     let store = UsageStore::open(path).unwrap();
     for row in rows {
         store.write_session_record(row).unwrap();
     }
+    downgrade(&store);
+    store
+}
+
+/// Take `store` back to what an older build left: no root launcher column, no back-fill marker.
+fn downgrade(store: &UsageStore) {
     store
         .conn
         .execute_batch(
@@ -191,4 +199,157 @@ fn the_back_fill_never_mints_a_work_item() {
             );
         }
     }
+}
+
+const SAMPLE_DAY: &str = include_str!("../../../tests/fixtures/sample-day-1402.json");
+
+/// One of the 14:02 fixture's sessions, as its usage and session record hold it.
+struct SampleSession {
+    session: String,
+    team: Option<String>,
+    agent: Option<String>,
+    launched_by: Option<String>,
+    work_item: Option<String>,
+    worktree: Option<String>,
+    registered: bool,
+    spend: f64,
+}
+
+fn sample_sessions() -> (Vec<SampleSession>, serde_json::Value) {
+    let day: serde_json::Value = serde_json::from_str(SAMPLE_DAY).unwrap();
+    let text = |row: &serde_json::Value, key: &str| row[key].as_str().map(str::to_string);
+    let sessions = day["agents"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| SampleSession {
+            session: text(row, "session").unwrap(),
+            team: text(row, "team"),
+            // A record holds an agent as `key@revision`; the fixture's Foreman is the real one.
+            agent: text(row, "agent").map(|agent| match agent.as_str() {
+                "foreman" => FOREMAN_AGENT.to_string(),
+                _ => format!("acme/agents/{agent}@1"),
+            }),
+            launched_by: text(row, "launchedBy"),
+            work_item: text(row, "workItem"),
+            worktree: text(row, "worktree"),
+            registered: row["registered"].as_bool().unwrap(),
+            spend: row["spendToday"].as_f64().unwrap(),
+        })
+        .collect();
+    (sessions, day)
+}
+
+/// The story a fixture worktree such as `ctx/431` is for.
+fn sample_story(worktree: &str) -> Option<String> {
+    let id = worktree.strip_prefix("ctx/")?;
+    str::parse::<u32>(id).ok().map(|n| format!("DEMO-{n}"))
+}
+
+/// A store holding the 14:02 fixture: one priced usage row per session at the fixture's
+/// moment, and a session record for each registered session (the unregistered scratch tabs
+/// have none). One session's attribution names another team than its record does.
+fn sample_store(path: &Path) -> (UsageStore, Vec<SampleSession>, serde_json::Value) {
+    let (sessions, day) = sample_sessions();
+    let now_ms = day["nowMs"].as_i64().unwrap();
+    let mut store = UsageStore::open(path).unwrap();
+    let events: Vec<UsageEvent> = sessions
+        .iter()
+        .map(|s| UsageEvent {
+            cli: AgentCli::Claude,
+            event_id: format!("e-{}", s.session),
+            session_id: s.session.clone(),
+            at_ms: now_ms,
+            cwd: Some(s.worktree.clone().unwrap_or_else(|| "/work/a".into())),
+            model: "claude-sonnet-4-5".into(),
+            tokens: Tokens { input: 100, ..Tokens::default() },
+            reported_cost_usd: Some(s.spend),
+        })
+        .collect();
+    store.ingest(&events).unwrap();
+    for s in sessions.iter().filter(|s| s.registered) {
+        let mut record = SessionRecord::new(s.session.as_str());
+        record.org = Some("acme".into());
+        record.team = s.team.clone();
+        record.agent = s.agent.clone();
+        record.launched_by = s.launched_by.clone();
+        record.work_item = s.work_item.clone();
+        record.story_id = s.worktree.as_deref().and_then(sample_story);
+        record.recorded_at_ms = now_ms - 60_000;
+        store.write_session_record(&record).unwrap();
+    }
+    store
+        .attribute("tab-story-431", "acme", Some("steward"), "acme/agents/story-lead@1", "story-431", Some("ctx/431"))
+        .unwrap();
+    (store, sessions, day)
+}
+
+/// Every filter that came before the attribution keys, over the fixture's day.
+fn existing_filters(now_ms: i64) -> Vec<Filter> {
+    let day = 24 * 60 * 60 * 1000;
+    vec![
+        Filter::default(),
+        Filter { since_ms: Some(now_ms), ..Filter::default() },
+        Filter { until_ms: Some(now_ms + day), ..Filter::default() },
+        Filter { since_ms: Some(now_ms - day), until_ms: Some(now_ms), ..Filter::default() },
+        Filter { session_id: Some("tab-design".into()), ..Filter::default() },
+        Filter { cwd: Some("ctx/418".into()), ..Filter::default() },
+        Filter { story: Some("DEMO-431".into()), ..Filter::default() },
+    ]
+}
+
+/// What a report counts: its totals and the sessions it holds.
+fn counted(store: &UsageStore, filter: &Filter) -> (super::UsageTotals, Vec<String>) {
+    let report = store.report(filter).unwrap();
+    let mut sessions: Vec<String> = report.sessions.into_iter().map(|s| s.session_id).collect();
+    sessions.sort();
+    (report.totals, sessions)
+}
+
+#[test]
+fn the_back_fill_leaves_every_total_as_it_was() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let (store, _, day) = sample_store(&path);
+    downgrade(&store);
+    let filters = existing_filters(day["nowMs"].as_i64().unwrap());
+    let before: Vec<_> = filters.iter().map(|f| counted(&store, f)).collect();
+    drop(store);
+    let store = UsageStore::open(&path).unwrap();
+    let after: Vec<_> = filters.iter().map(|f| counted(&store, f)).collect();
+    assert_eq!(after, before);
+    assert_eq!(before[0].0.cost_usd, day["expect"]["spendToday"].as_f64().unwrap());
+}
+
+#[test]
+fn the_team_totals_and_the_no_team_remainder_make_the_whole_day() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, sessions, day) = sample_store(&dir.path().join("usage.sqlite"));
+    let whole = store.report(&Filter::default()).unwrap().totals.cost_usd;
+    assert_eq!(whole, day["expect"]["spendToday"].as_f64().unwrap());
+    let mut by_teams = 0.0;
+    for team in day["teams"].as_array().unwrap() {
+        let team = team["team"].as_str().unwrap();
+        let spent = store
+            .report(&Filter { team: Some(team.into()), ..Filter::default() })
+            .unwrap()
+            .totals
+            .cost_usd;
+        // A team's total is its records' spend, whatever another session's attribution says.
+        let expected: f64 = sessions
+            .iter()
+            .filter(|s| s.registered && s.team.as_deref() == Some(team))
+            .map(|s| s.spend)
+            .sum();
+        assert_eq!(spent, expected, "{team}");
+        by_teams += spent;
+    }
+    // The remainder: sessions whose record has no team, and sessions with no record.
+    let no_team: f64 = sessions
+        .iter()
+        .filter(|s| !s.registered || s.team.is_none())
+        .map(|s| s.spend)
+        .sum();
+    assert!(no_team > 0.0, "the fixture has spend outside every team");
+    assert_eq!(by_teams + no_team, whole);
 }
