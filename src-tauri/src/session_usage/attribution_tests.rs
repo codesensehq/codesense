@@ -311,9 +311,10 @@ fn the_back_fill_leaves_every_total_as_it_was() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");
     let (store, _, day) = sample_store(&path);
-    downgrade(&store);
+    // Counted before the store is taken back to its older shape, which only `open` reads.
     let filters = existing_filters(day["nowMs"].as_i64().unwrap());
     let before: Vec<_> = filters.iter().map(|f| counted(&store, f)).collect();
+    downgrade(&store);
     drop(store);
     let store = UsageStore::open(&path).unwrap();
     let after: Vec<_> = filters.iter().map(|f| counted(&store, f)).collect();
