@@ -4,20 +4,22 @@
  * hosts: reveal, the panel sweep and Escape focus return here; Inbox recovery in `slot-dashboard-host.test.tsx`
  * and Escape through the page's own message in `html-viewer.test.tsx`.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
 import { useDashboardProfileStore } from "@/features/dashboard/lib/dashboard-profile";
 import { registerFrame } from "@/features/dashboard/lib/frame-lifecycle";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { focusTileTab, isTileHosted } from "@/shared/tiling/hosted-frame";
+import { focusTileTab, isTileHosted, readTileFlag } from "@/shared/tiling/hosted-frame";
 
 import { defaultRightPaneLayout } from "../right-pane/right-pane-layout";
 import { usePaneStore } from "../right-pane/panes/pane-store";
 import { revealSlot } from "./reveal-slot";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+// The frame checks read the flag before any tile frame exists, as the tile host mount has them.
+beforeAll(() => readTileFlag());
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
   readDashboardProfile: vi.fn(async () => null),
@@ -117,10 +119,21 @@ describe("reveal", () => {
     unregister();
   });
 
-  it("does not open the right pane for a tile whose tab is hidden", () => {
+  it("opens the right pane for a dashboard a tile holds in a tab it does not show", () => {
     const { iframe } = tileWithFrame(false);
     const unregister = liveFrame(iframe);
     revealSlot("right-pane", { dashboard: ref, focus: true });
+    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+    expect(document.activeElement).not.toBe(iframe);
+    unregister();
+  });
+
+  it("hands a reveal's intent to the tile's frame", () => {
+    const { iframe } = tileWithFrame();
+    const unregister = liveFrame(iframe);
+    const intent = { conversation: "#qa" };
+    revealSlot("right-pane", { dashboard: ref, intent });
+    expect(usePaneStore.getState().pendingIntents[`tile:${TILE}`]).toEqual(intent);
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
     unregister();
   });

@@ -18,7 +18,7 @@ import {
 import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { focusTileFrame, isTileHosted } from "@/shared/tiling/hosted-frame";
+import { focusFrameInTile, isShownInTile } from "@/shared/tiling/hosted-frame";
 import type { DashboardRef, DashboardSlotChoice, PaneEntry } from "@/tauri/commands";
 import { INBOX_PANEL_ID } from "../right-pane/right-pane-layout";
 import { paneOnScreen, usePaneOnScreen } from "../right-pane/panes/pane-visibility";
@@ -320,13 +320,14 @@ function revealDock(options: RevealSlotOptions): void {
   } else if (shown) focusAgentsList(teamKey);
 }
 /** A dashboard a tile shows is revealed in its tile, never a second time in the right pane. An
- *  intent still reaches it; with `focus`, focus moves into the tile's frame when its tab is shown. */
+ *  intent still reaches it, and with `focus` focus moves into the tile's frame. A tile holding it
+ *  in a tab it does not show reveals nothing: the right pane shows it. */
 function revealInTile(dashboard: string, options: RevealSlotOptions): boolean {
-  const frame = findLiveFrame((f) => f.dashboard === dashboard && isTileHosted(f));
+  const frame = findLiveFrame((f) => f.dashboard === dashboard && isShownInTile(f));
   if (!frame) return false;
   if (options.intent && frame.panelId)
     usePaneStore.getState().setIntent(frame.panelId, options.intent);
-  if (options.focus) focusTileFrame(frame);
+  if (options.focus) focusFrameInTile(frame);
   return true;
 }
 export function revealSlot(slot: SlotId, options: RevealSlotOptions = {}): void {

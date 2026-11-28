@@ -16,6 +16,7 @@ import {
   focusTileTab,
   isShownInTile,
   isTileHosted,
+  readTileFlag,
   useTileHosted,
 } from "@/shared/tiling/hosted-frame";
 import { TileKeyContext } from "@/shared/tiling/tile-host";
@@ -39,7 +40,9 @@ afterEach(() => {
 });
 
 describe("tiles flag off", () => {
-  it("reads no frame as tile-hosted, and Escape and reveal keep today's paths", () => {
+  it("reads no frame as tile-hosted, and Escape and reveal keep today's paths", async () => {
+    // The flag has been read, so the reads below are the read flag's and not its unread default.
+    expect(await readTileFlag()).toBe(false);
     const body = document.createElement("div");
     body.dataset.tileBody = KEY;
     body.dataset.tileShown = "true";

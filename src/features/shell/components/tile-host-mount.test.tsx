@@ -19,12 +19,25 @@ vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resol
 const viewers = vi.hoisted(() => ({
   mounts: [] as string[],
   renders: {} as Record<string, number>,
+  badges: {} as Record<string, (badge: { count: number; severity: string } | null) => void>,
+}));
+vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
+  StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
 }));
 vi.mock("@/features/dashboard/components/html-viewer", async () => {
   const { useEffect } = await import("react");
   return {
-    HtmlViewer: ({ filePath, visible }: { filePath: string; visible: boolean }) => {
+    HtmlViewer: ({
+      filePath,
+      visible,
+      onBadge,
+    }: {
+      filePath: string;
+      visible: boolean;
+      onBadge(badge: { count: number; severity: string } | null): void;
+    }) => {
       viewers.renders[filePath] = (viewers.renders[filePath] ?? 0) + 1;
+      viewers.badges[filePath] = onBadge;
       useEffect(() => void viewers.mounts.push(filePath), [filePath]);
       return <iframe title={filePath} data-visible={String(visible)} />;
     },
@@ -42,19 +55,26 @@ vi.mock("@/features/shell/right-pane/builtin-panels", () => ({
   ScratchSlotBody: ({ panelId }: { panelId: string }) => <div data-body-of={panelId} />,
 }));
 vi.mock("@/features/viewer/components/story-tile-body", () => ({
-  StoryTileBody: ({ tileKey, orgRoot }: { tileKey: string; orgRoot: string }) => {
+  StoryTileBody: ({ tileKey, place }: { tileKey: string; place: { orgRoot: string } }) => {
     stories.renders += 1;
-    return <div data-body-of={tileKey} data-org-root={orgRoot} />;
+    return <div data-body-of={tileKey} data-org-root={place.orgRoot} />;
   },
 }));
 vi.mock("@/features/viewer/components/diff-tile-body", () => ({
   DiffTileBody: ({ tileKey }: { tileKey: string }) => <div data-body-of={tileKey} />,
+  diffNavigatorOf: () => null,
+}));
+vi.mock("@/features/viewer/components/diff-worktrees", () => ({
+  DiffWorktreesProvider: ({ children }: { children: unknown }) => children,
 }));
 
 /** Each team's foreground tree, by team key. */
 const store = vi.hoisted(() => ({ roots: {} as Record<string, unknown> }));
 vi.mock("@/shared/stores/viewer-store", () => ({
-  useViewerStore: (select: (s: unknown) => unknown) => select({}),
+  useViewerStore: Object.assign((select: (s: unknown) => unknown) => select({}), {
+    getState: () => ({}),
+    subscribe: () => () => {},
+  }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
 }));
 const orgs = vi.hoisted(() => ({
@@ -99,6 +119,7 @@ const shownOf = (container: HTMLElement, key: string) =>
 beforeEach(() => {
   viewers.mounts = [];
   viewers.renders = {};
+  viewers.badges = {};
   store.roots = { "acme:core": TREE };
 });
 
@@ -247,6 +268,58 @@ describe("the tile host mount", () => {
     expect(container.querySelector(`[data-body-of="${story}"]`)).toBe(body);
     expect(body?.getAttribute("data-org-root")).toBe("/orgs/acme");
     expect(stories.renders).toBe(0);
+  });
+
+  it("puts a markdown doc in its frame, in the markdown viewer on its org's root", async () => {
+    flag.on = true;
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf("doc:core/notes/plan.md")],
+      sizes: [50, 50],
+    };
+    const { container } = await mount();
+    const body = container.querySelector('[data-tile-body="doc:core/notes/plan.md"]');
+    expect(body?.querySelector('[data-tile-tab="doc:core/notes/plan.md"]')).toBeTruthy();
+    expect(
+      body?.querySelectorAll('[data-markdown-of="/orgs/acme/core/content/notes/plan.md"]'),
+    ).toHaveLength(1);
+  });
+
+  it("draws an HTML doc's source in its bar, its team's chip off its team, and its badge", async () => {
+    flag.on = true;
+    store.roots["acme:ops"] = TREE;
+    const { container, rerender } = await mount();
+    const doc = () => container.querySelector('[data-tile-body="doc:core/board.html"]');
+    expect(doc()?.querySelector("[data-tile-identity]")?.textContent).toBe("core");
+    expect(doc()?.querySelector("[data-tile-tab-badge]")).toBeNull();
+    act(() => viewers.badges[BOARD]({ count: 3, severity: "info" }));
+    expect(doc()?.querySelector("[data-tile-tab-badge]")?.textContent).toBe("3");
+    // On another team of the org, the doc's tab names its own team.
+    expect(doc()?.querySelector("[data-tile-tab-chip]")).toBeNull();
+    rerender(<TileHostMount teamKey="acme:ops" />);
+    expect(doc()?.querySelector("[data-tile-tab-chip]")?.textContent).toBe("core");
+    expect(viewers.mounts).toEqual([BOARD]);
+  });
+
+  it("draws a diff's worktree picker and ‹ › in its bar, and its ⋯", async () => {
+    flag.on = true;
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf("diff:source:wt-demo-63")],
+      sizes: [50, 50],
+    };
+    const { container } = await mount();
+    const body = container.querySelector('[data-tile-body="diff:source:wt-demo-63"]');
+    expect(body?.querySelector("[data-tile-controls] [data-tile-diff-picker]")).toBeTruthy();
+    expect(body?.querySelector('[aria-label="Previous change"]')).toBeTruthy();
+    expect(body?.querySelector('[aria-label="Next change"]')).toBeTruthy();
+    expect(
+      body
+        ?.querySelector('[data-tile-tab="diff:source:wt-demo-63"] [role="tab"]')
+        ?.getAttribute("aria-haspopup"),
+    ).toBe("menu");
   });
 
   it("is listed among the tiles flag sites", () => {
