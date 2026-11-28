@@ -38,6 +38,8 @@ mod spend_scan_tests;
 mod session_report_tests;
 #[cfg(test)]
 mod charge_tests;
+#[cfg(test)]
+mod attribution_tests;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
