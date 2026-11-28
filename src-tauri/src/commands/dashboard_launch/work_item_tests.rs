@@ -401,12 +401,15 @@ fn a_bound_launch_writes_the_root_launcher_its_launcher_holds() {
         team: Some("dev".into()),
     };
     // Compose, settle and write the session's record the way a bound launch does.
-    let write = |session: &str, handle: &str| {
-        let mut write = compose_launch_write(&state, session, handle, task_facts(None)).unwrap();
+    let write_as = |session: &str, handle: &str, agent: &str| {
+        let mut facts = task_facts(None);
+        facts.agent = Some(agent.into());
+        let mut write = compose_launch_write(&state, session, handle, facts).unwrap();
         write.root.settle(&store, &mut write.record);
         store.write_session_record(&write.record).unwrap();
         write.record
     };
+    let write = |session: &str, handle: &str| write_as(session, handle, "acme/dev/worker@3");
     let root = |record: &crate::session_usage::record::SessionRecord| match &record.root_launcher {
         Some(root) => Ok(root.clone()),
         None => Err(record.unavailable.get("rootLauncher").cloned().expect("a reason")),
@@ -432,7 +435,6 @@ fn a_bound_launch_writes_the_root_launcher_its_launcher_holds() {
     launch_agent(&state, "weekly#worker", "s-weekly-worker", by(Some("headless-command-run-1")));
     // The Foreman and the story lead it launched.
     launch_agent(&state, "foreman", "s-foreman", by(None));
-    state.set_agent_revision_if_absent("foreman", "codesense/docs/getting-started/foreman-claude@2".into());
     launch_agent(&state, "foreman-story", "s-foreman-story", by(Some("s-foreman")));
     // An agent whose record was never written here, and one whose record has no root.
     launch_agent(&state, "unrecorded", "s-unrecorded", by(None));
@@ -456,7 +458,8 @@ fn a_bound_launch_writes_the_root_launcher_its_launcher_holds() {
     assert_eq!(root(&run), Ok("routine:acme/ops/weekly".into()));
     assert_eq!(root(&write("s-weekly-worker", "weekly#worker")), Ok("routine:acme/ops/weekly".into()));
 
-    assert_eq!(root(&write("s-foreman", "foreman")), Ok("foreman:s-foreman".into()));
+    let foreman = write_as("s-foreman", "foreman", "codesense/docs/getting-started/foreman-claude@2");
+    assert_eq!(root(&foreman), Ok("foreman:s-foreman".into()));
     assert_eq!(root(&write("s-foreman-story", "foreman-story")), Ok("foreman:s-foreman".into()));
 
     // Each child copies its launcher's stored root, so a root written later is not walked to.
