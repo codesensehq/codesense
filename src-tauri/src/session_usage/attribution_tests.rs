@@ -353,3 +353,124 @@ fn the_team_totals_and_the_no_team_remainder_make_the_whole_day() {
     assert!(no_team > 0.0, "the fixture has spend outside every team");
     assert_eq!(by_teams + no_team, whole);
 }
+
+/// The sessions a report with `filter` holds.
+fn matched(store: &UsageStore, filter: Filter) -> Vec<String> {
+    counted(store, &filter).1
+}
+
+fn sorted(sessions: &[&str]) -> Vec<String> {
+    let mut sessions: Vec<String> = sessions.iter().map(|s| s.to_string()).collect();
+    sessions.sort();
+    sessions
+}
+
+#[test]
+fn each_attribution_key_narrows_to_the_sessions_its_records_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut store, sessions, day) = sample_store(&dir.path().join("usage.sqlite"));
+    // A run its routine recorded in the legacy form, by name.
+    let mut legacy = SessionRecord::new("tab-steward-legacy");
+    legacy.team = Some("steward".into());
+    legacy.launched_by = Some("routine Steward weekly".into());
+    store.write_session_record(&legacy).unwrap();
+    let now_ms = day["nowMs"].as_i64().unwrap();
+    store
+        .ingest(&[UsageEvent {
+            cli: AgentCli::Claude,
+            event_id: "e-legacy".into(),
+            session_id: "tab-steward-legacy".into(),
+            at_ms: now_ms,
+            cwd: Some("/work/a".into()),
+            model: "claude-sonnet-4-5".into(),
+            tokens: Tokens { input: 100, ..Tokens::default() },
+            reported_cost_usd: Some(1.0),
+        }])
+        .unwrap();
+    let named = |pick: &dyn Fn(&SampleSession) -> bool| {
+        let mut ids: Vec<String> = sessions.iter().filter(|s| s.registered && pick(s)).map(|s| s.session.clone()).collect();
+        ids.sort();
+        ids
+    };
+
+    // The record's team, even where the session's attribution names another.
+    let delivery = matched(&store, Filter { team: Some("delivery".into()), ..Filter::default() });
+    assert!(delivery.contains(&"tab-story-431".to_string()));
+    assert_eq!(delivery, named(&|s| s.team.as_deref() == Some("delivery")));
+    let steward = matched(&store, Filter { team: Some("steward".into()), ..Filter::default() });
+    assert!(!steward.contains(&"tab-story-431".to_string()));
+    let mut expected = named(&|s| s.team.as_deref() == Some("steward"));
+    expected.push("tab-steward-legacy".into());
+    expected.sort();
+    assert_eq!(steward, expected);
+
+    // An agent by its exact `key@revision`, or by its key.
+    let reviewers = sorted(&["tab-ended-3", "tab-ended-4"]);
+    assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer@1".into()), ..Filter::default() }), reviewers);
+    assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer".into()), ..Filter::default() }), reviewers);
+    assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer@2".into()), ..Filter::default() }), Vec::<String>::new());
+    assert_eq!(matched(&store, Filter { agent: Some("reviewer".into()), ..Filter::default() }), Vec::<String>::new());
+
+    // The immediate launcher; a routine matches in both forms.
+    assert_eq!(
+        matched(&store, Filter { launched_by: Some("story-418".into()), ..Filter::default() }),
+        named(&|s| s.launched_by.as_deref() == Some("story-418"))
+    );
+    assert_eq!(
+        matched(&store, Filter { launched_by: Some("routine:acme/steward/steward-weekly".into()), ..Filter::default() }),
+        sorted(&["tab-steward-lead", "tab-steward-legacy"])
+    );
+
+    assert_eq!(
+        matched(&store, Filter { work_item: Some("wi_00000000000000b2".into()), ..Filter::default() }),
+        sorted(&["tab-steward-lead", "tab-ended-8"])
+    );
+
+    // A session with no record matches none of the keys, whatever its usage says.
+    for filter in [
+        Filter { team: Some("delivery".into()), ..Filter::default() },
+        Filter { agent: Some("acme/agents/story-lead".into()), ..Filter::default() },
+        Filter { launched_by: Some("sprint-3".into()), ..Filter::default() },
+        Filter { work_item: Some("wi_00000000000000a1".into()), ..Filter::default() },
+    ] {
+        let got = matched(&store, filter);
+        assert!(!got.iter().any(|s| s.starts_with("tab-scratch")), "{got:?}");
+    }
+
+    // The keys narrow with the filters that came before them.
+    assert_eq!(
+        matched(&store, Filter { team: Some("delivery".into()), story: Some("DEMO-418".into()), ..Filter::default() }),
+        sorted(&["tab-story-418", "tab-ended-2", "tab-ended-3", "tab-ended-4", "tab-ended-5"])
+    );
+}
+
+#[test]
+fn a_cursor_is_bound_to_its_attribution_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _, _) = sample_store(&dir.path().join("usage.sqlite"));
+    let first = store
+        .report(&Filter { team: Some("delivery".into()), limit: Some(1), ..Filter::default() })
+        .unwrap();
+    let cursor = first.next_cursor.expect("delivery has more than one session");
+    let page = |filter: Filter| store.report(&Filter { cursor: Some(cursor.clone()), limit: Some(1), ..filter });
+    assert!(page(Filter { team: Some("delivery".into()), ..Filter::default() }).is_ok());
+    for other in [
+        Filter::default(),
+        Filter { team: Some("steward".into()), ..Filter::default() },
+        Filter { team: Some("delivery".into()), agent: Some("acme/agents/dev".into()), ..Filter::default() },
+        Filter { team: Some("delivery".into()), launched_by: Some("sprint-3".into()), ..Filter::default() },
+        Filter { team: Some("delivery".into()), work_item: Some("wi_00000000000000a1".into()), ..Filter::default() },
+    ] {
+        assert!(page(other.clone()).is_err(), "{other:?}");
+    }
+}
+
+#[test]
+fn an_unknown_filter_key_is_still_refused() {
+    for key in ["teamId", "agentKey", "launcher", "work_item", "rootLauncher"] {
+        let got = serde_json::from_value::<Filter>(serde_json::json!({ key: "x" }));
+        assert!(got.is_err(), "{key}");
+    }
+    let known = serde_json::json!({"team": "t", "agent": "a", "launchedBy": "l", "workItem": "wi_00000000000000a1"});
+    assert!(serde_json::from_value::<Filter>(known).is_ok());
+}
