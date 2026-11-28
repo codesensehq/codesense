@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared policy for public workflows, parsed as YAML rather than matched by indentation.
 import { parseDocument, isMap, isScalar, visit } from "yaml";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,12 +107,14 @@ const EXPORTS_GUARD = {
 };
 const STRICT_EXPORTS = "CS_STRICT_EXPORTS";
 // Whether a job name could render as `check`, each ${{ }} span standing for any text (and an
-// unclosed one for the rest). Case is ignored, to be safe.
+// unclosed one for the rest). Case is ignored, and so are leading, trailing and repeated
+// whitespace, to be safe.
 const couldRender = (name, check) => {
   const literal = String(name)
+    .trim()
     .split(/\$\{\{[\s\S]*?(?:\}\}|$)/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(`^${literal.join("[\\s\\S]*")}$`, "i").test(check);
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"));
+  return new RegExp(`^${literal.join("[\\s\\S]*")}$`, "i").test(check.replace(/\s+/g, " "));
 };
 const JOB_PERMISSIONS = new Map([
   [`${COMMIT_EMAILS.file}:${COMMIT_EMAILS.job}`, { contents: "read" }],
@@ -201,15 +204,22 @@ const RESULT_ALWAYS = { file: "rust.yml", job: "rust-macos", term: "always()" };
 // has no if: or needs: (no path filter can skip it), and one step runs the guards crate's tests,
 // with no if: or continue-on-error of its own. That step has only a name, its env and the exact
 // command; the job has only the keys listed (no container:, services:, strategy: or defaults:), and
-// the step's, the job's and rust.yml's env keys are the ones listed, so no env can swap cargo's
-// runner or feed bash a BASH_ENV. rust.yml's defaults may set only run.shell: bash, its
+// the step's, the job's and rust.yml's env keys are the ones listed, so no workflow env sets
+// cargo's runner or feeds bash a BASH_ENV. rust.yml's defaults may set only run.shell: bash, its
 // pull_request and merge_group triggers take no path filter, and no other job anywhere may report
 // the Rust guards check. Two checks are only tripwires, string matches that catch the plain
 // spelling: no scalar in rust.yml may name CODESENSE_GUARD_ROOT (which moves the tree the guards
 // read), and no run in the job may name GITHUB_PATH or GITHUB_ENV. They miss indirection, such as
 // ${!v}, a name built from parts, or an action that writes them (github-script's core.addPath or
-// core.exportVariable). Also unpinned: the job's earlier steps (checkout, toolchain, cache) may
-// still change the tree or the toolchain before the tests run.
+// core.exportVariable). Cargo and rustup also read repo files that no workflow shows: a
+// .cargo/config.toml can set a runner or an [env], rust-toolchain.toml can point at another
+// toolchain, and the guards' manifest can turn its tests off. cargoConfigPolicy (below) is a
+// tripwire for those three. Also unpinned: anything else cargo or rustup reads (their config under
+// CARGO_HOME or RUSTUP_HOME on the runner), and the job's earlier steps (checkout, toolchain,
+// cache), which may still change the tree or the toolchain before the tests run. Outside this
+// policy altogether: a pull request can add or edit a workflow, this policy with it, to report
+// the check. Closing that needs a required-workflows ruleset; until then, CODEOWNERS review of
+// workflow and policy changes is what stops it.
 const RUST_GUARDS = {
   file: "rust.yml",
   job: "rust-guards",
@@ -735,6 +745,63 @@ export function workflowPolicy(text, file = "") {
     },
   });
   return errors;
+}
+
+// The repo files cargo and rustup read on the way to the guards' tests, which no workflow shows.
+// A tripwire, read line by line rather than parsed: a tracked .cargo/config(.toml) anywhere, a
+// second toolchain file, a rust-toolchain.toml key beyond channel and components, or a guards
+// manifest that sets autotests, [lib] or [[test]] fails. Anything it cannot read as a header or a
+// key is ignored, so a value split over lines is not a key.
+export const GUARDS_MANIFEST = "src-tauri/crates/codesense-guards/Cargo.toml";
+const TOOLCHAIN = "rust-toolchain.toml";
+const TOOLCHAIN_KEYS = ["toolchain.channel", "toolchain.components"];
+const tomlKeys = (text) => {
+  const keys = [];
+  let table = "";
+  for (const line of text.split("\n")) {
+    const header = /^\s*\[\[?\s*([^\]]*?)\s*\]\]?/.exec(line);
+    const key = /^\s*([\w.\-"' ]+?)\s*=/.exec(line);
+    const name = (raw) => raw.replace(/["'\s]/g, "");
+    if (header) {
+      table = name(header[1]);
+      keys.push({ table, key: table });
+    } else if (key) keys.push({ table, key: [table, name(key[1])].filter(Boolean).join(".") });
+  }
+  return keys;
+};
+export function cargoConfigPolicy({ tracked, toolchain, guardsManifest }) {
+  const errors = [];
+  for (const file of tracked) {
+    if (/(^|\/)\.cargo\/config(\.toml)?$/.test(file))
+      errors.push(
+        `${file}: cargo reads it, so its runner or [env] could stand in for the guards' tests`,
+      );
+    if (/(^|\/)rust-toolchain(\.toml)?$/.test(file) && file !== TOOLCHAIN)
+      errors.push(`${file}: the only toolchain file is ${TOOLCHAIN}`);
+  }
+  for (const { key } of tomlKeys(toolchain))
+    if (key !== "toolchain" && !TOOLCHAIN_KEYS.includes(key))
+      errors.push(`${TOOLCHAIN}: [toolchain] may set only channel and components, not ${key}`);
+  // A key inside [lib] or [[test]] reports the table once.
+  for (const { key } of tomlKeys(guardsManifest)) {
+    const table = /^(lib|test)(\.|$)/.exec(key)?.[1] ?? /^package\.(lib|test)$/.exec(key)?.[0];
+    if (table || /(^|\.)autotests$/.test(key))
+      errors.push(
+        `${GUARDS_MANIFEST}: may not set ${table ?? key}, which could leave the guards' tests unbuilt or unrun`,
+      );
+  }
+  return [...new Set(errors)];
+}
+export function checkCargoConfig(root) {
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  return cargoConfigPolicy({
+    tracked,
+    toolchain: read(TOOLCHAIN),
+    guardsManifest: read(GUARDS_MANIFEST),
+  });
 }
 
 // The packaging smoke's containers (scripts/ci/smoke-images.txt): one <name>:<tag>@sha256:<digest>

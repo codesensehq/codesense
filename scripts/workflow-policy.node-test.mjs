@@ -9,7 +9,10 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 import {
+  GUARDS_MANIFEST,
   MAIN_WRITERS,
+  cargoConfigPolicy,
+  checkCargoConfig,
   smokeImagesPolicy,
   topLevelConjuncts,
   workflowPolicy,
@@ -660,6 +663,13 @@ test("rust.yml's source guards step cannot be bent or shadowed", () => {
       name,
     );
   assert.deepEqual(workflowPolicy(named("Rust guards tests"), "ci.yml"), []);
+  // Whitespace GitHub may trim or collapse does not make a second name.
+  for (const name of ['"Rust guards "', '" Rust guards"', '"Rust  guards"', '"Rust\\tguards"'])
+    assert.deepEqual(
+      workflowPolicy(named(name), "ci.yml"),
+      ["static: the job name could report Rust guards, a check only rust.yml reports"],
+      name,
+    );
   assert.match(
     workflowPolicy(
       text.replace(
@@ -670,6 +680,65 @@ test("rust.yml's source guards step cannot be bent or shadowed", () => {
     ).join("\n"),
     /rust-macos-build: the job name could report Rust guards/,
   );
+});
+
+// Cargo and rustup read repo files no workflow shows; each of these would keep Rust guards green
+// with no guard run, and each fails on its own rule alone.
+test("cargo and rustup config cannot stand in for the guards' tests", () => {
+  const root = fileURLToPath(new URL("..", import.meta.url));
+  assert.deepEqual(checkCargoConfig(root), []);
+  const real = {
+    tracked: ["Cargo.toml", "rust-toolchain.toml", GUARDS_MANIFEST],
+    toolchain: fs.readFileSync(path.join(root, "rust-toolchain.toml"), "utf8"),
+    guardsManifest: fs.readFileSync(path.join(root, GUARDS_MANIFEST), "utf8"),
+  };
+  assert.deepEqual(cargoConfigPolicy(real), []);
+  const manifest = `${GUARDS_MANIFEST}: may not set`;
+  for (const [change, error] of [
+    [{ tracked: [...real.tracked, ".cargo/config.toml"] }, ".cargo/config.toml: cargo reads it"],
+    [
+      { tracked: [...real.tracked, "src-tauri/.cargo/config"] },
+      "src-tauri/.cargo/config: cargo reads it",
+    ],
+    [
+      { tracked: [...real.tracked, "src-tauri/rust-toolchain"] },
+      "src-tauri/rust-toolchain: the only toolchain file",
+    ],
+    [
+      { toolchain: `${real.toolchain}path = "/opt/fake"\n` },
+      "rust-toolchain.toml: [toolchain] may set only channel and components, not toolchain.path",
+    ],
+    [
+      { toolchain: `${real.toolchain}[other]\n` },
+      "rust-toolchain.toml: [toolchain] may set only channel and components, not other",
+    ],
+    [
+      { toolchain: `toolchain.path = "/opt/fake"\n${real.toolchain}` },
+      "rust-toolchain.toml: [toolchain] may set only channel and components, not toolchain.path",
+    ],
+    [
+      {
+        guardsManifest: real.guardsManifest.replace(
+          "publish = false\n",
+          "publish = false\nautotests = false\n",
+        ),
+      },
+      `${manifest} package.autotests`,
+    ],
+    [
+      { guardsManifest: `${real.guardsManifest}\n[[test]]\nname = "x"\ntest = false\n` },
+      `${manifest} test`,
+    ],
+    [{ guardsManifest: `${real.guardsManifest}\n[lib]\npath = "x.rs"\n` }, `${manifest} lib`],
+    [
+      { guardsManifest: `package.autotests = false\n${real.guardsManifest}` },
+      `${manifest} package.autotests`,
+    ],
+  ]) {
+    const errors = cargoConfigPolicy({ ...real, ...change });
+    assert.equal(errors.length, 1, JSON.stringify(errors));
+    assert.ok(errors[0].startsWith(error), errors[0]);
+  }
 });
 
 // The Linux app job is not a required check: it carries the path filter and nothing else, so it
