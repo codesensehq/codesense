@@ -223,7 +223,8 @@ elif [ "$PTY_RC" != 130 ]; then
   bad "INT stops a step's children (exit $PTY_RC, want 130)" "$(cat "$TMP/pty.out")"
 else ok "INT stops a step's children"; fi
 
-# No step runs cargo, rustc or rustup: a full run on a clean branch, with fakes first on PATH that record each call.
+# No step runs cargo, rustc or rustup when the change touches no Rust: a full run on a clean branch,
+# with fakes first on PATH that record each call.
 reset
 seed src/prepush-seed.ts "$CLEAN_TS" changes/prepush-seed.md "$FRAGMENT"
 for tool in cargo rustc rustup; do
@@ -236,6 +237,21 @@ if [ -s "$TMP/rust.calls" ]; then
   bad "no step runs cargo, rustc or rustup" "$(cat "$TMP/rust.calls")"
 else ok "no step runs cargo, rustc or rustup"; fi
 rm -f "$TMP/bin/cargo" "$TMP/bin/rustc" "$TMP/bin/rustup"
+
+# A change under src-tauri/ runs the source guards against the base, and their failure fails the step.
+reset
+seed src-tauri/prepush-seed.txt "seeded"
+printf '#!/bin/sh\necho "cargo $* X1_DIFF_BASE=$X1_DIFF_BASE" | tee -a "%s"\nexit "${FAKE_CARGO_RC:-0}"\n' \
+  "$TMP/cargo.calls" >"$TMP/bin/cargo"
+chmod +x "$TMP/bin/cargo"
+PATH="$TMP/bin:$PATH" expect pass "a Rust change passes the source guards" "prepush-fast: all green" \
+  --only rust-guards
+if [ "$(head -n 1 "$TMP/cargo.calls")" = "cargo test --locked -p codesense-guards X1_DIFF_BASE=$BASE" ]; then
+  ok "a Rust change runs the source guards against the base"
+else bad "a Rust change runs the source guards against the base" "$(cat "$TMP/cargo.calls")"; fi
+FAKE_CARGO_RC=101 PATH="$TMP/bin:$PATH" expect rust-guards "a failing source guard fails its step" \
+  "cargo test --locked -p codesense-guards" --only rust-guards
+rm -f "$TMP/bin/cargo" "$TMP/cargo.calls"
 
 # usage <name> <want exit> <want stream: out|err> <args...>
 usage() {

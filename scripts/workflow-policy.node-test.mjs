@@ -235,6 +235,8 @@ const macosFilter = {
   "rust-macos": `${resultFilter} && ${macosOnly}`,
 };
 const offMergeGroups = "github.event_name != 'merge_group'";
+// A draft pull request runs only the light jobs; ready_for_review starts the rest.
+const offDrafts = "(github.event_name != 'pull_request' || !github.event.pull_request.draft)";
 // Each macOS build step after the check of main's head skips when main has moved on.
 const notSuperseded = "steps.superseded.outputs.superseded != 'true'";
 const shardsNotSuperseded = "needs.rust-macos-build.outputs.superseded != 'true'";
@@ -352,6 +354,7 @@ test("rust.yml runs macOS on a pull request only with ci:macos, and Linux always
     "opened",
     "synchronize",
     "reopened",
+    "ready_for_review",
     "labeled",
   ]);
   for (const trigger of ["merge_group", "schedule", "workflow_dispatch"])
@@ -373,7 +376,34 @@ test("rust.yml runs macOS on a pull request only with ci:macos, and Linux always
     workflow.concurrency.group,
     "${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event_name }}${{ github.event.action == 'labeled' && github.event.label.name != 'ci:macos' && format('-{0}', github.run_id) || '' }}",
   );
-  assert.equal(workflow.jobs["rust-linux"].if, `\${{ ${pathFilter} }}`);
+  assert.equal(workflow.jobs["rust-linux"].if, `\${{ ${pathFilter} && ${offDrafts} }}`);
+});
+
+// A draft runs the light jobs only: the guards, the Linux check and the Node scripts, and the
+// label-gated macOS and Windows jobs, a label being an explicit opt-in. The rest wait for
+// ready_for_review. Merge groups and pushes to main run everything.
+test("a draft pull request skips the heavy Rust and JS test jobs and runs the light ones", () => {
+  const rust = parse(fs.readFileSync(path.join(directory, "rust.yml"), "utf8"));
+  const tests = parse(fs.readFileSync(path.join(directory, "tests.yml"), "utf8"));
+  assert.deepEqual(tests.on.pull_request.types, [
+    "opened",
+    "synchronize",
+    "reopened",
+    "ready_for_review",
+  ]);
+  for (const name of ["rust-linux", "rust-linux-app", "windows-e2e-linux"])
+    assert.ok(rust.jobs[name].if.endsWith(` && ${offDrafts} }}`), name);
+  for (const name of ["vitest", "mock-layout", "tiles", "frame-security"])
+    assert.equal(tests.jobs[name].if, `\${{ ${offDrafts.slice(1, -1)} }}`, name);
+  for (const name of [
+    "changes",
+    "rust-guards",
+    "rust-check-linux",
+    "rust-macos-build",
+    "rust-check-windows",
+  ])
+    assert.ok(!(rust.jobs[name].if ?? "").includes("draft"), name);
+  assert.ok(!(tests.jobs["node-scripts"].if ?? "").includes("draft"), "node-scripts");
 });
 
 const windowsOptIn = macosOptIn.replaceAll("ci:macos", "ci:windows");
@@ -490,7 +520,7 @@ test("rust.yml's Linux app job runs the shared suites and the Secret Service tes
   assert.equal(job.name, "Rust (Linux app)");
   assert.equal(job["runs-on"], "ubuntu-24.04");
   // Not a required check: it skips merge groups like the other non-required jobs.
-  assert.equal(job.if, `\${{ ${pathFilter} && ${offMergeGroups} }}`);
+  assert.equal(job.if, `\${{ ${pathFilter} && ${offMergeGroups} && ${offDrafts} }}`);
   assert.deepEqual(job.permissions, { contents: "read" });
   const libs = job.steps.find((step) => step.name === "Install system libraries");
   assert.match(
@@ -623,7 +653,7 @@ test("rust.yml's two-window e2e job tests, builds and drives the webdriver app",
   const job = workflow.jobs["windows-e2e-linux"];
   const app = workflow.jobs["rust-linux-app"];
   assert.equal(job["runs-on"], "ubuntu-24.04");
-  assert.equal(job.if, `\${{ ${pathFilter} && ${offMergeGroups} }}`);
+  assert.equal(job.if, `\${{ ${pathFilter} && ${offMergeGroups} && ${offDrafts} }}`);
   assert.deepEqual(job.permissions, { contents: "read" });
   assert.equal(job["timeout-minutes"], 45);
   assert.deepEqual(job.env, app.env);
