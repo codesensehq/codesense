@@ -200,12 +200,16 @@ const RESULT_ALWAYS = { file: "rust.yml", job: "rust-macos", term: "always()" };
 // rust.yml's source guards also scan the front end (src/), so they run on every change: the job
 // has no if: or needs: (no path filter can skip it), and one step runs the guards crate's tests,
 // with no if: or continue-on-error of its own. That step has only a name, its env and the exact
-// command, under bash, and the job's and the step's env keys are the ones listed. Nothing in rust.yml
-// may name CODESENSE_GUARD_ROOT (which moves the tree the guards read), no step in the job may write
-// GITHUB_PATH or GITHUB_ENV, rust.yml's pull_request and merge_group triggers take no path filter,
-// and no other job anywhere may report the Rust guards check. What is left unpinned: the job's
-// earlier steps (checkout, toolchain, cache) may still change the tree or the toolchain before the
-// tests run, and the workflow-level env applies to the job too.
+// command; the job has only the keys listed (no container:, services:, strategy: or defaults:), and
+// the step's, the job's and rust.yml's env keys are the ones listed, so no env can swap cargo's
+// runner or feed bash a BASH_ENV. rust.yml's defaults may set only run.shell: bash, its
+// pull_request and merge_group triggers take no path filter, and no other job anywhere may report
+// the Rust guards check. Two checks are only tripwires, string matches that catch the plain
+// spelling: no scalar in rust.yml may name CODESENSE_GUARD_ROOT (which moves the tree the guards
+// read), and no run in the job may name GITHUB_PATH or GITHUB_ENV. They miss indirection, such as
+// ${!v}, a name built from parts, or an action that writes them (github-script's core.addPath or
+// core.exportVariable). Also unpinned: the job's earlier steps (checkout, toolchain, cache) may
+// still change the tree or the toolchain before the tests run.
 const RUST_GUARDS = {
   file: "rust.yml",
   job: "rust-guards",
@@ -214,6 +218,8 @@ const RUST_GUARDS = {
   stepKeys: ["name", "env", "run"],
   stepEnv: ["X1_DIFF_BASE"],
   jobEnv: ["CARGO_INCREMENTAL", "RUST_BACKTRACE", "CARGO_TERM_COLOR"],
+  jobKeys: ["name", "runs-on", "timeout-minutes", "permissions", "env", "steps"],
+  workflowEnv: ["CARGO_PROFILE_DEV_DEBUG"],
   root: "CODESENSE_GUARD_ROOT",
 };
 // The checks a single job reports: a job anywhere else whose name could render one would report
@@ -387,19 +393,18 @@ export function workflowPolicy(text, file = "") {
       errors.push(
         `${RUST_GUARDS.job}: the step that runs ${RUST_GUARDS.run} may set only ${RUST_GUARDS.stepKeys.join(", ")}, and env only ${RUST_GUARDS.stepEnv.join(", ")}`,
       );
+    if (mapping(job) && !onlyKeys(job, RUST_GUARDS.jobKeys))
+      errors.push(`${RUST_GUARDS.job}: may set only ${RUST_GUARDS.jobKeys.join(", ")}`);
     if (mapping(job) && !onlyKeys(job.env, RUST_GUARDS.jobEnv))
       errors.push(`${RUST_GUARDS.job}: env may set only ${RUST_GUARDS.jobEnv.join(", ")}`);
+    if (!onlyKeys(workflow.env, RUST_GUARDS.workflowEnv))
+      errors.push(`${RUST_GUARDS.file}: env may set only ${RUST_GUARDS.workflowEnv.join(", ")}`);
     // Run steps take their shell from defaults; anything but bash could swallow a failed test.
-    for (const [where, holder] of [
-      [RUST_GUARDS.job, job],
-      [RUST_GUARDS.file, workflow],
-    ])
-      if (
-        mapping(holder) &&
-        Object.hasOwn(holder, "defaults") &&
-        JSON.stringify(holder.defaults) !== '{"run":{"shell":"bash"}}'
-      )
-        errors.push(`${where}: defaults may set only run.shell: bash`);
+    if (
+      Object.hasOwn(workflow, "defaults") &&
+      JSON.stringify(workflow.defaults) !== '{"run":{"shell":"bash"}}'
+    )
+      errors.push(`${RUST_GUARDS.file}: defaults may set only run.shell: bash`);
     for (const step of steps)
       if (mapping(step) && /GITHUB_(PATH|ENV)/.test(String(step.run ?? "")))
         errors.push(

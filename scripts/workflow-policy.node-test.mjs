@@ -566,12 +566,12 @@ test("rust.yml's source guards step cannot be bent or shadowed", () => {
     [
       header,
       `${header}    defaults:\n      run:\n        shell: sh\n`,
-      /rust-guards: defaults may set only run.shell: bash/,
+      /rust-guards: may set only name, runs-on/,
     ],
     [
       header,
       `${header}    defaults:\n      run:\n        working-directory: x\n`,
-      /rust-guards: defaults may set only/,
+      /rust-guards: may set only name, runs-on/,
     ],
     [
       "\njobs:\n",
@@ -616,6 +616,34 @@ test("rust.yml's source guards step cannot be bent or shadowed", () => {
   ]) {
     assert.ok(text.includes(from), from);
     assert.match(workflowPolicy(text.replace(from, to), "rust.yml").join("\n"), error, to);
+  }
+  // Each of these keeps the guards' job green without running a guard test; each fails on its
+  // own rule alone, so without that rule the edit would pass.
+  const workflowEnv = "\nenv:\n  # No debuginfo";
+  for (const [from, to, error] of [
+    [
+      workflowEnv,
+      '\nenv:\n  CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUNNER: "true"\n  # No debuginfo',
+      "rust.yml: env may set only CARGO_PROFILE_DEV_DEBUG",
+    ],
+    [
+      workflowEnv,
+      '\nenv:\n  BASH_ENV: "$(exit 0)"\n  # No debuginfo',
+      "rust.yml: env may set only CARGO_PROFILE_DEV_DEBUG",
+    ],
+    [
+      header,
+      `${header}    container: rust@sha256:${"0".repeat(64)}\n`,
+      "rust-guards: may set only name, runs-on, timeout-minutes, permissions, env, steps",
+    ],
+    [
+      header,
+      `${header}    strategy:\n      matrix:\n        x: [1]\n`,
+      "rust-guards: may set only name, runs-on, timeout-minutes, permissions, env, steps",
+    ],
+  ]) {
+    assert.ok(text.includes(from), from);
+    assert.deepEqual(workflowPolicy(text.replace(from, to), "rust.yml"), [error], to);
   }
   // A job elsewhere, or another job in rust.yml, whose name could report Rust guards.
   const named = (name) =>
