@@ -37,7 +37,10 @@ use tokio::time::{Instant, Sleep};
 /// Open tunnels and splices, together, per listener. The next CONNECT gets 503.
 const MAX_TUNNELS: usize = 256;
 /// How long a client has to send a whole request head, outside a tunnel or in
-/// a served one.
+/// a served one. hyper's header-read timer also runs while a kept-alive
+/// connection waits for its next request, so this is the keep-alive timeout
+/// too: an API connection idle this long between requests is closed, which
+/// `axum::serve` never did.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// A tunnel or splice with no bytes either way for this long is closed.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -154,6 +157,7 @@ impl Api {
         I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let mut builder = http1::Builder::new();
+        // The header-read timeout, which is also the keep-alive timeout.
         builder
             .timer(TokioTimer::new())
             .header_read_timeout(HEAD_TIMEOUT);
@@ -872,6 +876,29 @@ mod tests {
         );
         client.read_to_end(&mut read).await.unwrap();
         assert!(read.is_empty(), "{read:?}");
+        assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
+        assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_idle_keep_alive_connection_closes_after_the_head_timeout() {
+        let (api, host, token) = api();
+        let mut client = connect(api);
+        let request = format!(
+            "GET /echo HTTP/1.1\r\nhost: {host}\r\nx-codesense-proxy-token: {token}\r\n\r\n"
+        );
+        client.write_all(request.as_bytes()).await.unwrap();
+        assert_eq!(statuses(&read_head(&mut client).await), [200]);
+        let start = Instant::now();
+        let mut read = Vec::new();
+        let early = HEAD_TIMEOUT - Duration::from_millis(100);
+        assert!(
+            tokio::time::timeout(early, client.read_to_end(&mut read))
+                .await
+                .is_err(),
+            "still open before the head timeout"
+        );
+        client.read_to_end(&mut read).await.unwrap();
         assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
         assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
     }
