@@ -450,6 +450,9 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_web_view_proxy_functions_are_not_linked() {
+        // Referenced, so dead-stripping keeps `install` and its imports in this
+        // binary and the check below can't pass for want of them.
+        std::hint::black_box(codesense_platform::webview_proxy::install as fn(u16));
         let exe = std::env::current_exe().unwrap();
         let out = std::process::Command::new("nm")
             .arg("-u")
