@@ -386,6 +386,37 @@ fn a_routine_session_owns_its_queue_as_its_launcher_id() {
     );
 }
 
+/// The launch write itself settles the root launcher: a person's lead is its root, and its
+/// worker copies that root from the lead's record as the launch write stores it.
+#[tokio::test]
+async fn the_launch_write_stores_the_root_launcher_it_settles() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join("usage.sqlite");
+    let state = DashboardLaunchState::new(8);
+    state.set_task_store_path_for_test(usage.clone());
+    launch_agent(&state, "lead", "s-lead", by(None));
+    state.set_owner_if_absent("lead", SessionOwner {
+        principal: Some("person-1".into()),
+        org: "acme".into(),
+        team: Some("dev".into()),
+    });
+    launch_agent(&state, "lead#worker", "s-worker", by(Some("s-lead")));
+    for (session, handle) in [("s-lead", "lead"), ("s-worker", "lead#worker")] {
+        let (release, gate) = tokio::sync::watch::channel(());
+        *state.task_capture_gate.lock().unwrap() = Some(gate);
+        write_launch_record(&state, session, handle, task_facts(None));
+        let mut captured = state.task_captures.lock().unwrap().get(session).unwrap().0.clone();
+        drop(release);
+        // The write has finished when it drops its capture.
+        while captured.changed().await.is_ok() {}
+    }
+    let store = crate::session_usage::UsageStore::open(&usage).unwrap();
+    for session in ["s-lead", "s-worker"] {
+        let record = store.read_session_record(session).unwrap().expect("the launch wrote its record");
+        assert_eq!(record.root_launcher.as_deref(), Some("person:person-1"), "{session}");
+    }
+}
+
 /// A bound launch writes its root launcher beside its work item, inherited and never walked:
 /// a person, a routine and the Foreman are roots, and an agent's child copies the root its
 /// launcher's record holds, or says why it has none.
