@@ -32,14 +32,14 @@ pub(super) fn run(store: &UsageStore) -> Result<(), String> {
     }
     // Oldest first: each record is walked on its own, so the order changes no result.
     let ids: Vec<String> = {
-        let mut stmt = tx
-            .prepare(
-                "SELECT session_id FROM session_record
-                 WHERE (root_launcher IS NULL AND json_extract(unavailable, '$.rootLauncher') IS NULL)
-                    OR (work_item IS NULL AND json_extract(unavailable, '$.workItem') IS NULL)
-                 ORDER BY recorded_at_ms, session_id",
-            )
-            .map_err(db_err)?;
+        let mut stmt = rusqlite::Connection::prepare(
+            &tx,
+            "SELECT session_id FROM session_record
+             WHERE (root_launcher IS NULL AND json_extract(unavailable, '$.rootLauncher') IS NULL)
+                OR (work_item IS NULL AND json_extract(unavailable, '$.workItem') IS NULL)
+             ORDER BY recorded_at_ms, session_id",
+        )
+        .map_err(db_err)?;
         let rows = stmt.query_map([], |r| r.get(0)).map_err(db_err)?;
         rows.collect::<Result<_, _>>().map_err(db_err)?
     };
@@ -69,5 +69,5 @@ pub(super) fn run(store: &UsageStore) -> Result<(), String> {
         params![ROOT_LAUNCHER],
     )
     .map_err(db_err)?;
-    tx.commit().map_err(db_err)
+    rusqlite::Transaction::commit(tx).map_err(db_err)
 }
