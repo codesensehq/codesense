@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared policy for public workflows, parsed as YAML rather than matched by indentation.
 import { parseDocument, isMap, isScalar, visit } from "yaml";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -106,12 +107,14 @@ const EXPORTS_GUARD = {
 };
 const STRICT_EXPORTS = "CS_STRICT_EXPORTS";
 // Whether a job name could render as `check`, each ${{ }} span standing for any text (and an
-// unclosed one for the rest). Case is ignored, to be safe.
+// unclosed one for the rest). Case is ignored, and so are leading, trailing and repeated
+// whitespace, to be safe.
 const couldRender = (name, check) => {
   const literal = String(name)
+    .trim()
     .split(/\$\{\{[\s\S]*?(?:\}\}|$)/)
-    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  return new RegExp(`^${literal.join("[\\s\\S]*")}$`, "i").test(check);
+    .map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/\s+/g, "\\s*"));
+  return new RegExp(`^${literal.join("[\\s\\S]*")}$`, "i").test(check.replace(/\s+/g, " "));
 };
 const JOB_PERMISSIONS = new Map([
   [`${COMMIT_EMAILS.file}:${COMMIT_EMAILS.job}`, { contents: "read" }],
@@ -197,6 +200,54 @@ const SUPERSEDED = {
 // rust.yml's macOS result job may lead with always() in place of the path filter's !cancelled(),
 // so a cancelled run reports red rather than skipped. Only that job: it runs no build or tests.
 const RESULT_ALWAYS = { file: "rust.yml", job: "rust-macos", term: "always()" };
+// rust.yml's source guards also scan the front end (src/), so they run on every change: the job
+// has no if: or needs: (no path filter can skip it), and one step runs the guards crate's tests,
+// with no if: or continue-on-error of its own. That step has only a name, its env and the exact
+// command; the job has only the keys listed (no container:, services:, strategy: or defaults:), and
+// the step's, the job's and rust.yml's env keys are the ones listed, so no workflow env sets
+// cargo's runner or feeds bash a BASH_ENV. rust.yml's defaults may set only run.shell: bash, its
+// pull_request and merge_group triggers take no path filter, and no other job anywhere may report
+// the Rust guards check. Two checks are only tripwires, string matches that catch the plain
+// spelling: no scalar in rust.yml may name CODESENSE_GUARD_ROOT (which moves the tree the guards
+// read), and no run in the job may name GITHUB_PATH or GITHUB_ENV. They miss indirection, such as
+// ${!v}, a name built from parts, or an action that writes them (github-script's core.addPath or
+// core.exportVariable). Cargo and rustup also read repo files that no workflow shows: a
+// .cargo/config.toml can set a runner or an [env], rust-toolchain.toml can point at another
+// toolchain, and the guards' manifest can turn its tests off. cargoConfigPolicy (below) is a
+// tripwire for those three. What none of this catches:
+// - the job's earlier steps, existing or added: a checkout ref or repository, the toolchain run,
+//   the cache action, or a step that overwrites ~/.cargo/bin/cargo;
+// - an action, or indirection in a run, that writes GITHUB_PATH or GITHUB_ENV;
+// - spellings the string tripwires miss: ${!v}, a name built from parts, or an escaped or quoted
+//   TOML key;
+// - cargo's and rustup's config under CARGO_HOME or RUSTUP_HOME on the runner;
+// - a build script or a [patch] in the guards crate's build;
+// - a pull request that edits this file or its node test along with the rest, and so passes;
+//   its PR body then carries a Guard self-edit line for review;
+// - a pull request that adds or edits a workflow to report the check. Closing that needs a
+//   required-workflows ruleset, still to come; until then CODEOWNERS review is what stops it.
+const RUST_GUARDS = {
+  file: "rust.yml",
+  job: "rust-guards",
+  check: "Rust guards",
+  run: "cargo test --locked -p codesense-guards",
+  stepKeys: ["name", "env", "run"],
+  stepEnv: ["X1_DIFF_BASE"],
+  jobEnv: ["CARGO_INCREMENTAL", "RUST_BACKTRACE", "CARGO_TERM_COLOR"],
+  jobKeys: ["name", "runs-on", "timeout-minutes", "permissions", "env", "steps"],
+  workflowEnv: ["CARGO_PROFILE_DEV_DEBUG"],
+  root: "CODESENSE_GUARD_ROOT",
+};
+// The checks a single job reports: a job anywhere else whose name could render one would report
+// it too, and could pass a required check that job failed.
+const OWNED_CHECKS = [
+  ...Object.entries(EXPORTS_GUARD.checks).map(([job, check]) => ({
+    file: EXPORTS_GUARD.file,
+    job,
+    check,
+  })),
+  { file: RUST_GUARDS.file, job: RUST_GUARDS.job, check: RUST_GUARDS.check },
+];
 const SCORECARD_ACTIONS = new Set([
   "actions/checkout",
   "ossf/scorecard-action",
@@ -330,6 +381,64 @@ export function workflowPolicy(text, file = "") {
     for (const [name, needs] of Object.entries(TEST_BUILD.needs))
       if (workflow.jobs?.[name]?.needs !== needs) errors.push(`${name}: needs must be ${needs}`);
   }
+  if (file === RUST_GUARDS.file) {
+    const job = workflow.jobs?.[RUST_GUARDS.job];
+    const steps = mapping(job) && Array.isArray(job.steps) ? job.steps : [];
+    const runs = steps.filter((step) => mapping(step) && step.run === RUST_GUARDS.run);
+    if (
+      !mapping(job) ||
+      Object.hasOwn(job, "if") ||
+      Object.hasOwn(job, "needs") ||
+      Object.hasOwn(job, "continue-on-error") ||
+      runs.length !== 1 ||
+      Object.hasOwn(runs[0], "if") ||
+      Object.hasOwn(runs[0], "continue-on-error")
+    )
+      errors.push(
+        `${RUST_GUARDS.job}: must have no if: or needs: and run ${RUST_GUARDS.run} in one unconditional step`,
+      );
+    if (mapping(job) && job.name !== RUST_GUARDS.check)
+      errors.push(`${RUST_GUARDS.job}: name must be ${RUST_GUARDS.check}`);
+    const onlyKeys = (value, keys) =>
+      value === undefined ||
+      (mapping(value) && Object.keys(value).every((key) => keys.includes(key)));
+    if (
+      runs.length === 1 &&
+      (!onlyKeys(runs[0], RUST_GUARDS.stepKeys) || !onlyKeys(runs[0].env, RUST_GUARDS.stepEnv))
+    )
+      errors.push(
+        `${RUST_GUARDS.job}: the step that runs ${RUST_GUARDS.run} may set only ${RUST_GUARDS.stepKeys.join(", ")}, and env only ${RUST_GUARDS.stepEnv.join(", ")}`,
+      );
+    if (mapping(job) && !onlyKeys(job, RUST_GUARDS.jobKeys))
+      errors.push(`${RUST_GUARDS.job}: may set only ${RUST_GUARDS.jobKeys.join(", ")}`);
+    if (mapping(job) && !onlyKeys(job.env, RUST_GUARDS.jobEnv))
+      errors.push(`${RUST_GUARDS.job}: env may set only ${RUST_GUARDS.jobEnv.join(", ")}`);
+    if (!onlyKeys(workflow.env, RUST_GUARDS.workflowEnv))
+      errors.push(`${RUST_GUARDS.file}: env may set only ${RUST_GUARDS.workflowEnv.join(", ")}`);
+    // Run steps take their shell from defaults; anything but bash could swallow a failed test.
+    if (
+      Object.hasOwn(workflow, "defaults") &&
+      JSON.stringify(workflow.defaults) !== '{"run":{"shell":"bash"}}'
+    )
+      errors.push(`${RUST_GUARDS.file}: defaults may set only run.shell: bash`);
+    for (const step of steps)
+      if (mapping(step) && /GITHUB_(PATH|ENV)/.test(String(step.run ?? "")))
+        errors.push(
+          `${RUST_GUARDS.job}: step "${step.name ?? step.run}" writes GITHUB_PATH or GITHUB_ENV`,
+        );
+    let rootUses = 0;
+    visit(doc, {
+      Scalar(_, scalar) {
+        if (String(scalar.value).includes(RUST_GUARDS.root)) rootUses++;
+      },
+    });
+    if (rootUses) errors.push(`${RUST_GUARDS.root} may not appear in ${RUST_GUARDS.file}`);
+    for (const trigger of ["pull_request", "merge_group"]) {
+      const filter = mapping(workflow.on) ? workflow.on[trigger] : null;
+      if (mapping(filter) && ["paths", "paths-ignore"].some((key) => Object.hasOwn(filter, key)))
+        errors.push(`${RUST_GUARDS.file}: the ${trigger} trigger takes no paths or paths-ignore`);
+    }
+  }
   if (file === REGENERATE_EXPORTS.file) {
     const inputs = mapping(workflow.on) ? workflow.on.workflow_dispatch?.inputs : null;
     const exports = mapping(inputs) ? inputs.exports : null;
@@ -389,17 +498,17 @@ export function workflowPolicy(text, file = "") {
         );
     }
   }
-  // A required check's name belongs to the exports guard alone.
+  // Each owned check's name belongs to its own job alone.
   for (const [name, job] of Object.entries(mapping(workflow.jobs) ? workflow.jobs : {}))
-    for (const [owner, check] of Object.entries(EXPORTS_GUARD.checks))
+    for (const owned of OWNED_CHECKS)
       if (
         mapping(job) &&
         Object.hasOwn(job, "name") &&
-        couldRender(job.name, check) &&
-        !(file === EXPORTS_GUARD.file && name === owner)
+        couldRender(job.name, owned.check) &&
+        !(file === owned.file && name === owned.job)
       )
         errors.push(
-          `${name}: the job name could report ${check}, a check only ${EXPORTS_GUARD.file} reports`,
+          `${name}: the job name could report ${owned.check}, a check only ${owned.file} reports`,
         );
   if (
     file === COMMIT_EMAILS.file &&
@@ -642,6 +751,74 @@ export function workflowPolicy(text, file = "") {
     },
   });
   return errors;
+}
+
+// The repo files cargo and rustup read on the way to the guards' tests, which no workflow shows.
+// A tripwire, read line by line rather than parsed: a tracked .cargo/config(.toml) anywhere, a
+// second toolchain file, any rust-toolchain.toml line but [toolchain], channel and components, or
+// a guards manifest that sets autotests, [lib], [[test]] or a top-level package, lib or test
+// inline table fails. In the manifest, a line it cannot read as a header or a key is ignored, so a
+// value split over lines is not a key.
+export const GUARDS_MANIFEST = "src-tauri/crates/codesense-guards/Cargo.toml";
+const TOOLCHAIN = "rust-toolchain.toml";
+const tomlKeys = (text) => {
+  const keys = [];
+  let table = "";
+  for (const line of text.split("\n")) {
+    const header = /^\s*\[\[?\s*([^\]]*?)\s*\]\]?/.exec(line);
+    const key = /^\s*([\w.\-"' ]+?)\s*=/.exec(line);
+    const name = (raw) => raw.replace(/["'\s]/g, "");
+    if (header) {
+      table = name(header[1]);
+      keys.push({ table, key: table, header: true });
+    } else if (key) keys.push({ table, key: [table, name(key[1])].filter(Boolean).join(".") });
+  }
+  return keys;
+};
+export function cargoConfigPolicy({ tracked, toolchain, guardsManifest }) {
+  const errors = [];
+  for (const file of tracked) {
+    if (/(^|\/)\.cargo\/config(\.toml)?$/.test(file))
+      errors.push(
+        `${file}: cargo reads it, so its runner or [env] could stand in for the guards' tests`,
+      );
+    if (/(^|\/)rust-toolchain(\.toml)?$/.test(file) && file !== TOOLCHAIN)
+      errors.push(`${file}: the only toolchain file is ${TOOLCHAIN}`);
+  }
+  // An exact allowlist, not a reader: the [toolchain] header, then channel and components on a
+  // line each. Any other line, an inline table or a value split over lines included, fails.
+  let header = false;
+  for (const line of toolchain.split("\n").map((l) => l.trim())) {
+    if (!line || line.startsWith("#")) continue;
+    if (!header && /^\[toolchain\]\s*(#.*)?$/.test(line)) header = true;
+    else if (!header || !/^(channel|components)\s*=/.test(line))
+      errors.push(`${TOOLCHAIN}: only [toolchain], channel and components may appear, not ${line}`);
+  }
+  // A key inside [lib] or [[test]] reports the table once; a top-level package, lib or test key
+  // is an inline table, which this reader cannot look inside.
+  for (const { table: under, key, header } of tomlKeys(guardsManifest)) {
+    const inline = !header && !under && ["package", "lib", "test"].includes(key);
+    const table =
+      /^(lib|test)(\.|$)/.exec(key)?.[1] ??
+      /^package\.(lib|test)$/.exec(key)?.[0] ??
+      (inline ? key : undefined);
+    if (table || /(^|\.)autotests$/.test(key))
+      errors.push(
+        `${GUARDS_MANIFEST}: may not set ${table ?? key}, which could leave the guards' tests unbuilt or unrun`,
+      );
+  }
+  return [...new Set(errors)];
+}
+export function checkCargoConfig(root) {
+  const tracked = execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" })
+    .split("\0")
+    .filter(Boolean);
+  const read = (file) => fs.readFileSync(path.join(root, file), "utf8");
+  return cargoConfigPolicy({
+    tracked,
+    toolchain: read(TOOLCHAIN),
+    guardsManifest: read(GUARDS_MANIFEST),
+  });
 }
 
 // The packaging smoke's containers (scripts/ci/smoke-images.txt): one <name>:<tag>@sha256:<digest>
