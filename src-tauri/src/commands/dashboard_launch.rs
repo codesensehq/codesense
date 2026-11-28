@@ -1371,11 +1371,13 @@ fn routine_slug(name: &str) -> String {
 }
 
 /// The routine a recorded launcher names, as `routine:<key>`: a `routine:<key>` launcher as it
-/// is, and a legacy `routine <name>` one by its name's slug, the id it was made from (the
+/// is, a run's handle (`routine:<key>@<run>`, what an agent a run launched records) by its
+/// routine, and a legacy `routine <name>` one by its name's slug, the id it was made from (the
 /// routine's org and team were never recorded). `None` for any other launcher.
 pub(crate) fn routine_of_launcher(recorded: &str) -> Option<String> {
-    if recorded.strip_prefix(ROUTINE_LAUNCHER_PREFIX).is_some_and(|key| !str::is_empty(key)) {
-        return Some(recorded.to_string());
+    if let Some(key) = recorded.strip_prefix(ROUTINE_LAUNCHER_PREFIX) {
+        let key = key.split_once('@').map_or(key, |(key, _run)| key);
+        return (!str::is_empty(key)).then(|| routine_launcher(key));
     }
     legacy_routine_name(recorded)
         .filter(|name| !str::is_empty(name))
