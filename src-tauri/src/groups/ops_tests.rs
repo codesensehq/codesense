@@ -169,3 +169,94 @@ fn a_whole_float_index_is_an_index() {
         }
     );
 }
+
+fn tabbed(id: &str, tabs: &[&str], active: &str) -> SavedNode {
+    SavedNode::Leaf {
+        id: id.into(),
+        workspace_id: id.into(),
+        tabs: tabs.iter().map(|tab| tab.to_string()).collect(),
+        active: active.into(),
+    }
+}
+
+/// `tree()` with `ws-a` holding three tabs and showing the story page.
+fn tabbed_tree() -> SavedNode {
+    let SavedNode::Split {
+        axis,
+        mut children,
+        sizes,
+    } = tree()
+    else {
+        unreachable!()
+    };
+    children[0] = tabbed(
+        "ws-a",
+        &["ws-a", "story-page:DEMO-63", "notes:scratch"],
+        "story-page:DEMO-63",
+    );
+    SavedNode::Split {
+        axis,
+        children,
+        sizes,
+    }
+}
+
+/// The leaf `id` names in `root`, with its tabs.
+fn leaf_in(root: &Option<SavedNode>, id: &str) -> Option<SavedNode> {
+    leaf_node(root.as_ref()?, id)
+}
+
+/// A moved, swapped or replaced tile keeps its tabs and the one it shows.
+#[test]
+fn a_tabbed_tile_keeps_its_tabs_through_move_swap_and_replace() {
+    let tabs = tabbed(
+        "ws-a",
+        &["ws-a", "story-page:DEMO-63", "notes:scratch"],
+        "story-page:DEMO-63",
+    );
+    let run = |value| apply(Some(tabbed_tree()), &op(value)).unwrap();
+
+    let moved = run(serde_json::json!({"op": "move", "leafId": "ws-a",
+        "target": {"targetWorkspaceId": "ws-c", "axis": "row", "side": "after"}}));
+    assert_eq!(leaf_in(&moved, "ws-a"), Some(tabs.clone()));
+
+    let swapped = run(serde_json::json!({"op": "swap", "a": "ws-a", "b": "ws-c"}));
+    assert_eq!(leaf_in(&swapped, "ws-a"), Some(tabs.clone()));
+    assert_eq!(
+        find_leaf_path(swapped.as_ref().unwrap(), "ws-a"),
+        Some(vec![1, 1])
+    );
+    assert_eq!(leaf_in(&swapped, "ws-c"), Some(leaf("ws-c")));
+
+    let replaced = run(serde_json::json!({"op": "replace", "from": "ws-a", "to": "ws-d"}));
+    assert_eq!(
+        leaf_in(&replaced, "ws-d"),
+        Some(tabbed(
+            "ws-d",
+            &["ws-d", "story-page:DEMO-63", "notes:scratch"],
+            "story-page:DEMO-63",
+        ))
+    );
+    // Replacing the shown tab shows its replacement.
+    let SavedNode::Split { mut children, .. } = tabbed_tree() else {
+        unreachable!()
+    };
+    children[0] = tabbed("ws-a", &["ws-a", "notes:scratch"], "ws-a");
+    let shown = apply(
+        Some(split_of(children)),
+        &op(serde_json::json!({"op": "replace", "from": "ws-a", "to": "ws-d"})),
+    )
+    .unwrap();
+    assert_eq!(
+        leaf_in(&shown, "ws-d"),
+        Some(tabbed("ws-d", &["ws-d", "notes:scratch"], "ws-d"))
+    );
+}
+
+fn split_of(children: Vec<SavedNode>) -> SavedNode {
+    SavedNode::Split {
+        axis: Axis::Row,
+        children,
+        sizes: vec![40.0, 60.0],
+    }
+}

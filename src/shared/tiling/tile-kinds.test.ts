@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -8,6 +9,7 @@ import {
   TILE_KINDS,
   tileKeyOf,
   tileKindOf,
+  tileRefOfKey,
   WORKSPACE_REF_REASON,
   type TerminalPlace,
   type TileOpenContext,
@@ -113,6 +115,26 @@ describe("parseTileRef", () => {
     ["a diff of an unknown worktree kind", { kind: "diff", worktree: { kind: "lead", id: "x" } }],
     ["an agent with no name", { kind: "agent", team: "core" }],
     ["a shell with no tab", { kind: "shell" }],
+    // Parts the group store's leaf-id grammar refuses.
+    [
+      "a dashboard id that is not a pane id",
+      { kind: "dashboard", ref: { scope: "built-in", org: "acme", id: "Board" } },
+    ],
+    ["an org that is only dots", { kind: "inbox", org: ".." }],
+    ["an org of three parts", { kind: "inbox", org: "a/b/c" }],
+    ["an upper-case team", { kind: "file", org: "acme", team: "Core", path: "a.md" }],
+    ["a doc path that climbs", { kind: "file", org: "acme", team: "core", path: "../x.md" }],
+    [
+      "a doc path with an empty segment",
+      { kind: "file", org: "acme", team: "core", path: "a//b.md" },
+    ],
+    ["a doc path with a drive", { kind: "file", org: "acme", team: "core", path: "C:/x.md" }],
+    ["a doc path under home", { kind: "file", org: "acme", team: "core", path: "~/x.md" }],
+    ["a story id with a slash", { kind: "story", storyId: "a/b" }],
+    ["a worktree id with a space", { kind: "diff", worktree: { kind: "source", id: "a b" } }],
+    ["a notes id that is only dots", { kind: "notes", id: "." }],
+    ["an agent name with a slash", { kind: "agent", org: "acme", team: "core", name: "a/b" }],
+    ["a shell tab id with a colon", { kind: "shell", tabId: "root:acme" }],
   ])("refuses %s", (_name, value) => {
     expect(parseTileRef(value)).toMatchObject({ ok: false });
   });
@@ -145,4 +167,72 @@ describe("tileKeyOf and tileKindOf", () => {
     expect(tileKeyOf(REFS["markdown file"])).toBe("doc:core/notes/plan.md");
     expect(tileKeyOf(REFS.agent)).toBe("agent:team-2/review.bot_1");
   });
+});
+
+describe("tileRefOfKey", () => {
+  it.each(Object.values(REFS))("reads back $kind from its key", (ref) => {
+    const key = tileKeyOf(ref);
+    expect(tileKeyOf(tileRefOfKey(key)!)).toBe(key);
+  });
+
+  it.each([
+    "generic:/Users/me/src",
+    "root:acme/app",
+    "story:DEMO-63",
+    "integration:epic-1:acme/app",
+    "doc:core/../x.md",
+    "dashboard:team:acme/board",
+    "dashboard:built-in:acme/Board",
+    "diff:lead:x",
+    "notes:",
+    "agent:core/a/b",
+    "view:x",
+  ])("names no tab kind for %s", (key) => {
+    expect(tileRefOfKey(key)).toBeNull();
+    expect(tileKindOf(key)).toBeNull();
+  });
+});
+
+describe("tile keys and the leaf-id grammar", () => {
+  const rows: { leaf: string; layer: string; valid: boolean }[] = JSON.parse(
+    readFileSync("tests/fixtures/leaf-keys.json", "utf8"),
+  ).refs;
+  const validIn = (leaf: string, layer: string) =>
+    rows.some((r) => r.leaf === leaf && r.layer === layer && r.valid);
+
+  // The store checks every saved tab with the Rust grammar, which reads the same fixture.
+  it.each(Object.entries(REFS).filter(([, ref]) => ref.kind !== "shell"))(
+    "the %s key is one the store keeps",
+    (_, ref) => {
+      expect(validIn(tileKeyOf(ref), "private"), tileKeyOf(ref)).toBe(true);
+    },
+  );
+
+  it("keeps a worktree's diff and a scratch note out of a shared layer", () => {
+    for (const ref of [REFS.diff, REFS.notes])
+      expect(validIn(tileKeyOf(ref), "shared")).toBe(false);
+    for (const ref of [REFS["story page"], REFS.inbox, REFS.dashboard])
+      expect(validIn(tileKeyOf(ref), "shared")).toBe(true);
+  });
+
+  // A workspace's prefixed id is valid in a group file but is not a tab kind.
+  const WORKSPACE_PREFIXES = ["generic:", "root:", "story:", "integration:"];
+  const isWorkspaceKey = (leaf: string) => WORKSPACE_PREFIXES.some((p) => leaf.startsWith(p));
+
+  // Every private-layer row, and every row valid in a shared layer, is valid in the private
+  // layer exactly when it is valid there; a row refused only in a shared layer says nothing.
+  const judged = rows.filter((r) => r.layer === "private" || r.valid);
+  it.each(judged.filter((r) => !isWorkspaceKey(r.leaf)))(
+    "reads $leaf as the store does ($layer, valid: $valid)",
+    ({ leaf, valid }) => {
+      expect(tileRefOfKey(leaf) !== null).toBe(valid);
+    },
+  );
+
+  it.each(judged.filter((r) => isWorkspaceKey(r.leaf)))(
+    "names no tab kind for $leaf",
+    ({ leaf }) => {
+      expect(tileRefOfKey(leaf)).toBeNull();
+    },
+  );
 });
