@@ -16,9 +16,15 @@ vi.mock("@/tauri/commands", () => ({
 
 import { logger } from "@/shared/lib/logger";
 import { useViewerStore } from "@/shared/stores/viewer-store";
-import { loadAppState, windowMainStateApplied, windowReady } from "@/tauri/commands";
+import {
+  loadAppState,
+  windowGetSlice,
+  windowMainStateApplied,
+  windowReady,
+} from "@/tauri/commands";
 
 import { reportMainStateApplied } from "./boot-return";
+import { createSliceHolder, startRegistryClient } from "./registry-client";
 
 const applied = vi.mocked(windowMainStateApplied);
 const notices = vi.spyOn(toast, "info").mockImplementation(() => "");
@@ -36,6 +42,7 @@ beforeEach(() => {
   applied.mockReset().mockResolvedValue({ notices: [] });
   notices.mockClear();
   warns.mockClear();
+  vi.mocked(windowReady).mockClear();
 });
 
 describe("reportMainStateApplied", () => {
@@ -77,8 +84,28 @@ describe("reportMainStateApplied", () => {
     expect(warns).toHaveBeenCalledWith("windows", expect.stringContaining("refused"));
   });
 
-  it("window_ready sends nothing back: only the applied report does", async () => {
-    await windowReady();
+  it("main's window_ready path reports nothing: only the applied report does", async () => {
+    vi.mocked(windowGetSlice).mockResolvedValueOnce({
+      label: "main",
+      kind: "main",
+      number: 1,
+      version: 1,
+      layoutRef: null,
+      items: [],
+      pending: false,
+    });
+    const off = await startRegistryClient(
+      {
+        label: "main",
+        listen: async () => () => {},
+        getSlice: windowGetSlice,
+        ready: windowReady,
+      },
+      createSliceHolder(() => {}),
+    );
+    off();
+    expect(windowReady).toHaveBeenCalledTimes(1);
     expect(applied).not.toHaveBeenCalled();
+    expect(notices).not.toHaveBeenCalled();
   });
 });
