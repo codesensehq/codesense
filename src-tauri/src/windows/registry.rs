@@ -16,13 +16,17 @@
 //! - **Moves.** The move transaction (`moves.rs`) keeps its book here, under the same lock,
 //!   and works through [`Locked`]. A window that is a move's target stays `pending` until
 //!   the move commits or aborts, even after it reports ready.
+//! - **Persistence.** The registry holds the one [`PersistSink`], given at construction, so
+//!   every `windows.json` write (`persist.rs`) runs under this lock and reaches the data dir,
+//!   the principal and the disk through it. A freeze ([`Frozen`]) stops membership changes
+//!   for a quit or a profile switch; the recovery notices wait here for `main` to take them.
 //!
 //! A few std calls are written as paths (`Iterator::find(..)`, `Vec::is_empty(..)`) or
 //! reborrows (`&*label`) so `explicit_sync_unattended_writer_guard`'s call graph resolves
 //! them without a ceiling raise.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
@@ -30,6 +34,7 @@ use tauri::{Emitter, Manager, Runtime};
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::MoveBook;
+use super::persist::PersistSink;
 
 /// The event a window's new slice is sent on, to that window only.
 pub const SLICE_EVENT: &str = "window:slice";
@@ -130,10 +135,41 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
     }
 }
 
+/// Why window membership is frozen. A quit is never unfrozen; `main`'s state-applied hook
+/// clears a `Switch` freeze only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Frozen {
+    Quit,
+    // The profile switch freezes with it.
+    #[cfg_attr(not(test), allow(dead_code))]
+    Switch,
+}
+
+/// A satellite as `windows.json` records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SatelliteRecord {
+    pub label: String,
+    pub layout_ref: Option<String>,
+    pub items: Vec<ItemKey>,
+}
+
+/// The registry's [`PersistSink`], held so `State` stays `Debug`.
+struct Sink(Arc<dyn PersistSink>);
+
+impl std::fmt::Debug for Sink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PersistSink")
+    }
+}
+
 #[derive(Debug)]
 struct State {
     entries: BTreeMap<String, WindowEntry>,
     moves: MoveBook,
+    sink: Sink,
+    frozen: Option<Frozen>,
+    /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
+    notices: Vec<String>,
 }
 
 impl State {
@@ -409,6 +445,53 @@ impl Locked<'_> {
     pub fn book_ref(&self) -> &MoveBook {
         &self.state.moves
     }
+
+    /// The persist sink every `windows.json` write goes through.
+    pub fn sink(&self) -> Arc<dyn PersistSink> {
+        Arc::clone(&self.state.sink.0)
+    }
+
+    /// Freezes window membership for `cause`. A quit upgrades a switch freeze and is never
+    /// lowered.
+    pub fn freeze_membership(&mut self, cause: Frozen) {
+        if self.state.frozen != Some(Frozen::Quit) {
+            self.state.frozen = Some(cause);
+        }
+    }
+
+    pub fn frozen(&self) -> Option<Frozen> {
+        self.state.frozen
+    }
+
+    /// Clears a `Switch` freeze; a `Quit` freeze stays.
+    pub fn unfreeze_switch(&mut self) {
+        if self.state.frozen == Some(Frozen::Switch) {
+            self.state.frozen = None;
+        }
+    }
+
+    pub fn push_notice(&mut self, notice: String) {
+        Vec::push(&mut self.state.notices, notice);
+    }
+
+    /// The waiting notices, each handed out once.
+    pub fn take_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.state.notices)
+    }
+
+    /// Every satellite with its Layout and items, by label.
+    pub fn satellite_records(&self) -> Vec<SatelliteRecord> {
+        self.state
+            .entries
+            .values()
+            .filter(|e| e.kind == WindowKind::Satellite)
+            .map(|e| SatelliteRecord {
+                label: e.label.clone(),
+                layout_ref: e.layout_ref.clone(),
+                items: Iterator::collect(e.items.iter().cloned()),
+            })
+            .collect()
+    }
 }
 
 /// Tauri managed state: every window, created with `main`'s entry.
@@ -417,6 +500,7 @@ pub struct WindowRegistry {
     state: Mutex<State>,
 }
 
+#[cfg(test)]
 impl Default for WindowRegistry {
     fn default() -> Self {
         Self::new()
@@ -424,12 +508,22 @@ impl Default for WindowRegistry {
 }
 
 impl WindowRegistry {
+    /// A registry that persists nothing, for tests that do not read `windows.json`.
+    #[cfg(test)]
     pub fn new() -> Self {
+        Self::with_persist_sink(Arc::new(super::persist::NoPersist))
+    }
+
+    /// A registry with only `main`'s entry, persisting through `sink`.
+    pub fn with_persist_sink(sink: Arc<dyn PersistSink>) -> Self {
         let main = WindowEntry::new(MAIN_LABEL, WindowKind::Main, 1, false);
         Self {
             state: Mutex::new(State {
                 entries: BTreeMap::from([(MAIN_LABEL.to_owned(), main)]),
                 moves: <MoveBook as Default>::default(),
+                sink: Sink(sink),
+                frozen: None,
+                notices: Vec::new(),
             }),
         }
     }

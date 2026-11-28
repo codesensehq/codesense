@@ -585,6 +585,8 @@ pub fn run() {
     // `license/updates.rs`, against the channel's static manifest (SV-PBF-278). The webview
     // gets no updater permission in either.
     let builder = builder.plugin(tauri_plugin_updater::Builder::new().build());
+    // The one writer of `windows.json`, bound to the app in setup before the boot read.
+    let window_sink = std::sync::Arc::new(<windows::persist::AppSink as Default>::default());
     builder
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_notification::init())
@@ -639,7 +641,9 @@ pub fn run() {
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
         // Every window and the items satellites hold; created with `main`'s entry.
-        .manage(windows::registry::WindowRegistry::new())
+        .manage(windows::registry::WindowRegistry::with_persist_sink(
+            std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
+        ))
         .manage(<windows::focus::FocusTracker as Default>::default())
         .setup(move |app| {
             // First, so the secret store probe has the whole of setup to finish: it runs on a
@@ -874,6 +878,10 @@ pub fn run() {
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
             app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
             commands::local_profile::LocalProfileState::start_import(handle.clone());
+            // Saved satellites: their items return to `main` before it renders (tiles on or off
+            // until windows are restored); `main` asks for them once its state is applied.
+            windows::persist::AppSink::attach_app(&window_sink, handle.clone());
+            windows::persist::boot(&app.state::<windows::registry::WindowRegistry>());
             app.manage(commands::guest_session::GuestSessionState::load(commands::paths::codesense_home_dir().as_deref()));
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.
@@ -1905,6 +1913,7 @@ pub fn run() {
             windows::commands::window_ready,
             windows::commands::window_set_layout,
             windows::commands::window_focus_owner,
+            windows::commands::window_main_state_applied,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
             // The two-window e2e driver's commands, in webdriver builds only.
@@ -1938,13 +1947,19 @@ pub fn run() {
                         app.state::<terminal::session_server::SessionServerState>().admission.shutdown();
                         let handle = app.clone();
                         tauri::async_runtime::spawn(async move {
+                            // The one quit order: freeze window membership and abort every
+                            // move, then one flush step over the windows under one 500 ms cap,
+                            // then `windows.json` in the drain's last hook.
+                            let labels = windows::persist::quit_freeze(
+                                &handle,
+                                &handle.state::<windows::registry::WindowRegistry>(),
+                            );
                             let (ack, answer) = tokio::sync::oneshot::channel();
                             let ack = std::sync::Mutex::new(Some(ack));
                             let listener = handle.listen("app:quit-flush-ack", move |_| {
                                 if let Some(ack) = ack.lock().unwrap().take() { let _ = ack.send(()); }
                             });
-                            let _ = handle.emit("app:quit-flush", ());
-                            exit_coordinator::wait_for_flush(answer).await;
+                            windows::persist::quit_flush_step(&handle, &labels, answer).await;
                             handle.unlisten(listener);
                             let connections = handle.state::<
                                 commands::host_connection_manager::HostConnectionManager,
@@ -1959,6 +1974,9 @@ pub fn run() {
                                     {
                                         launch.flush_and_wait(std::time::Duration::from_secs(3));
                                     }
+                                    windows::persist::quit_write(
+                                        &registry.state::<windows::registry::WindowRegistry>(),
+                                    );
                                 },
                                 || handle.exit(0),
                             )
