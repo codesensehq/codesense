@@ -9681,9 +9681,10 @@ pub(crate) mod tests {
         assert_eq!(r.workspace.as_deref(), Some("/work/wt"));
         assert_eq!(r.worktree.as_deref(), Some("/work/wt"));
         assert_eq!(r.provided_skills, Some(vec!["bmad-help".to_string()]));
-        // Only the account (none staged here) and the branch (read off the launch path) are open.
+        // Only the account (none staged here), the branch (read off the launch path) and the
+        // root launcher (settled from the store as the record is written) are open.
         let open: Vec<_> = r.unavailable.keys().map(String::as_str).collect();
-        assert_eq!(open, ["account", "branch"]);
+        assert_eq!(open, ["account", "branch", "rootLauncher"]);
         assert!(r.config_home.as_deref().is_some_and(|h| h.ends_with(".claude")), "{:?}", r.config_home);
 
         // An agent that declares no bridge tool list records none, never a snapshot of

@@ -829,11 +829,12 @@ impl UsageStore {
         tx.execute_batch(record::SCHEMA).map_err(db_err)?;
         // The launcher's tab and when the record took its handle, which a charge's launch chain
         // is checked by, and the work item the session belongs to. Additive columns; an older
-        // record has none of them.
+        // record has none of them; its root launcher is back-filled once, below.
         for (column, kind) in [
             ("launched_by_session", "TEXT"),
             ("handle_at_ms", "INTEGER"),
             ("work_item", "TEXT"),
+            ("root_launcher", "TEXT"),
         ] {
             if !has_column(&tx, "session_record", column)? {
                 tx.execute_batch(&format!("ALTER TABLE session_record ADD COLUMN {column} {kind};")).map_err(db_err)?;

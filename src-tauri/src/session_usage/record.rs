@@ -93,6 +93,12 @@ pub struct SessionRecord {
     /// before it was kept. A restore keeps the first one recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_item: Option<String>,
+    /// Who the session's launch chain started from, as `<kind>:<id>`: `person:<principal>`,
+    /// `routine:<key>` or `foreman:<session>`. Inherited from the launching session's record at
+    /// launch, never walked; an older record has it from the one back-fill. `None` with the
+    /// reason in `unavailable.rootLauncher` when it is not known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root_launcher: Option<String>,
     /// `key@revision`.
     pub agent: Option<String>,
     pub manifest_hash: Option<String>,
@@ -143,6 +149,7 @@ impl SessionRecord {
             ("team", self.team.is_none()),
             ("handle", self.handle.is_none()),
             ("launchedBy", self.launched_by.is_none()),
+            ("rootLauncher", self.root_launcher.is_none()),
             ("agent", self.agent.is_none()),
             ("manifestHash", self.manifest_hash.is_none()),
             ("cli", self.cli.is_none()),
@@ -220,8 +227,8 @@ impl UsageStore {
                 "INSERT INTO session_record (session_id, native_session_id, org, team, handle, launched_by, agent,
                     manifest_hash, cli, cli_version, model, mcp_allow, bridge_tools, account, story_id, workspace,
                     worktree, branch, run_id, config_home, provided_skills, unavailable, recorded_at_ms,
-                    launched_by_session, handle_at_ms, work_item)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?23, ?25)
+                    launched_by_session, handle_at_ms, work_item, root_launcher)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?23, ?25, ?26)
                  ON CONFLICT (session_id) DO UPDATE SET
                     native_session_id = COALESCE(session_record.native_session_id, excluded.native_session_id),
                     -- The first launcher tab stands. A changed handle is stamped with when it
@@ -229,6 +236,9 @@ impl UsageStore {
                     launched_by_session = COALESCE(session_record.launched_by_session, excluded.launched_by_session),
                     -- The work item the launch recorded stands; a restore never mints another.
                     work_item = COALESCE(session_record.work_item, excluded.work_item),
+                    -- So does the root launcher, and a later write's reason for not knowing it
+                    -- is dropped.
+                    root_launcher = COALESCE(session_record.root_launcher, excluded.root_launcher),
                     handle_at_ms = CASE WHEN session_record.handle IS excluded.handle
                         THEN COALESCE(session_record.handle_at_ms, session_record.recorded_at_ms)
                         ELSE CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) END,
@@ -238,7 +248,9 @@ impl UsageStore {
                     mcp_allow = excluded.mcp_allow, bridge_tools = excluded.bridge_tools, account = excluded.account,
                     story_id = excluded.story_id, workspace = excluded.workspace, worktree = excluded.worktree,
                     branch = excluded.branch, run_id = excluded.run_id, config_home = excluded.config_home,
-                    provided_skills = excluded.provided_skills, unavailable = excluded.unavailable",
+                    provided_skills = excluded.provided_skills,
+                    unavailable = CASE WHEN session_record.root_launcher IS NULL THEN excluded.unavailable
+                        ELSE json_remove(excluded.unavailable, '$.rootLauncher') END",
                 params![
                     r.session_id,
                     clean(&r.native_session_id),
@@ -265,6 +277,7 @@ impl UsageStore {
                     r.recorded_at_ms,
                     clean(&r.launched_by_session),
                     r.work_item,
+                    clean(&r.root_launcher),
                 ],
             )
             .map_err(db_err)?;
@@ -322,7 +335,7 @@ impl UsageStore {
                 "SELECT session_id, native_session_id, org, team, handle, launched_by, agent, manifest_hash, cli,
                     cli_version, model, mcp_allow, bridge_tools, account, story_id, workspace, worktree, branch,
                     run_id, config_home, provided_skills, unavailable, recorded_at_ms, launched_by_session,
-                    work_item
+                    work_item, root_launcher
                  FROM session_record WHERE session_id = ?1 OR native_session_id = ?1
                  ORDER BY session_id = ?1 DESC LIMIT 1",
                 params![session_id],
@@ -355,6 +368,7 @@ impl UsageStore {
                         recorded_at_ms: r.get(22)?,
                         launched_by_session: r.get(23)?,
                         work_item: r.get(24)?,
+                        root_launcher: r.get(25)?,
                         timing: None,
                     })
                 },
