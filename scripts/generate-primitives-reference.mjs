@@ -411,7 +411,7 @@ const INVOKE_META = {
   },
   sessionUsage: {
     description:
-      "Per-session token usage and spend for the sessions CodeSense launched, on this Mac and the remote machines it connects to, with per-day totals. Each session's `machineId` is the machine it ran on, as `machines()` names it (`local` for this Mac). Takes optional `sinceMs` and `untilMs` (local days: `sinceMs`'s day included, `untilMs`'s day excluded), `sessionId`, `cwd`, `story` (one story id) and `limit`. `costUsd` is `null` only when a call used tokens on a model with no rate. Every call the CLI reports counts, including Codex's start-up cache warm-up, which Codex's own total leaves out.",
+      "Per-session token usage and spend for the sessions CodeSense launched, on this Mac and the remote machines it connects to, with per-day totals. Each session's `machineId` is the machine it ran on, as `machines()` names it (`local` for this Mac). Takes optional `sinceMs` and `untilMs` (local days: `sinceMs`'s day included, `untilMs`'s day excluded), `sessionId`, `cwd`, `story` (one story id), `team`, `agent` (`key@revision`, or a key for every revision), `launchedBy` (the immediate launcher; a routine matches in both recorded forms), `workItem` (a `wi_` id) and `limit`. The four attribution keys match the session's record exactly, and a session with no record matches none of them. `costUsd` is `null` only when a call used tokens on a model with no rate. Every call the CLI reports counts, including Codex's start-up cache warm-up, which Codex's own total leaves out.",
     examples: [{ args: {}, result: { sessions: [], days: [], totals: {} } }],
   },
   sessionRecord: {

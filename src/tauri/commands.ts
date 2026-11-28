@@ -4339,6 +4339,14 @@ export const sessionReadUsage = (
     cwd?: string;
     /** Only the sessions spent on this story (a story id). */
     story?: string;
+    /** Only the sessions whose session record names this team. */
+    team?: string;
+    /** Only the sessions whose record runs this agent (`key@revision`, or a key). */
+    agent?: string;
+    /** Only the sessions this launcher launched directly (both routine forms match). */
+    launchedBy?: string;
+    /** Only the sessions of this work item (a `wi_` id). */
+    workItem?: string;
     limit?: number;
     /** The previous page's `nextCursor`, with the same other fields. */
     cursor?: string;

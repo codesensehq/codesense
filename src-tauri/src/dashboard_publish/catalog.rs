@@ -313,9 +313,9 @@ pub const CATALOG: &[QueryDef] = &[
     QueryDef {
         name: "sessionUsage",
         describe: "Token use and spend per agent session on this Mac",
-        shares: "per session: id, CLI, org, team, agent, models, first and last activity, message and token counts, cost, and for a session charged to more than one story one row per segment with its span (segment fromMs, toMs); per day and in total: tokens and cost. Not the story each session was spent on (fields: story, its id, title, status and epic) or the working folder (fields: cwd). Newest activity first, at most 500 sessions, 50 by default. A cut list carries truncated, returned and total; days and totals still cover every session",
-        fields: Fields::Named(&["cwd", "story"]),
-        args: &["sinceMs", "untilMs", "sessionId", "cwd", "story", "limit", "cursor"],
+        shares: "per session: id, CLI, org, team, agent, models, first and last activity, message and token counts, cost, and for a session charged to more than one story one row per segment with its span (segment fromMs, toMs); per day and in total: tokens and cost. Not the story each session was spent on (fields: story, its id, title, status and epic), the working folder (fields: cwd) or a filter by work item (fields: workItem). Filters by the session record's team, agent, launcher (launchedBy) and work item match exactly; a session with no record matches none. Newest activity first, at most 500 sessions, 50 by default. A cut list carries truncated, returned and total; days and totals still cover every session",
+        fields: Fields::Named(&["cwd", "story", "workItem"]),
+        args: &["sinceMs", "untilMs", "sessionId", "cwd", "story", "team", "agent", "launchedBy", "workItem", "limit", "cursor"],
         run: session_usage,
     },
     QueryDef {
@@ -1261,6 +1261,14 @@ fn session_usage(ctx: LiveCtx, call: Call) -> BoxFuture<'static, Result<Value, Q
             return Err(QueryError::InvalidArgs(
                 "story is not shared by this dashboard".into(),
             ));
+        }
+        if filter.work_item.is_some() && !call.fields.iter().any(|f| f == "workItem") {
+            return Err(QueryError::InvalidArgs(
+                "workItem is not shared by this dashboard".into(),
+            ));
+        }
+        if let Some(app) = ctx.app.as_ref() {
+            filter = crate::session_usage::with_launcher_normalized(app, filter);
         }
         filter.limit = Some(capped(filter.limit));
         let launch_stories = ctx
