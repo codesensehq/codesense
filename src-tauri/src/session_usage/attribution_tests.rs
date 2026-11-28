@@ -405,10 +405,10 @@ fn each_attribution_key_narrows_to_the_sessions_its_records_name() {
     expected.sort();
     assert_eq!(steward, expected);
 
-    // An agent by its exact `key@revision`, or by its key.
+    // An agent by its exact `key@revision` only: its key alone matches no revision.
     let reviewers = sorted(&["tab-ended-3", "tab-ended-4"]);
     assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer@1".into()), ..Filter::default() }), reviewers);
-    assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer".into()), ..Filter::default() }), reviewers);
+    assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer".into()), ..Filter::default() }), Vec::<String>::new());
     assert_eq!(matched(&store, Filter { agent: Some("acme/agents/reviewer@2".into()), ..Filter::default() }), Vec::<String>::new());
     assert_eq!(matched(&store, Filter { agent: Some("reviewer".into()), ..Filter::default() }), Vec::<String>::new());
 
@@ -421,6 +421,14 @@ fn each_attribution_key_narrows_to_the_sessions_its_records_name() {
         matched(&store, Filter { launched_by: Some("routine:acme/steward/steward-weekly".into()), ..Filter::default() }),
         sorted(&["tab-steward-lead", "tab-steward-legacy"])
     );
+    // A launcher by its session id, which no live registry maps to its handle once it has ended.
+    let mut child = store.read_session_record("tab-ended-3").unwrap().unwrap();
+    child.launched_by_session = Some("s-ended-launcher".into());
+    store.write_session_record(&child).unwrap();
+    assert_eq!(
+        matched(&store, Filter { launched_by: Some("s-ended-launcher".into()), ..Filter::default() }),
+        sorted(&["tab-ended-3"])
+    );
 
     assert_eq!(
         matched(&store, Filter { work_item: Some("wi_00000000000000b2".into()), ..Filter::default() }),
@@ -430,7 +438,7 @@ fn each_attribution_key_narrows_to_the_sessions_its_records_name() {
     // A session with no record matches none of the keys, whatever its usage says.
     for filter in [
         Filter { team: Some("delivery".into()), ..Filter::default() },
-        Filter { agent: Some("acme/agents/story-lead".into()), ..Filter::default() },
+        Filter { agent: Some("acme/agents/story-lead@1".into()), ..Filter::default() },
         Filter { launched_by: Some("sprint-3".into()), ..Filter::default() },
         Filter { work_item: Some("wi_00000000000000a1".into()), ..Filter::default() },
     ] {
@@ -458,7 +466,7 @@ fn a_cursor_is_bound_to_its_attribution_keys() {
     for other in [
         Filter::default(),
         Filter { team: Some("steward".into()), ..Filter::default() },
-        Filter { team: Some("delivery".into()), agent: Some("acme/agents/dev".into()), ..Filter::default() },
+        Filter { team: Some("delivery".into()), agent: Some("acme/agents/dev@1".into()), ..Filter::default() },
         Filter { team: Some("delivery".into()), launched_by: Some("sprint-3".into()), ..Filter::default() },
         Filter { team: Some("delivery".into()), work_item: Some("wi_00000000000000a1".into()), ..Filter::default() },
     ] {

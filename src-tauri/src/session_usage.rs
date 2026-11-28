@@ -355,12 +355,13 @@ pub struct Filter {
     /// Only the sessions whose session record names this team (exact match; the record's team,
     /// not the team its usage was attributed to). A session with no record matches none.
     pub team: Option<String>,
-    /// Only the sessions whose session record runs this agent: its exact `key@revision`, or its
-    /// key for every revision. A session with no record matches none.
+    /// Only the sessions whose session record runs this agent, by its exact `key@revision`. A
+    /// session with no record matches none.
     pub agent: Option<String>,
     /// Only the sessions this launcher launched directly (a handle or a session id, as
-    /// `launchedBy` reads in sessions(); a routine as `routine:<org>/<team>/<id>`, which also
-    /// matches a record in the older `routine <name>` form). A session with no record matches none.
+    /// `launchedBy` reads in sessions(), and a session id still matches once that launcher has
+    /// ended; a routine as `routine:<org>/<team>/<id>`, which also matches a record in the older
+    /// `routine <name>` form). A session with no record matches none.
     pub launched_by: Option<String>,
     /// Only the sessions of this work item (a `wi_` id, exact match). A session with no record
     /// matches none.
@@ -1370,6 +1371,7 @@ impl UsageStore {
                             agent: r.get(24)?,
                             launched_by: r.get(25)?,
                             work_item: r.get(26)?,
+                            launched_by_session: r.get(27)?,
                         })
                     } else {
                         None
@@ -1690,7 +1692,8 @@ fn usage_report_sql(by_session: bool) -> String {
                 (SELECT c.from_ms FROM session_story_charge c
                  WHERE c.tab_session_id = e.launch_session_id AND c.from_ms <= e.at_ms
                  ORDER BY c.from_ms DESC LIMIT 1),
-                r.session_id IS NOT NULL, r.team, r.agent, r.launched_by, r.work_item
+                r.session_id IS NOT NULL, r.team, r.agent, r.launched_by, r.work_item,
+                r.launched_by_session
          FROM attributed_usage e
          LEFT JOIN session_record r ON r.session_id = e.launch_session_id
          WHERE (?1 IS NULL OR e.day >= ?1)
@@ -2027,6 +2030,7 @@ struct RecordKeys {
     agent: Option<String>,
     launched_by: Option<String>,
     work_item: Option<String>,
+    launched_by_session: Option<String>,
 }
 
 impl RecordKeys {
@@ -2041,16 +2045,16 @@ impl RecordKeys {
             return !keyed;
         };
         let exact = |want: &Option<String>, have: &Option<String>| want.is_none() || want == have;
-        // An agent by its exact `key@revision`, or by its key for every revision.
-        let agent = filter.agent.as_deref().is_none_or(|want| {
-            record.agent.as_deref().is_some_and(|have| {
-                have == want || have.split_once('@').is_some_and(|(key, _)| key == want)
-            })
-        });
+        // A launcher by what the record names it, or by its session id, which still matches once
+        // that launcher has ended and the registry no longer maps it to its handle.
         let launched_by = filter.launched_by.as_deref().is_none_or(|want| {
             crate::commands::dashboard_launch::launcher_matches(record.launched_by.as_deref(), want)
+                || record.launched_by_session.as_deref() == Some(want)
         });
-        exact(&filter.team, &record.team) && agent && launched_by && exact(&filter.work_item, &record.work_item)
+        exact(&filter.team, &record.team)
+            && exact(&filter.agent, &record.agent)
+            && launched_by
+            && exact(&filter.work_item, &record.work_item)
     }
 }
 

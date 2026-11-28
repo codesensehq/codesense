@@ -1482,7 +1482,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       ),
       agent: optionalNonEmptyString(
         a.agent ?? undefined,
-        "sessionUsage: agent, if present, must be an agent key or key@revision",
+        "sessionUsage: agent, if present, must be an agent key@revision",
       ),
       launchedBy: optionalNonEmptyString(
         a.launchedBy ?? undefined,
