@@ -13,7 +13,9 @@
 //! - **Tolerant reads.** A section, window entry, `returning` entry or item key that does not
 //!   parse is kept as raw JSON and written back unchanged; unknown fields ride along in
 //!   `extras`; a newer `schemaVersion` is kept. Only a file that is not a JSON object with a
-//!   `schemaVersion` is unreadable, and then `.bak` is read instead.
+//!   `schemaVersion` is corrupt, and then `.bak` is read instead. A newer file this build
+//!   can't parse, or a read that fails with an I/O error, is left as it is: nothing is written
+//!   that session.
 //! - **Boot.** The active profile's satellite items move under its `returning` in one write
 //!   (each entry stays, emptied); `window_main_state_applied` sends `returning` to `main`
 //!   through `return_by_kind(.., Boot)`, on every call. Other profiles' sections are left as
@@ -251,15 +253,35 @@ fn parse(bytes: &[u8]) -> Result<WindowsFile, serde_json::Error> {
 pub enum ReadSource {
     Main,
     Missing,
-    /// `windows.json` was unreadable and `.bak` was read.
+    /// `windows.json` did not parse and `.bak` was read.
     Bak,
-    /// Neither file could be read: the file reads as empty.
+    /// Neither file parsed: the file reads as empty.
     Unrecoverable,
+    /// A newer build's file that this build can't parse: it reads as empty and is never
+    /// written over, so the newer build finds it as it left it.
+    Newer,
+    /// Reading `windows.json` failed with an I/O error: that is not corruption, so the file
+    /// reads as empty and is left alone.
+    ReadError,
 }
 
-/// Reads `dir`'s `windows.json`, or its `.bak` when the file is unreadable. A leftover tmp is
-/// never read. Two windows naming one `layoutRef` in a section: the first by label keeps it.
-pub fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
+/// Whether `bytes` that did not parse are a newer build's file: JSON whose `schemaVersion` is
+/// there but is not a version this build knows. Such a file is never `.bak`-recovered.
+fn is_newer(bytes: &[u8]) -> bool {
+    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(bytes) else {
+        return false;
+    };
+    match Map::get(&top, "schemaVersion") {
+        None => false,
+        Some(version) => !Option::is_some_and(Value::as_u64(version), |v| v <= SCHEMA_VERSION),
+    }
+}
+
+/// Reads `dir`'s `windows.json`, or its `.bak` when the file does not parse or is missing
+/// beside it. A newer build's file and an I/O error read as empty ([`ReadSource::Newer`],
+/// [`ReadSource::ReadError`]). A leftover tmp is never read. Two windows naming one
+/// `layoutRef` in a section: the first by label keeps it.
+fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
     let (mut file, source) = match std::fs::read(Path::join(dir, FILE_NAME)) {
         // A `.bak` without its main file means the main file was lost, not never written.
         Err(e) if std::io::Error::kind(&e) == io::ErrorKind::NotFound => {
@@ -271,11 +293,15 @@ pub fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
             }
         }
         Err(e) => {
-            log::warn!(target: "windows", "{FILE_NAME} unreadable: {e}");
-            read_bak(dir)
+            log::warn!(target: "windows", "{FILE_NAME} unreadable, left as it is: {e}");
+            (empty_file(), ReadSource::ReadError)
         }
         Ok(bytes) => match parse(&bytes) {
             Ok(file) => (file, ReadSource::Main),
+            Err(e) if is_newer(&bytes) => {
+                log::warn!(target: "windows", "{FILE_NAME} is from a newer build and does not parse here, left as it is: {e}");
+                (empty_file(), ReadSource::Newer)
+            }
             Err(e) => {
                 log::warn!(target: "windows", "{FILE_NAME} does not parse: {e}");
                 read_bak(dir)
@@ -291,9 +317,14 @@ pub fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
 }
 
 fn read_bak(dir: &Path) -> (WindowsFile, ReadSource) {
-    match std::fs::read(Path::join(dir, BAK_NAME)).map(|bytes| parse(&bytes)) {
-        Ok(Ok(file)) => (file, ReadSource::Bak),
-        _ => (empty_file(), ReadSource::Unrecoverable),
+    match std::fs::read(Path::join(dir, BAK_NAME)) {
+        Ok(bytes) => match parse(&bytes) {
+            Ok(file) => (file, ReadSource::Bak),
+            // A newer build's `.bak` is its one good copy: never write over the main file.
+            Err(_) if is_newer(&bytes) => (empty_file(), ReadSource::Newer),
+            Err(_) => (empty_file(), ReadSource::Unrecoverable),
+        },
+        Err(_) => (empty_file(), ReadSource::Unrecoverable),
     }
 }
 
@@ -378,7 +409,7 @@ fn update_section(
     if !matches!(source, ReadSource::Main | ReadSource::Missing) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "windows.json was not read cleanly; nothing written until the next launch recovers it",
+            "the windows file was not read cleanly; nothing written until the next launch recovers it",
         ));
     }
     let key = Principal::as_str(principal).to_owned();
@@ -471,6 +502,10 @@ const BAK_NOTICE: &str = "Saved windows were damaged, so they were restored from
                           Items moved to other windows since then may not have reopened.";
 const UNRECOVERABLE_NOTICE: &str =
     "Saved windows couldn't be read. Items that were open in other windows didn't reopen.";
+const NEWER_NOTICE: &str = "Saved windows are from a newer version of CodeSense, so they were \
+                            left as they are. Items that were open in other windows didn't reopen.";
+const READ_ERROR_NOTICE: &str = "Saved windows couldn't be read this time, so they were left as \
+                                 they are. Items that were open in other windows didn't reopen.";
 
 fn gone_notice(keys: &[ItemKey]) -> String {
     let names: Vec<&str> = Iterator::collect(
@@ -512,7 +547,9 @@ fn section_keys(section: &Slot<ProfileSection>) -> Vec<ItemKey> {
 /// At launch, under the registry's lock: sweeps leftover tmps, reads the file (from `.bak` if
 /// it must), drops the sections of profiles that are gone, and moves the active section's
 /// items under its `returning`, in one write. Until windows are restored at launch this runs
-/// with tiles on or off. With no active profile it returns nothing and writes nothing.
+/// with tiles on or off. With no active profile it returns nothing and writes only a
+/// recovery, unchanged, so the session's writes start from a file that parses. A newer
+/// build's file or a read error is left alone: nothing is returned or written.
 pub fn boot(registry: &WindowRegistry) {
     let mut locked = WindowRegistry::locked(registry);
     boot_locked(&mut locked);
@@ -529,15 +566,30 @@ fn boot_locked(locked: &mut Locked<'_>) {
     match source {
         ReadSource::Bak => Locked::push_notice(locked, BAK_NOTICE.to_owned()),
         ReadSource::Unrecoverable => Locked::push_notice(locked, UNRECOVERABLE_NOTICE.to_owned()),
+        ReadSource::Newer => {
+            Locked::push_notice(locked, NEWER_NOTICE.to_owned());
+            return;
+        }
+        ReadSource::ReadError => {
+            Locked::push_notice(locked, READ_ERROR_NOTICE.to_owned());
+            return;
+        }
         ReadSource::Main | ReadSource::Missing => {}
     }
+    // A recovered file is rewritten now, so this session's writes start from a main file
+    // that parses, with or without an active profile.
+    let recovered = matches!(source, ReadSource::Bak | ReadSource::Unrecoverable);
     let Some(principal) = PersistSink::principal(sink) else {
         log::info!(target: "windows", "no active profile: boot returns nothing");
+        if recovered {
+            file.schema_version = u64::max(file.schema_version, SCHEMA_VERSION);
+            if let Err(e) = write_windows_file(sink, &dir, &file) {
+                log::warn!(target: "windows", "boot recovery write failed: {e}");
+            }
+        }
         return;
     };
-    // A recovered or unreadable file is rewritten now, so this session's writes start from a
-    // main file that parses.
-    let mut changed = matches!(source, ReadSource::Bak | ReadSource::Unrecoverable);
+    let mut changed = recovered;
     if let Some(known) = PersistSink::known_principals(sink) {
         let known: BTreeSet<&str> = Iterator::collect(known.iter().map(Principal::as_str));
         let gone: Vec<String> = Iterator::collect(
@@ -1102,6 +1154,27 @@ mod writer {
     }
 
     #[test]
+    fn a_read_error_at_boot_leaves_the_file_and_bak_alone() {
+        let sink = Fake::new("A");
+        a_file_with_one_satellite(&sink);
+        let good = sink.bytes(FILE_NAME).unwrap();
+        sink.put_raw(BAK_NAME, &good);
+        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
+        std::fs::create_dir(sink.path(FILE_NAME)).unwrap();
+        let (booted, rec, applied) = launch(&sink);
+        assert!(boot_sent(&rec).is_empty());
+        assert_eq!(applied.notices, vec![READ_ERROR_NOTICE.to_owned()]);
+        assert_eq!(sink.write_count(), 0, "an I/O error is not corruption");
+        assert!(
+            sink.path(FILE_NAME).is_dir(),
+            "the main file is left as it is"
+        );
+        quit_write(&booted);
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+    }
+
+    #[test]
     fn a_mid_session_bad_parse_aborts_the_write() {
         let (sink, _reg, good) = booted_with_two_profiles();
         sink.put_raw(FILE_NAME, b"{ not json");
@@ -1380,6 +1453,27 @@ mod profile {
     }
 
     #[test]
+    fn a_recovery_at_boot_with_no_principal_rewrites_the_file_and_returns_nothing() {
+        let sink = Fake::new("A");
+        let (a, b) = two_profiles(&sink);
+        let good = sink.bytes(FILE_NAME).unwrap();
+        sink.put_raw(BAK_NAME, &good);
+        sink.put_raw(FILE_NAME, b"{ not json");
+        *sink.principal.lock().unwrap() = None;
+        let (_, rec, applied) = launch(&sink);
+        assert!(boot_sent(&rec).is_empty());
+        assert_eq!(applied.notices, vec![BAK_NOTICE.to_owned()]);
+        assert_eq!(sink.file()["profiles"]["A"], a, "recovered unchanged");
+        assert_eq!(sink.file()["profiles"]["B"], b);
+        assert_eq!(sink.bytes(BAK_NAME), Some(good), "the good copy is kept");
+        // A profile chosen later writes from the recovered file.
+        *sink.principal.lock().unwrap() = Some(Principal::from("A"));
+        let (later, _) = reg(&sink, &[("pane-x", None, &[tab("x.md")])]);
+        quit_write(&later);
+        assert_eq!(held(&sink.file(), "A")["pane-x"], vec![tab("x.md")]);
+    }
+
+    #[test]
     fn an_unread_profiles_list_drops_no_section() {
         let sink = Fake::new("B");
         let (a, _) = two_profiles(&sink);
@@ -1502,6 +1596,64 @@ mod schema {
         let file = sink.file();
         assert_eq!(file["schemaVersion"], SCHEMA_VERSION + 4, "never lowered");
         assert_eq!(file["mainPlacement"], newer["mainPlacement"]);
+    }
+
+    /// A newer build's file whose top level this build can't parse: `profiles` is an array.
+    fn newer_unparseable() -> Value {
+        serde_json::json!({
+            "schemaVersion": SCHEMA_VERSION + 1,
+            "journalSeq": 3,
+            "profiles": [{ "principal": "A", "windows": [] }],
+        })
+    }
+
+    #[test]
+    fn a_newer_file_this_build_cannot_parse_survives_a_boot_and_a_quit_byte_for_byte() {
+        let sink = Fake::new("A");
+        // `.bak` from this build, one change older: the newer file is still never replaced.
+        sink.put(
+            BAK_NAME,
+            &file_of(
+                0,
+                serde_json::json!({ "A": section(&[("pane-1", None, &[tab("a.md")])], &[]) }),
+            ),
+        );
+        let bak = sink.bytes(BAK_NAME).unwrap();
+        sink.put(FILE_NAME, &newer_unparseable());
+        let newer = sink.bytes(FILE_NAME).unwrap();
+        let (booted, rec, applied) = launch(&sink);
+        assert!(
+            boot_sent(&rec).is_empty(),
+            "nothing returned from the older .bak"
+        );
+        assert_eq!(applied.notices, vec![NEWER_NOTICE.to_owned()]);
+        let (with_satellite, _) = reg(&sink, &[("pane-2", None, &[tab("b.md")])]);
+        quit_write(&with_satellite);
+        quit_write(&booted);
+        assert!(
+            write_section(&*sink, &Principal::from("A"), |_| {}).is_err(),
+            "every write that session refuses"
+        );
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(sink.bytes(FILE_NAME), Some(newer), "byte for byte");
+        assert_eq!(sink.bytes(BAK_NAME), Some(bak));
+    }
+
+    #[test]
+    fn a_newer_bak_behind_a_corrupt_file_is_never_written_over() {
+        let sink = Fake::new("A");
+        sink.put(BAK_NAME, &newer_unparseable());
+        let bak = sink.bytes(BAK_NAME).unwrap();
+        sink.put_raw(FILE_NAME, fixture("corrupt").as_bytes());
+        let (booted, _, applied) = launch(&sink);
+        assert_eq!(applied.notices, vec![NEWER_NOTICE.to_owned()]);
+        quit_write(&booted);
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(
+            sink.bytes(FILE_NAME),
+            Some(fixture("corrupt").as_bytes().to_vec())
+        );
+        assert_eq!(sink.bytes(BAK_NAME), Some(bak));
     }
 
     #[test]
