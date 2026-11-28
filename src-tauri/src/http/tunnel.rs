@@ -15,7 +15,7 @@ use std::future::Future;
 use std::io;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -229,17 +229,16 @@ impl Api {
             // The upgraded stream starts with any bytes the client sent after
             // the CONNECT head, so they reach the tunnel, not this connection.
             let client = match hyper::upgrade::on(request).await {
-                Ok(upgraded) => Idle::new(TokioIo::new(upgraded), IDLE_TIMEOUT),
+                Ok(upgraded) => TokioIo::new(upgraded),
                 Err(e) => {
                     log::debug!(target: "tunnel", "Not opened: {}", e);
                     return;
                 }
             };
             match target {
-                None => api.serve_tunnel(client).await,
-                Some(mut target) => {
-                    let mut client = client;
-                    if let Err(e) = tokio::io::copy_bidirectional(&mut client, &mut target).await {
+                None => api.serve_tunnel(Idle::new(client, IDLE_TIMEOUT)).await,
+                Some(target) => {
+                    if let Err(e) = splice_until_idle(client, target, IDLE_TIMEOUT).await {
                         log::debug!(target: "tunnel", "Splice ended: {}", e);
                     }
                 }
@@ -273,35 +272,72 @@ async fn dial(port: u16) -> io::Result<TcpStream> {
     }
 }
 
+/// Copies bytes both ways between `client` and `target` until both sides
+/// close, or until no byte has moved either way for `limit`. The two sides
+/// share one deadline, so a splice still ends when only one direction is
+/// left, as after the client half-closes or while the target stalls.
+async fn splice_until_idle<A, B>(client: A, target: B, limit: Duration) -> io::Result<(u64, u64)>
+where
+    A: AsyncRead + AsyncWrite + Unpin,
+    B: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut client = Idle::new(client, limit);
+    let mut target = Idle::with_deadline(target, limit, Arc::clone(&client.deadline));
+    tokio::io::copy_bidirectional(&mut client, &mut target).await
+}
+
 /// A stream that fails with `TimedOut` once no byte has moved either way for
 /// `limit`. Any read or write that moves bytes restarts the clock.
 struct Idle<T> {
     io: T,
     limit: Duration,
+    /// When the stream times out. A splice's two sides share one.
+    deadline: Arc<Mutex<Instant>>,
     timer: Pin<Box<Sleep>>,
 }
 
 impl<T> Idle<T> {
     fn new(io: T, limit: Duration) -> Self {
+        Self::with_deadline(io, limit, Arc::new(Mutex::new(Instant::now() + limit)))
+    }
+
+    /// `io`, timing out at `deadline`, which bytes moved through any stream
+    /// sharing it push back.
+    fn with_deadline(io: T, limit: Duration, deadline: Arc<Mutex<Instant>>) -> Self {
+        let at = *lock_deadline(&deadline);
         Self {
             io,
             limit,
-            timer: Box::pin(tokio::time::sleep(limit)),
+            deadline,
+            timer: Box::pin(tokio::time::sleep_until(at)),
         }
     }
 
     fn moved(&mut self) {
         let deadline = Instant::now() + self.limit;
+        *lock_deadline(&self.deadline) = deadline;
         self.timer.as_mut().reset(deadline);
     }
 
-    /// What a pending read or write becomes: still pending, or timed out.
+    /// What a pending read, write or shutdown becomes: still pending, or
+    /// timed out.
     fn pending<R>(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<R>> {
-        match self.timer.as_mut().poll(cx) {
-            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
-            Poll::Pending => Poll::Pending,
+        loop {
+            if Poll::is_pending(&self.timer.as_mut().poll(cx)) {
+                return Poll::Pending;
+            }
+            // A stream sharing the deadline may have moved bytes since.
+            let deadline = *lock_deadline(&self.deadline);
+            if deadline <= Sleep::deadline(&self.timer) {
+                return Poll::Ready(Err(io::ErrorKind::TimedOut.into()));
+            }
+            self.timer.as_mut().reset(deadline);
         }
     }
+}
+
+fn lock_deadline(deadline: &Mutex<Instant>) -> MutexGuard<'_, Instant> {
+    Mutex::lock(deadline).unwrap_or_else(PoisonError::into_inner)
 }
 
 impl<T: AsyncRead + Unpin> AsyncRead for Idle<T> {
@@ -351,7 +387,11 @@ impl<T: AsyncWrite + Unpin> AsyncWrite for Idle<T> {
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.get_mut().io).poll_shutdown(cx)
+        let this = self.get_mut();
+        match Pin::new(&mut this.io).poll_shutdown(cx) {
+            Poll::Pending => this.pending(cx),
+            ready => ready,
+        }
     }
 }
 
@@ -871,6 +911,41 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("the idle tunnel's slot was never freed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_splice_ends_after_the_idle_timeout_even_half_closed() {
+        for half_closed in [false, true] {
+            let (client, mut client_peer) = tokio::io::duplex(64);
+            let (target, mut target_peer) = tokio::io::duplex(64);
+            let splice = tokio::spawn(splice_until_idle(client, target, IDLE_TIMEOUT));
+            client_peer.write_all(b"ping").await.unwrap();
+            let mut ping = [0; 4];
+            target_peer.read_exact(&mut ping).await.unwrap();
+            if half_closed {
+                // Only the target's direction is left, and the target stalls.
+                client_peer.shutdown().await.unwrap();
+                let mut eof = [0; 1];
+                assert_eq!(target_peer.read(&mut eof).await.unwrap(), 0);
+            }
+            let start = Instant::now();
+            let ended = tokio::time::timeout(2 * IDLE_TIMEOUT, splice)
+                .await
+                .unwrap_or_else(|_| panic!("half-closed {half_closed}: the splice never ended"));
+            let error = ended.unwrap().unwrap_err();
+            assert_eq!(
+                error.kind(),
+                io::ErrorKind::TimedOut,
+                "half-closed {half_closed}"
+            );
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed + Duration::from_secs(1) > IDLE_TIMEOUT
+                    && elapsed < IDLE_TIMEOUT + Duration::from_secs(1),
+                "half-closed {half_closed}: {elapsed:?}"
+            );
+            drop((client_peer, target_peer));
+        }
     }
 
     #[tokio::test(start_paused = true)]
