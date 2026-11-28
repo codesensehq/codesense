@@ -352,6 +352,19 @@ pub struct Filter {
     /// Only the rows spent on this story (a story id, e.g. `DEMO-5`; see each row's `story`). A
     /// session charged to more than one story keeps only its segments of this one.
     pub story: Option<String>,
+    /// Only the sessions whose session record names this team (exact match; the record's team,
+    /// not the team its usage was attributed to). A session with no record matches none.
+    pub team: Option<String>,
+    /// Only the sessions whose session record runs this agent: its exact `key@revision`, or its
+    /// key for every revision. A session with no record matches none.
+    pub agent: Option<String>,
+    /// Only the sessions this launcher launched directly (a handle or a session id, as
+    /// `launchedBy` reads in sessions(); a routine as `routine:<org>/<team>/<id>`, which also
+    /// matches a record in the older `routine <name>` form). A session with no record matches none.
+    pub launched_by: Option<String>,
+    /// Only the sessions of this work item (a `wi_` id, exact match). A session with no record
+    /// matches none.
+    pub work_item: Option<String>,
     /// The most rows to return, newest first. The totals still cover every row. Omitted: all.
     pub limit: Option<usize>,
     /// The `nextCursor` of the previous page: continue after the last row it returned. Pass the
@@ -371,6 +384,7 @@ fn cursor_key(filter: &Filter) -> u64 {
         &filter.session_id,
         &filter.cwd,
         filter.story.as_deref().map(|s| s.trim().to_lowercase()),
+        (&filter.team, &filter.agent, &filter.launched_by, &filter.work_item),
     )
         .hash(&mut h);
     h.finish()
@@ -1350,6 +1364,16 @@ impl UsageStore {
                     launch_session_id: r.get(19)?,
                     tab_session_id: r.get(20)?,
                     charge_from: r.get(21)?,
+                    record: if r.get(22)? {
+                        Some(RecordKeys {
+                            team: r.get(23)?,
+                            agent: r.get(24)?,
+                            launched_by: r.get(25)?,
+                            work_item: r.get(26)?,
+                        })
+                    } else {
+                        None
+                    },
                 }))
             })
             .map_err(db_err)?;
@@ -1363,6 +1387,9 @@ impl UsageStore {
                 unknown += 1;
                 continue;
             };
+            if !RecordKeys::match_filter(row.record.as_ref(), filter) {
+                continue;
+            }
             let acc = by_session
                 .entry((row.cli, row.session_id.clone(), row.charge_from))
                 .or_insert_with(|| Acc::new(row.at_ms));
@@ -1662,7 +1689,8 @@ fn usage_report_sql(by_session: bool) -> String {
                 COALESCE(r.session_id, e.attributed_launch_id),
                 (SELECT c.from_ms FROM session_story_charge c
                  WHERE c.tab_session_id = e.launch_session_id AND c.from_ms <= e.at_ms
-                 ORDER BY c.from_ms DESC LIMIT 1)
+                 ORDER BY c.from_ms DESC LIMIT 1),
+                r.session_id IS NOT NULL, r.team, r.agent, r.launched_by, r.work_item
          FROM attributed_usage e
          LEFT JOIN session_record r ON r.session_id = e.launch_session_id
          WHERE (?1 IS NULL OR e.day >= ?1)
@@ -1988,6 +2016,42 @@ struct StoredRow {
     tab_session_id: Option<String>,
     /// The start of the charge the event falls under; `None` before the first, or uncharged.
     charge_from: Option<i64>,
+    /// What the launch's session record says the attribution filters match; `None` when there
+    /// is no record.
+    record: Option<RecordKeys>,
+}
+
+/// The session record columns the attribution filters read.
+struct RecordKeys {
+    team: Option<String>,
+    agent: Option<String>,
+    launched_by: Option<String>,
+    work_item: Option<String>,
+}
+
+impl RecordKeys {
+    /// Whether a row whose session record holds `record` passes `filter`'s attribution keys. A
+    /// row with no record passes only a filter with none of them.
+    fn match_filter(record: Option<&RecordKeys>, filter: &Filter) -> bool {
+        let keyed = filter.team.is_some()
+            || filter.agent.is_some()
+            || filter.launched_by.is_some()
+            || filter.work_item.is_some();
+        let Some(record) = record else {
+            return !keyed;
+        };
+        let exact = |want: &Option<String>, have: &Option<String>| want.is_none() || want == have;
+        // An agent by its exact `key@revision`, or by its key for every revision.
+        let agent = filter.agent.as_deref().is_none_or(|want| {
+            record.agent.as_deref().is_some_and(|have| {
+                have == want || have.split_once('@').is_some_and(|(key, _)| key == want)
+            })
+        });
+        let launched_by = filter.launched_by.as_deref().is_none_or(|want| {
+            crate::commands::dashboard_launch::launcher_matches(record.launched_by.as_deref(), want)
+        });
+        exact(&filter.team, &record.team) && agent && launched_by && exact(&filter.work_item, &record.work_item)
+    }
 }
 
 /// Per-session running totals while the stored rows are folded in.
