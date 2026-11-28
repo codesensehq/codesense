@@ -62,7 +62,7 @@ beforeEach(() => {
 describe("DiffTileBody", () => {
   it("diffs its worktree against its base and shows the first changed file", () => {
     body();
-    expect(reads.changeset.at(-1)).toEqual([row.repo, "main", true]);
+    expect(reads.changeset.at(-1)).toEqual([row.repo, "main", true, 0]);
     expect(screen.getByTestId("diff-pane")).toHaveTextContent("README.md");
     fireEvent.click(screen.getByRole("button", { name: "src/a.ts" }));
     expect(screen.getByTestId("diff-pane")).toHaveTextContent("src/a.ts");

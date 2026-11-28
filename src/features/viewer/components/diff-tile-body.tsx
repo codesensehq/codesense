@@ -4,13 +4,18 @@
  * the side and the picked one in today's `SourceDiffPane`. The tab bar holds the rest: the
  * worktree picker, ‹ › (through `diffNavigatorOf`) and ⋯.
  *
- * It reads only while its tile shows it.
+ * It reads only while its tile shows it, and while shown it watches its worktree, so a commit or
+ * an edit there reads again.
  */
 import { useCallback, useEffect, useState } from "react";
 
 import type { DiffNavigator } from "@/shared/components/code-editor/CodeDiffReview";
+import { rootWatchKey } from "@/shared/lib/worktree-watch-key";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 
+import { useRemoteWatchNonce } from "../lib/use-remote-worktree-watch";
+import { useRepoWorktreeWatch } from "../lib/use-repo-worktree-watch";
 import { useSourceChangeset, useSourceFileRedline } from "../lib/use-source-diff";
 import { SourceDiffPane } from "./source-diff-overlay";
 import { diffKeyOfRow, useDiffWorktrees } from "./tile-tab-faces";
@@ -28,7 +33,14 @@ const STATUS_NOTE = "flex h-full items-center justify-center p-6 text-sm text-mu
 export function DiffTileBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const row = useDiffWorktrees().find((r) => diffKeyOfRow(r) === tileKey);
   const repo = row?.repo ?? "";
-  const { files, loading, error } = useSourceChangeset(repo, row?.baseRef, context.visible);
+  // Its own watch key: a worktree's change ticks the nonce, and a tick reads again.
+  const watchKey = rootWatchKey(tileKey);
+  useRepoWorktreeWatch(watchKey, row?.repo ?? null, context.visible);
+  const localNonce = useViewerStore((s) => s.worktreeChangedPath[watchKey]?.nonce ?? 0);
+  const remote = row?.repo.kind === "remote" ? row.repo : null;
+  const remoteNonce = useRemoteWatchNonce(remote?.machineId ?? null, remote?.handle ?? null);
+  const nonce = localNonce + remoteNonce;
+  const { files, loading, error } = useSourceChangeset(repo, row?.baseRef, context.visible, nonce);
   const [picked, setPicked] = useState<string | null>(null);
   const file = files?.find((f) => f.path === picked) ?? files?.[0];
   const { redline, error: redlineError } = useSourceFileRedline(
@@ -36,6 +48,7 @@ export function DiffTileBody({ tileKey, context }: { tileKey: string; context: T
     file?.path ?? null,
     file?.renamedFrom,
     row?.baseRef,
+    nonce,
   );
 
   const { reportLoading } = context;

@@ -2,8 +2,8 @@
 /**
  * The tile host's one mount site: with the tiles flag off it mounts nothing, so the team view
  * is today's; with it on it hosts the active team's foreground tree and mounts a viewer only
- * for a tile-ref leaf, once. A doc keeps the org root it mounted under across team and org
- * switches.
+ * for a tile-ref leaf, once, in its tile's tab frame. A doc or story body keeps the org root it
+ * mounted under across team and org switches.
  */
 import { act, render } from "@testing-library/react";
 import { readFileSync } from "fs";
@@ -30,6 +30,26 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
     },
   };
 });
+
+// The content kinds' bodies, each a marker: the mount test is about which body a key mounts.
+// The story body also counts its renders and shows the org root it was given.
+const stories = vi.hoisted(() => ({ renders: 0 }));
+vi.mock("@/features/shell/slots/dashboard-tile-body", () => ({
+  DashboardTileBody: ({ tileKey }: { tileKey: string }) => <div data-body-of={tileKey} />,
+  InboxTileBody: ({ tileKey }: { tileKey: string }) => <div data-body-of={tileKey} />,
+}));
+vi.mock("@/features/shell/right-pane/builtin-panels", () => ({
+  ScratchSlotBody: ({ panelId }: { panelId: string }) => <div data-body-of={panelId} />,
+}));
+vi.mock("@/features/viewer/components/story-tile-body", () => ({
+  StoryTileBody: ({ tileKey, orgRoot }: { tileKey: string; orgRoot: string }) => {
+    stories.renders += 1;
+    return <div data-body-of={tileKey} data-org-root={orgRoot} />;
+  },
+}));
+vi.mock("@/features/viewer/components/diff-tile-body", () => ({
+  DiffTileBody: ({ tileKey }: { tileKey: string }) => <div data-body-of={tileKey} />,
+}));
 
 /** Each team's foreground tree, by team key. */
 const store = vi.hoisted(() => ({ roots: {} as Record<string, unknown> }));
@@ -176,6 +196,57 @@ describe("the tile host mount", () => {
     };
     const { container } = await mount();
     expect(frames(container)).toEqual(["/orgs/acme/core/content/ok.html"]);
+  });
+
+  it("puts each tile-ref body under its tab bar, and no bar on a workspace leaf", async () => {
+    flag.on = true;
+    const { container } = await mount();
+    const doc = container.querySelector('[data-tile-body="doc:core/board.html"]');
+    expect(
+      doc?.querySelector('[role="tablist"] [data-tile-tab="doc:core/board.html"]'),
+    ).toBeTruthy();
+    expect(doc?.querySelector("[data-tile-tab-name]")?.textContent).toContain("board.html");
+    expect(container.querySelector('[data-tile-body="ws-1"] [role="tablist"]')).toBeNull();
+  });
+
+  it.each([
+    ["dashboard:team:acme:core/board", "dashboard:team:acme:core/board"],
+    ["story-page:DEMO-63", "story-page:DEMO-63"],
+    ["diff:source:wt-demo-63", "diff:source:wt-demo-63"],
+    ["notes:scratch", "tile:notes:scratch"],
+    ["inbox:acme", "inbox:acme"],
+  ])("mounts the %s body in its frame", async (key, marker) => {
+    flag.on = true;
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf(key)],
+      sizes: [50, 50],
+    };
+    const { container } = await mount();
+    const body = container.querySelector(`[data-tile-body="${key}"]`);
+    expect(body?.querySelector(`[data-tile-tab="${key}"]`)).toBeTruthy();
+    expect(body?.querySelectorAll(`[data-body-of="${marker}"]`)).toHaveLength(1);
+  });
+
+  it("an org switch keeps a story body on the org root it mounted under, with no render", async () => {
+    flag.on = true;
+    const story = "story-page:DEMO-63";
+    const tree: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf(story)],
+      sizes: [50, 50],
+    };
+    store.roots = { "acme:core": tree, "globex:core": tree };
+    const { container, rerender } = await mount();
+    const body = container.querySelector(`[data-body-of="${story}"]`);
+    expect(body?.getAttribute("data-org-root")).toBe("/orgs/acme");
+    stories.renders = 0;
+    rerender(<TileHostMount teamKey="globex:core" />);
+    expect(container.querySelector(`[data-body-of="${story}"]`)).toBe(body);
+    expect(body?.getAttribute("data-org-root")).toBe("/orgs/acme");
+    expect(stories.renders).toBe(0);
   });
 
   it("is listed among the tiles flag sites", () => {

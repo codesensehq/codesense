@@ -6,17 +6,23 @@
  * frame loads once. A workspace leaf stays in today's team view, so no terminal gets a second
  * xterm; the host draws nothing over it and takes no pointer input there.
  *
- * Bodies come from the kinds below. The terminal kind is listed but matches no leaf until
- * workspace leaves move into the host.
+ * Bodies come from the kinds below: the doc body and the content kinds of `tileBodyKinds` (a
+ * dashboard, a story page, a diff, Notes, the Inbox). The terminal kind is listed but matches no
+ * leaf until workspace leaves move into the host.
  *
- * A doc key names no org, so a doc body resolves its file against the org that is active when
- * it first mounts and keeps that root: a team or org switch never re-renders or reloads it. While
+ * A doc or story key names no org, so its body resolves against the org that is active when it
+ * first mounts and keeps that root: a team or org switch never re-renders or reloads it. While
  * the active team or its org root is unknown the host stays mounted with no tree, so every kept
  * body stays mounted, hidden.
+ *
+ * Each tile-ref body sits in its tile's tab frame, whose bar shows for one tab or five. The
+ * window keeps each cell's tabs (`use-cell-tabs.ts`); until a tab is placed into a cell, each
+ * holds one.
  */
 import { createContext, memo, useContext, useEffect, useState, type ReactNode } from "react";
 
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
+import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 import { join } from "@/shared/lib/path";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
@@ -24,6 +30,9 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
+
+import { tileBodyKinds, type TileBodyKind } from "./tile-body-kinds";
+import { useCellTabs } from "./use-cell-tabs";
 
 /** The window's pins. Empty until pins reach the window. */
 const PINS: ReadonlySet<string> = new Set();
@@ -92,12 +101,23 @@ const DocFrame = memo(function DocFrame({
   );
 });
 
+/** A content kind's body on the org root it first mounted under, as a doc body keeps its own. */
+function onFirstOrgRoot(Body: TileBodyKind["Body"]): BodyKind["Body"] {
+  const Pinned = memo(Body);
+  return function FirstOrgRootBody({ tileKey, context }) {
+    const live = useContext(OrgRootContext);
+    const [orgRoot] = useState(live);
+    return <Pinned tileKey={tileKey} context={context} orgRoot={orgRoot} />;
+  };
+}
+
 const KINDS: readonly BodyKind[] = [
   {
     matches: (key) => docRef(key) !== null && /\.html?$/i.test(key),
     Body: DocBody,
     skeleton: <div data-tile-skeleton="doc" className="h-full w-full bg-muted/40" />,
   },
+  ...tileBodyKinds.map((kind) => ({ ...kind, Body: onFirstOrgRoot(kind.Body) })),
   {
     // Workspace leaves render in the team view for now.
     matches: () => false,
@@ -109,6 +129,12 @@ const bodyKindOf = (key: string) => KINDS.find((kind) => kind.matches(key));
 const renderSkeleton = (key: string) => bodyKindOf(key)?.skeleton ?? null;
 /** The overlay's dividers take no input: the team view commits sizes. */
 const ignoreSizes = () => {};
+
+/** A tile-ref body in its tile's tab frame; a workspace leaf, drawn by the team view, has none. */
+function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+  if (!bodyKindOf(tileKey)) return <>{children}</>;
+  return <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>;
+}
 
 /** Whether tiles are on this session; false until the boot value is read. */
 function useTilesOn(): boolean {
@@ -138,6 +164,7 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
   );
   const orgSlug = teamKey ? parseTeamKey(teamKey).orgSlug : null;
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
+  const tabs = useCellTabs();
   return (
     // Over the content area; only a shown tile-ref body takes pointer input.
     <div
@@ -145,14 +172,18 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <OrgRootContext.Provider value={orgRoot}>
-        <TileHost
-          // No tree until the org root is known, so no body mounts against a missing root.
-          node={orgRoot ? root : null}
-          renderBody={renderBody}
-          renderSkeleton={renderSkeleton}
-          onSizesCommit={ignoreSizes}
-          pins={PINS}
-        />
+        <TileTabsContext.Provider value={tabs}>
+          <TileHost
+            // No tree until the org root is known, so no body mounts against a missing root.
+            node={orgRoot ? root : null}
+            renderBody={renderBody}
+            renderSkeleton={renderSkeleton}
+            wrapBody={TabFrame}
+            cellTabs={tabs.cells}
+            onSizesCommit={ignoreSizes}
+            pins={PINS}
+          />
+        </TileTabsContext.Provider>
       </OrgRootContext.Provider>
     </div>
   );
