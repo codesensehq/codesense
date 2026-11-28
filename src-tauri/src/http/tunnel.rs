@@ -791,6 +791,35 @@ mod tests {
         String::from_utf8(read).unwrap()
     }
 
+    /// Awaits `ended`, which must take `limit`: not done before it, done
+    /// within a second after.
+    async fn ends_after<F: Future>(limit: Duration, ended: F) -> F::Output {
+        let start = Instant::now();
+        let output = tokio::time::timeout(limit + Duration::from_secs(1), ended)
+            .await
+            .unwrap_or_else(|_| panic!("not done a second after {limit:?}"));
+        assert!(start.elapsed() >= limit, "done after {:?}", start.elapsed());
+        output
+    }
+
+    /// Reads `client` until the server closes it.
+    async fn read_all(client: &mut DuplexStream) -> Vec<u8> {
+        let mut read = Vec::new();
+        client.read_to_end(&mut read).await.unwrap();
+        read
+    }
+
+    /// Waits for every one of the listener's tunnel slots to be free.
+    async fn all_slots_free(slots: &Semaphore) {
+        for _ in 0..10 {
+            if slots.available_permits() == MAX_TUNNELS {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("a closed tunnel's slot was never freed");
+    }
+
     #[tokio::test]
     async fn another_localhost_port_is_spliced_byte_for_byte() {
         let (api, _, _) = api();
@@ -884,19 +913,8 @@ mod tests {
             .write_all(format!("CONNECT localhost:{PORT} HTTP/1.1\r\n").as_bytes())
             .await
             .unwrap();
-        let start = Instant::now();
-        let mut read = Vec::new();
-        let early = HEAD_TIMEOUT - Duration::from_millis(100);
-        assert!(
-            tokio::time::timeout(early, client.read_to_end(&mut read))
-                .await
-                .is_err(),
-            "still open before the head timeout"
-        );
-        client.read_to_end(&mut read).await.unwrap();
+        let read = ends_after(HEAD_TIMEOUT, read_all(&mut client)).await;
         assert!(read.is_empty(), "{read:?}");
-        assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
-        assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
     }
 
     #[tokio::test(start_paused = true)]
@@ -908,18 +926,7 @@ mod tests {
         );
         client.write_all(request.as_bytes()).await.unwrap();
         assert_eq!(statuses(&read_head(&mut client).await), [200]);
-        let start = Instant::now();
-        let mut read = Vec::new();
-        let early = HEAD_TIMEOUT - Duration::from_millis(100);
-        assert!(
-            tokio::time::timeout(early, client.read_to_end(&mut read))
-                .await
-                .is_err(),
-            "still open before the head timeout"
-        );
-        client.read_to_end(&mut read).await.unwrap();
-        assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
-        assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
+        ends_after(HEAD_TIMEOUT, read_all(&mut client)).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -938,25 +945,8 @@ mod tests {
         assert_eq!(statuses(&read_head(&mut client).await), [200]);
         assert_eq!(statuses(&read_head(&mut client).await), [200]);
         assert_eq!(slots.available_permits(), MAX_TUNNELS - 1);
-        let start = Instant::now();
-        let mut read = Vec::new();
-        let early = HEAD_TIMEOUT - Duration::from_millis(100);
-        assert!(
-            tokio::time::timeout(early, client.read_to_end(&mut read))
-                .await
-                .is_err(),
-            "still open before the head timeout"
-        );
-        client.read_to_end(&mut read).await.unwrap();
-        assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
-        assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
-        for _ in 0..10 {
-            if slots.available_permits() == MAX_TUNNELS {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-        panic!("the idle tunnel's slot was never freed");
+        ends_after(HEAD_TIMEOUT, read_all(&mut client)).await;
+        all_slots_free(&slots).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -982,13 +972,7 @@ mod tests {
         );
         assert_eq!(statuses(&read), [200, 403], "{read}");
         assert!(read.contains("connection: close\r\n"), "{read}");
-        for _ in 0..10 {
-            if slots.available_permits() == MAX_TUNNELS {
-                return;
-            }
-            tokio::task::yield_now().await;
-        }
-        panic!("the refused tunnel's slot was never freed");
+        all_slots_free(&slots).await;
     }
 
     #[tokio::test(start_paused = true)]
@@ -1006,21 +990,11 @@ mod tests {
                 let mut eof = [0; 1];
                 assert_eq!(target_peer.read(&mut eof).await.unwrap(), 0);
             }
-            let start = Instant::now();
-            let ended = tokio::time::timeout(2 * IDLE_TIMEOUT, splice)
-                .await
-                .unwrap_or_else(|_| panic!("half-closed {half_closed}: the splice never ended"));
-            let error = ended.unwrap().unwrap_err();
+            let error = ends_after(IDLE_TIMEOUT, splice).await.unwrap().unwrap_err();
             assert_eq!(
                 error.kind(),
                 io::ErrorKind::TimedOut,
                 "half-closed {half_closed}"
-            );
-            let elapsed = start.elapsed();
-            assert!(
-                elapsed + Duration::from_secs(1) > IDLE_TIMEOUT
-                    && elapsed < IDLE_TIMEOUT + Duration::from_secs(1),
-                "half-closed {half_closed}: {elapsed:?}"
             );
             drop((client_peer, target_peer));
         }
