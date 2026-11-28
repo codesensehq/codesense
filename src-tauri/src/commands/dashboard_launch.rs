@@ -4336,9 +4336,11 @@ fn write_launch_record_resolving<F, Fut>(
         let session_result = await_blocking("launch_record.session", move || {
             let path = session_path?;
             let mut session_record = session_record;
-            // The root launcher an agent launcher's record holds, read as this record is written.
-            crate::work_item::RootFrom::settle(root, &crate::session_usage::UsageStore::open(&path)?, &mut session_record);
-            crate::session_usage::record::persist_record_in(&path, &session_record)?;
+            // The root launcher an agent launcher's record holds, read as this record is written,
+            // on the one store both use.
+            let store = crate::session_usage::UsageStore::open(&path)?;
+            crate::work_item::RootFrom::settle(root, &store, &mut session_record);
+            crate::session_usage::record::persist_record_on(&store, &path, &session_record)?;
             Ok::<_, String>(session_record)
         }).await;
         match session_result {

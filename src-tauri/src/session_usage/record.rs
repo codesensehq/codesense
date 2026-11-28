@@ -31,6 +31,18 @@ pub(crate) fn persist_record_in(
     result
 }
 
+/// [`persist_record_in`] on a store already opened at `path`.
+pub(crate) fn persist_record_on(
+    store: &UsageStore,
+    path: &std::path::Path,
+    record: &SessionRecord,
+) -> Result<(), String> {
+    let pending = begin_record_write(path, &record.session_id);
+    let result = UsageStore::write_session_record(store, record);
+    pending.finish(result.is_ok());
+    result
+}
+
 pub(super) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS session_record (
     session_id        TEXT PRIMARY KEY,
