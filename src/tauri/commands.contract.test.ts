@@ -47,8 +47,9 @@ const invokePattern = /invoke\s*(?:<[^>]*>)?\s*\(\s*["']([a-z0-9_]+)["']/g;
 // `gif::settings` hosts the GIF search settings and key commands.
 // `flags` hosts the release flags' boot-value commands.
 // `windows` hosts the window commands; `windows::commands` hosts the window registry's.
+// `groups::commands` hosts the group store's commands (group files and window pins).
 const handlerPattern =
-  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows)(?:::\w+)*::(\w+)/g;
+  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands)(?:::\w+)*::(\w+)/g;
 // The same pattern held to a whole `generate_handler!` entry, so `zz_commands::foo` can't
 // pass through its `commands::foo` substring. No `g` flag: `.test()` with `g` is stateful.
 const handlerEntryPattern = new RegExp(`^(?:${handlerPattern.source})$`);
