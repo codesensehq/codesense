@@ -156,7 +156,7 @@ axum = "0.8"
 # (axum::serve has no upgrade for them). Both already come in through axum.
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio", "service"] }
-utoipa = { version = "5", features = ["axum_extras"] }
+utoipa = { version = "6", features = ["axum_extras"] }
 dashmap = "6"
 # The terminal-server tray capability's probe loads the AppIndicator library the tray needs,
 # by the names its own loader tries (libappindicator-sys, the same version). For every target,
