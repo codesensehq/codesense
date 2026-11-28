@@ -2644,6 +2644,35 @@ pub(crate) mod tests {
         assert_eq!(format!("{ours:?}"), format!("{mcp:?}"));
     }
 
+    /// The attribution keys are sessionUsage args, parsed like the MCP tool's input.
+    #[test]
+    fn the_attribution_args_parse_into_the_usage_filter() {
+        let usage = json!({
+            "team": "delivery",
+            "agent": "acme/agents/story-lead@1",
+            "launchedBy": "routine:acme/ops/weekly",
+            "workItem": "wi_00000000000000a1",
+        });
+        let ours: crate::session_usage::Filter = strict(usage.clone(), query_args("sessionUsage")).unwrap();
+        let mcp: crate::session_usage::Filter = serde_json::from_value(usage).unwrap();
+        assert_eq!(ours.team.as_deref(), Some("delivery"));
+        assert_eq!(ours.agent.as_deref(), Some("acme/agents/story-lead@1"));
+        assert_eq!(ours.launched_by.as_deref(), Some("routine:acme/ops/weekly"));
+        assert_eq!(ours.work_item.as_deref(), Some("wi_00000000000000a1"));
+        assert_eq!(format!("{ours:?}"), format!("{mcp:?}"));
+    }
+
+    /// A viewer cannot filter by work item unless the dashboard shares it.
+    #[tokio::test]
+    async fn a_work_item_filter_needs_the_work_item_field() {
+        let q = find(CATALOG, "sessionUsage").unwrap();
+        let got = (q.run)(LiveCtx::default(), call(json!({"workItem": "wi_00000000000000a1"}))).await;
+        assert!(
+            matches!(&got, Err(QueryError::InvalidArgs(e)) if e.contains("workItem")),
+            "{got:?}"
+        );
+    }
+
     /// Review S1: the dashboard fixes `queryContext`'s scope; the viewer only narrows.
     #[test]
     fn query_context_is_fixed_to_the_dashboards_team_and_fields() {
