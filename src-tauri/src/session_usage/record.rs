@@ -105,8 +105,11 @@ pub struct SessionRecord {
     /// before it was kept. A restore keeps the first one recorded.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub work_item: Option<String>,
-    /// Who the session's launch chain started from, as `<kind>:<id>`: `person:<principal>`,
-    /// `routine:<key>` or `foreman:<session>`. Inherited from the launching session's record at
+    /// Who the session's launch chain started from, as `<kind>:<id>`: `person:<id>`,
+    /// `routine:<key>` or `foreman:<session>`. A person's id is their principal when the launch
+    /// knew it, else the launcher `launched_by` names (a dashboard or a shell's handle; always so
+    /// in the back-fill), so one person can have more than one root and a consumer that groups by
+    /// person must not assume one id space. Inherited from the launching session's record at
     /// launch, never walked; an older record has it from the one back-fill. `None` with the
     /// reason in `unavailable.rootLauncher` when it is not known.
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -25,15 +25,15 @@ To narrow it, pass `story` (`"LL-233"` keeps only that story's sessions, and the
 To narrow it by who ran it, pass `team`, `agent`, `launchedBy` or `workItem`. Each is an exact match on the session's record, the one its launch wrote:
 
 - **`team`**: the team the session was launched in.
-- **`agent`**: the agent it ran, as `key@revision`, or a key alone for every revision.
-- **`launchedBy`**: the session that launched it directly, by handle or session id. A routine is `routine:<org>/<team>/<id>`, and also matches a session recorded under the routine's name by an older CodeSense.
+- **`agent`**: the agent it ran, as its exact `key@revision`. A key alone matches no revision.
+- **`launchedBy`**: the session that launched it directly, by handle or session id. A session id still matches after that launcher has ended. A routine is `routine:<org>/<team>/<id>`, and also matches a session recorded under the routine's name by an older CodeSense.
 - **`workItem`**: the work item it belongs to, a `wi_` id.
 
-A session with no record (a CLI started by hand outside a CodeSense launch) matches none of them. Add up the per-team totals and the sessions with no team, and you get the unfiltered total.
+A session with no record (one that ran before CodeSense kept session records) matches none of them. Add up the per-team totals and the sessions with no team, and you get the unfiltered total.
 
 ### Where a session's launch started
 
-A session's record (the `session_read` MCP tool) carries `rootLauncher`: who its chain of launches started from, as `person:<principal>`, `routine:<key>` or `foreman:<session id>`. A worker gets the root of the agent that launched it, so a person's lead and every session below it share one root. When the root isn't known, `rootLauncher` is absent and `unavailable.rootLauncher` gives the reason:
+A session's record (the `session_read` MCP tool) carries `rootLauncher`: who its chain of launches started from, as `person:<id>`, `routine:<key>` or `foreman:<session id>`. A `person:` root is the person's principal when CodeSense knows who launched it, and otherwise the launcher the record names, such as a dashboard or a shell's handle. Records the back-fill gave a root always use the launcher. So one person can have more than one `person:` root, and a report that groups by person must not assume the ids share one form. A worker gets the root of the agent that launched it, so a person's lead and every session below it share one root. When the root isn't known, `rootLauncher` is absent and `unavailable.rootLauncher` gives the reason:
 
 - **`launcher cycle`**: the chain of launches repeats, or runs back more than eight launches.
 - **`parent not recorded`**: the session that launched it has no record on this Mac, for example a tab on another machine.

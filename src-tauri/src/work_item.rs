@@ -133,6 +133,7 @@ fn foreman_root(session_id: &str) -> String {
 /// The root launcher a launch by `launched_by` is, when that launcher is a root (not an agent):
 /// a routine, by its `routine:<key>`, in either recorded form; else the `person` who launched
 /// it, by their principal; else the launcher itself as the person, unless it only names the app.
+/// The two person forms share the `person:` kind and not one id space.
 pub(crate) fn classify_launcher(launched_by: Option<&str>, person: Option<&str>) -> Result<String, &'static str> {
     let launcher = launched_by.map(str::trim).filter(|l| !str::is_empty(l));
     if let Some(routine) = launcher.and_then(crate::commands::dashboard_launch::routine_of_launcher) {
