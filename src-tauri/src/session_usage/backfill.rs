@@ -9,8 +9,12 @@ use rusqlite::params;
 use super::record::SessionRecord;
 use super::{db_err, UsageStore};
 
-/// The marker table: one row per back-fill a store has had.
-pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS session_record_backfill (name TEXT PRIMARY KEY);";
+/// The marker table, one row per back-fill a store has had, and the index the launch-chain walk
+/// reads a reused handle's holder by.
+pub(super) const SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS session_record_backfill (name TEXT PRIMARY KEY);
+CREATE INDEX IF NOT EXISTS session_record_by_handle ON session_record (handle);
+";
 
 /// The root launcher back-fill's marker row.
 const ROOT_LAUNCHER: &str = "root_launcher";
@@ -18,16 +22,14 @@ const ROOT_LAUNCHER: &str = "root_launcher";
 /// Back-fill `store`'s older records once, in one transaction with the marker. Usage rows and
 /// prices are not touched.
 pub(super) fn run(store: &UsageStore) -> Result<(), String> {
+    // A store that has had the back-fill never takes the write lock for it.
+    if done(&store.conn)? {
+        return Ok(());
+    }
     let tx = rusqlite::Transaction::new_unchecked(&store.conn, rusqlite::TransactionBehavior::Immediate)
         .map_err(db_err)?;
-    let done: bool = tx
-        .query_row(
-            "SELECT EXISTS (SELECT 1 FROM session_record_backfill WHERE name = ?1)",
-            params![ROOT_LAUNCHER],
-            |r| r.get(0),
-        )
-        .map_err(db_err)?;
-    if done {
+    // Another open may have run it while this one waited for the lock.
+    if done(&tx)? {
         return Ok(());
     }
     // Oldest first: each record is walked on its own, so the order changes no result.
@@ -70,4 +72,15 @@ pub(super) fn run(store: &UsageStore) -> Result<(), String> {
     )
     .map_err(db_err)?;
     rusqlite::Transaction::commit(tx).map_err(db_err)
+}
+
+/// Whether the store has had the root launcher back-fill.
+fn done(conn: &rusqlite::Connection) -> Result<bool, String> {
+    rusqlite::Connection::query_row(
+        conn,
+        "SELECT EXISTS (SELECT 1 FROM session_record_backfill WHERE name = ?1)",
+        params![ROOT_LAUNCHER],
+        |r| r.get(0),
+    )
+    .map_err(db_err)
 }
