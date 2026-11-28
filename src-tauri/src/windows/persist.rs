@@ -116,7 +116,7 @@ impl AppSink {
 impl PersistSink for AppSink {
     fn state_dir(&self) -> Option<PathBuf> {
         let app = OnceLock::get(&self.app)?;
-        let file = crate::commands::system::app_state_file(app).ok()?;
+        let file = Result::ok(crate::commands::system::app_state_file(app))?;
         Path::parent(&file).map(Path::to_path_buf)
     }
 
@@ -230,8 +230,7 @@ pub enum PersistedKind {
 }
 
 pub fn window_kind(window: &PersistedWindow) -> PersistedKind {
-    serde_json::from_value(Value::String(String::clone(&window.kind)))
-        .unwrap_or(PersistedKind::Unknown)
+    serde_json::from_value(Value::String(window.kind.clone())).unwrap_or(PersistedKind::Unknown)
 }
 
 fn empty_file() -> WindowsFile {
@@ -262,8 +261,14 @@ pub enum ReadSource {
 /// never read. Two windows naming one `layoutRef` in a section: the first by label keeps it.
 pub fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
     let (mut file, source) = match std::fs::read(Path::join(dir, FILE_NAME)) {
+        // A `.bak` without its main file means the main file was lost, not never written.
         Err(e) if std::io::Error::kind(&e) == io::ErrorKind::NotFound => {
-            (empty_file(), ReadSource::Missing)
+            if Path::exists(&Path::join(dir, BAK_NAME)) {
+                log::warn!(target: "windows", "{FILE_NAME} is missing beside its backup");
+                read_bak(dir)
+            } else {
+                (empty_file(), ReadSource::Missing)
+            }
         }
         Err(e) => {
             log::warn!(target: "windows", "{FILE_NAME} unreadable: {e}");
@@ -298,11 +303,11 @@ fn dedupe_layout_refs(section: &mut ProfileSection) {
             Slot::Read(w) => Some(w),
             Slot::Raw(_) => None,
         }));
-    order.sort_by(|a, b| String::cmp(&a.label, &b.label));
+    order.sort_by(|a, b| std::cmp::Ord::cmp(&a.label, &b.label));
     let mut seen = BTreeSet::new();
     for window in order {
         if let Some(layout) = &window.layout_ref {
-            if !BTreeSet::insert(&mut seen, String::clone(layout)) {
+            if !BTreeSet::insert(&mut seen, layout.clone()) {
                 log::warn!(target: "windows", "{} shares a Layout; cleared", window.label);
                 window.layout_ref = None;
             }
@@ -318,7 +323,7 @@ fn write_windows_file(sink: &dyn PersistSink, dir: &Path, file: &WindowsFile) ->
     let mut bytes = serde_json::to_vec_pretty(file).map_err(io::Error::other)?;
     Vec::push(&mut bytes, b'\n');
     let main = Path::join(dir, FILE_NAME);
-    let current = std::fs::read(&main).ok();
+    let current = Result::ok(std::fs::read(&main));
     if current.as_deref() == Some(&bytes[..]) {
         return Ok(());
     }
@@ -367,7 +372,15 @@ fn update_section(
     let Some(dir) = PersistSink::state_dir(sink) else {
         return Ok(false);
     };
-    let (mut file, _) = read_windows_file(&dir);
+    let (mut file, source) = read_windows_file(&dir);
+    // Only boot recovers: a write that started from `.bak` or an empty file would undo the
+    // last change and drop the other profiles' sections.
+    if !matches!(source, ReadSource::Main | ReadSource::Missing) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "windows.json was not read cleanly; nothing written until the next launch recovers it",
+        ));
+    }
     let key = Principal::as_str(principal).to_owned();
     let slot = file
         .profiles
@@ -411,7 +424,7 @@ pub fn write_section(
 fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
     let mut returning: BTreeSet<ItemKey> =
         Iterator::collect(section.returning.iter().filter_map(|r| match r {
-            Slot::Read(r) => Some(ItemKey::clone(&r.key)),
+            Slot::Read(r) => Some(r.key.clone()),
             Slot::Raw(_) => None,
         }));
     let mut moved = 0;
@@ -427,7 +440,7 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
         for key in keys {
             let Slot::Read(key) = key else { continue };
             moved += 1;
-            if BTreeSet::insert(&mut returning, ItemKey::clone(&key)) {
+            if BTreeSet::insert(&mut returning, key.clone()) {
                 *seq += 1;
                 Vec::push(
                     &mut section.returning,
@@ -460,12 +473,16 @@ const UNRECOVERABLE_NOTICE: &str =
     "Saved windows couldn't be read. Items that were open in other windows didn't reopen.";
 
 fn gone_notice(keys: &[ItemKey]) -> String {
-    let names: Vec<&str> = Iterator::collect(keys.iter().take(3).map(|k| String::as_str(&k.id)));
+    let names: Vec<&str> = Iterator::collect(
+        keys.iter()
+            .take(3)
+            .map(|k| std::string::String::as_str(&k.id)),
+    );
     let more = keys.len().saturating_sub(3);
     let tail = if more > 0 {
         format!(" and {more} more")
     } else {
-        String::new()
+        std::string::String::new()
     };
     format!(
         "Saved windows of a removed profile were dropped: {}{tail}. The files are unchanged.",
@@ -480,13 +497,13 @@ fn section_keys(section: &Slot<ProfileSection>) -> Vec<ItemKey> {
     };
     let held = section.windows.iter().flat_map(|w| match w {
         Slot::Read(w) => Iterator::collect::<Vec<_>>(w.items.iter().filter_map(|k| match k {
-            Slot::Read(k) => Some(ItemKey::clone(k)),
+            Slot::Read(k) => Some(k.clone()),
             Slot::Raw(_) => None,
         })),
         Slot::Raw(_) => Vec::new(),
     });
     let returning = section.returning.iter().filter_map(|r| match r {
-        Slot::Read(r) => Some(ItemKey::clone(&r.key)),
+        Slot::Read(r) => Some(r.key.clone()),
         Slot::Raw(_) => None,
     });
     Iterator::collect(held.chain(returning))
@@ -518,13 +535,15 @@ fn boot_locked(locked: &mut Locked<'_>) {
         log::info!(target: "windows", "no active profile: boot returns nothing");
         return;
     };
-    let mut changed = source == ReadSource::Bak;
+    // A recovered or unreadable file is rewritten now, so this session's writes start from a
+    // main file that parses.
+    let mut changed = matches!(source, ReadSource::Bak | ReadSource::Unrecoverable);
     if let Some(known) = PersistSink::known_principals(sink) {
         let known: BTreeSet<&str> = Iterator::collect(known.iter().map(Principal::as_str));
         let gone: Vec<String> = Iterator::collect(
             file.profiles
                 .keys()
-                .filter(|p| !known.contains(String::as_str(p)))
+                .filter(|p| !known.contains(std::string::String::as_str(p)))
                 .cloned(),
         );
         for p in gone {
@@ -577,7 +596,7 @@ pub fn main_state_applied(host: &impl MoveHost, registry: &WindowRegistry) -> Ma
                 .returning
                 .iter()
                 .filter_map(|r| match r {
-                    Slot::Read(r) => Some(ItemKey::clone(&r.key)),
+                    Slot::Read(r) => Some(r.key.clone()),
                     Slot::Raw(_) => None,
                 })
                 .filter(|k| Locked::item_owner(&locked, k) == MAIN_LABEL),
@@ -630,7 +649,7 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
             Slot::Read(w) => {
                 let live = Iterator::any(&mut satellites.iter(), |s| s.label == w.label);
                 if live {
-                    BTreeMap::insert(&mut old, String::clone(&w.label), w);
+                    BTreeMap::insert(&mut old, w.label.clone(), w);
                 } else if window_kind(&w) == PersistedKind::Unknown || !Vec::is_empty(&w.items) {
                     Vec::push(&mut kept, Slot::Read(w));
                 }
@@ -656,7 +675,7 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
         Vec::push(
             &mut section.windows,
             Slot::Read(PersistedWindow {
-                label: String::clone(&s.label),
+                label: s.label.clone(),
                 kind: SATELLITE_KIND.to_owned(),
                 layout_ref: s.layout_ref.clone(),
                 items,
@@ -680,7 +699,7 @@ pub fn quit_write(registry: &WindowRegistry) {
     };
     let satellites = Locked::satellite_records(&locked);
     let outcome = update_section(&*sink, &principal, |section, _| {
-        let before = ProfileSection::clone(section);
+        let before = section.clone();
         rewrite_windows(section, &satellites);
         *section != before
     });
@@ -1031,8 +1050,85 @@ mod writer {
         sink.put_raw(FILE_NAME, b"{ not json");
         let (reg, _) = reg(&sink, &[("pane-2", None, &[tab("b.md")])]);
         quit_write(&reg);
-        assert_eq!(sink.bytes(BAK_NAME), Some(good), ".bak kept byte for byte");
+        assert_eq!(
+            sink.bytes(BAK_NAME),
+            Some(good.clone()),
+            ".bak kept byte for byte"
+        );
+        boot(&reg);
+        assert_eq!(
+            sink.bytes(BAK_NAME),
+            Some(good),
+            "the boot recovery keeps it too"
+        );
         assert!(parse(&sink.bytes(FILE_NAME).unwrap()).is_ok());
+    }
+
+    /// Two profiles on disk after a clean boot under A, with `.bak` holding the same.
+    fn booted_with_two_profiles() -> (Arc<Fake>, WindowRegistry, Vec<u8>) {
+        let sink = Fake::new("A");
+        let b = section(&[("pane-b", None, &[tab("b.md")])], &[]);
+        sink.put(
+            FILE_NAME,
+            &file_of(0, serde_json::json!({ "A": section(&[], &[]), "B": b })),
+        );
+        let good = sink.bytes(FILE_NAME).unwrap();
+        sink.put_raw(BAK_NAME, &good);
+        let (reg, _, _) = launch(&sink);
+        assert_eq!(
+            sink.write_count(),
+            0,
+            "a clean boot with nothing to return writes nothing"
+        );
+        (sink, reg, good)
+    }
+
+    fn a_mid_session_write(sink: &Arc<Fake>) -> io::Result<()> {
+        write_section(&**sink, &Principal::from("A"), |section| {
+            section
+                .windows
+                .push(Slot::Raw(serde_json::json!({ "label": "pane-x" })));
+        })
+    }
+
+    #[test]
+    fn a_mid_session_read_error_aborts_the_write() {
+        let (sink, _reg, good) = booted_with_two_profiles();
+        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
+        std::fs::create_dir(sink.path(FILE_NAME)).unwrap();
+        assert!(a_mid_session_write(&sink).is_err());
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+    }
+
+    #[test]
+    fn a_mid_session_bad_parse_aborts_the_write() {
+        let (sink, _reg, good) = booted_with_two_profiles();
+        sink.put_raw(FILE_NAME, b"{ not json");
+        assert!(a_mid_session_write(&sink).is_err());
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(sink.bytes(FILE_NAME), Some(b"{ not json".to_vec()));
+        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+    }
+
+    #[test]
+    fn a_mid_session_bak_only_aborts_the_write_and_the_next_boot_recovers() {
+        let (sink, _reg, good) = booted_with_two_profiles();
+        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
+        assert!(a_mid_session_write(&sink).is_err());
+        assert_eq!(sink.write_count(), 0);
+        assert_eq!(
+            sink.bytes(FILE_NAME),
+            None,
+            "no empty file replaces the lost one"
+        );
+        let next = sink.reboot("A");
+        let (_, _, applied) = launch(&next);
+        assert_eq!(applied.notices, vec![BAK_NOTICE.to_owned()]);
+        assert_eq!(
+            next.file()["profiles"]["B"],
+            serde_json::from_slice::<Value>(&good).unwrap()["profiles"]["B"]
+        );
     }
 
     #[test]

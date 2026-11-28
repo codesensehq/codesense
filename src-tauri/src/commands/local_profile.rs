@@ -289,15 +289,12 @@ impl LocalProfileState {
     /// Every local profile's principal; `None` while the list can't be read or its metadata
     /// recovery is pending (a pending import may still add a profile).
     pub fn known_principals(&self) -> Option<Vec<Principal>> {
-        let profiles = self.published().ok()?;
+        let profiles = Result::ok(self.published())?;
         if !profiles.recovery_complete {
             return None;
         }
         Some(Iterator::collect(
-            profiles
-                .profiles
-                .values()
-                .map(|p| Principal::clone(&p.principal)),
+            profiles.profiles.values().map(|p| p.principal.clone()),
         ))
     }
     pub fn snapshot(&self) -> Result<PrivateAuthoritySnapshot, String> {
