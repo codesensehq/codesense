@@ -174,7 +174,7 @@ fn the_back_fill_never_mints_a_work_item() {
     let path = dir.path().join("usage.sqlite");
     let mut rows = old_rows();
     let mut tracked = old("s-tracked", "tracked", Some("person-1"), None, 1_100);
-    tracked.work_item = Some("wi_0123456789abcdef0123456789abcdef".into());
+    tracked.work_item = Some("wi_0123456789abcdef".into());
     rows.push(tracked.clone());
     old_store(&path, &rows);
     let got = records(&UsageStore::open(&path).unwrap());
