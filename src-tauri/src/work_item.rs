@@ -234,10 +234,10 @@ pub(crate) fn launcher_of(
 }
 
 /// An older record's root launcher, by its launch chain ([`launcher_of`]), for the one
-/// back-fill. The Foreman, a routine and a record that already has a root end the walk; a
-/// launcher that resolves to no record is classified as a root, unless the record names a
-/// launcher tab this Mac has no record of. A repeated session or a chain longer than
-/// [`MAX_HOPS`] launches is a [`LAUNCHER_CYCLE`].
+/// back-fill. The Foreman and a routine end the walk; a launcher that resolves to no record is
+/// classified as a root, unless the record names a launcher tab this Mac has no record of. A
+/// repeated session or a chain longer than [`MAX_HOPS`] launches is a [`LAUNCHER_CYCLE`]. Roots
+/// already stored are not inherited, so the hop limit holds for every record.
 pub(crate) fn walk_root_launcher(
     store: &crate::session_usage::UsageStore,
     record: &crate::session_usage::record::SessionRecord,
@@ -251,11 +251,6 @@ pub(crate) fn walk_root_launcher(
         }
         if is_foreman(current.agent.as_deref()) {
             return Ok(Ok(foreman_root(&current.session_id)));
-        }
-        if hop > 0 {
-            if let Some(root) = current.root_launcher.clone() {
-                return Ok(Ok(root));
-            }
         }
         let launched_by = current.launched_by.as_deref().map(str::trim);
         if let Some(routine) = launched_by.and_then(crate::commands::dashboard_launch::routine_of_launcher) {

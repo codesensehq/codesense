@@ -30,7 +30,7 @@ pub(super) fn run(store: &UsageStore) -> Result<(), String> {
     if done {
         return Ok(());
     }
-    // Oldest first, so a launcher's root is usually settled before its children are walked.
+    // Oldest first: each record is walked on its own, so the order changes no result.
     let ids: Vec<String> = {
         let mut stmt = tx
             .prepare(
