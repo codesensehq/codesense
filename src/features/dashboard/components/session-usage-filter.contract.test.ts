@@ -33,7 +33,9 @@ function catalogArgs(): string[] {
 /** The keys the page bridge's `sessionUsage` accepts. */
 function bridgeKeys(): string[] {
   const source = read("src/features/dashboard/components/html-bridge.ts");
-  const list = /sessionUsage: \(args, ctx\) => \{[\s\S]*?const known = \[([^\]]*)\]/.exec(source)?.[1];
+  const list = /sessionUsage: \(args, ctx\) => \{[\s\S]*?const known = \[([^\]]*)\]/.exec(
+    source,
+  )?.[1];
   if (list === undefined) throw new Error("no sessionUsage known list in html-bridge.ts");
   return [...list.matchAll(/"(\w+)"/g)].map((m) => m[1]);
 }
