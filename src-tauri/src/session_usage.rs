@@ -2273,6 +2273,19 @@ pub fn launch_stories<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> HashMap<S
         .unwrap_or_default()
 }
 
+/// `filter` with its `launchedBy` read the way launches record it: a launcher's session id as
+/// its handle, so a filter by either selects the same sessions.
+pub fn with_launcher_normalized<R: tauri::Runtime>(app: &tauri::AppHandle<R>, mut filter: Filter) -> Filter {
+    use tauri::Manager;
+    if let (Some(raw), Some(launch)) = (
+        filter.launched_by.as_deref().map(str::trim).filter(|l| !str::is_empty(l)),
+        app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>(),
+    ) {
+        filter.launched_by = Some(crate::commands::dashboard_launch::DashboardLaunchState::normalize_launched_by(&launch, raw));
+    }
+    filter
+}
+
 /// The other sessions the registry lists on the thread of the one launched under `handle`, by
 /// launch handle ([`crate::commands::agent_inbox::thread_peers`]):
 /// a session has ended when the session list says it exited or crashed, the seat rule the

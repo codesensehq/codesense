@@ -417,6 +417,7 @@ pub async fn session_read_usage<R: tauri::Runtime>(
         frame_id.as_deref(),
     )?;
     let launch_stories = session_usage::launch_stories(&app);
+    let filter = session_usage::with_launcher_normalized(&app, filter);
     await_blocking("session_read_usage", move || {
         session_usage::read_usage_for(&filter, launch_stories, &scope)
     })
