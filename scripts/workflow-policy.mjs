@@ -214,12 +214,18 @@ const RESULT_ALWAYS = { file: "rust.yml", job: "rust-macos", term: "always()" };
 // core.exportVariable). Cargo and rustup also read repo files that no workflow shows: a
 // .cargo/config.toml can set a runner or an [env], rust-toolchain.toml can point at another
 // toolchain, and the guards' manifest can turn its tests off. cargoConfigPolicy (below) is a
-// tripwire for those three. Also unpinned: anything else cargo or rustup reads (their config under
-// CARGO_HOME or RUSTUP_HOME on the runner), and the job's earlier steps (checkout, toolchain,
-// cache), which may still change the tree or the toolchain before the tests run. Outside this
-// policy altogether: a pull request can add or edit a workflow, this policy with it, to report
-// the check. Closing that needs a required-workflows ruleset; until then, CODEOWNERS review of
-// workflow and policy changes is what stops it.
+// tripwire for those three. What none of this catches:
+// - the job's earlier steps, existing or added: a checkout ref or repository, the toolchain run,
+//   the cache action, or a step that overwrites ~/.cargo/bin/cargo;
+// - an action, or indirection in a run, that writes GITHUB_PATH or GITHUB_ENV;
+// - spellings the string tripwires miss: ${!v}, a name built from parts, or an escaped or quoted
+//   TOML key;
+// - cargo's and rustup's config under CARGO_HOME or RUSTUP_HOME on the runner;
+// - a build script or a [patch] in the guards crate's build;
+// - a pull request that edits this file or its node test along with the rest, and so passes;
+//   its PR body then carries a Guard self-edit line for review;
+// - a pull request that adds or edits a workflow to report the check. Closing that needs a
+//   required-workflows ruleset, still to come; until then CODEOWNERS review is what stops it.
 const RUST_GUARDS = {
   file: "rust.yml",
   job: "rust-guards",
@@ -749,12 +755,12 @@ export function workflowPolicy(text, file = "") {
 
 // The repo files cargo and rustup read on the way to the guards' tests, which no workflow shows.
 // A tripwire, read line by line rather than parsed: a tracked .cargo/config(.toml) anywhere, a
-// second toolchain file, a rust-toolchain.toml key beyond channel and components, or a guards
-// manifest that sets autotests, [lib] or [[test]] fails. Anything it cannot read as a header or a
-// key is ignored, so a value split over lines is not a key.
+// second toolchain file, any rust-toolchain.toml line but [toolchain], channel and components, or
+// a guards manifest that sets autotests, [lib], [[test]] or a top-level package, lib or test
+// inline table fails. In the manifest, a line it cannot read as a header or a key is ignored, so a
+// value split over lines is not a key.
 export const GUARDS_MANIFEST = "src-tauri/crates/codesense-guards/Cargo.toml";
 const TOOLCHAIN = "rust-toolchain.toml";
-const TOOLCHAIN_KEYS = ["toolchain.channel", "toolchain.components"];
 const tomlKeys = (text) => {
   const keys = [];
   let table = "";
@@ -764,7 +770,7 @@ const tomlKeys = (text) => {
     const name = (raw) => raw.replace(/["'\s]/g, "");
     if (header) {
       table = name(header[1]);
-      keys.push({ table, key: table });
+      keys.push({ table, key: table, header: true });
     } else if (key) keys.push({ table, key: [table, name(key[1])].filter(Boolean).join(".") });
   }
   return keys;
@@ -779,12 +785,23 @@ export function cargoConfigPolicy({ tracked, toolchain, guardsManifest }) {
     if (/(^|\/)rust-toolchain(\.toml)?$/.test(file) && file !== TOOLCHAIN)
       errors.push(`${file}: the only toolchain file is ${TOOLCHAIN}`);
   }
-  for (const { key } of tomlKeys(toolchain))
-    if (key !== "toolchain" && !TOOLCHAIN_KEYS.includes(key))
-      errors.push(`${TOOLCHAIN}: [toolchain] may set only channel and components, not ${key}`);
-  // A key inside [lib] or [[test]] reports the table once.
-  for (const { key } of tomlKeys(guardsManifest)) {
-    const table = /^(lib|test)(\.|$)/.exec(key)?.[1] ?? /^package\.(lib|test)$/.exec(key)?.[0];
+  // An exact allowlist, not a reader: the [toolchain] header, then channel and components on a
+  // line each. Any other line, an inline table or a value split over lines included, fails.
+  let header = false;
+  for (const line of toolchain.split("\n").map((l) => l.trim())) {
+    if (!line || line.startsWith("#")) continue;
+    if (!header && /^\[toolchain\]\s*(#.*)?$/.test(line)) header = true;
+    else if (!header || !/^(channel|components)\s*=/.test(line))
+      errors.push(`${TOOLCHAIN}: only [toolchain], channel and components may appear, not ${line}`);
+  }
+  // A key inside [lib] or [[test]] reports the table once; a top-level package, lib or test key
+  // is an inline table, which this reader cannot look inside.
+  for (const { table: under, key, header } of tomlKeys(guardsManifest)) {
+    const inline = !header && !under && ["package", "lib", "test"].includes(key);
+    const table =
+      /^(lib|test)(\.|$)/.exec(key)?.[1] ??
+      /^package\.(lib|test)$/.exec(key)?.[0] ??
+      (inline ? key : undefined);
     if (table || /(^|\.)autotests$/.test(key))
       errors.push(
         `${GUARDS_MANIFEST}: may not set ${table ?? key}, which could leave the guards' tests unbuilt or unrun`,

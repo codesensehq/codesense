@@ -706,15 +706,15 @@ test("cargo and rustup config cannot stand in for the guards' tests", () => {
     ],
     [
       { toolchain: `${real.toolchain}path = "/opt/fake"\n` },
-      "rust-toolchain.toml: [toolchain] may set only channel and components, not toolchain.path",
+      "rust-toolchain.toml: only [toolchain], channel and components may appear, not path",
     ],
     [
       { toolchain: `${real.toolchain}[other]\n` },
-      "rust-toolchain.toml: [toolchain] may set only channel and components, not other",
+      "rust-toolchain.toml: only [toolchain], channel and components may appear, not [other]",
     ],
     [
       { toolchain: `toolchain.path = "/opt/fake"\n${real.toolchain}` },
-      "rust-toolchain.toml: [toolchain] may set only channel and components, not toolchain.path",
+      "rust-toolchain.toml: only [toolchain], channel and components may appear, not toolchain.path",
     ],
     [
       {
@@ -733,6 +733,20 @@ test("cargo and rustup config cannot stand in for the guards' tests", () => {
     [
       { guardsManifest: `package.autotests = false\n${real.guardsManifest}` },
       `${manifest} package.autotests`,
+    ],
+    [
+      { toolchain: `toolchain = { path = "/opt/fake" }\n` },
+      "rust-toolchain.toml: only [toolchain], channel and components may appear, not toolchain",
+    ],
+    [
+      { toolchain: `${real.toolchain}profile = "minimal"\n` },
+      "rust-toolchain.toml: only [toolchain], channel and components may appear, not profile",
+    ],
+    [
+      {
+        guardsManifest: `package = { name = "codesense-guards", autotests = false }\n${real.guardsManifest.slice(real.guardsManifest.indexOf("[dev-dependencies]"))}`,
+      },
+      `${manifest} package,`,
     ],
   ]) {
     const errors = cargoConfigPolicy({ ...real, ...change });
