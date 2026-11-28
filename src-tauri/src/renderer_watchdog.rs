@@ -358,6 +358,12 @@ impl WindowLiveness {
     }
 }
 
+/// Whether [`renderer_heartbeat`] records a beat from `label`: `main`'s always, another
+/// window's only while the registry holds it.
+fn records_heartbeat_from(registry: &WindowRegistry, label: &str) -> bool {
+    is_main(label) || Locked::has_window(&WindowRegistry::locked(registry), label)
+}
+
 /// AC-1: the frontend liveness ack. A tiny, infallible signal — the renderer
 /// proving it can still run JS and reach IPC. Bumps the last-ack timestamp the
 /// watchdog reads. Deliberately returns nothing and never errors: the FE calls
@@ -403,7 +409,7 @@ pub fn renderer_heartbeat(
     root_empty: Option<bool>,
 ) {
     let label = webview.label();
-    if !is_main(label) && !Locked::has_window(&WindowRegistry::locked(&registry), label) {
+    if !records_heartbeat_from(&registry, label) {
         return;
     }
     let state: Arc<RendererLiveness> = WindowLiveness::liveness_of(&windows, label);
@@ -2037,5 +2043,38 @@ mod per_label {
         WindowLiveness::retain_registered(&windows, &[("main".to_owned(), false)]);
         assert!(WindowLiveness::window_liveness(&windows, "main").is_some());
         assert!(WindowLiveness::window_liveness(&windows, "sat-9").is_none());
+    }
+
+    #[test]
+    fn a_heartbeat_from_main_or_a_registered_window_is_recorded() {
+        let host = Host::default();
+        let reg = reg(&host);
+        reg.add_satellite(&host, "sat-2").unwrap();
+        assert!(records_heartbeat_from(&reg, "main"));
+        assert!(records_heartbeat_from(&WindowRegistry::new(), "main"));
+        assert!(records_heartbeat_from(&reg, "sat-1"));
+        assert!(
+            records_heartbeat_from(&reg, "sat-2"),
+            "a pending window is registered"
+        );
+    }
+
+    #[test]
+    fn a_heartbeat_from_an_unregistered_label_is_dropped() {
+        let host = Host::default();
+        let reg = reg(&host);
+        for label in ["sat-9", "pane-zzz", "dashboard", ""] {
+            assert!(!records_heartbeat_from(&reg, label), "{label}");
+        }
+    }
+
+    #[test]
+    fn a_heartbeat_from_a_removed_window_is_dropped() {
+        let host = Host::default();
+        let reg = reg(&host);
+        reg.reassign_item(&host, &tab("/repo/a.md"), MAIN_LABEL)
+            .unwrap();
+        Locked::remove_empty_satellite(&mut WindowRegistry::locked(&reg), "sat-1").unwrap();
+        assert!(!records_heartbeat_from(&reg, "sat-1"));
     }
 }
