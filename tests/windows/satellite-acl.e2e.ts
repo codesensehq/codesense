@@ -45,10 +45,14 @@ describe("a satellite under the command ACL", () => {
       { timeoutMsg: `${label} stayed pending` },
     );
 
-    await browser.waitUntil(async () => "read" in (await probeResults()), {
-      timeout: 30_000,
-      timeoutMsg: "the probe dashboard never reported its read",
-    });
+    await browser
+      .waitUntil(async () => "read" in (await probeResults()), { timeout: 30_000 })
+      .catch(async () => {
+        // The visibilities the frame heard say whether the bridge was holding the read.
+        throw new Error(
+          `the probe dashboard never reported its read: ${JSON.stringify(await probeResults())}`,
+        );
+      });
     expect((await probeResults()).read).toBe(readFileSync(readFile, "utf8"));
 
     // A rewrite from outside the app reaches the dashboard as a files push, and its re-read
