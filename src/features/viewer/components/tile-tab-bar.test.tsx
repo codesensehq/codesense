@@ -38,7 +38,7 @@ describe("TileTabBar", () => {
     bar({
       onNewTab: vi.fn(),
       controls: <button type="button">Edit</button>,
-      menu: <DropdownMenuItem>Copy path</DropdownMenuItem>,
+      menuOf: () => <DropdownMenuItem>Copy path</DropdownMenuItem>,
     });
     const tabs = within(screen.getByRole("tablist", { name: "Tabs in this tile" }));
     expect(tabs.getAllByRole("tab")).toHaveLength(1);
@@ -71,7 +71,8 @@ describe("TileTabBar", () => {
     expect(tab.getAttribute("title")).toBe(`${name}, Team 2`);
     const label = tab.querySelector("[data-tile-tab-name]")!;
     const chip = tab.querySelector("[data-tile-tab-chip]")!;
-    // The name shrinks and the chip, after it, never does.
+    // The name shrinks and the chip, after it, never does. That the chip stays whole in a narrow
+    // tile takes a layout engine: `tests/e2e-mock/tiles/tab-chip.spec.ts`.
     expect(label.className).toContain("min-w-0");
     expect(chip.className).toContain("flex-shrink-0");
     expect(label.compareDocumentPosition(chip) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -98,6 +99,76 @@ describe("TileTabBar", () => {
     expect(onClose).toHaveBeenLastCalledWith("tab_7F3e");
   });
 
+  it("opens a right-clicked tab's own menu and leaves the active tab as it is", async () => {
+    const onSelect = vi.fn();
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    const menuOf = (key: string) => <DropdownMenuItem>Menu of {key}</DropdownMenuItem>;
+    bar({ tabs: [DOC, shell], activeKey: DOC.key, onSelect, menuOf });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "zsh" }));
+    expect(await screen.findByRole("menuitem", { name: "Menu of tab_7F3e" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: `Menu of ${DOC.key}` })).toBeNull();
+    expect(onSelect).not.toHaveBeenCalled();
+    // The open menu is modal, so the tabs behind it are hidden from the accessibility tree.
+    const first = screen.getByRole("tab", { name: "team-handbook.md", hidden: true });
+    expect(first.getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("opens a focused tab's menu with Shift+F10, and ⋯ opens the active tab's", async () => {
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    const menuOf = (key: string) => <DropdownMenuItem>Menu of {key}</DropdownMenuItem>;
+    bar({ tabs: [DOC, shell], activeKey: DOC.key, menuOf });
+    fireEvent.keyDown(screen.getByRole("tab", { name: "zsh" }), { key: "F10", shiftKey: true });
+    expect(await screen.findByRole("menuitem", { name: "Menu of tab_7F3e" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await act(async () => {});
+    const more = screen.getByRole("button", { name: "More for team-handbook.md" });
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    expect(await screen.findByRole("menuitem", { name: `Menu of ${DOC.key}` })).toBeTruthy();
+  });
+
+  it("closes a tab's menu when its tab leaves the bar", async () => {
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    const menuOf = (key: string) => <DropdownMenuItem>Menu of {key}</DropdownMenuItem>;
+    const props = { activeKey: DOC.key, onSelect: vi.fn(), onClose: vi.fn(), menuOf };
+    const view = bar({ tabs: [DOC, shell], ...props });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "zsh" }));
+    expect(await screen.findByRole("menuitem", { name: "Menu of tab_7F3e" })).toBeTruthy();
+
+    view.rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC]} {...props} />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    expect(screen.queryByRole("menu")).toBeNull();
+    // Back in the bar, the tab's menu stays closed until it is asked for again.
+    view.rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC, shell]} {...props} />
+      </TooltipProvider>,
+    );
+    await act(async () => {});
+    expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("names each tab's panel when given ids", () => {
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    bar({
+      tabs: [DOC, shell],
+      idsOf: (key) => ({ tab: `tab-${key}`, panel: `panel-${key}` }),
+    });
+    const tab = screen.getByRole("tab", { name: "zsh" });
+    expect(tab.id).toBe("tab-tab_7F3e");
+    expect(tab.getAttribute("aria-controls")).toBe("panel-tab_7F3e");
+  });
+
+  it("opens no menu for a tab whose menu is empty", () => {
+    bar({ menuOf: () => null });
+    fireEvent.contextMenu(screen.getByRole("tab", { name: "team-handbook.md" }));
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^More for/ })).toBeNull();
+  });
+
   it("keeps one tab stop, on the active tab", () => {
     const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
     bar({ tabs: [DOC, shell], activeKey: shell.key });
@@ -116,7 +187,7 @@ describe("TileTabFrame in the tile host", () => {
   function Window({ cells }: { cells: CellTabsMap }) {
     const view: TileTabsView = {
       cells,
-      describe: (key) => ({ key, kind: tileKindOf(key), name: key }),
+      describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
       onSelect: vi.fn(),
       onClose: vi.fn(),
     };
@@ -154,5 +225,24 @@ describe("TileTabFrame in the tile host", () => {
     ]);
     expect(shown.getByRole("tab", { name: SHELL }).getAttribute("aria-selected")).toBe("true");
     expect(body.getAttribute("data-visible")).toBe("false");
+  });
+
+  it("makes each body its tab's panel, labelled by its tab in its own frame", () => {
+    const one: CellTabsMap = new Map();
+    const view = render(<Window cells={one} />);
+    act(() => view.rerender(<Window cells={openTab(one, DOC.key, SHELL)} />));
+    const ids = new Set<string>();
+    for (const key of [DOC.key, SHELL]) {
+      const panel = screen.getByTestId(`body-${key}`).closest('[role="tabpanel"]') as HTMLElement;
+      const frame = panel.closest("[data-tile-frame]") as HTMLElement;
+      const tab = frame.querySelector(`[id="${panel.getAttribute("aria-labelledby")}"]`)!;
+      expect(tab.getAttribute("aria-label")).toBe(key);
+      expect(tab.getAttribute("aria-controls")).toBe(panel.id);
+      ids.add(panel.id);
+    }
+    // No two elements share an id, though each frame draws the cell's whole bar.
+    const all = [...document.querySelectorAll("[id]")].map((el) => el.id);
+    expect(new Set(all).size).toBe(all.length);
+    expect(ids.size).toBe(2);
   });
 });
