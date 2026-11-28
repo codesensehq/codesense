@@ -167,3 +167,28 @@ fn a_record_written_with_its_root_keeps_it_through_the_back_fill() {
     assert_eq!(back.root_launcher.as_deref(), Some("person:person-9"));
     assert!(!back.unavailable.contains_key("rootLauncher"));
 }
+
+#[test]
+fn the_back_fill_never_mints_a_work_item() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("usage.sqlite");
+    let mut rows = old_rows();
+    let mut tracked = old("s-tracked", "tracked", Some("person-1"), None, 1_100);
+    tracked.work_item = Some("wi_0123456789abcdef0123456789abcdef".into());
+    rows.push(tracked.clone());
+    old_store(&path, &rows);
+    let got = records(&UsageStore::open(&path).unwrap());
+    for (session, record) in &got {
+        if session == "s-tracked" {
+            assert_eq!(record.work_item, tracked.work_item, "a recorded work item is kept");
+            assert!(!record.unavailable.contains_key("workItem"));
+        } else {
+            assert_eq!(record.work_item, None, "{session} was given a work item");
+            assert_eq!(
+                record.unavailable.get("workItem").map(std::string::String::as_str),
+                Some("predates work items"),
+                "{session}"
+            );
+        }
+    }
+}
