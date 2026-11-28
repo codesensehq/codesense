@@ -404,6 +404,13 @@ test("a draft pull request skips the heavy Rust and JS test jobs and runs the li
   ])
     assert.ok(!(rust.jobs[name].if ?? "").includes("draft"), name);
   assert.ok(!(tests.jobs["node-scripts"].if ?? "").includes("draft"), "node-scripts");
+  // A draft term that would also skip merge groups and pushes is refused, in either file.
+  for (const file of ["rust.yml", "tests.yml"]) {
+    const text = fs.readFileSync(path.join(directory, file), "utf8");
+    const bad = text.replace(offDrafts.slice(1, -1), "!github.event.pull_request.draft");
+    assert.notEqual(bad, text, file);
+    assert.match(workflowPolicy(bad, file).join("\n"), /if must begin with/, file);
+  }
 });
 
 const windowsOptIn = macosOptIn.replaceAll("ci:macos", "ci:windows");

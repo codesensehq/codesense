@@ -3,8 +3,8 @@
 # The cheap CI checks, run locally before a push: prettier and eslint on the touched files, the
 # changelog fragment, gitleaks on the commits being pushed, generated-docs freshness (which includes
 # the MCP reference), the colour-count lint and its sibling Node lints from `pnpm lint`, the Node
-# script tests, and the Rust source guards when the change touches Rust. Each step reuses the repo's
-# own command. No Tauri builds; under two minutes warm.
+# script tests, and the Rust source guards when the change touches a path they read. Each step reuses
+# the repo's own command. No Tauri builds; under two minutes warm.
 # Usage: scripts/prepush-fast.sh --help.
 #
 # Steps run in parallel, except that the Node script tests start once the steps that read the
@@ -102,8 +102,8 @@ LINTABLE=()
 for f in ${FILES[@]+"${FILES[@]}"}; do
   case "$f" in *.js | *.jsx | *.mjs | *.cjs | *.ts | *.tsx | *.mts | *.cts) LINTABLE+=("$f") ;; esac
 done
-# Rust paths the change touches, deletions included.
-RUST_TOUCHED=$(git diff --name-only "$base" -- src-tauri crates | head -n 1)
+# Paths the source guards read or build from that the change touches, deletions included.
+GUARDED_TOUCHED=$(git diff --name-only "$base" -- src-tauri src Cargo.toml Cargo.lock rust-toolchain.toml | head -n 1)
 
 step_prettier() {
   [ ${#FILES[@]} -gt 0 ] || { echo "no touched files"; return 0; }
@@ -148,10 +148,10 @@ step_node-lints() {
     node scripts/check-context-walk.mjs
 }
 step_node-tests() { pnpm -s test:node-scripts; }
-# CI's Rust guards job: a small crate whose tests read source files, so no Tauri build. It runs only
-# when the change touches Rust; CI runs it on every change, since the guards also scan src/.
+# CI's Rust guards job: a small crate whose tests read source files under src-tauri/ and src/, so no
+# Tauri build. It runs only when the change touches one of those or the Rust toolchain files.
 step_rust-guards() {
-  [ -n "$RUST_TOUCHED" ] || { echo "no touched Rust paths"; return 0; }
+  [ -n "$GUARDED_TOUCHED" ] || { echo "no touched paths the guards read"; return 0; }
   X1_DIFF_BASE=$base cargo test --locked -p codesense-guards
 }
 

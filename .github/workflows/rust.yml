@@ -4,7 +4,9 @@ name: Rust tests
 on:
   pull_request:
     # The defaults, plus ready_for_review, which starts the jobs a draft skips (below), and labeled:
-    # adding ci:macos or ci:windows starts that OS's job (below) on the pull request.
+    # adding ci:macos or ci:windows starts that OS's job (below) on the pull request. A job a draft
+    # skipped reads as passed on that head until the ready run reports; the merge queue's run is
+    # the gate, so only a merge that bypasses the queue could rely on it.
     types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
   # The macOS and Windows jobs skip merge groups, so they run on each push to main instead, after the merge.
