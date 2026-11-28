@@ -36,7 +36,8 @@ use tokio::time::{Instant, Sleep};
 
 /// Open tunnels and splices, together, per listener. The next CONNECT gets 503.
 const MAX_TUNNELS: usize = 256;
-/// How long a client has to send a whole request head, outside a tunnel.
+/// How long a client has to send a whole request head, outside a tunnel or in
+/// a served one.
 const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 /// A tunnel or splice with no bytes either way for this long is closed.
 const IDLE_TIMEOUT: Duration = Duration::from_secs(300);
@@ -146,20 +147,16 @@ impl Api {
     }
 
     /// HTTP/1.1 on `io`, a client connection or, `in_tunnel`, a tunnel's
-    /// stream, where CONNECT is refused. Request heads time out only outside
-    /// a tunnel; a tunnel's stream has its own idle timeout.
+    /// stream, where CONNECT is refused. Request heads time out in both, so
+    /// a served tunnel with no request coming closes and frees its slot.
     async fn serve_http<I>(self, io: I, in_tunnel: bool)
     where
         I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
         let mut builder = http1::Builder::new();
-        if in_tunnel {
-            builder.header_read_timeout(None);
-        } else {
-            builder
-                .timer(TokioTimer::new())
-                .header_read_timeout(HEAD_TIMEOUT);
-        }
+        builder
+            .timer(TokioTimer::new())
+            .header_read_timeout(HEAD_TIMEOUT);
         let service = service_fn(move |request: Request<Incoming>| {
             let api = self.clone();
             async move {
@@ -840,26 +837,40 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn an_idle_tunnel_closes_after_300_s() {
-        let (api, _, _) = api();
+    async fn an_idle_served_tunnel_frees_its_slot_after_the_head_timeout() {
+        let (api, host, token) = api();
+        let slots = Arc::clone(&api.tunnels);
         let mut client = connect(api);
+        // One keep-alive request, answered, then nothing.
+        let inner = format!(
+            "GET /echo HTTP/1.1\r\nhost: {host}\r\nx-codesense-proxy-token: {token}\r\n\r\n"
+        );
         client
-            .write_all(connect_head(&format!("localhost:{PORT}")).as_bytes())
+            .write_all((connect_head(&host) + &inner).as_bytes())
             .await
             .unwrap();
         assert_eq!(statuses(&read_head(&mut client).await), [200]);
+        assert_eq!(statuses(&read_head(&mut client).await), [200]);
+        assert_eq!(slots.available_permits(), MAX_TUNNELS - 1);
         let start = Instant::now();
         let mut read = Vec::new();
+        let early = HEAD_TIMEOUT - Duration::from_millis(100);
         assert!(
-            tokio::time::timeout(Duration::from_secs(299), client.read_to_end(&mut read))
+            tokio::time::timeout(early, client.read_to_end(&mut read))
                 .await
                 .is_err(),
-            "still open at 299 s"
+            "still open before the head timeout"
         );
         client.read_to_end(&mut read).await.unwrap();
-        assert!(read.is_empty(), "{read:?}");
-        assert!(start.elapsed() >= IDLE_TIMEOUT, "{:?}", start.elapsed());
-        assert!(start.elapsed() < IDLE_TIMEOUT + Duration::from_secs(1));
+        assert!(start.elapsed() >= HEAD_TIMEOUT, "{:?}", start.elapsed());
+        assert!(start.elapsed() < HEAD_TIMEOUT + Duration::from_secs(1));
+        for _ in 0..10 {
+            if slots.available_permits() == MAX_TUNNELS {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the idle tunnel's slot was never freed");
     }
 
     #[tokio::test(start_paused = true)]
