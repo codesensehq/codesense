@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::uri::{Authority, PathAndQuery};
-use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::Router;
 use hyper::body::Incoming;
 use hyper::server::conn::http1;
@@ -165,7 +165,12 @@ impl Api {
             let api = self.clone();
             async move {
                 Ok::<_, Infallible>(if request.method() != Method::CONNECT {
-                    api.route(request).await
+                    let response = api.route(request).await;
+                    if in_tunnel {
+                        close_if_refused(response)
+                    } else {
+                        response
+                    }
                 } else if in_tunnel {
                     refuse(StatusCode::METHOD_NOT_ALLOWED)
                 } else {
@@ -425,6 +430,20 @@ fn origin_form<B>(mut request: Request<B>) -> Result<Request<B>, StatusCode> {
         .map_err(|_| StatusCode::BAD_REQUEST)?;
     *request.uri_mut() = target;
     Ok(request)
+}
+
+/// A tunnel's answer, closing the tunnel when it refuses the request. A frame
+/// that opens tunnels to names nobody minted gets each one's slot back as soon
+/// as the boundary refuses it, not after the head timeout.
+fn close_if_refused(mut response: Response<Body>) -> Response<Body> {
+    if StatusCode::is_client_error(&Response::status(&response)) {
+        HeaderMap::insert(
+            Response::headers_mut(&mut response),
+            header::CONNECTION,
+            HeaderValue::from_static("close"),
+        );
+    }
+    response
 }
 
 /// An error answer that closes the connection.
@@ -938,6 +957,38 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("the idle tunnel's slot was never freed");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_refused_request_ends_its_tunnel_and_frees_the_slot_at_once() {
+        let (api, _, token) = api();
+        let slots = Arc::clone(&api.tunnels);
+        let mut client = connect(api);
+        // Keep-alive, to a name nobody minted.
+        let unminted = format!("f-unminted.localhost:{PORT}");
+        let inner = format!(
+            "GET /echo HTTP/1.1\r\nhost: {unminted}\r\nx-codesense-proxy-token: {token}\r\n\r\n"
+        );
+        client
+            .write_all((connect_head(&unminted) + &inner).as_bytes())
+            .await
+            .unwrap();
+        let start = Instant::now();
+        let read = read_to_end(&mut client).await;
+        assert!(
+            start.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            start.elapsed()
+        );
+        assert_eq!(statuses(&read), [200, 403], "{read}");
+        assert!(read.contains("connection: close\r\n"), "{read}");
+        for _ in 0..10 {
+            if slots.available_permits() == MAX_TUNNELS {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("the refused tunnel's slot was never freed");
     }
 
     #[tokio::test(start_paused = true)]
