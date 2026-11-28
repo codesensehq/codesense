@@ -37,6 +37,6 @@
   },
   {
     "name": "window_main_state_applied",
-    "reason": "Sends main the saved items still returning from windows.json and the recovery notices; a satellite calling it would trigger main's re-send."
+    "reason": "Sends main the saved items still returning from the saved windows file and the recovery notices; a satellite calling it would trigger main's re-send."
   }
 ]
