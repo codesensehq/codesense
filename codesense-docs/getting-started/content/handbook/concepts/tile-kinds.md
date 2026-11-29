@@ -20,7 +20,15 @@ Today a tile's content comes from the team's layout file, which an agent can wri
 - **Diff.** One of the story's worktrees against its base. The worktree picker and ‹ › (previous and next change) are in the bar. ⋯ holds Open in Finder and Copy path for the picked worktree. For a worktree on another machine, Copy path says "On ‹machine›" and copies that machine's path.
 - **Notes** and **Inbox.** The same Notes and Inbox as the right pane. An Inbox tile shows its own org's Inbox.
 
-Agents and shells stay in the team view for now; they do not move into tiles yet.
+- **Terminal.** A shell or agent terminal moved out of its workspace, below.
+
+## A terminal in a tile
+
+A terminal that moves into a tile is the same terminal: the same session, the same scrollback, and the same process. It shows in that tile only: it leaves its workspace's tabs and its Hidden tabs, so it is never on screen twice. Opening it again shows the tile that has it. Closing its workspace, or minimizing it, leaves it running. Moving a workspace's only tab into a tile minimizes that workspace.
+
+A terminal that no tile shows any more goes back to its workspace's Hidden tabs, where you can see it and end it. That happens after a crash, or when a layout change drops its tile. If its workspace is minimized, the workspace reopens first. With the tiles preview off, a terminal from a tile shows in its workspace's Hidden tabs.
+
+There is no menu or drag yet that moves a terminal into a tile, and a terminal tile beside workspace tiles is not drawn yet. Workspaces stay in the team view for now.
 
 ## A tile keeps its place
 
