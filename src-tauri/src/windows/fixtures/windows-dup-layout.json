@@ -1,0 +1,28 @@
+{
+  "schemaVersion": 1,
+  "journalSeq": 0,
+  "profiles": {
+    "A": {
+      "windows": [
+        {
+          "label": "pane-b",
+          "kind": "satellite",
+          "layoutRef": "layout:shared",
+          "items": [
+            { "kind": "tab", "team": "acme:docs", "id": "b1.md" },
+            { "kind": "tab", "team": "acme:docs", "id": "b2.md" }
+          ],
+          "bounds": null
+        },
+        {
+          "label": "pane-a",
+          "kind": "satellite",
+          "layoutRef": "layout:shared",
+          "items": [{ "kind": "tab", "team": "acme:docs", "id": "a.md" }],
+          "bounds": null
+        }
+      ],
+      "returning": []
+    }
+  }
+}

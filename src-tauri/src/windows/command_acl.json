@@ -34,5 +34,9 @@
   {
     "name": "rebuild_menu",
     "reason": "Replaces the native menu, which is app-wide and main's."
+  },
+  {
+    "name": "window_main_state_applied",
+    "reason": "Sends main the saved items still returning from the saved windows file and the recovery notices; a satellite calling it would trigger main's re-send."
   }
 ]

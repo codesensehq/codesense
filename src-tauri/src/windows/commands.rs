@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! The window registry's Tauri commands: thin wrappers that name the calling window.
-//! Every window may call them; the registry checks what each window may change.
+//! Every window may call them but `window_main_state_applied`, which `command_acl.json` keeps
+//! to `main`; the registry checks what each window may change.
 
 use tauri::State;
 
 use super::item_key::ItemKey;
 use super::moves;
+use super::persist::{self, MainStateApplied};
 use super::registry::{SetLayoutOutcome, WindowRegistry, WindowSlice};
 
 /// `label`'s slice. A window reads its own; `main` reads any.
@@ -49,4 +51,14 @@ pub fn window_focus_owner(
     key: ItemKey,
 ) -> Option<String> {
     registry.focus_owner(&app, &key)
+}
+
+/// `main` has applied its persisted state, or failed to: sends it the saved items still
+/// returning, and the recovery notices to show. Main-only (`command_acl.json`).
+#[tauri::command]
+pub fn window_main_state_applied(
+    app: tauri::AppHandle,
+    registry: State<'_, WindowRegistry>,
+) -> MainStateApplied {
+    persist::main_state_applied(&app, &registry)
 }
