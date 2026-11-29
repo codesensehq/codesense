@@ -26,8 +26,8 @@
 //! - what persist hands out. Review's one positive check: no `pub` or `pub(crate)` item of
 //!   `windows::persist` returns the path or the name of `windows.json` or its `.bak` (the
 //!   sink's `state_dir` returns the data dir, which is allowed), and the module's
-//!   `pub`/`pub(crate)` surface is the seam the window persistence work defined, plus later
-//!   additions reviewed the same way.
+//!   `pub`/`pub(crate)` surface is the one #511 defined, plus later additions reviewed the
+//!   same way.
 //!
 //! Point `CODESENSE_GUARD_ROOT` at another checkout's `src-tauri` to run it there.
 
@@ -60,14 +60,12 @@ fn words<'a>(text: &'a str, extra: &'a str) -> impl Iterator<Item = &'a str> {
     text.split(move |c: char| !(c.is_alphanumeric() || c == '_' || extra.contains(c)))
 }
 
-/// A literal's decoded value, or its source text for a number or a form `syn` doesn't decode.
+/// A string literal's decoded value, or the source text of any other literal.
 fn literal_text(literal: &Literal) -> String {
     match syn::parse_str::<syn::Lit>(&literal.to_string()) {
         Ok(syn::Lit::Str(lit)) => lit.value(),
         Ok(syn::Lit::ByteStr(lit)) => String::from_utf8_lossy(&lit.value()).into_owned(),
         Ok(syn::Lit::CStr(lit)) => lit.value().to_string_lossy().into_owned(),
-        Ok(syn::Lit::Char(lit)) => lit.value().to_string(),
-        Ok(syn::Lit::Byte(lit)) => char::from(lit.value()).to_string(),
         _ => literal.to_string(),
     }
 }
@@ -183,19 +181,22 @@ fn violations(label: &str, bytes: &[u8]) -> Vec<String> {
 #[test]
 fn only_persist_names_windows_json_and_no_window_code_names_a_layout_folder() {
     let mut found = vec![];
-    let mut saw_writer = false;
+    let (mut saw_writer, mut saw_text, mut saw_crate) = (false, false, false);
     for root in guard_support::source_roots() {
         for entry in walkdir::WalkDir::new(&root).sort_by_file_name() {
             let entry = entry.expect("walk a source root");
             if entry.file_type().is_file() {
                 let label = guard_support::source_label(entry.path());
                 saw_writer |= label == WRITER;
+                saw_text |= !label.ends_with(".rs");
+                saw_crate |= label.starts_with("crates/");
                 let bytes = std::fs::read(entry.path()).expect("read a source file");
                 found.extend(violations(&label, &bytes));
             }
         }
     }
     assert!(saw_writer, "{WRITER} is where the guard expects the writer");
+    assert!(saw_text && saw_crate, "the walk reads all files and crates");
     assert!(
         found.is_empty(),
         "only {WRITER} and windows/persist/ name windows.json or its constants, and no window \
@@ -212,6 +213,7 @@ const JOURNAL: &str = "windows/persist/journal.rs";
 #[rustfmt::skip]
 const ROWS: &[(u8, &str, &[u8])] = &[
     (1, OTHER, br#""windows.json""#),
+    (1, OTHER, br#"#[arg(default_value = "windows.json")] struct A;"#),
     (1, OTHER, br##"r#"windows.json"#"##),
     (1, OTHER, br#"b"windows.json" br"windows.json""#),
     (1, OTHER, br#"c"windows.json""#),
