@@ -1903,7 +1903,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         let sessions = crate::mcp::team_registry_tools::sessions_of(rows, |handle| {
             work_items.get(handle).cloned()
         });
-        deltas.extend(teams.project(projections, &sessions)?);
+        deltas.extend(teams::Registry::project(teams, projections, &sessions)?);
         deltas
     };
     // Committed revisions must reach subscribers even when best-effort cleanup fails.

@@ -76,7 +76,7 @@ pub(crate) fn note_path<R: tauri::Runtime>(
 ) {
     if is_declaration(team_dir, path) {
         if let Some(hub) = app.try_state::<super::LiveHub>() {
-            hub.invalidate(super::REBUILD | super::TEAMS);
+            super::LiveHub::invalidate(&hub, super::REBUILD | super::TEAMS);
         }
     }
 }
