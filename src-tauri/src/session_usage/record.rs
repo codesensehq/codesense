@@ -21,6 +21,7 @@ pub(crate) use readiness::wait_for_record_waiter;
 pub(crate) use readiness::{begin_record_write, wait_for_record};
 
 /// Persist and publish completion from the same blocking operation.
+#[cfg(test)]
 pub(crate) fn persist_record_in(
     path: &std::path::Path,
     record: &SessionRecord,
@@ -31,7 +32,8 @@ pub(crate) fn persist_record_in(
     result
 }
 
-/// [`persist_record_in`] on a store already opened at `path`.
+/// Persist `record` on a store already opened at `path`, and publish completion from the same
+/// blocking operation.
 pub(crate) fn persist_record_on(
     store: &UsageStore,
     path: &std::path::Path,
