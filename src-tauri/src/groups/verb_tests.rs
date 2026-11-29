@@ -733,21 +733,34 @@ fn tile_verb_table_mutation_tile_verb_without_row() {
     );
 }
 
-/// The tools `mcp/handler.rs` checks it serves, read from its `EXPECTED_MCP_TOOLS` list as text so
-/// this check doesn't edit that file.
-fn expected_mcp_tools() -> Vec<&'static str> {
-    let text = include_str!("../mcp/handler.rs");
+const EXPECTED_TOOLS_HEAD: &str = "const EXPECTED_MCP_TOOLS: &[&str] = &[";
+
+/// The tool names in `text`'s `EXPECTED_MCP_TOOLS` list, or why they can't be read: the list is
+/// missing, unclosed or empty.
+fn parse_expected_tools(text: &str) -> Result<Vec<&str>, String> {
     let start = text
-        .find("const EXPECTED_MCP_TOOLS: &[&str] = &[")
-        .expect("handler.rs lists EXPECTED_MCP_TOOLS");
-    let body = &text[start..];
-    let body = &body[body.find('[').unwrap() + 1..];
-    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
-    body.lines()
+        .find(EXPECTED_TOOLS_HEAD)
+        .ok_or("no EXPECTED_MCP_TOOLS list")?;
+    let body = &text[start + EXPECTED_TOOLS_HEAD.len()..];
+    let body = &body[..body
+        .find("];")
+        .ok_or("EXPECTED_MCP_TOOLS is never closed")?];
+    let tools: Vec<&str> = body
+        .lines()
         .map(str::trim)
         .filter(|line| line.starts_with('"'))
         .map(|line| line.trim_end_matches(',').trim_matches('"'))
-        .collect()
+        .collect();
+    if tools.is_empty() {
+        return Err("EXPECTED_MCP_TOOLS names no tool".to_owned());
+    }
+    Ok(tools)
+}
+
+/// The tools `mcp/handler.rs` checks it serves, read from its `EXPECTED_MCP_TOOLS` list as text so
+/// this check doesn't edit that file.
+fn expected_mcp_tools() -> Vec<&'static str> {
+    parse_expected_tools(include_str!("../mcp/handler.rs")).unwrap_or_else(|why| panic!("{why}"))
 }
 
 #[test]
@@ -757,6 +770,26 @@ fn tile_verb_table_matches_the_served_tools() {
     assert_eq!(
         verb_table_problems(&table(), TILE_VERBS, &served),
         Vec::<String>::new()
+    );
+}
+
+#[test]
+fn expected_tools_parse_mutation_fails_loudly() {
+    assert_eq!(
+        parse_expected_tools("const OTHER: &[&str] = &[\n    \"a\",\n];"),
+        Err("no EXPECTED_MCP_TOOLS list".to_owned())
+    );
+    assert_eq!(
+        parse_expected_tools("const EXPECTED_MCP_TOOLS: &[&str] = &[\n    // none yet\n];"),
+        Err("EXPECTED_MCP_TOOLS names no tool".to_owned())
+    );
+    assert_eq!(
+        parse_expected_tools("const EXPECTED_MCP_TOOLS: &[&str] = &[\n    \"a\","),
+        Err("EXPECTED_MCP_TOOLS is never closed".to_owned())
+    );
+    assert_eq!(
+        parse_expected_tools("const EXPECTED_MCP_TOOLS: &[&str] = &[\n    \"a\",\n    \"b\",\n];"),
+        Ok(vec!["a", "b"])
     );
 }
 
