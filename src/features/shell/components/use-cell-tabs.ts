@@ -1,0 +1,79 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A window's tabs per tile cell, for the tile host mount: each cell's ordered tabs and the one it
+ * shows, and the tab bar's actions on them. These are the tiles' own tabs, not the viewer's.
+ *
+ * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
+ * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
+ * come from `cell-tab-parts.tsx`.
+ */
+import { createContext, useCallback, useMemo, useState } from "react";
+
+import type { DocBadge } from "@/features/dashboard/components/html-viewer";
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { parseTeamKey } from "@/shared/lib/team-key";
+import {
+  activateTab,
+  closeTab,
+  moveTab,
+  replaceTab,
+  tabsOf,
+  type CellTabsMap,
+} from "@/shared/tiling/tile-tabs";
+
+import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
+
+const NO_TABS: CellTabsMap = new Map();
+const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
+
+/** Where an HTML file's frame reports its unread badge, by tile key. */
+export const DocBadgeContext = createContext<(key: string, badge: DocBadge | null) => void>(
+  () => {},
+);
+
+/** The window's tabs per cell and the bar's actions on them, for the team on screen. Closing a
+ *  cell's last tab leaves the cell as it is: the tree is the team view's to change. */
+export function useCellTabs(teamKey: string | null): {
+  view: TileTabsView;
+  reportBadge(key: string, badge: DocBadge | null): void;
+} {
+  const [cells, setCells] = useState(NO_TABS);
+  const [badges, setBadges] = useState(NO_BADGES);
+  const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
+  const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
+    setBadges((current) => {
+      if (badge === null ? !current.has(key) : sameBadge(current.get(key), badge)) return current;
+      const next = new Map(current);
+      if (badge === null) next.delete(key);
+      else next.set(key, badge);
+      return next;
+    });
+  }, []);
+  const view = useMemo<TileTabsView>(
+    () => ({
+      cells,
+      describe: (key) =>
+        tabFaceOfKey(key, {
+          onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
+          badge: badges.get(key) ?? null,
+        }),
+      onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
+      onClose: (cell, key) => setCells((c) => closeTab(c, cell, key).cells),
+      onReorder: (cell, from, to) =>
+        setCells((c) => {
+          const key = tabsOf(c, cell).keys[from];
+          return key === undefined ? c : moveTab(c, cell, key, to);
+        }),
+      controlsOf: (key, cell) =>
+        controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
+      identityOf: identityOfTab,
+      menuOf: menuOfTab,
+    }),
+    [cells, badges, orgSlug, teamName],
+  );
+  return { view, reportBadge };
+}
+
+const sameBadge = (a: DocBadge | undefined, b: DocBadge) =>
+  a?.count === b.count && a?.severity === b.severity;

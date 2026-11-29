@@ -22,6 +22,26 @@ const { sessions, days, totals } = await codesense.sessionUsage({
 
 To narrow it, pass `story` (`"LL-233"` keeps only that story's sessions, and the days and totals cover only them), `sinceMs` and `untilMs`, `sessionId`, `cwd` or `limit`.
 
+To narrow it by who ran it, pass `team`, `agent`, `launchedBy` or `workItem`. Each is an exact match on the session's record, the one its launch wrote:
+
+- **`team`**: the team the session was launched in.
+- **`agent`**: the agent it ran, as its exact `key@revision`. A key alone matches no revision.
+- **`launchedBy`**: the session that launched it directly, by handle or session id. A session id still matches after that launcher has ended. A routine is `routine:<org>/<team>/<id>`, and also matches a session recorded under the routine's name by an older CodeSense.
+- **`workItem`**: the work item it belongs to, a `wi_` id.
+
+A session with no record (one that ran before CodeSense kept session records) matches none of them. Add up the per-team totals and the sessions with no team, and you get the unfiltered total.
+
+### Where a session's launch started
+
+A session's record (the `session_read` MCP tool) carries `rootLauncher`: who its chain of launches started from, as `person:<id>`, `routine:<key>` or `foreman:<session id>`. A `person:` root is the person's principal when CodeSense knows who launched it, and otherwise the launcher the record names, such as a dashboard or a shell's handle. Records the back-fill gave a root always use the launcher. So one person can have more than one `person:` root, and a report that groups by person must not assume the ids share one form. A worker gets the root of the agent that launched it, so a person's lead and every session below it share one root. When the root isn't known, `rootLauncher` is absent and `unavailable.rootLauncher` gives the reason:
+
+- **`launcher cycle`**: the chain of launches repeats, or runs back more than eight launches.
+- **`parent not recorded`**: the session that launched it has no record on this Mac, for example a tab on another machine.
+- **`launcher not recorded`**: the record names no launcher, or names only CodeSense itself.
+- **`the launching session has no root launcher`**: the agent that launched it has a record, but that record has no root of its own.
+
+Sessions recorded before CodeSense kept `rootLauncher` get it once, the first time the usage store opens, by following each record's chain of launches. Those older sessions keep no work item; their `unavailable.workItem` says `predates work items`.
+
 A session belongs to the story of the worktree it ran in, or else the story its launch was opened for. `story` is `null` for a session that wasn't tied to one, and `agent` is `null` for one launched before CodeSense recorded who ran it.
 
 Usage from sessions on your [remote machines](../concepts/remote-machines.md) is pulled back to your Mac every minute while the machine is connected, and counted with the rest.

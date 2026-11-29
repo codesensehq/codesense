@@ -275,7 +275,7 @@ pub fn apply(root: Option<SavedNode>, op: &KitOp) -> Result<Option<SavedNode>, O
             axis,
             side,
             leaf_id,
-        } => root.map(|r| split_at(r, target_leaf_id, *axis, *side, leaf_id)),
+        } => root.map(|r| split_at(r, target_leaf_id, *axis, *side, leaf(leaf_id))),
         KitOp::Move { leaf_id, target } => root.map(|r| move_leaf(r, leaf_id, target)),
         KitOp::Resize { path, sizes } => root.map(|r| set_node_sizes(r, path, sizes)),
         KitOp::Swap { a, b } => root.map(|r| swap_leaves(r, a, b)),
@@ -321,7 +321,14 @@ fn leaf(id: &str) -> SavedNode {
     SavedNode::Leaf {
         id: id.to_string(),
         workspace_id: id.to_string(),
+        tabs: vec![],
+        active: "".to_owned(),
     }
+}
+
+/// The leaf `id` names, with its tabs.
+fn leaf_node(root: &SavedNode, id: &str) -> Option<SavedNode> {
+    node_at(root, &find_leaf_path(root, id)?).cloned()
 }
 
 fn leaf_id(node: &SavedNode) -> Option<&str> {
@@ -484,8 +491,8 @@ fn prune_leaf(root: SavedNode, id: &str) -> Option<SavedNode> {
     }
 }
 
-/// The kit's `splitAt`.
-fn split_at(root: SavedNode, target: &str, axis: Axis, side: Side, id: &str) -> SavedNode {
+/// The kit's `splitAt`, placing `placed`: a new leaf, or a moved one with its tabs.
+fn split_at(root: SavedNode, target: &str, axis: Axis, side: Side, placed: SavedNode) -> SavedNode {
     let Some(path) = find_leaf_path(&root, target) else {
         return root;
     };
@@ -504,7 +511,7 @@ fn split_at(root: SavedNode, target: &str, axis: Axis, side: Side, id: &str) -> 
                     .copied()
                     .unwrap_or(100.0 / children.len() as f64);
                 let insert = if side == Side::Before { idx } else { idx + 1 };
-                children.insert(insert, leaf(id));
+                children.insert(insert, placed);
                 sizes[idx] = slot / 2.0;
                 sizes.insert(insert, slot / 2.0);
                 let next = SavedNode::Split {
@@ -521,8 +528,8 @@ fn split_at(root: SavedNode, target: &str, axis: Axis, side: Side, id: &str) -> 
         return root;
     };
     let children = match side {
-        Side::Before => vec![leaf(id), target_node],
-        Side::After => vec![target_node, leaf(id)],
+        Side::Before => vec![placed, target_node],
+        Side::After => vec![target_node, placed],
     };
     let wrapped = SavedNode::Split {
         axis,
@@ -556,18 +563,21 @@ fn same_structure(a: &SavedNode, b: &SavedNode) -> bool {
     }
 }
 
-/// The kit's `moveLeaf`.
+/// The kit's `moveLeaf`. The moved leaf keeps its tabs and the one it shows.
 fn move_leaf(root: SavedNode, id: &str, target: &Target) -> SavedNode {
     if id == target.leaf_id {
         return root;
     }
+    let Some(moved) = leaf_node(&root, id) else {
+        return root;
+    };
     let Some(pruned) = prune_leaf(root.clone(), id) else {
         return root;
     };
     if find_leaf_path(&pruned, &target.leaf_id).is_none() {
         return root;
     }
-    let next = split_at(pruned, &target.leaf_id, target.axis, target.side, id);
+    let next = split_at(pruned, &target.leaf_id, target.axis, target.side, moved);
     if same_structure(&next, &root) {
         root
     } else {
@@ -600,7 +610,7 @@ fn set_node_sizes(root: SavedNode, path: &[usize], sizes: &[f64]) -> SavedNode {
     with_node_at(root, path, node)
 }
 
-/// The kit's `swapLeaves`.
+/// The kit's `swapLeaves`. Each leaf keeps its tabs and the one it shows.
 fn swap_leaves(root: SavedNode, a: &str, b: &str) -> SavedNode {
     if a == b {
         return root;
@@ -608,7 +618,11 @@ fn swap_leaves(root: SavedNode, a: &str, b: &str) -> SavedNode {
     let (Some(path_a), Some(path_b)) = (find_leaf_path(&root, a), find_leaf_path(&root, b)) else {
         return root;
     };
-    with_node_at(with_node_at(root, &path_a, leaf(b)), &path_b, leaf(a))
+    let (Some(node_a), Some(node_b)) = (node_at(&root, &path_a), node_at(&root, &path_b)) else {
+        return root;
+    };
+    let (node_a, node_b) = (node_a.clone(), node_b.clone());
+    with_node_at(with_node_at(root, &path_a, node_b), &path_b, node_a)
 }
 
 /// The kit's `evenSizes` with a path.
@@ -649,12 +663,30 @@ fn even_all(root: SavedNode) -> SavedNode {
     }
 }
 
-/// The kit's `replaceLeafWorkspaceId`.
+/// The kit's `replaceLeafWorkspaceId`. The leaf keeps its other tabs; `from`'s tab becomes
+/// `to`'s, in its place, and stays the shown one if it was.
 fn replace_leaf(root: SavedNode, from: &str, to: &str) -> Option<SavedNode> {
-    match find_leaf_path(&root, from) {
-        None => Some(root),
-        Some(path) => replace_at(root, &path, Some(leaf(to))),
-    }
+    let Some(path) = find_leaf_path(&root, from) else {
+        return Some(root);
+    };
+    let Some(SavedNode::Leaf { tabs, active, .. }) = node_at(&root, &path) else {
+        return Some(root);
+    };
+    let renamed = |tab: &String| {
+        if tab == from {
+            String::from(to)
+        } else {
+            tab.clone()
+        }
+    };
+    let next = SavedNode::Leaf {
+        id: String::from(to),
+        workspace_id: String::from(to),
+        tabs: tabs.iter().map(renamed).collect(),
+        // No shown tab stays none: the empty `active` is kept as it is.
+        active: renamed(active),
+    };
+    replace_at(root, &path, Some(next))
 }
 
 #[cfg(test)]

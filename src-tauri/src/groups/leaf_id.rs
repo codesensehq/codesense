@@ -4,10 +4,13 @@
 //! A tile ref is the tiling kit's opaque leaf id (`leafId` in
 //! `src/shared/tiling/mosaic-tree.ts`). Its kinds:
 //!
-//! - `agent:<team>/<name>`: portable, valid in any layer.
-//! - `doc:<team>/<team-relative path>`: portable, valid in any layer. The path is normalized:
-//!   forward slashes only, no empty, `.` or `..` segment, and no absolute or drive-letter path,
-//!   backslash, `~`, NUL, control character or scheme.
+//! - `agent:<org>:<team>/<name>`: portable, valid in any layer.
+//! - `doc:<org>:<team>/<team-relative path>`: portable, valid in any layer. The path is
+//!   normalized: forward slashes only, no empty, `.` or `..` segment, and no absolute or
+//!   drive-letter path, backslash, `~`, NUL, control character or scheme.
+//!
+//!   An agent or doc ref names its org, `<owner>/<name>` or `<name>`, because two orgs can each
+//!   hold a team of one name and their agents and files are not one tile.
 //! - `generic:<absolute directory>`: the id of a generic workspace, machine-local and valid
 //!   only in the private layer. The directory is absolute (`/…` or a drive letter), local (no
 //!   leading `//`, `/\`, `\\` or `\/`, which Windows reads as a network share) and holds no
@@ -21,6 +24,17 @@
 //!   on this machine and held to the generic directory's rules) or `integration:<epic>[:<repo>]`
 //!   (the epic's folder name and a repo). Each other part keeps the local id's charset and
 //!   length bound.
+//!
+//! - a content tab's key, one per kind a tile shows besides agents, docs and terminals:
+//!   - `story-page:<story id>` (a story's page) and `inbox:<org>` (an org's Inbox): portable,
+//!     valid in any layer;
+//!   - `dashboard:<scope>:<org>[:<team>]/<pane id>`: a `built-in` or `team` dashboard is
+//!     portable; a `private` one names the person's own pane and stays in the private layer;
+//!   - `diff:<context|source>:<worktree id>` (a worktree's diff) and `notes:<note id>` (a
+//!     scratch note): machine-local, valid only in the private layer.
+//!
+//!   A story, worktree or note id keeps the local id's charset and length bound; an org is
+//!   `<owner>/<name>` or `<name>`, each part a local id; a pane id is `[a-z0-9][a-z0-9-]*`.
 //!
 //! A team and a name are `[a-z0-9][a-z0-9._-]{0,63}`. Any other prefix or shape is refused.
 //! The cases live in one fixture, `tests/fixtures/leaf-keys.json`, which other checks of a
@@ -39,6 +53,11 @@ const GENERIC_PREFIX: &str = "generic:";
 const ROOT_PREFIX: &str = "root:";
 const STORY_PREFIX: &str = "story:";
 const INTEGRATION_PREFIX: &str = "integration:";
+const STORY_PAGE_PREFIX: &str = "story-page:";
+const INBOX_PREFIX: &str = "inbox:";
+const DASHBOARD_PREFIX: &str = "dashboard:";
+const DIFF_PREFIX: &str = "diff:";
+const NOTES_PREFIX: &str = "notes:";
 const GENERIC_PATH_MAX: usize = 4096;
 const LOCAL_ID_MAX: usize = 128;
 const SEGMENT_MAX: usize = 64;
@@ -46,18 +65,27 @@ const SEGMENT_MAX: usize = 64;
 /// Why `leaf` can't be stored in `layer`, or `None` when it can.
 pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
     if let Some(rest) = leaf.strip_prefix(AGENT_PREFIX) {
-        let Some((team, name)) = rest.split_once('/') else {
-            return Some(format!("{leaf:?}: an agent ref is agent:<team>/<name>"));
+        let Some((org, team, name)) = org_team_rest(rest) else {
+            return Some(format!(
+                "{leaf:?}: an agent ref is agent:<org>:<team>/<name>"
+            ));
         };
-        return team_problem(leaf, team).or_else(|| {
+        return org_team_problem(leaf, org, team).or_else(|| {
             (!is_segment(name)).then(|| format!("{leaf:?}: the agent name is not valid"))
         });
     }
     if let Some(rest) = leaf.strip_prefix(DOC_PREFIX) {
-        let Some((team, path)) = rest.split_once('/') else {
-            return Some(format!("{leaf:?}: a doc ref is doc:<team>/<path>"));
+        let Some((org, team, path)) = org_team_rest(rest) else {
+            return Some(format!("{leaf:?}: a doc ref is doc:<org>:<team>/<path>"));
         };
-        return team_problem(leaf, team).or_else(|| doc_path_problem(leaf, path));
+        return org_team_problem(leaf, org, team).or_else(|| doc_path_problem(leaf, path));
+    }
+    if let Some(problem) = content_tab_problem(leaf) {
+        return match problem {
+            Err(why) => Some(format!("{leaf:?}: {why}")),
+            Ok(Reach::Portable) => None,
+            Ok(Reach::Private) => private_only(leaf, layer),
+        };
     }
     if let Some(dir) = leaf.strip_prefix(GENERIC_PREFIX) {
         if let Some(why) = generic_dir_problem(dir) {
@@ -75,9 +103,92 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         return machine_local(leaf, layer);
     }
     Some(format!(
-        "{leaf:?}: not a tile ref (agent:, doc:, generic:, root:, story:, integration:, a \
-         workspace or a terminal tab id)"
+        "{leaf:?}: not a tile ref (agent:, doc:, story-page:, inbox:, dashboard:, diff:, notes:, \
+         generic:, root:, story:, integration:, a workspace or a terminal tab id)"
     ))
+}
+
+/// Which layers a valid content tab's key may be stored in.
+enum Reach {
+    Portable,
+    Private,
+}
+
+/// For a content tab's key, why its rest is refused or where it may be stored; `None` for any
+/// other ref.
+fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
+    let check = |valid: bool, reach: Reach, why: &'static str| {
+        Some(if valid { Ok(reach) } else { Err(why) })
+    };
+    if let Some(story) = leaf.strip_prefix(STORY_PAGE_PREFIX) {
+        return check(
+            is_local_id(story),
+            Reach::Portable,
+            "a story page ref is story-page:<story id>",
+        );
+    }
+    if let Some(org) = leaf.strip_prefix(INBOX_PREFIX) {
+        return check(
+            is_repo_slug(org),
+            Reach::Portable,
+            "an inbox ref is inbox:<org>",
+        );
+    }
+    if let Some(rest) = leaf.strip_prefix(DIFF_PREFIX) {
+        let valid = match rest.split_once(':') {
+            Some(("context" | "source", id)) => is_local_id(id),
+            _ => false,
+        };
+        return check(
+            valid,
+            Reach::Private,
+            "a diff ref is diff:<context|source>:<worktree id>",
+        );
+    }
+    if let Some(id) = leaf.strip_prefix(NOTES_PREFIX) {
+        return check(
+            is_local_id(id),
+            Reach::Private,
+            "a notes ref is notes:<note id>",
+        );
+    }
+    if let Some(rest) = leaf.strip_prefix(DASHBOARD_PREFIX) {
+        return Some(dashboard_reach(rest).ok_or(
+            "a dashboard ref is dashboard:<built-in|private>:<org>/<pane id> or \
+             dashboard:team:<org>:<team>/<pane id>",
+        ));
+    }
+    None
+}
+
+/// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
+/// hold `/`; a pane id never does.
+fn dashboard_reach(rest: &str) -> Option<Reach> {
+    let (scope, owner) = rest.split_once(':')?;
+    let (owner, id) = owner.rsplit_once('/')?;
+    if !crate::panes::is_valid_pane_id(id) {
+        return None;
+    }
+    match scope {
+        "built-in" => is_repo_slug(owner).then_some(Reach::Portable),
+        "private" => is_repo_slug(owner).then_some(Reach::Private),
+        "team" => {
+            let (org, team) = owner.rsplit_once(':')?;
+            (is_repo_slug(org) && is_segment(team)).then_some(Reach::Portable)
+        }
+        _ => None,
+    }
+}
+
+/// A key that names this machine's or this person's own things: the private layer only.
+fn private_only(leaf: &str, layer: Layer) -> Option<String> {
+    match layer {
+        Layer::Private => None,
+        Layer::Shared => Some(format!(
+            "{leaf:?}: a diff, notes or private dashboard ref is this machine's or this person's \
+             own and stays in the private layer"
+        )),
+    }
 }
 
 /// A machine-local ref is valid in the private layer only.
@@ -161,7 +272,18 @@ fn is_segment(segment: &str) -> bool {
         && !chars.any(|c| !(c.is_ascii_lowercase() || c.is_ascii_digit() || "._-".contains(c)))
 }
 
-fn team_problem(leaf: &str, team: &str) -> Option<String> {
+/// An agent or doc ref's rest, `<org>:<team>/<rest>`, as its org, team and rest. An org may
+/// hold `/` but never `:`, so the org ends at the first `:` and the team at the next `/`.
+fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
+    let (org, rest) = rest.split_once(':')?;
+    let (team, rest) = rest.split_once('/')?;
+    Some((org, team, rest))
+}
+
+fn org_team_problem(leaf: &str, org: &str, team: &str) -> Option<String> {
+    if !is_repo_slug(org) {
+        return Some(format!("{leaf:?}: the org is not valid"));
+    }
     (!is_segment(team)).then(|| format!("{leaf:?}: the team is not valid"))
 }
 
@@ -252,7 +374,16 @@ mod tests {
     /// The portable kinds are valid in both layers; the machine-local kinds only in the private one.
     #[test]
     fn the_layer_decides_only_the_machine_local_kinds() {
-        for leaf in ["agent:core/dev", "doc:core/notes/plan.md"] {
+        for leaf in [
+            "agent:acme:core/dev",
+            "agent:acme/app:core/dev",
+            "doc:acme:core/notes/plan.md",
+            "doc:acme/app:core/notes/plan.md",
+            "story-page:DEMO-63",
+            "inbox:acme",
+            "dashboard:built-in:acme/inbox",
+            "dashboard:team:acme/app:core/board",
+        ] {
             assert_eq!(leaf_ref_problem(leaf, Layer::Private), None);
             assert_eq!(leaf_ref_problem(leaf, Layer::Shared), None);
         }
@@ -265,6 +396,9 @@ mod tests {
             "story:ab-12-cli-overlay.story",
             "integration:/home/me/org/_epic/demo/README.md",
             "integration:demo:acme/app",
+            "diff:context:ctx-demo",
+            "notes:scratch",
+            "dashboard:private:acme/board",
         ] {
             assert_eq!(leaf_ref_problem(leaf, Layer::Private), None);
             assert!(leaf_ref_problem(leaf, Layer::Shared).is_some());
@@ -280,7 +414,18 @@ mod tests {
             "Z", "a-b", "_",
         ];
         let mut checked = 0;
-        for prefix in ["agent:", "doc:", "", "tab:", "doc:/", "agent:core/"] {
+        for prefix in [
+            "agent:",
+            "agent:acme:",
+            "agent:acme/app:",
+            "doc:",
+            "doc:acme:",
+            "doc:acme/app:",
+            "",
+            "tab:",
+            "doc:/",
+            "agent:acme:core/",
+        ] {
             for a in parts {
                 for b in parts {
                     for c in ["", "/", "/plan.md", "//x"] {
@@ -290,8 +435,9 @@ mod tests {
                             if leaf_ref_problem(&leaf, layer).is_some() {
                                 continue;
                             }
-                            if let Some(path) = leaf.strip_prefix("doc:") {
-                                let path = path.split_once('/').unwrap().1;
+                            if let Some(rest) = leaf.strip_prefix("doc:") {
+                                let (_, rest) = rest.split_once(':').unwrap();
+                                let path = rest.split_once('/').unwrap().1;
                                 assert!(!path.starts_with('/'), "{leaf:?}");
                                 assert!(!path.contains(['\\', '~', ':', '\0']), "{leaf:?}");
                                 assert!(
@@ -311,8 +457,8 @@ mod tests {
 
     #[test]
     fn a_refusal_names_the_ref() {
-        let why = leaf_ref_problem("doc:team/a\\b", Layer::Private).unwrap();
-        assert!(why.contains("doc:team/a\\\\b"), "{why}");
+        let why = leaf_ref_problem("doc:acme:team/a\\b", Layer::Private).unwrap();
+        assert!(why.contains("doc:acme:team/a\\\\b"), "{why}");
         assert!(why.contains("backslash"), "{why}");
     }
 }

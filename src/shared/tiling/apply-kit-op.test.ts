@@ -31,3 +31,65 @@ describe("the kit ops' table", () => {
     expect(after).toEqual(row.after ?? null);
   });
 });
+
+// The window's tree holds no tabs: it commits these ops by leaf id, and the group store keeps a
+// tile's tabs on that id (`a_tabbed_tile_keeps_its_tabs_through_move_swap_and_replace` in
+// ops_tests.rs). So a tabbed tile's op must carry the tile's own leaf through whole.
+describe("a tabbed tile's ops in the window", () => {
+  const tabbed = {
+    kind: "leaf",
+    id: "ws-a",
+    workspaceId: "ws-a",
+    tabs: ["ws-a", "story-page:DEMO-63", "notes:scratch"],
+    active: "story-page:DEMO-63",
+  };
+  const saved = {
+    kind: "split",
+    axis: "row",
+    children: [
+      tabbed,
+      {
+        kind: "split",
+        axis: "column",
+        children: [
+          { kind: "leaf", id: "ws-b", workspaceId: "ws-b" },
+          { kind: "leaf", id: "ws-c", workspaceId: "ws-c" },
+        ],
+        sizes: [30, 70],
+      },
+    ],
+    sizes: [40, 60],
+  };
+  const ids = (op: KitOp) => {
+    const result = applyKitOp(tree(saved), op);
+    if (result === KIT_OP_FAILED || result === null) throw new Error("the op failed");
+    return JSON.stringify(serializeMosaicNode(result)).match(/"id":"[^"]+"/g);
+  };
+
+  it("names the tile by its own leaf id, not one of its tabs", () => {
+    expect(serializeMosaicNode(tree(tabbed)!)).toEqual({
+      kind: "leaf",
+      id: "ws-a",
+      workspaceId: "ws-a",
+    });
+  });
+
+  it("moves, swaps and replaces that leaf, and only it", () => {
+    const target = { targetWorkspaceId: "ws-c", axis: "row", side: "after" } as const;
+    expect(ids({ op: "move", leafId: "ws-a", target })).toEqual([
+      '"id":"ws-b"',
+      '"id":"ws-c"',
+      '"id":"ws-a"',
+    ]);
+    expect(ids({ op: "swap", a: "ws-a", b: "ws-c" })).toEqual([
+      '"id":"ws-c"',
+      '"id":"ws-b"',
+      '"id":"ws-a"',
+    ]);
+    expect(ids({ op: "replace", from: "ws-a", to: "ws-d" })).toEqual([
+      '"id":"ws-d"',
+      '"id":"ws-b"',
+      '"id":"ws-c"',
+    ]);
+  });
+});

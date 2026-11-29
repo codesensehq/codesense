@@ -13,7 +13,7 @@ vi.mock(
 );
 
 // Another team's agent and doc, read from the leaf-key fixture rather than typed here.
-const AGENT = fixtureRefs("agent:").find((key) => !key.startsWith("agent:core/"))!;
+const AGENT = fixtureRefs("agent:").find((key) => !key.startsWith("agent:acme:core/"))!;
 const DOC = fixtureRefs("doc:")[0];
 
 const counts = bodyCounts();

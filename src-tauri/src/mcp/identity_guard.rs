@@ -377,7 +377,7 @@ fn target_field(name: &str, field: &Field) -> bool {
     }
     let key = field.path[0].as_str();
     (TARGET_TOOLS.contains(&name) && ["sessionId", "session_id"].contains(&key))
-        || (name == "list_sessions" && ["launchedBy", "launched_by"].contains(&key))
+        || (["list_sessions", "session_usage"].contains(&name) && ["launchedBy", "launched_by"].contains(&key))
         || (name == "wv_upsert_attention" && key == "owner")
         || ([
             "routine_run",

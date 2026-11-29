@@ -3431,6 +3431,29 @@ describe("routine, run, worktree and machine read verbs", () => {
     await expect(runBridgeCommand("sessionUsage", { sinceMs: "today" })).rejects.toThrow(/sinceMs/);
   });
 
+  it("sessionUsage forwards the attribution keys to session_read_usage", async () => {
+    mockSessionReadUsage.mockResolvedValue({ sessions: [] });
+    await runBridgeCommand("sessionUsage", {
+      team: " delivery ",
+      agent: "acme/agents/dev@2",
+      launchedBy: "routine:acme/ops/weekly",
+      workItem: "wi_0123456789abcdef",
+    });
+    expect(mockSessionReadUsage).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        team: "delivery",
+        agent: "acme/agents/dev@2",
+        launchedBy: "routine:acme/ops/weekly",
+        workItem: "wi_0123456789abcdef",
+      }),
+      undefined,
+      undefined,
+    );
+    for (const key of ["team", "agent", "launchedBy", "workItem"]) {
+      await expect(runBridgeCommand("sessionUsage", { [key]: 5 })).rejects.toThrow(key);
+    }
+  });
+
   it("setModelRate forwards its four fields in order and refuses a non-number rate", async () => {
     mockSessionSetModelRate.mockResolvedValue(3);
     await expect(

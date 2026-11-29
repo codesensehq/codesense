@@ -1,0 +1,40 @@
+// SPDX-License-Identifier: MIT
+import type { Page } from "@playwright/test";
+
+import type { SavedNode } from "./tile-host";
+
+/**
+ * The app's own team layouts with tiles on (`?tiles=on`), as the mock's group store holds them:
+ * hold a team's layout in the window, then write its file as another writer would.
+ */
+
+type GroupsWindow = Window & {
+  __mockGroups: { write: (teamKey: string, root: unknown) => Promise<void> };
+};
+
+/** Makes the window hold `teamKey`'s layout, so it watches the team's layout file. */
+export async function holdLayout(page: Page, teamKey: string) {
+  await page.evaluate(
+    (teamKey) => window.__stores!.useViewerStore.getState().setForegroundPreset(teamKey, "columns"),
+    teamKey,
+  );
+  // Every layout save from the window has landed, so none lands on top of a later write.
+  await page.evaluate(async () => {
+    const client = "/src/shared/stores/layout-store-client.ts";
+    await (await import(/* @vite-ignore */ client)).flushGroupCommits();
+  });
+}
+
+/** Writes `root` to the team's layout file as another writer (an agent) would. */
+export const writeLayout = (page: Page, teamKey: string, root: SavedNode) =>
+  page.evaluate(
+    ([teamKey, root]) => (window as unknown as GroupsWindow).__mockGroups.write(teamKey, root),
+    [teamKey, root] as const,
+  );
+
+/** The active team's key, `org:team`. */
+export const activeTeamKey = (page: Page) =>
+  page.evaluate(() => {
+    const { activeOrgSlug, activeTeamName } = window.__stores?.useOrgStore.getState() ?? {};
+    return `${activeOrgSlug}:${activeTeamName}`;
+  });

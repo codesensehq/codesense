@@ -50,8 +50,8 @@ skip a write, and the renderer redraws only what changed.
 ## Leaf ids
 
 A leaf's `id` is opaque: a workspace id, a terminal tab id, an
-`agent:<team>/<name>` or `doc:<path>` id from any team. The kit passes it
-through untouched; read it with `leafId`.
+`agent:<org>:<team>/<name>` or `doc:<org>:<team>/<path>` id from any team of
+any org. The kit passes it through untouched; read it with `leafId`.
 
 Saved state goes through one parse and one serializer:
 
