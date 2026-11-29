@@ -514,11 +514,13 @@ pub(crate) struct RunningLead {
 }
 
 /// The team's running leads: each session still running in `org/team` that runs the
-/// `lead` agent in a work item, unless a running session of the same `lead` agent in that
-/// work item launched it (a lead's own helper). A lead the Foreman launched, or one an
-/// ended predecessor launched, leads now, though its launch copied the launcher's work
-/// item. Found by the work item, never by a name. The team is the session list's, which
-/// falls back to the tab's workspace for a session launched with none.
+/// `lead` agent and leads its own work item, the way
+/// [`work_item_lead`](crate::commands::dashboard_launch::DashboardLaunchState::work_item_lead)
+/// finds it: no running session of that work item launched it. A lead the Foreman
+/// launched leads the work item its launch minted; one an ended predecessor launched, or
+/// whose launcher crashed, leads now. Found by the work item, never by a name. The team
+/// is the session list's, which falls back to the tab's workspace for a session launched
+/// with none.
 pub(crate) fn running_leads(
     org: &str,
     team: &str,
@@ -532,15 +534,14 @@ pub(crate) fn running_leads(
         .filter(|s| s.agent.as_deref() == Some(lead))
         .filter_map(|s| {
             let work_item = s.work_item.as_deref()?;
-            let launched_by_lead = s.launched_by.as_deref().is_some_and(|by| {
+            let launched_inside = s.launched_by.as_deref().is_some_and(|by| {
                 sessions.iter().any(|up| {
                     (up.handle == by || up.session.as_deref() == Some(by))
                         && still_runs(up)
-                        && up.agent.as_deref() == Some(lead)
                         && up.work_item.as_deref() == Some(work_item)
                 })
             });
-            (!launched_by_lead).then(|| RunningLead {
+            (!launched_inside).then(|| RunningLead {
                 handle: s.handle.clone(),
                 session: s.session.clone(),
                 work_item: work_item.into(),
