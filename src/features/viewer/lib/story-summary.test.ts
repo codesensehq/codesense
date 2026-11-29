@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { storySummary } from "./story-summary";
+import { storySummary, stripComments } from "./story-summary";
 
 const STORY = `---
 type: story
@@ -58,5 +58,14 @@ describe("storySummary", () => {
 
   it("has no next step when every task is ticked", () => {
     expect(storySummary("## Tasks / Subtasks\n\n- [x] 1. Done\n").nextStep).toBeNull();
+  });
+});
+
+describe("stripComments", () => {
+  it("leaves no <!-- behind from nested or unclosed comments", () => {
+    expect(stripComments("<!-<!--x-->-- y")).toBe("");
+    expect(stripComments("a <!-- b")).toBe("a ");
+    expect(stripComments("a <!-- b --> c <!-- d --> e")).toBe("a  c  e");
+    expect(stripComments("no comments")).toBe("no comments");
   });
 });

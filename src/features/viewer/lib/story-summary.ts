@@ -17,7 +17,7 @@ const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
 export function storySummary(text: string): StorySummary {
   const front = FRONT_MATTER.exec(text);
   const fields = front ? frontFields(front[1]) : new Map<string, string>();
-  const body = (front ? text.slice(front[0].length) : text).replace(/<!--[\s\S]*?-->/g, "");
+  const body = stripComments(front ? text.slice(front[0].length) : text);
   const heading = /^#\s+(.+)$/m.exec(body)?.[1].trim() ?? null;
   return {
     title: fields.get("title") || heading,
@@ -25,6 +25,32 @@ export function storySummary(text: string): StorySummary {
     purpose: paragraphs(section(body, "Purpose")),
     nextStep: nextStepOf(section(body, "Tasks / Subtasks")),
   };
+}
+
+/**
+ * The text without HTML comments: each `<!--` … `-->` span goes, and an unclosed `<!--` takes the
+ * rest of the text with it. Passes repeat until none is left, since dropping a span can join the
+ * text around it into a new `<!--`.
+ */
+export function stripComments(text: string): string {
+  let rest = text;
+  while (rest.includes("<!--")) {
+    let out = "";
+    let from = 0;
+    for (;;) {
+      const open = rest.indexOf("<!--", from);
+      if (open < 0) {
+        out += rest.slice(from);
+        break;
+      }
+      out += rest.slice(from, open);
+      const close = rest.indexOf("-->", open + 4);
+      if (close < 0) break;
+      from = close + 3;
+    }
+    rest = out;
+  }
+  return rest;
 }
 
 function frontFields(yaml: string) {
