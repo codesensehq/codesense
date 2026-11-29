@@ -9,6 +9,7 @@ import { tileSizeClass } from "@/shared/tiling/size-class";
 import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
 import type { DashboardRef, PaneEntry, PaneListing } from "@/tauri/commands";
 
+import { ScratchSlotBody } from "../right-pane/builtin-panels";
 import { usePaneStore } from "../right-pane/panes/pane-store";
 import { DashboardTileBody, InboxTileBody } from "./dashboard-tile-body";
 
@@ -20,6 +21,16 @@ vi.mock("./slot-dashboard-host", async () => {
       host.props = p;
       useEffect(() => void (host.mounts += 1), []);
       return <div data-testid="slot-host" />;
+    },
+  };
+});
+const notes = vi.hoisted(() => ({ mounts: 0 }));
+vi.mock("@/features/viewer/components/scratch-note-panel", async () => {
+  const { useEffect } = await import("react");
+  return {
+    ScratchNotePanel: () => {
+      useEffect(() => void (notes.mounts += 1), []);
+      return <div data-testid="notes-panel" />;
     },
   };
 });
@@ -186,9 +197,10 @@ describe("InboxTileBody", () => {
   });
 });
 
-describe("the dashboard and Inbox bodies in a small tile", () => {
-  // Their panes draw their own v1 rows (the Agents dashboard's needs-you rows first), so at XS
-  // and short a body frames the same pane, once, and a size change never remounts it.
+describe("the dashboard, Inbox and Notes bodies in a small tile", () => {
+  // Their panes draw their own v1 rows (the Agents dashboard's needs-you rows first), and Notes
+  // its own note list, so at XS and short a body keeps the same view, mounted once, and a size
+  // change never remounts it.
   const sizes = [
     [250, 800],
     [319, 800],
@@ -214,5 +226,15 @@ describe("the dashboard and Inbox bodies in a small tile", () => {
     expect(screen.getByTestId("slot-host")).toBe(node);
     expect(host.props.entry).toBe(first.entry);
     expect(host.props.panelId).toBe(first.panelId);
+  });
+
+  it("Notes keeps one note panel, mounted once, across XS, short and full", () => {
+    notes.mounts = 0;
+    const body = <ScratchSlotBody panelId="tile:notes:acme" />;
+    const view = render(at(1000, 800, body));
+    const node = screen.getByTestId("notes-panel");
+    for (const [width, height] of sizes) view.rerender(at(width, height, body));
+    expect(notes.mounts).toBe(1);
+    expect(screen.getByTestId("notes-panel")).toBe(node);
   });
 });
