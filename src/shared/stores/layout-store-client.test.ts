@@ -63,6 +63,10 @@ import {
 } from "./layout-store-client";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+/** Saves for a registered gesture; the cause's own checks are the cases under "a layout save's cause". */
+const save = (target: LayoutTarget, next: MosaicNode | null, op?: KitOp) =>
+  saveLayout(target, next, { gesture: "tile.resize" }, op);
+
 const split = (
   axis: "row" | "column",
   children: MosaicNode[],
@@ -165,7 +169,7 @@ describe("the ops that build a tree", () => {
 describe("saving a layout", () => {
   it("sends only group_commit, with the gesture's op on the rev it read", async () => {
     const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
-    saveLayout(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
     await flushGroupCommits();
     expect(commands.groupRead).toHaveBeenCalledTimes(1);
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
@@ -179,7 +183,7 @@ describe("saving a layout", () => {
   it("builds a layout with no group file yet from nothing", async () => {
     commands.groupRead.mockResolvedValue(null);
     commands.groupCommit.mockResolvedValue({ rev: 1 });
-    saveLayout(FG, TREE, { op: "close", leafId: "ws-d" });
+    save(FG, TREE, { op: "close", leafId: "ws-d" });
     await flushGroupCommits();
     const [, , baseRev, ops] = commands.groupCommit.mock.calls[0];
     expect(baseRev).toBe(0);
@@ -187,14 +191,14 @@ describe("saving a layout", () => {
   });
 
   it("sends nothing for a layout the file already holds", async () => {
-    saveLayout(FG, TREE);
+    save(FG, TREE);
     await flushGroupCommits();
     expect(commands.groupCommit).not.toHaveBeenCalled();
   });
 
   it("with the tiles flag off, reads and writes no group file", async () => {
     flag.on = false;
-    saveLayout(FG, applyAll(TREE, [{ op: "close", leafId: "ws-a" }]), {
+    save(FG, applyAll(TREE, [{ op: "close", leafId: "ws-a" }]), {
       op: "close",
       leafId: "ws-a",
     });
@@ -233,7 +237,7 @@ describe("a drag of resize steps", () => {
     for (let i = 1; i <= steps; i++) {
       const sizes = path.length === 0 && tree === TWELVE ? [30 + i, 30, 40 - i] : [40 + i, 60 - i];
       at = setNodeSizes(at, path, sizes);
-      saveLayout(target, at, { op: "resize", path, sizes });
+      save(target, at, { op: "resize", path, sizes });
     }
     return at;
   }
@@ -320,7 +324,7 @@ describe("a conflict", () => {
       .mockResolvedValueOnce({ rev: 8 });
     commands.groupRead.mockResolvedValue({ rev: 7, tree: wire(head) });
     const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-b" };
-    saveLayout(FG, applyAll(TREE, [swap]), swap);
+    save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(2);
     expect(commands.groupCommit.mock.calls[1][2]).toBe(7);
@@ -336,7 +340,7 @@ describe("a conflict", () => {
     });
     commands.groupRead.mockResolvedValue({ rev: 9, tree: wire(head) });
     const close: KitOp = { op: "close", leafId: "ws-c" };
-    saveLayout(FG, applyAll(TREE, [close]), close);
+    save(FG, applyAll(TREE, [close]), close);
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(head));
@@ -348,7 +352,7 @@ describe("a conflict", () => {
     commands.groupCommit.mockRejectedValueOnce(new Error("disk full"));
     commands.groupRead.mockResolvedValue({ rev: 5, tree: wire(head) });
     const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
-    saveLayout(FG, applyAll(TREE, [swap]), swap);
+    save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
     expect(commands.groupRead).toHaveBeenCalledTimes(2);
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(head));
@@ -356,7 +360,7 @@ describe("a conflict", () => {
 
     commands.groupCommit.mockResolvedValueOnce({ rev: 6 });
     const close: KitOp = { op: "close", leafId: "ws-b" };
-    saveLayout(FG, applyAll(head, [close]), close);
+    save(FG, applyAll(head, [close]), close);
     await flushGroupCommits();
     expect(commands.groupCommit.mock.calls[1][2]).toBe(5);
     expect(commitOps(1)).toEqual([close]);
@@ -374,7 +378,7 @@ describe("a conflict", () => {
       .mockResolvedValueOnce({ rev: 7, tree: wire(at7) })
       .mockResolvedValueOnce({ rev: 8, tree: wire(at8) });
     const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
-    saveLayout(FG, applyAll(TREE, [swap]), swap);
+    save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(3);
     expect(commands.groupCommit.mock.calls.map((c) => c[2])).toEqual([3, 7, 8]);
@@ -391,7 +395,7 @@ describe("a conflict", () => {
     }));
     commands.groupRead.mockImplementation(async () => ({ rev, tree: wire(head) }));
     const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
-    saveLayout(FG, applyAll(TREE, [swap]), swap);
+    save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
     expect(commands.groupCommit).toHaveBeenCalledTimes(4);
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(head));
@@ -404,7 +408,7 @@ describe("a conflict", () => {
     commands.groupCommit.mockResolvedValueOnce({ rev: 6 });
     commands.groupRead.mockResolvedValue({ rev: 6, tree: wire(head) });
     const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
-    saveLayout(FG, applyAll(TREE, [swap]), swap);
+    save(FG, applyAll(TREE, [swap]), swap);
     await flushGroupCommits();
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(head));
   });
@@ -457,7 +461,7 @@ describe("one tree whichever way the flag goes", () => {
       return { rev: baseRev + 1 };
     });
     await hydrateLayouts(stateWith(tree), () => {}, appState);
-    saveLayout(GRID, tree);
+    save(GRID, tree);
     await flushGroupCommits();
     expect(saved(written)).toBe(saved(tree));
     // `app-state.json` keeps its launch root, byte for byte.
@@ -526,7 +530,7 @@ describe("a group delta", () => {
   it("subscribes the host once per shown file and once per org, the only subscriber", async () => {
     const { state, set } = await hydrated();
     await hydrateLayouts(state, set);
-    saveLayout(FG, applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]), {
+    save(FG, applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]), {
       op: "swap",
       a: "ws-a",
       b: "ws-c",
@@ -544,7 +548,7 @@ describe("a group delta", () => {
     await deliver("group", `acme:${fg}`, [groupRow(fg, 4, NEXT)]);
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(NEXT));
     commands.groupCommit.mockResolvedValue({ rev: 5 });
-    saveLayout(FG, applyAll(NEXT, [{ op: "swap", a: "ws-a", b: "ws-c" }]), {
+    save(FG, applyAll(NEXT, [{ op: "swap", a: "ws-a", b: "ws-c" }]), {
       op: "swap",
       a: "ws-a",
       b: "ws-c",
@@ -563,7 +567,7 @@ describe("a group delta", () => {
   it("of the window's own commit re-reads nothing and leaves the store as it is", async () => {
     const { set, fg } = await hydrated();
     const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
-    saveLayout(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
+    save(FG, next, { op: "swap", a: "ws-a", b: "ws-c" });
     await flushGroupCommits();
     await deliver("group", `acme:${fg}`, [groupRow(fg, 4, next)]);
     expect(set).not.toHaveBeenCalled();
@@ -587,7 +591,7 @@ describe("a group delta", () => {
     vi.useFakeTimers();
     const { state, fg } = await hydrated();
     const step: KitOp = { op: "resize", path: [1], sizes: [20, 80] };
-    saveLayout(FG, applyAll(TREE, [step]), step);
+    save(FG, applyAll(TREE, [step]), step);
     await settle();
     await deliver("group", `acme:${fg}`, [groupRow(fg, 4, NEXT)]);
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(applyAll(NEXT, [step])));
@@ -624,5 +628,49 @@ describe("a group delta", () => {
     await hydrated();
     resetLayoutClientForTests();
     expect(hub.watches.every((w) => w.stopped)).toBe(true);
+  });
+});
+
+describe("a layout save's cause", () => {
+  const next = applyAll(TREE, [{ op: "swap", a: "ws-a", b: "ws-c" }]);
+  const swap: KitOp = { op: "swap", a: "ws-a", b: "ws-c" };
+
+  it("throws in dev and tests with no cause, before anything is queued", async () => {
+    expect(() => saveLayout(FG, next, undefined as never, swap)).toThrow(
+      "A layout save has no registered cause: none",
+    );
+    await flushGroupCommits();
+    expect(commands.groupRead).not.toHaveBeenCalled();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+  });
+
+  it("throws in dev and tests with an unregistered gesture or system save", () => {
+    for (const cause of [{ gesture: "tile.nope" }, { system: "rekey.nope" }, {}]) {
+      expect(() => saveLayout(FG, next, cause as never, swap)).toThrow(
+        "A layout save has no registered cause",
+      );
+    }
+  });
+
+  it("in release, logs a missing cause and still saves", async () => {
+    vi.stubEnv("DEV", false);
+    try {
+      saveLayout(FG, next, { gesture: "tile.nope" } as never, swap);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    await flushGroupCommits();
+    expect(log.warn).toHaveBeenCalledWith(
+      "tiling",
+      'A layout save has no registered cause: {"gesture":"tile.nope"}',
+    );
+    expect(commitOps(0)).toEqual([swap]);
+  });
+
+  it("saves for a registered gesture or system save, with the same ops", async () => {
+    saveLayout(FG, next, { system: "rekey.team" }, swap);
+    await flushGroupCommits();
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(commitOps(0)).toEqual([swap]);
   });
 });

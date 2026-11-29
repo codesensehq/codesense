@@ -257,6 +257,7 @@ import {
   savedRoot,
   saveLayout,
 } from "@/shared/stores/layout-store-client";
+import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
@@ -944,7 +945,12 @@ function withoutTabGridCell(
   if (!saved || !leafWorkspaceIds(saved.root).includes(tabId)) return s.tabGridLayout;
   const { [key]: _pruned, ...rest } = s.tabGridLayout;
   const root = pruneLeaf(saved.root, tabId);
-  saveLayout({ kind: "tabGrid", workspaceKey: key }, root, { op: "close", leafId: tabId });
+  saveLayout(
+    { kind: "tabGrid", workspaceKey: key },
+    root,
+    { gesture: "tab.close" },
+    { op: "close", leafId: tabId },
+  );
   return root?.kind === "split" ? { ...rest, [key]: { preset: saved.preset, root } } : rest;
 }
 
@@ -1294,7 +1300,9 @@ function moveWorkspaceTerminals(
       return { tabGridLayout: { ...rest, [toKey]: gridSizes } };
     });
     // The new key's group file holds the grid from now on (the tiles flag on).
-    saveLayout({ kind: "tabGrid", workspaceKey: toKey }, gridSizes.root);
+    saveLayout({ kind: "tabGrid", workspaceKey: toKey }, gridSizes.root, {
+      system: "rekey.workspace",
+    });
   }
   for (const member of Object.values(s.terminalLayout.members)) {
     if (member.target.member.machineId !== "local") continue;
@@ -2213,10 +2221,11 @@ export function activeForegroundSlot(state: ForegroundSlotState, teamKey: string
 }
 
 /** Saves the arrangement `teamKey`'s active foreground shows to its group file, made by
- *  `gesture` (the tiles flag on; `layout-store-client.ts`). */
+ *  `gesture` for `cause` (the tiles flag on; `layout-store-client.ts`). */
 function saveActiveForeground(
   state: ViewerState,
   teamKey: string,
+  cause: LayoutCause,
   gesture?: KitOp,
   root?: MosaicNode | null,
 ) {
@@ -2226,6 +2235,7 @@ function saveActiveForeground(
     root !== undefined
       ? root
       : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
+    cause,
     gesture,
   );
 }
@@ -2239,6 +2249,7 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
     saveLayout(
       { kind: "foreground", teamKey, railKey },
       tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
+      { system: "rekey.team" },
     );
   }
 }
@@ -3165,7 +3176,7 @@ export interface ViewerState {
   /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from
    *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
    *  close is `closeWorkspace`'s, so this leaves it. */
-  closeForegroundTile: (teamKey: string, leafId: string) => void;
+  closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
    *  direction-sync / custom-root reset / zoom-clear / persist logic stays in one
@@ -8083,7 +8094,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       return slot.write({ ...base, root: sized });
     });
     get().persistState();
-    saveActiveForeground(get(), teamKey, { op: "resize", path, sizes });
+    saveActiveForeground(get(), teamKey, { gesture: "tile.resize" }, { op: "resize", path, sizes });
   },
 
   placeWorkspaceTile: (teamKey, workspaceId, target, opts) => {
@@ -8139,7 +8150,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       };
     });
     get().persistState();
-    if (gesture) saveActiveForeground(get(), teamKey, gesture, placed);
+    if (gesture) saveActiveForeground(get(), teamKey, { gesture: "tile.drop" }, gesture, placed);
   },
 
   replaceFocusedLeafWorkspace: (teamKey, incomingWorkspaceId, opts) => {
@@ -8213,7 +8224,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       };
     });
 
-    saveActiveForeground(get(), teamKey, { op: "replace", from: F, to: incomingWorkspaceId });
+    saveActiveForeground(
+      get(),
+      teamKey,
+      { gesture: "tile.replaceFocused" },
+      { op: "replace", from: F, to: incomingWorkspaceId },
+    );
 
     // Watcher lifecycle: release F's surface watch, (re)open incoming's — mirrors
     // the close + reopen paths. F's terminals keep running.
@@ -8427,7 +8443,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const sized = setNodeSizes(root, path, sizes);
     set((s) => ({ tabGridLayout: { ...s.tabGridLayout, [key]: { preset, root: sized } } }));
     get().persistState();
-    saveLayout({ kind: "tabGrid", workspaceKey: key }, sized, { op: "resize", path, sizes });
+    saveLayout(
+      { kind: "tabGrid", workspaceKey: key },
+      sized,
+      { gesture: "tabGrid.resize" },
+      { op: "resize", path, sizes },
+    );
   },
 
   setCliExpanded: (expanded) => {
@@ -8471,10 +8492,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       };
     });
     get().persistState();
-    saveActiveForeground(get(), teamKey);
+    saveActiveForeground(get(), teamKey, { gesture: "layout.preset" });
   },
 
-  closeForegroundTile: (teamKey, leafId) => {
+  closeForegroundTile: (teamKey, leafId, cause) => {
     let closed = false;
     set((s) => {
       const slot = activeForegroundSlot(s, teamKey);
@@ -8486,7 +8507,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
     if (!closed) return;
     get().persistState();
-    saveActiveForeground(get(), teamKey, { op: "close", leafId });
+    saveActiveForeground(get(), teamKey, cause, { op: "close", leafId });
   },
 
   setEpicReposOpen: (workspaceId, open) => {
@@ -10082,7 +10103,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const undo = () => {
       useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
       // The new tile its caller placed for it goes too, so a retry places it again.
-      if (cell === tileKey) get().closeForegroundTile(teamKey, tileKey);
+      if (cell === tileKey)
+        get().closeForegroundTile(teamKey, tileKey, { system: "rollback.tileMove" });
       if (onlyTab)
         get().reopenSoftClosedWorkspace(teamKey, home.workspaceId, undefined, {
           keepLayout: true,

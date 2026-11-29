@@ -1,0 +1,723 @@
+[
+  {
+    "id": "tab.close",
+    "gesture": "Close a tab",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "tile.resize",
+    "gesture": "Drag a divider between tiles",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "tile.drop",
+    "gesture": "Drop a workspace onto the tiles",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "tile.replaceFocused",
+    "gesture": "Open a workspace in the focused tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true
+  },
+  {
+    "id": "tabGrid.resize",
+    "gesture": "Drag a divider in a tab grid",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "layout.preset",
+    "gesture": "Pick a layout preset",
+    "verb": "group_arrange",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "tile.reopen",
+    "gesture": "Reopen a closed tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tile.focusArrow",
+    "gesture": "Move focus with an arrow key",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tile.joinSplit",
+    "gesture": "Join or split tiles from the keyboard",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tab.pick",
+    "gesture": "Pick a tab",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tab.reorder",
+    "gesture": "Reorder tabs from the keyboard",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tile.closeKey",
+    "gesture": "Close the focused tile with ⌘W",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-keys"
+  },
+  {
+    "id": "tile.dragJoin",
+    "gesture": "Drag a tile to join another",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-drags"
+  },
+  {
+    "id": "tile.dragSplit",
+    "gesture": "Pull a tab off into a split",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-drags"
+  },
+  {
+    "id": "tile.dragReorder",
+    "gesture": "Drag to reorder tiles",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-drags"
+  },
+  {
+    "id": "tile.dragSwap",
+    "gesture": "Drag to swap two tiles",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-drags"
+  },
+  {
+    "id": "agentTile.view",
+    "gesture": "Switch an agent tile between Chat and CLI",
+    "verb": "tile_set_view",
+    "owner": "tile-views",
+    "pending": true,
+    "gestureWork": "agent-tile"
+  },
+  {
+    "id": "agentTile.openPage",
+    "gesture": "Open Summary, Editor, Diff or the Agent page",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "agent-tile"
+  },
+  {
+    "id": "agentTile.stop",
+    "gesture": "Stop the agent",
+    "verb": "agent_stop",
+    "owner": "tile-views",
+    "pending": true,
+    "gestureWork": "agent-tile"
+  },
+  {
+    "id": "agentTile.close",
+    "gesture": "Close the agent tile",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "agent-tile"
+  },
+  {
+    "id": "docTile.openSide",
+    "gesture": "Open a doc to the side",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "docs-tile"
+  },
+  {
+    "id": "docTile.close",
+    "gesture": "Close a doc tile",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "docs-tile"
+  },
+  {
+    "id": "docTile.edit",
+    "gesture": "Edit, Done or Discard in a doc tile",
+    "verb": null,
+    "owner": "docs-edit",
+    "pending": true,
+    "gestureWork": "docs-tile"
+  },
+  {
+    "id": "tile.pin",
+    "gesture": "Pin a tile",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "pins-overlays"
+  },
+  {
+    "id": "tile.unpin",
+    "gesture": "Unpin a tile",
+    "verb": "tile_unpin",
+    "owner": "pins",
+    "pending": true,
+    "gestureWork": "pins-overlays"
+  },
+  {
+    "id": "overlay.open",
+    "gesture": "Open an overlay",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "pins-overlays"
+  },
+  {
+    "id": "storyWorkspace.open",
+    "gesture": "Open a story workspace",
+    "verb": "group_show",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "story-workspace"
+  },
+  {
+    "id": "storyWorkspace.diff",
+    "gesture": "Open a story workspace's diff",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "story-workspace"
+  },
+  {
+    "id": "storyWorkspace.remove",
+    "gesture": "Remove a tile from a story workspace",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "story-workspace"
+  },
+  {
+    "id": "storyWorkspace.goTo",
+    "gesture": "Go to a story workspace's tile",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "story-workspace"
+  },
+  {
+    "id": "storyWorkspace.resume",
+    "gesture": "Resume a story workspace's agent",
+    "verb": "agent_resume",
+    "owner": "agent-lifecycle",
+    "pending": true,
+    "gestureWork": "story-workspace"
+  },
+  {
+    "id": "cliGroup.show",
+    "gesture": "Show the CLI group with ⌘\\",
+    "verb": "group_show",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.newShell",
+    "gesture": "New shell",
+    "verb": "open_terminal_tab",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.newTab",
+    "gesture": "New tab",
+    "verb": "open_terminal_tab",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.rename",
+    "gesture": "Rename a CLI tab",
+    "verb": "tab_rename",
+    "owner": "tab-rename",
+    "pending": true,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.chat",
+    "gesture": "Switch a CLI tab to Chat",
+    "verb": "tile_set_view",
+    "owner": "tile-views",
+    "pending": true,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.close",
+    "gesture": "Close a CLI tab",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.stop",
+    "gesture": "Stop a CLI tab's agent",
+    "verb": "agent_stop",
+    "owner": "tile-views",
+    "pending": true,
+    "gestureWork": "cli-group"
+  },
+  {
+    "id": "cliGroup.collapse",
+    "gesture": "Collapse the CLI group with ⌘B",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "cli-group",
+    "exempt": "a view toggle only the person uses"
+  },
+  {
+    "id": "cliGroup.expand",
+    "gesture": "Expand the CLI group",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "cli-group",
+    "exempt": "a view toggle only the person uses"
+  },
+  {
+    "id": "group.saveAs",
+    "gesture": "Save the tiles as a named group",
+    "verb": "group_create",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "named-groups"
+  },
+  {
+    "id": "group.switch",
+    "gesture": "Switch to another named group",
+    "verb": "group_show",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "named-groups"
+  },
+  {
+    "id": "group.delete",
+    "gesture": "Delete a named group",
+    "verb": "group_delete",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "named-groups"
+  },
+  {
+    "id": "group.rename",
+    "gesture": "Rename a named group",
+    "verb": "group_rename",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "named-groups"
+  },
+  {
+    "id": "group.closeAndKeep",
+    "gesture": "Close a group and keep it",
+    "verb": null,
+    "owner": "close-and-keep",
+    "pending": true,
+    "gestureWork": "named-groups"
+  },
+  {
+    "id": "otherWindow.bringHere",
+    "gesture": "Bring a tile here from another window",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "other-window"
+  },
+  {
+    "id": "otherWindow.openMatch",
+    "gesture": "Open the matching tile from another window",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "other-window"
+  },
+  {
+    "id": "otherWindow.remove",
+    "gesture": "Remove a tile shown in another window",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "other-window"
+  },
+  {
+    "id": "otherWindow.goTo",
+    "gesture": "Go to the window that shows a tile",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "other-window"
+  },
+  {
+    "id": "dashboard.pinConfirm",
+    "gesture": "Confirm pinning a dashboard as a tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "pin-dashboard"
+  },
+  {
+    "id": "agentChange.undo",
+    "gesture": "Undo an agent's change",
+    "verb": "agent_change_undo",
+    "owner": "agent-undo",
+    "pending": true,
+    "gestureWork": "agent-arrange"
+  },
+  {
+    "id": "agentChange.undoKey",
+    "gesture": "Undo an agent's change with ⌘Z",
+    "verb": "agent_change_undo",
+    "owner": "agent-undo",
+    "pending": true,
+    "gestureWork": "agent-arrange"
+  },
+  {
+    "id": "agentChange.undoFromList",
+    "gesture": "Undo from the agent changes list",
+    "verb": "agent_change_undo",
+    "owner": "agent-undo",
+    "pending": true,
+    "gestureWork": "agent-arrange"
+  },
+  {
+    "id": "agentChange.doIt",
+    "gesture": "Do it on a refused agent change",
+    "verb": null,
+    "owner": "agent-undo",
+    "pending": true,
+    "gestureWork": "agent-arrange"
+  },
+  {
+    "id": "agentChange.show",
+    "gesture": "Show what an agent arranged",
+    "verb": "group_show",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "agent-arrange"
+  },
+  {
+    "id": "agentChange.setting",
+    "gesture": "Turn agent arranging on or off",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "agent-arrange",
+    "exempt": "a setting only the person changes"
+  },
+  {
+    "id": "tileError.close",
+    "gesture": "Close a tile that failed",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.remove",
+    "gesture": "Remove a tile that failed",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.openCli",
+    "gesture": "Open the CLI from a failed tile",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.openSource",
+    "gesture": "Open the source from a failed tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.otherWorktree",
+    "gesture": "Open another worktree from a failed tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.restart",
+    "gesture": "Restart a failed agent",
+    "verb": "agent_restart",
+    "owner": "agent-lifecycle",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.retry",
+    "gesture": "Retry a failed agent",
+    "verb": "agent_retry",
+    "owner": "agent-lifecycle",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "tileError.reload",
+    "gesture": "Reload a failed tile",
+    "verb": "tile_reload",
+    "owner": "agent-lifecycle",
+    "pending": true,
+    "gestureWork": "tile-errors"
+  },
+  {
+    "id": "views.open",
+    "gesture": "Open a view from its button",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true,
+    "gestureWork": "views"
+  },
+  {
+    "id": "views.navAgent",
+    "gesture": "Click an agent in the nav",
+    "verb": "tile_focus",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "views"
+  },
+  {
+    "id": "views.makeStory",
+    "gesture": "Make this a story",
+    "verb": "workspace_make_story",
+    "owner": "make-story",
+    "pending": true,
+    "gestureWork": "views"
+  },
+  {
+    "id": "views.toggleKey",
+    "gesture": "Toggle the views with ⌥⌘A",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "views",
+    "exempt": "a view toggle only the person uses"
+  },
+  {
+    "id": "views.fold",
+    "gesture": "Fold the Views list",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "views",
+    "exempt": "a view toggle only the person uses"
+  },
+  {
+    "id": "teamPicker.newStory",
+    "gesture": "New story in a team",
+    "verb": "story_create",
+    "owner": "story-create",
+    "pending": true,
+    "gestureWork": "team-picker"
+  },
+  {
+    "id": "teamPicker.hint",
+    "gesture": "Dismiss the team picker hint",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "team-picker",
+    "exempt": "a hint only the person sees"
+  },
+  {
+    "id": "teamPicker.filter",
+    "gesture": "Follow the team filter link",
+    "verb": null,
+    "owner": null,
+    "pending": false,
+    "gestureWork": "team-picker",
+    "exempt": "a view filter only the person uses"
+  },
+  {
+    "id": "groupStrip.show",
+    "gesture": "Show a group from its chip, ⌘1…9 or +N",
+    "verb": "group_show",
+    "owner": "group-verbs",
+    "pending": true,
+    "gestureWork": "group-strip"
+  },
+  {
+    "id": "groupStrip.close",
+    "gesture": "Close a group from its chip",
+    "verb": null,
+    "owner": "close-and-keep",
+    "pending": true,
+    "gestureWork": "group-strip"
+  },
+  {
+    "id": "sizes.swap",
+    "gesture": "Swap two tiles",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "sizes.evenOut",
+    "gesture": "Even out the tile sizes",
+    "verb": "group_arrange",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "sizes.divider",
+    "gesture": "Resize with a divider",
+    "verb": "group_arrange",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "sizes.closeTile",
+    "gesture": "Close a tile",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "layout.undo",
+    "gesture": "Undo a layout change",
+    "verb": "layout_undo",
+    "owner": "layout-undo",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "layout.redo",
+    "gesture": "Redo a layout change",
+    "verb": "layout_redo",
+    "owner": "layout-undo",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "sizes.expand",
+    "gesture": "Expand a tile, full width or full height",
+    "verb": "tile_set_view",
+    "owner": "tile-views",
+    "pending": true,
+    "gestureWork": "swap-and-sizes"
+  },
+  {
+    "id": "agent.interrupt",
+    "gesture": "Interrupt an agent",
+    "verb": "agent_interrupt",
+    "owner": "agent-interrupt",
+    "pending": true,
+    "gestureWork": "agent-interrupt"
+  },
+  {
+    "id": "terminal.newKey",
+    "gesture": "Open a terminal tab with ⌘T",
+    "verb": "open_terminal_tab",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "agent-interrupt"
+  },
+  {
+    "id": "tile.splitRight",
+    "gesture": "Split right",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tile.splitDown",
+    "gesture": "Split down",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tile.moveTo",
+    "gesture": "Move a tile to another place",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tile.pinnedEdge",
+    "gesture": "Pin a tile to an edge",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tab.rename",
+    "gesture": "Rename a tab",
+    "verb": "tab_rename",
+    "owner": "tab-rename",
+    "pending": true,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tab.new",
+    "gesture": "Add a new tab",
+    "verb": "open_terminal_tab",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "split-and-move"
+  },
+  {
+    "id": "tab.newKey",
+    "gesture": "Add a new tab with ⌥⇧⌘N",
+    "verb": "open_terminal_tab",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "split-and-move"
+  }
+]

@@ -517,6 +517,11 @@ describe("openTerminalInTile", () => {
     await settle();
     // The move did not happen: no blank tile is left, and the tab is still its strip's.
     expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2"]);
+    // The app takes its own tile back out, as a rollback, not a person's gesture.
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { system: "rollback.tileMove" },
+      { op: "close", leafId: "a" },
+    ]);
     expect(strip("w1")).toEqual(["a", "b"]);
     // A retry moves it, rather than focusing a blank leaf.
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, [])).toEqual({

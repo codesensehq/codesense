@@ -131,3 +131,39 @@ Draw the bands from `EDGE_BANDS` and resolve the drop with `resolveZoneAt`, so
 the highlighted band and the drop always agree. The workspace grid does this:
 each tile registers one frame droppable carrying its disabled sides, and the
 drag's collision detection rebuilds the tiles from those rects.
+
+## Agent verbs: dispatcher and gesture table
+
+Every layout save names its cause: `saveLayout` takes a `LayoutCause`, either
+`{ gesture }` from `GESTURE_IDS` or `{ system }` from `SYSTEM_SAVES` (in
+`gestures.ts`). In dev and tests a save with no registered cause throws; in a
+release build it logs a warning and still saves. The cause stays in the
+frontend and never crosses IPC.
+
+`tests/fixtures/tile-gestures.json` is the golden gesture table. Each row is a
+person gesture and the agent verb that does the same thing. A row names a
+`verb`, or is `pending` with an `owner` (the work that ships the verb), or is
+`exempt` with a reason and no verb. A row whose gesture hasn't shipped names
+its `gestureWork`. `gestureTableProblems` checks the table against
+`GESTURE_IDS` in Vitest, and `verb_table_problems` in `groups::verb` checks it
+against the Rust tile verbs and the served MCP tools.
+
+An agent's tile and group writes go through one route, `groups::verb::dispatch`.
+It checks the tiles flag, parses the args, resolves the window, reduces the
+verb over the group's head and writes as the agent, re-reducing when a
+person's commit raced in. It answers with one envelope, `status` of `ok`,
+`validation` or `refused`; a refusal's text comes from `verb-refusals.json`,
+which this folder shares with the Rust side.
+
+To add a verb:
+
+1. Implement `TileVerb` for it and add its `NAME` to `TILE_VERBS`.
+2. Flip its rows in the gesture table from `pending`.
+3. Register the tool, so it is in the served MCP tools.
+
+The cargo table check fails until all three agree.
+
+A placement verb's args carry the window as a named field, `target: VerbTarget`,
+never `#[serde(flatten)]`. Those verbs are `tile_open`, `tile_move` (a tab move
+is a `tile_move` with a tab ref) and `group_show`. `open_workspace`, whose
+`target` is already a string, takes a top-level `window` instead.
