@@ -15,8 +15,9 @@ use serde_json::Value;
 
 use crate::agents::{discover::discover_agents_for, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
+use crate::context_repo::inheritance::{team_view, TeamView};
 use crate::context_repo::scratch_space::is_scratch_team;
-use crate::context_repo::{path_to_team_config_dir, path_to_team_panes_dir};
+use crate::context_repo::{path_to_registry_file, path_to_team_config_dir};
 use crate::domain::{parse_teams_yml, Principal, RawTeamEntry, RegistryFile};
 
 #[cfg(test)]
@@ -196,7 +197,7 @@ pub(crate) fn read(
 /// The org's `teams.yml` rows; none when it can't be read, so one bad registry never
 /// hides the other orgs' teams.
 fn teams_yml_rows(org_root: &Path) -> Vec<RawTeamEntry> {
-    let path = org_root.join(RegistryFile::filename(RegistryFile::TeamsYml));
+    let path = path_to_registry_file(org_root, RegistryFile::TeamsYml);
     match std::fs::read(&path).map(|bytes| parse_teams_yml(&bytes)) {
         Ok(Ok(raw)) => raw.teams,
         Ok(Err(e)) => {
@@ -346,8 +347,9 @@ pub(crate) fn validate(
         .into_iter()
         .filter_map(|(name, value)| value.as_deref().map(|v| (name.to_string(), v)))
         .chain(Iterator::enumerate(views.lead.iter()).map(|(i, v)| (format!("lead[{i}]"), &v[..])));
+    let view = team_view(org_root, org, team);
     for (name, value) in paths {
-        if !stays_inside(org_root, team, value) {
+        if !stays_inside(&view, value) {
             return Some(format!("view {name} leaves the team folder: {value}"));
         }
     }
@@ -368,10 +370,13 @@ pub(crate) fn lead_key(org: &str, team: &str, agent: &str) -> String {
 /// (`<team>/panes/<id>.html`), anything else a path relative to the team folder. Checked by
 /// its words (no root, no `..` past the folder) and, for what exists on disk, by where it
 /// really is, so a symlink can't lead out.
-pub(crate) fn stays_inside(org_root: &Path, team: &str, value: &str) -> bool {
-    let team_dir = org_root.join(team);
+pub(crate) fn stays_inside(view: &TeamView, value: &str) -> bool {
+    let team_dir = TeamView::own_team_dir(view);
     let target = if crate::panes::is_valid_pane_id(value) {
-        path_to_team_panes_dir(org_root, team).join(format!("{value}.html"))
+        match TeamView::pane_recovery_path(view, TeamView::reader_team(view), value) {
+            Some(path) => path,
+            None => return false,
+        }
     } else {
         if str::is_empty(value.trim()) || value.contains('\\') {
             return false;
