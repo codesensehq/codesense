@@ -1,0 +1,321 @@
+// SPDX-License-Identifier: MIT
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SessionListRow } from "@/tauri/commands";
+import {
+  selectHiddenTerminalTabs,
+  selectWorkspaceTabs,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
+import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+import {
+  installTerminalLayoutHarness,
+  refetchTestLayout,
+  seedTerminalTabs,
+  terminalHost,
+  type SeedTab,
+} from "@/test/terminal-layout-harness";
+
+import {
+  openTerminalInTile,
+  orphanedTiledTerminals,
+  heldTileKeys,
+  reconcileTiledTerminals,
+  setTileKeysHeldElsewhere,
+} from "./tile-terminals";
+
+/**
+ * No terminal is ever live with nothing on screen to show and end it: a tiled terminal no tile
+ * holds goes back to its home's tray. Real store over the test terminal host.
+ */
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const CELL = "leaf-1";
+const AGENT = "agent:acme:default/dev";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const settle = () => new Promise((r) => setTimeout(r));
+const s = () => useViewerStore.getState();
+const tiled = (home: string): SeedTab => ({
+  session: "t",
+  placement: "background",
+  tags: { [TILE_TAG]: home },
+});
+
+function seed(tabs: Record<string, SeedTab[]>) {
+  const workspaces = Object.keys(tabs).map(ws);
+  useViewerStore.setState({
+    workspaces: { [TEAM]: workspaces },
+    activeWorkspace: { [TEAM]: workspaces[0]?.id ?? "" },
+    softClosedWorkspaces: { [TEAM]: {} },
+    aiStatusBySession: {},
+    foregroundLayout: {},
+    foregroundLayoutByRail: {},
+    stateLoaded: true,
+  });
+  for (const [w, list] of Object.entries(tabs)) seedTerminalTabs(TEAM, w, list);
+  refetchTestLayout();
+}
+
+function tagsOf(session: string) {
+  const reply = terminalHost().reply();
+  if (reply.mode !== "live") return undefined;
+  for (const layout of Object.values(reply.snapshot.workspaces)) {
+    const found = layout.tabs.find((t) => t.session === session);
+    if (found) return found.tags;
+  }
+  return undefined;
+}
+
+const strip = (w: string) => selectWorkspaceTabs(s(), TEAM, w).map((t) => t.id);
+const tray = (w: string) => selectHiddenTerminalTabs(s(), TEAM, w).map((t) => t.id);
+const holdInCell = (...keys: string[]) =>
+  useTileCellTabs.setState({ cells: new Map([[CELL, { keys: [CELL, ...keys], active: CELL }]]) });
+const agentRow = (sessionId: string): SessionListRow =>
+  ({
+    handle: "_worker/acme/default/dev",
+    displayName: "dev",
+    state: "running",
+    sessionId,
+    launchedBy: null,
+    unread: 0,
+    oldestUnreadAt: null,
+  }) as SessionListRow;
+
+beforeEach(() => {
+  useTileCellTabs.setState({ cells: new Map() });
+  s().applyLayout({ kind: "tiles", on: true });
+});
+
+afterEach(() => {
+  setTileKeysHeldElsewhere("satellite-1", new Set());
+  vi.restoreAllMocks();
+});
+
+describe("the orphan reconcile", () => {
+  it("after a crash (a tagged entry hydrates with no tile) returns it to its home's tray", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    expect(strip("w1")).toEqual(["a"]);
+    expect(tray("w1")).toEqual([]);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+    expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
+    expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("waits for the saved trees: before they load nothing is an orphan", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    useViewerStore.setState({ stateLoaded: false });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("leaves a terminal a cell's tabs hold", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    holdInCell("t");
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("leaves a terminal that is a tree's own leaf", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: { preset: "custom", root: { kind: "leaf", id: "t" } },
+      } as never,
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("a tree replaced without a close: the tile is gone, so the terminal returns", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: { kind: "leaf", id: "t" } } } as never,
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: { kind: "leaf", id: "w1" } } } as never,
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+  });
+
+  it("leaves a terminal another window's tile holds", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    setTileKeysHeldElsewhere("satellite-1", new Set(["t"]));
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("with tiles off does nothing: the entry reads as a Hidden tab, its tag kept", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    s().applyLayout({ kind: "tiles", on: false });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("reopens a minimized home first, then lists the terminal in its tray", async () => {
+    seed({ w1: ["a"], w2: ["c"] });
+    s().moveTerminalTabToTile(TEAM, "a", CELL);
+    await settle();
+    expect(s().softClosedWorkspaces[TEAM]?.w1).toBeDefined();
+    useTileCellTabs.setState({ cells: new Map() });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(s().softClosedWorkspaces[TEAM]?.w1).toBeUndefined();
+    expect(s().workspaces[TEAM].map((w) => w.id)).toContain("w1");
+    expect(tray("w1")).toEqual(["a"]);
+  });
+
+  it("a home that is gone hands the terminal to the team's active workspace", async () => {
+    seed({ w1: ["a", tiled("w1")], w2: ["c"] });
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w2")] },
+      activeWorkspace: { [TEAM]: "w2" },
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(strip("w2")).toContain("t");
+    expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
+  });
+
+  it("waits while an agent key is held and the session list is not read", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    holdInCell(AGENT);
+    expect(
+      orphanedTiledTerminals(s(), heldTileKeys(s(), useTileCellTabs.getState().cells), null),
+    ).toBeNull();
+    reconcileTiledTerminals(null);
+    await settle();
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("an agent key holds the session its handle runs, and only that one", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    holdInCell(AGENT);
+    reconcileTiledTerminals([agentRow("t")]);
+    await settle();
+    expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+    reconcileTiledTerminals([agentRow("other")]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+  });
+
+  it("returns each orphan once while its return is in flight", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    const source = await import("@/test/terminal-layout-source-mock");
+    const setTags = vi.spyOn(source.terminalLayoutSourceMock, "terminalSetTags");
+    reconcileTiledTerminals([]);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(setTags).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("openTerminalInTile", () => {
+  it("moves a CLI-workspace shell into the cell, the same PTY", async () => {
+    seed({ w1: ["a", "b"] });
+    const result = openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, []);
+    expect(result).toEqual({ status: "opened", key: "a" });
+    await settle();
+    expect(strip("w1")).toEqual(["b"]);
+    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toEqual([CELL, "a"]);
+    expect(terminalHost().contains("a")).toBe(true);
+  });
+
+  it("a second open while it is live in a tile is refused; in the tile's own cells it focuses", async () => {
+    seed({ w1: ["a", "b"] });
+    openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, []);
+    await settle();
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "leaf-2" }, [])).toEqual(
+      { status: "focused", key: "a", cell: CELL },
+    );
+    useTileCellTabs.setState({ cells: new Map() });
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "leaf-2" }, [])).toEqual(
+      { status: "refused", reason: LIVE_ELSEWHERE_REASON },
+    );
+  });
+
+  it("an agent ref moves its running session under its agent key", async () => {
+    seed({ w1: ["a", "b"] });
+    const ref = { kind: "agent", org: "acme", team: "default", name: "dev" };
+    expect(openTerminalInTile(TEAM, ref, { cell: CELL }, [agentRow("a")])).toEqual({
+      status: "opened",
+      key: AGENT,
+    });
+    await settle();
+    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toContain(AGENT);
+    expect(strip("w1")).toEqual(["b"]);
+  });
+
+  it("refuses a terminal that is not running, and a ref that is not a terminal", () => {
+    seed({ w1: ["a"] });
+    expect(
+      openTerminalInTile(TEAM, { kind: "shell", tabId: "gone" }, { cell: CELL }, []).status,
+    ).toBe("refused");
+    expect(openTerminalInTile(TEAM, { kind: "notes" }, { cell: CELL }, []).status).toBe("refused");
+    expect(
+      openTerminalInTile(TEAM, { kind: "workspace", id: "w1" }, { cell: CELL }, []).status,
+    ).toBe("refused");
+  });
+
+  it("a new tile beside a leaf places the key as its own leaf", async () => {
+    seed({ w1: ["a", "b"], w2: ["c"] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: "w2" },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never,
+    });
+    const result = openTerminalInTile(
+      TEAM,
+      { kind: "shell", tabId: "a" },
+      { beside: "w2", axis: "row", side: "after" },
+      [],
+    );
+    expect(result).toEqual({ status: "opened", key: "a" });
+    await settle();
+    expect(strip("w1")).toEqual(["b"]);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+});
