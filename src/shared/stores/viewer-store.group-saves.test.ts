@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useOrgStore } from "./org-store";
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 
 // With the tiles flag on, every layout change the store makes reaches the layout client's
 // saveLayout, so a relaunch reads it back from the group file: a preset change, a focused-leaf
@@ -52,6 +52,7 @@ import {
 import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 import { foregroundTilesFor } from "@/features/viewer/lib/foreground-tiles";
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling";
+import { isLayoutCause } from "@/shared/tiling/gestures";
 
 const TEAM = "acme:default";
 const A = "e-1-a";
@@ -70,8 +71,9 @@ const shownRoot = () => {
   return effectiveMosaicRoot(s.foregroundLayout[TEAM], ids);
 };
 
-/** The last saveLayout call: its target, tree and gesture. */
-const lastSave = () => client.saveLayout.mock.calls.at(-1) as [unknown, MosaicNode | null, unknown];
+/** The last saveLayout call: its target, tree, cause and gesture. */
+const lastSave = () =>
+  client.saveLayout.mock.calls.at(-1) as [unknown, MosaicNode | null, unknown, unknown];
 
 beforeEach(() => {
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
@@ -87,24 +89,31 @@ beforeEach(() => {
   vi.clearAllMocks();
 });
 
+// Every save a case makes names a registered cause.
+afterEach(() => {
+  for (const [, , cause] of client.saveLayout.mock.calls) expect(isLayoutCause(cause)).toBe(true);
+});
+
 describe("a layout change the store makes is saved to its group file", () => {
   it("a preset change saves the tree the preset lays out", () => {
     useViewerStore.getState().setForegroundPreset(TEAM, "rows");
     expect(client.saveLayout).toHaveBeenCalledTimes(1);
-    const [target, root, gesture] = lastSave();
+    const [target, root, cause, gesture] = lastSave();
     expect(target).toEqual({ kind: "foreground", teamKey: TEAM, railKey: null });
     expect(root).toEqual(shownRoot());
     expect(leafWorkspaceIds(root)).toEqual([A, B]);
+    expect(cause).toEqual({ gesture: "layout.preset" });
     expect(gesture).toBeUndefined();
   });
 
   it("a focused-leaf replace saves the swapped tree as one replace op", () => {
     useViewerStore.getState().replaceFocusedLeafWorkspace(TEAM, M);
     expect(client.saveLayout).toHaveBeenCalledTimes(1);
-    const [target, root, gesture] = lastSave();
+    const [target, root, cause, gesture] = lastSave();
     expect(target).toEqual({ kind: "foreground", teamKey: TEAM, railKey: null });
     expect(root).toEqual(shownRoot());
     expect(leafWorkspaceIds(root)).toContain(M);
+    expect(cause).toEqual({ gesture: "tile.replaceFocused" });
     expect(gesture).toEqual({ op: "replace", from: A, to: M });
   });
 
@@ -123,7 +132,9 @@ describe("a layout change the store makes is saved to its group file", () => {
     useViewerStore.getState().rekeyTeam("acme", "default", "renamed");
     const [after] = Object.keys(useViewerStore.getState().tabGridLayout);
     expect(after).not.toBe(before);
-    expect(client.saveLayout).toHaveBeenCalledWith({ kind: "tabGrid", workspaceKey: after }, grid);
+    expect(client.saveLayout).toHaveBeenCalledWith({ kind: "tabGrid", workspaceKey: after }, grid, {
+      system: "rekey.workspace",
+    });
   });
 
   it("a team rename saves the team's foreground under its new key", () => {
@@ -134,6 +145,54 @@ describe("a layout change the store makes is saved to its group file", () => {
     expect(client.saveLayout).toHaveBeenCalledWith(
       { kind: "foreground", teamKey: "acme:renamed", railKey: null },
       root,
+      { system: "rekey.team" },
     );
   });
+
+  it("a divider drag between tiles saves as a tile resize", () => {
+    useViewerStore.getState().setForegroundPreset(TEAM, "columns");
+    useViewerStore.getState().setForegroundNodeSizes(TEAM, [], [30, 70]);
+    const [, , cause, gesture] = lastSave();
+    expect(cause).toEqual({ gesture: "tile.resize" });
+    expect(gesture).toEqual({ op: "resize", path: [], sizes: [30, 70] });
+  });
+
+  it("a workspace dropped beside a tile saves as a tile drop", () => {
+    useViewerStore
+      .getState()
+      .placeWorkspaceTile(TEAM, M, { targetWorkspaceId: A, axis: "column", side: "after" });
+    expect(lastSave()[2]).toEqual({ gesture: "tile.drop" });
+  });
+
+  it("a divider drag in a tab grid saves as a tab grid resize", () => {
+    const grid = row("tab-1", "tab-2");
+    useViewerStore.getState().setTabGridSizes(TEAM, A, "grid", grid, [], [30, 70]);
+    expect(lastSave()[2]).toEqual({ gesture: "tabGrid.resize" });
+  });
+
+  it("closing a tab in a tab grid saves as a tab close", async () => {
+    seedTerminalTabs(TEAM, A, ["sess-1", "sess-2"]);
+    const key = selectWorkspaceKey(useViewerStore.getState(), TEAM, A);
+    useViewerStore.setState({
+      tabGridLayout: { [key]: { preset: "grid", root: row("sess-1", "sess-2") } },
+    });
+    await useViewerStore.getState().removeTerminalTab(TEAM, "sess-1", A);
+    expect(client.saveLayout).toHaveBeenCalledWith(
+      { kind: "tabGrid", workspaceKey: key },
+      { kind: "leaf", id: "sess-2" },
+      { gesture: "tab.close" },
+      { op: "close", leafId: "sess-1" },
+    );
+  });
+});
+
+/** Two leaves side by side, evenly. */
+const row = (a: string, b: string): MosaicNode => ({
+  kind: "split",
+  axis: "row",
+  sizes: [50, 50],
+  children: [
+    { kind: "leaf", id: a },
+    { kind: "leaf", id: b },
+  ],
 });
