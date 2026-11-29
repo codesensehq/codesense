@@ -6,8 +6,13 @@ import {
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import {
+  useForegroundLayouts,
+  useForegroundLayoutsByRail,
+  useStateLoaded,
+  useTerminalLayout,
+} from "../lib/cli-workspace/store/terminal-selectors";
 import { reconcileTiledTerminals } from "../lib/tile-terminals";
 
 /** While tiles are on: returns every tiled terminal no tile holds to its tray, on the layout's
@@ -15,11 +20,11 @@ import { reconcileTiledTerminals } from "../lib/tile-terminals";
 export function useTiledTerminalReconcile(): void {
   useWatchInboxSessions();
   const rows = useInboxSessionsStore((s) => s.sessions);
-  const layout = useViewerStore((s) => s.terminalLayout);
-  const loaded = useViewerStore((s) => s.stateLoaded);
-  const trees = useViewerStore((s) => s.foregroundLayout);
-  const rails = useViewerStore((s) => s.foregroundLayoutByRail);
-  const cells = useTileCellTabs((s) => s.cells);
+  const layout = useTerminalLayout();
+  const loaded = useStateLoaded();
+  const trees = useForegroundLayouts();
+  const rails = useForegroundLayoutsByRail();
+  const cells = useTileCellTabs((s) => s.byTeam);
   useEffect(() => {
     reconcileTiledTerminals(rows);
   }, [rows, layout.byKey, layout.hydrated, layout.tiles, loaded, trees, rails, cells]);

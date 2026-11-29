@@ -105,6 +105,7 @@ import {
   USER_HIDDEN_TAG,
   heldRemotely,
   holdersOfSession,
+  sessionHasTag,
   sessionTarget,
   type ViewerGrid,
 } from "@/shared/lib/terminal-layout-projection";
@@ -257,9 +258,10 @@ import {
   saveLayout,
 } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
-import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
-import { useTileCellTabs } from "./tile-cell-tabs";
+import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
+import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
 import {
   type MosaicNode,
   type SavedPresetTree,
@@ -9933,11 +9935,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   hideTerminalTab: (teamKey, tabId, workspaceId) => {
     if (hidingSessions.has(tabId)) return true;
+    if (tilingSessions.has(tabId)) return false;
     const s = get();
     // Tabs already on their way out (hidden or closed) are gone for this count,
     // so two quick hides never leave the tile with an empty strip.
     const tabs = selectWorkspaceTabs(s, teamKey, workspaceId).filter(
-      (t) => !hidingSessions.has(t.id) && !closingSessions.has(t.id),
+      (t) => !hidingSessions.has(t.id) && !closingSessions.has(t.id) && !tilingSessions.has(t.id),
     );
     if (!tabs.some((t) => t.id === tabId) || tabs.length < 2) return false;
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
@@ -9953,6 +9956,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   moveTerminalTabToTile: (teamKey, tabId, cell, tileKey = tabId) => {
+    if (terminalTileRefusal() !== null) return false;
     const busy = (id: string) =>
       tilingSessions.has(id) || hidingSessions.has(id) || closingSessions.has(id);
     if (busy(tabId)) return false;
@@ -9961,21 +9965,46 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     if (!home || home.teamKey !== teamKey || home.tab.origin) return false;
     if (heldRemotely(s.terminalLayout, tabId)) return false;
     if (selectTerminalPlace(s, tabId) !== "cli-workspace") return false;
-    const cells = useTileCellTabs.getState().cells;
+    // A tile of the team's tree on screen, or the new tile `tileKey` its caller places.
+    const leaves = leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null);
+    if (cell !== tileKey && !leaves.includes(cell)) return false;
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
     const opened = openTab(cells, cell, tileKey);
     if (opened === cells && !tabsOf(cells, cell).keys.includes(tileKey)) return false;
     const key = selectWorkspaceKey(s, teamKey, home.workspaceId);
     const strip = selectWorkspaceTabs(s, teamKey, home.workspaceId).filter((t) => !busy(t.id));
-    const onlyTab = !home.minimized && strip.length === 1 && strip[0].id === tabId;
-    useTileCellTabs.getState().update(() => opened);
+    // A home with no record (a session no open workspace names) has no strip to empty, and
+    // closing it would end the tab.
+    const onlyTab =
+      home.workspace !== undefined &&
+      !home.minimized &&
+      strip.length === 1 &&
+      strip[0].id === tabId;
+    useTileCellTabs.getState().update(teamKey, () => opened);
     // Minimized first, while the tab still shows on its strip, so the close keeps it running.
     if (onlyTab) get().closeWorkspace(teamKey, home.workspaceId);
+    // Not marked tiled, the tab is still its strip's or tray's: the tile and the home give it
+    // back, so it never shows in two places.
+    const undo = () => {
+      useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
+      if (onlyTab)
+        get().reopenSoftClosedWorkspace(teamKey, home.workspaceId, undefined, {
+          keepLayout: true,
+        });
+    };
     // One call marks it tiled and clears any Hidden mark, so it never lists in both the tray
     // and a tile; then its host takes it off the strip, still running.
     tilingSessions.add(tabId);
+    let tagged = false;
     void terminalSetTags(tabId, { [TILE_TAG]: home.workspaceId, [USER_HIDDEN_TAG]: null })
-      .then(() => terminalPlaceTab(tabId, key, "background"))
-      .catch(logLayoutVerb("move terminal tab to tile"))
+      .then(() => {
+        tagged = true;
+        return terminalPlaceTab(tabId, key, "background");
+      })
+      .catch((e: unknown) => {
+        if (!tagged) undo();
+        logLayoutVerb("move terminal tab to tile")(e);
+      })
       .finally(() => tilingSessions.delete(tabId));
     return true;
   },
@@ -9987,6 +10016,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       get().reopenSoftClosedWorkspace(teamKey, workspaceId);
     }
     if (!get().workspaces[teamKey]?.some((w) => w.id === workspaceId)) return;
+    // With tiles off a tab moved into a tile reads as Hidden; restored, it is no tile's any more.
+    if (sessionHasTag(get().terminalLayout, tabId, TILE_TAG))
+      void terminalSetTags(tabId, { [TILE_TAG]: null }).catch(
+        logLayoutVerb("restore terminal tab"),
+      );
     void get().adoptTerminalSession(teamKey, tabId, workspaceId);
     get().switchWorkspace(teamKey, workspaceId);
     get().expandTerminalOnOpen(teamKey);

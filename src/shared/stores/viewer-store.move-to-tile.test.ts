@@ -13,7 +13,7 @@ import {
   type Workspace,
 } from "@/shared/stores/viewer-store";
 import { tabbedSessionIds } from "@/features/viewer/hooks/use-terminal-display-gc";
-import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
 import {
@@ -40,6 +40,11 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
+const win = vi.hoisted(() => ({ main: true }));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/current-window")>()),
+  isMainWindow: () => win.main,
+}));
 
 installTerminalLayoutHarness();
 
@@ -56,10 +61,28 @@ function seed(tabs: Record<string, SeedTab[]>) {
     activeWorkspace: { [TEAM]: workspaces[0]?.id ?? "" },
     softClosedWorkspaces: { [TEAM]: {} },
     aiStatusBySession: {},
-    foregroundLayout: {},
+    // The team's tree on screen, whose tiles a tab moves into.
+    foregroundLayout: {
+      [TEAM]: {
+        preset: "custom",
+        root: {
+          kind: "split",
+          axis: "row",
+          sizes: [50, 50],
+          children: [
+            { kind: "leaf", id: CELL },
+            { kind: "leaf", id: "leaf-2" },
+          ],
+        },
+      },
+    } as never,
   });
   for (const [w, list] of Object.entries(tabs)) seedTerminalTabs(TEAM, w, list);
 }
+
+/** `cell`'s tabs in `team`'s cells. */
+const cellOf = (cell: string, team = TEAM) =>
+  tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, team), cell);
 
 const strip = (w: string) => selectWorkspaceTabs(s(), TEAM, w).map((t) => t.id);
 const tray = (w: string) => selectHiddenTerminalTabs(s(), TEAM, w).map((t) => t.id);
@@ -80,7 +103,8 @@ afterEach(() => {
 });
 
 beforeEach(() => {
-  useTileCellTabs.setState({ cells: new Map() });
+  win.main = true;
+  useTileCellTabs.setState({ byTeam: {} });
   useViewerStore.getState().applyLayout({ kind: "tiles", on: true });
 });
 
@@ -105,7 +129,7 @@ describe("moveTerminalTabToTile", () => {
     expect(strip("w1")).toEqual(["b"]);
     expect(tray("w1")).toEqual([]);
     expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
-    expect(tabsOf(useTileCellTabs.getState().cells, CELL)).toEqual({
+    expect(cellOf(CELL)).toEqual({
       keys: [CELL, "a"],
       active: "a",
     });
@@ -127,7 +151,7 @@ describe("moveTerminalTabToTile", () => {
     seed({ w1: ["a", "b"] });
     s().moveTerminalTabToTile(TEAM, "a", CELL, "agent:acme:default/dev");
     await settle();
-    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toContain("agent:acme:default/dev");
+    expect(cellOf(CELL).keys).toContain("agent:acme:default/dev");
   });
 
   it("moving a workspace's only tab minimizes it, and it stays the tab's home", async () => {
@@ -154,7 +178,7 @@ describe("moveTerminalTabToTile", () => {
     s().moveTerminalTabToTile(TEAM, "a", CELL);
     await settle();
     expect(s().moveTerminalTabToTile(TEAM, "a", "leaf-2")).toBe(false);
-    expect(tabsOf(useTileCellTabs.getState().cells, "leaf-2").keys).toEqual(["leaf-2"]);
+    expect(cellOf("leaf-2").keys).toEqual(["leaf-2"]);
   });
 
   it("refuses a tab another team's workspace holds, and an unknown one", () => {
@@ -183,15 +207,91 @@ describe("moveTerminalTabToTile", () => {
     expect(s().moveTerminalTabToTile(TEAM, "r", CELL)).toBe(false);
     expect(setTags).not.toHaveBeenCalled();
     expect(strip("w1")).toEqual(["a", "r"]);
-    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toEqual([CELL]);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
   it("refuses a full cell and changes nothing", () => {
     seed({ w1: ["a", "b"] });
     const keys = Array.from({ length: TABS_MAX }, (_, i) => `k${i}`);
-    useTileCellTabs.setState({ cells: new Map([[CELL, { keys, active: "k0" }]]) });
+    useTileCellTabs.setState({ byTeam: { [TEAM]: new Map([[CELL, { keys, active: "k0" }]]) } });
     expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(false);
     expect(strip("w1")).toEqual(["a", "b"]);
+  });
+
+  it("moves the only tab of a home with no record without ending it", async () => {
+    // A session no open workspace names: its bucket has no record, and no strip to empty.
+    seed({ w2: ["c"] });
+    seedTerminalTabs(TEAM, "gone", ["x"]);
+    expect(selectSessionHome(s(), "x")).toMatchObject({
+      workspaceId: "gone",
+      workspace: undefined,
+    });
+    const close = vi.spyOn(s(), "closeWorkspace");
+    expect(s().moveTerminalTabToTile(TEAM, "x", CELL)).toBe(true);
+    await settle();
+    expect(close).not.toHaveBeenCalled();
+    expect(terminalHost().contains("x")).toBe(true);
+    expect(selectTerminalPlace(s(), "x")).toBe("tile");
+    expect(cellOf(CELL).keys).toEqual([CELL, "x"]);
+    expect(s().workspaces[TEAM].map((w) => w.id)).toEqual(["w2"]);
+  });
+
+  it("a tag call that fails gives the tab back to its strip and takes it off the tile", async () => {
+    seed({ w1: ["a", "b"] });
+    vi.spyOn(host, "terminalSetTags").mockRejectedValueOnce(new Error("host gone"));
+    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(true);
+    await settle();
+    expect(strip("w1")).toEqual(["a", "b"]);
+    expect(selectTerminalPlace(s(), "a")).toBe("cli-workspace");
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    // Not busy any more: a second try moves it.
+    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(true);
+  });
+
+  it("a failed move of a workspace's only tab reopens the workspace it minimized", async () => {
+    seed({ w1: ["a"], w2: ["c"] });
+    vi.spyOn(host, "terminalSetTags").mockRejectedValueOnce(new Error("host gone"));
+    s().moveTerminalTabToTile(TEAM, "a", CELL);
+    await settle();
+    expect(s().workspaces[TEAM].map((w) => w.id)).toContain("w1");
+    expect(s().softClosedWorkspaces[TEAM]?.w1).toBeUndefined();
+    expect(strip("w1")).toEqual(["a"]);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+  });
+
+  it("moves only into a tile of the team's tree on screen, or a new tile of its own key", () => {
+    seed({ w1: ["a", "b", "c"] });
+    expect(s().moveTerminalTabToTile(TEAM, "a", "elsewhere")).toBe(false);
+    expect(cellOf("elsewhere").keys).toEqual(["elsewhere"]);
+    expect(s().moveTerminalTabToTile(TEAM, "b", "b")).toBe(true);
+    expect(cellOf("b").keys).toEqual(["b"]);
+  });
+
+  it("a tab placed in one team's cell is no tab of another team's cell of that id", () => {
+    seed({ w1: ["a", "b"] });
+    s().moveTerminalTabToTile(TEAM, "a", CELL);
+    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
+    expect(cellOf(CELL, "acme:other").keys).toEqual([CELL]);
+  });
+
+  it("refuses outside the main window and changes nothing", () => {
+    seed({ w1: ["a", "b"] });
+    win.main = false;
+    const setTags = vi.spyOn(host, "terminalSetTags");
+    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(false);
+    expect(setTags).not.toHaveBeenCalled();
+    expect(strip("w1")).toEqual(["a", "b"]);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+  });
+
+  it("a hide waits on a move: the moving tab is not hidden, nor counted on its strip", () => {
+    seed({ w1: ["a", "b"] });
+    const setTags = vi.spyOn(host, "terminalSetTags");
+    s().moveTerminalTabToTile(TEAM, "a", CELL);
+    expect(s().hideTerminalTab(TEAM, "a", "w1")).toBe(false);
+    // With `a` on its way into a tile, `b` is its strip's only tab.
+    expect(s().hideTerminalTab(TEAM, "b", "w1")).toBe(false);
+    expect(setTags).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -222,6 +322,20 @@ describe("a tiled tab stays a running tab", () => {
     s().applyLayout({ kind: "tiles", on: false });
     expect(tray("w1")).toEqual(["a"]);
     expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("with tiles off, restored from the tray, it is no tile's: tiles on again keep it on the strip", async () => {
+    seed({ w1: ["a", "b"] });
+    s().moveTerminalTabToTile(TEAM, "a", CELL);
+    await settle();
+    s().applyLayout({ kind: "tiles", on: false });
+    s().restoreHiddenTerminalTab(TEAM, "w1", "a");
+    await settle();
+    expect(tagsOf("a")).toEqual({});
+    expect(strip("w1")).toContain("a");
+    s().applyLayout({ kind: "tiles", on: true });
+    expect(strip("w1")).toContain("a");
+    expect(selectTerminalPlace(s(), "a")).toBe("cli-workspace");
   });
 });
 
@@ -260,6 +374,9 @@ describe("a home's close never kills a tile's PTY", () => {
     s().killTerminalsForSoftClosedWorkspace(TEAM, "w1");
     await settle();
     expect(terminalHost().contains("a")).toBe(true);
+    // Still a tile's, with its home's id and no record: its body shows it without one.
+    expect(selectTerminalPlace(s(), "a")).toBe("tile");
+    expect(selectSessionHome(s(), "a")).toMatchObject({ workspaceId: "w1", workspace: undefined });
   });
 });
 

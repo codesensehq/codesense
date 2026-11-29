@@ -8,10 +8,11 @@ import {
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
-import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { TERMINAL_TILE_WINDOW_REASON } from "@/shared/tiling/terminal-tile-window";
 import {
   installTerminalLayoutHarness,
   refetchTestLayout,
@@ -43,6 +44,11 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
+const win = vi.hoisted(() => ({ main: true }));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/current-window")>()),
+  isMainWindow: () => win.main,
+}));
 
 installTerminalLayoutHarness();
 
@@ -52,6 +58,18 @@ const AGENT = "agent:acme:default/dev";
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
 const settle = () => new Promise((r) => setTimeout(r));
 const s = () => useViewerStore.getState();
+/** The team's tree on screen: the tiles a terminal moves into. */
+const TREE = {
+  kind: "split",
+  axis: "row",
+  sizes: [50, 50],
+  children: [
+    { kind: "leaf", id: CELL },
+    { kind: "leaf", id: "leaf-2" },
+  ],
+};
+/** `cell`'s tabs in the team's cells. */
+const cellOf = (cell: string) => tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM), cell);
 const tiled = (home: string): SeedTab => ({
   session: "t",
   placement: "background",
@@ -65,7 +83,7 @@ function seed(tabs: Record<string, SeedTab[]>) {
     activeWorkspace: { [TEAM]: workspaces[0]?.id ?? "" },
     softClosedWorkspaces: { [TEAM]: {} },
     aiStatusBySession: {},
-    foregroundLayout: {},
+    foregroundLayout: { [TEAM]: { preset: "custom", root: TREE } } as never,
     foregroundLayoutByRail: {},
     stateLoaded: true,
   });
@@ -86,7 +104,9 @@ function tagsOf(session: string) {
 const strip = (w: string) => selectWorkspaceTabs(s(), TEAM, w).map((t) => t.id);
 const tray = (w: string) => selectHiddenTerminalTabs(s(), TEAM, w).map((t) => t.id);
 const holdInCell = (...keys: string[]) =>
-  useTileCellTabs.setState({ cells: new Map([[CELL, { keys: [CELL, ...keys], active: CELL }]]) });
+  useTileCellTabs.setState({
+    byTeam: { [TEAM]: new Map([[CELL, { keys: [CELL, ...keys], active: CELL }]]) },
+  });
 const agentRow = (sessionId: string): SessionListRow =>
   ({
     handle: "_worker/acme/default/dev",
@@ -99,7 +119,8 @@ const agentRow = (sessionId: string): SessionListRow =>
   }) as SessionListRow;
 
 beforeEach(() => {
-  useTileCellTabs.setState({ cells: new Map() });
+  win.main = true;
+  useTileCellTabs.setState({ byTeam: {} });
   s().applyLayout({ kind: "tiles", on: true });
 });
 
@@ -135,6 +156,20 @@ describe("the orphan reconcile", () => {
     await settle();
     expect(tray("w1")).toEqual([]);
     expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("a cell's tab counts only while its cell is a tile of its team's trees", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    // Another team's cell of the same id, and a cell no tree of the team has, hold nothing.
+    useTileCellTabs.setState({
+      byTeam: {
+        "acme:other": new Map([[CELL, { keys: [CELL, "t"], active: "t" }]]),
+        [TEAM]: new Map([["gone-leaf", { keys: ["gone-leaf", "t"], active: "t" }]]),
+      },
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
   });
 
   it("leaves a terminal that is a tree's own leaf", async () => {
@@ -187,7 +222,7 @@ describe("the orphan reconcile", () => {
     s().moveTerminalTabToTile(TEAM, "a", CELL);
     await settle();
     expect(s().softClosedWorkspaces[TEAM]?.w1).toBeDefined();
-    useTileCellTabs.setState({ cells: new Map() });
+    useTileCellTabs.setState({ byTeam: {} });
     reconcileTiledTerminals([]);
     await settle();
     expect(s().softClosedWorkspaces[TEAM]?.w1).toBeUndefined();
@@ -211,7 +246,7 @@ describe("the orphan reconcile", () => {
     seed({ w1: ["a", tiled("w1")] });
     holdInCell(AGENT);
     expect(
-      orphanedTiledTerminals(s(), heldTileKeys(s(), useTileCellTabs.getState().cells), null),
+      orphanedTiledTerminals(s(), heldTileKeys(s(), useTileCellTabs.getState().byTeam), null),
     ).toBeNull();
     reconcileTiledTerminals(null);
     await settle();
@@ -247,7 +282,7 @@ describe("openTerminalInTile", () => {
     expect(result).toEqual({ status: "opened", key: "a" });
     await settle();
     expect(strip("w1")).toEqual(["b"]);
-    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toEqual([CELL, "a"]);
+    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
     expect(terminalHost().contains("a")).toBe(true);
   });
 
@@ -258,10 +293,46 @@ describe("openTerminalInTile", () => {
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "leaf-2" }, [])).toEqual(
       { status: "focused", key: "a", cell: CELL },
     );
-    useTileCellTabs.setState({ cells: new Map() });
+    useTileCellTabs.setState({ byTeam: {} });
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "leaf-2" }, [])).toEqual(
       { status: "refused", reason: LIVE_ELSEWHERE_REASON },
     );
+  });
+
+  it("a second open from another team, or for a tile not on screen, is refused", async () => {
+    seed({ w1: ["a", "b"] });
+    openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, []);
+    await settle();
+    const refused = { status: "refused", reason: LIVE_ELSEWHERE_REASON };
+    useViewerStore.setState({
+      foregroundLayout: {
+        ...s().foregroundLayout,
+        "acme:other": { preset: "custom", root: TREE },
+      } as never,
+    });
+    expect(
+      openTerminalInTile("acme:other", { kind: "shell", tabId: "a" }, { cell: CELL }, []),
+    ).toEqual(refused);
+    // The team's tree on screen no longer has the cell holding it (another rail's, say).
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: { preset: "custom", root: { kind: "leaf", id: "leaf-2" } },
+      } as never,
+    });
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "leaf-2" }, [])).toEqual(
+      refused,
+    );
+  });
+
+  it("refuses outside the main window, with its reason, and moves nothing", () => {
+    seed({ w1: ["a", "b"] });
+    win.main = false;
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, [])).toEqual({
+      status: "refused",
+      reason: TERMINAL_TILE_WINDOW_REASON,
+    });
+    expect(strip("w1")).toEqual(["a", "b"]);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
   it("an agent ref moves its running session under its agent key", async () => {
@@ -272,7 +343,7 @@ describe("openTerminalInTile", () => {
       key: AGENT,
     });
     await settle();
-    expect(tabsOf(useTileCellTabs.getState().cells, CELL).keys).toContain(AGENT);
+    expect(cellOf(CELL).keys).toContain(AGENT);
     expect(strip("w1")).toEqual(["b"]);
   });
 

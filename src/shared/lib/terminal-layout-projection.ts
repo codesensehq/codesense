@@ -1052,6 +1052,19 @@ export function heldRemotely(projection: TerminalLayoutProjection, session: stri
   );
 }
 
+/** Whether a member's entry for `session` carries `tag`. */
+export function sessionHasTag(
+  projection: TerminalLayoutProjection,
+  session: string,
+  tag: string,
+): boolean {
+  return Object.values(projection.members).some((member) =>
+    Object.values(member.workspaces).some((ws) =>
+      ws.tabs.some((t) => t.session === session && tag in t.tags),
+    ),
+  );
+}
+
 /** The exact admitted target of `session`: `undefined` unless exactly one live
  *  member holds it — an ambiguous wire id never picks a member. */
 export function sessionTarget(

@@ -260,6 +260,15 @@ describe("the tile host mount", () => {
     expect(panes?.[0].getAttribute("data-visible")).toBe("true");
   });
 
+  it("mounts nothing for a terminal tab of another team than the tile's", async () => {
+    flag.on = true;
+    terminals.teams = { tab_7F3e: "globex:ops" };
+    store.roots["acme:core"] = treeOf("ws-1", "tab_7F3e");
+    const { container } = await mount();
+    expect(container.querySelector('[data-tile-body="tab_7F3e"]')).toBeTruthy();
+    expect(container.querySelector("[data-terminal-of]")).toBeNull();
+  });
+
   it("mounts nothing for an agent key before the session list is read", async () => {
     flag.on = true;
     terminals.teams = { "sess-dev": "acme:core" };

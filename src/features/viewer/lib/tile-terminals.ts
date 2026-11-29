@@ -9,32 +9,44 @@
  * the tile, or the tab was closed from its tile), the reconcile here clears its tag and puts it
  * back in its home workspace's Hidden tabs, reopening a minimized home first. A home that is gone
  * hands the tab to the team's active workspace instead. Only the main window reconciles: it holds
- * every team's trees and the window's tile tabs.
+ * every team's trees and the window's tile tabs. Only the main window moves a terminal into a
+ * tile, too (`terminal-tile-window.ts`).
+ *
+ * A window's tile tabs are each team's own (`tile-cell-tabs.ts`), and a tab counts as held only
+ * while its cell is a tile of its team's trees.
  */
 import { checkTileOpen, tileKindOf, type TerminalPlace } from "@/shared/tiling/tile-kinds";
 import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosaic-tree";
-import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
+import { openTab } from "@/shared/tiling/tile-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
+import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
+import {
+  cellHoldingTab,
+  cellsOfTeam,
+  heldCellTabKeys,
+  useTileCellTabs,
+  type TeamCellTabs,
+} from "@/shared/stores/tile-cell-tabs";
+
 import {
   activeForegroundLayout,
+  getViewerState,
   selectSessionHome,
   selectTerminalPlace,
   selectWorkspaceKey,
-  useViewerStore,
   type ViewerState,
-} from "@/shared/stores/viewer-store";
-import { cellHoldingTab, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import type { SessionListRow } from "@/tauri/commands";
-
+} from "./cli-workspace/store/viewer-access";
 import {
   terminalPlaceTab,
   terminalSetTags,
 } from "./cli-workspace/transport/terminal-layout-source";
+import type { SessionListRow } from "./cli-workspace/transport/terminal-session-source";
 
-import { sessionOfAgentKey } from "./session-of-agent-key";
+import { runningSessionOfAgentKey } from "./session-of-agent-key";
 
 /** A terminal moved into a tile, by its team and session. */
 export interface TiledTerminal {
@@ -46,28 +58,40 @@ export interface TiledTerminal {
 function tiledTerminals(s: ViewerState): TiledTerminal[] {
   const out: TiledTerminal[] = [];
   for (const [key, layout] of Object.entries(s.terminalLayout.byKey)) {
-    const at = key.indexOf("|");
-    if (at <= 0) continue;
-    for (const tab of layout.tiledTabs ?? [])
-      out.push({ teamKey: key.slice(0, at), tabId: tab.id });
+    const teamKey = parseWorkspaceKey(key)?.teamKey;
+    if (!teamKey) continue;
+    for (const tab of layout.tiledTabs ?? []) out.push({ teamKey, tabId: tab.id });
   }
   return out;
 }
 
-/** Every key a tile of this window holds: each cell's tabs and every team's tree leaves, in
- *  every rail. `elsewhere` adds keys another window's tiles hold. */
+/** `teamKey`'s tiles: the leaves of its trees, in every rail. */
+function teamLeaves(s: ViewerState, teamKey: string): Set<string> {
+  const roots = [
+    s.foregroundLayout[teamKey],
+    ...Object.values(s.foregroundLayoutByRail[teamKey] ?? {}),
+  ];
+  return new Set(roots.flatMap((layout) => leafWorkspaceIds(layout?.root ?? null)));
+}
+
+/** Every key a tile of this window holds: every team's tree leaves, in every rail, and the tabs
+ *  of each of those tiles. `elsewhere` adds keys another window's tiles hold. */
 export function heldTileKeys(
   s: ViewerState,
-  cells: CellTabsMap,
+  byTeam: TeamCellTabs,
   elsewhere: Iterable<string> = [],
 ): Set<string> {
-  const held = heldCellTabKeys(cells);
-  const roots = [
-    ...Object.values(s.foregroundLayout),
-    ...Object.values(s.foregroundLayoutByRail).flatMap((rails) => Object.values(rails)),
-  ];
-  for (const layout of roots) for (const id of leafWorkspaceIds(layout?.root ?? null)) held.add(id);
-  for (const key of elsewhere) held.add(key);
+  const held = new Set<string>(elsewhere);
+  const teams = new Set([
+    ...Object.keys(s.foregroundLayout),
+    ...Object.keys(s.foregroundLayoutByRail),
+  ]);
+  for (const teamKey of teams) {
+    const leaves = teamLeaves(s, teamKey);
+    for (const id of leaves) held.add(id);
+    const tabs = heldCellTabKeys(cellsOfTeam(byTeam, teamKey), (cell) => leaves.has(cell));
+    for (const key of tabs) held.add(key);
+  }
   return held;
 }
 
@@ -86,8 +110,8 @@ export function orphanedTiledTerminals(
     if (kind === "shell") sessions.add(key);
     else if (kind === "agent") {
       if (!rows) return null;
-      const found = sessionOfAgentKey(key, rows);
-      if (found.state === "running") sessions.add(found.sessionId);
+      const session = runningSessionOfAgentKey(key, rows);
+      if (session) sessions.add(session);
     }
   }
   return tiledTerminals(s).filter((t) => !sessions.has(t.tabId));
@@ -96,7 +120,7 @@ export function orphanedTiledTerminals(
 /** Returns a tiled terminal to its home's Hidden tabs (the tray), reopening a minimized home
  *  first; a home that is gone hands it to the team's active workspace. */
 async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<void> {
-  const store = useViewerStore.getState();
+  const store = getViewerState();
   const home = selectSessionHome(store, tabId);
   if (!home) return;
   if (home.minimized)
@@ -104,7 +128,7 @@ async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<v
       keepLayout: true,
     });
   await terminalSetTags(tabId, { [TILE_TAG]: null, [USER_HIDDEN_TAG]: "tab" });
-  const s = useViewerStore.getState();
+  const s = getViewerState();
   if (home.workspace) {
     await terminalPlaceTab(tabId, selectWorkspaceKey(s, teamKey, home.workspaceId), "background");
   } else {
@@ -132,10 +156,10 @@ function keysHeldElsewhere(): string[] {
  *  list. */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
-  const s = useViewerStore.getState();
+  const s = getViewerState();
   // Before the saved trees load, every leaf would read as gone.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
-  const held = heldTileKeys(s, useTileCellTabs.getState().cells, keysHeldElsewhere());
+  const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
   for (const orphan of orphanedTiledTerminals(s, held, rows) ?? []) {
     if (returning.has(orphan.tabId)) continue;
     returning.add(orphan.tabId);
@@ -145,21 +169,17 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
   }
 }
 
-/** Where a terminal key is live, for `checkTileOpen`: the CLI workspace, or the cell of this
- *  window's tabs holding it (a tree leaf when no cell's tabs do). */
+/** Where a terminal key is live, for `checkTileOpen`: the CLI workspace, or a tile, held by
+ *  `cellHolding`'s cell when that is on screen. */
 function terminalPlaceOf(
   s: ViewerState,
-  cells: CellTabsMap,
   key: string,
   rows: readonly SessionListRow[] | null,
+  cellHolding: (key: string) => string | null,
 ): TerminalPlace | null {
-  const sessionOf = (agentKey: string) => {
-    const found = sessionOfAgentKey(agentKey, rows);
-    return found.state === "running" ? found.sessionId : null;
-  };
-  const place = selectTerminalPlace(s, key, sessionOf);
+  const place = selectTerminalPlace(s, key, (agentKey) => runningSessionOfAgentKey(agentKey, rows));
   if (place !== "tile") return place === null ? null : { where: "cli-workspace" };
-  return { where: "tile", cell: cellHoldingTab(cells, key) ?? "" };
+  return { where: "tile", cell: cellHolding(key) ?? "" };
 }
 
 /** Where `openTerminalInTile` puts a terminal: a tab of an existing cell, or a new tile beside
@@ -175,9 +195,10 @@ export type OpenInTileResult =
 
 /**
  * Opens the terminal `ref` (a shell or agent tile ref) in a tile of `teamKey`'s tree. The one
- * check of a second live copy comes first (`checkTileOpen`): a tab the window already holds is
- * shown, one live in another tile is refused. A CLI-workspace terminal moves, the same PTY; a
- * new tile is placed as a leaf beside `target.beside`.
+ * check of a second live copy comes first (`checkTileOpen`): a tab a tile of the tree on screen
+ * already holds is shown, one live in any other tile (another team's, another rail's, another
+ * window's) is refused. A CLI-workspace terminal moves, the same PTY; a new tile is placed as a
+ * leaf beside `target.beside`. Outside the main window nothing moves.
  */
 export function openTerminalInTile(
   teamKey: string,
@@ -185,19 +206,24 @@ export function openTerminalInTile(
   target: TileTarget,
   rows: readonly SessionListRow[] | null,
 ): OpenInTileResult {
-  const cells = useTileCellTabs.getState().cells;
-  const s = useViewerStore.getState();
+  const refusal = terminalTileRefusal();
+  if (refusal !== null) return { status: "refused", reason: refusal };
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  const s = getViewerState();
   const cell = "cell" in target ? target.cell : target.beside;
-  // A leaf with no tabs of its own holds one, its own key.
+  // Only a tile of the tree on screen holds it here; a leaf with no tabs of its own holds one,
+  // its own key.
   const leaves = new Set(leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null));
+  const cellHolding = (key: string) =>
+    cellHoldingTab(cells, key, (c) => leaves.has(c)) ?? (leaves.has(key) ? key : null);
   const check = checkTileOpen(ref, {
     cell,
-    cellHolding: (key) => cellHoldingTab(cells, key) ?? (leaves.has(key) ? key : null),
-    terminalPlace: (key) => terminalPlaceOf(s, cells, key, rows),
+    cellHolding,
+    terminalPlace: (key) => terminalPlaceOf(s, key, rows, cellHolding),
   });
   if (check.status === "refused") return check;
   if (check.status === "focus") {
-    useTileCellTabs.getState().update((c) => openTab(c, check.cell, check.key));
+    useTileCellTabs.getState().update(teamKey, (c) => openTab(c, check.cell, check.key));
     return { status: "focused", key: check.key, cell: check.cell };
   }
   if (check.ref.kind !== "shell" && check.ref.kind !== "agent") {
@@ -207,12 +233,7 @@ export function openTerminalInTile(
     return { status: "refused", reason: "This terminal is not running." };
   }
   const session =
-    check.ref.kind === "shell"
-      ? check.ref.tabId
-      : (() => {
-          const found = sessionOfAgentKey(check.key, rows);
-          return found.state === "running" ? found.sessionId : null;
-        })();
+    check.ref.kind === "shell" ? check.ref.tabId : runningSessionOfAgentKey(check.key, rows);
   if (!session) return { status: "refused", reason: "This terminal is not running." };
   if ("cell" in target) {
     const moved = s.moveTerminalTabToTile(teamKey, session, target.cell, check.key);

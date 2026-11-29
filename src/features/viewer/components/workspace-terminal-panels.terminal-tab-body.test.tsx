@@ -38,6 +38,7 @@ vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
 import { selectActiveTerminalTab, useViewerStore } from "@/shared/stores/viewer-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
+import { terminalLayoutSourceMock as host } from "@/test/terminal-layout-source-mock";
 import { TerminalTabBody, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
 
 installTerminalLayoutHarness();
@@ -50,7 +51,7 @@ const s = () => useViewerStore.getState();
 
 beforeEach(() => {
   slots.active = {};
-  useTileCellTabs.setState({ cells: new Map() });
+  useTileCellTabs.setState({ byTeam: {} });
   useViewerStore.setState({
     foregroundLayout: {},
     activeWorkspace: { [TEAM]: W },
@@ -61,12 +62,17 @@ beforeEach(() => {
   s().applyLayout({ kind: "tiles", on: true });
 });
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
 
-/** Moves `sid-a` into a tile, as opening it in a tile does. */
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+/** Moves `sid-a` into a new tile of its own key, as opening it in a tile does. */
 async function tileA() {
-  expect(s().moveTerminalTabToTile(TEAM, "sid-a", "cell-1")).toBe(true);
-  await new Promise((r) => setTimeout(r, 0));
+  expect(s().moveTerminalTabToTile(TEAM, "sid-a", "sid-a")).toBe(true);
+  await settle();
 }
 
 describe("TerminalTabBody", () => {
@@ -101,13 +107,30 @@ describe("TerminalTabBody", () => {
       },
     });
     seedTerminalTabs(TEAM, "w2", ["sid-only"]);
-    expect(s().moveTerminalTabToTile(TEAM, "sid-only", "cell-1")).toBe(true);
-    await new Promise((r) => setTimeout(r, 0));
+    expect(s().moveTerminalTabToTile(TEAM, "sid-only", "sid-only")).toBe(true);
+    await settle();
     expect(s().workspaces[TEAM]?.some((w) => w.id === "w2")).toBe(false);
     const { container } = render(
       <TerminalTabBody teamKey={TEAM} tabId="sid-only" context={shown} />,
     );
     expect(container.querySelector('[data-slot="sid-only"]')).not.toBeNull();
+    // Its minimized home ended, the tiled tab kept running: it still shows, with no record.
+    s().killTerminalsForSoftClosedWorkspace(TEAM, "w2");
+    await settle();
+    expect(s().softClosedWorkspaces[TEAM]?.w2).toBeUndefined();
+    expect(container.querySelector('[data-slot="sid-only"]')).not.toBeNull();
+  });
+
+  it("renders nothing for a tab its strip still shows, so it is never in two places", async () => {
+    const { container } = render(<TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} />);
+    expect(container.querySelector("[data-slot]")).toBeNull();
+    // A move whose tag call fails leaves it on the strip, and the tile empty.
+    vi.spyOn(host, "terminalSetTags").mockRejectedValueOnce(new Error("host gone"));
+    s().moveTerminalTabToTile(TEAM, "sid-a", "sid-a");
+    await settle();
+    expect(container.querySelector("[data-slot]")).toBeNull();
+    await tileA();
+    expect(container.querySelector('[data-slot="sid-a"]')).not.toBeNull();
   });
 
   it("renders nothing for a session no workspace holds", () => {

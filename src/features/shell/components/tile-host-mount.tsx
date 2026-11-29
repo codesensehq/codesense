@@ -46,7 +46,7 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { sessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
+import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 import { join } from "@/shared/lib/path";
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
@@ -169,13 +169,17 @@ const terminalSkeleton = (
 );
 
 /** A terminal moved into a tile: a shell key is its tab id; an agent key names its handle, whose
- *  running session the session list gives. Nothing renders until the session's tab is known. */
+ *  running session the session list gives. It shows only a session of the team whose tree its
+ *  tile was in when it first mounted (a team switch keeps it, hidden): a key in one team's tile
+ *  never shows another team's terminal. Nothing renders until the session's tab is known. */
 function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
+  const onScreen = useContext(LeavesContext).teamKey;
+  const [tileTeam] = useState(onScreen);
   const rows = useInboxSessionsStore((s) => s.sessions);
-  const found = tileKindOf(tileKey) === "agent" ? sessionOfAgentKey(tileKey, rows) : null;
-  const tabId = found ? (found.state === "running" ? found.sessionId : "") : tileKey;
+  const tabId =
+    tileKindOf(tileKey) === "agent" ? (runningSessionOfAgentKey(tileKey, rows) ?? "") : tileKey;
   const teamKey = useSessionTeamKey(tabId);
-  if (!tabId || !teamKey) return null;
+  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
 }
 
@@ -245,6 +249,7 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
 /** Whether tiles are on this session; false until the boot value is read. */
 function useTilesOn(): boolean {
   const [on, setOn] = useState(false);
+  const applyLayout = useViewerStore((s) => s.applyLayout);
   useEffect(() => {
     let live = true;
     void (async () => {
@@ -253,13 +258,13 @@ function useTilesOn(): boolean {
       if (enabled) await readTileFlag();
       if (!live) return;
       // A tile's terminals leave the strip and tray only while tiles are on.
-      if (enabled) useViewerStore.getState().applyLayout({ kind: "tiles", on: true });
+      if (enabled) applyLayout({ kind: "tiles", on: true });
       setOn(enabled);
     })();
     return () => {
       live = false;
     };
-  }, []);
+  }, [applyLayout]);
   return on;
 }
 
@@ -313,11 +318,12 @@ function ActiveTeamHost({
     }),
     [teamKey, workspaces, workspaceLeaves],
   );
+  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[]) => {
-      if (teamKey) useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes);
+      if (teamKey) setNodeSizes(teamKey, path, sizes);
     },
-    [teamKey],
+    [teamKey, setNodeSizes],
   );
   return (
     // Over the content area; only a shown tile-ref body takes pointer input.

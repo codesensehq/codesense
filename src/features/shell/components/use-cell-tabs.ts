@@ -14,8 +14,15 @@ import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { activateTab, closeTab, moveTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import {
+  activateTab,
+  closeTab,
+  moveTab,
+  replaceTab,
+  tabsOf,
+  type CellTabsMap,
+} from "@/shared/tiling/tile-tabs";
 
 import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
 
@@ -32,8 +39,14 @@ export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
 } {
-  const cells = useTileCellTabs((s) => s.cells);
-  const setCells = useTileCellTabs((s) => s.update);
+  const cells = useTileCellTabs((s) => cellsOfTeam(s.byTeam, teamKey ?? ""));
+  const update = useTileCellTabs((s) => s.update);
+  const setCells = useCallback(
+    (change: (cells: CellTabsMap) => CellTabsMap) => {
+      if (teamKey) update(teamKey, change);
+    },
+    [teamKey, update],
+  );
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {

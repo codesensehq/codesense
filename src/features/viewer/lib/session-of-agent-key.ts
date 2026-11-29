@@ -37,3 +37,12 @@ export function sessionOfAgentKey(
   if (row.state === "exited") return { state: "exited", handle };
   return row.sessionId ? { state: "running", handle, sessionId: row.sessionId } : UNKNOWN;
 }
+
+/** The running session `key` names in `rows`, or null (exited, unknown, or the list not read). */
+export function runningSessionOfAgentKey(
+  key: string,
+  rows: readonly SessionListRow[] | null,
+): string | null {
+  const found = sessionOfAgentKey(key, rows);
+  return found.state === "running" ? found.sessionId : null;
+}
