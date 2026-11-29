@@ -14,8 +14,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 
-const flag = vi.hoisted(() => ({ on: false }));
-vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(flag.on) }));
+// A fresh read per call, unless a test holds one boot read (`boot`), as the app does.
+const flag = vi.hoisted(() => ({ on: false, boot: null as Promise<boolean> | null }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: () => flag.boot ?? Promise.resolve(flag.on),
+}));
 
 /** Each viewer's file as it mounts and each render, by file. */
 const viewers = vi.hoisted(() => ({
@@ -192,6 +195,21 @@ describe("the tile host mount", () => {
       container.querySelectorAll('[data-tile-body="ws-1"] [data-tile-kind] [data-workspace-of]'),
     ).toHaveLength(1);
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("a remount after the boot read draws the host in its first render, never off first", async () => {
+    flag.on = true;
+    flag.boot = Promise.resolve(true);
+    try {
+      const first = await mount();
+      expect(first.container.querySelector("[data-tile-host]")).toBeTruthy();
+      first.unmount();
+      // No flush: the first render already has the value read.
+      const again = render(<TileHostMount teamKey="acme:core" />);
+      expect(again.container.querySelector("[data-tile-host]")).toBeTruthy();
+    } finally {
+      flag.boot = null;
+    }
   });
 
   it("not hosting workspace leaves, draws nothing for the workspace", async () => {
