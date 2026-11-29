@@ -101,6 +101,7 @@ import {
   type LayoutInput,
   type ProjectedWorkspace,
   type TerminalLayoutProjection,
+  TILE_TAG,
   USER_HIDDEN_TAG,
   heldRemotely,
   holdersOfSession,
@@ -256,6 +257,9 @@ import {
   saveLayout,
 } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { useTileCellTabs } from "./tile-cell-tabs";
 import {
   type MosaicNode,
   type SavedPresetTree,
@@ -562,7 +566,9 @@ function terminalTabIndexes(s: ViewerState): TerminalTabIndexes {
     const id = record?.id ?? shadow?.workspace.id ?? form;
     if (layout.hiddenTabs.length > 0) (hidden[teamKey] ??= {})[id] = layout.hiddenTabs;
     const all =
-      layout.hiddenTabs.length === 0 ? layout.tabs : [...layout.tabs, ...layout.hiddenTabs];
+      layout.hiddenTabs.length === 0 && !layout.tiledTabs
+        ? layout.tabs
+        : [...layout.tabs, ...layout.hiddenTabs, ...(layout.tiledTabs ?? [])];
     if (shadow) {
       (minimized[teamKey] ??= {})[id] = all;
     } else {
@@ -712,6 +718,32 @@ export function selectSessionHome(
     return { ...shadowed, workspace, minimized: true };
   }
   return undefined;
+}
+
+/** Moves into a tile sent to a host and not settled yet, by session: until its host answers, a
+ *  moving tab still shows on its strip, and a second move or hide of it waits. */
+const tilingSessions = new Set<string>();
+
+/** Where the terminal a tile key names is live: in a tile (`TILE_TAG`, tiles on), in the CLI
+ *  workspace (a strip or Hidden tab), or null when no workspace holds it. A shell key is its tab
+ *  id; an agent key resolves to its session through `sessionOfAgent`, and reads as null without
+ *  one. The window knows which cell holds a tiled tab; this knows only that one does. */
+export function selectTerminalPlace(
+  s: ViewerState,
+  key: string,
+  sessionOfAgent?: (key: string) => string | null,
+): "tile" | "cli-workspace" | null {
+  const kind = tileKindOf(key);
+  const session =
+    kind === "shell" ? key : kind === "agent" ? (sessionOfAgent?.(key) ?? null) : null;
+  if (!session) return null;
+  const has = (tabs: readonly TerminalTab[] | undefined) =>
+    tabs?.some((t) => t.sessionId === session) ?? false;
+  for (const layout of Object.values(s.terminalLayout.byKey)) {
+    if (has(layout.tiledTabs)) return "tile";
+    if (has(layout.tabs) || has(layout.hiddenTabs)) return "cli-workspace";
+  }
+  return null;
 }
 
 /** SW-GS-2a (AC-4): "the bound session" of `role` in a team — the running tab
@@ -3252,6 +3284,18 @@ export interface ViewerState {
    *  kill, no replacement tab, its status kept). Returns false — and does
    *  nothing — when it is the tile's only tab (hide the tile instead). */
   hideTerminalTab: (teamKey: string, tabId: string, workspaceId: string) => boolean;
+  /** Move a CLI-workspace tab, shown or Hidden, into the tile cell `cell` as the tab `tileKey`
+   *  (its bare tab id by default), the same PTY: its host marks it `TILE_TAG` (its home
+   *  workspace's id) and moves it to the Background entries, so it leaves the strip and tray.
+   *  Moving an open workspace's only tab minimizes that workspace, which stays the tab's home.
+   *  Returns false, and does nothing, for a tab of another Machine, one no workspace of `teamKey`
+   *  holds, one already in a tile or on its way somewhere, or a full cell. */
+  moveTerminalTabToTile: (
+    teamKey: string,
+    tabId: string,
+    cell: string,
+    tileKey?: string,
+  ) => boolean;
   /** Put a Hidden tab back on its tile (restoring the tile from the tray first
    *  when it is hidden too), active and reattached to the same session. */
   restoreHiddenTerminalTab: (teamKey: string, workspaceId: string, tabId: string) => void;
@@ -9905,6 +9949,34 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       .catch(logLayoutVerb("hide terminal tab"))
       .finally(() => hidingSessions.delete(tabId));
     hidingSessions.set(tabId, { key, done });
+    return true;
+  },
+
+  moveTerminalTabToTile: (teamKey, tabId, cell, tileKey = tabId) => {
+    const busy = (id: string) =>
+      tilingSessions.has(id) || hidingSessions.has(id) || closingSessions.has(id);
+    if (busy(tabId)) return false;
+    const s = get();
+    const home = selectSessionHome(s, tabId);
+    if (!home || home.teamKey !== teamKey || home.tab.origin) return false;
+    if (heldRemotely(s.terminalLayout, tabId)) return false;
+    if (selectTerminalPlace(s, tabId) !== "cli-workspace") return false;
+    const cells = useTileCellTabs.getState().cells;
+    const opened = openTab(cells, cell, tileKey);
+    if (opened === cells && !tabsOf(cells, cell).keys.includes(tileKey)) return false;
+    const key = selectWorkspaceKey(s, teamKey, home.workspaceId);
+    const strip = selectWorkspaceTabs(s, teamKey, home.workspaceId).filter((t) => !busy(t.id));
+    const onlyTab = !home.minimized && strip.length === 1 && strip[0].id === tabId;
+    useTileCellTabs.getState().update(() => opened);
+    // Minimized first, while the tab still shows on its strip, so the close keeps it running.
+    if (onlyTab) get().closeWorkspace(teamKey, home.workspaceId);
+    // One call marks it tiled and clears any Hidden mark, so it never lists in both the tray
+    // and a tile; then its host takes it off the strip, still running.
+    tilingSessions.add(tabId);
+    void terminalSetTags(tabId, { [TILE_TAG]: home.workspaceId, [USER_HIDDEN_TAG]: null })
+      .then(() => terminalPlaceTab(tabId, key, "background"))
+      .catch(logLayoutVerb("move terminal tab to tile"))
+      .finally(() => tilingSessions.delete(tabId));
     return true;
   },
 
