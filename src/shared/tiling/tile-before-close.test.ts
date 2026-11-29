@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The one ask before tiles close: every registered check asks in turn, and the close goes on
- * only when each says yes. A cancel or a failing check stops it, and the checks after it are
- * never asked.
+ * only when each lets it. A refusal or a failing check stops it with its reason and fix, and
+ * the checks after it are never asked.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -10,7 +10,9 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
 }));
 
-import { beforeClose, registerBeforeClose } from "./tile-before-close";
+import { beforeClose, CLOSED, registerBeforeClose, type CloseResult } from "./tile-before-close";
+
+const CANCELLED: CloseResult = { closed: false, reason: "cancelled", fix: "Close it again." };
 
 const unregister: Array<() => void> = [];
 const register = (check: Parameters<typeof registerBeforeClose>[0]) => {
@@ -24,17 +26,17 @@ afterEach(() => {
 });
 
 describe("beforeClose", () => {
-  it("resolves true when no check is registered", async () => {
-    await expect(beforeClose(["shell-1"])).resolves.toBe(true);
+  it("closes when no check is registered", async () => {
+    await expect(beforeClose(["shell-1"])).resolves.toEqual(CLOSED);
   });
 
-  it("stops at the first check that cancels: the next is never asked", async () => {
-    const first = vi.fn(async () => false);
-    const second = vi.fn(async () => true);
+  it("stops at the first check that refuses, with its refusal: the next is never asked", async () => {
+    const first = vi.fn(async () => CANCELLED);
+    const second = vi.fn(async () => CLOSED);
     register(first);
     register(second);
-    await expect(beforeClose(["shell-1"])).resolves.toBe(false);
-    expect(first).toHaveBeenCalledWith(["shell-1"], { teamKey: null });
+    await expect(beforeClose(["shell-1"])).resolves.toEqual(CANCELLED);
+    expect(first).toHaveBeenCalledWith(["shell-1"], {});
     expect(second).not.toHaveBeenCalled();
   });
 
@@ -42,36 +44,39 @@ describe("beforeClose", () => {
     const order: string[] = [];
     register(async () => {
       order.push("first");
-      return true;
+      return CLOSED;
     });
     register(async () => {
       order.push("second");
-      return false;
+      return CANCELLED;
     });
-    await expect(beforeClose(["shell-1"], { teamKey: "acme:alpha" })).resolves.toBe(false);
+    await expect(beforeClose(["shell-1"], { confirm: true })).resolves.toEqual(CANCELLED);
     expect(order).toEqual(["first", "second"]);
   });
 
-  it("reads a rejecting or throwing check as a cancel", async () => {
+  it("reads a rejecting or throwing check as a refusal that names the fix", async () => {
+    const failed = { closed: false, reason: "checkFailed", fix: expect.stringMatching(/again/) };
     register(async () => {
       throw new Error("probe failed");
     });
-    await expect(beforeClose(["shell-1"])).resolves.toBe(false);
+    await expect(beforeClose(["shell-1"])).resolves.toEqual(failed);
     unregister.splice(0).forEach((off) => off());
     register(() => {
       throw new Error("sync throw");
     });
-    await expect(beforeClose(["shell-1"])).resolves.toBe(false);
+    await expect(beforeClose(["shell-1"])).resolves.toEqual(failed);
   });
 
-  it("asks only checks still registered, each with the keys and the team", async () => {
-    const gone = vi.fn(async () => false);
+  it("asks only checks still registered, each with the keys and the scope", async () => {
+    const gone = vi.fn(async () => CANCELLED);
     const off = register(gone);
     off();
-    const kept = vi.fn(async () => true);
+    const kept = vi.fn(async () => CLOSED);
     register(kept);
-    await expect(beforeClose(["a", "b"], { teamKey: "acme:alpha" })).resolves.toBe(true);
+    const ask = vi.fn(async () => true);
+    const scope = { ask, confirm: true };
+    await expect(beforeClose(["a", "b"], scope)).resolves.toEqual(CLOSED);
     expect(gone).not.toHaveBeenCalled();
-    expect(kept).toHaveBeenCalledWith(["a", "b"], { teamKey: "acme:alpha" });
+    expect(kept).toHaveBeenCalledWith(["a", "b"], scope);
   });
 });

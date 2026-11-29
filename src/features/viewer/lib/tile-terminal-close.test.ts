@@ -17,7 +17,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
-import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
+import { CLOSED, registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import {
   installTerminalLayoutHarness,
@@ -60,8 +60,8 @@ vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
   isMainWindow: () => true,
 }));
 
-import { settleEndConfirm, useEndConfirmStore } from "./terminal-close";
-import { reconcileTiledTerminals } from "./tile-terminals";
+import { confirmEnd, settleEndConfirm, useEndConfirmStore } from "./terminal-close";
+import { endingTileKeys, reconcileTiledTerminals } from "./tile-terminals";
 import { closeTileTab } from "./tile-terminal-close";
 
 installTerminalLayoutHarness();
@@ -69,6 +69,8 @@ installTerminalLayoutHarness();
 const TEAM = "acme:default";
 const CELL = "leaf-1";
 const AGENT = "agent:acme:default/dev";
+/** The app's close: it asks through the End dialog. */
+const UI = { ask: confirmEnd };
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
 const settle = () => new Promise((r) => setTimeout(r));
 const s = () => useViewerStore.getState();
@@ -162,7 +164,7 @@ describe("a shell tile tab's close", () => {
   it("an idle shell closes with no ask: it leaves its cell and its PTY ends", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    await expect(closeTileTab(TEAM, CELL, "t")).resolves.toBe(true);
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
     expect(asked()).toBeNull();
     expect(cellKeys()).toEqual([CELL]);
     await settle();
@@ -176,7 +178,7 @@ describe("a shell tile tab's close", () => {
     s().moveTerminalTabToTile(TEAM, "a", CELL);
     await settle();
     expect(s().softClosedWorkspaces[TEAM]?.w1).toBeDefined();
-    await expect(closeTileTab(TEAM, CELL, "a")).resolves.toBe(true);
+    await expect(closeTileTab(TEAM, CELL, "a", UI)).resolves.toEqual(CLOSED);
     await settle();
     expect(backend.killed).toEqual(["a"]);
     expect(terminalHost().contains("a")).toBe(false);
@@ -186,14 +188,14 @@ describe("a shell tile tab's close", () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
     backend.running.set("t", "sleep 100");
-    const closing = closeTileTab(TEAM, CELL, "t");
+    const closing = closeTileTab(TEAM, CELL, "t", UI);
     await vi.waitFor(() => expect(asked()).not.toBeNull());
     expect(asked()?.running).toEqual(["build — sleep 100"]);
     // Nothing changes while it asks.
     expect(cellKeys()).toEqual([CELL, "t"]);
     expect(backend.killed).toEqual([]);
     settleEndConfirm(true);
-    await expect(closing).resolves.toBe(true);
+    await expect(closing).resolves.toEqual(CLOSED);
     await settle();
     expect(cellKeys()).toEqual([CELL]);
     expect(backend.killed).toEqual(["t"]);
@@ -203,32 +205,37 @@ describe("a shell tile tab's close", () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
     backend.background.set("t", ["npm run dev"]);
-    const closing = closeTileTab(TEAM, CELL, "t");
+    const closing = closeTileTab(TEAM, CELL, "t", UI);
     await vi.waitFor(() => expect(asked()).not.toBeNull());
     expect(asked()?.running).toEqual(["build — npm run dev (background)"]);
     settleEndConfirm(false);
-    await expect(closing).resolves.toBe(false);
+    await expect(closing).resolves.toMatchObject({ closed: false, reason: "cancelled" });
   });
 
   it("a failed probe reads as running and asks", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
     backend.probeFails = true;
-    const closing = closeTileTab(TEAM, CELL, "t");
+    const closing = closeTileTab(TEAM, CELL, "t", UI);
     await vi.waitFor(() => expect(asked()).not.toBeNull());
     expect(asked()?.running).toEqual(["build — an unknown process"]);
     settleEndConfirm(false);
-    await expect(closing).resolves.toBe(false);
+    await expect(closing).resolves.toMatchObject({ closed: false, reason: "cancelled" });
   });
 
   it("a cancel keeps the tile, its tab and its PTY", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
     backend.running.set("t", "sleep 100");
-    const closing = closeTileTab(TEAM, CELL, "t");
+    const closing = closeTileTab(TEAM, CELL, "t", UI);
     await vi.waitFor(() => expect(asked()).not.toBeNull());
     settleEndConfirm(false);
-    await expect(closing).resolves.toBe(false);
+    await expect(closing).resolves.toEqual({
+      closed: false,
+      reason: "cancelled",
+      fix: expect.any(String),
+      jobs: ["build — sleep 100"],
+    });
     await settle();
     expect(cellKeys()).toEqual([CELL, "t"]);
     expect(leaves()).toEqual([CELL, "leaf-2"]);
@@ -243,7 +250,10 @@ describe("a shell tile tab's close", () => {
       throw new Error("check failed");
     });
     try {
-      await expect(closeTileTab(TEAM, CELL, "t")).resolves.toBe(false);
+      await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toMatchObject({
+        closed: false,
+        reason: "checkFailed",
+      });
     } finally {
       off();
     }
@@ -255,7 +265,7 @@ describe("a shell tile tab's close", () => {
   it("the reconcile never returns an ending tab to the tray", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    await closeTileTab(TEAM, CELL, "t");
+    await closeTileTab(TEAM, CELL, "t", UI);
     // The cell no longer holds it and the kill is in flight: an orphan, but an ending one.
     reconcileTiledTerminals([]);
     await settle();
@@ -274,7 +284,7 @@ describe("a shell tile tab's close", () => {
       ],
     };
     seed({ w1: ["a", tiled("t", "w1")] }, own);
-    await expect(closeTileTab(TEAM, "t", "t")).resolves.toBe(true);
+    await expect(closeTileTab(TEAM, "t", "t", UI)).resolves.toEqual(CLOSED);
     expect(leaves()).toEqual(["w1"]);
     await settle();
     expect(backend.killed).toEqual(["t"]);
@@ -283,8 +293,108 @@ describe("a shell tile tab's close", () => {
   it("a key of another team's terminal ends nothing", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    await expect(closeTileTab("acme:other", CELL, "t")).resolves.toBe(false);
+    await expect(closeTileTab("acme:other", CELL, "t", UI)).resolves.toMatchObject({
+      closed: false,
+      reason: "notHeld",
+    });
     await settle();
+    expect(backend.killed).toEqual([]);
+  });
+
+  it("empties endingTileKeys once the end has settled", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    await closeTileTab(TEAM, CELL, "t", UI);
+    expect(endingTileKeys.has("t")).toBe(true);
+    await settle();
+    expect(backend.killed).toEqual(["t"]);
+    expect(endingTileKeys.has("t")).toBe(false);
+  });
+
+  it("a failed end empties endingTileKeys, and the reconcile returns the shell to the tray", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    const removeTerminalTab = s().removeTerminalTab;
+    useViewerStore.setState({
+      removeTerminalTab: vi.fn().mockRejectedValue(new Error("kill failed")),
+    });
+    try {
+      await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
+      await settle();
+    } finally {
+      useViewerStore.setState({ removeTerminalTab });
+    }
+    expect(endingTileKeys.has("t")).toBe(false);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+    expect(terminalHost().contains("t")).toBe(true);
+  });
+
+  it("a throw after the tab joined endingTileKeys still empties it", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    vi.spyOn(useTileCellTabs.getState(), "update").mockImplementation(() => {
+      throw new Error("cells failed");
+    });
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).rejects.toThrow("cells failed");
+    expect(endingTileKeys.has("t")).toBe(false);
+    await settle();
+    expect(backend.killed).toEqual([]);
+  });
+});
+
+describe("a shell tile tab's close with no asker (a verb)", () => {
+  it("an idle shell closes with no ask", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    await expect(closeTileTab(TEAM, CELL, "t")).resolves.toEqual(CLOSED);
+    await settle();
+    expect(backend.killed).toEqual(["t"]);
+  });
+
+  it("a running job refuses, naming the job and the fix, and opens no dialog", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    backend.running.set("t", "sleep 100");
+    await expect(closeTileTab(TEAM, CELL, "t")).resolves.toEqual({
+      closed: false,
+      reason: "runningJob",
+      jobs: ["build — sleep 100"],
+      fix: "Pass {confirm:true} to end it.",
+    });
+    expect(asked()).toBeNull();
+    await settle();
+    expect(cellKeys()).toEqual([CELL, "t"]);
+    expect(backend.killed).toEqual([]);
+  });
+
+  it("confirm skips the ask and ends the job", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    backend.running.set("t", "sleep 100");
+    await expect(closeTileTab(TEAM, CELL, "t", { confirm: true })).resolves.toEqual(CLOSED);
+    expect(asked()).toBeNull();
+    await settle();
+    expect(cellKeys()).toEqual([CELL]);
+    expect(backend.killed).toEqual(["t"]);
+  });
+
+  it("a failed probe refuses even with confirm: nothing ends", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    backend.probeFails = true;
+    for (const opts of [{}, { confirm: true }]) {
+      await expect(closeTileTab(TEAM, CELL, "t", opts)).resolves.toMatchObject({
+        closed: false,
+        reason: "probeFailed",
+        jobs: ["build — an unknown process"],
+        fix: expect.any(String),
+      });
+    }
+    expect(asked()).toBeNull();
+    await settle();
+    expect(cellKeys()).toEqual([CELL, "t"]);
     expect(backend.killed).toEqual([]);
   });
 });
@@ -295,7 +405,7 @@ describe("an agent tile tab's close", () => {
     useInboxSessionsStore.setState({ sessions: [agentRow("dev-session")] });
     holdInCell(AGENT);
     backend.running.set("dev-session", "claude");
-    await expect(closeTileTab(TEAM, CELL, AGENT)).resolves.toBe(true);
+    await expect(closeTileTab(TEAM, CELL, AGENT, UI)).resolves.toEqual(CLOSED);
     expect(asked()).toBeNull();
     expect(cellKeys()).toEqual([CELL]);
     await settle();

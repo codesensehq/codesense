@@ -12,8 +12,11 @@ import { createContext, useCallback, useMemo, useState } from "react";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
@@ -71,8 +74,11 @@ export function useCellTabs(teamKey: string | null): {
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
       // A terminal's tab closes through the one tile close, which asks before it ends a shell.
       onClose: (cell, key) => {
-        if (teamKey && isTerminalTileKey(key)) void closeTileTab(teamKey, cell, key);
-        else setCells((c) => closeTab(c, cell, key).cells);
+        if (teamKey && isTerminalTileKey(key)) {
+          closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
+            logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
+          );
+        } else setCells((c) => closeTab(c, cell, key).cells);
       },
       onReorder: (cell, from, to) =>
         setCells((c) => {
