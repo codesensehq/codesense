@@ -2,37 +2,64 @@
 //! `windows.json` has one writer, and no window code copies a Layout.
 //!
 //! - **One writer.** Any literal or macro that can produce `windows.json` is a violation,
-//!   except in the writer's own name constants. A literal is a string, raw, byte or C string,
-//!   in code or in any macro's tokens; a macro is a `concat!` (any path, nested ones
-//!   included) whose literals join into the name, a `stringify!` whose tokens spell it, or an
-//!   `include_str!` or `include_bytes!` whose file names it (or whose path the guard can't
-//!   read: it reads a literal, or a `concat!` of literals and `env!("CARGO_MANIFEST_DIR")`).
+//!   except in the writer's own name constants. A literal is any string, raw, byte, C string,
+//!   char or byte char literal, in code or in a macro's tokens. Every macro is judged on each of
+//!   its literals and on all of them joined (`concat!` by any path, nested or not, and
+//!   `format!("{}{}", "windows", ".json")` alike), a `stringify!` on the tokens it spells, and
+//!   an `include!`, `include_str!` or `include_bytes!` on the text of the file it names. The
+//!   guard reads that file where rustc does: a literal is relative to the scanned file, and
+//!   `env!("CARGO_MANIFEST_DIR")` in a `concat!` of literals is the scanned file's crate, one of
+//!   the source roots' crates (never the nearest `Cargo.toml`). An include whose path it can't
+//!   read, and any include in a `macro_rules!` body (rustc reads that one where the macro is
+//!   called), is a violation.
+//! - **Every production file is scanned.** A `#[path]` module, `cfg_attr` ones included, must
+//!   load a `.rs` file under the source roots other than the writer, and from window code one
+//!   under `windows/`. Test code is skipped only by its `cfg`: items under `cfg(test)` or
+//!   `cfg(all(test, ..))`, `#[test]` functions, and files that only such items load (by `mod`
+//!   or `include!`). A file's name never skips it.
 //! - **The writer's exemption is narrow.** In `windows/persist.rs` the name may appear only in
 //!   the private top-level constants of [`NAME_CONSTS`], and those may be used only inside the
 //!   private writer fns of [`WRITER_FNS`], which may return only the types in
-//!   [`WRITER_RETURNS`]. So a `pub` constant, a re-export, a path fn or a format string that
-//!   hands the name or a path built from it out of the writer fns is a violation.
+//!   [`WRITER_RETURNS`]. Neither may hold a nested item (`fn`, `impl`, `mod`, `macro_rules!`,
+//!   `const`, `static` or any other), an item keyword in a macro's tokens, or a macro other than
+//!   the `log::` ones, since each could hand the name out. So a `pub` constant, a re-export, a
+//!   path fn or a format string that hands the name or a path built from it out of the writer
+//!   fns is a violation.
 //! - **No Layout copy.** Nothing under `windows/` names the Layout folder (`config/layouts`,
-//!   owned by the Layout store): any literal or macro output holding `config/layouts` or
-//!   `layouts/`, or equal to `layouts` (any case), whatever call it feeds: `join`, `push`, UFCS,
-//!   a constant segment, a collected path.
+//!   owned by the Layout store): any literal, macro output or included word with a path segment
+//!   `layouts` (any case, `\` read as `/`, so `./layouts`, `config//layouts` and
+//!   `cfg/../layouts` count), whatever call it feeds: `join`, `push`, UFCS, a constant segment,
+//!   a collected path.
 //!
-//! What it still can't see: a name built at runtime (from chars, bytes, a split or an env
-//! var), a `concat!` mixing literals with a nested `stringify!`, an include whose path a
-//! `macro_rules!` template builds from `$` metavariables, what a writer fn hands out
-//! through an argument, a closure, a static or a field of its return value, and what the sink
-//! a writer fn passes the path to does with it. It is a tripwire for slips, not a proof. Test
-//! code is skipped: items under `cfg(test)` or `cfg(all(test, ..))`, `#[test]` functions, and
-//! files only tests include. Point `CODESENSE_GUARD_ROOT` at another checkout's `src-tauri`
-//! to run it there; the seeded cases live under `tests/fixtures/window_persist/`.
+//! **Trust boundary.** This is a tripwire for honest code, not a barrier against a contributor
+//! who sets out to hide a second writer: review covers that. Its rules are simple and
+//! conservative, and a false positive is fixed at the site. What it still can't see:
+//!
+//! - a name built at runtime (from chars, bytes, a split, an env var or a file read);
+//! - what a writer fn hands out through an argument, a closure or a field of its return value,
+//!   and what the sink it passes the path to does with it;
+//! - code a macro expands to beyond its tokens: a proc macro or derive, or a `macro_rules!`
+//!   defined in another file whose body names the constants, called in the writer file outside
+//!   its writer fns;
+//! - a `log` module of the crate's own that shadows the `log` crate in the writer fns;
+//! - a `cfg_attr` nested in another `cfg_attr`, and the includes of an included file, whose
+//!   text is read but not parsed.
+//!
+//! Point `CODESENSE_GUARD_ROOT` at another checkout's `src-tauri` to run it there; the seeded
+//! cases live under `tests/fixtures/window_persist/`.
 
+// This guard skips test code by `cfg` alone, so it leaves the file-name helper unused.
+#[allow(dead_code)]
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Component, Path, PathBuf};
 
 use codesense_guards::guard_support;
-use common::{is_test_file, names_test, rust_files};
+use common::{names_test, rust_files};
 use proc_macro2::{Span, TokenStream, TokenTree};
+use syn::punctuated::Punctuated;
+use syn::spanned::Spanned;
 use syn::visit::{self, Visit};
 
 /// The one writer of `windows.json`.
@@ -52,6 +79,27 @@ const WRITER_FNS: [&str; 4] = [
 /// The only names a writer fn's return type may use: none of them is a path or a string.
 const WRITER_RETURNS: [&str; 6] = ["std", "io", "Result", "bool", "WindowsFile", "ReadSource"];
 
+/// The only macros a writer fn or a name constant may call: `log::<level>!`.
+const LOG_LEVELS: [&str; 5] = ["trace", "debug", "info", "warn", "error"];
+
+/// The keywords that start an item, which a macro's tokens in a writer fn or a name constant
+/// may not hold.
+const ITEM_KEYWORDS: [&str; 13] = [
+    "fn",
+    "impl",
+    "mod",
+    "macro_rules",
+    "const",
+    "static",
+    "trait",
+    "struct",
+    "enum",
+    "union",
+    "type",
+    "use",
+    "extern",
+];
+
 /// The window code that may never name the Layout folder.
 const WINDOWS_DIR: &str = "windows/";
 
@@ -59,25 +107,39 @@ fn names_windows_file(text: &str) -> bool {
     text.contains("windows.json")
 }
 
+/// Whether `text` has a path segment `layouts` (any case, `\` read as `/`). Empty and `.`
+/// segments never match, so `./layouts`, `config//layouts` and `cfg/../layouts` count.
 fn names_layout_folder(text: &str) -> bool {
-    let text = text.to_ascii_lowercase();
-    text.contains("config/layouts")
-        || text.contains("layouts/")
-        || text.contains("layouts\\")
-        || text.trim_matches(|c| c == '/' || c == '\\') == "layouts"
+    text.to_ascii_lowercase()
+        .split(['/', '\\'])
+        .any(|segment| segment == "layouts")
 }
 
-/// The value of a string, raw, byte or C string literal; `None` for any other literal.
-fn literal_text(token: &proc_macro2::Literal) -> Option<String> {
-    match syn::parse_str::<syn::Lit>(&token.to_string()).ok()? {
+/// Whether an included file's `text` has a word, of path characters, that names the Layout
+/// folder.
+fn text_names_layout_folder(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || "._-/\\".contains(c)))
+        .any(names_layout_folder)
+}
+
+/// The value of a string, raw, byte, C string, char or byte char literal; `None` for a number
+/// or a bool.
+fn lit_text(lit: &syn::Lit) -> Option<String> {
+    match lit {
         syn::Lit::Str(lit) => Some(lit.value()),
         syn::Lit::ByteStr(lit) => Some(String::from_utf8_lossy(&lit.value()).into_owned()),
         syn::Lit::CStr(lit) => Some(lit.value().to_string_lossy().into_owned()),
+        syn::Lit::Char(lit) => Some(lit.value().to_string()),
+        syn::Lit::Byte(lit) => Some(char::from(lit.value()).to_string()),
         _ => None,
     }
 }
 
-/// Every string-like literal in `stream`, groups and nested macros included, joined.
+fn literal_text(token: &proc_macro2::Literal) -> Option<String> {
+    lit_text(&syn::Lit::new(token.clone()))
+}
+
+/// Every literal in `stream`, groups and nested macros included, joined.
 fn joined_literals(stream: TokenStream) -> String {
     let mut out = String::new();
     for tree in stream {
@@ -90,19 +152,36 @@ fn joined_literals(stream: TokenStream) -> String {
     out
 }
 
-/// Whether `stream` is a `macro_rules!` template's: it holds a `$` metavariable.
-fn is_template(stream: &TokenStream) -> bool {
-    stream.clone().into_iter().any(|tree| match tree {
-        TokenTree::Punct(punct) => punct.as_char() == '$',
-        TokenTree::Group(group) => is_template(&group.stream()),
-        TokenTree::Ident(_) | TokenTree::Literal(_) => false,
-    })
+/// `path` with `.` dropped and each `..` taken back, without touching the disk.
+fn normal(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for part in path.components() {
+        match part {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The crate `dir` is in: the deepest of the known `crates` above it. A `Cargo.toml` that is
+/// not one of them, such as a decoy beside a source, is never taken for the crate's.
+fn crate_root<'a>(dir: &Path, crates: &'a [PathBuf]) -> Option<&'a Path> {
+    let dir = normal(dir);
+    crates
+        .iter()
+        .filter(|root| dir.starts_with(root))
+        .max_by_key(|root| root.components().count())
+        .map(PathBuf::as_path)
 }
 
 /// The file an include's argument names, for a source in `dir`: a literal relative to `dir`,
-/// or a `concat!` of literals and `env!("CARGO_MANIFEST_DIR")`, which is the nearest folder
-/// above `dir` holding a `Cargo.toml`. `None` for any other argument.
-fn include_path(dir: &Path, stream: &TokenStream) -> Option<PathBuf> {
+/// or a `concat!` of literals and `env!("CARGO_MANIFEST_DIR")`, which is `dir`'s crate among
+/// `crates`. `None` for any other argument.
+fn include_path(dir: &Path, crates: &[PathBuf], stream: &TokenStream) -> Option<PathBuf> {
     if let Ok(path) = syn::parse2::<syn::LitStr>(stream.clone()) {
         return Some(dir.join(path.value()));
     }
@@ -125,8 +204,7 @@ fn include_path(dir: &Path, stream: &TokenStream) -> Option<PathBuf> {
                     && bang.as_char() == '!'
                     && var.stream().to_string() == "\"CARGO_MANIFEST_DIR\"" =>
             {
-                let manifest = dir.ancestors().find(|d| d.join("Cargo.toml").is_file())?;
-                joined.push_str(&manifest.to_string_lossy());
+                joined.push_str(&crate_root(dir, crates)?.to_string_lossy());
             }
             _ => return None,
         }
@@ -137,6 +215,298 @@ fn include_path(dir: &Path, stream: &TokenStream) -> Option<PathBuf> {
 /// What `stringify!` makes of `stream`, without the spaces it may put between tokens.
 fn spelled(stream: &TokenStream) -> String {
     stream.to_string().split_whitespace().collect()
+}
+
+/// Whether `path` is `log::<level>`, the one macro a writer fn may call.
+fn is_log_macro(path: &syn::Path) -> bool {
+    let names: Vec<String> = path.segments.iter().map(|s| s.ident.to_string()).collect();
+    let [log, level] = &names[..] else {
+        return false;
+    };
+    log == "log" && LOG_LEVELS.contains(&level.as_str())
+}
+
+/// An item's attributes; none for an item kind `syn` doesn't name.
+fn item_attrs(item: &syn::Item) -> &[syn::Attribute] {
+    match item {
+        syn::Item::Const(i) => &i.attrs,
+        syn::Item::Enum(i) => &i.attrs,
+        syn::Item::ExternCrate(i) => &i.attrs,
+        syn::Item::Fn(i) => &i.attrs,
+        syn::Item::ForeignMod(i) => &i.attrs,
+        syn::Item::Impl(i) => &i.attrs,
+        syn::Item::Macro(i) => &i.attrs,
+        syn::Item::Mod(i) => &i.attrs,
+        syn::Item::Static(i) => &i.attrs,
+        syn::Item::Struct(i) => &i.attrs,
+        syn::Item::Trait(i) => &i.attrs,
+        syn::Item::TraitAlias(i) => &i.attrs,
+        syn::Item::Type(i) => &i.attrs,
+        syn::Item::Union(i) => &i.attrs,
+        syn::Item::Use(i) => &i.attrs,
+        _ => &[],
+    }
+}
+
+/// The tree the scan walks.
+#[derive(Default)]
+struct Tree {
+    /// The crate roots `env!("CARGO_MANIFEST_DIR")` may name.
+    crates: Vec<PathBuf>,
+    /// Every `.rs` file scanned, by its path, with its label.
+    files: BTreeMap<PathBuf, String>,
+}
+
+/// A `mod name;` or an `include!` that loads another file.
+struct Load {
+    /// The file it is in, and its line there.
+    from: PathBuf,
+    line: usize,
+    /// Where rustc may find the file. Every candidate is kept, since how `from` was itself
+    /// loaded decides between some of them.
+    to: Vec<PathBuf>,
+    /// Whether only a test build loads it.
+    test: bool,
+    /// Where each of its `path` attributes may point, one list per attribute; an empty list
+    /// for a value the guard can't read.
+    named: Vec<Vec<PathBuf>>,
+}
+
+/// A folder a module's file modules load from; `stem` is the file's name when it may be a
+/// non-`mod.rs` file, whose modules live in a folder of that name.
+#[derive(Clone)]
+struct ModDir {
+    dir: PathBuf,
+    stem: Option<String>,
+}
+
+/// The folder `dir`'s child modules load from by default.
+fn mod_base(dir: &ModDir) -> PathBuf {
+    match &dir.stem {
+        Some(stem) => dir.dir.join(stem),
+        None => dir.dir.clone(),
+    }
+}
+
+/// The `path` attributes on a module, `#[path = ".."]` and `#[cfg_attr(.., path = "..")]`,
+/// each with whether it always holds. `None` for a value the guard can't read.
+fn module_paths(attrs: &[syn::Attribute]) -> Vec<(Option<String>, bool)> {
+    let mut out = vec![];
+    for attr in attrs {
+        if attr.path().is_ident("path") {
+            out.push((path_value(&attr.meta), true));
+        } else if attr.path().is_ident("cfg_attr") {
+            let Ok(args) =
+                attr.parse_args_with(Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated)
+            else {
+                continue;
+            };
+            for meta in args.iter().skip(1).filter(|m| m.path().is_ident("path")) {
+                out.push((path_value(meta), false));
+            }
+        }
+    }
+    out
+}
+
+fn path_value(meta: &syn::Meta) -> Option<String> {
+    let syn::Meta::NameValue(pair) = meta else {
+        return None;
+    };
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(value),
+        ..
+    }) = &pair.value
+    else {
+        return None;
+    };
+    Some(value.value())
+}
+
+/// Collects a file's [`Load`]s.
+struct Loads<'a> {
+    from: &'a Path,
+    dirs: Vec<ModDir>,
+    test: bool,
+    out: Vec<Load>,
+}
+
+impl<'ast> Visit<'ast> for Loads<'_> {
+    fn visit_item(&mut self, item: &'ast syn::Item) {
+        let outer = self.test;
+        self.test |= names_test(item_attrs(item));
+        visit::visit_item(self, item);
+        self.test = outer;
+    }
+
+    fn visit_impl_item_fn(&mut self, f: &'ast syn::ImplItemFn) {
+        let outer = self.test;
+        self.test |= names_test(&f.attrs);
+        visit::visit_impl_item_fn(self, f);
+        self.test = outer;
+    }
+
+    fn visit_item_mod(&mut self, m: &'ast syn::ItemMod) {
+        let paths = module_paths(&m.attrs);
+        let name = m.ident.to_string();
+        let Some((_, items)) = &m.content else {
+            let always = paths.iter().any(|(_, always)| *always);
+            let named: Vec<Vec<PathBuf>> = paths
+                .iter()
+                .map(|(path, _)| match path {
+                    Some(path) => self.dirs.iter().map(|dir| dir.dir.join(path)).collect(),
+                    None => vec![],
+                })
+                .collect();
+            let mut to: Vec<PathBuf> = named.iter().flatten().cloned().collect();
+            if !always {
+                for dir in &self.dirs {
+                    let base = mod_base(dir);
+                    to.push(base.join(format!("{name}.rs")));
+                    to.push(base.join(&name).join("mod.rs"));
+                }
+            }
+            self.out.push(Load {
+                from: self.from.to_path_buf(),
+                line: m.ident.span().start().line,
+                to,
+                test: self.test,
+                named,
+            });
+            return;
+        };
+        let inner = match paths.iter().find(|(_, always)| *always) {
+            Some((Some(path), _)) => self
+                .dirs
+                .iter()
+                .map(|dir| ModDir {
+                    dir: dir.dir.join(path),
+                    stem: None,
+                })
+                .collect(),
+            _ => self
+                .dirs
+                .iter()
+                .map(|dir| ModDir {
+                    dir: mod_base(dir).join(&name),
+                    stem: None,
+                })
+                .collect(),
+        };
+        let outer = std::mem::replace(&mut self.dirs, inner);
+        for item in items {
+            self.visit_item(item);
+        }
+        self.dirs = outer;
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        if !mac
+            .path
+            .segments
+            .last()
+            .is_some_and(|s| s.ident == "include")
+        {
+            return;
+        }
+        if let Ok(path) = syn::parse2::<syn::LitStr>(mac.tokens.clone()) {
+            let dir = self.from.parent().unwrap_or(Path::new(""));
+            self.out.push(Load {
+                from: self.from.to_path_buf(),
+                line: path.span().start().line,
+                to: vec![dir.join(path.value())],
+                test: self.test,
+                named: vec![],
+            });
+        }
+    }
+}
+
+/// Every file `file` (at `path`) loads, by rustc's rules for `mod` and `include!`.
+fn loads(path: &Path, file: &syn::File) -> Vec<Load> {
+    let dir = path.parent().unwrap_or(Path::new("")).to_path_buf();
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let mut dirs = vec![ModDir {
+        dir: dir.clone(),
+        stem: None,
+    }];
+    if !["mod.rs", "lib.rs", "main.rs"].contains(&&*name) {
+        let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+        dirs.push(ModDir {
+            dir,
+            stem: Some(stem.into_owned()),
+        });
+    }
+    let mut loads = Loads {
+        from: path,
+        dirs,
+        test: names_test(&file.attrs),
+        out: vec![],
+    };
+    loads.visit_file(file);
+    loads.out
+}
+
+/// The files only a test build loads: each is loaded, and every load of it is under a test
+/// `cfg` or in another such file. A file nothing loads, such as a crate root, is scanned.
+fn test_only(loads: &[Load], files: &BTreeMap<PathBuf, String>) -> BTreeSet<PathBuf> {
+    let mut by_file: BTreeMap<PathBuf, Vec<&Load>> = BTreeMap::new();
+    for load in loads {
+        let targets: BTreeSet<PathBuf> = load
+            .to
+            .iter()
+            .map(|to| normal(to))
+            .filter(|to| files.contains_key(to))
+            .collect();
+        for target in targets {
+            by_file.entry(target).or_default().push(load);
+        }
+    }
+    let mut only = BTreeSet::new();
+    loop {
+        let before = only.len();
+        for (file, by) in &by_file {
+            if by
+                .iter()
+                .all(|load| load.test || only.contains(&normal(&load.from)))
+            {
+                only.insert(file.clone());
+            }
+        }
+        if only.len() == before {
+            return only;
+        }
+    }
+}
+
+/// What the production `#[path]` modules in `loads` (of the file `label`) load that the scan
+/// can't vouch for: a file it doesn't scan, the writer a second time, or, from window code, a
+/// file outside window code.
+fn path_violations(label: &str, loads: &[Load], tree: &Tree) -> Vec<String> {
+    let mut found = vec![];
+    for load in loads.iter().filter(|load| !load.test) {
+        for named in &load.named {
+            let targets: Vec<&String> = named
+                .iter()
+                .filter_map(|to| tree.files.get(&normal(to)))
+                .collect();
+            let what = if targets.is_empty() {
+                "a `path` attribute loads a file the guard doesn't scan"
+            } else if targets.iter().any(|target| *target == WRITER) {
+                "a `path` attribute loads the writer a second time"
+            } else if label.starts_with(WINDOWS_DIR)
+                && targets
+                    .iter()
+                    .any(|target| !target.starts_with(WINDOWS_DIR))
+            {
+                "a `path` attribute loads window code from outside `windows/`"
+            } else {
+                continue;
+            };
+            found.push(format!("{label}:{}: {what}", load.line));
+        }
+    }
+    found
 }
 
 /// Where the scan is in the writer file.
@@ -151,8 +521,10 @@ enum Context {
 
 struct Scan<'a> {
     label: &'a str,
-    /// The scanned file's folder, which an `include_str!` path is relative to.
+    /// The scanned file's folder, which an include's literal path is relative to.
     dir: Option<&'a Path>,
+    /// The crate roots `env!("CARGO_MANIFEST_DIR")` may name.
+    crates: &'a [PathBuf],
     /// Whether this file is the writer, whose name constants may name `windows.json`.
     writer: bool,
     /// Whether this file is window code, which may never name the Layout folder.
@@ -160,6 +532,8 @@ struct Scan<'a> {
     context: Context,
     /// How deep in modules, impls, traits and blocks the scan is; 0 is the file's top level.
     depth: usize,
+    /// Whether the scan is in a `macro_rules!` body.
+    rules: bool,
     found: Vec<String>,
 }
 
@@ -167,6 +541,10 @@ impl Scan<'_> {
     fn flag(&mut self, span: Span, what: String) {
         let line = span.start().line;
         self.found.push(format!("{}:{line}: {what}", self.label));
+    }
+
+    fn in_exemption(&self) -> bool {
+        self.context != Context::Other
     }
 
     fn text(&mut self, span: Span, text: &str) {
@@ -199,28 +577,32 @@ impl Scan<'_> {
         }
     }
 
-    /// A macro that can make a name out of more than one literal: `name` is its path's last
-    /// segment and `stream` its tokens.
-    fn special_macro(&mut self, name: &str, span: Span, stream: &TokenStream) {
+    /// A macro call: `name` is its path's last segment and `stream` its tokens.
+    fn macro_call(&mut self, name: &str, span: Span, stream: &TokenStream) {
+        let joined = joined_literals(stream.clone());
+        self.text(span, &joined);
         match name {
-            "concat" => {
-                let joined = joined_literals(stream.clone());
-                self.text(span, &joined);
-            }
             "stringify" => {
                 let spelled = spelled(stream);
                 self.text(span, &spelled);
             }
-            "include_str" | "include_bytes" => self.include(span, stream),
+            "include" | "include_str" | "include_bytes" => Scan::read_include(self, span, stream),
             _ => {}
         }
     }
 
-    fn include(&mut self, span: Span, stream: &TokenStream) {
-        if is_template(stream) {
+    fn read_include(&mut self, span: Span, stream: &TokenStream) {
+        if self.rules {
+            self.flag(
+                span,
+                "an include in a `macro_rules!` body is read where the macro is called".to_owned(),
+            );
             return;
         }
-        let Some(path) = self.dir.and_then(|dir| include_path(dir, stream)) else {
+        let Some(path) = self
+            .dir
+            .and_then(|dir| include_path(dir, self.crates, stream))
+        else {
             self.flag(span, "includes a path the guard can't read".to_owned());
             return;
         };
@@ -238,7 +620,7 @@ impl Scan<'_> {
                 format!("includes {}, which names the windows file", path.display()),
             );
         }
-        if self.window_code && names_layout_folder(&content) {
+        if self.window_code && text_names_layout_folder(&content) {
             self.flag(
                 span,
                 format!("includes {}, which names the Layout folder", path.display()),
@@ -246,11 +628,23 @@ impl Scan<'_> {
         }
     }
 
-    /// A macro's tokens: each literal and ident, and each macro call inside them.
+    /// Visits `stream` as a `macro_rules!` body.
+    fn rules_body(&mut self, stream: TokenStream) {
+        let outer = std::mem::replace(&mut self.rules, true);
+        self.tokens(stream);
+        self.rules = outer;
+    }
+
+    /// A macro's tokens: each literal and ident, and each macro call and `macro_rules!` inside
+    /// them.
     fn tokens(&mut self, stream: TokenStream) {
         let trees: Vec<TokenTree> = stream.into_iter().collect();
+        let mut rules_at = None;
         for (i, tree) in trees.iter().enumerate() {
             match tree {
+                TokenTree::Group(group) if rules_at == Some(i) => {
+                    Scan::rules_body(self, group.stream())
+                }
                 TokenTree::Group(group) => self.tokens(group.stream()),
                 TokenTree::Literal(literal) => {
                     if let Some(text) = literal_text(literal) {
@@ -259,10 +653,27 @@ impl Scan<'_> {
                 }
                 TokenTree::Ident(ident) => {
                     self.ident(ident);
+                    if Scan::in_exemption(self) && ITEM_KEYWORDS.iter().any(|k| ident == k) {
+                        self.flag(
+                            ident.span(),
+                            format!("`{ident}` in a writer fn's macro can define an item"),
+                        );
+                    }
                     let bang =
                         matches!(trees.get(i + 1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
-                    if let (true, Some(TokenTree::Group(group))) = (bang, trees.get(i + 2)) {
-                        self.special_macro(&ident.to_string(), ident.span(), &group.stream());
+                    if !bang {
+                        continue;
+                    }
+                    if ident == "macro_rules" {
+                        rules_at = Some(i + 3);
+                    } else if let Some(TokenTree::Group(group)) = trees.get(i + 2) {
+                        if Scan::in_exemption(self) {
+                            self.flag(
+                                ident.span(),
+                                format!("`{ident}!` in a writer fn's macro can expand to anything"),
+                            );
+                        }
+                        Scan::macro_call(self, &ident.to_string(), ident.span(), &group.stream());
                     }
                 }
                 TokenTree::Punct(_) => {}
@@ -315,20 +726,13 @@ impl Scan<'_> {
 
 impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_item(&mut self, item: &'ast syn::Item) {
-        let attrs = match item {
-            syn::Item::Fn(f) => &f.attrs,
-            syn::Item::Mod(m) => &m.attrs,
-            syn::Item::Impl(i) => &i.attrs,
-            syn::Item::Const(c) => &c.attrs,
-            syn::Item::Static(s) => &s.attrs,
-            syn::Item::Struct(s) => &s.attrs,
-            syn::Item::Enum(e) => &e.attrs,
-            syn::Item::Use(u) => &u.attrs,
-            syn::Item::Macro(m) => &m.attrs,
-            syn::Item::Trait(t) => &t.attrs,
-            _ => return visit::visit_item(self, item),
-        };
-        if !names_test(attrs) {
+        if Scan::in_exemption(self) {
+            self.flag(
+                item.span(),
+                "an item in a writer fn or a name constant can carry the name out".to_owned(),
+            );
+        }
+        if !names_test(item_attrs(item)) {
             visit::visit_item(self, item);
         }
     }
@@ -369,7 +773,8 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     fn visit_item_fn(&mut self, f: &'ast syn::ItemFn) {
         let ident = &f.sig.ident;
         if !(self.writer && WRITER_FNS.iter().any(|n| ident == n)) {
-            return visit::visit_item_fn(self, f);
+            visit::visit_item_fn(self, f);
+            return;
         }
         if !matches!(f.vis, syn::Visibility::Inherited) || self.depth != 0 {
             self.flag(
@@ -399,20 +804,27 @@ impl<'ast> Visit<'ast> for Scan<'_> {
     }
 
     fn visit_lit(&mut self, lit: &'ast syn::Lit) {
-        let text = match lit {
-            syn::Lit::Str(lit) => lit.value(),
-            syn::Lit::ByteStr(lit) => String::from_utf8_lossy(&lit.value()).into_owned(),
-            syn::Lit::CStr(lit) => lit.value().to_string_lossy().into_owned(),
-            _ => return,
-        };
-        self.text(lit.span(), &text);
+        if let Some(text) = lit_text(lit) {
+            self.text(lit.span(), &text);
+        }
     }
 
     fn visit_macro(&mut self, mac: &'ast syn::Macro) {
-        if let Some(last) = mac.path.segments.last() {
-            self.special_macro(&last.ident.to_string(), last.ident.span(), &mac.tokens);
+        let last = mac.path.segments.last();
+        let name = last.map(|s| s.ident.to_string()).unwrap_or_default();
+        let span = last.map_or_else(Span::call_site, |s| s.ident.span());
+        if Scan::in_exemption(self) && !is_log_macro(&mac.path) {
+            self.flag(
+                span,
+                format!("`{name}!` in a writer fn or a name constant can expand to anything"),
+            );
         }
-        self.tokens(mac.tokens.clone());
+        if mac.path.is_ident("macro_rules") {
+            Scan::rules_body(self, mac.tokens.clone());
+        } else {
+            Scan::macro_call(self, &name, span, &mac.tokens);
+            self.tokens(mac.tokens.clone());
+        }
         visit::visit_macro(self, mac);
     }
 }
@@ -428,48 +840,80 @@ impl<'ast> Visit<'ast> for Idents {
 }
 
 /// What `src`, scanned as `label` (relative to its source root), does that only the writer
-/// may, or that no window code may. `dir` is the file's folder, for `include_str!`.
-fn violations_in(label: &str, src: &str, dir: Option<&Path>) -> Vec<String> {
-    if is_test_file(label) {
-        return vec![];
-    }
-    let file = syn::parse_file(src).unwrap_or_else(|e| panic!("parse {label}: {e}"));
-    if names_test(&file.attrs) {
+/// may, or that no window code may. `file` is where it is, for its includes and `#[path]`
+/// modules, and `tree` what the scan walks.
+fn violations_in(label: &str, src: &str, file: Option<&Path>, tree: &Tree) -> Vec<String> {
+    let syntax = syn::parse_file(src).unwrap_or_else(|e| panic!("parse {label}: {e}"));
+    if names_test(&syntax.attrs) {
         return vec![];
     }
     let mut scan = Scan {
         label,
-        dir,
+        dir: file.and_then(Path::parent),
+        crates: &tree.crates,
         writer: label == WRITER,
         window_code: label.starts_with(WINDOWS_DIR),
         context: Context::Other,
         depth: 0,
+        rules: false,
         found: vec![],
     };
-    scan.visit_file(&file);
+    scan.visit_file(&syntax);
+    if let Some(file) = file {
+        scan.found
+            .extend(path_violations(label, &loads(file, &syntax), tree));
+    }
     scan.found.sort();
     scan.found.dedup();
     scan.found
 }
 
 fn violations(label: &str, src: &str) -> Vec<String> {
-    violations_in(label, src, None)
+    violations_in(label, src, None, &<Tree as Default>::default())
 }
 
 #[test]
 fn only_persist_writes_windows_json_and_no_window_code_names_a_layout_file() {
-    let mut files = vec![];
-    for root in guard_support::source_roots() {
-        rust_files(&root, &mut files);
+    let roots = guard_support::source_roots();
+    let mut paths = vec![];
+    for root in &roots {
+        rust_files(root, &mut paths);
     }
-    files.sort();
+    let tree = Tree {
+        crates: roots
+            .iter()
+            .filter_map(|root| root.parent())
+            .map(normal)
+            .collect(),
+        files: paths
+            .iter()
+            .map(|path| (normal(path), guard_support::source_label(path)))
+            .collect(),
+    };
+    let sources: Vec<(PathBuf, String, String)> = tree
+        .files
+        .iter()
+        .map(|(path, label)| {
+            let src = std::fs::read_to_string(path).unwrap();
+            (path.clone(), label.clone(), src)
+        })
+        .collect();
+    let mut all = vec![];
+    for (path, _, src) in &sources {
+        // A file that doesn't parse alone (an `include!` fragment) loads nothing; it is still
+        // judged below unless only test code loads it.
+        if let Ok(syntax) = syn::parse_file(src) {
+            all.extend(loads(path, &syntax));
+        }
+    }
+    let tests = test_only(&all, &tree.files);
     let mut found = vec![];
     let mut saw_writer = false;
-    for file in &files {
-        let label = guard_support::source_label(file);
+    for (path, label, src) in &sources {
         saw_writer |= label == WRITER;
-        let src = std::fs::read_to_string(file).unwrap();
-        found.extend(violations_in(&label, &src, file.parent()));
+        if !tests.contains(path) {
+            found.extend(violations_in(label, src, Some(path.as_path()), &tree));
+        }
     }
     assert!(saw_writer, "{WRITER} is where the guard expects the writer");
     assert!(
@@ -486,6 +930,24 @@ fn fixture_dir() -> PathBuf {
 
 fn fixture(name: &str) -> String {
     guard_support::read(&format!("tests/fixtures/window_persist/{name}"))
+}
+
+/// The fixtures as a tree: the guard crate is the one known crate, and each seeded file has
+/// the label its rows need.
+fn fixture_tree() -> Tree {
+    let dir = fixture_dir();
+    let files = [
+        ("persist_writer.rs", WRITER),
+        ("second_writer.rs", "commands/other.rs"),
+        ("layouts_join.rs", "windows/layout_copy.rs"),
+    ];
+    Tree {
+        crates: vec![normal(Path::new(env!("CARGO_MANIFEST_DIR")))],
+        files: files
+            .into_iter()
+            .map(|(name, label)| (normal(&dir.join(name)), label.to_owned()))
+            .collect(),
+    }
 }
 
 #[test]
@@ -519,6 +981,10 @@ fn planted_forms_are_caught() {
         r#"fn f() -> &'static str { core::concat!("windows", ".json") }"#,
         r#"fn f() -> &'static str { concat!("windows", concat!(".js", "on")) }"#,
         r#"fn f() -> Vec<&'static str> { vec![concat!("windows", ".json")] }"#,
+        // Every literal kind, and any macro's literals joined.
+        r#"fn f() -> &'static str { concat!("windows", '.', "json") }"#,
+        r#"fn f() -> String { format!("{}{}", "windows", ".json") }"#,
+        r#"fn f() -> Vec<u8> { vec![b'w', b'i', b'n', b'd', b'o', b'w', b's', b'.', b'j', b's', b'o', b'n'] }"#,
         // Byte, C and raw strings, in code and in a macro's tokens.
         r#"fn f() -> &'static [u8] { b"windows.json" }"#,
         r#"fn f() -> &'static std::ffi::CStr { c"windows.json" }"#,
@@ -529,20 +995,43 @@ fn planted_forms_are_caught() {
         // An included file that names it, or a path the guard can't read.
         r#"fn f() -> &'static str { include_str!("included_name.txt") }"#,
         r#"fn f() -> &'static [u8] { include_bytes!("included_name.txt") }"#,
+        r#"fn f() -> &'static str { include!("included_name.txt") }"#,
         r#"fn f() -> &'static str { include_str!("missing.txt") }"#,
+        r#"fn f() -> &'static str { include!("missing.rs") }"#,
         r#"fn f() -> &'static str { include_str!(concat!(env!("OUT_DIR"), "/x")) }"#,
         // A manifest-relative include is read, and caught when its file names it.
         r#"fn f() -> &'static str { include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/window_persist/included_name.txt")) }"#,
+        // An include in a `macro_rules!` body is read where the macro is called, even when the
+        // file beside the definition names neither.
+        r#"macro_rules! m { () => { include_str!("layouts_join.rs") } }"#,
+        r#"macro_rules! m { () => { include!("layouts_join.rs") } }"#,
+        r#"macro_rules! faces { ($f:literal) => { include_bytes!(concat!("faces/", $f)) }; }"#,
+        r#"wrap! { macro_rules! m { () => { include_str!("layouts_join.rs") } } }"#,
+        // A `#[path]` module must load a file the guard scans, and never the writer again.
+        r#"#[path = "../../persist_extra.txt"] mod extra;"#,
+        r#"#[path = "nowhere/extra.rs"] mod extra;"#,
+        r#"#[cfg_attr(unix, path = "missing.rs")] mod extra;"#,
+        r#"#[path = "persist_writer.rs"] mod again;"#,
     ];
     let dir = fixture_dir();
+    let tree = fixture_tree();
     for src in elsewhere {
         assert!(
-            !violations_in("lib.rs", src, Some(&dir)).is_empty(),
+            !violations_in("lib.rs", src, Some(dir.join("lib.rs").as_path()), &tree).is_empty(),
             "missed: {src}"
         );
     }
+    // A file's name skips nothing: only its `cfg`, or what loads it, makes it test code.
+    let writer = r#"fn f(d: &std::path::Path) { std::fs::write(d.join("windows.json"), b""); }"#;
+    for label in [
+        "windows/persist_tests.rs",
+        "commands/tests.rs",
+        "x/tests/x.rs",
+    ] {
+        assert!(!violations(label, writer).is_empty(), "missed in {label}");
+    }
     // The writer's exemption: only private top-level name constants, used only by the private
-    // writer fns, which return no path or string.
+    // writer fns, which return no path or string and hold no item and no macro but `log::`.
     let name = r#"const FILE_NAME: &str = "windows.json";"#;
     let in_the_writer = [
         r#"pub const FILE_NAME: &str = "windows.json";"#.to_owned(),
@@ -560,6 +1049,19 @@ fn planted_forms_are_caught() {
         format!("{name} fn write_windows_file(d: &std::path::Path) -> std::path::PathBuf {{ d.join(FILE_NAME) }}"),
         format!("{name} fn read_bak() -> &'static str {{ FILE_NAME }}"),
         format!("{name} impl S {{ fn read_bak(&self) -> bool {{ !FILE_NAME.is_empty() }} }}"),
+        // No nested item, in a writer fn or a name constant's initializer.
+        format!("{name} fn read_bak() -> bool {{ impl S {{ pub fn path_in(d: &std::path::Path) -> std::path::PathBuf {{ d.join(FILE_NAME) }} }} true }}"),
+        format!("{name} fn read_bak() -> bool {{ fn inner() -> &'static str {{ FILE_NAME }} !inner().is_empty() }}"),
+        format!("{name} fn is_tmp(n: &str) -> bool {{ mod m {{}} n.is_empty() }}"),
+        format!("{name} fn is_tmp(n: &str) -> bool {{ const N: &str = FILE_NAME; n == N }}"),
+        format!("{name} fn is_tmp(n: &str) -> bool {{ static N: &str = FILE_NAME; n == N }}"),
+        format!("{name} fn is_tmp() -> bool {{ macro_rules! leak {{ () => {{ FILE_NAME }} }} true }}"),
+        r#"const FILE_NAME: &str = { #[macro_export] macro_rules! leak { () => { "windows.json" } } "windows.json" };"#.to_owned(),
+        r#"const FILE_NAME: &str = { fn f() {} "windows.json" };"#.to_owned(),
+        // No macro but `log::`, and no item keyword in a macro's tokens.
+        format!("{name} fn is_tmp() -> bool {{ thread_local! {{ static N: &'static str = FILE_NAME; }} true }}"),
+        format!("{name} fn is_tmp(n: &str) -> bool {{ log::warn!(\"{{}}\", {{ struct S; n }}); true }}"),
+        format!("{name} fn is_tmp(n: &str) -> bool {{ log::warn!(\"{{}}\", format!(\"{{n}}\")); true }}"),
     ];
     for src in &in_the_writer {
         assert!(
@@ -578,6 +1080,13 @@ fn planted_forms_are_caught() {
         r#"const L: &str = "layouts"; fn f(d: &std::path::Path) -> std::path::PathBuf { d.join(L) }"#,
         r#"fn f() -> std::path::PathBuf { ["config", "layouts"].iter().collect() }"#,
         r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join("config").join(concat!("lay", "outs")) }"#,
+        r#"fn f() -> &'static str { concat!("lay", 'o', "uts") }"#,
+        // Any spelling path joining normalises.
+        r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join("./layouts") }"#,
+        r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join("config//layouts") }"#,
+        r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join("config/./layouts") }"#,
+        r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join("cfg/../Layouts") }"#,
+        r#"fn f(d: &std::path::Path) -> std::path::PathBuf { d.join(".\\LAYOUTS") }"#,
     ];
     for src in window_code {
         assert!(
@@ -589,12 +1098,112 @@ fn planted_forms_are_caught() {
             "missed: {src}"
         );
     }
+    // Window code may not include a file that names the Layout folder, nor load code from
+    // outside `windows/`.
+    let from_window_code = [
+        r#"const T: &str = include_str!("layouts_join.rs");"#,
+        r#"#[path = "second_writer.rs"] mod elsewhere;"#,
+    ];
+    for src in from_window_code {
+        assert!(
+            !violations_in(
+                "windows/registry.rs",
+                src,
+                Some(dir.join("registry.rs").as_path()),
+                &tree
+            )
+            .is_empty(),
+            "missed in window code: {src}"
+        );
+    }
+}
+
+#[test]
+fn a_decoy_cargo_toml_never_moves_the_manifest_dir() {
+    // rustc's `CARGO_MANIFEST_DIR` is the crate's, whatever `Cargo.toml` sits beside a source.
+    let base = std::env::temp_dir().join(format!("window-persist-decoy-{}", std::process::id()));
+    let commands = base.join("src").join("commands");
+    std::fs::create_dir_all(&commands).unwrap();
+    std::fs::write(base.join("x.txt"), "windows.json").unwrap();
+    std::fs::write(commands.join("Cargo.toml"), "[package]\nname = \"decoy\"\n").unwrap();
+    std::fs::write(commands.join("x.txt"), "nothing to see").unwrap();
+    let src = r#"const X: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/x.txt"));"#;
+    let file = commands.join("other.rs");
+    let known = Tree {
+        crates: vec![normal(&base)],
+        files: BTreeMap::new(),
+    };
+    let in_the_crate = violations_in("commands/other.rs", src, Some(file.as_path()), &known);
+    let unknown = <Tree as Default>::default();
+    let in_no_crate = violations_in("commands/other.rs", src, Some(file.as_path()), &unknown);
+    std::fs::remove_dir_all(&base).unwrap();
+    assert!(
+        !in_the_crate.is_empty(),
+        "the crate's own x.txt names the file"
+    );
+    assert!(
+        !in_no_crate.is_empty(),
+        "a source in no known crate has no manifest dir the guard can read"
+    );
+}
+
+#[test]
+fn only_files_that_test_code_loads_are_skipped() {
+    let root = Path::new("/r");
+    let sources = [
+        (
+            "lib.rs",
+            r#"mod a; mod b_tests; #[cfg(test)] mod tests; #[cfg(test)] #[path = "c_tests.rs"] mod c;
+               #[cfg(test)] mod t { include!("inc_tests.rs"); } fn f() { include!("prod_inc.rs"); }"#,
+        ),
+        (
+            "a.rs",
+            r#"#[cfg(test)] mod tests { #[path = "deep_tests.rs"] mod deep; } #[cfg(all(test, unix))] mod helpers;"#,
+        ),
+        ("a/tests/deep_tests.rs", ""),
+        ("a/helpers.rs", ""),
+        ("b_tests.rs", ""),
+        ("tests/mod.rs", "mod nested;"),
+        ("tests/nested.rs", ""),
+        ("c_tests.rs", ""),
+        ("inc_tests.rs", ""),
+        ("prod_inc.rs", ""),
+        ("orphan_tests.rs", ""),
+    ];
+    let files: BTreeMap<PathBuf, String> = sources
+        .iter()
+        .map(|(name, _)| (normal(&root.join(name)), (*name).to_owned()))
+        .collect();
+    let mut all = vec![];
+    for (name, src) in sources {
+        all.extend(loads(
+            &normal(&root.join(name)),
+            &syn::parse_file(src).unwrap(),
+        ));
+    }
+    let only = test_only(&all, &files);
+    let only: BTreeSet<&str> = files
+        .iter()
+        .filter(|(path, _)| only.contains(*path))
+        .map(|(_, label)| label.as_str())
+        .collect();
+    assert_eq!(
+        only,
+        BTreeSet::from([
+            "a/helpers.rs",
+            "a/tests/deep_tests.rs",
+            "c_tests.rs",
+            "inc_tests.rs",
+            "tests/mod.rs",
+            "tests/nested.rs",
+        ]),
+        "b_tests.rs is loaded by production code, and nothing loads orphan_tests.rs"
+    );
 }
 
 #[test]
 fn test_code_and_other_folders_pass() {
     let writer = r#"fn f(d: &std::path::Path) { std::fs::write(d.join("windows.json"), b""); }"#;
-    assert!(violations("windows/persist_tests.rs", writer).is_empty());
     assert!(violations("x.rs", &format!("#[cfg(test)] mod tests {{ {writer} }}")).is_empty());
     assert!(violations("x.rs", r#"#[test] fn t() { let _ = "windows.json"; }"#).is_empty());
     let layouts = r#"fn f(d: &std::path::Path) { let _ = d.join("config/layouts"); }"#;
@@ -602,20 +1211,62 @@ fn test_code_and_other_folders_pass() {
         violations("layouts/store.rs", layouts).is_empty(),
         "the Layout store's own folder is not window code"
     );
-    let template =
-        r#"macro_rules! faces { ($f:literal) => { include_bytes!(concat!("faces/", $f)) }; }"#;
+    let words = r#"fn f() { let _ = ("Saved layouts", "layout/", "layouts.json", "mylayouts"); log::info!(target: "windows", "layouts {}", 1); }"#;
     assert!(
-        violations("lib.rs", template).is_empty(),
-        "a template's include path is built where it is called"
+        violations("windows/registry.rs", words).is_empty(),
+        "a word that is not a `layouts` path segment passes in window code"
     );
+    let joined = r#"fn f() { log::info!(target: "windows", "json read"); let _ = format!("{}/{}", "windows", "json"); }"#;
+    assert!(
+        violations("lib.rs", joined).is_empty(),
+        "joined literals that never spell the name pass"
+    );
+    let rules = r#"macro_rules! label { ($x:expr) => { format!("pane-{}", $x) }; }"#;
+    assert!(
+        violations("lib.rs", rules).is_empty(),
+        "a `macro_rules!` with no include passes"
+    );
+    let writer_fn = r#"const FILE_NAME: &str = "windows.json"; fn is_tmp(n: &str) -> bool { let check = |p: &str| n.starts_with(p); log::warn!(target: "windows", "{FILE_NAME} checked"); check(FILE_NAME) }"#;
+    assert!(
+        violations(WRITER, writer_fn).is_empty(),
+        "a writer fn with a closure and a `log::` call passes"
+    );
+    let dir = fixture_dir();
+    let tree = fixture_tree();
+    let lib = dir.join("lib.rs");
     let manifest = r#"const T: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/window_persist/layouts_join.rs"));"#;
     assert!(
-        violations_in("lib.rs", manifest, Some(&fixture_dir())).is_empty(),
+        violations_in("lib.rs", manifest, Some(lib.as_path()), &tree).is_empty(),
         "a manifest-relative include the guard can read passes when its file names neither"
     );
-    let plain = r#"const T: &str = include_str!("layouts_join.rs");"#;
+    for src in [
+        r#"const T: &str = include_str!("layouts_join.rs");"#,
+        r#"mod caps { include!("layouts_join.rs"); }"#,
+    ] {
+        assert!(
+            violations_in("lib.rs", src, Some(lib.as_path()), &tree).is_empty(),
+            "an included file that names neither passes outside window code: {src}"
+        );
+    }
+    for src in [
+        r#"#[path = "second_writer.rs"] mod elsewhere;"#,
+        r#"#[cfg_attr(unix, path = "second_writer.rs")] mod elsewhere;"#,
+        r#"#[cfg(test)] #[path = "../../x.txt"] mod t;"#,
+    ] {
+        assert!(
+            violations_in("lib.rs", src, Some(lib.as_path()), &tree).is_empty(),
+            "a `path` module the guard scans, or a test one, passes: {src}"
+        );
+    }
+    let window_path = r#"#[path = "layouts_join.rs"] mod layout_copy;"#;
     assert!(
-        violations_in("lib.rs", plain, Some(&fixture_dir())).is_empty(),
-        "an included file that names neither passes outside window code"
+        violations_in(
+            "windows/registry.rs",
+            window_path,
+            Some(dir.join("registry.rs").as_path()),
+            &tree
+        )
+        .is_empty(),
+        "window code may load window code by `path`"
     );
 }
