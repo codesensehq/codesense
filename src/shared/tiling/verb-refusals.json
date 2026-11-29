@@ -1,0 +1,14 @@
+{
+  "noSuchWindow": {
+    "text": "There is no window with that number. Pick one of the open windows.",
+    "fix": "windows"
+  },
+  "windowsUnavailable": {
+    "text": "A new window can't be opened from here yet. Use an open window instead.",
+    "fix": null
+  },
+  "flagOff": {
+    "text": "Tiles are turned off, so tiles and groups can't be changed.",
+    "fix": null
+  }
+}
