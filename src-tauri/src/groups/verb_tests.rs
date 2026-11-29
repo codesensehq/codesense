@@ -730,6 +730,33 @@ fn tile_verb_table_mutation_tile_verb_without_row() {
     );
 }
 
+/// The tools `mcp/handler.rs` checks it serves, read from its `EXPECTED_MCP_TOOLS` list as text so
+/// this check doesn't edit that file.
+fn expected_mcp_tools() -> Vec<&'static str> {
+    let text = include_str!("../mcp/handler.rs");
+    let start = text
+        .find("const EXPECTED_MCP_TOOLS: &[&str] = &[")
+        .expect("handler.rs lists EXPECTED_MCP_TOOLS");
+    let body = &text[start..];
+    let body = &body[body.find('[').unwrap() + 1..];
+    let body = &body[body.find('[').unwrap() + 1..body.find("];").unwrap()];
+    body.lines()
+        .map(str::trim)
+        .filter(|line| line.starts_with('"'))
+        .map(|line| line.trim_end_matches(',').trim_matches('"'))
+        .collect()
+}
+
+#[test]
+fn tile_verb_table_matches_the_served_tools() {
+    let served = expected_mcp_tools();
+    assert!(served.contains(&"open_terminal_tab"), "{served:?}");
+    assert_eq!(
+        verb_table_problems(&table(), TILE_VERBS, &served),
+        Vec::<String>::new()
+    );
+}
+
 #[test]
 fn tile_verbs_match_the_impls() {
     let impls: usize = production_sources()
