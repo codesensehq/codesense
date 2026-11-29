@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A diff tab's parts in a narrow tile: from 320 px up its bar shows the worktree picker then
+ * ‹ ›; at XS ‹ › fold into its ⋯, first, and the picker keeps its place.
+ */
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { tileSizeClass } from "@/shared/tiling/size-class";
+import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
+
+const nav = vi.hoisted(() => ({ prev: vi.fn(), next: vi.fn() }));
+vi.mock("@/features/viewer/components/diff-tile-body", () => ({
+  diffNavigatorOf: () => nav,
+}));
+
+import { controlsOfTab, menuOfTab } from "./cell-tab-parts";
+
+const KEY = "diff:source:wt-demo-63";
+
+function controls(width: number) {
+  return render(
+    <TileSizeClassContext.Provider value={tileSizeClass({ width, height: 800 })}>
+      <div data-testid="controls">{controlsOfTab(KEY, vi.fn())}</div>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button">More</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>{menuOfTab(KEY)}</DropdownMenuContent>
+      </DropdownMenu>
+    </TileSizeClassContext.Provider>,
+  );
+}
+const openMenu = () =>
+  fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+    button: 0,
+    ctrlKey: false,
+  });
+
+describe("a diff tab's ‹ › in a narrow tile", () => {
+  it("at 320 px sit after the picker in the bar, and not in ⋯", async () => {
+    controls(320);
+    const bar = screen.getByTestId("controls");
+    const picker = bar.querySelector("[data-tile-diff-picker]")!;
+    const prev = screen.getByRole("button", { name: "Previous change" });
+    expect(picker.compareDocumentPosition(prev) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Next change" })).toBeTruthy();
+    openMenu();
+    await screen.findByRole("menu");
+    expect(screen.queryByRole("menuitem", { name: "Previous change" })).toBeNull();
+  });
+
+  it("at 319 px fold into ⋯, first, and the picker keeps its place", async () => {
+    controls(319);
+    const bar = screen.getByTestId("controls");
+    expect(bar.querySelector("[data-tile-diff-picker]")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Previous change" })).toBeNull();
+    openMenu();
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.slice(0, 2).map((item) => item.textContent)).toEqual([
+      "Previous change",
+      "Next change",
+    ]);
+    fireEvent.click(items[1]);
+    expect(nav.next).toHaveBeenCalled();
+  });
+});

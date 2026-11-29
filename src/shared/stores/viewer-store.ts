@@ -360,6 +360,7 @@ import {
   type WorkspaceLocationChoice,
 } from "@/shared/lib/workspace-location";
 import { localMachineLabel } from "@/shared/lib/local-machine";
+import { setNavSolverFold } from "./nav-solver-fold";
 
 export interface TabState {
   path: string;
@@ -7856,6 +7857,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   setNavCollapsed: (teamKey, collapsed) => {
+    // The person's own state from here on: the tiles' drawn-only fold ends.
+    setNavSolverFold(teamKey, false);
     set((s) => ({
       navCollapsed: updateTeamKeyed(s.navCollapsed, teamKey, collapsed),
     }));

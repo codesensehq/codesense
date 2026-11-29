@@ -7,12 +7,29 @@
  *
  * Each tile key's pane is `<run>-<key, dashed>.html` in `/mock-ctx/default/panes`; the spec
  * writes it first. `window.__tileHost` drives the page (see `api`).
+ *
+ * Each body sits in its tile's size provider and shows its class (`data-size`). With `&bars=1`
+ * each also sits in its tab frame, every key a file tab; `floor` turns the 250 px width floor on,
+ * folding this harness's nav first.
  */
-import { useCallback, useLayoutEffect, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { createPortal } from "react-dom";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
+import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
+import {
+  TileTabFrame,
+  TileTabsContext,
+  type TileTabsView,
+} from "@/features/viewer/components/tile-tab-frame";
 import {
   appendLeaf,
   moveLeaf,
@@ -25,12 +42,22 @@ import {
   type MosaicNode,
   type SplitSide,
 } from "@/shared/tiling";
-import { TileHost, type CellTabs, type TileBodyContext } from "@/shared/tiling/tile-host";
+import {
+  TileHost,
+  type CellTabs,
+  type TileBodyContext,
+  type TileWidthFloor,
+} from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
+import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
 const PANES_DIR = "/mock-ctx/default/panes";
 const CONTENT = "/mock-ctx/default/content";
-const run = new URLSearchParams(window.location.search).get("run") ?? "tiles";
+const params = new URLSearchParams(window.location.search);
+const run = params.get("run") ?? "tiles";
+const bars = params.get("bars") === "1";
+/** The harness nav's width (`w-48`). */
+const NAV_PX = 192;
 
 /** The probe pane a tile key's body shows. The spec names it the same way. */
 const paneOf = (key: string) => `${run}-${key.replace(/[^a-z0-9]+/gi, "-")}`;
@@ -45,6 +72,9 @@ interface HarnessState {
   held: ReadonlySet<string>;
   modal: boolean;
   dragLayer: boolean;
+  floor: boolean;
+  /** The floor collapsed the nav, and has not given it back. */
+  navFolded: boolean;
 }
 
 let state: HarnessState = {
@@ -57,6 +87,8 @@ let state: HarnessState = {
   held: new Set(),
   modal: false,
   dragLayer: false,
+  floor: false,
+  navFolded: false,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<HarnessState>) => {
@@ -97,7 +129,8 @@ const api = {
   tabs: (cell: string, keys: string[], active: string) =>
     set({ tabs: new Map([...state.tabs, [cell, { keys, active }]]) }),
   width: (px: number) => set({ width: px }),
-  nav: (open: boolean) => set({ nav: open }),
+  nav: (open: boolean) => set({ nav: open, navFolded: false }),
+  floor: (on: boolean) => set({ floor: on }),
   cap: (n: number | undefined) => set({ cap: n }),
   keep: (key: string) => void kept.add(key),
   hold: (key: string) => set({ held: new Set([...state.held, key]) }),
@@ -116,8 +149,13 @@ function ProbeBody({ tileKey, context }: { tileKey: string; context: TileBodyCon
   const loading = useCallback(() => reportLoading(true), [reportLoading]);
   useLayoutEffect(loading, [loading]);
   const fileName = `${paneOf(tileKey)}.html`;
+  const size = useTileSizeClass();
   return (
-    <div data-instance={instance} className="h-full w-full">
+    <div
+      data-instance={instance}
+      data-size={size.xs ? (size.short ? "xs short" : "xs") : size.short ? "short" : "full"}
+      className="h-full w-full"
+    >
       {!held && (
         <HtmlViewer
           filePath={`${PANES_DIR}/${fileName}`}
@@ -137,21 +175,67 @@ const renderBody = (key: string, context: TileBodyContext) => (
 );
 const renderSkeleton = () => <div data-tile-skeleton="pane" className="h-full w-full bg-muted" />;
 
+const tabOf = (key: string): TileTab => ({ key, kind: "file", name: `docs/plans/${key}.md` });
+const renderRail = (key: string) => <TileRailFace tab={tabOf(key)} />;
+
+function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+  return (
+    <TileSizeProvider tileKey={tileKey}>
+      {bars ? <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame> : children}
+    </TileSizeProvider>
+  );
+}
+
+/** The floor over this harness's nav: the host sits beside it, so a nav the floor folded is
+ *  given back from the host's width. */
+function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
+  const navGives = s.nav || s.navFolded ? NAV_PX : 0;
+  const folded = s.navFolded;
+  return useMemo(
+    () =>
+      s.floor
+        ? {
+            space: (width) => ({ width: width - (folded ? NAV_PX : 0), navWidth: navGives }),
+            onNavFold: (collapse) => {
+              if (collapse && state.nav) set({ nav: false, navFolded: true });
+              else if (!collapse && state.navFolded) set({ nav: true, navFolded: false });
+            },
+            renderRail,
+          }
+        : undefined,
+    [s.floor, folded, navGives],
+  );
+}
+
 export function TileHostHarness() {
   const s = useSyncExternalStore(subscribe, () => state);
+  const widthFloor = useHarnessFloor(s);
+  const tabsView = useMemo<TileTabsView>(
+    () => ({
+      cells: s.tabs,
+      describe: tabOf,
+      onSelect: (cell, key) => api.tabs(cell, [...(s.tabs.get(cell)?.keys ?? [cell])], key),
+      onClose: () => {},
+    }),
+    [s.tabs],
+  );
   return (
     <main className="flex h-screen" style={{ width: s.width }}>
       {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
       <section className="min-w-0 flex-1">
-        <TileHost
-          node={s.root}
-          renderBody={renderBody}
-          renderSkeleton={renderSkeleton}
-          onSizesCommit={api.sizes}
-          zoomPath={s.zoomPath}
-          cellTabs={s.tabs}
-          keepAliveCap={s.cap}
-        />
+        <TileTabsContext.Provider value={tabsView}>
+          <TileHost
+            node={s.root}
+            renderBody={renderBody}
+            renderSkeleton={renderSkeleton}
+            wrapBody={HarnessFrame}
+            onSizesCommit={api.sizes}
+            zoomPath={s.zoomPath}
+            cellTabs={s.tabs}
+            keepAliveCap={s.cap}
+            widthFloor={widthFloor}
+          />
+        </TileTabsContext.Provider>
       </section>
       <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
         <DialogContent data-testid="harness-modal">

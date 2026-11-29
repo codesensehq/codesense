@@ -137,3 +137,42 @@ describe("a layout change the store makes is saved to its group file", () => {
     );
   });
 });
+
+describe("a divider drag beside a rail saves one resize and keeps the rail's stored share", () => {
+  // The kit hands the store the stored shares with only the dragged pair changed (`TileGroup`),
+  // so the third tile, drawn as a rail, keeps its 40.
+  const dragged = [(60 * 55) / 90, (60 * 35) / 90, 40];
+  const three = (ids: string[]): MosaicNode => ({
+    kind: "split",
+    axis: "row",
+    sizes: [30, 30, 40],
+    children: ids.map((id) => ({ kind: "leaf", id })),
+  });
+
+  it("for the foreground", () => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws(A), ws(B), ws(M)] },
+      softClosedWorkspaces: { [TEAM]: {} },
+      foregroundLayout: {
+        [TEAM]: { preset: "columns", direction: "row", sizes: [], root: three([A, B, M]) },
+      },
+    });
+    useViewerStore.getState().setForegroundNodeSizes(TEAM, [], dragged);
+    expect(client.saveLayout).toHaveBeenCalledTimes(1);
+    const [, root, gesture] = lastSave();
+    expect(gesture).toEqual({ op: "resize", path: [], sizes: dragged });
+    expect(root?.kind === "split" && root.sizes[2]).toBe(40);
+    const stored = useViewerStore.getState().foregroundLayout[TEAM]?.root;
+    expect(stored?.kind === "split" && stored.sizes[2]).toBe(40);
+  });
+
+  it("for the tab grid", () => {
+    const grid = three(["tab-1", "tab-2", "tab-3"]);
+    useViewerStore.getState().setTabGridSizes(TEAM, A, "columns", grid, [], dragged);
+    expect(client.saveLayout).toHaveBeenCalledTimes(1);
+    const [, root, gesture] = lastSave();
+    expect(gesture).toEqual({ op: "resize", path: [], sizes: dragged });
+    expect(root?.kind === "split" && root.sizes[2]).toBe(40);
+    expect(useViewerStore.getState().navCollapsed[TEAM]).toBeUndefined();
+  });
+});

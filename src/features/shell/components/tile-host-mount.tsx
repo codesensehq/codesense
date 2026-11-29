@@ -24,6 +24,12 @@
  * Each tile-ref body sits in its tile's tab frame, whose bar shows for one tab or five. The
  * window keeps each cell's tabs (`use-cell-tabs.ts`); until a tab is placed into a cell, each
  * holds one.
+ *
+ * Each frame sits in its tile's size provider, so a body and its bar read their tile's size class
+ * from the host's rect. The host draws the 250 px floor: the smallest tile folds to a rail. With
+ * no team grid drawn the nav collapses first, drawn only (`nav-solver-fold.ts`: widening or the
+ * person's own toggle ends it), and the host draws the rails; while the grid is drawn the floor
+ * solves over its width and the grid draws the rails under its own dividers.
  */
 import {
   createContext,
@@ -32,6 +38,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -40,6 +47,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
   WorkspaceLeafBody,
@@ -48,16 +56,23 @@ import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-ter
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
+import {
+  publishTileArrangement,
+  tileGridWidth,
+  useTileGridDrawn,
+} from "@/features/viewer/lib/tile-arrangement";
 import { join } from "@/shared/lib/path";
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
-import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
+import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
@@ -235,15 +250,72 @@ function bodyKindOf(key: string, leaves: Leaves) {
 /** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
-/** A tile-ref body in its tile's tab frame; a workspace leaf, drawn by the team view, has none.
- *  A diff's frame holds its story's worktrees, for its body and its bar's picker. */
+/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
+ *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
+ *  picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const leaves = useContext(LeavesContext);
   if (!bodyKindOf(tileKey, leaves)) return <>{children}</>;
   return (
-    <DiffWorktreesProvider tileKey={tileKey}>
-      <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
-    </DiffWorktreesProvider>
+    <TileSizeProvider tileKey={tileKey}>
+      <DiffWorktreesProvider tileKey={tileKey}>
+        <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
+      </DiffWorktreesProvider>
+    </TileSizeProvider>
+  );
+}
+
+/** The host's width floor for the team on screen. While the team grid is drawn it solves over
+ *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
+ *  and leaves the rails to the grid. With no grid drawn it solves over the host's width as if the
+ *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
+ *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
+ *  the stored nav state. */
+function useTeamWidthFloor(
+  teamKey: string | null,
+  describe: (key: string) => Parameters<typeof TileRailFace>[0]["tab"],
+): TileWidthFloor | undefined {
+  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
+  const personCollapsed = useViewerStore(
+    (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
+  );
+  const gridDrawn = useTileGridDrawn(teamKey);
+  const navGives = personCollapsed ? 0 : navOpenPx;
+  const describeRef = useRef(describe);
+  useEffect(() => {
+    describeRef.current = describe;
+  }, [describe]);
+  useEffect(() => {
+    if (!teamKey) return;
+    return () => {
+      publishTileArrangement(teamKey, null);
+      setNavSolverFold(teamKey, false);
+    };
+  }, [teamKey]);
+  // One per team, so a resize or the fold itself never tells the floor's need again.
+  const onNavFold = useCallback(
+    (collapse: boolean) => {
+      if (teamKey) setNavSolverFold(teamKey, collapse);
+    },
+    [teamKey],
+  );
+  return useMemo<TileWidthFloor | undefined>(
+    () =>
+      teamKey
+        ? {
+            space: (hostWidth) => {
+              const grid = gridDrawn ? tileGridWidth(teamKey) : null;
+              return grid === null
+                ? { width: hostWidth - navGives, navWidth: navGives }
+                : { width: grid, navWidth: 0 };
+            },
+            onNavFold,
+            renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
+            onArrangement: (drawn, unfold) => publishTileArrangement(teamKey, { drawn, unfold }),
+            railSpacer: gridDrawn,
+          }
+        : undefined,
+    [teamKey, onNavFold, navGives, gridDrawn],
   );
 }
 
@@ -304,6 +376,7 @@ function ActiveTeamHost({
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: tabs, reportBadge } = useCellTabs(teamKey);
+  const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],
@@ -328,7 +401,8 @@ function ActiveTeamHost({
     [teamKey, setNodeSizes],
   );
   return (
-    // Over the content area; only a shown tile-ref body takes pointer input.
+    // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
+    // input.
     <div
       data-tile-host-mount=""
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
@@ -347,6 +421,7 @@ function ActiveTeamHost({
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
                 pins={PINS}
+                widthFloor={widthFloor}
               />
             </TileTabsContext.Provider>
           </DocBadgeContext.Provider>

@@ -45,6 +45,25 @@ describe("tiling kit exports", () => {
     "bandRect",
     "resolveZoneAt",
     "stabilizeTree",
+    // The size table, its hook and the width solver.
+    "tileSizeClass",
+    "FULL_SIZE",
+    "TILE_FLOOR_PX",
+    "TILE_RAIL_PX",
+    "TILE_XS_BELOW_PX",
+    "TILE_SHORT_BELOW_PX",
+    "TAB_FOLDERS_BELOW_PX",
+    "AGENT_BAR_FOLD_BELOW_PX",
+    "AGENT_BAR_OVERFLOW_BELOW_PX",
+    "useTileSizeClass",
+    "TileSizeProvider",
+    "TileSizeClassContext",
+    "tabBarFit",
+    "FULL_BAR",
+    "useTabBarFit",
+    "TabBarFitContext",
+    "solveWidths",
+    "NO_ARRANGEMENT",
   ])("exports %s", (name) => {
     expect(kit).toHaveProperty(name);
     expect((kit as Record<string, unknown>)[name]).toBeDefined();
