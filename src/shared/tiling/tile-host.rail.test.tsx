@@ -11,28 +11,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MosaicNode } from "./mosaic-tree";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "./tile-host";
-import { bodyCounts, FakeBody, row } from "./tile-host.test-util";
+import {
+  bodyCounts,
+  FakeBody,
+  FakeObserver,
+  row,
+  stubTileMeasure,
+  type TestBox,
+} from "./tile-host.test-util";
 
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("./tile-host.test-util")).resizableMock,
 );
 
-class FakeObserver {
-  static made: FakeObserver[] = [];
-  constructor(private readonly callback: ResizeObserverCallback) {
-    FakeObserver.made.push(this);
-  }
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-  fire() {
-    act(() => this.callback([], this as unknown as ResizeObserver));
-  }
-}
-
-const boxes = new Map<string, { x: number; y: number; width: number; height: number }>();
-const root = { width: 600, height: 800 };
+const boxes = new Map<string, TestBox>();
+const root = { x: 0, y: 0, width: 600, height: 800 };
 const counts = bodyCounts();
 const renderBody = (key: string, context: TileBodyContext) => (
   <FakeBody tileKey={key} context={context} counts={counts} />
@@ -62,23 +56,12 @@ function mount(node: MosaicNode, widthFloor: TileWidthFloor, onSizesCommit = vi.
 }
 const fire = () => FakeObserver.made[0].fire();
 const rail = (key: string) => document.querySelector<HTMLElement>(`[data-tile-rail="${key}"]`);
+const spacer = (key: string) =>
+  document.querySelector<HTMLElement>(`[data-tile-rail-spacer="${key}"]`);
 const wrapper = (key: string) => document.querySelector<HTMLElement>(`[data-tile-body="${key}"]`)!;
 
 beforeEach(() => {
-  FakeObserver.made = [];
-  vi.stubGlobal("ResizeObserver", FakeObserver);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    if (this.dataset.tileHost !== undefined)
-      return { left: 0, top: 0, width: root.width, height: root.height } as DOMRect;
-    // A folded cell is hidden, so it measures no area.
-    const cell = this.dataset.tileCell ?? "";
-    const b = this.closest("[data-tile-folded]")
-      ? { x: 0, y: 0, width: 0, height: 0 }
-      : (boxes.get(cell) ?? { x: 0, y: 0, width: 0, height: 0 });
-    return { left: b.x, top: b.y, width: b.width, height: b.height } as DOMRect;
-  });
+  stubTileMeasure(boxes, () => root);
   root.width = 600;
   boxes.clear();
   boxes.set("a", { x: 0, y: 0, width: 200, height: 800 });
@@ -157,8 +140,43 @@ describe("the host's floor", () => {
     expect([...drawn.rails]).toEqual(["a"]);
     act(() => unfold("a"));
     fire();
-    expect(rail("a")).toBeNull();
+    expect(spacer("a")).toBeNull();
+    expect(spacer("b")).not.toBeNull();
     expect([...onArrangement.mock.lastCall![0].rails]).toEqual(["b"]);
+  });
+
+  it("beside a view that draws the rails, its own rail is an empty spacer", () => {
+    mount(row("a", "b", "c"), floor({ onArrangement: vi.fn() }));
+    fire();
+    expect(document.querySelectorAll("[data-tile-rail]")).toHaveLength(0);
+    expect(screen.queryByTestId("rail-label-a")).toBeNull();
+    const a = spacer("a")!;
+    expect(a.getAttribute("aria-hidden")).toBe("true");
+    expect(a.childNodes).toHaveLength(0);
+    expect(a.className).not.toMatch(/\b(?:bg|border)/);
+    expect(wrapper("a").style.display).toBe("none");
+  });
+
+  it("says whether it needs the nav only once it is measured", () => {
+    const onNavFold = vi.fn();
+    root.width = 0;
+    mount(row("a", "b", "c"), floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold }));
+    expect(onNavFold).not.toHaveBeenCalled();
+    root.width = 600;
+    fire();
+    expect(onNavFold.mock.calls).toEqual([[true]]);
+  });
+
+  it("tells a new onNavFold what it needs, and an unchanged need nothing more", () => {
+    const space = (width: number) => ({ width, navWidth: 240 });
+    const first = vi.fn();
+    const { rerender } = mount(row("a", "b", "c"), floor({ space, onNavFold: first }));
+    fire();
+    const next = vi.fn();
+    rerender(floor({ space, onNavFold: next }));
+    expect(next.mock.calls).toEqual([[true]]);
+    rerender(floor({ space: (width) => ({ width: width - 1, navWidth: 240 }), onNavFold: next }));
+    expect(next.mock.calls).toEqual([[true]]);
   });
 
   it("without a floor the host draws no rail, however narrow", () => {

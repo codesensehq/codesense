@@ -5,14 +5,14 @@
  * its own, and changes only when a threshold is crossed, so a drag inside one class renders
  * nothing in the body. A folded body keeps its class; a body outside a host reads `full`.
  */
-import { act, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MosaicNode } from "./mosaic-tree";
 import { FULL_SIZE } from "./size-class";
 import { TileHost, type TileBodyContext } from "./tile-host";
-import { row } from "./tile-host.test-util";
+import { FakeObserver, row, stubTileMeasure, type TestBox } from "./tile-host.test-util";
 import { TileSizeProvider, useTabBarFit, useTileSizeClass } from "./use-tile-size-class";
 
 vi.mock(
@@ -20,20 +20,7 @@ vi.mock(
   async () => (await import("./tile-host.test-util")).resizableMock,
 );
 
-class FakeObserver {
-  static made: FakeObserver[] = [];
-  constructor(private readonly callback: ResizeObserverCallback) {
-    FakeObserver.made.push(this);
-  }
-  observe() {}
-  unobserve() {}
-  disconnect() {}
-  fire() {
-    act(() => this.callback([], this as unknown as ResizeObserver));
-  }
-}
-
-const boxes = new Map<string, { x: number; y: number; width: number; height: number }>();
+const boxes = new Map<string, TestBox>();
 const ROOT = { x: 0, y: 0, width: 1000, height: 800 };
 
 const renders: Record<string, number> = {};
@@ -74,17 +61,7 @@ const resize = (key: string, width: number, height = 800) => {
 const body = (key: string) => screen.getByTestId(`body-${key}`);
 
 beforeEach(() => {
-  FakeObserver.made = [];
-  vi.stubGlobal("ResizeObserver", FakeObserver);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    const b =
-      this.dataset.tileHost !== undefined
-        ? ROOT
-        : (boxes.get(this.dataset.tileCell ?? "") ?? { x: 0, y: 0, width: 0, height: 0 });
-    return { left: b.x, top: b.y, width: b.width, height: b.height } as DOMRect;
-  });
+  stubTileMeasure(boxes, () => ROOT);
   boxes.clear();
   boxes.set("a", { x: 0, y: 0, width: 300, height: 800 });
   boxes.set("b", { x: 300, y: 0, width: 700, height: 800 });

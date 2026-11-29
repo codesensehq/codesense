@@ -44,17 +44,28 @@ function code(file: string): string {
     .replace(/(^|[^:])\/\/.*$/gm, "$1");
 }
 
+/** A bare 250, 320 or 360, or one in px (`w-[320px]`); not part of a longer number or name. */
+const THRESHOLD = /(?<![\w.])(?:250|320|360)(?:px)?(?![\w.])/;
+
 describe("size table guard", () => {
   it("has the table and tile code to guard", () => {
     expect(readFileSync(resolve(src, TABLE), "utf8")).toMatch(/\b320\b/);
     expect(kitFiles.length).toBeGreaterThan(5);
   });
 
+  it.each(["w-[320px]", "width: 250px", "max(360, w)", "minWidth: 320"])("catches %s", (text) => {
+    expect(THRESHOLD.test(text)).toBe(true);
+  });
+
+  it.each(["1320", "320.5", "w320", "3200px", "TILE_XS_BELOW_PX"])("leaves %s", (text) => {
+    expect(THRESHOLD.test(text)).toBe(false);
+  });
+
   it.each([...kitFiles, ...TILE_FEATURE_FILES])("%s has no second 320, 360 or 250", (file) => {
     const hits = code(file)
       .split("\n")
       .map((line, i) => ({ line: i + 1, text: line.trim() }))
-      .filter(({ text }) => /(?<![\w.])(?:250|320|360)(?![\w.])/.test(text));
+      .filter(({ text }) => THRESHOLD.test(text));
     expect(hits, `${relative(src, resolve(src, file))} reads the size table instead`).toEqual([]);
   });
 });

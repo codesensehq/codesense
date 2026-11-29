@@ -17,47 +17,23 @@ import {
   type TileHostHandle,
   type TileRect,
 } from "./tile-host";
-import { bodyCounts, FakeBody, row } from "./tile-host.test-util";
+import {
+  bodyCounts,
+  FakeBody,
+  FakeObserver,
+  row,
+  stubTileMeasure,
+  type TestBox,
+} from "./tile-host.test-util";
 
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("./tile-host.test-util")).resizableMock,
 );
 
-/** Every observer made, with what it watches. */
-class FakeObserver {
-  static made: FakeObserver[] = [];
-  observed = new Set<Element>();
-  disconnected = false;
-  constructor(private readonly callback: ResizeObserverCallback) {
-    FakeObserver.made.push(this);
-  }
-  observe(element: Element) {
-    this.observed.add(element);
-  }
-  unobserve(element: Element) {
-    this.observed.delete(element);
-  }
-  disconnect() {
-    this.disconnected = true;
-    this.observed.clear();
-  }
-  fire() {
-    act(() => this.callback([], this as unknown as ResizeObserver));
-  }
-}
-
 /** Boxes by cell id; the host root sits at (100, 50). */
-const boxes = new Map<string, { x: number; y: number; width: number; height: number }>();
+const boxes = new Map<string, TestBox>();
 const ROOT = { x: 100, y: 50, width: 800, height: 600 };
-function boxOf(element: Element) {
-  const el = element as HTMLElement;
-  const b =
-    el.dataset.tileHost !== undefined
-      ? ROOT
-      : (boxes.get(el.dataset.tileCell ?? "") ?? { x: 0, y: 0, width: 0, height: 0 });
-  return { left: b.x, top: b.y, width: b.width, height: b.height } as DOMRect;
-}
 
 const counts = bodyCounts();
 const renderBody = (key: string, context: TileBodyContext) => (
@@ -90,13 +66,7 @@ function mount(
 const wrapper = (key: string) => document.querySelector<HTMLElement>(`[data-tile-body="${key}"]`)!;
 
 beforeEach(() => {
-  FakeObserver.made = [];
-  vi.stubGlobal("ResizeObserver", FakeObserver);
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
-    this: HTMLElement,
-  ) {
-    return boxOf(this);
-  });
+  stubTileMeasure(boxes, () => ROOT);
   boxes.clear();
   boxes.set("a", { x: 100, y: 50, width: 400, height: 600 });
   boxes.set("b", { x: 500, y: 50, width: 400, height: 600 });

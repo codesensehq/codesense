@@ -55,6 +55,9 @@ export interface MosaicViewProps {
   arrangement?: TileArrangement;
   /** What a folded tile's rail shows: its tab's icon and name. */
   renderRail?: (id: string) => ReactNode;
+  /** Each rail holds its place only, empty and out of the accessibility tree: a view drawn
+   *  under this one draws the rail a person sees and clicks. */
+  railSpacer?: boolean;
   /** A rail was clicked or dragged back out. */
   onUnfold?: (id: string) => void;
 }
@@ -70,6 +73,7 @@ interface MosaicContextValue {
     rails: ReadonlySet<string>;
     drawn: ReadonlyMap<string, readonly number[]>;
     renderRail?: (id: string) => ReactNode;
+    railSpacer: boolean;
     unfold: (id: string) => void;
   };
 }
@@ -89,6 +93,7 @@ export function MosaicView({
   renderProbe,
   arrangement,
   renderRail,
+  railSpacer = false,
   onUnfold,
 }: MosaicViewProps) {
   const committedRef = useRef<StableTree | null>(null);
@@ -120,8 +125,8 @@ export function MosaicView({
   );
   const rails = arrangement?.rails;
   const folding = useMemo(
-    () => (folds && rails ? { rails, drawn, renderRail, unfold } : undefined),
-    [folds, rails, drawn, renderRail, unfold],
+    () => (folds && rails ? { rails, drawn, renderRail, railSpacer, unfold } : undefined),
+    [folds, rails, drawn, renderRail, railSpacer, unfold],
   );
 
   const minRow = minSizePx?.row;
@@ -232,7 +237,10 @@ function MosaicLeafView({ id }: { id: string }) {
       >
         <MosaicLeaf id={id} renderLeaf={renderLeaf} />
       </div>
-      {folded && (
+      {folded && folding.railSpacer && (
+        <div data-tile-rail-spacer={id} aria-hidden="true" className="h-full w-full" />
+      )}
+      {folded && !folding.railSpacer && (
         <button
           type="button"
           data-tile-rail={id}

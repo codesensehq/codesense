@@ -97,11 +97,13 @@ export interface TileWidthFloor {
    *  the nav gives back (0 when the person collapsed it). Measured as if the nav were open, so
    *  the floor's own collapse never changes it. Keep it stable. */
   space(hostWidth: number): TileSpace;
-  /** The tiles need the nav's width (true), or no longer do (false). */
+  /** The tiles need the nav's width (true), or no longer do (false). Told once the host is
+   *  measured, then on each change; a new one is told the current need, so keep it stable. */
   onNavFold(collapse: boolean): void;
   /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
   renderRail(key: string): ReactNode;
-  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
+  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host.
+   *  With it set, that view draws the rails and the host's own are empty spacers. */
   onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
 }
 
@@ -454,6 +456,7 @@ export function TileHost({
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}
             renderRail={widthFloor?.renderRail}
+            railSpacer={!!widthFloor?.onArrangement}
             onUnfold={arrangement.unfold}
           />
           <div data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
@@ -498,22 +501,24 @@ const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
 
 /** The host's width floor: the arrangement for its tree, its width and the tiles the person
  *  unfolded, set only when it changes, so a resize that keeps it renders nothing. Tells the
- *  caller when the nav is needed. */
+ *  caller whether the nav is needed once the host is measured, then on each change. */
 function useWidthFloor(
   store: TileHostStore,
   node: MosaicNode | null,
   floor: TileWidthFloor | undefined,
 ) {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NONE_UNFOLDED);
-  const [drawn, setDrawn] = useState<TileArrangement>(NO_ARRANGEMENT);
+  // None until the host has a width to solve over.
+  const [drawn, setDrawn] = useState<TileArrangement | null>(null);
   const on = !!floor;
   const space = floor?.space;
   useLayoutEffect(() => {
     if (!space) return;
     const solve = () => {
+      if (!(store.width > 0)) return;
       const at = space(store.width);
       const next = solveWidths(node, at, unfolded);
-      setDrawn((prev) => (sameArrangement(prev, next) ? prev : next));
+      setDrawn((prev) => (prev && sameArrangement(prev, next) ? prev : next));
       // Wide enough that nothing would fold: the person's unfolds are spent.
       if (unfolded.size > 0 && solveWidths(node, at, NONE_UNFOLDED).rails.size === 0)
         setUnfolded(NONE_UNFOLDED);
@@ -522,22 +527,22 @@ function useWidthFloor(
     return store.subscribeWidth(solve);
   }, [store, node, unfolded, space]);
 
-  const onNavFold = useRef(floor?.onNavFold);
+  const onNavFold = floor?.onNavFold;
+  const measured = drawn !== null;
+  const collapseNav = drawn?.collapseNav ?? false;
+  useEffect(() => {
+    if (measured) onNavFold?.(collapseNav);
+  }, [measured, collapseNav, onNavFold]);
+
   const onArrangement = useRef(floor?.onArrangement);
   useLayoutEffect(() => {
-    onNavFold.current = floor?.onNavFold;
     onArrangement.current = floor?.onArrangement;
   });
-  const collapseNav = drawn.collapseNav;
-  useEffect(() => {
-    if (on) onNavFold.current?.(collapseNav);
-  }, [on, collapseNav]);
-
   const unfold = useCallback(
     (id: string) => setUnfolded((prev) => (prev.has(id) ? prev : new Set(prev).add(id))),
     [],
   );
-  const shown = on ? drawn : NO_ARRANGEMENT;
+  const shown = on && drawn ? drawn : NO_ARRANGEMENT;
   useEffect(() => {
     if (on) onArrangement.current?.(shown, unfold);
   }, [on, shown, unfold]);
