@@ -108,7 +108,7 @@
       "name": "pin",
       "op": {
         "op": "pin",
-        "leafId": "agent:core/dev"
+        "leafId": "agent:acme:core/dev"
       },
       "valid": true
     },
@@ -116,7 +116,7 @@
       "name": "unpin",
       "op": {
         "op": "unpin",
-        "leafId": "agent:core/dev"
+        "leafId": "agent:acme:core/dev"
       },
       "valid": true
     },

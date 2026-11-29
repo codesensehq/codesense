@@ -6,15 +6,15 @@
     "kind": "split",
     "axis": "row",
     "children": [
-      { "kind": "leaf", "id": "agent:core/dev", "workspaceId": "agent:core/dev" },
+      { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" },
       {
         "kind": "split",
         "axis": "column",
         "children": [
           {
             "kind": "leaf",
-            "id": "doc:core/notes/plan.md",
-            "workspaceId": "doc:core/notes/plan.md"
+            "id": "doc:acme:core/notes/plan.md",
+            "workspaceId": "doc:acme:core/notes/plan.md"
           },
           { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" }
         ],

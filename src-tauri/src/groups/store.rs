@@ -362,7 +362,7 @@ impl GroupStore {
             root: Some(root), ..
         } = &change
         {
-            if let Some(why) = tree_problem(root) {
+            if let Some(why) = root_problem(root) {
                 return Err(StoreError::InvalidTree(why));
             }
         }
@@ -730,7 +730,7 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             }
         }
     };
-    if let Some(why) = root.as_ref().and_then(tree_problem) {
+    if let Some(why) = root.as_ref().and_then(root_problem) {
         return Err(StoreError::InvalidTree(why));
     }
     let rev = next_rev(head_rev)?;
@@ -841,6 +841,34 @@ fn leaf_problem(id: &str, workspace_id: &str) -> Option<String> {
     leaf_ref_problem(id, Layer::Private)
 }
 
+/// The most tabs one tile holds.
+const TABS_MAX: usize = 64;
+
+/// Why a leaf's tabs are refused: more than [`TABS_MAX`], a repeated or refused ref, no tab for
+/// the tile's own ref `id`, or an active tab that isn't one of them. With no tabs there is no
+/// active tab.
+fn tabs_problem(id: &str, tabs: &[String], active: &str) -> Option<String> {
+    if <[String]>::is_empty(tabs) {
+        return (!str::is_empty(active)).then(|| format!("an active tab {active:?} with no tabs"));
+    }
+    if tabs.len() > TABS_MAX {
+        return Some(format!("a tile holds at most {TABS_MAX} tabs"));
+    }
+    if !Iterator::any(&mut tabs.iter(), |tab| tab == id) {
+        return Some(format!("the tile's own ref {id:?} is not one of its tabs"));
+    }
+    for (at, tab) in Iterator::enumerate(tabs.iter()) {
+        if tabs[..at].contains(tab) {
+            return Some(format!("the tab {tab:?} is listed twice"));
+        }
+        if let Some(why) = leaf_ref_problem(tab, Layer::Private) {
+            return Some(why);
+        }
+    }
+    (!tabs.iter().any(|tab| tab == active))
+        .then(|| format!("the active tab {active:?} is not one of the tile's tabs"))
+}
+
 /// Why a split's shape is refused: fewer than two children, not one size per child, or a size
 /// that is not a finite number of 0 or more. The one split rule, shared as `leaf_problem` is.
 fn split_problem(children: usize, sizes: &[f64]) -> Option<String> {
@@ -859,11 +887,103 @@ fn split_problem(children: usize, sizes: &[f64]) -> Option<String> {
 /// Why the store refuses `node`, or `None`.
 fn tree_problem(node: &SavedNode) -> Option<String> {
     match node {
-        SavedNode::Leaf { id, workspace_id } => leaf_problem(id, workspace_id),
+        SavedNode::Leaf {
+            id,
+            workspace_id,
+            tabs,
+            active,
+        } => leaf_problem(id, workspace_id).or_else(|| tabs_problem(id, tabs, active)),
         SavedNode::Split {
             children, sizes, ..
         } => {
             split_problem(children.len(), sizes).or_else(|| children.iter().find_map(tree_problem))
+        }
+    }
+}
+
+/// Why the store refuses a tree: a node it refuses, or a tab two tiles both hold.
+fn root_problem(root: &SavedNode) -> Option<String> {
+    Option::or_else(tree_problem(root), || {
+        first_repeated_tab(root, &mut vec![]).map(|tab| format!("the tab {tab:?} is in two tiles"))
+    })
+}
+
+/// A tile's tabs: its listed ones, or its own ref when it lists none.
+fn tabs_of<'a>(id: &'a String, tabs: &'a [String]) -> &'a [String] {
+    if <[String]>::is_empty(tabs) {
+        std::slice::from_ref(id)
+    } else {
+        tabs
+    }
+}
+
+/// The first tab a tile holds that an earlier tile in `node` (or in `seen`) holds too.
+fn first_repeated_tab<'a>(node: &'a SavedNode, seen: &mut Vec<&'a String>) -> Option<&'a String> {
+    match node {
+        SavedNode::Leaf { id, tabs, .. } => {
+            for tab in tabs_of(id, tabs) {
+                if seen.contains(&tab) {
+                    return Some(tab);
+                }
+                seen.push(tab);
+            }
+            None
+        }
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                if let Some(tab) = first_repeated_tab(child, seen) {
+                    return Some(tab);
+                }
+            }
+            None
+        }
+    }
+}
+
+/// `root` with each tab that another tile holds dropped and named, as the write check refuses it:
+/// another tile's own ref, or a tab an earlier tile lists. A tile keeps its own ref, and its active
+/// tab falls back to it when that tab is dropped.
+fn drop_repeated_tabs(root: &mut SavedNode, dropped: &mut Vec<String>) {
+    let mut seen = vec![];
+    own_refs(root, &mut seen);
+    drop_repeats(root, &mut seen, dropped);
+}
+
+/// Every tile's own ref in `node`.
+fn own_refs(node: &SavedNode, out: &mut Vec<String>) {
+    match node {
+        SavedNode::Leaf { id, .. } => out.push(id.clone()),
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                own_refs(child, out);
+            }
+        }
+    }
+}
+
+fn drop_repeats(node: &mut SavedNode, seen: &mut Vec<String>, dropped: &mut Vec<String>) {
+    match node {
+        SavedNode::Leaf {
+            id, tabs, active, ..
+        } => {
+            for tab in std::mem::take(tabs) {
+                if tab == *id {
+                    tabs.push(tab);
+                } else if seen.contains(&tab) {
+                    dropped.push(tab);
+                } else {
+                    seen.push(tab.clone());
+                    tabs.push(tab);
+                }
+            }
+            if !<[String]>::is_empty(tabs) && !tabs.contains(active) {
+                *active = id.clone();
+            }
+        }
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                drop_repeats(child, seen, dropped);
+            }
         }
     }
 }
@@ -900,10 +1020,13 @@ fn parse_head(value: &serde_json::Value) -> Option<Head> {
     let owner: OwnerKind = Result::ok(serde_json::from_value(object.get("owner")?.clone()))?;
     let rev = object.get("rev")?.as_u64()?;
     let mut dropped = vec![];
-    let root = match object.get("root")? {
+    let mut root = match object.get("root")? {
         serde_json::Value::Null => None,
         node => repair(node, &mut dropped)?,
     };
+    if let Some(root) = &mut root {
+        drop_repeated_tabs(root, &mut dropped);
+    }
     Some(Head::File(Loaded {
         file: GroupFile {
             version: VERSION,
@@ -924,7 +1047,7 @@ fn repair(node: &serde_json::Value, dropped: &mut Vec<String>) -> Option<Option<
         "leaf" => {
             if object
                 .keys()
-                .any(|k| !matches!(&**k, "kind" | "id" | "workspaceId"))
+                .any(|k| !matches!(&**k, "kind" | "id" | "workspaceId" | "tabs" | "active"))
             {
                 return None;
             }
@@ -932,11 +1055,22 @@ fn repair(node: &serde_json::Value, dropped: &mut Vec<String>) -> Option<Option<
             let workspace_id = object
                 .get("workspaceId")
                 .and_then(serde_json::Value::as_str);
+            let (mut tabs, active) = repair_tabs(object, dropped)?;
             match (id, workspace_id) {
                 (Some(id), Some(workspace_id)) if leaf_problem(id, workspace_id).is_none() => {
+                    // A tile's own ref is always one of its tabs: the first when it was missing.
+                    if !<[String]>::is_empty(&tabs) && !Iterator::any(&mut tabs.iter(), |t| t == id)
+                    {
+                        tabs.insert(0, String::from(id));
+                        if tabs.len() > TABS_MAX {
+                            dropped.extend(tabs.pop());
+                        }
+                    }
                     Some(Some(SavedNode::Leaf {
                         id: id.to_string(),
                         workspace_id: workspace_id.to_string(),
+                        tabs,
+                        active,
                     }))
                 }
                 _ => {
@@ -988,6 +1122,48 @@ fn repair(node: &serde_json::Value, dropped: &mut Vec<String>) -> Option<Option<
         }
         _ => None,
     }
+}
+
+/// A leaf's tabs with the refused ones dropped, and its active tab: kept when it is still one of
+/// them, else the first, and named as dropped. A repeat is dropped as a refused tab is, and past
+/// [`TABS_MAX`] the rest are. `None`: `tabs` or `active` isn't this shape, so the file can't be read.
+fn repair_tabs(
+    object: &serde_json::Map<String, serde_json::Value>,
+    dropped: &mut Vec<String>,
+) -> Option<(Vec<String>, String)> {
+    let listed = match object.get("tabs") {
+        None => vec![],
+        Some(tabs) => tabs
+            .as_array()?
+            .iter()
+            .map(|tab| serde_json::Value::as_str(tab).map(str::to_string))
+            .collect::<Option<Vec<_>>>()?,
+    };
+    let active = match object.get("active") {
+        None => "",
+        Some(active) => serde_json::Value::as_str(active)?,
+    };
+    let mut tabs: Vec<String> = vec![];
+    for tab in listed {
+        if tabs.len() < TABS_MAX
+            && !tabs.contains(&tab)
+            && leaf_ref_problem(&tab, Layer::Private).is_none()
+        {
+            tabs.push(tab);
+        } else {
+            dropped.push(tab);
+        }
+    }
+    let active = if tabs.iter().any(|tab| tab == active) {
+        active.to_string()
+    } else {
+        // A shown tab that is gone is named with the dropped tabs, once.
+        if !str::is_empty(active) && !Iterator::any(&mut dropped.iter(), |tab| tab == active) {
+            dropped.push(String::from(active));
+        }
+        <[String]>::first(&tabs).cloned().unwrap_or_default()
+    };
+    Some((tabs, active))
 }
 
 /// `sizes` scaled to sum to 100, or an even split when they sum to 0 (the kit's rule).
