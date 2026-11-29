@@ -13,7 +13,7 @@ use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agents::{discover::discover_agents_for, roots, DiscoveredAgent};
+use crate::agents::{discover::discover_agents_for, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
 use crate::context_repo::scratch_space::is_scratch_team;
 use crate::context_repo::{path_to_team_config_dir, path_to_team_panes_dir};
@@ -181,13 +181,13 @@ pub(crate) fn read(
         let org_root =
             roots::org_root(home, principal, &root.org, None).map_err(|e| e.to_string())?;
         let config = path_to_team_config_dir(&org_root, &root.team);
-        if !scope.allows(&config) {
+        if !CallerScope::allows(scope, &config) {
             continue;
         }
         let rows = rows_by_org
             .entry(root.org.clone())
             .or_insert_with(|| teams_yml_rows(&org_root));
-        let row = rows.iter().find(|row| row.name == root.team);
+        let row = Iterator::find(&mut rows.iter(), |row| row.name == root.team);
         out.push(entry(&root.org, &root.team, &org_root, row, &agents));
     }
     Ok(out)
@@ -196,15 +196,15 @@ pub(crate) fn read(
 /// The org's `teams.yml` rows; none when it can't be read, so one bad registry never
 /// hides the other orgs' teams.
 fn teams_yml_rows(org_root: &Path) -> Vec<RawTeamEntry> {
-    let path = org_root.join(RegistryFile::TeamsYml.filename());
+    let path = org_root.join(RegistryFile::filename(RegistryFile::TeamsYml));
     match std::fs::read(&path).map(|bytes| parse_teams_yml(&bytes)) {
         Ok(Ok(raw)) => raw.teams,
         Ok(Err(e)) => {
-            log::warn!(target: "team_registry", "{}: {e}", path.display());
+            log::warn!(target: "team_registry", "{}: {e}", Path::display(&path));
             Vec::new()
         }
         Err(e) => {
-            log::debug!(target: "team_registry", "{}: {e}", path.display());
+            log::debug!(target: "team_registry", "{}: {e}", Path::display(&path));
             Vec::new()
         }
     }
@@ -229,13 +229,13 @@ pub(crate) fn entry(
     let saved_members = || {
         agents
             .iter()
-            .filter(|a| a.org == org && a.team == team && !a.agent.is_archived())
+            .filter(|a| a.org == org && a.team == team && !Agent::is_archived(&a.agent))
             .map(|a| a.agent.id.clone())
             .collect::<Vec<_>>()
     };
     let file = path_to_team_config_dir(org_root, team).join(TEAM_FILE);
     let parsed = match std::fs::read_to_string(&file) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+        Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => {
             return TeamEntry {
                 org: org.into(),
                 team: team.into(),
@@ -266,7 +266,7 @@ pub(crate) fn entry(
         title: declaration
             .as_ref()
             .map(|d| d.title.trim())
-            .filter(|title| !title.is_empty())
+            .filter(|title| !str::is_empty(title))
             .unwrap_or(team)
             .into(),
         declared: true,
@@ -287,13 +287,9 @@ pub(crate) fn entry(
 
 /// The mark a team with no declaration carries.
 pub(crate) fn no_file_mark(source_repos: &[String]) -> String {
-    if source_repos.is_empty() {
-        "No team file yet".into()
-    } else {
-        format!(
-            "No team file yet; gets work for {}",
-            source_repos.join(", ")
-        )
+    match source_repos {
+        [] => "No team file yet".into(),
+        repos => format!("No team file yet; gets work for {}", repos.join(", ")),
     }
 }
 
@@ -326,18 +322,18 @@ pub(crate) fn validate(
     agents: &[DiscoveredAgent],
 ) -> Option<String> {
     let lead = declaration.lead.agent.trim();
-    if lead.is_empty() {
+    if str::is_empty(lead) {
         return Some("lead.agent is missing".into());
     }
     let key = lead_key(org, team, lead);
-    match agents.iter().find(|a| a.key.to_string() == key) {
+    match Iterator::find(&mut agents.iter(), |a| a.key.to_string() == key) {
         None => return Some(format!("lead {lead} doesn't exist")),
-        Some(agent) if agent.agent.is_archived() => {
+        Some(agent) if Agent::is_archived(&agent.agent) => {
             return Some(format!("lead {lead} is archived"))
         }
         Some(_) => {}
     }
-    if declaration.handles.iter().all(|h| h.trim().is_empty()) {
+    if Iterator::all(&mut declaration.handles.iter(), |h| str::is_empty(h.trim())) {
         return Some("handles is empty".into());
     }
     let views = &declaration.views;
@@ -349,13 +345,7 @@ pub(crate) fn validate(
     let paths = named
         .into_iter()
         .filter_map(|(name, value)| value.as_deref().map(|v| (name.to_string(), v)))
-        .chain(
-            views
-                .lead
-                .iter()
-                .enumerate()
-                .map(|(i, v)| (format!("lead[{i}]"), v.as_str())),
-        );
+        .chain(Iterator::enumerate(views.lead.iter()).map(|(i, v)| (format!("lead[{i}]"), &v[..])));
     for (name, value) in paths {
         if !stays_inside(org_root, team, value) {
             return Some(format!("view {name} leaves the team folder: {value}"));
@@ -383,7 +373,7 @@ pub(crate) fn stays_inside(org_root: &Path, team: &str, value: &str) -> bool {
     let target = if crate::panes::is_valid_pane_id(value) {
         path_to_team_panes_dir(org_root, team).join(format!("{value}.html"))
     } else {
-        if value.trim().is_empty() || value.contains('\\') {
+        if str::is_empty(value.trim()) || value.contains('\\') {
             return false;
         }
         let path = Path::new(value);

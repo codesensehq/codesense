@@ -42,9 +42,8 @@ pub(crate) async fn live_sessions(app: &tauri::AppHandle) -> Vec<LiveSession> {
             org: row.team.as_ref().map(|t| t.org.clone()),
             team: row.team.map(|t| t.team),
             launched_by: row.launched_by,
-            state: serde_json::to_value(row.state)
-                .ok()
-                .and_then(|v| v.as_str().map(str::to_string))
+            state: Result::ok(serde_json::to_value(row.state))
+                .and_then(|v| Value::as_str(&v).map(str::to_string))
                 .unwrap_or_default(),
             handle: row.handle,
         })
@@ -81,10 +80,9 @@ pub(crate) fn get_reply(
     params: &AgentTeamGetParams,
     sessions: &[LiveSession],
 ) -> Value {
-    let Some(entry) = entries
-        .iter()
-        .find(|e| e.org == params.org && e.team == params.team)
-    else {
+    let Some(entry) = Iterator::find(&mut entries.iter(), |e| {
+        e.org == params.org && e.team == params.team
+    }) else {
         return json!({
             "ok": false,
             "error": {
