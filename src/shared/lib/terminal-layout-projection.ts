@@ -847,6 +847,7 @@ function applyMemberInput(
         byKey,
         focus: prev.focus ?? {},
         grids: prev.grids ?? {},
+        ...(prev.tiles ? { tiles: true } : {}),
       },
       outcome: incomplete ? "resync" : "applied",
     };

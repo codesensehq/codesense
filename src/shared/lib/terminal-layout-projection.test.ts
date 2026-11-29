@@ -190,6 +190,16 @@ describe("applyLayoutInput — the projection's one way in", () => {
       expect(p.byKey[K].tiledTabs?.map((t) => t.id)).toEqual(["t"]);
     });
 
+    it("a later snapshot keeps tiles on", () => {
+      const on = tilesOn(hydrate(tiled()));
+      const again = applyLayoutInput(on, {
+        kind: "snapshot",
+        replies: [live(snapshot("e1", 2, tiled().workspaces))],
+      }).next;
+      expect(again.tiles).toBe(true);
+      expect(again.byKey[K].tiledTabs?.map((t) => t.id)).toEqual(["t"]);
+    });
+
     it("with tiles off reads as a Hidden tab of its home, its tag kept", () => {
       const p = hydrate(tiled());
       expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a"]);
