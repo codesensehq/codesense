@@ -25,13 +25,13 @@ const STORE = "/src/shared/stores/viewer-store.ts";
 type OpenResult = { status: string; key?: string; reason?: string };
 
 /** `openTerminalInTile` for the shell, as a Move to ▸ or a drop will call it. */
-const openShell = (page: Page, target: Record<string, unknown>) =>
+const openShell = (page: Page, target: Record<string, unknown>, teamKey = TEAM_KEY) =>
   page.evaluate(
     async ([module, teamKey, tabId, target]) => {
       const { openTerminalInTile } = await import(/* @vite-ignore */ module);
       return openTerminalInTile(teamKey, { kind: "shell", tabId }, target, null) as OpenResult;
     },
-    [TILES, TEAM_KEY, SHELL, target] as const,
+    [TILES, teamKey, SHELL, target] as const,
   );
 
 /** Where the layout lists the shell: its workspace's strip, its Hidden tabs, or a tile. */
@@ -145,15 +145,22 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
     1,
   );
 
-  // Its scrollback is there, and bytes written after the move reach it, each seq once.
+  // Its scrollback is there, and bytes written after the move reach it with no gap: a seq is
+  // the session's output length, so the display has applied every byte written.
   await expect.poll(() => textOf(page)).toContain("README.md");
   const before = (await displayOf(page)).seq ?? -1;
-  await write(page, "after the move\r\n");
+  const chunks = ["after ", "the ", "move\r\n"];
+  for (const chunk of chunks) await write(page, chunk);
   await expect.poll(() => textOf(page)).toContain("after the move");
-  expect((await displayOf(page)).seq).toBeGreaterThan(before);
+  await expect.poll(async () => (await displayOf(page)).seq).toBe(before + chunks.join("").length);
 
-  // A second open makes no second copy.
+  // A second open makes no second copy, and an open from a tree that does not hold its tile
+  // is refused rather than showing it twice.
   expect((await openShell(page, { cell: SHELL })).status).toBe("focused");
+  expect(await openShell(page, { cell: SHELL }, `${TEAM_KEY.split(":")[0]}:other`)).toEqual({
+    status: "refused",
+    reason: "This terminal is already open in another tile.",
+  });
   await expect(shellDisplays(page)).toHaveCount(1);
 
   // The tile gestures of the action table, in the app, keep the display: the same element,
