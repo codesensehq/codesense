@@ -63,12 +63,16 @@ function seed(tabs: Record<string, SeedTab[]>) {
 
 const strip = (w: string) => selectWorkspaceTabs(s(), TEAM, w).map((t) => t.id);
 const tray = (w: string) => selectHiddenTerminalTabs(s(), TEAM, w).map((t) => t.id);
-const tagsOf = (session: string) =>
-  terminalHost()
-    .reply()
-    .snapshot.workspaces[Object.keys(terminalHost().reply().snapshot.workspaces)[0]].tabs.find(
-      (t) => t.session === session,
-    )?.tags;
+/** The tags the host holds on `session`'s entry. */
+function tagsOf(session: string) {
+  const reply = terminalHost().reply();
+  if (reply.mode !== "live") return undefined;
+  for (const layout of Object.values(reply.snapshot.workspaces)) {
+    const found = layout.tabs.find((t) => t.session === session);
+    if (found) return found.tags;
+  }
+  return undefined;
+}
 const running = (w: string) => selectRunningTerminalTabIndex(s())[TEAM]?.[w]?.map((t) => t.id);
 
 afterEach(() => {
