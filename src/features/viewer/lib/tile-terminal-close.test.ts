@@ -31,6 +31,7 @@ const backend = vi.hoisted(() => ({
   running: new Map<string, string>(),
   background: new Map<string, string[]>(),
   probeFails: false,
+  killFails: false,
   killed: [] as string[],
 }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -106,6 +107,7 @@ function seed(tabs: Record<string, SeedTab[]>, root: MosaicNode = TREE) {
   const host = terminalHost();
   const close = host.closeTab.bind(host);
   vi.spyOn(host, "closeTab").mockImplementation((session, mode) => {
+    if (backend.killFails && mode === "kill") throw new Error("kill failed");
     const outcome = close(session, mode);
     if (outcome === "killed") backend.killed.push(session);
     return outcome;
@@ -147,6 +149,7 @@ beforeEach(() => {
   backend.running = new Map();
   backend.background = new Map();
   backend.probeFails = false;
+  backend.killFails = false;
   backend.killed = [];
   __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
@@ -265,9 +268,20 @@ describe("a shell tile tab's close", () => {
   it("the reconcile never returns an ending tab to the tray", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    await closeTileTab(TEAM, CELL, "t", UI);
-    // The cell no longer holds it and the kill is in flight: an orphan, but an ending one.
-    reconcileTiledTerminals([]);
+    // The reconcile runs as the cell lets the tab go, as the app's does: the kill is in flight,
+    // so the tab is an orphan, but an ending one.
+    const ending: boolean[] = [];
+    const off = useTileCellTabs.subscribe(() => {
+      if (cellKeys().includes("t")) return;
+      ending.push(endingTileKeys.has("t"));
+      reconcileTiledTerminals([]);
+    });
+    try {
+      await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
+    } finally {
+      off();
+    }
+    expect(ending).toEqual([true]);
     await settle();
     expect(tray("w1")).toEqual([]);
     expect(backend.killed).toEqual(["t"]);
@@ -301,33 +315,27 @@ describe("a shell tile tab's close", () => {
     expect(backend.killed).toEqual([]);
   });
 
-  it("empties endingTileKeys once the end has settled", async () => {
+  it("resolves closed only once the shell has ended, with endingTileKeys empty", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    await closeTileTab(TEAM, CELL, "t", UI);
-    expect(endingTileKeys.has("t")).toBe(true);
-    await settle();
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
     expect(backend.killed).toEqual(["t"]);
+    expect(terminalHost().contains("t")).toBe(false);
     expect(endingTileKeys.has("t")).toBe(false);
   });
 
-  it("a failed end empties endingTileKeys, and the reconcile returns the shell to the tray", async () => {
+  it("a failed end refuses, and the shell is back in its tray when the close resolves", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");
-    const removeTerminalTab = s().removeTerminalTab;
-    useViewerStore.setState({
-      removeTerminalTab: vi.fn().mockRejectedValue(new Error("kill failed")),
+    backend.killFails = true;
+    await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual({
+      closed: false,
+      reason: "endFailed",
+      fix: expect.stringMatching(/tray/),
     });
-    try {
-      await expect(closeTileTab(TEAM, CELL, "t", UI)).resolves.toEqual(CLOSED);
-      await settle();
-    } finally {
-      useViewerStore.setState({ removeTerminalTab });
-    }
     expect(endingTileKeys.has("t")).toBe(false);
-    reconcileTiledTerminals([]);
-    await settle();
     expect(tray("w1")).toEqual(["t"]);
+    expect(cellKeys()).toEqual([CELL]);
     expect(terminalHost().contains("t")).toBe(true);
   });
 
@@ -400,15 +408,15 @@ describe("a shell tile tab's close with no asker (a verb)", () => {
 });
 
 describe("an agent tile tab's close", () => {
-  it("asks nothing, keeps the agent running and lists it in its home's Hidden tabs", async () => {
+  it("asks nothing, keeps the agent running and lists it in its home's Hidden tabs once closed", async () => {
     seed({ w1: ["a", tiled("dev-session", "w1")] });
     useInboxSessionsStore.setState({ sessions: [agentRow("dev-session")] });
     holdInCell(AGENT);
     backend.running.set("dev-session", "claude");
     await expect(closeTileTab(TEAM, CELL, AGENT, UI)).resolves.toEqual(CLOSED);
+    // Hidden by the time the close resolves.
     expect(asked()).toBeNull();
     expect(cellKeys()).toEqual([CELL]);
-    await settle();
     expect(backend.killed).toEqual([]);
     expect(terminalHost().contains("dev-session")).toBe(true);
     expect(tagsOf("dev-session")).toEqual({ [USER_HIDDEN_TAG]: "tab" });

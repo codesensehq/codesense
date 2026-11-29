@@ -160,19 +160,23 @@ async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<v
   }
 }
 
-const returning = new Set<string>();
+/** The returns under way, by session: a second return of one waits on the first. */
+const returning = new Map<string, Promise<void>>();
 
 /** Tiled terminals a tile close is ending, by session: out of every tile while their kill runs,
- *  and never returned to a tray. One whose end fails leaves the set and is returned. */
+ *  and never returned to a tray by the reconcile. One whose end fails the close returns itself. */
 export const endingTileKeys = new Set<string>();
 
-/** Returns `terminal` to its tray unless a return of it already runs. */
-export function returnToTray(terminal: TiledTerminal): void {
-  if (returning.has(terminal.tabId)) return;
-  returning.add(terminal.tabId);
-  void returnTiledTerminal(terminal)
+/** Returns `terminal` to its tray, or joins the return of it already running. Resolves once it
+ *  is there, or once the failed return is logged. */
+export function returnToTray(terminal: TiledTerminal): Promise<void> {
+  const running = returning.get(terminal.tabId);
+  if (running) return running;
+  const returned = returnTiledTerminal(terminal)
     .catch((e) => logger.warn("terminal", `return tiled terminal failed: ${getErrorMessage(e)}`))
     .finally(() => returning.delete(terminal.tabId));
+  returning.set(terminal.tabId, returned);
+  return returned;
 }
 
 /** Keys other windows' tiles hold, by window label. No window reports any yet. */
@@ -198,7 +202,7 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
   for (const orphan of orphanedTiledTerminals(s, held, rows))
-    if (!endingTileKeys.has(orphan.tabId)) returnToTray(orphan);
+    if (!endingTileKeys.has(orphan.tabId)) void returnToTray(orphan);
 }
 
 /** Where a terminal key is live, for `checkTileOpen`: the CLI workspace, or a tile, held by

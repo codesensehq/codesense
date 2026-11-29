@@ -30,7 +30,13 @@ export interface BeforeCloseScope {
 }
 
 /** Why a close did not happen. */
-type CloseRefusalReason = "cancelled" | "runningJob" | "probeFailed" | "checkFailed" | "notHeld";
+type CloseRefusalReason =
+  | "cancelled"
+  | "runningJob"
+  | "probeFailed"
+  | "checkFailed"
+  | "notHeld"
+  | "endFailed";
 
 interface CloseRefusal {
   closed: false;

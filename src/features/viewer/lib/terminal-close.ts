@@ -505,8 +505,8 @@ export async function askEndTileTerminals(
 }
 
 /** Ends the shells `tileKeys` name in `teamKey`'s tiles through their host (`kill`), remembering
- *  each for Reopen Closed Tab. Resolves once every kill has settled. Asks nothing: the close
- *  asked first (`askEndTileTerminals`). */
+ *  each for Reopen Closed Tab. Resolves once every kill has settled; rejects then with the first
+ *  failure. Asks nothing: the close asked first (`askEndTileTerminals`). */
 export async function endTileTerminals(
   teamKey: string,
   tileKeys: readonly string[],
@@ -517,11 +517,15 @@ export async function endTileTerminals(
     const { workspaceId, tab } = shell;
     // Read before the close prunes the tab's status.
     const wasAgent = wasAgentTab(tab);
-    const ended = store().removeTerminalTab(teamKey, tab.id, workspaceId, { kill: true });
+    const ended = store().removeTerminalTab(teamKey, tab.id, workspaceId, {
+      kill: true,
+      throwOnError: true,
+    });
     recordClosedTab({ kind: "ended", teamKey, workspaceId, tab, wasAgent });
     return [ended];
   });
-  await Promise.all(ends);
+  const failed = (await Promise.allSettled(ends)).find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 // ---------------------------------------------------------------------------
