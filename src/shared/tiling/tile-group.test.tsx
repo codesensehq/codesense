@@ -288,6 +288,28 @@ describe("a rail and a floor-clamped tile", () => {
     ).toEqual({ a: 45, b: 45, c: 10 });
   });
 
+  it("a press on a rail is no resize: the layout its unfold draws commits nothing", () => {
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        direction="row"
+        renderTile={(tile) => (
+          <button type="button" data-tile-rail={tile.key}>
+            {tile.key}
+          </button>
+        )}
+        tiles={abc}
+        sizes={[30, 30, 40]}
+        drawnSizes={[45, 45, 10]}
+        railKeys={new Set(["c"])}
+        onSizesCommit={commit}
+      />,
+    );
+    fireEvent.pointerDown(screen.getByRole("button", { name: "c" }));
+    act(() => resizeProbe.changed?.({ a: 40, b: 30, c: 30 }));
+    expect(commit).not.toHaveBeenCalled();
+  });
+
   it("a divider drag beside a rail commits the two dragged shares only", () => {
     const commit = vi.fn();
     render(

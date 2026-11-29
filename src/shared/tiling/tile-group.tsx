@@ -170,6 +170,8 @@ export function TileGroup<T extends TileLike>({
     };
   }, [resizeIdentity]);
   const beginUserResize = (event: { target: EventTarget; currentTarget: EventTarget }) => {
+    // A press on a rail unfolds it: the layout it changes is drawn, never the person's.
+    if (event.target instanceof Element && event.target.closest("[data-tile-rail]")) return;
     dividerRef.current = dividerIndex(event.currentTarget, event.target);
     userResizingRef.current = true;
     if (userResizeEndRef.current) return;
