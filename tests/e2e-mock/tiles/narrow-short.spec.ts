@@ -73,6 +73,13 @@ test("past the floor the smallest tile folds to a rail, stays mounted and unfold
   await expect(rail).toContainText("ws-a.md");
   await expect(host.body("ws-a")).toBeHidden();
 
+  // The app lays the host over the page in a layer that takes no input; the rail opts back in,
+  // so a real click still reaches it.
+  await page.locator("[data-tile-host]").evaluate((host) => {
+    host.parentElement!.style.pointerEvents = "none";
+  });
+  expect(await rail.evaluate((el) => getComputedStyle(el).pointerEvents)).toBe("auto");
+
   // Unfolded in a window still too narrow, it stays open and the next smallest folds instead.
   await rail.click();
   await expect(rail).toHaveCount(0);
