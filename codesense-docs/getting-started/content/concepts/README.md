@@ -18,6 +18,7 @@ CodeSense MCP tools. Each concept names the tools that show or change it._
 | Cancel a queued or running routine run | `routine_runs`, `routine_cancel`, `routine_run` | [Cancel one run](../arc-g-routines/index.html#cancel-run) |
 | Design an agent team | `agent_preview`, `agent_create`, `role_save` | [Agent design](../arc-e-agents/agent-design.html) |
 | Nest teams and declare shared content | `set_team_parent`, `list_orgs_teams` | [Teams and inheritance](../arc-b-model/teams.html#set-team-parent) |
+| Declare what a team does, its lead and its views; read every team's declaration and running leads | `agent_team_list`, `agent_team_get` | [Declare a team](../arc-b-model/declare-a-team.html) |
 | Sync context with git | `context_repo_status`, `report_context_sync` | [Agent-driven git](../arc-k-sync/agent-driven-git.html) |
 | Add a machine | `save_machine`, `connect_machine` | [Machine setup](../arc-d-terminals-and-machines/setup-machine.html) |
 | Share a dashboard | `codesense_search_tools`, `codesense_get_tool_schema` | [Sharing dashboards](../handbook/concepts/dashboards.md) |

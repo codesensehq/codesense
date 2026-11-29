@@ -126,13 +126,15 @@ revision: 1</code></pre>
           <li><code>views</code>: <code>story_page</code>, <code>agent_page</code>,
             <code>landing_page</code> and the lead's views in <code>lead</code>. Each is a
             pane id (the page at <code>&lt;team&gt;/panes/&lt;id&gt;.html</code>) or a path
-            relative to the team folder. The pane id <code>pipeline</code> in
-            <code>lead</code> is the lead's Pipeline view.</li>
+            relative to the team folder, by the rule <code>teams.yml</code> pages follow:
+            no <code>..</code>, no absolute path and no hidden file or folder. The pane id
+            <code>pipeline</code> in <code>lead</code> is the lead's Pipeline view. A view
+            key this build doesn't know is kept but not checked.</li>
           <li><code>origin</code>: where the team came from: <code>shipped</code>,
             <code>pack</code> or <code>user</code>. <code>revision</code> goes up with each
             change.</li>
-          <li><code>members</code>: the team's agents by id. Leave it out and every saved
-            agent in the team is a member.</li>
+          <li><code>members</code>: the team's agents by id, taken as written. Leave it
+            out and every unarchived saved agent in the team is a member.</li>
         </ul>
         <p>
           A key this build doesn't know is kept as it is, so a file a newer build wrote
@@ -149,12 +151,14 @@ revision: 1</code></pre>
         </p>
         <ul>
           <li>the file can't be read as YAML, or misses <code>title</code> or
-            <code>lead</code>;</li>
+            <code>lead</code>, or its <code>title</code> is blank;</li>
+          <li><code>config/team.yaml</code> is a link that leads out of the team folder,
+            or a broken link;</li>
           <li><code>lead.agent</code> is missing, names no saved agent, or names an
             archived one;</li>
           <li><code>handles</code> is empty;</li>
           <li>a view leaves the team folder, by <code>..</code>, an absolute path or a
-            symlink that points outside;</li>
+            symlink that points outside, or names a hidden file or folder;</li>
           <li><code>version</code> is newer than this build reads.</li>
         </ul>
       </section>
@@ -164,9 +168,14 @@ revision: 1</code></pre>
         <h2>A team with no file yet</h2>
         <p>
           A synced team with no <code>config/team.yaml</code> is listed from its
-          <code>teams.yml</code> row: its name as the title, its source repos, and every
-          saved agent in it as a member. It carries the mark <em>No team file yet; gets
-          work for owner/repo</em>, naming its source repos.
+          <code>teams.yml</code> row: its name as the title, its source repos, its parent
+          team, and every unarchived saved agent in it as a member. Its
+          <code>landing_page</code>, <code>agent_page</code> and <code>story_page</code>
+          are its views, relative to the team's <code>content/</code> folder as in
+          <code>teams.yml</code>, where a declaration's views are relative to the team
+          folder; <code>agent_team_get</code> says which with <code>viewsBase</code>. It
+          carries the mark <em>No team file yet; gets work for owner/repo</em>, naming its
+          source repos.
         </p>
       </section>
 
@@ -182,9 +191,15 @@ revision: 1</code></pre>
               one team in full, with its <code>views</code> and <code>starters</code>.</li>
           </ul>
           <p>
-            A running lead is a live session of the lead agent that started its work item.
-            A session a teammate launched inside that work item is not one, and nothing is
-            matched by name. Both tools only read.
+            A running lead is a session of the lead agent in a work item that hasn't exited
+            or crashed. One on a machine that isn't connected now still counts, since it
+            may still run there. A session that a running session of the same lead agent
+            launched inside its work item is not one; a lead the Foreman launched, or one
+            an ended predecessor launched, is. Nothing is matched by name. Check
+            <code>valid</code> before using a row: <code>leadAgent</code> is the declared
+            lead, valid or not. When the session list can't be read,
+            <code>runningLeads</code> is <code>null</code> with
+            <code>runningLeadsReason</code>, not an empty list. Both tools only read.
           </p>
           <p style="color: var(--cs-muted-fg); margin-top: 8px">
             Live schemas are in <a href="../mcp-explorer.html#arc/B">mcp-explorer</a>.
