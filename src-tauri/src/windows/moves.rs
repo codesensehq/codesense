@@ -69,6 +69,8 @@ pub mod reason {
     pub const TIMEOUT: &str = "timeout";
     pub const NO_ACK: &str = "no_ack";
     pub const WINDOW_FAILED: &str = "window_failed";
+    /// Window membership is frozen for a quit or a profile switch.
+    pub const FROZEN: &str = "frozen";
 }
 
 /// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
@@ -298,6 +300,9 @@ pub fn move_item(
     tiles_on: bool,
 ) -> MoveStart {
     let mut locked = registry.locked();
+    if Locked::frozen(&locked).is_some() {
+        return refused(reason::FROZEN);
+    }
     if Locked::item_owner(&locked, key) != caller {
         return refused(reason::STALE);
     }
@@ -565,7 +570,6 @@ pub fn window_gone(host: &impl MoveHost, registry: &WindowRegistry, label: &str)
 
 /// Aborts every move in flight with `why`, under the caller's lock. Returns the windows
 /// to destroy once the caller releases it. Quit and profile switch call it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn abort_all_moves_locked(
     locked: &mut Locked<'_>,
     host: &impl MoveHost,
@@ -579,6 +583,7 @@ pub fn abort_all_moves_locked(
 }
 
 /// Aborts every move in flight with `why`.
+// The profile switch calls it.
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn abort_all_moves(host: &impl MoveHost, registry: &WindowRegistry, why: &str) {
     let mut locked = registry.locked();

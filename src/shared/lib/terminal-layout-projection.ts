@@ -67,6 +67,9 @@ export interface ProjectedWorkspace {
   /** The workspace's Hidden tabs (Background entries the user hid), in order:
    *  still running, or ended — kept listed, with its exit, until the user acts. */
   hiddenTabs: TerminalTab[];
+  /** The workspace's tabs moved into a tile (tagged {@link TILE_TAG}), in order: still running
+   *  under this workspace, shown in no strip or tray. Absent when it has none. */
+  tiledTabs?: TerminalTab[];
   active: string | undefined;
   grid: ProjectedGrid;
   descriptor: TerminalWorkspaceDescriptor;
@@ -96,6 +99,9 @@ export interface TerminalLayoutProjection {
   /** The remote tabs a workspace's grid panes, per workspace key — the part of
    *  its one grid This Mac's host cannot hold (it panes only its own tabs). */
   grids?: Record<string, ViewerGrid>;
+  /** Whether tiles are on: only then does a {@link TILE_TAG} entry leave its workspace's
+   *  Hidden tabs for its tile. */
+  tiles?: boolean;
 }
 
 /** The viewer-held part of a workspace's grid: its paned remote tabs, each
@@ -144,7 +150,9 @@ export type LayoutInput =
   | { kind: "viewer-grids"; grids: Record<string, ViewerGrid> }
   /** The host answered a respawn in place with the tab's entry (live again):
    *  applied at once, ahead of the host's announcement of it. */
-  | { kind: "respawned"; entry: TerminalTabEntry };
+  | { kind: "respawned"; entry: TerminalTabEntry }
+  /** Tiles are on (or off) this session. */
+  | { kind: "tiles"; on: boolean };
 
 /** `applied` — the projection moved; `stale` — an old or duplicate input,
  *  dropped; `resync` — the viewer missed changes (an unknown member, a new
@@ -237,6 +245,12 @@ function sameTabs(a: readonly TerminalTab[], b: readonly TerminalTab[]): boolean
  *  a tab entry it means nothing, and every Hide stamps it again. */
 export const USER_HIDDEN_TAG = "hidden";
 
+/** The tag a viewer stamps on an entry it moved into a tile; its value is the id of the
+ *  workspace the tab came from, which stays its home. With tiles on the entry is in no strip or
+ *  tray, only its tile; with tiles off it reads as a Hidden tab of its home, so it is never live
+ *  with nothing on screen to show and end it. */
+export const TILE_TAG = "tile";
+
 /** Whether a remote member's workspace may show under `key`: its descriptor
  *  names the same org and team the key carries, so a workspace id shared by
  *  two teams never shows one team's remote tabs in the other's. */
@@ -270,6 +284,7 @@ function projectWorkspace(
   prev: ProjectedWorkspace | undefined,
   focus: string | undefined,
   viewerGrid: ViewerGrid | undefined,
+  tiles: boolean,
 ): ProjectedWorkspace | undefined {
   const held = hosts.flatMap((host) => {
     const layout = host.workspaces[key];
@@ -280,18 +295,28 @@ function projectWorkspace(
   });
   if (held.length === 0) return undefined;
   const prevById = new Map(
-    [...(prev?.tabs ?? []), ...(prev?.hiddenTabs ?? [])].map((t) => [t.id, t]),
+    [...(prev?.tabs ?? []), ...(prev?.hiddenTabs ?? []), ...(prev?.tiledTabs ?? [])].map((t) => [
+      t.id,
+      t,
+    ]),
   );
-  const shown = (placement: TerminalTabEntry["placement"]) =>
+  // Only this Mac's entries move into its tiles: a remote one tagged by another client's tiles
+  // reads by its placement here.
+  const tiled = (host: MemberLayout, entry: TerminalTabEntry) =>
+    tiles && host.target.member.slot !== "remote" && TILE_TAG in entry.tags;
+  const shown = (placement: TerminalTabEntry["placement"] | "tile") =>
     held.flatMap(({ host, layout, entries }) =>
       entries
         .filter(
           (entry) =>
-            entry.placement === placement &&
             !host.dismissed.includes(entry.session) &&
-            // A Hidden tab stays listed once its process ends, marked ended or
-            // crashed, until the user restores, restarts or dismisses it.
-            (placement === "tab" || USER_HIDDEN_TAG in entry.tags),
+            (placement === "tile"
+              ? tiled(host, entry)
+              : entry.placement === placement &&
+                !tiled(host, entry) &&
+                // A Hidden tab stays listed once its process ends, marked ended or
+                // crashed, until the user restores, restarts or dismisses it.
+                (placement === "tab" || USER_HIDDEN_TAG in entry.tags || TILE_TAG in entry.tags)),
         )
         .map((entry) =>
           toTab(entry, prevById.get(entry.session), host, layout.tabDirs?.[entry.session]),
@@ -306,6 +331,13 @@ function projectWorkspace(
       : prev && sameTabs(prev.hiddenTabs, nextHidden)
         ? prev.hiddenTabs
         : nextHidden;
+  const nextTiled = shown("tile");
+  const tiledTabs =
+    nextTiled.length === 0
+      ? undefined
+      : prev?.tiledTabs && sameTabs(prev.tiledTabs, nextTiled)
+        ? prev.tiledTabs
+        : nextTiled;
   const ids = new Set(tabs.map((t) => t.id));
   // This viewer's own focus first; a workspace no viewer focused yet shows
   // its first tab.
@@ -345,13 +377,14 @@ function projectWorkspace(
     prev &&
     prev.tabs === tabs &&
     prev.hiddenTabs === hiddenTabs &&
+    prev.tiledTabs === tiledTabs &&
     prev.active === active &&
     prev.grid === grid &&
     prev.descriptor === descriptor
   ) {
     return prev;
   }
-  return { tabs, hiddenTabs, active, grid, descriptor };
+  return { tabs, hiddenTabs, ...(tiledTabs ? { tiledTabs } : {}), active, grid, descriptor };
 }
 
 /** A member's key in the projection's records. */
@@ -483,7 +516,14 @@ function reproject(
   const shown = shownMembers(members);
   let byKey = prev.byKey;
   for (const key of keys) {
-    const next = projectWorkspace(shown, key, prev.byKey[key], focus[key], grids[key]);
+    const next = projectWorkspace(
+      shown,
+      key,
+      prev.byKey[key],
+      focus[key],
+      grids[key],
+      prev.tiles ?? false,
+    );
     if (next === prev.byKey[key]) continue;
     if (byKey === prev.byKey) byKey = { ...prev.byKey };
     if (next) byKey[key] = next;
@@ -624,6 +664,17 @@ export function applyLayoutInput(
   input: LayoutInput,
   now: number = Date.now(),
 ): { next: TerminalLayoutProjection; outcome: LayoutApplyOutcome } {
+  if (input.kind === "tiles") {
+    if ((prev.tiles ?? false) === input.on) return { next: prev, outcome: "stale" };
+    const next = { ...prev, tiles: input.on };
+    return {
+      next: {
+        ...next,
+        byKey: reproject(next, next.members, affectedKeys(next, Object.values(next.members))),
+      },
+      outcome: "applied",
+    };
+  }
   const current = prev.grids ?? {};
   if (input.kind === "viewer-grid" || input.kind === "viewer-grids") {
     let grids: Record<string, ViewerGrid>;
@@ -674,7 +725,10 @@ export function applyLayoutInput(
 
 function applyMemberInput(
   prev: TerminalLayoutProjection,
-  input: Exclude<LayoutInput, { kind: "viewer-grid" } | { kind: "viewer-grids" }>,
+  input: Exclude<
+    LayoutInput,
+    { kind: "viewer-grid" } | { kind: "viewer-grids" } | { kind: "tiles" }
+  >,
   now: number,
 ): { next: TerminalLayoutProjection; outcome: LayoutApplyOutcome } {
   if (input.kind === "private-retired") {
@@ -796,6 +850,7 @@ function applyMemberInput(
         byKey,
         focus: prev.focus ?? {},
         grids: prev.grids ?? {},
+        ...(prev.tiles ? { tiles: true } : {}),
       },
       outcome: incomplete ? "resync" : "applied",
     };
@@ -997,6 +1052,21 @@ export function holdersOfSession(projection: TerminalLayoutProjection, session: 
 export function heldRemotely(projection: TerminalLayoutProjection, session: string): boolean {
   return holdersOfSession(projection, session).some(
     (key) => projection.members[key].target.member.slot === "remote",
+  );
+}
+
+/** Whether a local member's entry for `session` carries `tag`: the tags this Mac sets. */
+export function sessionHasTag(
+  projection: TerminalLayoutProjection,
+  session: string,
+  tag: string,
+): boolean {
+  return Object.values(projection.members).some(
+    (member) =>
+      member.target.member.slot !== "remote" &&
+      Object.values(member.workspaces).some((ws) =>
+        ws.tabs.some((t) => t.session === session && tag in t.tags),
+      ),
   );
 }
 

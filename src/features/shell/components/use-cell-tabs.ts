@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * A window's tabs per tile cell, for the tile host mount: each cell's ordered tabs and the one it
- * shows, and the tab bar's actions on them. These are the tiles' own tabs, not the viewer's.
+ * shows (`tile-cell-tabs.ts`), and the tab bar's actions on them. These are the tiles' own tabs,
+ * not the viewer's.
  *
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
  * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
@@ -13,6 +14,7 @@ import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { parseTeamKey } from "@/shared/lib/team-key";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
   activateTab,
   closeTab,
@@ -24,7 +26,6 @@ import {
 
 import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
 
-const NO_TABS: CellTabsMap = new Map();
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
 
 /** Where an HTML file's frame reports its unread badge, by tile key. */
@@ -38,7 +39,14 @@ export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
 } {
-  const [cells, setCells] = useState(NO_TABS);
+  const cells = useTileCellTabs((s) => cellsOfTeam(s.byTeam, teamKey ?? ""));
+  const update = useTileCellTabs((s) => s.update);
+  const setCells = useCallback(
+    (change: (cells: CellTabsMap) => CellTabsMap) => {
+      if (teamKey) update(teamKey, change);
+    },
+    [teamKey, update],
+  );
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
@@ -70,7 +78,7 @@ export function useCellTabs(teamKey: string | null): {
       identityOf: identityOfTab,
       menuOf: menuOfTab,
     }),
-    [cells, badges, orgSlug, teamName],
+    [cells, setCells, badges, orgSlug, teamName],
   );
   return { view, reportBadge };
 }
