@@ -7033,26 +7033,33 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
     }
 }
 
-/// The work item a remote launch records: the one its record carries (a restore, or a
-/// receipt written after it was settled), else [`crate::work_item::resolve_for_launch`]
-/// with its launcher's (none from the Foreman, which spans work items). A restore whose tab recorded none keeps none, like a local one.
-fn remote_work_item(
-    inner: &Inner,
-    record: &super::pty_layout::RemoteShellRecord,
-) -> Option<crate::work_item::WorkItemId> {
-    let launcher = record
-        .identity
-        .launched_by
-        .as_deref()
+/// The launcher a launch recorded as `launched_by`, for the mint rule: its registry
+/// entry's work item and whether it is the Foreman, through
+/// [`crate::work_item::Launcher::of`].
+fn mint_launcher<'a>(
+    inner: &'a Inner,
+    launched_by: Option<&str>,
+) -> crate::work_item::Launcher<'a> {
+    launched_by
         .and_then(|launcher| inner.by_handle.get(launcher))
         .map_or(crate::work_item::Launcher::NONE, |entry| {
             crate::work_item::Launcher::of(
                 entry.work_item.as_ref(),
                 entry.agent_revision.as_deref(),
             )
-        });
+        })
+}
+
+/// The work item a remote launch records: the one its record carries (a restore, or a
+/// receipt written after it was settled), else [`crate::work_item::resolve_for_launch`]
+/// with its launcher's (none from the Foreman, which spans work items). A restore whose
+/// tab recorded none keeps none, like a local one.
+fn remote_work_item(
+    inner: &Inner,
+    record: &super::pty_layout::RemoteShellRecord,
+) -> Option<crate::work_item::WorkItemId> {
     crate::work_item::resolve_for_launch(
-        launcher,
+        mint_launcher(inner, record.identity.launched_by.as_deref()),
         record.agent.is_some(),
         match (&record.identity.work_item, record.identity.restoring) {
             (Some(kept), _) => crate::work_item::LaunchKind::Restoring(Some(kept)),
@@ -7063,8 +7070,9 @@ fn remote_work_item(
 }
 
 /// Settle the work item of `handle`'s tab, opened for its caller now, once it names an
-/// agent: its launcher's, else (no launcher work item, or the Foreman's) a new one. A tab that names none, already has one, or came
-/// back from a restore is left alone. True when the work item was set.
+/// agent: its launcher's, else (no launcher work item, or the Foreman's) a new one. A tab
+/// that names none, already has one, or came back from a restore is left alone. True when
+/// the work item was set.
 fn settle_opened_tab_work_item(inner: &mut Inner, handle: &str) -> bool {
     let Some(entry) = inner.by_handle.get(handle) else {
         return false;
@@ -7072,19 +7080,8 @@ fn settle_opened_tab_work_item(inner: &mut Inner, handle: &str) -> bool {
     if !entry.opened_tab || entry.work_item.is_some() || !LaunchEntry::names_an_agent(entry) {
         return false;
     }
-    let launcher = entry
-        .meta
-        .launched_by
-        .as_deref()
-        .and_then(|launcher| inner.by_handle.get(launcher))
-        .map_or(crate::work_item::Launcher::NONE, |launcher| {
-            crate::work_item::Launcher::of(
-                launcher.work_item.as_ref(),
-                launcher.agent_revision.as_deref(),
-            )
-        });
     let work_item = crate::work_item::resolve_for_launch(
-        launcher,
+        mint_launcher(inner, entry.meta.launched_by.as_deref()),
         true,
         crate::work_item::LaunchKind::Fresh,
     );

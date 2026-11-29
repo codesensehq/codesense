@@ -292,7 +292,11 @@ fn an_agent_the_foreman_launches_mints_and_its_worker_inherits() {
     worker.request_id = uuid::Uuid::new_v4();
     worker.identity.launched_by = Some("story-lead".into());
     state.reserve_remote_shell(worker).unwrap();
-    assert_eq!(state.work_item("remote-worker"), Some(story.clone()), "its lead's remote worker inherits");
+    assert_eq!(
+        state.work_item("remote-worker"),
+        Some(story.clone()),
+        "its lead's remote worker inherits"
+    );
 
     // A plain shell the Foreman opens still gets none.
     state.register_opened_tab("foreman-shell", "s-foreman-shell", Some("s-foreman"));
