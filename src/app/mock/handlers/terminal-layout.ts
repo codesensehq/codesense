@@ -284,6 +284,14 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
     if (stream !== undefined)
       events.emit(`pty-output-stream-${stream}`, { data: text, seq: output(session).length });
   };
+  // A command a test starts in a shell (null: back at its prompt), over the world's processes, so
+  // a close's running-job ask has something to name.
+  const ran = new Map<string, string | null>();
+  (
+    globalThis as { __mockTerminalRun?: (session: string, command: string | null) => void }
+  ).__mockTerminalRun = (session, command) => {
+    ran.set(session, command);
+  };
   // Each session's PTY size and how many times it changed.
   const sizeOf = new Map<string, { cols: number; rows: number; resizeGen: number }>();
   const sizeFor = (session: string) => sizeOf.get(session) ?? { cols: 80, rows: 24, resizeGen: 0 };
@@ -499,7 +507,7 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
       (args.ptyIds as unknown[]).map((id) => {
         const session = reference(id, "session");
         return {
-          foreground: processes[session] ?? null,
+          foreground: ran.has(session) ? (ran.get(session) ?? null) : (processes[session] ?? null),
           background: [],
         };
       }),

@@ -273,6 +273,7 @@ import {
   reconcileMosaic,
   leafWorkspaceIds,
   pruneLeaf,
+  appendLeaf,
   setNodeSizes,
   splitAt,
   moveLeaf,
@@ -2021,11 +2022,35 @@ function tileMosaicRoot(
   orderedWorkspaceIds: string[],
 ): MosaicNode | null {
   if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
-  const tiles = leafWorkspaceIds(layout.root).filter((id) => {
+  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tileLeavesOf(s, layout.root)]);
+}
+
+/** The leaves of `root` that are tiles rather than workspaces: a doc or an agent always, a bare
+ *  key only while its shell is tiled. */
+function tileLeavesOf(s: ViewerState, root: MosaicNode | null): string[] {
+  return leafWorkspaceIds(root).filter((id) => {
     const kind = tileKindOf(id);
     return kind !== null && (kind !== "shell" || selectTerminalPlace(s, id) === "tile");
   });
-  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tiles]);
+}
+
+const tileRootMemo = new Map<
+  string,
+  { layout: ForegroundLayout | undefined; ids: string; byKey: unknown; root: MosaicNode | null }
+>();
+
+/** The tree the tile host draws for `teamKey`'s active foreground: the stored tree with its
+ *  tiles, or the preset's arrangement of the workspaces when none is stored. The same reference
+ *  while the layout, the workspaces and the terminal layout it reads are unchanged. */
+export function selectForegroundTileRoot(s: ViewerState, teamKey: string): MosaicNode | null {
+  const slot = activeForegroundSlot(s, teamKey);
+  const ids = slot.tileIds.join("\u0000");
+  const byKey = s.terminalLayout.byKey;
+  const hit = tileRootMemo.get(teamKey);
+  if (hit && hit.layout === slot.layout && hit.ids === ids && hit.byKey === byKey) return hit.root;
+  const root = tileMosaicRoot(s, defaultForegroundLayout(slot.layout), slot.tileIds);
+  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, root });
+  return root;
 }
 
 // ---------------------------------------------------------------------------
@@ -2190,7 +2215,7 @@ export function activeForegroundSlot(state: ForegroundSlotState, teamKey: string
 /** Saves the arrangement `teamKey`'s active foreground shows to its group file, made by
  *  `gesture` (the tiles flag on; `layout-store-client.ts`). */
 function saveActiveForeground(
-  state: ForegroundSlotState,
+  state: ViewerState,
   teamKey: string,
   gesture?: KitOp,
   root?: MosaicNode | null,
@@ -2200,22 +2225,38 @@ function saveActiveForeground(
     { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) },
     root !== undefined
       ? root
-      : effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
+      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
     gesture,
   );
 }
 
 /** Saves each foreground slot `teamKey` holds, flat and per rail, to its group file. */
-function saveForegroundSlots(state: ForegroundSlotState, teamKey: string) {
+function saveForegroundSlots(state: ViewerState, teamKey: string) {
   const rails = Object.keys(state.foregroundLayoutByRail[teamKey] ?? {});
   const held = state.foregroundLayout[teamKey] === undefined ? rails : [null, ...rails];
   for (const railKey of held) {
     const slot = foregroundSlotForRail(state, teamKey, railKey);
     saveLayout(
       { kind: "foreground", teamKey, railKey },
-      effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
+      tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
     );
   }
+}
+
+/** A preset's arrangement of the workspaces with the tiles `root` holds after it, or null (derived
+ *  on read, as before) when it holds none. */
+function presetWithTiles(
+  s: ViewerState,
+  root: MosaicNode | null,
+  preset: ForegroundLayout,
+  workspaceIds: string[],
+): MosaicNode | null {
+  const tiles = tileLeavesOf(s, root);
+  if (tiles.length === 0) return null;
+  return tiles.reduce<MosaicNode | null>(
+    (tree, key) => appendLeaf(tree, key),
+    effectiveMosaicRoot(preset, workspaceIds),
+  );
 }
 
 /** SW-EW-40: rebuild the per-team rail-key index from the SAME grouping the tray
@@ -3121,6 +3162,10 @@ export interface ViewerState {
   expandWorkspace: (teamKey: string, workspaceId: string) => void;
   /** SW-EW-4 AC-2: set the layout-switcher preset (syncs `direction`, leaves expanded). */
   setForegroundPreset: (teamKey: string, preset: LayoutPreset) => void;
+  /** Prunes the tile leaf `leafId` (a doc, an agent or a terminal moved into a tile) from
+   *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
+   *  close is `closeWorkspace`'s, so this leaves it. */
+  closeForegroundTile: (teamKey: string, leafId: string) => void;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
    *  direction-sync / custom-root reset / zoom-clear / persist logic stays in one
@@ -8112,7 +8157,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Materialize the tree FIRST (root is null on the default preset — derives
     // from preset/direction) and BEFORE any membership swap, so `F` is still in
     // it. This is the placeWorkspaceTile idiom.
-    const current = effectiveMosaicRoot(base, slot.tileIds);
+    const current = tileMosaicRoot(state, base, slot.tileIds);
     const focusedWs = state.workspaces[teamKey]?.find((w) => w.id === focusedId);
     const canReplace =
       !!focusedId &&
@@ -8419,13 +8464,29 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // SW-EW-17: choosing a preset RESETS any custom mosaic — the arrangement is
       // re-derived from the preset at render (root null → flat/grid).
       // Its sizes go too, so a preset always lays out evenly.
+      const reset = { ...base, preset, direction, root: null, sizes: [] };
       return {
-        ...slot.write({ ...base, preset, direction, root: null, sizes: [] }),
+        ...slot.write({ ...reset, root: presetWithTiles(s, base.root, reset, slot.tileIds) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
     get().persistState();
     saveActiveForeground(get(), teamKey);
+  },
+
+  closeForegroundTile: (teamKey, leafId) => {
+    let closed = false;
+    set((s) => {
+      const slot = activeForegroundSlot(s, teamKey);
+      const base = defaultForegroundLayout(slot.layout);
+      if (base.root == null || slot.tileIds.includes(leafId)) return {};
+      if (!leafWorkspaceIds(base.root).includes(leafId)) return {};
+      closed = true;
+      return slot.write({ ...base, root: pruneLeaf(base.root, leafId) });
+    });
+    if (!closed) return;
+    get().persistState();
+    saveActiveForeground(get(), teamKey, { op: "close", leafId });
   },
 
   setEpicReposOpen: (workspaceId, open) => {
@@ -9085,7 +9146,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     const wsId = workspaceId ?? activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
     const tabs = selectWorkspaceTabs(s, teamKey, wsId);
     const shown = tabs.find((t) => t.id === tabId);
-    const removed = shown ?? selectHiddenTerminalTabs(s, teamKey, wsId).find((t) => t.id === tabId);
+    const removed =
+      shown ??
+      selectHiddenTerminalTabs(s, teamKey, wsId).find((t) => t.id === tabId) ??
+      // A tab moved into a tile, which its tile's close ends.
+      projectedWorkspace(s, teamKey, wsId)?.tiledTabs?.find((t) => t.id === tabId);
     if (!removed || closingSessions.has(tabId)) {
       return opts.throwOnError
         ? Promise.reject(
@@ -10016,6 +10081,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // back, so it never shows in two places.
     const undo = () => {
       useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
+      // The new tile its caller placed for it goes too, so a retry places it again.
+      if (cell === tileKey) get().closeForegroundTile(teamKey, tileKey);
       if (onlyTab)
         get().reopenSoftClosedWorkspace(teamKey, home.workspaceId, undefined, {
           keepLayout: true,

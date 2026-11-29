@@ -57,6 +57,19 @@ A shortcut you set in **Settings → Shortcuts** can also hold <kbd>⌃</kbd> wi
 
 With tiles on, a workspace and its terminals can open in a window of their own, and keep running when they move: see [Windows](windows.md).
 
+### Terminals in tiles
+
+With tiles on, the tile host draws every terminal, so each terminal has a single pane on screen. That holds whether it sits in a workspace or in a tile of its own. Moving a tab into a tile moves that pane; the program keeps running.
+
+Closing a tile's tab works the way the tab's kind suggests:
+
+- **A shell** ends. If a job is running, CodeSense names it and asks first. **Cancel** keeps the tile, the tab and the program. If CodeSense can't tell what is running, it asks anyway.
+- **An agent** keeps running and goes back to its workspace's **Hidden** tabs, where you can bring it back. Use **Stop…** to end it.
+
+A tile emptied by its last close leaves the layout.
+
+A terminal moves into a tile only in the main window, until terminals can move between windows. In another window the move is refused, with a note saying why.
+
 ## Over the terminal
 
 Four tools float over the focused terminal tile, so you can look at an agent's work without leaving its terminal. Each one belongs to the tile's active tab. Turn them on with the shortcut or from the tile's **View options** menu.
