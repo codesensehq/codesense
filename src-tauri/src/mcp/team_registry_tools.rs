@@ -8,6 +8,7 @@ use rmcp::schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use super::session_list::SessionListRow;
 use crate::team_registry::{running_leads, LiveSession, TeamEntry, TeamViews};
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -31,27 +32,41 @@ pub(crate) async fn live_sessions(app: &tauri::AppHandle) -> Vec<LiveSession> {
         }
     };
     let launch = app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>();
-    rows.into_iter()
+    sessions_of(&rows, |handle| {
+        launch
+            .as_ref()
+            .and_then(|launch| launch.work_item(handle))
+            .map(|id| id.to_string())
+    })
+}
+
+/// Session rows as running-lead candidates, each with the work item `work_item` gives its
+/// handle.
+pub(crate) fn sessions_of(
+    rows: &[SessionListRow],
+    work_item: impl Fn(&str) -> Option<String>,
+) -> Vec<LiveSession> {
+    rows.iter()
         .map(|row| LiveSession {
-            work_item: launch
-                .as_ref()
-                .and_then(|launch| launch.work_item(&row.handle))
-                .map(|id| id.to_string()),
-            session: Some(row.id),
-            agent: row.agent,
+            work_item: work_item(&row.handle),
+            session: Some(row.id.clone()),
+            agent: row.agent.clone(),
             org: row.team.as_ref().map(|t| t.org.clone()),
-            team: row.team.map(|t| t.team),
-            launched_by: row.launched_by,
-            state: Result::ok(serde_json::to_value(row.state))
+            team: row.team.as_ref().map(|t| t.team.clone()),
+            launched_by: row.launched_by.clone(),
+            state: Result::ok(serde_json::to_value(&row.state))
                 .and_then(|v| Value::as_str(&v).map(str::to_string))
                 .unwrap_or_default(),
-            handle: row.handle,
+            handle: row.handle.clone(),
         })
         .collect()
 }
 
 /// One entry as the tools return it: the entry and its running leads.
-fn with_leads(entry: &TeamEntry, sessions: &[LiveSession]) -> serde_json::Map<String, Value> {
+pub(crate) fn with_leads(
+    entry: &TeamEntry,
+    sessions: &[LiveSession],
+) -> serde_json::Map<String, Value> {
     let leads = entry
         .lead_agent
         .as_deref()

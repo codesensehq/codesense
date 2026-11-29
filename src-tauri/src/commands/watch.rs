@@ -1384,6 +1384,7 @@ pub fn register_worktree_move_watch<R: tauri::Runtime>(
                     crate::live_hub::agent_definitions::note_path(
                         &app, principal, &team_dir, &org, team, &path,
                     );
+                    crate::live_hub::teams::note_path(&app, &team_dir, &path);
                 }
                 crate::commands::content_engine::handle_story_move_event(&app, event_path);
                 // SW-XS-20: a parent team's file changed — the active child

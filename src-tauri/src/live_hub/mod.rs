@@ -23,6 +23,7 @@ pub mod run_review;
 #[cfg(test)]
 mod spend_offlock_tests;
 pub mod stories;
+pub mod teams;
 #[cfg(test)]
 mod tests;
 pub mod view_key;
@@ -61,6 +62,8 @@ const FILES: u8 = 64;
 const INBOX: u8 = 2;
 const HOSTS: u8 = 4;
 const FOOTPRINT: u8 = 8;
+/// Re-read the team registry: a team's declaration changed.
+const TEAMS: u8 = 128;
 /// What woke a rebuild, kept apart from the dirty flags so `next_batch` flags stay exact.
 /// Activity is the churn of an agent's own state: `terminal-status-update`,
 /// `agent-state-changed` and `agents-changed`. Every other source is `CAUSE_OTHER`.
@@ -181,6 +184,7 @@ struct Model {
     /// The active team when `rows` were built: a call-time read's team fallback.
     active_team: Option<crate::commands::dashboard_launch::LaunchTeam>,
     agent_definitions: agent_definitions::Registry,
+    teams: teams::Registry,
     configuration: configuration::Registry,
     processes: BTreeMap<String, String>,
     agent_rows: Vec<agent_list::AgentListRow>,
@@ -860,7 +864,7 @@ pub fn start(app: &tauri::AppHandle) {
         {
             log::warn!("agent marks: {error}");
         }
-        hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS);
+        hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS | TEAMS);
         let host = AppInboxHost {
             app: handle.clone(),
         };
@@ -880,6 +884,10 @@ pub fn start(app: &tauri::AppHandle) {
             }
             if flags & DEFINITIONS != 0 {
                 refresh_definitions(&handle).await;
+            }
+            // A definitions change can save or archive a lead, or sync or remove a team.
+            if flags & (TEAMS | DEFINITIONS) != 0 {
+                teams::refresh(&handle).await;
             }
             if flags & REBUILD != 0 {
                 if let Err(e) = rebuild(&handle, cause).await {
@@ -1885,10 +1893,17 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         deltas.extend(project_agent_views(&mut model)?);
         let Model {
             agent_definitions,
+            teams,
+            rows,
+            work_items,
             projections,
             ..
         } = &mut *model;
         deltas.extend(agent_definitions.project(projections)?);
+        let sessions = crate::mcp::team_registry_tools::sessions_of(rows, |handle| {
+            work_items.get(handle).cloned()
+        });
+        deltas.extend(teams.project(projections, &sessions)?);
         deltas
     };
     // Committed revisions must reach subscribers even when best-effort cleanup fails.
