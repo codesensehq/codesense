@@ -26,6 +26,7 @@ import {
   resolveOpeningWorkspaceId,
   selectActiveTerminalTab,
   selectHeldTerminalOpens,
+  selectSessionHome,
   selectMinimizedTerminalTabIndex,
   selectTerminalTabIndex,
   selectRunningTerminalTabIndex,
@@ -185,6 +186,51 @@ export function toggleStoryHudShownAction(workspaceId: string): void {
  *  sentinel when it has none — stable identity either way). */
 export function useWorkspaceTabsSlice(teamKey: string, workspaceId: string): TerminalTab[] {
   return useViewerStore((s) => selectWorkspaceTabs(s, teamKey, workspaceId));
+}
+
+/** The tab bound to `sessionId` wherever it runs (shown, Hidden, minimized or tiled). */
+export function useSessionTab(sessionId: string): TerminalTab | undefined {
+  return useViewerStore((s) => selectSessionHome(s, sessionId)?.tab);
+}
+
+/** The team whose workspace `sessionId`'s tab belongs to. */
+export function useSessionTeamKey(sessionId: string): string | undefined {
+  return useViewerStore((s) => selectSessionHome(s, sessionId)?.teamKey);
+}
+
+/** The workspace record `sessionId`'s tab belongs to (its minimized record for a minimized
+ *  home), or undefined for a tab whose home is gone. */
+export function useSessionHomeWorkspace(sessionId: string): Workspace | undefined {
+  return useViewerStore((s) => selectSessionHome(s, sessionId)?.workspace);
+}
+
+/** The id of the workspace `sessionId`'s tab belongs to, with a record or without one. */
+export function useSessionHomeWorkspaceId(sessionId: string): string | undefined {
+  return useViewerStore((s) => selectSessionHome(s, sessionId)?.workspaceId);
+}
+
+/** Whether the layout lists `sessionId`'s tab as moved into a tile (tiles on). */
+export function useSessionTiled(sessionId: string): boolean {
+  return useViewerStore((s) =>
+    Object.values(s.terminalLayout.byKey).some((layout) =>
+      layout.tiledTabs?.some((t) => t.sessionId === sessionId),
+    ),
+  );
+}
+
+/** Whether the saved app state is read. */
+export function useStateLoaded(): boolean {
+  return useViewerStore((s) => s.stateLoaded);
+}
+
+/** Every team's flat foreground layout (stored reference). */
+export function useForegroundLayouts() {
+  return useViewerStore((s) => s.foregroundLayout);
+}
+
+/** Every team's rail foreground layouts (stored reference). */
+export function useForegroundLayoutsByRail() {
+  return useViewerStore((s) => s.foregroundLayoutByRail);
 }
 
 /** The active tab id for a specific workspace. */
