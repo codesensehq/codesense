@@ -4,6 +4,7 @@
  * function, so the overlay reads its pane's width and height and every size gets its own
  * layout from the same markup.
  */
+import { TILE_SHORT_BELOW_PX, TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 
 export type OverlayWidth = "XS" | "S" | "M" | "L";
 export type OverlayHeight = "short" | "medium" | "tall";
@@ -29,12 +30,12 @@ export interface OverlayLayout {
 }
 
 export function overlayLayout(w: number, h: number): OverlayLayout {
-  const width: OverlayWidth = w < 320 ? "XS" : w < 480 ? "S" : w < 820 ? "M" : "L";
-  const height: OverlayHeight = h < 360 ? "short" : h < 600 ? "medium" : "tall";
+  const width: OverlayWidth = w < TILE_XS_BELOW_PX ? "XS" : w < 480 ? "S" : w < 820 ? "M" : "L";
+  const height: OverlayHeight = h < TILE_SHORT_BELOW_PX ? "short" : h < 600 ? "medium" : "tall";
   const short = height === "short";
   const oneLine = short || (w < 480 && h < 600);
   const pins: OverlayPinShape =
-    w >= 480 && h >= 360
+    w >= 480 && h >= TILE_SHORT_BELOW_PX
       ? "tiles"
       : w < 480 && h >= 600
         ? "rows"

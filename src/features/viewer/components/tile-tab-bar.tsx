@@ -7,7 +7,10 @@
  * added or closed redraws the bar only.
  *
  * A name truncates before its chip, which never shrinks. A cut-off name keeps its full text as
- * the tab's tooltip and accessible name.
+ * the tab's tooltip and accessible name. In a narrow tile (`useTabBarFit`, from the tile's size
+ * provider) names drop their folders under 420 px, and the tabs past what fits fold into +N,
+ * whose menu picks them; the active tab always shows. The tabs clip inside their own strip, so
+ * no control ever covers one.
  *
  * Each tab has its own menu, `menuOf(key)`: a right-click on a tab (or the menu key, Shift+F10,
  * on a focused tab) opens that tab's menu where it was asked for, and never changes the active
@@ -34,12 +37,14 @@ import {
 import {
   DropdownMenu,
   DropdownMenuContent,
+  DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InfoTip } from "@/components/ui/tooltip";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
+import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
 import { MiddleTruncate } from "./middle-truncate";
 
@@ -90,8 +95,26 @@ const KIND_ICONS: Record<TileKind, typeof FileText> = {
 
 const ICON_SIZE = 12;
 
+/** A name without its folders. */
+const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
+
+/** The tabs drawn in a bar that fits `fits`: the first ones, with the active one always among
+ *  them, in bar order; and the rest, for +N. */
+function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
+  if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
+  const keep = new Set(tabs.slice(0, fits).map((t) => t.key));
+  if (!keep.has(activeKey) && tabs.some((t) => t.key === activeKey)) {
+    keep.delete(tabs[fits - 1].key);
+    keep.add(activeKey);
+  }
+  return {
+    shown: tabs.filter((t) => keep.has(t.key)),
+    folded: tabs.filter((t) => !keep.has(t.key)),
+  };
+}
+
 export function TileTabBar({
-  tabs,
+  tabs: allTabs,
   activeKey,
   onSelect,
   onClose,
@@ -102,6 +125,8 @@ export function TileTabBar({
   menuOf,
   idsOf,
 }: TileTabBarProps) {
+  const fit = useTabBarFit();
+  const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const drag = useRef<{ from: number; startX: number; rects: (DOMRect | null)[] } | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
@@ -117,8 +142,9 @@ export function TileTabBar({
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // A menu whose tab has left the bar is forgotten, so it does not come back with the tab.
-  if (tabMenu && !tabs.some((t) => t.key === tabMenu.key)) setTabMenu(null);
-  const tabMenuItems = tabMenu && tabs.some((t) => t.key === tabMenu.key) && menuOf?.(tabMenu.key);
+  if (tabMenu && !allTabs.some((t) => t.key === tabMenu.key)) setTabMenu(null);
+  const tabMenuItems =
+    tabMenu && allTabs.some((t) => t.key === tabMenu.key) && menuOf?.(tabMenu.key);
   const openTabMenu = (key: string, x: number, y: number) => {
     if (menuOf?.(key)) setTabMenu({ key, x, y });
   };
@@ -176,12 +202,17 @@ export function TileTabBar({
       onPointerUp={() => {
         const state = drag.current;
         if (state && dragOver !== null && dragOver !== state.from)
-          onReorder?.(state.from, dragOver);
+          // Shown places to the bar's own, past any tabs folded into +N.
+          onReorder?.(allTabs.indexOf(tabs[state.from]), allTabs.indexOf(tabs[dragOver]));
         endDrag();
       }}
       onPointerLeave={endDrag}
     >
-      <div role="tablist" aria-label="Tabs in this tile" className="flex min-w-0 items-end">
+      <div
+        role="tablist"
+        aria-label="Tabs in this tile"
+        className="flex min-w-0 items-end overflow-hidden"
+      >
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
           const full = tab.fullName ?? tab.name;
@@ -239,7 +270,11 @@ export function TileTabBar({
                 <span className="flex flex-shrink-0 items-center" aria-hidden>
                   {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
                 </span>
-                <MiddleTruncate data-tile-tab-name="" text={tab.name} className="min-w-0" />
+                <MiddleTruncate
+                  data-tile-tab-name=""
+                  text={fit.folders ? tab.name : leafName(tab.name)}
+                  className="min-w-0"
+                />
                 {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
                 {tab.chip && (
                   <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
@@ -261,6 +296,31 @@ export function TileTabBar({
           );
         })}
       </div>
+      {folded.length > 0 && (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <button
+              type="button"
+              aria-label={`${folded.length} more tabs`}
+              data-tile-tab-more=""
+              className="mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+            >
+              +{folded.length}
+            </button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start">
+            {folded.map((tab) => (
+              <DropdownMenuItem
+                key={tab.key}
+                title={tab.fullName ?? tab.name}
+                onSelect={() => onSelect(tab.key)}
+              >
+                {fit.folders ? tab.name : leafName(tab.name)}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {tabMenuItems && (
         <DropdownMenu open onOpenChange={(open) => !open && setTabMenu(null)}>
           <DropdownMenuTrigger asChild>
@@ -327,5 +387,20 @@ export function TileTabBar({
         )}
       </div>
     </div>
+  );
+}
+
+/** A folded tile's rail face: its tab's icon and name, drawn down the rail. */
+export function TileRailFace({ tab }: { tab: TileTab }) {
+  const Icon = KIND_ICONS[tab.kind];
+  return (
+    <>
+      <span className="flex flex-shrink-0 items-center" aria-hidden>
+        {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
+      </span>
+      <span data-tile-rail-name="" title={tab.fullName ?? tab.name} className="min-h-0 truncate">
+        {leafName(tab.name)}
+      </span>
+    </>
   );
 }

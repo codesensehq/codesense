@@ -69,12 +69,15 @@ import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
 import { TileNeedsYouSlot } from "./tile-needs-you-slot";
+import { TileRailFace } from "./tile-tab-bar";
+import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
 import { StoryHud } from "./story-hud";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
 import { foregroundTilesFor, isSplitActive, epicForegroundTiles } from "../lib/foreground-tiles";
+import { registerTileGrid, useTileArrangement } from "../lib/tile-arrangement";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import {
@@ -503,18 +506,50 @@ export function WorkspaceTerminalPanels({
     [],
   );
 
+  // The tile host's width floor, when tiles are on: the same rails and held sizes it draws, under
+  // this grid's dividers, so a release beside a rail commits only the dragged pair.
+  const floor = useTileArrangement(teamKey);
+  const railNames = useMemo(
+    () => new Map(tiles.map((w) => [w.id, w.storyId?.trim() || w.storyTitle?.trim() || w.id])),
+    [tiles],
+  );
+  const renderRail = useCallback(
+    (id: string) => {
+      const name = railNames.get(id);
+      return (
+        <TileRailFace
+          tab={name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name }}
+        />
+      );
+    },
+    [railNames],
+  );
+
   // PT-13: the whole grid stays a drop target for the empty-area / center
   // fallback; SW-EW-17 adds per-tile edge zones inside each frame.
   const { setNodeRef, isOver } = useDroppable({
     id: useCliDndId(TERMINAL_GRID_DROPPABLE_ID),
     disabled: useCliDragStale(),
   });
+  // The host's floor solves over this grid's width.
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const setGridRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      gridRef.current = element;
+      setNodeRef(element);
+    },
+    [setNodeRef],
+  );
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (grid) return registerTileGrid(teamKey, grid);
+  }, [teamKey]);
 
   return (
     <FrameProbeContext.Provider value={frameProbe}>
       <TileFrameHostContext.Provider value={frameHost}>
         <div
-          ref={setNodeRef}
+          ref={setGridRef}
           className={`flex-1 min-h-0 relative${isOver ? " outline outline-2 outline-accent outline-offset-[-2px] rounded" : ""}`}
           data-drop-active={isOver ? "true" : "false"}
         >
@@ -525,6 +560,9 @@ export function WorkspaceTerminalPanels({
             zoomPath={zoomPath}
             onSizesCommit={(path, sizes) => setForegroundNodeSizes(teamKey, path, sizes)}
             renderLeaf={renderLeaf}
+            arrangement={floor?.drawn}
+            renderRail={renderRail}
+            onUnfold={floor?.unfold}
           />
         </div>
       </TileFrameHostContext.Provider>

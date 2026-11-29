@@ -30,6 +30,22 @@ A terminal that no tile shows any more goes back to its workspace's Hidden tabs,
 
 There is no menu or drag yet that moves a terminal into a tile, and a terminal tile beside workspace tiles is not drawn yet. Workspaces stay in the team view for now.
 
+## Narrow and short tiles
+
+A tile switches to a smaller form when its cell gets small, and back when it grows. It never reloads to do so: the content keeps its place, its scroll and anything you typed.
+
+- **Narrow** is under 320 px wide. A story page shows its title, its stage and its Purpose, with More to read the rest. A diff shows only its list of changed files.
+- **Short** is under 360 px tall. A story page shows its title, its stage and its next step, which is the first task not yet ticked.
+- Dashboards, Notes and the Inbox keep the same rows at every size and scroll.
+
+The tab bar fits itself to the tile's width. Under 420 px wide, names drop their folders. Tabs that don't fit fold into a **+N** button whose menu lists them, and the active tab always shows. In a narrow diff tab, ‹ › leave the bar and become the first items in ⋯; the worktree picker stays in the bar.
+
+## No tile narrower than 250 px
+
+When the window or a split would make a tile narrower than 250 px, the team's nav collapses first. If that isn't enough, the smallest tile folds to a 30 px rail showing its tab's icon and name. A folded tile keeps running. Click its rail to open it again: in a window that is still too narrow it stays open at 250 px, and the next smallest tile folds instead.
+
+When the window widens again, rails open and the nav comes back, unless you opened or closed the nav yourself in the meantime. None of this changes your saved layout. Dragging a divider next to a rail changes only the two tiles beside that divider.
+
 ## A tile keeps its place
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.

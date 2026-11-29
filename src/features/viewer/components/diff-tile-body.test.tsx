@@ -2,6 +2,9 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { tileSizeClass } from "@/shared/tiling/size-class";
+import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
+
 import { DiffTileBody, diffNavigatorOf } from "./diff-tile-body";
 import { DiffWorktreesContext, type DiffWorktreeRow } from "./tile-tab-faces";
 
@@ -89,5 +92,48 @@ describe("DiffTileBody", () => {
     unmount();
     body(true, [row], "diff:source:other");
     expect(screen.getByRole("status")).toHaveTextContent("This worktree isn't one of the story's.");
+  });
+});
+
+describe("DiffTileBody's small forms", () => {
+  function sized(width: number, height = 800) {
+    const ui = (w: number, h: number) => (
+      <TileSizeClassContext.Provider value={tileSizeClass({ width: w, height: h })}>
+        <DiffWorktreesContext.Provider value={[row]}>
+          <DiffTileBody tileKey={KEY} context={{ visible: true, reportLoading: vi.fn() }} />
+        </DiffWorktreesContext.Provider>
+      </TileSizeClassContext.Provider>
+    );
+    const view = render(ui(width, height));
+    return { ...view, resize: (w: number, h: number) => view.rerender(ui(w, h)) };
+  }
+  const list = () => screen.getByRole("list", { name: "Changed files" });
+
+  it.each([250, 319])("at %i px wide shows its file list only, full width", (width) => {
+    sized(width);
+    expect(list().className).toContain("flex-1");
+    expect(screen.getByTestId("diff-pane").closest("[hidden]")).not.toBeNull();
+  });
+
+  it("at 320 px wide shows the list beside the diff", () => {
+    sized(320);
+    expect(list().className).toContain("w-56");
+    expect(screen.getByTestId("diff-pane").closest("[hidden]")).toBeNull();
+  });
+
+  it("when short keeps its list beside the diff", () => {
+    sized(800, 359);
+    expect(list()).toBeTruthy();
+    expect(screen.getByTestId("diff-pane").closest("[hidden]")).toBeNull();
+  });
+
+  it("growing back keeps the diff's node and the picked file", () => {
+    const { resize } = sized(800);
+    fireEvent.click(screen.getByRole("button", { name: "src/a.ts" }));
+    const pane = screen.getByTestId("diff-pane");
+    resize(300, 800);
+    resize(800, 800);
+    expect(screen.getByTestId("diff-pane")).toBe(pane);
+    expect(pane).toHaveTextContent("src/a.ts");
   });
 });

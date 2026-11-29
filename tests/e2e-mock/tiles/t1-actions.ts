@@ -92,6 +92,17 @@ export const T1_ACTIONS: TileAction[] = [
     },
   },
   {
+    name: "fold to a rail and back",
+    adds: [],
+    run: async (host) => {
+      await host.call("floor", true);
+      // Too narrow for the floor even with the nav folded: the smallest tile folds to a rail.
+      await host.call("width", 450);
+      await host.call("width", 1000);
+      await host.call("floor", false);
+    },
+  },
+  {
     name: "open another team's doc beside",
     adds: [OTHER_DOC],
     run: async (host) => {
