@@ -10894,6 +10894,11 @@ export const windowReady = () => invoke<void>("window_ready");
 export const windowMainStateApplied = () =>
   invoke<{ notices: string[] }>("window_main_state_applied");
 
+/** Tells the registry `main` has saved the returned items of `seqs` in its own state, so
+ *  their journal entries go. Main-only. */
+export const windowConfirmMainFlush = (seqs: number[]) =>
+  invoke<void>("window_confirm_main_flush", { seqs });
+
 /** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
  *  that already holds `layoutRef`. */
 export const windowSetLayout = (label: string, layoutRef: string | null) =>

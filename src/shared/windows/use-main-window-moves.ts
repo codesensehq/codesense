@@ -9,7 +9,7 @@ import { windowHandOffAck } from "@/tauri/commands";
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { createHandOff, mainTabSide } from "./hand-off";
-import { openReturnedItems } from "./items-returned";
+import { applyReturnedItems } from "./items-returned";
 import {
   HAND_OFF_EVENT,
   ITEMS_RETURNED_EVENT,
@@ -31,7 +31,7 @@ export function useMainWindowMoves() {
         handOff.onAborted(event.payload),
       ),
       currentWebviewWindow().listen<ItemsReturned>(ITEMS_RETURNED_EVENT, (event) =>
-        openReturnedItems(event.payload),
+        applyReturnedItems(event.payload),
       ),
     ];
     return () => {

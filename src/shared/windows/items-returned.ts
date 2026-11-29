@@ -13,6 +13,11 @@
  *   notice per team. One whose team is otherwise unavailable when it comes back, or once
  *   it is ready to open (archived, a malformed key, no org root, no teams), is not
  *   reopened, with one "team isn't available" notice per team.
+ *
+ * An item's journal seq (`boot-return.ts`) is marked applied once the item is open in
+ * `main` (its open returned, now or from the queue) or can never open again (its team was
+ * removed). Every other item stays outstanding: the registry re-sends it on each
+ * `window_main_state_applied`, and its notice shows once per launch.
  */
 import { toast } from "sonner";
 
@@ -22,6 +27,7 @@ import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
+import { firstNoticeOf, markSeqApplied } from "./boot-return";
 import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import type { ItemsReturned } from "./window-slice";
 
@@ -51,6 +57,19 @@ export function openItemTab(key: ItemKey, repoPath: string, preview = false): vo
 interface Waiting {
   key: ItemKey;
   preview: boolean;
+  /** The newest journal seq received for the key. */
+  seq: number | null;
+}
+
+/** Opens `item`'s tab and marks its seq applied; an open that throws leaves it outstanding. */
+function openAndApply(item: Waiting, repoPath: string): void {
+  try {
+    openItemTab(item.key, repoPath, item.preview);
+  } catch (e) {
+    logger.warn("windows", `returned item ${item.key.id} did not open: ${String(e)}`);
+    return;
+  }
+  markSeqApplied(item.seq);
 }
 
 // Items whose team was not ready when they came back, opened when it becomes ready.
@@ -62,10 +81,10 @@ function openWaiting(): void {
   for (const item of waiting.splice(0)) {
     const content = contentOfItem(item.key);
     if (content.kind === "ready") {
-      openItemTab(item.key, content.source.repoPath, item.preview);
+      openAndApply(item, content.source.repoPath);
     } else if (content.kind === "loading") {
       waiting.push(item);
-    } else {
+    } else if (firstNoticeOf(item.seq)) {
       // `unavailable` and `no-teams` last until the org list changes: do not wait on them.
       gone.push(item.key);
     }
@@ -77,19 +96,20 @@ function openWaiting(): void {
   }
 }
 
-/** Opens `key` in its origin team, or queues it while that team is loading. A queued item
- *  is dropped, with the team-unavailable notice, if its team turns out unavailable or there
+/** Opens `key` in its origin team, or queues it while that team is loading; `seq` is
+ *  marked applied once it opens. A key queued again keeps the newest seq. A queued item is
+ *  dropped, with the team-unavailable notice, if its team turns out unavailable or there
  *  are no teams. */
-export function openWhenTeamReady(key: ItemKey, preview = false): void {
+export function openWhenTeamReady(key: ItemKey, preview = false, seq: number | null = null): void {
   const repoPath = repoPathForItem(key);
   if (repoPath !== null) {
-    openItemTab(key, repoPath, preview);
+    openAndApply({ key, preview, seq }, repoPath);
     return;
   }
   logger.warn("windows", `returned item ${key.id} waits: ${key.team} is not ready`);
-  if (!waiting.some((w) => canonicalItemKey(w.key) === canonicalItemKey(key))) {
-    waiting.push({ key, preview });
-  }
+  const queued = waiting.find((w) => canonicalItemKey(w.key) === canonicalItemKey(key));
+  if (!queued) waiting.push({ key, preview, seq });
+  else if (seq !== null) queued.seq = seq;
   stopWatching ??= useOrgStore.subscribe(openWaiting);
 }
 
@@ -131,17 +151,26 @@ function teamIsGone(key: ItemKey): boolean {
   return kind === "unavailable" || kind === "no-teams";
 }
 
-/** Opens, closes or lists each returned item by its kind and its team (see above). */
-export function openReturnedItems({ items, reason }: ItemsReturned): void {
+/** The one applier of returned items: opens, closes or lists each by its kind and its
+ *  team, and marks the seqs it may confirm (see above). */
+export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void {
   const removed: ItemKey[] = [];
   const unavailable: ItemKey[] = [];
   let newer = 0;
-  for (const key of items) {
-    if (reason === "removed_team") removed.push(key);
-    else if (!KNOWN_KINDS.has(key.kind)) newer += 1;
-    else if (teamIsGone(key)) unavailable.push(key);
-    else if (key.kind === TAB_ITEM_KIND) openWhenTeamReady(key);
-  }
+  items.forEach((key, i) => {
+    const seq = seqs[i] ?? null;
+    if (reason === "removed_team") {
+      removed.push(key);
+      markSeqApplied(seq);
+    } else if (!KNOWN_KINDS.has(key.kind)) {
+      if (firstNoticeOf(seq)) newer += 1;
+    } else if (teamIsGone(key)) {
+      if (firstNoticeOf(seq)) unavailable.push(key);
+    } else if (key.kind === TAB_ITEM_KIND) {
+      openWhenTeamReady(key, false, seq);
+    }
+    // A known kind with no opener in this build stays outstanding.
+  });
   if (newer > 0 && reason !== "move") {
     toast.info(`Couldn't reopen ${plural(newer)} from a newer version`);
   }
