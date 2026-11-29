@@ -192,7 +192,7 @@ it("passes collapsed CLI visibility to the retained run review host", async () =
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
 });
 
-it("keeps the hide line after the one-time shortcuts hint is dismissed (SV-GHI-2)", async () => {
+it("keeps the hide line after the one-time shortcuts hint is dismissed", async () => {
   useViewerStore.setState({ cliShortcutsHintSeen: true });
   try {
     await mount();
