@@ -29,7 +29,7 @@ pub(crate) const FUTURE_SLACK_MS: i64 = 60_000;
 /// The most charges one session may have: each splits its usage into one more row.
 pub(crate) const MAX_CHARGES: usize = 100;
 /// The most launches a chain is followed back.
-pub(crate) const MAX_HOPS: usize = 8;
+pub(crate) const MAX_HOPS: usize = crate::work_item::MAX_HOPS;
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -179,7 +179,7 @@ fn authorize(
         if current.launched_by_session.as_deref() == Some(std::string::String::as_str(&caller.session)) {
             return Ok(());
         }
-        let Some(launcher) = launcher_of(store, &current, normalize)? else {
+        let Some(launcher) = crate::work_item::launcher_of(store, &current, normalize)? else {
             break;
         };
         if launcher.session_id == caller.session {
@@ -191,33 +191,6 @@ fn authorize(
         "invalid: you may charge only your own session or a session your launch chain started (at most {MAX_HOPS} launches back); {} is neither",
         target.session_id
     ))
-}
-
-/// The record of the session that launched `record`, when this Mac has it: the launcher tab it
-/// recorded, else (an older record) the tab its `launched_by` names, else the session that held
-/// the handle its `launched_by` names when `record` was written. A launcher recorded after
-/// `record` is no launcher of it.
-fn launcher_of(
-    store: &UsageStore,
-    record: &SessionRecord,
-    normalize: &dyn Fn(&str) -> String,
-) -> Result<Option<SessionRecord>, String> {
-    let launched_before = |tab: &str| -> Result<Option<SessionRecord>, String> {
-        Ok(store
-            .read_session_record(tab)?
-            .filter(|r| r.session_id == tab && r.recorded_at_ms <= record.recorded_at_ms))
-    };
-    if let Some(tab) = record.launched_by_session.as_deref().filter(|t| !str::is_empty(t)) {
-        return launched_before(tab);
-    }
-    let Some(launcher) = record.launched_by.as_deref().map(str::trim).filter(|l| !str::is_empty(l)) else {
-        return Ok(None);
-    };
-    // A launcher recorded by its tab is that tab, or nobody when the tab was recorded later.
-    if store.read_session_record(launcher)?.is_some_and(|r| r.session_id == launcher) {
-        return launched_before(launcher);
-    }
-    store.handle_holder(&normalize(launcher), record.recorded_at_ms)
 }
 
 /// The story file of `id` in `org`'s `team`, through the index the usage report reads stories by.

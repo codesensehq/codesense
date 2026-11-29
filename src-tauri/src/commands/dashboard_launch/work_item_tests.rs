@@ -385,3 +385,132 @@ fn a_routine_session_owns_its_queue_as_its_launcher_id() {
         Some(routine_launcher("acme/ops/weekly"))
     );
 }
+
+/// The launch write itself settles the root launcher: a person's lead is its root, and its
+/// worker copies that root from the lead's record as the launch write stores it.
+#[tokio::test]
+async fn the_launch_write_stores_the_root_launcher_it_settles() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join("usage.sqlite");
+    let state = DashboardLaunchState::new(8);
+    state.set_task_store_path_for_test(usage.clone());
+    launch_agent(&state, "lead", "s-lead", by(None));
+    state.set_owner_if_absent("lead", SessionOwner {
+        principal: Some("person-1".into()),
+        org: "acme".into(),
+        team: Some("dev".into()),
+    });
+    launch_agent(&state, "lead#worker", "s-worker", by(Some("s-lead")));
+    for (session, handle) in [("s-lead", "lead"), ("s-worker", "lead#worker")] {
+        let (release, gate) = tokio::sync::watch::channel(());
+        *state.task_capture_gate.lock().unwrap() = Some(gate);
+        write_launch_record(&state, session, handle, task_facts(None));
+        let mut captured = state.task_captures.lock().unwrap().get(session).unwrap().0.clone();
+        drop(release);
+        // The write has finished when it drops its capture.
+        while captured.changed().await.is_ok() {}
+    }
+    let store = crate::session_usage::UsageStore::open(&usage).unwrap();
+    for session in ["s-lead", "s-worker"] {
+        let record = store.read_session_record(session).unwrap().expect("the launch wrote its record");
+        assert_eq!(record.root_launcher.as_deref(), Some("person:person-1"), "{session}");
+    }
+}
+
+/// A bound launch writes its root launcher beside its work item, inherited and never walked:
+/// a person, a routine and the Foreman are roots, and an agent's child copies the root its
+/// launcher's record holds, or says why it has none.
+#[test]
+fn a_bound_launch_writes_the_root_launcher_its_launcher_holds() {
+    let dir = tempfile::tempdir().unwrap();
+    let usage = dir.path().join("usage.sqlite");
+    let store = crate::session_usage::UsageStore::open(&usage).unwrap();
+    let state = DashboardLaunchState::new(16);
+    let person = |principal: &str| SessionOwner {
+        principal: Some(principal.into()),
+        org: "acme".into(),
+        team: Some("dev".into()),
+    };
+    // Compose, settle and write the session's record the way a bound launch does.
+    let write_as = |session: &str, handle: &str, agent: &str| {
+        let mut facts = task_facts(None);
+        facts.agent = Some(agent.into());
+        let mut write = compose_launch_write(&state, session, handle, facts).unwrap();
+        write.root.settle(&store, &mut write.record);
+        store.write_session_record(&write.record).unwrap();
+        write.record
+    };
+    let write = |session: &str, handle: &str| write_as(session, handle, "acme/dev/worker@3");
+    let root = |record: &crate::session_usage::record::SessionRecord| match &record.root_launcher {
+        Some(root) => Ok(root.clone()),
+        None => Err(record.unavailable.get("rootLauncher").cloned().expect("a reason")),
+    };
+
+    // A person's lead, its worker and the worker's worker.
+    launch_agent(&state, "lead", "s-lead", by(None));
+    state.set_owner_if_absent("lead", person("person-1"));
+    launch_agent(&state, "lead#worker", "s-worker", by(Some("s-lead")));
+    launch_agent(&state, "lead#worker#sub", "s-sub", by(Some("s-worker")));
+    // A routine's run and an agent it launched.
+    let command = crate::routines::command::CommandRequest {
+        home: "home".into(),
+        routine_key: "acme/ops/weekly".into(),
+        routine_id: "weekly".into(),
+        run_id: "run-1".into(),
+        program: "true".into(),
+        argv: Vec::new(),
+        cwd: ".".into(),
+        max_runtime: std::time::Duration::from_secs(60),
+    };
+    crate::routines::command::register(&command, &state).unwrap();
+    launch_agent(&state, "weekly#worker", "s-weekly-worker", by(Some("headless-command-run-1")));
+    // The Foreman and the story lead it launched.
+    launch_agent(&state, "foreman", "s-foreman", by(None));
+    launch_agent(&state, "foreman-story", "s-foreman-story", by(Some("s-foreman")));
+    // An agent whose record was never written here, and one whose record has no root.
+    launch_agent(&state, "unrecorded", "s-unrecorded", by(None));
+    launch_agent(&state, "unrecorded#worker", "s-unrecorded-worker", by(Some("s-unrecorded")));
+    launch_agent(&state, "rootless", "s-rootless", by(None));
+    launch_agent(&state, "rootless#worker", "s-rootless-worker", by(Some("s-rootless")));
+    // A plain shell a person opened, and an agent launched from inside it.
+    state.register("shell", "s-shell", Some("codesense"));
+    state.set_owner_if_absent("shell", person("person-2"));
+    launch_agent(&state, "shell#agent", "s-shell-agent", by(Some("s-shell")));
+
+    let lead = write("s-lead", "lead");
+    assert!(lead.work_item.is_some(), "the root launch carries its work item too");
+    assert_eq!(root(&lead), Ok("person:person-1".into()));
+    let worker = write("s-worker", "lead#worker");
+    assert_eq!(worker.work_item, lead.work_item);
+    assert_eq!(root(&worker), Ok("person:person-1".into()));
+    assert_eq!(root(&write("s-sub", "lead#worker#sub")), Ok("person:person-1".into()));
+
+    let run = write("headless-command-run-1", "routine:acme/ops/weekly@run-1");
+    assert_eq!(root(&run), Ok("routine:acme/ops/weekly".into()));
+    assert_eq!(root(&write("s-weekly-worker", "weekly#worker")), Ok("routine:acme/ops/weekly".into()));
+
+    let foreman = write_as("s-foreman", "foreman", "codesense/docs/getting-started/foreman-claude@2");
+    assert_eq!(root(&foreman), Ok("foreman:s-foreman".into()));
+    assert_eq!(root(&write("s-foreman-story", "foreman-story")), Ok("foreman:s-foreman".into()));
+
+    // Each child copies its launcher's stored root, so a root written later is not walked to.
+    assert_eq!(
+        root(&write("s-unrecorded-worker", "unrecorded#worker")),
+        Err(crate::work_item::PARENT_NOT_RECORDED.into())
+    );
+    let mut rootless = crate::session_usage::record::SessionRecord::new("s-rootless");
+    rootless.handle = Some("rootless".into());
+    rootless.unavailable("rootLauncher", crate::work_item::LAUNCHER_NOT_RECORDED);
+    store.write_session_record(&rootless).unwrap();
+    assert_eq!(
+        root(&write("s-rootless-worker", "rootless#worker")),
+        Err(crate::work_item::LAUNCHER_HAS_NO_ROOT.into())
+    );
+
+    assert_eq!(root(&write("s-shell", "shell")), Ok("person:person-2".into()), "a shell's root is its person");
+    assert_eq!(
+        root(&write("s-shell-agent", "shell#agent")),
+        Ok("person:person-2".into()),
+        "a launcher that is not an agent is a root, by its person"
+    );
+}

@@ -95,6 +95,11 @@ pub(crate) fn current_story(
     }
 }
 
+/// [`UsageStore::handle_holder`]'s lookup: `?1` is the handle, `?2` the time it was held at.
+pub(super) const HANDLE_HOLDER_SQL: &str = "SELECT session_id FROM session_record
+     WHERE handle = ?1 AND COALESCE(handle_at_ms, recorded_at_ms) <= ?2
+     ORDER BY COALESCE(handle_at_ms, recorded_at_ms) DESC, session_id DESC LIMIT 1";
+
 impl UsageStore {
     /// Charge `tab` to the charge's story from its `from_ms` on. A charge at a moment the tab
     /// already has replaces that one.
@@ -161,9 +166,7 @@ impl UsageStore {
         let id: Option<String> = self
             .conn
             .query_row(
-                "SELECT session_id FROM session_record
-                 WHERE handle = ?1 AND COALESCE(handle_at_ms, recorded_at_ms) <= ?2
-                 ORDER BY COALESCE(handle_at_ms, recorded_at_ms) DESC, session_id DESC LIMIT 1",
+                HANDLE_HOLDER_SQL,
                 params![handle, at_ms],
                 |r| r.get(0),
             )

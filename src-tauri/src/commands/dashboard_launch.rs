@@ -1346,24 +1346,42 @@ pub(crate) fn launcher_matches(recorded: Option<&str>, filter: &str) -> bool {
     if recorded == filter {
         return true;
     }
-    fn legacy_name(raw: &str) -> Option<&str> {
-        raw.strip_prefix(LEGACY_ROUTINE_LAUNCHER_PREFIX).map(str::trim)
-    }
     fn routine_id(raw: &str) -> Option<&str> {
         raw.strip_prefix(ROUTINE_LAUNCHER_PREFIX)
             .and_then(|key| key.rsplit('/').next())
     }
-    let slug = |name: &str| {
-        name.split(|c: char| !c.is_alphanumeric())
-            .filter(|part| !str::is_empty(part))
-            .map(str::to_lowercase)
-            .collect::<Vec<_>>()
-            .join("-")
-    };
-    match (legacy_name(recorded), routine_id(filter)) {
-        (Some(name), Some(id)) => !str::is_empty(name) && slug(name) == id,
+    match (legacy_routine_name(recorded), routine_id(filter)) {
+        (Some(name), Some(id)) => !str::is_empty(name) && routine_slug(name) == id,
         _ => false,
     }
+}
+
+/// The routine name a legacy `routine <name>` launcher records.
+fn legacy_routine_name(raw: &str) -> Option<&str> {
+    raw.strip_prefix(LEGACY_ROUTINE_LAUNCHER_PREFIX).map(str::trim)
+}
+
+/// A routine's name as its id is made from it: lowercase words joined by hyphens.
+fn routine_slug(name: &str) -> String {
+    name.split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !str::is_empty(part))
+        .map(str::to_lowercase)
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// The routine a recorded launcher names, as `routine:<key>`: a `routine:<key>` launcher as it
+/// is, a run's handle (`routine:<key>@<run>`, what an agent a run launched records) by its
+/// routine, and a legacy `routine <name>` one by its name's slug, the id it was made from (the
+/// routine's org and team were never recorded). `None` for any other launcher.
+pub(crate) fn routine_of_launcher(recorded: &str) -> Option<String> {
+    if let Some(key) = recorded.strip_prefix(ROUTINE_LAUNCHER_PREFIX) {
+        let key = key.split_once('@').map_or(key, |(key, _run)| key);
+        return (!str::is_empty(key)).then(|| routine_launcher(key));
+    }
+    legacy_routine_name(recorded)
+        .filter(|name| !str::is_empty(name))
+        .map(|name| routine_launcher(&routine_slug(name)))
 }
 
 /// A reported launcher id as the registry records it: the handle its session is bound
@@ -4145,6 +4163,8 @@ pub(crate) struct LaunchWrite {
     pub routine: Option<crate::session_usage::task_capture::RoutineBrief>,
     /// The launching session's task id, captured at reservation: handles are reused.
     pub launcher: Option<String>,
+    /// Where the record's root launcher comes from, settled as the record is written.
+    pub root: crate::work_item::RootFrom,
     workspace: Option<String>,
     story_was_explicit: bool,
 }
@@ -4161,6 +4181,23 @@ pub(crate) fn compose_launch_write(
     let mut record = record_from_launch(session_id, &snapshot, owner.as_ref(), &facts);
     record.launched_by_session = state.launcher_session(handle);
     record.work_item = state.work_item(handle).map(String::from);
+    // The launching tab, when the registry still holds it: whether it is an agent (whose record
+    // holds the root to inherit) and who it belongs to.
+    let launching = record.launched_by_session.as_deref().and_then(|tab| {
+        state.with_entry(tab, |entry| {
+            (LaunchEntry::names_an_agent(entry), entry.owner.as_ref().and_then(|o| o.principal.clone()))
+        })
+    });
+    let person = owner.as_ref().and_then(|o| o.principal.clone());
+    let (launcher_is_agent, launcher_person) = match launching {
+        Some((is_agent, principal)) => (Some(is_agent), principal),
+        None => (None, None),
+    };
+    let root = crate::work_item::root_launcher_for_launch(
+        &record,
+        launcher_is_agent,
+        launcher_person.or(person).as_deref(),
+    );
     // What the task is typed and linked from, beyond the brief: the launch's role, its saved
     // agent's queue role, the task it reviews and the session it continues.
     let mut task = facts.task;
@@ -4171,6 +4208,7 @@ pub(crate) fn compose_launch_write(
     Some(LaunchWrite {
         routine: snapshot.provenance.as_ref().and_then(|p| p.routine.clone()),
         launcher: snapshot.launcher_task,
+        root,
         story_was_explicit: snapshot.story_was_explicit,
         record,
         task,
@@ -4258,7 +4296,7 @@ fn write_launch_record_resolving<F, Fut>(
     F: FnOnce(crate::session_usage::record::SessionRecord, bool) -> Fut + Send + 'static,
     Fut: std::future::Future<Output = Option<crate::session_usage::StoryLink>> + Send,
 {
-    let Some(LaunchWrite { mut record, task, routine, launcher, workspace, story_was_explicit }) =
+    let Some(LaunchWrite { mut record, task, routine, launcher, root, workspace, story_was_explicit }) =
         compose_launch_write(state, session_id, handle, facts)
     else {
         return;
@@ -4296,10 +4334,18 @@ fn write_launch_record_resolving<F, Fut>(
         let session_path = path.clone();
         let session_record = record.clone();
         let session_result = await_blocking("launch_record.session", move || {
-            crate::session_usage::record::persist_record_in(&session_path?, &session_record)
+            let path = session_path?;
+            let mut session_record = session_record;
+            // The root launcher an agent launcher's record holds, read as this record is written,
+            // on the one store both use.
+            let store = crate::session_usage::UsageStore::open(&path)?;
+            crate::work_item::RootFrom::settle(root, &store, &mut session_record);
+            crate::session_usage::record::persist_record_on(&store, &path, &session_record)?;
+            Ok::<_, String>(session_record)
         }).await;
-        if let Err(error) = session_result {
-            log::warn!(target: "session_usage", "session record not written: {error}");
+        match session_result {
+            Ok(written) => record = written,
+            Err(error) => log::warn!(target: "session_usage", "session record not written: {error}"),
         }
         let story = resolve_story(record.clone(), story_was_explicit).await;
         // Resolve the actual launch cwd first in either arrival order. Once a link exists,
@@ -9681,9 +9727,10 @@ pub(crate) mod tests {
         assert_eq!(r.workspace.as_deref(), Some("/work/wt"));
         assert_eq!(r.worktree.as_deref(), Some("/work/wt"));
         assert_eq!(r.provided_skills, Some(vec!["bmad-help".to_string()]));
-        // Only the account (none staged here) and the branch (read off the launch path) are open.
+        // Only the account (none staged here), the branch (read off the launch path) and the
+        // root launcher (settled from the store as the record is written) are open.
         let open: Vec<_> = r.unavailable.keys().map(String::as_str).collect();
-        assert_eq!(open, ["account", "branch"]);
+        assert_eq!(open, ["account", "branch", "rootLauncher"]);
         assert!(r.config_home.as_deref().is_some_and(|h| h.ends_with(".claude")), "{:?}", r.config_home);
 
         // An agent that declares no bridge tool list records none, never a snapshot of
