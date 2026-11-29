@@ -23,10 +23,10 @@
  * holds one.
  *
  * Each frame sits in its tile's size provider, so a body and its bar read their tile's size class
- * from the host's rect. The host draws the 250 px floor: the nav collapses first (`nav-fold.ts`,
- * which reopens it on widening unless the person toggled it since), then the smallest tile folds
- * to a rail; the arrangement goes to the team view's grid too, which draws it under its own
- * dividers.
+ * from the host's rect. The host draws the 250 px floor: the nav collapses first, drawn only
+ * (`nav-solver-fold.ts`: widening or the person's own toggle ends it), then the smallest tile
+ * folds to a rail; the arrangement goes to the team view's grid too, which draws the rails under
+ * its own dividers.
  */
 import {
   createContext,
@@ -45,19 +45,18 @@ import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
-import { publishTileArrangement } from "@/features/viewer/lib/tile-arrangement";
+import { publishTileArrangement, tileGridWidth } from "@/features/viewer/lib/tile-arrangement";
 import { join } from "@/shared/lib/path";
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { setNavSolverFold, useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
-
-import { createNavFold } from "../lib/nav-fold";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
@@ -200,36 +199,55 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
   );
 }
 
-/** The host's width floor for the team on screen. The host spans the nav, so the tiles' width is
- *  the host's less an open nav, measured as if the nav were open while the floor holds it
- *  collapsed; a nav the person collapsed gives nothing back. */
-function useWidthFloor(
+/** The host's width floor for the team on screen. It solves over the team grid's width (the host
+ *  spans the nav and the pane beside the grid), as if the nav were open while the floor holds it
+ *  collapsed; a nav the person collapsed gives nothing back. The floor's own fold is drawn only
+ *  (`nav-solver-fold`): it never writes the stored nav state. */
+function useTeamWidthFloor(
   teamKey: string | null,
   describe: (key: string) => Parameters<typeof TileRailFace>[0]["tab"],
 ): TileWidthFloor | undefined {
-  const sidebarWidth = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const navCollapsed = useViewerStore((s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false);
-  const navFold = useMemo(() => (teamKey ? createNavFold(teamKey) : null), [teamKey]);
-  useEffect(() => () => navFold?.dispose(), [navFold]);
-  const navGives = navCollapsed && !navFold?.folded() ? 0 : sidebarWidth;
+  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
+  const personCollapsed = useViewerStore(
+    (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
+  );
+  const solverFolded = useNavSolverFolded(teamKey);
+  const navGives = personCollapsed ? 0 : navOpenPx;
   const describeRef = useRef(describe);
   useEffect(() => {
     describeRef.current = describe;
   }, [describe]);
   useEffect(() => {
-    if (teamKey) return () => publishTileArrangement(teamKey, null);
+    if (!teamKey) return;
+    return () => {
+      publishTileArrangement(teamKey, null);
+      setNavSolverFold(teamKey, false);
+    };
   }, [teamKey]);
+  // One per team, so a resize or the fold itself never tells the floor's need again.
+  const onNavFold = useCallback(
+    (collapse: boolean) => {
+      if (teamKey) setNavSolverFold(teamKey, collapse);
+    },
+    [teamKey],
+  );
   return useMemo<TileWidthFloor | undefined>(
     () =>
-      teamKey && navFold
+      teamKey
         ? {
-            space: (width) => ({ width: width - navGives, navWidth: navGives }),
-            onNavFold: (collapse) => navFold.fold(collapse),
+            space: (hostWidth) => {
+              const grid = tileGridWidth(teamKey);
+              // Before the grid is laid out, the host's width less an open nav.
+              const width =
+                grid === null ? hostWidth - navGives : grid - (solverFolded ? navOpenPx : 0);
+              return { width, navWidth: navGives };
+            },
+            onNavFold,
             renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
             onArrangement: (drawn, unfold) => publishTileArrangement(teamKey, { drawn, unfold }),
           }
         : undefined,
-    [teamKey, navFold, navGives],
+    [teamKey, onNavFold, navGives, navOpenPx, solverFolded],
   );
 }
 
@@ -264,7 +282,7 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: tabs, reportBadge } = useCellTabs(teamKey);
-  const widthFloor = useWidthFloor(teamKey, tabs.describe);
+  const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],

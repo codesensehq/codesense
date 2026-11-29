@@ -73,7 +73,7 @@ import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
 import { foregroundTilesFor, isSplitActive, epicForegroundTiles } from "../lib/foreground-tiles";
-import { useTileArrangement } from "../lib/tile-arrangement";
+import { registerTileGrid, useTileArrangement } from "../lib/tile-arrangement";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import {
@@ -526,12 +526,25 @@ export function WorkspaceTerminalPanels({
     id: useCliDndId(TERMINAL_GRID_DROPPABLE_ID),
     disabled: useCliDragStale(),
   });
+  // The host's floor solves over this grid's width.
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const setGridRef = useCallback(
+    (element: HTMLDivElement | null) => {
+      gridRef.current = element;
+      setNodeRef(element);
+    },
+    [setNodeRef],
+  );
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (grid) return registerTileGrid(teamKey, grid);
+  }, [teamKey]);
 
   return (
     <FrameProbeContext.Provider value={frameProbe}>
       <TileFrameHostContext.Provider value={frameHost}>
         <div
-          ref={setNodeRef}
+          ref={setGridRef}
           className={`flex-1 min-h-0 relative${isOver ? " outline outline-2 outline-accent outline-offset-[-2px] rounded" : ""}`}
           data-drop-active={isOver ? "true" : "false"}
         >

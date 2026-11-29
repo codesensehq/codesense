@@ -8,9 +8,13 @@
 import { act, render } from "@testing-library/react";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { StrictMode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
+import { navSolverFolded, setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { FakeObserver, stubTileMeasure, type TestBox } from "@/shared/tiling/tile-host.test-util";
 
 const flag = vi.hoisted(() => ({ on: false }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(flag.on) }));
@@ -355,5 +359,87 @@ describe("the tile host mount", () => {
     expect(sites.map((site) => site.file)).toContain(
       "src/features/shell/components/tile-host-mount.tsx",
     );
+  });
+});
+
+describe("the mount's width floor", () => {
+  const boxes = new Map<string, TestBox>();
+  const root = { x: 0, y: 0, width: 400, height: 800 };
+  // The host's own observer, the one watching its root.
+  const fire = () =>
+    FakeObserver.made
+      .find((o) =>
+        [...o.observed].some((el) => (el as HTMLElement).dataset.tileHost !== undefined),
+      )!
+      .fire();
+  const setNavCollapsed = vi.fn();
+  let ungrid = () => {};
+
+  beforeEach(() => {
+    stubTileMeasure(boxes, () => root);
+    boxes.clear();
+    root.width = 400;
+    flag.on = true;
+    viewerState.navCollapsed = {};
+    viewerState.setNavCollapsed = setNavCollapsed;
+    setNavCollapsed.mockClear();
+  });
+  afterEach(() => {
+    ungrid();
+    ungrid = () => {};
+    setNavSolverFold("acme:core", false);
+    setNavSolverFold("acme:ops", false);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("folds the team's nav drawn only, under StrictMode, and widening ends the fold", async () => {
+    render(
+      <StrictMode>
+        <TileHostMount teamKey="acme:core" />
+      </StrictMode>,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    // 400 px less a 240 px nav leaves two 80 px tiles: the nav goes first.
+    expect(navSolverFolded("acme:core")).toBe(true);
+    root.width = 2000;
+    fire();
+    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(setNavCollapsed).not.toHaveBeenCalled();
+  });
+
+  it("a team switch ends the old team's fold and solves the new team's", async () => {
+    store.roots["acme:ops"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-2"), leaf("doc:acme:ops/plan.html")],
+      sizes: [50, 50],
+    };
+    const { rerender } = await mount("acme:core");
+    expect(navSolverFolded("acme:core")).toBe(true);
+    rerender(<TileHostMount teamKey="acme:ops" />);
+    expect(navSolverFolded("acme:core")).toBe(false);
+    expect(navSolverFolded("acme:ops")).toBe(true);
+  });
+
+  it("solves over the team grid's width, not the host's less a nav", async () => {
+    root.width = 1000;
+    const grid = document.createElement("div");
+    grid.dataset.tileCell = "grid";
+    document.body.append(grid);
+    boxes.set("grid", { x: 240, y: 0, width: 400, height: 800 });
+    ungrid = registerTileGrid("acme:core", grid);
+    await mount("acme:core");
+    // 1000 less a 240 px nav would fit both tiles; the grid's 400 px does not.
+    expect(navSolverFolded("acme:core")).toBe(true);
+    grid.remove();
+  });
+
+  it("asks nothing of a nav the person collapsed", async () => {
+    viewerState.navCollapsed = { "acme:core": true };
+    await mount("acme:core");
+    expect(navSolverFolded("acme:core")).toBe(false);
   });
 });

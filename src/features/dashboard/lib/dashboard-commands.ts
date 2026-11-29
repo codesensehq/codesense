@@ -20,6 +20,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { isShownInTile } from "@/shared/tiling/hosted-frame";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { navSolverFolded } from "@/shared/stores/nav-solver-fold";
 import { isConsoleLayout, isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import {
   commandsSync,
@@ -95,6 +96,7 @@ function slotShown({ slot, pane, key }: SlotDashboard): boolean {
       !!team &&
       !isConsoleLayout(viewer) &&
       !viewer.navCollapsed[`${org}:${team}`] &&
+      !navSolverFolded(`${org}:${team}`) &&
       hasLiveFrames((f) => f.dashboard === key && f.slotId === slot)
     );
   }
