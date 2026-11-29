@@ -21,7 +21,7 @@
 //! write lock. The registry lock is never held across a store call.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 use serde::de::{self, DeserializeOwned, Deserializer, Visitor};
 use serde::{Deserialize, Serialize};
@@ -43,6 +43,36 @@ const REPLAYS: usize = 3;
 
 /// Serializes agent writes: one verb reads the head, reduces and writes at a time.
 static DISPATCH: Mutex<()> = Mutex::new(());
+
+/// [`DISPATCH`] held: one dispatch at a time reads the head, reduces and writes.
+struct DispatchGuard {
+    _lock: MutexGuard<'static, ()>,
+}
+
+impl DispatchGuard {
+    fn lock() -> DispatchGuard {
+        let guard = DispatchGuard {
+            _lock: DISPATCH.lock().unwrap_or_else(PoisonError::into_inner),
+        };
+        #[cfg(test)]
+        DISPATCH_HELD.with(|held| held.set(true));
+        guard
+    }
+}
+
+#[cfg(test)]
+impl Drop for DispatchGuard {
+    fn drop(&mut self) {
+        DISPATCH_HELD.with(|held| held.set(false));
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// True while this thread's dispatch holds [`DISPATCH`], so a test can tell its own hold
+    /// from another test's.
+    static DISPATCH_HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 /// The window a verb lands in, as an agent names it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,8 +247,8 @@ pub trait TileVerb {
 
     /// The kit ops that carry out `args` on `head` (`None` for a group that doesn't exist or
     /// was deleted) in the window labelled `window`, or the reply that refuses them. It returns
-    /// at least one op: the store refuses an empty write, which [`dispatch`] answers as
-    /// `validation`, so a verb with nothing to change returns its own [`Reply`] instead.
+    /// at least one op, since `ok` means the store placed a write: a verb with nothing to change
+    /// returns [`Reply::Validation`] with a "nothing to change" message.
     fn reduce(
         head: Option<&SavedNode>,
         args: &Self::Args,
@@ -305,7 +335,7 @@ pub fn dispatch<V: TileVerb>(
         Ok(label) => label,
         Err(reply) => return Ok(reply),
     };
-    let _dispatch = DISPATCH.lock().unwrap_or_else(PoisonError::into_inner);
+    let _dispatch = DispatchGuard::lock();
     for _ in 0..=REPLAYS {
         let (base_rev, head) = match GroupStore::group_head(store, &file.id) {
             Ok(Some((rev, root))) => (rev, root),

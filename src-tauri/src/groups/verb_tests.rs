@@ -473,6 +473,26 @@ fn is_cfg_test(tree: Option<&TokenTree>) -> bool {
             && group.stream().to_string().replace(' ', "") == "cfg(test)")
 }
 
+/// The words an item can start with, after its attributes.
+const ITEM_KEYWORDS: &[&str] = &[
+    "pub",
+    "fn",
+    "mod",
+    "impl",
+    "struct",
+    "enum",
+    "union",
+    "trait",
+    "type",
+    "const",
+    "static",
+    "use",
+    "extern",
+    "unsafe",
+    "async",
+    "macro_rules",
+];
+
 fn flatten(stream: TokenStream, out: &mut Vec<Tok>) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
     let mut i = 0;
@@ -480,17 +500,30 @@ fn flatten(stream: TokenStream, out: &mut Vec<Tok>) {
         if matches!(&trees[i], TokenTree::Punct(p) if p.as_char() == '#')
             && is_cfg_test(trees.get(i + 1))
         {
-            // Skip the item: its other attributes, then up to its first `;` or block.
             i += 2;
-            while i < trees.len() {
-                let end = match &trees[i] {
-                    TokenTree::Punct(p) => p.as_char() == ';',
-                    TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
-                    _ => false,
-                };
-                i += 1;
-                if end {
-                    break;
+            // Past the other attributes, an item keyword says the attribute is on an item: skip
+            // the item, up to its first `;` or block. On a field, variant, arm or statement,
+            // only the attribute goes.
+            let mut at = i;
+            while matches!(&trees.get(at), Some(TokenTree::Punct(p)) if p.as_char() == '#')
+                && matches!(&trees.get(at + 1), Some(TokenTree::Group(g)) if g.delimiter() == Delimiter::Bracket)
+            {
+                at += 2;
+            }
+            let item = matches!(&trees.get(at), Some(TokenTree::Ident(ident))
+                if ITEM_KEYWORDS.contains(&ident.to_string().as_str()));
+            if item {
+                i = at;
+                while i < trees.len() {
+                    let end = match &trees[i] {
+                        TokenTree::Punct(p) => p.as_char() == ';',
+                        TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+                        _ => false,
+                    };
+                    i += 1;
+                    if end {
+                        break;
+                    }
                 }
             }
             continue;
@@ -588,6 +621,13 @@ fn source_walk_mutation_skips_only_test_items() {
         #[cfg(test)]\nmod tests { fn f() { WindowChoice::New; } impl TileVerb for Q {} }";
     assert_eq!(tile_verb_impls(test_items), 0);
     assert!(!reads_window_choice(test_items));
+    let test_field = "struct S {\n    #[cfg(test)]\n    probe: u8,\n    live: u8,\n}\n\
+        impl TileVerb for A {}\nfn f(x: u8) { match x { #[cfg(test)] 0 => {} _ => { WindowChoice::New; } } }";
+    assert_eq!(tile_verb_impls(test_field), 1);
+    assert!(reads_window_choice(test_field));
+    let field_tokens = production_tokens("struct S { #[cfg(test)] probe: u8, live: u8 }");
+    assert!(field_tokens.contains(&Tok::Ident("probe".into())));
+    assert!(field_tokens.contains(&Tok::Ident("live".into())));
     assert_eq!(tile_verb_impls("#![cfg(test)]\nimpl TileVerb for P {}"), 0);
     assert_eq!(
         tile_verb_impls("//! A doc.\n#![allow(dead_code)]\n#![cfg(test)]\nimpl TileVerb for P {}"),
@@ -654,12 +694,7 @@ fn dispatch_writes_once_under_lock() {
     let held_during_reduce = std::rc::Rc::new(std::cell::Cell::new(None));
     {
         let seen = std::rc::Rc::clone(&held_during_reduce);
-        during_reduce(move || {
-            seen.set(Some(matches!(
-                DISPATCH.try_lock(),
-                Err(std::sync::TryLockError::WouldBlock)
-            )))
-        });
+        during_reduce(move || seen.set(Some(DISPATCH_HELD.with(std::cell::Cell::get))));
     }
     let reply = probe(&s, true, &registry, place("ws-a")).unwrap();
     during_reduce(|| {});
@@ -867,8 +902,12 @@ fn row_mut<'a>(rows: &'a mut [GestureRow], id: &str) -> &'a mut GestureRow {
 fn tile_verb_table_mutation_verb_missing_from_expected_tools() {
     let mut rows = table();
     row_mut(&mut rows, "tile.drop").pending = false;
+    let served: Vec<&str> = expected_mcp_tools()
+        .into_iter()
+        .filter(|tool| *tool != "tile_move")
+        .collect();
     assert_eq!(
-        verb_table_problems(&rows, TILE_VERBS, &expected_mcp_tools()),
+        verb_table_problems(&rows, TILE_VERBS, &served),
         ["tile.drop: tile_move is not a served tool"]
     );
 }
