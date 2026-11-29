@@ -48,10 +48,10 @@ use super::returns::{self, ReturnReason};
 /// The schema this build writes. A newer file keeps its own.
 pub const SCHEMA_VERSION: u64 = 1;
 
-const FILE_NAME: &str = "windows.json";
-const BAK_NAME: &str = "windows.json.bak";
+const WINDOWS_FILE: &str = "windows.json";
+const WINDOWS_BAK: &str = "windows.json.bak";
 /// The tmp names `write_tmp_plain_fsync_rename` stages the file and `.bak` under.
-const TMP_PREFIXES: [&str; 2] = ["windows.json.tmp.", "windows.json.bak.tmp."];
+const WINDOWS_TMP_PREFIXES: [&str; 2] = ["windows.json.tmp.", "windows.json.bak.tmp."];
 const SATELLITE_KIND: &str = "satellite";
 
 /// To each window at quit: flush, then answer `app:quit-flush-ack`.
@@ -283,28 +283,28 @@ fn is_newer(bytes: &[u8]) -> bool {
 /// [`ReadSource::ReadError`]). A leftover tmp is never read. Two windows naming one
 /// `layoutRef` in a section: the first by label keeps it.
 fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
-    let (mut file, source) = match std::fs::read(Path::join(dir, FILE_NAME)) {
+    let (mut file, source) = match std::fs::read(Path::join(dir, WINDOWS_FILE)) {
         // A `.bak` without its main file means the main file was lost, not never written.
         Err(e) if std::io::Error::kind(&e) == io::ErrorKind::NotFound => {
-            if Path::exists(&Path::join(dir, BAK_NAME)) {
-                log::warn!(target: "windows", "{FILE_NAME} is missing beside its backup");
+            if Path::exists(&Path::join(dir, WINDOWS_BAK)) {
+                log::warn!(target: "windows", "{WINDOWS_FILE} is missing beside its backup");
                 read_bak(dir)
             } else {
                 (empty_file(), ReadSource::Missing)
             }
         }
         Err(e) => {
-            log::warn!(target: "windows", "{FILE_NAME} unreadable, left as it is: {e}");
+            log::warn!(target: "windows", "{WINDOWS_FILE} unreadable, left as it is: {e}");
             (empty_file(), ReadSource::ReadError)
         }
         Ok(bytes) => match parse(&bytes) {
             Ok(file) => (file, ReadSource::Main),
             Err(e) if is_newer(&bytes) => {
-                log::warn!(target: "windows", "{FILE_NAME} is from a newer build and does not parse here, left as it is: {e}");
+                log::warn!(target: "windows", "{WINDOWS_FILE} is from a newer build and does not parse here, left as it is: {e}");
                 (empty_file(), ReadSource::Newer)
             }
             Err(e) => {
-                log::warn!(target: "windows", "{FILE_NAME} does not parse: {e}");
+                log::warn!(target: "windows", "{WINDOWS_FILE} does not parse: {e}");
                 read_bak(dir)
             }
         },
@@ -318,7 +318,7 @@ fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
 }
 
 fn read_bak(dir: &Path) -> (WindowsFile, ReadSource) {
-    match std::fs::read(Path::join(dir, BAK_NAME)) {
+    match std::fs::read(Path::join(dir, WINDOWS_BAK)) {
         Ok(bytes) => match parse(&bytes) {
             Ok(file) => (file, ReadSource::Bak),
             // A newer build's `.bak` is its one good copy: never write over the main file.
@@ -330,7 +330,7 @@ fn read_bak(dir: &Path) -> (WindowsFile, ReadSource) {
         }
         // `.bak` may be the one good copy: a failed read of it is not a lost `.bak`.
         Err(e) => {
-            log::warn!(target: "windows", "{BAK_NAME} unreadable, left as it is: {e}");
+            log::warn!(target: "windows", "{WINDOWS_BAK} unreadable, left as it is: {e}");
             (empty_file(), ReadSource::ReadError)
         }
     }
@@ -361,14 +361,14 @@ fn dedupe_layout_refs(section: &mut ProfileSection) {
 fn write_windows_file(sink: &dyn PersistSink, dir: &Path, file: &WindowsFile) -> io::Result<()> {
     let mut bytes = serde_json::to_vec_pretty(file).map_err(io::Error::other)?;
     Vec::push(&mut bytes, b'\n');
-    let main = Path::join(dir, FILE_NAME);
+    let main = Path::join(dir, WINDOWS_FILE);
     let current = Result::ok(std::fs::read(&main));
     if current.as_deref() == Some(&bytes[..]) {
         return Ok(());
     }
     if let Some(current) = current.filter(|c| parse(c).is_ok()) {
         PersistSink::kill_point(sink, KillPoint::BeforeBak);
-        PersistSink::write(sink, &Path::join(dir, BAK_NAME), &current)?;
+        PersistSink::write(sink, &Path::join(dir, WINDOWS_BAK), &current)?;
         PersistSink::kill_point(sink, KillPoint::AfterBak);
     }
     PersistSink::kill_point(sink, KillPoint::BeforeMain);
@@ -378,7 +378,7 @@ fn write_windows_file(sink: &dyn PersistSink, dir: &Path, file: &WindowsFile) ->
 }
 
 fn is_tmp(name: &str) -> bool {
-    Iterator::any(&mut TMP_PREFIXES.iter(), |prefix| {
+    Iterator::any(&mut WINDOWS_TMP_PREFIXES.iter(), |prefix| {
         str::starts_with(name, prefix)
     })
 }
@@ -829,7 +829,7 @@ mod bench {
         }
 
         pub fn file(&self) -> Value {
-            serde_json::from_slice(&std::fs::read(self.path(FILE_NAME)).unwrap()).unwrap()
+            serde_json::from_slice(&std::fs::read(self.path(WINDOWS_FILE)).unwrap()).unwrap()
         }
 
         pub fn bytes(&self, name: &str) -> Option<Vec<u8>> {
@@ -1063,7 +1063,7 @@ mod writer {
 
     fn a_file_with_one_satellite(sink: &Arc<Fake>) {
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": section(&[("pane-1", Some("lay-1"), &[tab("a.md")])], &[]) })),
         );
     }
@@ -1095,33 +1095,33 @@ mod writer {
     fn bak_is_written_from_a_current_file_that_parsed() {
         let sink = Fake::new("A");
         a_file_with_one_satellite(&sink);
-        let before = sink.bytes(FILE_NAME).unwrap();
+        let before = sink.bytes(WINDOWS_FILE).unwrap();
         let (reg, _) = reg(&sink, &[]);
         boot(&reg);
-        assert_eq!(sink.bytes(BAK_NAME), Some(before));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(before));
     }
 
     #[test]
     fn an_unreadable_windows_json_never_overwrites_bak() {
         let sink = Fake::new("A");
         a_file_with_one_satellite(&sink);
-        let good = sink.bytes(FILE_NAME).unwrap();
-        sink.put_raw(BAK_NAME, &good);
-        sink.put_raw(FILE_NAME, b"{ not json");
+        let good = sink.bytes(WINDOWS_FILE).unwrap();
+        sink.put_raw(WINDOWS_BAK, &good);
+        sink.put_raw(WINDOWS_FILE, b"{ not json");
         let (reg, _) = reg(&sink, &[("pane-2", None, &[tab("b.md")])]);
         quit_write(&reg);
         assert_eq!(
-            sink.bytes(BAK_NAME),
+            sink.bytes(WINDOWS_BAK),
             Some(good.clone()),
             ".bak kept byte for byte"
         );
         boot(&reg);
         assert_eq!(
-            sink.bytes(BAK_NAME),
+            sink.bytes(WINDOWS_BAK),
             Some(good),
             "the boot recovery keeps it too"
         );
-        assert!(parse(&sink.bytes(FILE_NAME).unwrap()).is_ok());
+        assert!(parse(&sink.bytes(WINDOWS_FILE).unwrap()).is_ok());
     }
 
     /// Two profiles on disk after a clean boot under A, with `.bak` holding the same.
@@ -1129,11 +1129,11 @@ mod writer {
         let sink = Fake::new("A");
         let b = section(&[("pane-b", None, &[tab("b.md")])], &[]);
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": section(&[], &[]), "B": b })),
         );
-        let good = sink.bytes(FILE_NAME).unwrap();
-        sink.put_raw(BAK_NAME, &good);
+        let good = sink.bytes(WINDOWS_FILE).unwrap();
+        sink.put_raw(WINDOWS_BAK, &good);
         let (reg, _, _) = launch(&sink);
         assert_eq!(
             sink.write_count(),
@@ -1154,32 +1154,32 @@ mod writer {
     #[test]
     fn a_mid_session_read_error_aborts_the_write() {
         let (sink, _reg, good) = booted_with_two_profiles();
-        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
-        std::fs::create_dir(sink.path(FILE_NAME)).unwrap();
+        std::fs::remove_file(sink.path(WINDOWS_FILE)).unwrap();
+        std::fs::create_dir(sink.path(WINDOWS_FILE)).unwrap();
         assert!(a_mid_session_write(&sink).is_err());
         assert_eq!(sink.write_count(), 0);
-        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(good));
     }
 
     #[test]
     fn a_read_error_at_boot_leaves_the_file_and_bak_alone() {
         let sink = Fake::new("A");
         a_file_with_one_satellite(&sink);
-        let good = sink.bytes(FILE_NAME).unwrap();
-        sink.put_raw(BAK_NAME, &good);
-        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
-        std::fs::create_dir(sink.path(FILE_NAME)).unwrap();
+        let good = sink.bytes(WINDOWS_FILE).unwrap();
+        sink.put_raw(WINDOWS_BAK, &good);
+        std::fs::remove_file(sink.path(WINDOWS_FILE)).unwrap();
+        std::fs::create_dir(sink.path(WINDOWS_FILE)).unwrap();
         let (booted, rec, applied) = launch(&sink);
         assert!(boot_sent(&rec).is_empty());
         assert_eq!(applied.notices, vec![READ_ERROR_NOTICE.to_owned()]);
         assert_eq!(sink.write_count(), 0, "an I/O error is not corruption");
         assert!(
-            sink.path(FILE_NAME).is_dir(),
+            sink.path(WINDOWS_FILE).is_dir(),
             "the main file is left as it is"
         );
         quit_write(&booted);
         assert_eq!(sink.write_count(), 0);
-        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(good));
     }
 
     #[test]
@@ -1190,10 +1190,10 @@ mod writer {
             let sink = Fake::new("A");
             a_file_with_one_satellite(&sink);
             match main {
-                Some(bytes) => sink.put_raw(FILE_NAME, bytes),
-                None => std::fs::remove_file(sink.path(FILE_NAME)).unwrap(),
+                Some(bytes) => sink.put_raw(WINDOWS_FILE, bytes),
+                None => std::fs::remove_file(sink.path(WINDOWS_FILE)).unwrap(),
             }
-            std::fs::create_dir(sink.path(BAK_NAME)).unwrap();
+            std::fs::create_dir(sink.path(WINDOWS_BAK)).unwrap();
             let (booted, rec, applied) = launch(&sink);
             assert!(boot_sent(&rec).is_empty());
             assert_eq!(applied.notices, vec![READ_ERROR_NOTICE.to_owned()]);
@@ -1202,31 +1202,31 @@ mod writer {
                 0,
                 "an I/O error on .bak is not a lost .bak"
             );
-            assert_eq!(sink.bytes(FILE_NAME).as_deref(), main);
+            assert_eq!(sink.bytes(WINDOWS_FILE).as_deref(), main);
             quit_write(&booted);
             assert_eq!(sink.write_count(), 0);
-            assert!(sink.path(BAK_NAME).is_dir(), ".bak is left as it is");
+            assert!(sink.path(WINDOWS_BAK).is_dir(), ".bak is left as it is");
         }
     }
 
     #[test]
     fn a_mid_session_bad_parse_aborts_the_write() {
         let (sink, _reg, good) = booted_with_two_profiles();
-        sink.put_raw(FILE_NAME, b"{ not json");
+        sink.put_raw(WINDOWS_FILE, b"{ not json");
         assert!(a_mid_session_write(&sink).is_err());
         assert_eq!(sink.write_count(), 0);
-        assert_eq!(sink.bytes(FILE_NAME), Some(b"{ not json".to_vec()));
-        assert_eq!(sink.bytes(BAK_NAME), Some(good));
+        assert_eq!(sink.bytes(WINDOWS_FILE), Some(b"{ not json".to_vec()));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(good));
     }
 
     #[test]
     fn a_mid_session_bak_only_aborts_the_write_and_the_next_boot_recovers() {
         let (sink, _reg, good) = booted_with_two_profiles();
-        std::fs::remove_file(sink.path(FILE_NAME)).unwrap();
+        std::fs::remove_file(sink.path(WINDOWS_FILE)).unwrap();
         assert!(a_mid_session_write(&sink).is_err());
         assert_eq!(sink.write_count(), 0);
         assert_eq!(
-            sink.bytes(FILE_NAME),
+            sink.bytes(WINDOWS_FILE),
             None,
             "no empty file replaces the lost one"
         );
@@ -1243,13 +1243,13 @@ mod writer {
     fn a_recovery_followed_by_a_failed_write_keeps_bak_byte_for_byte() {
         let sink = Fake::new("A");
         a_file_with_one_satellite(&sink);
-        let good = sink.bytes(FILE_NAME).unwrap();
-        sink.put_raw(BAK_NAME, &good);
-        sink.put_raw(FILE_NAME, b"[]");
+        let good = sink.bytes(WINDOWS_FILE).unwrap();
+        sink.put_raw(WINDOWS_BAK, &good);
+        sink.put_raw(WINDOWS_FILE, b"[]");
         *sink.fail_writes.lock().unwrap() = true;
         let (reg, rec, _) = launch(&sink);
-        assert_eq!(sink.bytes(BAK_NAME), Some(good));
-        assert_eq!(sink.bytes(FILE_NAME), Some(b"[]".to_vec()));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(good));
+        assert_eq!(sink.bytes(WINDOWS_FILE), Some(b"[]".to_vec()));
         drop((reg, rec));
     }
 
@@ -1272,8 +1272,8 @@ mod writer {
                 reg.reassign_item(&rec, &tab("b.md"), "pane-2").unwrap();
                 quit_write(&reg);
             }
-            let main_ok = sink.bytes(FILE_NAME).is_some_and(|b| parse(&b).is_ok());
-            let bak_ok = sink.bytes(BAK_NAME).is_some_and(|b| parse(&b).is_ok());
+            let main_ok = sink.bytes(WINDOWS_FILE).is_some_and(|b| parse(&b).is_ok());
+            let bak_ok = sink.bytes(WINDOWS_BAK).is_some_and(|b| parse(&b).is_ok());
             assert!(main_ok || bak_ok, "{point:?}: one file reads");
             let sink = sink.reboot("A");
             let (_, rec, _) = launch(&sink);
@@ -1293,11 +1293,15 @@ mod writer {
     fn a_kill_between_stage_and_rename_leaves_the_old_file_and_a_tmp_that_boot_sweeps() {
         let sink = Fake::new("A");
         a_file_with_one_satellite(&sink);
-        let before = sink.bytes(FILE_NAME).unwrap();
+        let before = sink.bytes(WINDOWS_FILE).unwrap();
         *sink.stage_then_die.lock().unwrap() = true;
         let (reg, _) = reg(&sink, &[]);
         boot(&reg);
-        assert_eq!(sink.bytes(FILE_NAME), Some(before), "the rename never ran");
+        assert_eq!(
+            sink.bytes(WINDOWS_FILE),
+            Some(before),
+            "the rename never ran"
+        );
         assert_eq!(sink.tmps(), 1, "the staged tmp is left");
         drop(reg);
         let sink = sink.reboot("A");
@@ -1400,7 +1404,7 @@ mod writer {
             &[(3, tab("c.md"))],
         );
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(3, serde_json::json!({ "B": other.clone() })),
         );
         write_section(&*sink, &Principal::from("A"), |s| {
@@ -1433,7 +1437,7 @@ mod profile {
         let a = section(&[("pane-a", Some("lay-a"), &[tab("a.md")])], &[]);
         let b = section(&[("pane-b", None, &[tab("b.md")])], &[]);
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": a.clone(), "B": b.clone() })),
         );
         (a, b)
@@ -1478,11 +1482,11 @@ mod profile {
         let sink = Fake::new("B");
         let (a, b) = two_profiles(&sink);
         *sink.principal.lock().unwrap() = None;
-        let before = sink.bytes(FILE_NAME);
+        let before = sink.bytes(WINDOWS_FILE);
         let (_, rec, applied) = launch(&sink);
         assert!(boot_sent(&rec).is_empty());
         assert!(applied.notices.is_empty());
-        assert_eq!(sink.bytes(FILE_NAME), before, "byte for byte");
+        assert_eq!(sink.bytes(WINDOWS_FILE), before, "byte for byte");
         assert_eq!(sink.file()["profiles"]["A"], a);
         assert_eq!(sink.file()["profiles"]["B"], b);
     }
@@ -1491,16 +1495,16 @@ mod profile {
     fn a_recovery_at_boot_with_no_principal_rewrites_the_file_and_returns_nothing() {
         let sink = Fake::new("A");
         let (a, b) = two_profiles(&sink);
-        let good = sink.bytes(FILE_NAME).unwrap();
-        sink.put_raw(BAK_NAME, &good);
-        sink.put_raw(FILE_NAME, b"{ not json");
+        let good = sink.bytes(WINDOWS_FILE).unwrap();
+        sink.put_raw(WINDOWS_BAK, &good);
+        sink.put_raw(WINDOWS_FILE, b"{ not json");
         *sink.principal.lock().unwrap() = None;
         let (_, rec, applied) = launch(&sink);
         assert!(boot_sent(&rec).is_empty());
         assert_eq!(applied.notices, vec![BAK_NOTICE.to_owned()]);
         assert_eq!(sink.file()["profiles"]["A"], a, "recovered unchanged");
         assert_eq!(sink.file()["profiles"]["B"], b);
-        assert_eq!(sink.bytes(BAK_NAME), Some(good), "the good copy is kept");
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(good), "the good copy is kept");
         // A profile chosen later writes from the recovered file.
         *sink.principal.lock().unwrap() = Some(Principal::from("A"));
         let (later, _) = reg(&sink, &[("pane-x", None, &[tab("x.md")])]);
@@ -1521,10 +1525,10 @@ mod profile {
         let sink = Fake::new("A");
         two_profiles(&sink);
         *sink.principal.lock().unwrap() = None;
-        let before = sink.bytes(FILE_NAME);
+        let before = sink.bytes(WINDOWS_FILE);
         let (reg, _) = reg(&sink, &[("pane-x", None, &[tab("x.md")])]);
         quit_write(&reg);
-        assert_eq!(sink.bytes(FILE_NAME), before);
+        assert_eq!(sink.bytes(WINDOWS_FILE), before);
         assert_eq!(sink.write_count(), 0);
     }
 
@@ -1576,18 +1580,18 @@ mod schema {
     fn a_corrupt_file_with_a_bak_one_change_older_recovers_from_the_bak() {
         let sink = Fake::new("A");
         sink.put(
-            BAK_NAME,
+            WINDOWS_BAK,
             &file_of(
                 0,
                 serde_json::json!({ "A": section(&[("pane-1", None, &[tab("a.md")])], &[]) }),
             ),
         );
-        sink.put_raw(FILE_NAME, fixture("corrupt").as_bytes());
+        sink.put_raw(WINDOWS_FILE, fixture("corrupt").as_bytes());
         let (_, rec, applied) = launch(&sink);
         assert_eq!(boot_sent(&rec), vec![tab("a.md")]);
         assert_eq!(applied.notices, vec![BAK_NOTICE.to_owned()]);
         assert!(
-            parse(&sink.bytes(FILE_NAME).unwrap()).is_ok(),
+            parse(&sink.bytes(WINDOWS_FILE).unwrap()).is_ok(),
             "written back"
         );
     }
@@ -1595,7 +1599,7 @@ mod schema {
     #[test]
     fn a_corrupt_file_and_no_bak_reads_empty_with_a_notice() {
         let sink = Fake::new("A");
-        sink.put_raw(FILE_NAME, fixture("corrupt").as_bytes());
+        sink.put_raw(WINDOWS_FILE, fixture("corrupt").as_bytes());
         let (_, rec, applied) = launch(&sink);
         assert!(boot_sent(&rec).is_empty());
         assert_eq!(applied.notices, vec![UNRECOVERABLE_NOTICE.to_owned()]);
@@ -1606,10 +1610,10 @@ mod schema {
         let sink = Fake::new("B");
         let a = section(&[("pane-a", None, &[tab("a.md")])], &[]);
         sink.put(
-            BAK_NAME,
+            WINDOWS_BAK,
             &file_of(0, serde_json::json!({ "A": a.clone(), "B": section(&[("pane-b", None, &[tab("b.md")])], &[]) })),
         );
-        sink.put_raw(FILE_NAME, fixture("corrupt").as_bytes());
+        sink.put_raw(WINDOWS_FILE, fixture("corrupt").as_bytes());
         let (_, rec, _) = launch(&sink);
         assert_eq!(boot_sent(&rec), vec![tab("b.md")]);
         assert_eq!(sink.file()["profiles"]["A"], a);
@@ -1624,7 +1628,7 @@ mod schema {
         );
         newer["schemaVersion"] = Value::from(SCHEMA_VERSION + 4);
         newer["mainPlacement"] = serde_json::json!({ "x": 1 });
-        sink.put(FILE_NAME, &newer);
+        sink.put(WINDOWS_FILE, &newer);
         let (_, rec, applied) = launch(&sink);
         assert_eq!(boot_sent(&rec), vec![tab("a.md")]);
         assert!(applied.notices.is_empty(), "not .bak-recovered");
@@ -1647,15 +1651,15 @@ mod schema {
         let sink = Fake::new("A");
         // `.bak` from this build, one change older: the newer file is still never replaced.
         sink.put(
-            BAK_NAME,
+            WINDOWS_BAK,
             &file_of(
                 0,
                 serde_json::json!({ "A": section(&[("pane-1", None, &[tab("a.md")])], &[]) }),
             ),
         );
-        let bak = sink.bytes(BAK_NAME).unwrap();
-        sink.put(FILE_NAME, &newer_unparseable());
-        let newer = sink.bytes(FILE_NAME).unwrap();
+        let bak = sink.bytes(WINDOWS_BAK).unwrap();
+        sink.put(WINDOWS_FILE, &newer_unparseable());
+        let newer = sink.bytes(WINDOWS_FILE).unwrap();
         let (booted, rec, applied) = launch(&sink);
         assert!(
             boot_sent(&rec).is_empty(),
@@ -1670,25 +1674,25 @@ mod schema {
             "every write that session refuses"
         );
         assert_eq!(sink.write_count(), 0);
-        assert_eq!(sink.bytes(FILE_NAME), Some(newer), "byte for byte");
-        assert_eq!(sink.bytes(BAK_NAME), Some(bak));
+        assert_eq!(sink.bytes(WINDOWS_FILE), Some(newer), "byte for byte");
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(bak));
     }
 
     #[test]
     fn a_newer_bak_behind_a_corrupt_file_is_never_written_over() {
         let sink = Fake::new("A");
-        sink.put(BAK_NAME, &newer_unparseable());
-        let bak = sink.bytes(BAK_NAME).unwrap();
-        sink.put_raw(FILE_NAME, fixture("corrupt").as_bytes());
+        sink.put(WINDOWS_BAK, &newer_unparseable());
+        let bak = sink.bytes(WINDOWS_BAK).unwrap();
+        sink.put_raw(WINDOWS_FILE, fixture("corrupt").as_bytes());
         let (booted, _, applied) = launch(&sink);
         assert_eq!(applied.notices, vec![NEWER_NOTICE.to_owned()]);
         quit_write(&booted);
         assert_eq!(sink.write_count(), 0);
         assert_eq!(
-            sink.bytes(FILE_NAME),
+            sink.bytes(WINDOWS_FILE),
             Some(fixture("corrupt").as_bytes().to_vec())
         );
-        assert_eq!(sink.bytes(BAK_NAME), Some(bak));
+        assert_eq!(sink.bytes(WINDOWS_BAK), Some(bak));
     }
 
     #[test]
@@ -1697,7 +1701,7 @@ mod schema {
         let bad_entry = serde_json::json!({ "kind": "satellite", "items": "nope" });
         let bad_key = serde_json::json!({ "kind": "tab", "id": 7 });
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(
                 0,
                 serde_json::json!({ "A": {
@@ -1727,7 +1731,7 @@ mod schema {
     #[test]
     fn the_downgrade_fixture_returns_known_items_of_an_unknown_window_kind() {
         let sink = Fake::new("A");
-        sink.put_raw(FILE_NAME, fixture("downgrade").as_bytes());
+        sink.put_raw(WINDOWS_FILE, fixture("downgrade").as_bytes());
         let (reg, rec, _) = launch(&sink);
         let sent = boot_sent(&rec);
         assert!(sent.contains(&tab("from-newer.md")), "{sent:?}");
@@ -1754,7 +1758,7 @@ mod schema {
         file["fromNewer"] = Value::from(1);
         file["profiles"]["A"]["sectionExtra"] = Value::from("s");
         file["profiles"]["A"]["windows"][0]["placement"] = serde_json::json!({ "screen": 2 });
-        sink.put(FILE_NAME, &file);
+        sink.put(WINDOWS_FILE, &file);
         let (reg, _, _) = launch(&sink);
         // The registry now holds a satellite with that label again, as a restore would.
         let rec = Rec::default();
@@ -1772,7 +1776,7 @@ mod schema {
     #[test]
     fn two_windows_naming_one_layout_the_first_by_label_keeps_it() {
         let sink = Fake::new("A");
-        sink.put_raw(FILE_NAME, fixture("dup-layout").as_bytes());
+        sink.put_raw(WINDOWS_FILE, fixture("dup-layout").as_bytes());
         let (file, _) = read_windows_file(sink.dir.path());
         let Some(Slot::Read(section)) = file.profiles.get("A") else {
             panic!("section A reads");
@@ -1903,7 +1907,7 @@ mod quit_boot {
             key("hologram", "h-1"),
         ];
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": section(&[("pane-1", None, &items[..1]), ("pane-2", None, &items[1..])], &[]) })),
         );
         let (reg, rec, _) = launch(&sink);
@@ -1920,7 +1924,7 @@ mod quit_boot {
         // the whole of it, and every item reaches `main` as an ordinary item.
         let sink = Fake::new("A");
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": section(
                 &[("pane-1", Some("lay-1"), &[tab("a.md"), tab("b.md")]), ("pane-2", Some("lay-2"), &[tab("c.md")])],
                 &[],
@@ -1934,7 +1938,7 @@ mod quit_boot {
     fn tiles_off_keeps_layout_refs() {
         let sink = Fake::new("A");
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(0, serde_json::json!({ "A": section(
                 &[("pane-1", Some("lay-1"), &[tab("a.md")]), ("pane-2", Some("lay-2"), &[tab("c.md")])],
                 &[],
@@ -1960,7 +1964,7 @@ mod quit_boot {
             .map(|e| e.file_name().to_string_lossy().into_owned())
             .collect();
         assert!(
-            names.iter().all(|n| n.starts_with(FILE_NAME)),
+            names.iter().all(|n| n.starts_with(WINDOWS_FILE)),
             "no Layout file is touched: {names:?}"
         );
     }
@@ -1973,7 +1977,7 @@ mod resend {
 
     fn one_outstanding(sink: &Arc<Fake>) {
         sink.put(
-            FILE_NAME,
+            WINDOWS_FILE,
             &file_of(
                 4,
                 serde_json::json!({ "A": section(&[], &[(4, tab("a.md"))]) }),
@@ -2028,7 +2032,7 @@ mod resend {
     #[test]
     fn notices_are_handed_out_once() {
         let sink = Fake::new("A");
-        sink.put_raw(FILE_NAME, b"not json");
+        sink.put_raw(WINDOWS_FILE, b"not json");
         let (reg, rec, applied) = launch(&sink);
         assert_eq!(applied.notices.len(), 1);
         assert!(main_state_applied(&rec, &reg).notices.is_empty());
