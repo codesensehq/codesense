@@ -533,6 +533,11 @@ impl RawPersonEntry {
 }
 
 impl RawTeamEntry {
+    /// The team this row names as its parent, as written, or `None` for a root team.
+    pub(crate) fn parent(&self) -> Option<&str> {
+        self.parent_team.as_deref()
+    }
+
     pub fn into_domain(self) -> Result<Team, DomainError> {
         let source_repos = self
             .source_repos

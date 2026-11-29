@@ -42,6 +42,7 @@ pub(crate) mod run_tools;
 pub(crate) mod task_tools;
 pub(crate) mod setup_tools;
 pub(crate) mod team_file_edits;
+pub(crate) mod team_registry_tools;
 pub(crate) mod team_tools;
 pub(crate) mod terminal_server_tools;
 mod tool_envelope;

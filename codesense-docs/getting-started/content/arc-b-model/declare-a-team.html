@@ -1,0 +1,228 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="cs:type" content="content" />
+    <meta name="codesense:icon" content="users" />
+    <title>CodeSense — Declare a team</title>
+    <link rel="stylesheet" href="../_shared/cs-docs.css" />
+    <script src="../_shared/nav.js" defer></script>
+    <script src="../_shared/try-this.js" defer></script>
+    <style>
+      body[data-page^="arc-b-model/"] .cs-main {
+        max-width: 960px;
+        padding-bottom: var(--cs-docs-space-7);
+      }
+      body[data-page^="arc-b-model/"] pre {
+        background: var(--cs-inset);
+        padding: 12px 14px;
+        border-radius: var(--cs-docs-radius-sm);
+        overflow: auto;
+        font-size: 13px;
+      }
+      body[data-page^="arc-b-model/"] code {
+        font-family: var(--cs-font-mono);
+      }
+      body[data-page^="arc-b-model/"] .step {
+        display: grid;
+        grid-template-columns: 36px 1fr;
+        gap: 14px;
+        padding: 14px 0;
+        border-top: 1px solid color-mix(in oklab, var(--cs-border) 50%, transparent);
+      }
+      body[data-page^="arc-b-model/"] .step:first-of-type {
+        border-top: 0;
+      }
+      body[data-page^="arc-b-model/"] .step__n {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 28px;
+        height: 28px;
+        border-radius: 50%;
+        background: color-mix(in oklab, var(--cs-accent) 15%, var(--cs-surface));
+        border: 1px solid color-mix(in oklab, var(--cs-accent) 50%, var(--cs-border));
+        color: var(--cs-accent);
+        font-family: var(--cs-font-mono);
+        font-size: 13px;
+      }
+      body[data-page^="arc-b-model/"] .shot {
+        margin: 8px 0 0;
+        padding: 10px 12px;
+        background: var(--cs-inset);
+        border: 1px dashed var(--cs-border);
+        border-radius: var(--cs-docs-radius-sm);
+        color: var(--cs-muted-fg);
+        font-size: var(--cs-docs-text-sm);
+      }
+    </style>
+  </head>
+  <body class="cs-page cs-docs" data-page="arc-b-model/declare-a-team">
+    <nav class="cs-topnav" aria-label="CodeSense docs navigation"></nav>
+    <main class="cs-main">
+      <!-- =============== Hero =============== -->
+      <section data-hero data-search="Declare a team — team.yaml, the team's own declaration" id="hero">
+        <p>
+          <span class="cs-docs-chip" data-arc="B">Arc B · Declare a team</span>
+        </p>
+        <h1>A team says what it is in one file.</h1>
+        <p style="color: var(--cs-muted-fg); max-width: 68ch">
+          <code>teams.yml</code> names a team and its source repos. The team's own
+          <strong>declaration</strong>, <code>&lt;team&gt;/config/team.yaml</code>, says
+          what it does: its title, the kinds of work it takes, the agent that leads that
+          work and the pages the work opens in. CodeSense reads every synced team's
+          declaration into one <strong>team registry</strong>. Reading it changes nothing:
+          no file is written, and a team with no declaration still works as it does today.
+        </p>
+      </section>
+
+      <!-- =============== Example =============== -->
+      <section data-search="team.yaml example" id="example">
+        <h2>An example</h2>
+        <p>
+          A team named <code>delivery</code> keeps this at
+          <code>delivery/config/team.yaml</code> in its context repo, and shares it with
+          the team by the usual git push:
+        </p>
+        <pre><code>version: 1
+title: Delivery
+does: Turns groomed stories into merged pull requests
+handles: [story, bug]
+lead:
+  agent: sprint-lead
+  role: sprint-lead
+  exclusive: per-sprint
+  launch:
+    target: team-workspace
+views:
+  story_page: story
+  landing_page: content/README.md
+  lead: [pipeline]
+origin: user
+revision: 1</code></pre>
+      </section>
+
+      <!-- =============== Fields =============== -->
+      <section data-search="team.yaml fields" id="fields">
+        <h2>The fields</h2>
+        <ul>
+          <li><code>version</code>: the schema version, <code>1</code>. Leave it out and it
+            reads as 1. A build refuses a version newer than the one it knows, and says
+            so.</li>
+          <li><code>title</code> (required) and <code>does</code>: the team's name on its
+            card and one line on what it does.</li>
+          <li><code>handles</code>: the kinds of work the team takes, for example
+            <code>story</code> or <code>bug</code>. At least one.</li>
+          <li><code>lead</code> (required): <code>agent</code> is the lead's saved agent,
+            by its id in this team or by its full key
+            (<code>&lt;org&gt;/&lt;team&gt;/&lt;id&gt;</code>, as <code>agent_list</code>
+            returns it). <code>role</code> is the role it launches with,
+            <code>exclusive</code> is how many may run at once (<code>team</code>,
+            <code>per-sprint</code> or <code>shared</code>) and <code>launch</code> holds
+            the fields <code>open_workspace</code> takes.</li>
+          <li><code>runs</code> and <code>handoff</code>: where the team's runbook and
+            handoff notes are, relative to the team folder.</li>
+          <li><code>views</code>: <code>story_page</code>, <code>agent_page</code>,
+            <code>landing_page</code> and the lead's views in <code>lead</code>. Each is a
+            pane id (the page at <code>&lt;team&gt;/panes/&lt;id&gt;.html</code>) or a path
+            relative to the team folder, by the rule <code>teams.yml</code> pages follow:
+            no <code>..</code>, no absolute path and no hidden file or folder. The pane id
+            <code>pipeline</code> in <code>lead</code> is the lead's Pipeline view. A view
+            key this build doesn't know is kept but not checked.</li>
+          <li><code>origin</code>: where the team came from: <code>shipped</code>,
+            <code>pack</code> or <code>user</code>. <code>revision</code> goes up with each
+            change.</li>
+          <li><code>members</code>: the team's agents by id, taken as written. Leave it
+            out and every unarchived saved agent in the team is a member.</li>
+        </ul>
+        <p>
+          A key this build doesn't know is kept as it is, so a file a newer build wrote
+          still reads here.
+        </p>
+      </section>
+
+      <!-- =============== Checks =============== -->
+      <section data-search="team.yaml validation: why a declaration is invalid" id="checks">
+        <h2>When a declaration is invalid</h2>
+        <p>
+          The registry checks each declaration. One that fails is still listed, with
+          <code>valid: false</code> and the reason, so its card can say what to fix:
+        </p>
+        <ul>
+          <li>the file can't be read as YAML, or misses <code>title</code> or
+            <code>lead</code>, or its <code>title</code> is blank;</li>
+          <li><code>config/team.yaml</code> is a link that leads out of the team folder,
+            or a broken link;</li>
+          <li><code>lead.agent</code> is missing, names no saved agent, or names an
+            archived one;</li>
+          <li><code>handles</code> is empty;</li>
+          <li>a view leaves the team folder, by <code>..</code>, an absolute path or a
+            symlink that points outside, or names a hidden file or folder;</li>
+          <li><code>version</code> is newer than this build reads.</li>
+        </ul>
+      </section>
+
+      <!-- =============== No file yet =============== -->
+      <section data-search="A team with no team.yaml" id="no-file">
+        <h2>A team with no file yet</h2>
+        <p>
+          A synced team with no <code>config/team.yaml</code> is listed from its
+          <code>teams.yml</code> row: its name as the title, its source repos, its parent
+          team, and every unarchived saved agent in it as a member. Its
+          <code>landing_page</code>, <code>agent_page</code> and <code>story_page</code>
+          are its views, relative to the team's <code>content/</code> folder as in
+          <code>teams.yml</code>, where a declaration's views are relative to the team
+          folder; <code>agent_team_get</code> says which with <code>viewsBase</code>. It
+          carries the mark <em>No team file yet; gets work for owner/repo</em>, naming its
+          source repos.
+        </p>
+      </section>
+
+      <!-- =============== Via MCP =============== -->
+      <section data-search="Read the team registry via MCP: agent_team_list, agent_team_get" id="via-mcp">
+        <details open>
+          <summary><strong>How to read this via MCP</strong></summary>
+          <ul>
+            <li><code>agent_team_list</code>: every synced team, declared or not, with
+              <code>valid</code>, <code>reason</code>, <code>mark</code>, its
+              <code>members</code> and its running leads.</li>
+            <li><code>agent_team_get</code> with <code>org</code> and <code>team</code>:
+              one team in full, with its <code>views</code> and <code>starters</code>.</li>
+          </ul>
+          <p>
+            A running lead is a session of the lead agent in a work item that hasn't exited
+            or crashed. One on a machine that isn't connected now still counts, since it
+            may still run there. A session that a running session of the same lead agent
+            launched inside its work item is not one; a lead the Foreman launched, or one
+            an ended predecessor launched, is. Nothing is matched by name. Check
+            <code>valid</code> before using a row: <code>leadAgent</code> is the declared
+            lead, valid or not. When the session list can't be read,
+            <code>runningLeads</code> is <code>null</code> with
+            <code>runningLeadsReason</code>, not an empty list. Both tools only read.
+          </p>
+          <p style="color: var(--cs-muted-fg); margin-top: 8px">
+            Live schemas are in <a href="../mcp-explorer.html#arc/B">mcp-explorer</a>.
+          </p>
+        </details>
+      </section>
+
+      <p style="margin-top: 24px">
+        <a href="./teams.html">← Teams</a> ·
+        Edge cases &amp; reference →
+        <a href="../schema-browser.html#schema/teams-yml">teams.yml</a>
+      </p>
+    </main>
+    <footer class="cs-footer">
+      <div class="cs-footer__inner">
+        <span>CodeSense docs · Arc B · Declare a team</span>
+        <span class="cs-footer__spacer"></span>
+        <span class="cs-footer__legend">
+          <span class="cs-footer__legend-item">
+            <span class="cs-docs-kbd">⌘</span><span class="cs-docs-kbd">K</span> search
+          </span>
+        </span>
+      </div>
+    </footer>
+  </body>
+</html>

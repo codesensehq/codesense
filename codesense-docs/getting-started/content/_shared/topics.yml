@@ -491,6 +491,15 @@
       ]
     },
     {
+      "glob": "arc-b-model/declare-a-team.html",
+      "topic": [
+        "model"
+      ],
+      "task": [
+        "declare-a-team"
+      ]
+    },
+    {
       "glob": "arc-f-inboxes-and-triage/roles.html",
       "topic": [
         "inboxes"

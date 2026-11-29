@@ -226,6 +226,14 @@
       "calls": [{"tool": "agent_list", "arguments": {}}]
     },
     {
+      "id": "team-registry",
+      "title": "Team registry",
+      "tools": ["agent_team_list", "agent_team_get"],
+      "docs": "arc-b-model/declare-a-team.html",
+      "searchTerms": ["team", "team.yaml", "declaration", "lead", "registry"],
+      "calls": [{"tool": "agent_team_list", "arguments": {}}, {"tool": "agent_team_get", "arguments": {"org": "acme/ctx", "team": "delivery"}}]
+    },
+    {
       "id": "arc-c",
       "title": "Worktrees",
       "tools": ["list_worktrees"],
