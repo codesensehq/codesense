@@ -24,7 +24,7 @@ Today a tile's content comes from the team's layout file, which an agent can wri
 
 ## A terminal in a tile
 
-A terminal that moves into a tile is the same terminal: the same session, the same scrollback, and the same process. It shows in that tile only: it leaves its workspace's tabs and its Hidden tabs, so it is never on screen twice. Opening it again shows the tile that has it. Closing its workspace, or minimizing it, leaves it running. Moving a workspace's only tab into a tile minimizes that workspace. A terminal moves into a tile only in the main window, and one team's tile does not show another team's terminal.
+A terminal that moves into a tile is the same terminal: the same session, the same scrollback, and the same process. It shows in that tile only: it leaves its workspace's tabs and its Hidden tabs, so it is never on screen twice. Opening it again shows the tile that has it. Closing its workspace, or minimizing it, leaves it running. Moving a workspace's only tab into a tile minimizes that workspace. One team's tile does not show another team's terminal.
 
 A terminal that no tile shows any more goes back to its workspace's Hidden tabs, where you can see it and end it. That happens after a crash, or when a layout change drops its tile. If its workspace is minimized, the workspace reopens first. With the tiles preview off, a terminal from a tile shows in its workspace's Hidden tabs.
 
