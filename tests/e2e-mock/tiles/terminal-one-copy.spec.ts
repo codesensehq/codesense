@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { holdLayout } from "./fixtures/app-layout";
+import { holdLayout, writeLayout } from "./fixtures/app-layout";
+import type { SavedNode } from "./fixtures/tile-host";
 
 /**
  * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session
@@ -15,6 +16,10 @@ const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
 const SHELL = "demo-shell";
 
 const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const TREE = "/src/shared/tiling/mosaic-tree.ts";
+// A tile beside the terminal's, and one another writer adds.
+const NOTES = "notes:scratch";
+const INBOX = "inbox:acme/widgets";
 const STORE = "/src/shared/stores/viewer-store.ts";
 
 type OpenResult = { status: string; key?: string; reason?: string };
@@ -81,6 +86,20 @@ const displayOf = (page: Page) =>
   );
 const textOf = async (page: Page) => (await displayOf(page)).text;
 
+/** The team's tree after `change` (`append` or `prune` of `key`), as another writer saves it. */
+const treeWith = (page: Page, change: "append" | "prune" | "same", key = "") =>
+  page.evaluate(
+    async ([store, tree, teamKey, change, key]) => {
+      const { useViewerStore } = await import(/* @vite-ignore */ store);
+      const { appendLeaf, pruneLeaf } = await import(/* @vite-ignore */ tree);
+      const root = useViewerStore.getState().foregroundLayout[teamKey]?.root ?? null;
+      if (change === "append") return appendLeaf(root, key) as SavedNode;
+      if (change === "prune") return pruneLeaf(root, key) as SavedNode;
+      return root as SavedNode;
+    },
+    [STORE, TREE, TEAM_KEY, change, key] as const,
+  );
+
 const setSizes = (page: Page, sizes: number[]) =>
   page.evaluate(
     ([module, teamKey, sizes]) =>
@@ -137,14 +156,43 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   expect((await openShell(page, { cell: SHELL })).status).toBe("focused");
   await expect(shellDisplays(page)).toHaveCount(1);
 
-  // The tile gestures around it keep the display.
-  for (const [name, run] of [
-    ["resize", () => setSizes(page, [30, 70])],
-    ["move", () => placeBeside(page, SHELL, CONTENT_WS, "before")],
-    ["resize back", () => setSizes(page, [50, 50])],
+  // The tile gestures of the action table, in the app, keep the display: the same element,
+  // still the shell's session.
+  // Each step names the tiles its tree then holds beside the terminal's, so a step that did
+  // nothing fails.
+  for (const [name, run, holds] of [
+    ["resize", () => setSizes(page, [30, 70]), []],
+    ["move", () => placeBeside(page, SHELL, CONTENT_WS, "before"), []],
+    [
+      "split",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", NOTES)),
+      [NOTES],
+    ],
+    [
+      "sibling close",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "prune", NOTES)),
+      [],
+    ],
+    [
+      "re-seed with equal keys",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "same")),
+      [],
+    ],
+    [
+      "another writer's rev adds a leaf",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", INBOX)),
+      [INBOX],
+    ],
+    ["resize back", () => setSizes(page, [50, 50]), [INBOX]],
   ] as const) {
     await test.step(name, async () => {
       await run();
+      await expect
+        .poll(async () => {
+          const ids = JSON.stringify(await treeWith(page, "same"));
+          return [SHELL, NOTES, INBOX].filter((key) => ids.includes(`"${key}"`));
+        }, name)
+        .toEqual([SHELL, ...holds]);
       await expect(inTile).toHaveCount(1);
       expect(await sameDisplay(page), name).toBe(true);
     });
