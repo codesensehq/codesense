@@ -1035,17 +1035,36 @@ fn expected_tools_parse_mutation_fails_loudly() {
     );
 }
 
+/// Why `texts`' `impl TileVerb` blocks and `verbs` disagree in number, if they do.
+fn impl_count_problem(texts: &[&str], verbs: &[&str]) -> Option<String> {
+    let impls: usize = texts.iter().map(|text| tile_verb_impls(text)).sum();
+    (impls != verbs.len()).then(|| {
+        format!(
+            "{impls} impl TileVerb but {} in TILE_VERBS; each impl is in TILE_VERBS, once",
+            verbs.len()
+        )
+    })
+}
+
+#[test]
+fn impl_count_mutation_cases() {
+    let one_impl = "impl TileVerb for A {}";
+    assert_eq!(
+        impl_count_problem(&[one_impl], &[]),
+        Some("1 impl TileVerb but 0 in TILE_VERBS; each impl is in TILE_VERBS, once".into())
+    );
+    assert_eq!(
+        impl_count_problem(&[""], &["tile_open"]),
+        Some("0 impl TileVerb but 1 in TILE_VERBS; each impl is in TILE_VERBS, once".into())
+    );
+    assert_eq!(impl_count_problem(&[one_impl, ""], &["tile_open"]), None);
+}
+
 #[test]
 fn tile_verbs_match_the_impls() {
-    let impls: usize = production_sources()
-        .iter()
-        .map(|(_, text)| tile_verb_impls(text))
-        .sum();
-    assert_eq!(
-        impls,
-        TILE_VERBS.len(),
-        "each impl TileVerb is in TILE_VERBS, once"
-    );
+    let sources = production_sources();
+    let texts: Vec<&str> = sources.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(impl_count_problem(&texts, TILE_VERBS), None);
     let mut names = TILE_VERBS.to_vec();
     names.sort_unstable();
     names.dedup();
