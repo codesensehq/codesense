@@ -62,14 +62,20 @@ export function fixtureRefs(prefix: "agent:" | "doc:"): string[] {
 
 /**
  * Opens the harness on `tree`, with a probe written for each of its keys and for `later` (keys
- * a step adds), and waits for every shown probe to load once.
+ * a step adds), and waits for every shown probe to load once. With `bars`, each body sits in its
+ * tab frame.
  */
-export async function mountTileHost(page: Page, tree: SavedNode, later: string[] = []) {
+export async function mountTileHost(
+  page: Page,
+  tree: SavedNode,
+  later: string[] = [],
+  options: { bars?: boolean } = {},
+) {
   const run = `t${randomUUID().slice(0, 8)}`;
   const keys = [...new Set([...keysOf(tree), ...later])];
   await watchProbeLoads(page);
   for (const key of keys) await writeProbe(page, "default", paneOf(run, key));
-  await page.goto(`/?harness=tile-host&run=${run}`);
+  await page.goto(`/?harness=tile-host&run=${run}${options.bars ? "&bars=1" : ""}`);
   await page.waitForFunction(() => !!(window as unknown as Harness).__tileHost);
 
   const call = (name: string, ...args: unknown[]) =>

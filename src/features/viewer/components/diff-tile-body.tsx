@@ -5,7 +5,8 @@
  * worktree picker, ‹ › (through `diffNavigatorOf`) and ⋯.
  *
  * It reads only while its tile shows it, and while shown it watches its worktree, so a commit or
- * an edit there reads again.
+ * an edit there reads again. In an XS tile it shows its file list only, the diff kept mounted
+ * and hidden; a short tile keeps both.
  */
 import { useCallback, useEffect, useState } from "react";
 
@@ -13,6 +14,7 @@ import type { DiffNavigator } from "@/shared/components/code-editor/CodeDiffRevi
 import { rootWatchKey } from "@/shared/lib/worktree-watch-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
 import { useRemoteWatchNonce } from "../lib/use-remote-worktree-watch";
 import { useRepoWorktreeWatch } from "../lib/use-repo-worktree-watch";
@@ -42,6 +44,7 @@ export function DiffTileBody({ tileKey, context }: { tileKey: string; context: T
   const nonce = localNonce + remoteNonce;
   const { files, loading, error } = useSourceChangeset(repo, row?.baseRef, context.visible, nonce);
   const [picked, setPicked] = useState<string | null>(null);
+  const { xs } = useTileSizeClass();
   const file = files?.find((f) => f.path === picked) ?? files?.[0];
   const { redline, error: redlineError } = useSourceFileRedline(
     repo,
@@ -82,7 +85,10 @@ export function DiffTileBody({ tileKey, context }: { tileKey: string; context: T
     );
   return (
     <div className="flex h-full min-h-0">
-      <ul aria-label="Changed files" className="w-56 flex-shrink-0 overflow-auto border-r py-1">
+      <ul
+        aria-label="Changed files"
+        className={`${xs ? "min-w-0 flex-1" : "w-56 flex-shrink-0 border-r"} overflow-auto py-1`}
+      >
         {files.map((f) => (
           <li key={f.path}>
             <button
@@ -101,7 +107,7 @@ export function DiffTileBody({ tileKey, context }: { tileKey: string; context: T
           </li>
         ))}
       </ul>
-      <div className="min-w-0 flex-1">
+      <div hidden={xs} className="min-w-0 flex-1">
         <SourceDiffPane
           filePath={file.path}
           binary={redline?.binary ?? false}

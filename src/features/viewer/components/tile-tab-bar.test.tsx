@@ -4,9 +4,11 @@ import { describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { tabBarFit } from "@/shared/tiling/size-class";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
 import { bodyCounts, FakeBody, leaf } from "@/shared/tiling/tile-host.test-util";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -178,6 +180,101 @@ describe("TileTabBar", () => {
     bar({ tabs: [DOC, shell], activeKey: shell.key });
     expect(screen.getByRole("tab", { name: "zsh" }).tabIndex).toBe(0);
     expect(screen.getByRole("tab", { name: "team-handbook.md" }).tabIndex).toBe(-1);
+  });
+});
+
+describe("TileTabBar in a narrow tile", () => {
+  const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
+    key: `doc:acme:core/tab-${n}.md`,
+    kind: "file",
+    name,
+  });
+  const agent: TileTab = {
+    key: "agent:acme:team-2/review.bot_1",
+    kind: "agent",
+    name: "a very long agent name that cannot fit",
+    chip: <span>Team 2</span>,
+  };
+  function narrow(width: number, props: Partial<Parameters<typeof TileTabBar>[0]> = {}) {
+    const tabs = props.tabs ?? [tab(1), tab(2), tab(3), tab(4)];
+    return render(
+      <TooltipProvider>
+        <TabBarFitContext.Provider value={tabBarFit(width)}>
+          <TileTabBar
+            tabs={tabs}
+            activeKey={tabs[0].key}
+            onSelect={vi.fn()}
+            onClose={vi.fn()}
+            {...props}
+          />
+        </TabBarFitContext.Provider>
+      </TooltipProvider>,
+    );
+  }
+  const shownTabs = () =>
+    within(screen.getByRole("tablist", { name: "Tabs in this tile" })).getAllByRole("tab");
+
+  it.each([250, 280, 300, 420])(
+    "at %i px a long name shrinks beside its whole chip, and no tab sits under a control",
+    (width) => {
+      narrow(width, { tabs: [agent, tab(1)], activeKey: agent.key });
+      const pill = screen.getByRole("tab", { name: agent.name });
+      expect(pill.querySelector("[data-tile-tab-name]")!.className).toContain("min-w-0");
+      expect(pill.querySelector("[data-tile-tab-chip]")!.className).toContain("flex-shrink-0");
+      // The tabs clip inside their own strip, never under the controls after it.
+      const list = screen.getByRole("tablist", { name: "Tabs in this tile" });
+      expect(list.className).toContain("overflow-hidden");
+      expect(within(list).queryByRole("button", { name: /^Close/ })).toBeNull();
+    },
+  );
+
+  it("drops the folders from names under 420 px, and keeps them at 420", () => {
+    const { unmount } = narrow(419);
+    expect(shownTabs()[0].querySelector("[data-tile-tab-name]")!.textContent).toBe("tab-1.md");
+    expect(shownTabs()[0].getAttribute("aria-label")).toBe("docs/plans/tab-1.md");
+    unmount();
+    narrow(420);
+    expect(shownTabs()[0].querySelector("[data-tile-tab-name]")!.textContent).toBe(
+      "docs/plans/tab-1.md",
+    );
+  });
+
+  it.each([
+    [250, 1, "+3"],
+    [300, 1, "+3"],
+    [420, 3, "+1"],
+  ])("at %i px shows %i tab(s) and folds the rest into %s", (width, shown, more) => {
+    narrow(width);
+    expect(shownTabs()).toHaveLength(shown);
+    expect(screen.getByRole("button", { name: `${more.slice(1)} more tabs` }).textContent).toBe(
+      more,
+    );
+  });
+
+  it("always shows the active tab, even past what fits", () => {
+    const tabs = [tab(1), tab(2), tab(3), tab(4)];
+    narrow(300, { tabs, activeKey: tabs[3].key });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-4.md"]);
+  });
+
+  it("+N lists the folded tabs and picks one through onSelect", async () => {
+    const onSelect = vi.fn();
+    const tabs = [tab(1), tab(2), tab(3)];
+    narrow(300, { tabs, onSelect });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "2 more tabs" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.textContent)).toEqual(["tab-2.md", "tab-3.md"]);
+    fireEvent.click(items[1]);
+    expect(onSelect).toHaveBeenCalledWith(tabs[2].key);
+  });
+
+  it("draws every tab and no +N outside a tile", () => {
+    bar({ tabs: [tab(1), tab(2), tab(3), tab(4)], activeKey: tab(1).key });
+    expect(shownTabs()).toHaveLength(4);
+    expect(screen.queryByRole("button", { name: /more tabs/ })).toBeNull();
   });
 });
 

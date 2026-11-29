@@ -37,6 +37,7 @@ import {
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
+import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
 /** Where a body sits, relative to the host's root. A folded body (its cell measures no area)
@@ -90,6 +91,24 @@ export interface TileHostHandle {
   framesOf(key: string): HTMLIFrameElement[];
 }
 
+/** The 250 px floor, for a host that draws it: the tiles' space, and the rail's face. */
+export interface TileWidthFloor {
+  /** The tiles' space at the host's width: their width with the nav open, and what collapsing
+   *  the nav gives back (0 when the person collapsed it). Measured as if the nav were open, so
+   *  the floor's own collapse never changes it. Keep it stable. */
+  space(hostWidth: number): TileSpace;
+  /** The tiles need the nav's width (true), or no longer do (false). Told once the host is
+   *  solved for its current space and tree, then on each change; a new one is told the current
+   *  need, so keep it stable. */
+  onNavFold(collapse: boolean): void;
+  /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
+  renderRail(key: string): ReactNode;
+  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
+  onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
+  /** That view is drawn and draws the rails, so the host's own are empty spacers. */
+  railSpacer?: boolean;
+}
+
 /** Test-only: told each time a body renders, and once when it mounts. */
 export type TileBodyProbe = (key: string, phase: "render" | "mount") => void;
 
@@ -124,6 +143,9 @@ export interface TileHostProps {
   handleRef?: Ref<TileHostHandle>;
   /** Test-only body render counter. */
   renderProbe?: TileBodyProbe;
+  /** Draws the width floor: the nav first, then the smallest tile folds to a rail. Without it no
+   *  tile folds. */
+  widthFloor?: TileWidthFloor;
 }
 
 /** The word Loading shows only once a body has loaded this long. */
@@ -151,6 +173,9 @@ class TileHostStore implements TileHostHandle {
   private rectListeners = new Map<string, Set<(rect: TileRect) => void>>();
   private bodies = new Map<string, HTMLElement>();
   private ownerListeners = new Map<string, Set<() => void>>();
+  private widthListeners = new Set<() => void>();
+  /** The root's width at the last measure. */
+  width = 0;
   /** The latest render's view of the tree, for the reads. */
   view: { keysOf: (cell: string) => readonly string[]; shown: (key: string) => boolean } = {
     keysOf: () => [],
@@ -196,6 +221,10 @@ class TileHostStore implements TileHostHandle {
   measure() {
     if (!this.root) return;
     const origin = this.root.getBoundingClientRect();
+    if (origin.width !== this.width) {
+      this.width = origin.width;
+      this.widthListeners.forEach((changed) => changed());
+    }
     for (const [cell, slot] of this.slots) {
       const box = slot.getBoundingClientRect();
       for (const key of this.view.keysOf(cell)) {
@@ -234,6 +263,13 @@ class TileHostStore implements TileHostHandle {
     !this.pins.has(key) && this.view.shown(key) && this.windowShown.get();
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
+
+  subscribeWidth(changed: () => void) {
+    this.widthListeners.add(changed);
+    return () => {
+      this.widthListeners.delete(changed);
+    };
+  }
 
   subscribeOwner(key: string, changed: () => void) {
     let set = this.ownerListeners.get(key);
@@ -355,6 +391,7 @@ export function TileHost({
   keepAliveCap,
   handleRef,
   renderProbe,
+  widthFloor,
 }: TileHostProps) {
   const [store] = useState(() => new TileHostStore());
   const [handle] = useState(() => store.handle());
@@ -398,11 +435,15 @@ export function TileHost({
     setMounted((prev) => prev.filter((key) => !gone.has(key)));
   }, [mounted, view, pins, keepAliveCap, store]);
 
-  // Rects: on each new tree, then on every resize the observer sees.
-  useLayoutEffect(() => store.measure(), [store, view]);
   const rootRef = useCallback((root: HTMLDivElement | null) => store.attachRoot(root), [store]);
 
   useEffect(() => ownerGate.subscribe((keys) => store.ownersChanged(keys)), [ownerGate, store]);
+
+  const arrangement = useWidthFloor(store, node, widthFloor);
+
+  // Rects: on each new tree and arrangement, then on every resize the observer sees.
+  const drawn = arrangement.drawn;
+  useLayoutEffect(() => store.measure(), [store, view, drawn]);
 
   return (
     <TileHostContext.Provider value={handle}>
@@ -415,6 +456,10 @@ export function TileHost({
             zoomPath={zoomPath}
             minSizePx={minSizePx}
             resizeIdentity={resizeIdentity}
+            arrangement={widthFloor ? arrangement.drawn : undefined}
+            renderRail={widthFloor?.renderRail}
+            railSpacer={!!widthFloor?.railSpacer}
+            onUnfold={arrangement.unfold}
           />
           <div data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
             {mounted.map((key) => (
@@ -437,6 +482,90 @@ export function TileHost({
       </SlotContext.Provider>
     </TileHostContext.Provider>
   );
+}
+
+const NONE_UNFOLDED: ReadonlySet<string> = new Set();
+
+/** An arrangement and the space and tree it was solved for. */
+interface Solved {
+  drawn: TileArrangement;
+  space: TileWidthFloor["space"];
+  node: MosaicNode | null;
+}
+
+const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
+  a === b ||
+  (a.collapseNav === b.collapseNav &&
+    a.rails.size === b.rails.size &&
+    [...a.rails].every((id) => b.rails.has(id)) &&
+    a.sizes.size === b.sizes.size &&
+    [...a.sizes].every(([key, sizes]) => {
+      const other = b.sizes.get(key);
+      return (
+        !!other &&
+        other.length === sizes.length &&
+        sizes.every((v, i) => Math.abs(v - other[i]) < 0.01)
+      );
+    }));
+
+/** The host's width floor: the arrangement for its tree, its width and the tiles the person
+ *  unfolded, set only when it changes, so a resize that keeps it renders nothing. Tells the
+ *  caller whether the nav is needed once the host is measured, then on each change. */
+function useWidthFloor(
+  store: TileHostStore,
+  node: MosaicNode | null,
+  floor: TileWidthFloor | undefined,
+) {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NONE_UNFOLDED);
+  // None until the host has a width to solve over; each solve keeps the space and tree it was
+  // for, so a need solved for the last team is never told to the next.
+  const [solved, setSolved] = useState<Solved | null>(null);
+  const on = !!floor;
+  const space = floor?.space;
+  useLayoutEffect(() => {
+    if (!space) return;
+    const solve = () => {
+      if (!(store.width > 0)) return;
+      const at = space(store.width);
+      const next = solveWidths(node, at, unfolded);
+      setSolved((prev) => {
+        const drawn = prev && sameArrangement(prev.drawn, next) ? prev.drawn : next;
+        return prev?.drawn === drawn && prev.space === space && prev.node === node
+          ? prev
+          : { drawn, space, node };
+      });
+      // Wide enough that nothing would fold: the person's unfolds are spent.
+      if (unfolded.size > 0 && solveWidths(node, at, NONE_UNFOLDED).rails.size === 0)
+        setUnfolded(NONE_UNFOLDED);
+    };
+    solve();
+    return store.subscribeWidth(solve);
+  }, [store, node, unfolded, space]);
+
+  const onNavFold = floor?.onNavFold;
+  const drawn = solved?.drawn ?? null;
+  const need = solved && solved.space === space && solved.node === node ? drawn!.collapseNav : null;
+  const told = useRef<{ to: TileWidthFloor["onNavFold"]; need: boolean } | null>(null);
+  useEffect(() => {
+    if (need === null || !onNavFold) return;
+    if (told.current?.to === onNavFold && told.current.need === need) return;
+    told.current = { to: onNavFold, need };
+    onNavFold(need);
+  }, [need, onNavFold]);
+
+  const onArrangement = useRef(floor?.onArrangement);
+  useLayoutEffect(() => {
+    onArrangement.current = floor?.onArrangement;
+  });
+  const unfold = useCallback(
+    (id: string) => setUnfolded((prev) => (prev.has(id) ? prev : new Set(prev).add(id))),
+    [],
+  );
+  const shown = on && drawn ? drawn : NO_ARRANGEMENT;
+  useEffect(() => {
+    if (on) onArrangement.current?.(shown, unfold);
+  }, [on, shown, unfold]);
+  return { drawn: shown, unfold };
 }
 
 interface TileBodyProps {
@@ -488,6 +617,9 @@ const TileBody = memo(function TileBody({
       style.top = `${rect.y}px`;
       style.width = `${rect.width}px`;
       style.height = `${rect.height}px`;
+      // A folded tile's body stays mounted, out of sight. One that never had a size has none to
+      // hide.
+      style.display = rect.folded && rect.width > 0 && rect.height > 0 ? "none" : "";
     };
     const rect = store.getTileRect(tileKey);
     if (rect) place(rect);
