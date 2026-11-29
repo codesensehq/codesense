@@ -4,6 +4,8 @@
  * is today's; with it on it hosts the active team's foreground tree and mounts a viewer only
  * for a tile-ref leaf, once, in its tile's tab frame. A doc body resolves against the org its
  * key names, and a story body keeps the org root it mounted under across team and org switches.
+ * A terminal moved into a tile mounts its one pane; a workspace leaf mounts its body only when the
+ * host draws workspace leaves, and never reads as a terminal tab.
  */
 import { act, render } from "@testing-library/react";
 import { readFileSync } from "fs";
@@ -68,11 +70,45 @@ vi.mock("@/features/viewer/components/diff-worktrees", () => ({
   DiffWorktreesProvider: ({ children }: { children: unknown }) => children,
 }));
 
-/** Each team's foreground tree, by team key. */
-const store = vi.hoisted(() => ({ roots: {} as Record<string, unknown> }));
+// The terminal bodies, each a marker of the tab or workspace it draws.
+vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
+  TerminalTabBody: ({
+    teamKey,
+    tabId,
+    context,
+  }: {
+    teamKey: string;
+    tabId: string;
+    context: { visible: boolean };
+  }) => <div data-terminal-of={tabId} data-team={teamKey} data-visible={String(context.visible)} />,
+  WorkspaceLeafBody: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-workspace-of={workspaceId} />
+  ),
+}));
+/** Each running session's team, and the session list. */
+const terminals = vi.hoisted(() => ({
+  teams: {} as Record<string, string>,
+  rows: null as unknown[] | null,
+  reconciles: 0,
+}));
+vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
+  useSessionTeamKey: (id: string) => terminals.teams[id],
+}));
+vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
+  useInboxSessionsStore: (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+}));
+vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
+  useTiledTerminalReconcile: () => void (terminals.reconciles += 1),
+}));
+
+/** Each team's foreground tree, by team key, and the store's state. */
+const store = vi.hoisted(() => ({
+  roots: {} as Record<string, unknown>,
+  state: {} as Record<string, unknown>,
+}));
 vi.mock("@/shared/stores/viewer-store", () => ({
-  useViewerStore: Object.assign((select: (s: unknown) => unknown) => select({}), {
-    getState: () => ({}),
+  useViewerStore: Object.assign((select: (s: unknown) => unknown) => select(store.state), {
+    getState: () => store.state,
     subscribe: () => () => {},
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
@@ -121,6 +157,21 @@ beforeEach(() => {
   viewers.renders = {};
   viewers.badges = {};
   store.roots = { "acme:core": TREE };
+  store.state = {
+    workspaces: { "acme:core": [{ id: "ws-1" }] },
+    applyLayout: vi.fn(),
+    setForegroundNodeSizes: vi.fn(),
+  };
+  terminals.teams = {};
+  terminals.rows = null;
+  terminals.reconciles = 0;
+});
+
+const treeOf = (...ids: string[]): MosaicNode => ({
+  kind: "split",
+  axis: "row",
+  children: ids.map(leaf),
+  sizes: ids.map(() => 100 / ids.length),
 });
 
 describe("the tile host mount", () => {
@@ -138,6 +189,103 @@ describe("the tile host mount", () => {
     expect(viewers.mounts).toEqual([BOARD]);
     expect(container.querySelector('[data-tile-body="ws-1"] [data-tile-kind]')).toBeNull();
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("with the flag on, turns tiles on in the layout and returns orphaned tiled terminals", async () => {
+    flag.on = true;
+    await mount();
+    expect(store.state.applyLayout).toHaveBeenCalledWith({ kind: "tiles", on: true });
+    expect(terminals.reconciles).toBeGreaterThan(0);
+  });
+
+  it("with the flag off, leaves the layout's tiles off", async () => {
+    flag.on = false;
+    await mount();
+    expect(store.state.applyLayout).not.toHaveBeenCalled();
+    expect(terminals.reconciles).toBe(0);
+  });
+
+  it("hosting workspace leaves, mounts a workspace leaf's body in the host", async () => {
+    flag.on = true;
+    const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const body = view.container.querySelector('[data-tile-body="ws-1"]');
+    expect(body?.querySelectorAll('[data-tile-kind] [data-workspace-of="ws-1"]')).toHaveLength(1);
+    expect(view.container.querySelector("[data-terminal-of]")).toBeNull();
+  });
+
+  it("never reads a workspace id as a terminal tab, hosted or not", async () => {
+    flag.on = true;
+    const fixture = JSON.parse(
+      readFileSync(resolve(__dirname, "../../../../tests/fixtures/leaf-keys.json"), "utf8"),
+    ) as { tiles: Array<{ key: string; layer: string }> };
+    // The private keys no tile ref reads: workspace ids, and a tab id.
+    const ids = fixture.tiles
+      .filter(
+        (tile) =>
+          tile.layer === "private" &&
+          !/^(doc|agent|story-page|diff|notes|inbox|dashboard):/.test(tile.key),
+      )
+      .map((tile) => tile.key);
+    const workspaceIds = ids.filter((id) => id !== "tab_7F3e");
+    expect(workspaceIds.length).toBeGreaterThan(2);
+    store.state.workspaces = { "acme:core": workspaceIds.map((id) => ({ id })) };
+    store.roots["acme:core"] = treeOf(...workspaceIds);
+    terminals.teams = Object.fromEntries(workspaceIds.map((id) => [id, "acme:core"]));
+    for (const hosted of [false, true]) {
+      const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves={hosted} />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(view.container.querySelector("[data-terminal-of]")).toBeNull();
+      expect(view.container.querySelectorAll("[data-workspace-of]")).toHaveLength(
+        hosted ? workspaceIds.length : 0,
+      );
+      view.unmount();
+    }
+  });
+
+  it("mounts a moved terminal tab's one pane in its tab frame, on its home's team", async () => {
+    flag.on = true;
+    terminals.teams = { tab_7F3e: "acme:core" };
+    store.roots["acme:core"] = treeOf("ws-1", "tab_7F3e");
+    const { container } = await mount();
+    const body = container.querySelector('[data-tile-body="tab_7F3e"]');
+    expect(body?.querySelector('[data-tile-tab="tab_7F3e"]')).toBeTruthy();
+    const panes = body?.querySelectorAll('[data-tile-kind] [data-terminal-of="tab_7F3e"]');
+    expect(panes).toHaveLength(1);
+    expect(panes?.[0].getAttribute("data-team")).toBe("acme:core");
+    expect(panes?.[0].getAttribute("data-visible")).toBe("true");
+  });
+
+  it("mounts nothing for an agent key before the session list is read", async () => {
+    flag.on = true;
+    terminals.teams = { "sess-dev": "acme:core" };
+    store.roots["acme:core"] = treeOf("ws-1", "agent:acme:core/dev");
+    const { container } = await mount();
+    expect(container.querySelector("[data-terminal-of]")).toBeNull();
+  });
+
+  it("mounts an agent key's running session", async () => {
+    flag.on = true;
+    terminals.teams = { "sess-dev": "acme:core" };
+    terminals.rows = [{ handle: "_worker/acme/core/dev", sessionId: "sess-dev", state: "running" }];
+    store.roots["acme:core"] = treeOf("ws-1", "agent:acme:core/dev");
+    const { container } = await mount();
+    expect(
+      container.querySelectorAll(
+        '[data-tile-body="agent:acme:core/dev"] [data-terminal-of="sess-dev"]',
+      ),
+    ).toHaveLength(1);
+  });
+
+  it("mounts nothing for a tab id no workspace holds", async () => {
+    flag.on = true;
+    store.roots["acme:core"] = treeOf("ws-1", "tab_gone");
+    const { container } = await mount();
+    expect(container.querySelector("[data-terminal-of]")).toBeNull();
   });
 
   it("a team switch within the org keeps a doc both trees hold: no remount, no render", async () => {

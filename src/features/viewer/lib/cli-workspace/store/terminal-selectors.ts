@@ -193,6 +193,11 @@ export function useSessionTab(sessionId: string): TerminalTab | undefined {
   return useViewerStore((s) => selectSessionHome(s, sessionId)?.tab);
 }
 
+/** The team whose workspace `sessionId`'s tab belongs to. */
+export function useSessionTeamKey(sessionId: string): string | undefined {
+  return useViewerStore((s) => selectSessionHome(s, sessionId)?.teamKey);
+}
+
 /** The workspace record `sessionId`'s tab belongs to (its minimized record for a minimized
  *  home), or undefined for a tab whose home is gone. */
 export function useSessionHomeWorkspace(sessionId: string): Workspace | undefined {

@@ -42,7 +42,7 @@ export interface TiledTerminal {
 }
 
 /** Every tiled terminal the layout lists. */
-export function tiledTerminals(s: ViewerState): TiledTerminal[] {
+function tiledTerminals(s: ViewerState): TiledTerminal[] {
   const out: TiledTerminal[] = [];
   for (const [key, layout] of Object.entries(s.terminalLayout.byKey)) {
     const at = key.indexOf("|");
@@ -94,7 +94,7 @@ export function orphanedTiledTerminals(
 
 /** Returns a tiled terminal to its home's Hidden tabs (the tray), reopening a minimized home
  *  first; a home that is gone hands it to the team's active workspace. */
-export async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<void> {
+async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<void> {
   const store = useViewerStore.getState();
   const home = selectSessionHome(store, tabId);
   if (!home) return;
@@ -146,7 +146,7 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
 
 /** Where a terminal key is live, for `checkTileOpen`: the CLI workspace, or the cell of this
  *  window's tabs holding it (a tree leaf when no cell's tabs do). */
-export function terminalPlaceOf(
+function terminalPlaceOf(
   s: ViewerState,
   cells: CellTabsMap,
   key: string,

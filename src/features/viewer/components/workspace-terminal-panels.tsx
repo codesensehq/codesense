@@ -1925,6 +1925,35 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   );
 });
 
+/** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
+export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
+  teamKey,
+  workspaceId,
+  context,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  context: TileBodyContext;
+}) {
+  const ws = useTeamWorkspaces(teamKey).find((w) => w.id === workspaceId);
+  const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
+  const themeConfig = useTerminalThemeConfig();
+  const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
+  if (!ws) return null;
+  return (
+    <WorkspaceTerminalBody
+      workspace={ws}
+      teamKey={teamKey}
+      shown={context.visible}
+      teamHidden={false}
+      isFocused={isFocused}
+      terminalFontPx={terminalFontPx}
+      themeConfig={themeConfig}
+    />
+  );
+});
+
 /** A tile's terminal tab, as `TerminalTabBody` reads it from its tile. */
 export interface TerminalTabBodyProps {
   teamKey: string;

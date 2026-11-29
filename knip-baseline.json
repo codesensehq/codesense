@@ -231,7 +231,6 @@
   "exports src/features/viewer/hooks/use-session-prompt.ts PROMPT_POLL_MS",
   "exports src/features/viewer/hooks/use-session-timers.ts tabTimerTarget",
   "exports src/features/viewer/hooks/use-tab-source-repo.ts useTabSourceRepoOnly",
-  "exports src/features/viewer/hooks/use-terminal-display-gc.ts tabbedSessionIds",
   "exports src/features/viewer/hooks/use-workspace-card-drag.ts CARD_DRAG_THRESHOLD_PX",
   "exports src/features/viewer/lib/agent-list-projection.ts joinAgentOwners",
   "exports src/features/viewer/lib/agent-list-view.ts TEAM_PIECE_HUES",
