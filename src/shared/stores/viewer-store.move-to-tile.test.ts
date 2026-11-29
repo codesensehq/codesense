@@ -287,11 +287,12 @@ describe("moveTerminalTabToTile", () => {
     expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
-  it("is not refused outside the main window", () => {
+  it("is refused outside the main window until terminals move across windows", () => {
     seed({ w1: ["a", "b"] });
     win.main = false;
-    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(true);
-    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
+    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(false);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
+    expect(strip("w1")).toEqual(["a", "b"]);
   });
 
   it("a hide waits on a move: the moving tab is not hidden, nor counted on its strip", () => {

@@ -16,6 +16,7 @@ import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import {
   __setHostDrawsWorkspaceLeavesForTest,
   TERMINAL_TILE_COVERED_REASON,
+  TERMINAL_TILE_SATELLITE_REASON,
 } from "@/shared/tiling/terminal-tile-window";
 import {
   installTerminalLayoutHarness,
@@ -377,14 +378,15 @@ describe("openTerminalInTile", () => {
     expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
-  it("is not refused outside the main window", () => {
+  it("is refused outside the main window, with its reason, and moves nothing", () => {
     seed({ w1: ["a", "b"] });
     win.main = false;
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, [])).toEqual({
-      status: "opened",
-      key: "a",
+      status: "refused",
+      reason: TERMINAL_TILE_SATELLITE_REASON,
     });
-    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
+    expect(strip("w1")).toEqual(["a", "b"]);
+    expect(cellOf(CELL).keys).toEqual([CELL]);
   });
 
   it("an agent ref moves its running session under its agent key", async () => {
@@ -483,5 +485,47 @@ describe("openTerminalInTile", () => {
     await settle();
     expect(tray("w1")).toEqual([]);
     expect(strip("w1")).toEqual(["c"]);
+  });
+
+  it("a failed tag call on a new tile removes its leaf, and a retry moves the terminal there", async () => {
+    seed({ w1: ["a", "b"], w2: ["c"] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: "w2" },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never,
+    });
+    const source = await import("@/test/terminal-layout-source-mock");
+    vi.spyOn(source.terminalLayoutSourceMock, "terminalSetTags").mockRejectedValueOnce(
+      new Error("host gone"),
+    );
+    const beside = { beside: "w2", axis: "row", side: "after" } as const;
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, [])).toEqual({
+      status: "opened",
+      key: "a",
+    });
+    await settle();
+    // The move did not happen: no blank tile is left, and the tab is still its strip's.
+    expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2"]);
+    expect(strip("w1")).toEqual(["a", "b"]);
+    // A retry moves it, rather than focusing a blank leaf.
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, [])).toEqual({
+      status: "opened",
+      key: "a",
+    });
+    await settle();
+    expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2", "a"]);
+    expect(strip("w1")).toEqual(["b"]);
+    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
   });
 });
