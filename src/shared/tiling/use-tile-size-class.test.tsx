@@ -37,19 +37,22 @@ const boxes = new Map<string, { x: number; y: number; width: number; height: num
 const ROOT = { x: 0, y: 0, width: 1000, height: 800 };
 
 const renders: Record<string, number> = {};
+const barRenders: Record<string, number> = {};
+function countRender(counts: Record<string, number>, key: string) {
+  counts[key] = (counts[key] ?? 0) + 1;
+}
 function Body({ tileKey }: { tileKey: string }) {
   const size = useTileSizeClass();
-  renders[tileKey] = (renders[tileKey] ?? 0) + 1;
+  countRender(renders, tileKey);
   return (
     <div data-testid={`body-${tileKey}`} data-xs={String(size.xs)} data-short={String(size.short)}>
       {tileKey}
     </div>
   );
 }
-const barRenders: Record<string, number> = {};
 function Bar({ tileKey }: { tileKey: string }) {
   const fit = useTabBarFit();
-  barRenders[tileKey] = (barRenders[tileKey] ?? 0) + 1;
+  countRender(barRenders, tileKey);
   return <div data-testid={`bar-${tileKey}`} data-fits={fit.fits} data-folders={fit.folders} />;
 }
 const renderBody = (key: string, _context: TileBodyContext) => (
