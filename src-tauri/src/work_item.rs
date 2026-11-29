@@ -5,9 +5,12 @@
 //! has none (a person, a routine, or an agent outside a work item), or its launcher is the
 //! Foreman, which spans work items. A launch by any other session that has one inherits it,
 //! a restore keeps the id it had and never mints, and a plain shell never gets one.
-//! [`resolve_for_launch`] is the one place that rule lives; each fresh-launch caller tells it
-//! whether the launcher is the Foreman ([`Launcher::of`], from the launcher's registry
-//! entry). [`WorkItemId::mint`] is private to this module so no other code can make an id.
+//! [`resolve_for_launch`] is the one place that rule lives. Each fresh-launch caller in
+//! `commands::dashboard_launch` tells it whether the launcher is the Foreman, from the
+//! launcher's registry entry: the remote launch and a settled opened tab through
+//! [`Launcher::of`], and the local launch from [`is_foreman`] read under the same lock as
+//! the launcher's work item. [`WorkItemId::mint`] is private to this module so no other
+//! code can make an id.
 
 use serde::{Deserialize, Serialize};
 
@@ -113,7 +116,8 @@ impl<'a> Launcher<'a> {
 /// - A plain shell (`names_an_agent` false) never has one.
 /// - An agent launched by a session that has a work item inherits it, unless that session
 ///   is the Foreman ([`Launcher::is_foreman`], which the caller sets from the launcher's
-///   entry with [`Launcher::of`]).
+///   registry entry: [`Launcher::of`] on the remote and settled-tab paths, [`is_foreman`]
+///   under the registry lock on the local launch).
 /// - Any other agent session or routine run, launched by a person, the Foreman, a routine
 ///   or an agent outside a work item, mints a new one.
 pub fn resolve_for_launch(
