@@ -659,26 +659,25 @@ pub fn drop_entry(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
     );
     let sink = Locked::sink(locked);
     update_section(&*sink, &principal, |section, _| {
-        let Some(at) = section
-            .windows
-            .iter()
-            .position(|w| matches!(w, Slot::Read(w) if w.label == label))
-        else {
-            return false;
-        };
         let mut covered = elsewhere;
-        for (i, window) in section.windows.iter().enumerate() {
+        let mut at = None;
+        // A counted zip, not `enumerate`: crate types define that name too.
+        for (i, window) in (0..).zip(&section.windows) {
             match window {
-                Slot::Read(w) if i != at => Extend::extend(
+                Slot::Read(w) if w.label == label && at.is_none() => at = Some(i),
+                Slot::Read(w) => Extend::extend(
                     &mut covered,
                     w.items.iter().filter_map(|k| match k {
                         Slot::Read(k) => Some(k.clone()),
                         Slot::Raw(_) => None,
                     }),
                 ),
-                _ => {}
+                Slot::Raw(_) => {}
             }
         }
+        let Some(at) = at else {
+            return false;
+        };
         Extend::extend(
             &mut covered,
             section.returning.iter().filter_map(|r| match r {
