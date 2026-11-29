@@ -54,72 +54,325 @@ const GEIST: &[u8] = include_bytes!("dashboard_kit/fonts/geist.woff2");
 const FONT_ROUTE: &str = "/kit/v1/fonts/geist.woff2";
 const AVATAR_ROUTE: &str = "/kit/v1/avatars/{pack}/{face}";
 
-/// The shipped face images, by pack and file, as the webview bundles them.
-macro_rules! faces {
-    ($($pack:literal / $file:literal),* $(,)?) => {
-        &[$((
-            $pack,
-            $file,
-            include_bytes!(concat!("../../../../src/assets/avatar-packs/", $pack, "/", $file)) as &[u8],
-        )),*]
-    };
-}
-const BUILTIN_FACES: &[(&str, &str, &[u8])] = faces![
-    "builtin-chess" / "pawn.svg",
-    "builtin-chess" / "knight.svg",
-    "builtin-chess" / "bishop.svg",
-    "builtin-chess" / "rook.svg",
-    "builtin-chess" / "queen.svg",
-    "builtin-chess" / "king.svg",
-    "builtin-funny" / "sysadmin-goblin.svg",
-    "builtin-funny" / "given-up-engineer.svg",
-    "builtin-funny" / "hardhat-raccoon.svg",
-    "builtin-funny" / "tanktop-philosopher.svg",
-    "builtin-funny" / "yaml-wizard.svg",
-    "builtin-funny" / "tie-cat.svg",
-    "builtin-funny" / "skeptical-goat.svg",
-    "builtin-funny" / "coffee-bot.svg",
-    "builtin-funny" / "hoodie-hacker.svg",
-    "builtin-funny" / "science-alien.svg",
-    "builtin-funny" / "mad-scientist.svg",
-    "builtin-funny" / "fine-dog.svg",
-    "builtin-funny" / "rubber-duck.svg",
-    "builtin-crest" / "red-bolt.svg",
-    "builtin-crest" / "blue-bolt.svg",
-    "builtin-crest" / "green-bolt.svg",
-    "builtin-crest" / "purple-bolt.svg",
-    "builtin-crest" / "orange-bolt.svg",
-    "builtin-crest" / "black-bolt.svg",
-    "builtin-crest" / "red-star.svg",
-    "builtin-crest" / "blue-star.svg",
-    "builtin-crest" / "green-star.svg",
-    "builtin-crest" / "purple-star.svg",
-    "builtin-crest" / "orange-star.svg",
-    "builtin-crest" / "black-star.svg",
-    "builtin-crest" / "red-key.svg",
-    "builtin-crest" / "blue-key.svg",
-    "builtin-crest" / "green-key.svg",
-    "builtin-crest" / "purple-key.svg",
-    "builtin-crest" / "orange-key.svg",
-    "builtin-crest" / "black-key.svg",
-    "builtin-crest" / "red-moon.svg",
-    "builtin-crest" / "blue-moon.svg",
-    "builtin-crest" / "green-moon.svg",
-    "builtin-crest" / "purple-moon.svg",
-    "builtin-crest" / "orange-moon.svg",
-    "builtin-crest" / "black-moon.svg",
-    "builtin-crest" / "red-gear.svg",
-    "builtin-crest" / "blue-gear.svg",
-    "builtin-crest" / "green-gear.svg",
-    "builtin-crest" / "purple-gear.svg",
-    "builtin-crest" / "orange-gear.svg",
-    "builtin-crest" / "black-gear.svg",
-    "builtin-crest" / "red-flame.svg",
-    "builtin-crest" / "blue-flame.svg",
-    "builtin-crest" / "green-flame.svg",
-    "builtin-crest" / "purple-flame.svg",
-    "builtin-crest" / "orange-flame.svg",
-    "builtin-crest" / "black-flame.svg",
+/// The shipped face images, by pack and file, as the webview bundles them. Each row includes its
+/// file by a literal path, read where it is written.
+const BUILTIN_FACES: &[(&str, &str, &[u8])] = &[
+    (
+        "builtin-chess",
+        "pawn.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/pawn.svg") as &[u8],
+    ),
+    (
+        "builtin-chess",
+        "knight.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/knight.svg") as &[u8],
+    ),
+    (
+        "builtin-chess",
+        "bishop.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/bishop.svg") as &[u8],
+    ),
+    (
+        "builtin-chess",
+        "rook.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/rook.svg") as &[u8],
+    ),
+    (
+        "builtin-chess",
+        "queen.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/queen.svg") as &[u8],
+    ),
+    (
+        "builtin-chess",
+        "king.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-chess/king.svg") as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "sysadmin-goblin.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/sysadmin-goblin.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "given-up-engineer.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/given-up-engineer.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "hardhat-raccoon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/hardhat-raccoon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "tanktop-philosopher.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/tanktop-philosopher.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "yaml-wizard.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/yaml-wizard.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "tie-cat.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/tie-cat.svg") as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "skeptical-goat.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/skeptical-goat.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "coffee-bot.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/coffee-bot.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "hoodie-hacker.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/hoodie-hacker.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "science-alien.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/science-alien.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "mad-scientist.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/mad-scientist.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "fine-dog.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/fine-dog.svg") as &[u8],
+    ),
+    (
+        "builtin-funny",
+        "rubber-duck.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-funny/rubber-duck.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-bolt.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-bolt.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-bolt.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-bolt.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-bolt.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-bolt.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-bolt.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-star.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-star.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-star.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-star.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-star.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-star.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-star.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-key.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-key.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-key.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-key.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-key.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-key.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-key.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-moon.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-moon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-moon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-moon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-moon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-moon.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-moon.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-gear.svg") as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-gear.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-gear.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-gear.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-gear.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-gear.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-gear.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "red-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/red-flame.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "blue-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/blue-flame.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "green-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/green-flame.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "purple-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/purple-flame.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "orange-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/orange-flame.svg")
+            as &[u8],
+    ),
+    (
+        "builtin-crest",
+        "black-flame.svg",
+        include_bytes!("../../../../src/assets/avatar-packs/builtin-crest/black-flame.svg")
+            as &[u8],
+    ),
 ];
 
 /// A short content hash of the kit, so its URL changes whenever it does and a
