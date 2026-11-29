@@ -121,7 +121,7 @@ impl RefusalReason {
     ];
 
     /// The reason's key in the refusals table.
-    pub fn key(self) -> &'static str {
+    pub fn table_key(self) -> &'static str {
         match self {
             RefusalReason::NoSuchWindow => "noSuchWindow",
             RefusalReason::WindowsUnavailable => "windowsUnavailable",
@@ -138,10 +138,10 @@ impl RefusalReason {
     }
 
     /// The person-facing text for this reason, from the refusals table.
-    pub fn text(self) -> &'static str {
+    pub fn refusal_text(self) -> &'static str {
         refusal_table()
-            .get(self.key())
-            .map(|entry| entry.text.as_str())
+            .get(RefusalReason::table_key(self))
+            .map(|entry| &*entry.text)
             .unwrap_or("")
     }
 }
@@ -193,7 +193,7 @@ impl Reply {
     pub fn refused(reason: RefusalReason, fix: Option<Fix>) -> Self {
         Reply::Refused {
             reason,
-            message: RefusalReason::text(reason).to_owned(),
+            message: RefusalReason::refusal_text(reason).to_owned(),
             fix,
         }
     }
@@ -255,8 +255,10 @@ pub fn resolve_window(
                 }
                 ready
             };
-            if let Some((_, label)) = ready.iter().find(|(n, _)| *n == number) {
-                return Ok(label.clone());
+            for (n, label) in &ready {
+                if *n == number {
+                    return Ok(label.clone());
+                }
             }
             let mut windows: Vec<u32> = ready.iter().map(|(n, _)| *n).collect();
             windows.sort_unstable();

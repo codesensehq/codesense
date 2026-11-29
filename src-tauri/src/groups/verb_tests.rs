@@ -164,14 +164,14 @@ fn reply_json_shape_snapshot() {
         {
             "status": "refused",
             "reason": "noSuchWindow",
-            "message": RefusalReason::NoSuchWindow.text(),
+            "message": RefusalReason::NoSuchWindow.refusal_text(),
             "fix": { "windows": [1, 2] }
         },
         { "status": "refused", "reason": "flagOff", "message": "off", "fix": { "confirm": true } },
         {
             "status": "refused",
             "reason": "windowsUnavailable",
-            "message": RefusalReason::WindowsUnavailable.text()
+            "message": RefusalReason::WindowsUnavailable.refusal_text()
         },
         { "status": "deferred", "reason": "asks", "message": "waits" }
     ]);
@@ -184,22 +184,25 @@ fn reply_json_shape_snapshot() {
 fn refusal_table_matches_enum_one_to_one() {
     let table: BTreeMap<String, Value> = serde_json::from_str(REFUSALS).unwrap();
     let keys: Vec<&str> = table.keys().map(String::as_str).collect();
-    let mut reasons: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.key()).collect();
+    let mut reasons: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.table_key()).collect();
     reasons.sort_unstable();
     assert_eq!(keys, reasons);
     for reason in RefusalReason::ALL {
-        let entry = &table[reason.key()];
+        let entry = &table[reason.table_key()];
         assert_eq!(entry["fix"].as_str(), reason.fix_kind(), "{reason:?}");
-        assert!(!reason.text().trim().is_empty(), "{reason:?}");
-        assert_eq!(reason.text(), entry["text"].as_str().unwrap());
-        assert_eq!(serde_json::to_value(reason).unwrap(), json!(reason.key()));
+        assert!(!reason.refusal_text().trim().is_empty(), "{reason:?}");
+        assert_eq!(reason.refusal_text(), entry["text"].as_str().unwrap());
+        assert_eq!(
+            serde_json::to_value(reason).unwrap(),
+            json!(reason.table_key())
+        );
     }
     assert_eq!(refusal_table().len(), RefusalReason::ALL.len());
 }
 
 #[test]
 fn refusal_table_seed_is_three_reasons() {
-    let keys: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.key()).collect();
+    let keys: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.table_key()).collect();
     assert_eq!(keys, ["noSuchWindow", "windowsUnavailable", "flagOff"]);
 }
 
