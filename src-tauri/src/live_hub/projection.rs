@@ -608,6 +608,7 @@ impl Default for TopicRegistry {
                 "pins",
                 "messageDelivery",
                 "needsYou",
+                "teams",
                 super::groups::GROUP,
                 super::groups::GROUPS,
             ]

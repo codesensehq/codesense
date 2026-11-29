@@ -23,6 +23,7 @@ pub mod run_review;
 #[cfg(test)]
 mod spend_offlock_tests;
 pub mod stories;
+pub mod teams;
 #[cfg(test)]
 mod tests;
 pub mod view_key;
@@ -61,6 +62,8 @@ const FILES: u8 = 64;
 const INBOX: u8 = 2;
 const HOSTS: u8 = 4;
 const FOOTPRINT: u8 = 8;
+/// Re-read the team registry: a declaration, `teams.yml` or a lead changed ([`teams_event`]).
+const TEAMS: u8 = 128;
 /// What woke a rebuild, kept apart from the dirty flags so `next_batch` flags stay exact.
 /// Activity is the churn of an agent's own state: `terminal-status-update`,
 /// `agent-state-changed` and `agents-changed`. Every other source is `CAUSE_OTHER`.
@@ -105,6 +108,20 @@ fn definition_membership_event(event: &str) -> bool {
             | crate::commands::scratch_use::SCRATCH_USE_CHANGED_EVENT
     )
 }
+/// The events that can change the team registry: a lead saved or archived, an org attached,
+/// detached or edited, a scratch-use or login change. Routine and content churn never can;
+/// a team's declaration, its agent files and `teams.yml` arrive as file events
+/// ([`teams::note_path`], [`agent_definitions::note_path`], [`teams::registry_file_handler`]).
+fn teams_event(event: &str) -> bool {
+    matches!(
+        event,
+        "agents:changed"
+            | "context-attachments-changed"
+            | crate::commands::registry_local::ORG_REGISTRY_CHANGED_EVENT
+            | crate::commands::scratch_use::SCRATCH_USE_CHANGED_EVENT
+            | crate::commands::agent_accounts::LOGIN_EVENT
+    )
+}
 fn event_cause(event: &str) -> u8 {
     if matches!(
         event,
@@ -138,6 +155,7 @@ fn event_flags(event: &str) -> u8 {
         } else {
             0
         }
+        | if teams_event(event) { TEAMS } else { 0 }
         | if matches!(
             event,
             "context-attachments-changed"
@@ -181,6 +199,7 @@ struct Model {
     /// The active team when `rows` were built: a call-time read's team fallback.
     active_team: Option<crate::commands::dashboard_launch::LaunchTeam>,
     agent_definitions: agent_definitions::Registry,
+    teams: teams::Registry,
     configuration: configuration::Registry,
     processes: BTreeMap<String, String>,
     agent_rows: Vec<agent_list::AgentListRow>,
@@ -860,7 +879,7 @@ pub fn start(app: &tauri::AppHandle) {
         {
             log::warn!("agent marks: {error}");
         }
-        hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS);
+        hub.invalidate(REBUILD | INBOX | HOSTS | DEFINITIONS | TEAMS);
         let host = AppInboxHost {
             app: handle.clone(),
         };
@@ -880,6 +899,9 @@ pub fn start(app: &tauri::AppHandle) {
             }
             if flags & DEFINITIONS != 0 {
                 refresh_definitions(&handle).await;
+            }
+            if flags & TEAMS != 0 {
+                teams::refresh(&handle).await;
             }
             if flags & REBUILD != 0 {
                 if let Err(e) = rebuild(&handle, cause).await {
@@ -1444,7 +1466,7 @@ pub(crate) fn story_totals_changed<R: tauri::Runtime>(
 pub(crate) fn refresh_sources(app: &tauri::AppHandle) {
     agent_definitions::membership_changed(app);
     if let Some(hub) = app.try_state::<LiveHub>() {
-        hub.invalidate(REBUILD | HOSTS | DEFINITIONS | INBOX | FOOTPRINT);
+        hub.invalidate(REBUILD | HOSTS | DEFINITIONS | INBOX | FOOTPRINT | TEAMS);
     }
 }
 pub(crate) fn inputs_changed(app: &tauri::AppHandle) {
@@ -1885,10 +1907,17 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         deltas.extend(project_agent_views(&mut model)?);
         let Model {
             agent_definitions,
+            teams,
+            rows,
+            work_items,
             projections,
             ..
         } = &mut *model;
         deltas.extend(agent_definitions.project(projections)?);
+        let sessions = crate::mcp::team_registry_tools::sessions_from_rows(rows, |handle| {
+            work_items.get(handle).cloned()
+        });
+        deltas.extend(teams::Registry::project(teams, projections, &sessions)?);
         deltas
     };
     // Committed revisions must reach subscribers even when best-effort cleanup fails.
