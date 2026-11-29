@@ -2208,8 +2208,11 @@ impl DashboardLaunchState {
         // during the store read or startup. A live run is a fallback until capture arrives.
         let story_was_explicit = record.meta.story.is_some();
         let launcher_entry = launched_by.as_deref().and_then(|handle| inner.by_handle.get(handle));
-        // The launcher's work item, from the same snapshot: a worker inherits it.
+        // The launcher's work item and whether it is the Foreman, from the same snapshot: a
+        // worker inherits the work item, and an agent the Foreman launches mints its own.
         let launcher_work_item = launcher_entry.and_then(|entry| entry.work_item.clone());
+        let launcher_is_foreman = launcher_entry
+            .is_some_and(|entry| crate::work_item::is_foreman(entry.agent_revision.as_deref()));
         // Keep the story with the same launcher snapshot as the task: the handle may be
         // reused while the durable task is read. An explicitly named story always wins.
         if record.meta.story.is_none() {
@@ -2262,7 +2265,7 @@ impl DashboardLaunchState {
         let work_item = crate::work_item::resolve_for_launch(
             crate::work_item::Launcher {
                 work_item: launcher_work_item.as_ref(),
-                is_foreman: false,
+                is_foreman: launcher_is_foreman,
             },
             true,
             match &kept_work_item {
@@ -7032,7 +7035,7 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
 
 /// The work item a remote launch records: the one its record carries (a restore, or a
 /// receipt written after it was settled), else [`crate::work_item::resolve_for_launch`]
-/// with its launcher's. A restore whose tab recorded none keeps none, like a local one.
+/// with its launcher's (none from the Foreman, which spans work items). A restore whose tab recorded none keeps none, like a local one.
 fn remote_work_item(
     inner: &Inner,
     record: &super::pty_layout::RemoteShellRecord,
@@ -7042,12 +7045,14 @@ fn remote_work_item(
         .launched_by
         .as_deref()
         .and_then(|launcher| inner.by_handle.get(launcher))
-        .and_then(|entry| entry.work_item.as_ref());
+        .map_or(crate::work_item::Launcher::NONE, |entry| {
+            crate::work_item::Launcher::of(
+                entry.work_item.as_ref(),
+                entry.agent_revision.as_deref(),
+            )
+        });
     crate::work_item::resolve_for_launch(
-        crate::work_item::Launcher {
-            work_item: launcher,
-            is_foreman: false,
-        },
+        launcher,
         record.agent.is_some(),
         match (&record.identity.work_item, record.identity.restoring) {
             (Some(kept), _) => crate::work_item::LaunchKind::Restoring(Some(kept)),
@@ -7058,7 +7063,7 @@ fn remote_work_item(
 }
 
 /// Settle the work item of `handle`'s tab, opened for its caller now, once it names an
-/// agent: its launcher's, else a new one. A tab that names none, already has one, or came
+/// agent: its launcher's, else (no launcher work item, or the Foreman's) a new one. A tab that names none, already has one, or came
 /// back from a restore is left alone. True when the work item was set.
 fn settle_opened_tab_work_item(inner: &mut Inner, handle: &str) -> bool {
     let Some(entry) = inner.by_handle.get(handle) else {
@@ -7072,12 +7077,14 @@ fn settle_opened_tab_work_item(inner: &mut Inner, handle: &str) -> bool {
         .launched_by
         .as_deref()
         .and_then(|launcher| inner.by_handle.get(launcher))
-        .and_then(|launcher| launcher.work_item.clone());
+        .map_or(crate::work_item::Launcher::NONE, |launcher| {
+            crate::work_item::Launcher::of(
+                launcher.work_item.as_ref(),
+                launcher.agent_revision.as_deref(),
+            )
+        });
     let work_item = crate::work_item::resolve_for_launch(
-        crate::work_item::Launcher {
-            work_item: launcher.as_ref(),
-            is_foreman: false,
-        },
+        launcher,
         true,
         crate::work_item::LaunchKind::Fresh,
     );
