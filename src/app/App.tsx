@@ -42,6 +42,7 @@ import { useAgentMessageListener } from "@/shared/hooks/use-agent-message-listen
 import { useRenderedDocumentBridge } from "@/shared/hooks/use-rendered-document-bridge";
 import { useMainWindowRegistry } from "@/shared/windows/use-main-window-registry";
 import { useMainWindowMoves } from "@/shared/windows/use-main-window-moves";
+import { reportMainStateApplied } from "@/shared/windows/boot-return";
 import { useCanvasRenderBridge } from "@/shared/hooks/use-canvas-render-bridge";
 import { useManagedSessionBridge } from "@/shared/hooks/use-managed-session-bridge";
 import { useTerminalStatusEvents } from "@/shared/hooks/use-terminal-status-events";
@@ -732,6 +733,8 @@ function App() {
         .getState()
         .loadPersistedState()
         .then(async () => {
+          // `loadPersistedState` never rejects: a failed load resolves too, so this runs once.
+          void reportMainStateApplied();
           try {
             const { runPipelineScopeRecovery } =
               await import("@/shared/lib/pipeline-graph/run-scope-recovery");

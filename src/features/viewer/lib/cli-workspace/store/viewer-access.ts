@@ -55,6 +55,10 @@ export {
   // Which sessions a tab still holds: shown, Hidden, or minimized.
   selectRunningTerminalTabIndex,
   selectMinimizedTerminalTabIndex,
+  // Where a session's tab lives, and whether a tile holds it.
+  selectSessionHome,
+  selectTerminalPlace,
+  selectWorkspaceKey,
 } from "@/shared/stores/viewer-store";
 
 // The terminal-AI status vocabulary is framework-free and lives outside the store
@@ -75,4 +79,5 @@ export type {
   TerminalRole,
   NewTerminalTab,
   TerminalTabIndex,
+  ViewerState,
 } from "@/shared/stores/viewer-store";

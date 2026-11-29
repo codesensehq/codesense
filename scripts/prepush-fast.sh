@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: MIT
 # The cheap CI checks, run locally before a push: prettier and eslint on the touched files, the
 # changelog fragment, gitleaks on the commits being pushed, generated-docs freshness (which includes
-# the MCP reference), the colour-count lint and its sibling Node lints from `pnpm lint`, and the Node
-# script tests. Each step reuses the repo's own command. No Rust builds; under two minutes warm.
+# the MCP reference), the colour-count lint and its sibling Node lints from `pnpm lint`, the Node
+# script tests, and the Rust source guards when the change touches a path they read. Each step reuses
+# the repo's own command. No Tauri builds; under two minutes warm.
 # Usage: scripts/prepush-fast.sh --help.
 #
 # Steps run in parallel, except that the Node script tests start once the steps that read the
@@ -11,7 +12,7 @@
 # Exit 0 when every step passes, 1 when one fails (its output is printed), 2 on a usage error.
 set -uo pipefail
 
-STEPS="prettier eslint changelog gitleaks gen-docs colours node-lints node-tests"
+STEPS="prettier eslint changelog gitleaks gen-docs colours node-lints node-tests rust-guards"
 TREE_STEPS="prettier eslint gen-docs colours node-lints"
 
 usage_text() {
@@ -101,6 +102,8 @@ LINTABLE=()
 for f in ${FILES[@]+"${FILES[@]}"}; do
   case "$f" in *.js | *.jsx | *.mjs | *.cjs | *.ts | *.tsx | *.mts | *.cts) LINTABLE+=("$f") ;; esac
 done
+# Paths the source guards read or build from that the change touches, deletions included.
+GUARDED_TOUCHED=$(git diff --name-only "$base" -- src-tauri src Cargo.toml Cargo.lock rust-toolchain.toml | head -n 1)
 
 step_prettier() {
   [ ${#FILES[@]} -gt 0 ] || { echo "no touched files"; return 0; }
@@ -145,6 +148,12 @@ step_node-lints() {
     node scripts/check-context-walk.mjs
 }
 step_node-tests() { pnpm -s test:node-scripts; }
+# CI's Rust guards job: a small crate whose tests read source files under src-tauri/ and src/, so no
+# Tauri build. It runs only when the change touches one of those or the Rust toolchain files.
+step_rust-guards() {
+  [ -n "$GUARDED_TOUCHED" ] || { echo "no touched paths the guards read"; return 0; }
+  X1_DIFF_BASE=$base cargo test --locked -p codesense-guards
+}
 
 LOG=$(mktemp -d "${TMPDIR:-/tmp}/prepush-fast.XXXXXX")
 PIDS=""

@@ -8,8 +8,11 @@
  *
  * Bodies come from the kinds below: the doc bodies (an HTML file's frame, a markdown file's
  * viewer) and the content kinds of `tileBodyKinds` (a dashboard, a story page, a diff, Notes, the
- * Inbox). The terminal kind is listed but matches no leaf until workspace leaves move into the
- * host.
+ * Inbox), and a terminal's. A terminal moved into a tile (a bare tab id or an `agent:` key) is its
+ * one pane, `TerminalTabBody`, attached to the same PTY. A workspace leaf's id is a bare id too,
+ * so it is matched first, by the workspaces the window has: it never reads as a tab id. A
+ * workspace leaf stays in today's team view unless the mount is told to host workspace leaves
+ * (`workspaceLeaves`); then its body is the workspace's terminal body, in the host.
  *
  * A doc key names its org, so a doc body resolves its file against that org's root, and two
  * orgs' trees that each hold a team of one name show two docs. A content body keeps the place it
@@ -43,7 +46,15 @@ import {
 import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
+import {
+  TerminalTabBody,
+  WorkspaceLeafBody,
+} from "@/features/viewer/components/workspace-terminal-panels";
+import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
+import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
@@ -58,8 +69,9 @@ import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
+import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -168,6 +180,24 @@ function onFirstPlace(Body: TileBodyKind["Body"]): BodyKind["Body"] {
 }
 
 const docSkeleton = <div data-tile-skeleton="doc" className="h-full w-full bg-muted/40" />;
+const terminalSkeleton = (
+  <div data-tile-skeleton="terminal" className="h-full w-full bg-muted/40" />
+);
+
+/** A terminal moved into a tile: a shell key is its tab id; an agent key names its handle, whose
+ *  running session the session list gives. It shows only a session of the team whose tree its
+ *  tile was in when it first mounted (a team switch keeps it, hidden): a key in one team's tile
+ *  never shows another team's terminal. Nothing renders until the session's tab is known. */
+function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
+  const onScreen = useContext(LeavesContext).teamKey;
+  const [tileTeam] = useState(onScreen);
+  const rows = useInboxSessionsStore((s) => s.sessions);
+  const tabId =
+    tileKindOf(tileKey) === "agent" ? (runningSessionOfAgentKey(tileKey, rows) ?? "") : tileKey;
+  const teamKey = useSessionTeamKey(tabId);
+  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
+  return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
+}
 
 const KINDS: readonly BodyKind[] = [
   { matches: (key) => isHtml(docRef(key)?.path ?? ""), Body: DocBody, skeleton: docSkeleton },
@@ -176,24 +206,56 @@ const KINDS: readonly BodyKind[] = [
     Body: MarkdownDocBody,
     skeleton: docSkeleton,
   },
-  ...tileBodyKinds.map((kind) => ({ ...kind, Body: onFirstPlace(kind.Body) })),
   {
-    // Workspace leaves render in the team view for now.
-    matches: () => false,
-    Body: () => null,
-    skeleton: <div data-tile-skeleton="terminal" className="h-full w-full bg-muted/40" />,
+    matches: (key) => {
+      const kind = tileKindOf(key);
+      return kind === "shell" || kind === "agent";
+    },
+    Body: TerminalLeafBody,
+    skeleton: terminalSkeleton,
   },
+  ...tileBodyKinds.map((kind) => ({ ...kind, Body: onFirstPlace(kind.Body) })),
 ];
-const bodyKindOf = (key: string) => KINDS.find((kind) => kind.matches(key));
-const renderSkeleton = (key: string) => bodyKindOf(key)?.skeleton ?? null;
-/** The overlay's dividers take no input: the team view commits sizes. */
-const ignoreSizes = () => {};
+
+/** A workspace leaf's row, ahead of every other: a workspace id is a bare id, as a tab id is. */
+const WORKSPACE_KIND: BodyKind = {
+  matches: () => true,
+  Body: function WorkspaceBody({ tileKey, context }) {
+    const { teamKey } = useContext(LeavesContext);
+    return teamKey ? (
+      <WorkspaceLeafBody teamKey={teamKey} workspaceId={tileKey} context={context} />
+    ) : null;
+  },
+  skeleton: terminalSkeleton,
+};
+
+/** The workspace leaves of the window, and whether the host draws them. */
+interface Leaves {
+  teamKey: string | null;
+  workspaceIds: ReadonlySet<string>;
+  hosted: boolean;
+}
+const LeavesContext = createContext<Leaves>({
+  teamKey: null,
+  workspaceIds: new Set(),
+  hosted: false,
+});
+
+/** A key's body kind; none for a workspace leaf the team view draws. */
+function bodyKindOf(key: string, leaves: Leaves) {
+  if (leaves.workspaceIds.has(key)) return leaves.hosted ? WORKSPACE_KIND : undefined;
+  return KINDS.find((kind) => kind.matches(key));
+}
+
+/** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
+const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
 /** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
  *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
  *  picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
-  if (!bodyKindOf(tileKey)) return <>{children}</>;
+  const leaves = useContext(LeavesContext);
+  if (!bodyKindOf(tileKey, leaves)) return <>{children}</>;
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -260,28 +322,54 @@ function useTeamWidthFloor(
 /** Whether tiles are on this session; false until the boot value is read. */
 function useTilesOn(): boolean {
   const [on, setOn] = useState(false);
+  const applyLayout = useViewerStore((s) => s.applyLayout);
   useEffect(() => {
     let live = true;
     void (async () => {
       const enabled = await tilesEnabled();
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
-      if (live) setOn(enabled);
+      if (!live) return;
+      // A tile's terminals leave the strip and tray only while tiles are on.
+      if (enabled) applyLayout({ kind: "tiles", on: true });
+      setOn(enabled);
     })();
     return () => {
       live = false;
     };
-  }, []);
+  }, [applyLayout]);
   return on;
 }
 
-export function TileHostMount({ teamKey }: { teamKey: string | null }) {
+/** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none. Off
+ *  until the team view stops drawing them, so no terminal shows twice; the same switch lets a
+ *  terminal move into a tile (`terminal-tile-window.ts`). */
+export function TileHostMount({
+  teamKey,
+  workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
+}: {
+  teamKey: string | null;
+  workspaceLeaves?: boolean;
+}) {
   const on = useTilesOn();
   if (!on) return null;
-  return <ActiveTeamHost teamKey={teamKey} />;
+  return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
 }
 
-function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
+/** Returns tiled terminals no tile holds to their tray. Its own component, so a session list
+ *  change redraws no tile. */
+function TiledTerminalReconcile() {
+  useTiledTerminalReconcile();
+  return null;
+}
+
+function ActiveTeamHost({
+  teamKey,
+  workspaceLeaves,
+}: {
+  teamKey: string | null;
+  workspaceLeaves: boolean;
+}) {
   const root = useViewerStore((s) =>
     teamKey ? (activeForegroundLayout(s, teamKey)?.root ?? null) : null,
   );
@@ -293,6 +381,25 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],
   );
+  // Every team's workspaces: a body kept past a team switch still reads as its workspace.
+  const workspaces = useViewerStore((s) => s.workspaces);
+  const leaves = useMemo<Leaves>(
+    () => ({
+      teamKey,
+      workspaceIds: new Set(
+        Object.values(workspaces ?? {}).flatMap((list) => list.map((ws) => ws.id)),
+      ),
+      hosted: workspaceLeaves,
+    }),
+    [teamKey, workspaces, workspaceLeaves],
+  );
+  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
+  const onSizesCommit = useCallback(
+    (path: number[], sizes: number[]) => {
+      if (teamKey) setNodeSizes(teamKey, path, sizes);
+    },
+    [teamKey, setNodeSizes],
+  );
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
@@ -300,22 +407,25 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
       data-tile-host-mount=""
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
+      <TiledTerminalReconcile />
       <PlaceContext.Provider value={place}>
-        <DocBadgeContext.Provider value={reportBadge}>
-          <TileTabsContext.Provider value={tabs}>
-            <TileHost
-              // No tree until the org root is known, so no body mounts against a missing root.
-              node={orgRoot ? root : null}
-              renderBody={renderBody}
-              renderSkeleton={renderSkeleton}
-              wrapBody={TabFrame}
-              cellTabs={tabs.cells}
-              onSizesCommit={ignoreSizes}
-              pins={PINS}
-              widthFloor={widthFloor}
-            />
-          </TileTabsContext.Provider>
-        </DocBadgeContext.Provider>
+        <LeavesContext.Provider value={leaves}>
+          <DocBadgeContext.Provider value={reportBadge}>
+            <TileTabsContext.Provider value={tabs}>
+              <TileHost
+                // No tree until the org root is known, so no body mounts against a missing root.
+                node={orgRoot ? root : null}
+                renderBody={renderBody}
+                renderSkeleton={renderSkeleton}
+                wrapBody={TabFrame}
+                cellTabs={tabs.cells}
+                onSizesCommit={onSizesCommit}
+                pins={PINS}
+                widthFloor={widthFloor}
+              />
+            </TileTabsContext.Provider>
+          </DocBadgeContext.Provider>
+        </LeavesContext.Provider>
       </PlaceContext.Provider>
     </div>
   );
@@ -323,11 +433,15 @@ function ActiveTeamHost({ teamKey }: { teamKey: string | null }) {
 
 /** One `renderBody` for every team and org, so a switch renders no body. */
 function renderBody(key: string, context: TileBodyContext) {
-  const kind = bodyKindOf(key);
+  return <LeafBody tileKey={key} context={context} />;
+}
+
+function LeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
+  const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return null;
   return (
     <div data-tile-kind="" className="h-full w-full">
-      <kind.Body tileKey={key} context={context} />
+      <kind.Body tileKey={tileKey} context={context} />
     </div>
   );
 }

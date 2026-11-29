@@ -101,9 +101,11 @@ import {
   type LayoutInput,
   type ProjectedWorkspace,
   type TerminalLayoutProjection,
+  TILE_TAG,
   USER_HIDDEN_TAG,
   heldRemotely,
   holdersOfSession,
+  sessionHasTag,
   sessionTarget,
   type ViewerGrid,
 } from "@/shared/lib/terminal-layout-projection";
@@ -256,6 +258,10 @@ import {
   saveLayout,
 } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
+import { cellsOfTeam, useTileCellTabs } from "./tile-cell-tabs";
 import {
   type MosaicNode,
   type SavedPresetTree,
@@ -563,7 +569,9 @@ function terminalTabIndexes(s: ViewerState): TerminalTabIndexes {
     const id = record?.id ?? shadow?.workspace.id ?? form;
     if (layout.hiddenTabs.length > 0) (hidden[teamKey] ??= {})[id] = layout.hiddenTabs;
     const all =
-      layout.hiddenTabs.length === 0 ? layout.tabs : [...layout.tabs, ...layout.hiddenTabs];
+      layout.hiddenTabs.length === 0 && !layout.tiledTabs
+        ? layout.tabs
+        : [...layout.tabs, ...layout.hiddenTabs, ...(layout.tiledTabs ?? [])];
     if (shadow) {
       (minimized[teamKey] ??= {})[id] = all;
     } else {
@@ -713,6 +721,32 @@ export function selectSessionHome(
     return { ...shadowed, workspace, minimized: true };
   }
   return undefined;
+}
+
+/** Moves into a tile sent to a host and not settled yet, by session: until its host answers, a
+ *  moving tab still shows on its strip, and a second move or hide of it waits. */
+const tilingSessions = new Set<string>();
+
+/** Where the terminal a tile key names is live: in a tile (`TILE_TAG`, tiles on), in the CLI
+ *  workspace (a strip or Hidden tab), or null when no workspace holds it. A shell key is its tab
+ *  id; an agent key resolves to its session through `sessionOfAgent`, and reads as null without
+ *  one. The window knows which cell holds a tiled tab; this knows only that one does. */
+export function selectTerminalPlace(
+  s: ViewerState,
+  key: string,
+  sessionOfAgent?: (key: string) => string | null,
+): "tile" | "cli-workspace" | null {
+  const kind = tileKindOf(key);
+  const session =
+    kind === "shell" ? key : kind === "agent" ? (sessionOfAgent?.(key) ?? null) : null;
+  if (!session) return null;
+  const has = (tabs: readonly TerminalTab[] | undefined) =>
+    tabs?.some((t) => t.sessionId === session) ?? false;
+  for (const layout of Object.values(s.terminalLayout.byKey)) {
+    if (has(layout.tiledTabs)) return "tile";
+    if (has(layout.tabs) || has(layout.hiddenTabs)) return "cli-workspace";
+  }
+  return null;
 }
 
 /** SW-GS-2a (AC-4): "the bound session" of `role` in a team — the running tab
@@ -1977,6 +2011,23 @@ export function effectiveMosaicRoot(
   return reconcileMosaic(base, orderedWorkspaceIds);
 }
 
+/** The tree a store write starts from: the effective tree, keeping the leaves that are tiles
+ *  rather than workspaces (a doc, an agent, a terminal moved into a tile), which the team
+ *  view's effective tree drops. A bare key is a tile only while its session is tiled, so a gone
+ *  workspace's leaf is still pruned. */
+function tileMosaicRoot(
+  s: ViewerState,
+  layout: ForegroundLayout,
+  orderedWorkspaceIds: string[],
+): MosaicNode | null {
+  if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
+  const tiles = leafWorkspaceIds(layout.root).filter((id) => {
+    const kind = tileKindOf(id);
+    return kind !== null && (kind !== "shell" || selectTerminalPlace(s, id) === "tile");
+  });
+  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tiles]);
+}
+
 // ---------------------------------------------------------------------------
 // SW-EW-40: per-epic foreground "slot" resolution.
 //
@@ -2138,11 +2189,18 @@ export function activeForegroundSlot(state: ForegroundSlotState, teamKey: string
 
 /** Saves the arrangement `teamKey`'s active foreground shows to its group file, made by
  *  `gesture` (the tiles flag on; `layout-store-client.ts`). */
-function saveActiveForeground(state: ForegroundSlotState, teamKey: string, gesture?: KitOp) {
+function saveActiveForeground(
+  state: ForegroundSlotState,
+  teamKey: string,
+  gesture?: KitOp,
+  root?: MosaicNode | null,
+) {
   const slot = activeForegroundSlot(state, teamKey);
   saveLayout(
     { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) },
-    effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
+    root !== undefined
+      ? root
+      : effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
     gesture,
   );
 }
@@ -3253,6 +3311,18 @@ export interface ViewerState {
    *  kill, no replacement tab, its status kept). Returns false — and does
    *  nothing — when it is the tile's only tab (hide the tile instead). */
   hideTerminalTab: (teamKey: string, tabId: string, workspaceId: string) => boolean;
+  /** Move a CLI-workspace tab, shown or Hidden, into the tile cell `cell` as the tab `tileKey`
+   *  (its bare tab id by default), the same PTY: its host marks it `TILE_TAG` (its home
+   *  workspace's id) and moves it to the Background entries, so it leaves the strip and tray.
+   *  Moving an open workspace's only tab minimizes that workspace, which stays the tab's home.
+   *  Returns false, and does nothing, for a tab of another Machine, one no workspace of `teamKey`
+   *  holds, one already in a tile or on its way somewhere, or a full cell. */
+  moveTerminalTabToTile: (
+    teamKey: string,
+    tabId: string,
+    cell: string,
+    tileKey?: string,
+  ) => boolean;
   /** Put a Hidden tab back on its tile (restoring the tile from the tray first
    *  when it is hidden too), active and reattached to the same session. */
   restoreHiddenTerminalTab: (teamKey: string, workspaceId: string, tabId: string) => void;
@@ -7979,6 +8049,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       return;
     }
     let gesture: KitOp | undefined;
+    let placed: MosaicNode | undefined;
     set((s) => {
       // SW-EW-40: operate on the active foreground slot (flat, or the selected
       // rail's slot in grouped mode) over its mode-aware tile set.
@@ -7987,7 +8058,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Start from the CURRENT effective arrangement (derives the grid/flat tree
       // when no custom root is stored yet) so a split off a preset preserves
       // what's on screen; reconcile has already appended a just-restored ws.
-      const current = effectiveMosaicRoot(base, slot.tileIds);
+      const current = tileMosaicRoot(s, base, slot.tileIds);
       if (!current) return {};
       const onScreen = leafWorkspaceIds(current).includes(workspaceId);
       const nextRoot = onScreen
@@ -8014,6 +8085,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // the preset to `custom` or leave expanded for a no-op (the pure tree ops
       // return the same reference unchanged).
       if (nextRoot === current) return {};
+      placed = nextRoot;
       // A directional split makes the arrangement a user-owned custom mosaic, shown as the
       // grid: it leaves expanded (a layout change, like a preset change).
       return {
@@ -8022,7 +8094,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       };
     });
     get().persistState();
-    if (gesture) saveActiveForeground(get(), teamKey, gesture);
+    if (gesture) saveActiveForeground(get(), teamKey, gesture, placed);
   },
 
   replaceFocusedLeafWorkspace: (teamKey, incomingWorkspaceId, opts) => {
@@ -9892,11 +9964,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   hideTerminalTab: (teamKey, tabId, workspaceId) => {
     if (hidingSessions.has(tabId)) return true;
+    if (tilingSessions.has(tabId)) return false;
     const s = get();
     // Tabs already on their way out (hidden or closed) are gone for this count,
     // so two quick hides never leave the tile with an empty strip.
     const tabs = selectWorkspaceTabs(s, teamKey, workspaceId).filter(
-      (t) => !hidingSessions.has(t.id) && !closingSessions.has(t.id),
+      (t) => !hidingSessions.has(t.id) && !closingSessions.has(t.id) && !tilingSessions.has(t.id),
     );
     if (!tabs.some((t) => t.id === tabId) || tabs.length < 2) return false;
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
@@ -9911,6 +9984,60 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     return true;
   },
 
+  moveTerminalTabToTile: (teamKey, tabId, cell, tileKey = tabId) => {
+    if (terminalTileRefusal() !== null) return false;
+    const busy = (id: string) =>
+      tilingSessions.has(id) || hidingSessions.has(id) || closingSessions.has(id);
+    if (busy(tabId)) return false;
+    const s = get();
+    const home = selectSessionHome(s, tabId);
+    if (!home || home.teamKey !== teamKey || home.tab.origin) return false;
+    if (heldRemotely(s.terminalLayout, tabId)) return false;
+    if (selectTerminalPlace(s, tabId) !== "cli-workspace") return false;
+    // A tile of the team's tree on screen, or the new tile `tileKey` its caller places.
+    const leaves = leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null);
+    if (cell !== tileKey && !leaves.includes(cell)) return false;
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+    const opened = openTab(cells, cell, tileKey);
+    if (opened === cells && !tabsOf(cells, cell).keys.includes(tileKey)) return false;
+    const key = selectWorkspaceKey(s, teamKey, home.workspaceId);
+    const strip = selectWorkspaceTabs(s, teamKey, home.workspaceId).filter((t) => !busy(t.id));
+    // A home with no record (a session no open workspace names) has no strip to empty, and
+    // closing it would end the tab.
+    const onlyTab =
+      home.workspace !== undefined &&
+      !home.minimized &&
+      strip.length === 1 &&
+      strip[0].id === tabId;
+    useTileCellTabs.getState().update(teamKey, () => opened);
+    // Minimized first, while the tab still shows on its strip, so the close keeps it running.
+    if (onlyTab) get().closeWorkspace(teamKey, home.workspaceId);
+    // Not marked tiled, the tab is still its strip's or tray's: the tile and the home give it
+    // back, so it never shows in two places.
+    const undo = () => {
+      useTileCellTabs.getState().update(teamKey, (c) => closeTab(c, cell, tileKey).cells);
+      if (onlyTab)
+        get().reopenSoftClosedWorkspace(teamKey, home.workspaceId, undefined, {
+          keepLayout: true,
+        });
+    };
+    // One call marks it tiled and clears any Hidden mark, so it never lists in both the tray
+    // and a tile; then its host takes it off the strip, still running.
+    tilingSessions.add(tabId);
+    let tagged = false;
+    void terminalSetTags(tabId, { [TILE_TAG]: home.workspaceId, [USER_HIDDEN_TAG]: null })
+      .then(() => {
+        tagged = true;
+        return terminalPlaceTab(tabId, key, "background");
+      })
+      .catch((e: unknown) => {
+        if (!tagged) undo();
+        logLayoutVerb("move terminal tab to tile")(e);
+      })
+      .finally(() => tilingSessions.delete(tabId));
+    return true;
+  },
+
   restoreHiddenTerminalTab: (teamKey, workspaceId, tabId) => {
     if (!selectHiddenTerminalTabs(get(), teamKey, workspaceId).some((t) => t.id === tabId)) return;
     // The tile itself may be hidden in the tray — bring it back first.
@@ -9918,6 +10045,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       get().reopenSoftClosedWorkspace(teamKey, workspaceId);
     }
     if (!get().workspaces[teamKey]?.some((w) => w.id === workspaceId)) return;
+    // With tiles off a tab moved into a tile reads as Hidden; restored, it is no tile's any more.
+    if (sessionHasTag(get().terminalLayout, tabId, TILE_TAG))
+      void terminalSetTags(tabId, { [TILE_TAG]: null }).catch(
+        logLayoutVerb("restore terminal tab"),
+      );
     void get().adoptTerminalSession(teamKey, tabId, workspaceId);
     get().switchWorkspace(teamKey, workspaceId);
     get().expandTerminalOnOpen(teamKey);

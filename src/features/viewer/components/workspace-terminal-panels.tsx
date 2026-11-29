@@ -58,6 +58,10 @@ import {
   useHeldTerminalOpens,
   useTerminalVisible,
   useExpandedWorkspaceId,
+  useSessionTab,
+  useSessionHomeWorkspace,
+  useSessionHomeWorkspaceId,
+  useSessionTiled,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
 import { ShellTerminalPanel } from "./shell-terminal-panel";
@@ -122,6 +126,7 @@ import {
   type FocusIndicator,
 } from "../lib/focus-indicator";
 import { getEffectiveTerminalFontPx } from "@/shared/lib/font-sizes";
+import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useWorkspaceOverlayState } from "./workspace-overlay-state";
@@ -1486,7 +1491,10 @@ function TabGridView({
  *  shares. Equal views keep one identity ({@link KeyedViewStore}), so a grid cell redraws only when
  *  its own view changes. */
 interface PaneView {
-  workspace: Workspace;
+  /** The tab's workspace record; a tile's tab whose home has none (its minimized home ended
+   *  while it was tiled, or a session no open workspace names) has only `workspaceId`. */
+  workspace: Workspace | undefined;
+  workspaceId: string;
   teamKey: string;
   tab: TerminalTab;
   tabIndex: number;
@@ -1511,6 +1519,28 @@ interface PaneView {
   onContextHold: () => void;
   onContextHoldDropped: () => void;
   onContextHoldTimeout: () => void;
+  /** Whether its caption shows above its terminal. Default true; a tile's tab bar is its caption. */
+  caption?: boolean;
+}
+
+/** The values every pane of a body shares. */
+interface PaneShared {
+  lives: Readonly<Record<string, number>>;
+  attachGeneration: number;
+  terminalFontPx: number;
+  themeConfig: TerminalThemeConfig;
+  contextLanding: boolean;
+  onContextHold: () => void;
+  onContextHoldDropped: () => void;
+  onContextHoldTimeout: () => void;
+}
+
+/** One tab's pane view: where it sits, and what every pane of its body shares. */
+function paneViewOf(
+  place: Omit<PaneView, keyof PaneShared | "life">,
+  { lives, ...shared }: PaneShared,
+): PaneView {
+  return { ...place, life: lives[place.tab.id] ?? 0, ...shared };
 }
 
 /** What a grid cell reads from its tile's body: the store of its view. Stable for the body's life. */
@@ -1535,7 +1565,7 @@ const TabGridCell = memo(function TabGridCell({ tabId }: { tabId: string }) {
   if (!view) return null;
   return (
     <>
-      {probe && <FrameBeacon probe={probe} frameId={`cell:${view.workspace.id}/${tabId}`} />}
+      {probe && <FrameBeacon probe={probe} frameId={`cell:${view.workspaceId}/${tabId}`} />}
       <TerminalPane view={view} />
     </>
   );
@@ -1545,7 +1575,15 @@ const TabGridCell = memo(function TabGridCell({ tabId }: { tabId: string }) {
  *  `data-pane-id` + click-to-focus are the cell-only extras (D6: a cell is a directionally-navigable
  *  pane keyed by its tab id). */
 const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
-  const { workspace: ws, teamKey, tab, isCell, isActiveTab: isActiveTabInWs, isVisible } = view;
+  const {
+    workspace: ws,
+    workspaceId,
+    teamKey,
+    tab,
+    isCell,
+    isActiveTab: isActiveTabInWs,
+    isVisible,
+  } = view;
   return (
     <div
       className={paneBodyView(isCell)}
@@ -1559,23 +1597,25 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
       data-focus-indicator={view.paneFocus}
       // A cell selects its tab when pressed or when focus reaches it
       // any other way (Tab, ⌘⌥ arrows), so the store follows focus.
-      onPointerDownCapture={isCell ? () => selectCell(teamKey, ws.id, tab.id, true) : undefined}
-      onFocusCapture={isCell ? () => selectCell(teamKey, ws.id, tab.id) : undefined}
+      onPointerDownCapture={
+        isCell ? () => selectCell(teamKey, workspaceId, tab.id, true) : undefined
+      }
+      onFocusCapture={isCell ? () => selectCell(teamKey, workspaceId, tab.id) : undefined}
     >
       {/* SW-UX-CLI-10 / SW-TP CAP-6: the per-tab toolbar strip. Previously
           grid-cell-only (SW-UX-CLI-10); now mounted for EVERY visible tab
           (grid-mode: one per cell; tabs-mode: one for the active tab) so the
           toolbar replaces the retired standalone TabPrimitivesToolbar. */}
-      {isVisible && (
+      {isVisible && view.caption !== false && ws && (
         <ProbedTree frameId={`caption:${tab.id}`}>
           <TerminalGridCaption
             tab={tab}
             isActive={isActiveTabInWs}
             background={view.themeConfig.chromeBg}
             foreground={view.themeConfig.theme.foreground ?? "inherit"}
-            onFocusCell={() => selectCell(teamKey, ws.id, tab.id, true)}
-            onZoomCell={() => zoomTerminalCell(teamKey, ws.id, tab.id)}
-            onClose={() => closeTab(teamKey, ws.id, tab.id)}
+            onFocusCell={() => selectCell(teamKey, workspaceId, tab.id, true)}
+            onZoomCell={() => zoomTerminalCell(teamKey, workspaceId, tab.id)}
+            onClose={() => closeTab(teamKey, workspaceId, tab.id)}
             neighbourTabId={view.neighbourTabId}
             workspace={ws}
             teamKey={teamKey}
@@ -1590,11 +1630,11 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
           via `data-pane-id`) remains gated above; the caption itself is now
           universal. Hidden tiles keep their existing rail; warm neighbours do not. */}
       <InboxSplit tab={tab} teamKey={teamKey} visible={view.inboxVisible}>
-        {tab.origin ? (
+        {tab.origin && ws ? (
           <RemoteTerminalPane
             tab={tab}
             teamKey={teamKey}
-            workspaceId={ws.id}
+            workspaceId={workspaceId}
             workspaceKey={workspaceKey(teamKey, ws)}
             visible={isVisible}
             autoFocus={view.autoFocus}
@@ -1608,8 +1648,8 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
             life={view.life}
             sessionId={tab.sessionId}
             exit={tab.exit}
-            workspaceId={ws.id}
-            harnessPaneKey={harnessPaneKey(ws.id, view.tabIndex, tab.id)}
+            workspaceId={workspaceId}
+            harnessPaneKey={harnessPaneKey(workspaceId, view.tabIndex, tab.id)}
             teamKey={teamKey}
             visible={isVisible}
             attachGeneration={view.attachGeneration}
@@ -1740,34 +1780,42 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
 
   // Every tab's pane view. A tab's pane is keyed by its lives: a new process started in the tab
   // (the ended bar's Restart / Relaunch) gets a new pane attached to it.
-  const attachGeneration = currentActivationGeneration(teamKey);
+  const shared: PaneShared = {
+    lives,
+    attachGeneration: currentActivationGeneration(teamKey),
+    terminalFontPx,
+    themeConfig,
+    contextLanding: overlay.contextLanding,
+    onContextHold,
+    onContextHoldDropped,
+    onContextHoldTimeout,
+  };
   const paneViews = new Map<string, PaneView>();
   tabs.forEach((tab, tabIndex) => {
     const isActiveTab = tab.id === activeTabId;
     const isCell = showGrid;
     const isVisible = shown && (isCell || isActiveTab);
-    paneViews.set(tab.id, {
-      workspace: ws,
-      teamKey,
-      tab,
-      tabIndex,
-      isCell,
-      isActiveTab,
-      isVisible,
-      inboxVisible: isVisible || !shown,
-      paneFocus: isCell ? paneFocusIndicator(tab.id) : undefined,
-      tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
-      autoFocus: isFocused && isActiveTab,
-      neighbourTabId: isCell ? cellNeighbour.get(tab.id) : undefined,
-      life: lives[tab.id] ?? 0,
-      attachGeneration,
-      terminalFontPx,
-      themeConfig,
-      contextLanding: overlay.contextLanding,
-      onContextHold,
-      onContextHoldDropped,
-      onContextHoldTimeout,
-    });
+    paneViews.set(
+      tab.id,
+      paneViewOf(
+        {
+          workspace: ws,
+          workspaceId: ws.id,
+          teamKey,
+          tab,
+          tabIndex,
+          isCell,
+          isActiveTab,
+          isVisible,
+          inboxVisible: isVisible || !shown,
+          paneFocus: isCell ? paneFocusIndicator(tab.id) : undefined,
+          tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
+          autoFocus: isFocused && isActiveTab,
+          neighbourTabId: isCell ? cellNeighbour.get(tab.id) : undefined,
+        },
+        shared,
+      ),
+    );
   });
   const paneStore = useKeyedViewStore(paneViews);
   // Stable, so a tab add or a focus move redraws only the cells whose view changed.
@@ -1927,6 +1975,102 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           })
         )}
       </div>
+    </div>
+  );
+});
+
+/** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
+export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
+  teamKey,
+  workspaceId,
+  context,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  context: TileBodyContext;
+}) {
+  const ws = useTeamWorkspaces(teamKey).find((w) => w.id === workspaceId);
+  const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
+  const themeConfig = useTerminalThemeConfig();
+  const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
+  if (!ws) return null;
+  return (
+    <WorkspaceTerminalBody
+      workspace={ws}
+      teamKey={teamKey}
+      shown={context.visible}
+      teamHidden={false}
+      isFocused={isFocused}
+      terminalFontPx={terminalFontPx}
+      themeConfig={themeConfig}
+    />
+  );
+});
+
+/** A tile's terminal tab, as `TerminalTabBody` reads it from its tile. */
+export interface TerminalTabBodyProps {
+  teamKey: string;
+  /** The tab's session id. */
+  tabId: string;
+  context: TileBodyContext;
+}
+
+const NO_CONTEXT_HOLD = () => {};
+
+/**
+ * One terminal tab's body in a tile: the same pane a strip tab shows, attached to the same PTY,
+ * without its caption (the tile's tab bar names it) and without the workspace's chrome. The tab
+ * keeps its home workspace, open or minimized, and still shows once that home's record is gone.
+ * Nothing renders until the layout lists the tab as moved into a tile: a tab still on a strip or
+ * in a tray shows there, never in two places.
+ */
+export const TerminalTabBody = memo(function TerminalTabBody({
+  teamKey,
+  tabId,
+  context,
+}: TerminalTabBodyProps) {
+  const tab = useSessionTab(tabId);
+  const tiled = useSessionTiled(tabId);
+  const ws = useSessionHomeWorkspace(tabId);
+  const workspaceId = useSessionHomeWorkspaceId(tabId);
+  const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
+  const themeConfig = useTerminalThemeConfig();
+  const lives = useTerminalLives();
+  if (!tab || !tiled || workspaceId === undefined) return null;
+  const view = paneViewOf(
+    {
+      workspace: ws,
+      workspaceId,
+      teamKey,
+      tab,
+      tabIndex: 0,
+      isCell: false,
+      isActiveTab: true,
+      isVisible: context.visible,
+      inboxVisible: false,
+      paneFocus: undefined,
+      tileFocusIndicator: undefined,
+      // A tile's context says nothing of its focus yet; a press in the terminal focuses it.
+      autoFocus: false,
+      neighbourTabId: undefined,
+      caption: false,
+    },
+    {
+      lives,
+      attachGeneration: currentActivationGeneration(teamKey),
+      terminalFontPx,
+      themeConfig,
+      // A workspace's context landing holds commands in its strip; a tile shows none.
+      contextLanding: false,
+      onContextHold: NO_CONTEXT_HOLD,
+      onContextHoldDropped: NO_CONTEXT_HOLD,
+      onContextHoldTimeout: NO_CONTEXT_HOLD,
+    },
+  );
+  return (
+    <div data-surface="terminal" className="h-full w-full relative">
+      <TerminalPane view={view} />
     </div>
   );
 });

@@ -30,5 +30,6 @@ export type {
   TerminalSubscription,
   TerminalStreamsLost,
   RunningJobs,
+  SessionListRow,
 } from "@/tauri/commands";
 export { TERMINAL_STREAMS_LOST_EVENT } from "@/tauri/commands";
