@@ -98,13 +98,15 @@ export interface TileWidthFloor {
    *  the floor's own collapse never changes it. Keep it stable. */
   space(hostWidth: number): TileSpace;
   /** The tiles need the nav's width (true), or no longer do (false). Told once the host is
-   *  measured, then on each change; a new one is told the current need, so keep it stable. */
+   *  solved for its current space and tree, then on each change; a new one is told the current
+   *  need, so keep it stable. */
   onNavFold(collapse: boolean): void;
   /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
   renderRail(key: string): ReactNode;
-  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host.
-   *  With it set, that view draws the rails and the host's own are empty spacers. */
+  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
   onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
+  /** That view is drawn and draws the rails, so the host's own are empty spacers. */
+  railSpacer?: boolean;
 }
 
 /** Test-only: told each time a body renders, and once when it mounts. */
@@ -456,7 +458,7 @@ export function TileHost({
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}
             renderRail={widthFloor?.renderRail}
-            railSpacer={!!widthFloor?.onArrangement}
+            railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
           />
           <div data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
@@ -484,6 +486,13 @@ export function TileHost({
 
 const NONE_UNFOLDED: ReadonlySet<string> = new Set();
 
+/** An arrangement and the space and tree it was solved for. */
+interface Solved {
+  drawn: TileArrangement;
+  space: TileWidthFloor["space"];
+  node: MosaicNode | null;
+}
+
 const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
   a === b ||
   (a.collapseNav === b.collapseNav &&
@@ -508,8 +517,9 @@ function useWidthFloor(
   floor: TileWidthFloor | undefined,
 ) {
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NONE_UNFOLDED);
-  // None until the host has a width to solve over.
-  const [drawn, setDrawn] = useState<TileArrangement | null>(null);
+  // None until the host has a width to solve over; each solve keeps the space and tree it was
+  // for, so a need solved for the last team is never told to the next.
+  const [solved, setSolved] = useState<Solved | null>(null);
   const on = !!floor;
   const space = floor?.space;
   useLayoutEffect(() => {
@@ -518,7 +528,12 @@ function useWidthFloor(
       if (!(store.width > 0)) return;
       const at = space(store.width);
       const next = solveWidths(node, at, unfolded);
-      setDrawn((prev) => (prev && sameArrangement(prev, next) ? prev : next));
+      setSolved((prev) => {
+        const drawn = prev && sameArrangement(prev.drawn, next) ? prev.drawn : next;
+        return prev?.drawn === drawn && prev.space === space && prev.node === node
+          ? prev
+          : { drawn, space, node };
+      });
       // Wide enough that nothing would fold: the person's unfolds are spent.
       if (unfolded.size > 0 && solveWidths(node, at, NONE_UNFOLDED).rails.size === 0)
         setUnfolded(NONE_UNFOLDED);
@@ -528,11 +543,15 @@ function useWidthFloor(
   }, [store, node, unfolded, space]);
 
   const onNavFold = floor?.onNavFold;
-  const measured = drawn !== null;
-  const collapseNav = drawn?.collapseNav ?? false;
+  const drawn = solved?.drawn ?? null;
+  const need = solved && solved.space === space && solved.node === node ? drawn!.collapseNav : null;
+  const told = useRef<{ to: TileWidthFloor["onNavFold"]; need: boolean } | null>(null);
   useEffect(() => {
-    if (measured) onNavFold?.(collapseNav);
-  }, [measured, collapseNav, onNavFold]);
+    if (need === null || !onNavFold) return;
+    if (told.current?.to === onNavFold && told.current.need === need) return;
+    told.current = { to: onNavFold, need };
+    onNavFold(need);
+  }, [need, onNavFold]);
 
   const onArrangement = useRef(floor?.onArrangement);
   useLayoutEffect(() => {

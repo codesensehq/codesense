@@ -241,12 +241,13 @@ function MosaicLeafView({ id }: { id: string }) {
         <div data-tile-rail-spacer={id} aria-hidden="true" className="h-full w-full" />
       )}
       {folded && !folding.railSpacer && (
+        // Clickable even in a host laid over the page that takes no input of its own.
         <button
           type="button"
           data-tile-rail={id}
           aria-label="Unfold this tile"
           onClick={() => folding.unfold(id)}
-          className="flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted [writing-mode:vertical-rl]"
+          className="pointer-events-auto flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted [writing-mode:vertical-rl]"
         >
           {folding.renderRail?.(id)}
         </button>

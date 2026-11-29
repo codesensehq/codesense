@@ -42,9 +42,9 @@ function floor(overrides: Partial<TileWidthFloor> = {}): TileWidthFloor {
 }
 
 function mount(node: MosaicNode, widthFloor: TileWidthFloor, onSizesCommit = vi.fn()) {
-  const host = (f: TileWidthFloor) => (
+  const host = (f: TileWidthFloor, n = node) => (
     <TileHost
-      node={node}
+      node={n}
       renderBody={renderBody}
       onSizesCommit={onSizesCommit}
       renderProbe={counts.probe}
@@ -52,7 +52,10 @@ function mount(node: MosaicNode, widthFloor: TileWidthFloor, onSizesCommit = vi.
     />
   );
   const view = render(host(widthFloor));
-  return { view, rerender: (f: TileWidthFloor) => act(() => view.rerender(host(f))) };
+  return {
+    view,
+    rerender: (f: TileWidthFloor, n = node) => act(() => view.rerender(host(f, n))),
+  };
 }
 const fire = () => FakeObserver.made[0].fire();
 const rail = (key: string) => document.querySelector<HTMLElement>(`[data-tile-rail="${key}"]`);
@@ -134,7 +137,7 @@ describe("the host's floor", () => {
 
   it("tells a view beside the host each arrangement, and its unfold opens the rail", () => {
     const onArrangement = vi.fn();
-    mount(row("a", "b", "c"), floor({ onArrangement }));
+    mount(row("a", "b", "c"), floor({ onArrangement, railSpacer: true }));
     fire();
     const [drawn, unfold] = onArrangement.mock.lastCall!;
     expect([...drawn.rails]).toEqual(["a"]);
@@ -146,7 +149,7 @@ describe("the host's floor", () => {
   });
 
   it("beside a view that draws the rails, its own rail is an empty spacer", () => {
-    mount(row("a", "b", "c"), floor({ onArrangement: vi.fn() }));
+    mount(row("a", "b", "c"), floor({ onArrangement: vi.fn(), railSpacer: true }));
     fire();
     expect(document.querySelectorAll("[data-tile-rail]")).toHaveLength(0);
     expect(screen.queryByTestId("rail-label-a")).toBeNull();
@@ -155,6 +158,13 @@ describe("the host's floor", () => {
     expect(a.childNodes).toHaveLength(0);
     expect(a.className).not.toMatch(/\b(?:bg|border)/);
     expect(wrapper("a").style.display).toBe("none");
+  });
+
+  it("told the arrangement but with no view drawing the rails, draws its own", () => {
+    mount(row("a", "b", "c"), floor({ onArrangement: vi.fn() }));
+    fire();
+    expect(rail("a")).not.toBeNull();
+    expect(spacer("a")).toBeNull();
   });
 
   it("says whether it needs the nav only once it is measured", () => {
@@ -177,6 +187,23 @@ describe("the host's floor", () => {
     expect(next.mock.calls).toEqual([[true]]);
     rerender(floor({ space: (width) => ({ width: width - 1, navWidth: 240 }), onNavFold: next }));
     expect(next.mock.calls).toEqual([[true]]);
+  });
+
+  it("tells a new onNavFold only the need solved for its own space and tree", () => {
+    const first = vi.fn();
+    const { rerender } = mount(
+      row("a", "b", "c"),
+      floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold: first }),
+    );
+    fire();
+    expect(first).toHaveBeenLastCalledWith(true);
+    // The next team: a new space and tree whose tiles fit, and a new onNavFold.
+    const next = vi.fn();
+    rerender(
+      floor({ space: (width) => ({ width: width + 2000, navWidth: 240 }), onNavFold: next }),
+      row("d"),
+    );
+    expect(next.mock.calls).toEqual([[false]]);
   });
 
   it("without a floor the host draws no rail, however narrow", () => {
