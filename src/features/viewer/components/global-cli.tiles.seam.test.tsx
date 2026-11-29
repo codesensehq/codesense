@@ -3,7 +3,8 @@
  * Seam test: the terminal section with the tiles flag on, off and still being read. On, the tile
  * host owns every terminal body: the section mounts a host tree whose leaves are the CLI
  * workspaces and no `WorkspaceTerminalPanels`, and the empty state, the epic repos card, the
- * opening overlay and Start agent keep their places. Off, it renders as it always has. While
+ * opening overlay and Start agent keep their places; while the section is hidden the host
+ * mounts over the content area instead, so the section mounts none. Off, it renders as it always has. While
  * the flag is read it shows a skeleton and mounts neither, so no terminal ever mounts twice.
  * The real `GlobalCli`, store, tile host and its mount; the terminal bodies are markers.
  */
@@ -27,7 +28,10 @@ const flag = vi.hoisted(() => {
     settle: (on: boolean) => settle(on),
   };
 });
-vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => flag.read }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: () => flag.read,
+  tilesEnabledSettled: () => null,
+}));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   readEpicRepos: vi.fn(async () => []),
@@ -64,10 +68,10 @@ const ws = (id: string, extra: Record<string, unknown> = {}) => ({
   ...extra,
 });
 
-const mount = () =>
+const mount = (hostTiles?: boolean) =>
   render(
     <TooltipProvider>
-      <GlobalCli teamKey={TEAM} />
+      <GlobalCli teamKey={TEAM} hostTiles={hostTiles} />
     </TooltipProvider>,
   );
 const flush = () => act(async () => new Promise((r) => setTimeout(r)));
@@ -143,11 +147,23 @@ describe("the terminal section with tiles on", () => {
     const epic = ws("w1", { epicDirPath: "epic", epicDocPath: "/alpha/epic.md" });
     useViewerStore.setState({
       workspaces: { [TEAM]: [epic] },
-      epicReposOpen: { [workspaceGroupKey(TEAM, "w1")]: true },
     });
     mount();
+    // The card's own read finds repos and closes it; then it is opened by hand.
+    await flush();
+    act(() => useViewerStore.getState().setEpicReposOpen(workspaceGroupKey(TEAM, "w1"), true));
     expect(await screen.findByText("alpha/repo")).toBeInTheDocument();
     expect(leaves()).toEqual(["w1"]);
+  });
+});
+
+describe("the terminal section while it is hidden", () => {
+  it("mounts no host and no WorkspaceTerminalPanels: the host is over the content area", async () => {
+    mount(false);
+    await flush();
+    expect(host()).toBeNull();
+    expect(screen.queryByTestId("panels")).toBeNull();
+    expect(leaves()).toEqual([]);
   });
 });
 

@@ -160,6 +160,9 @@ export function Workbench() {
   // Full screen needs a view to give way to: with the active team not (yet) open, the empty-state
   // ladder stays reachable beside the CLI.
   const isConsole = useViewerStore((s) => isConsoleLayout(s, shownTeam !== null));
+  // With tiles on, one tile host mounts: in the terminal section while it shows, else over the
+  // content area, where it leaves the workspaces to the team view. A toggle remounts its bodies.
+  const terminalSectionShown = cliTeam !== null && (isConsole || terminalSplitShown);
 
   // SW-LN-B37: the first run with no saved layout settles it once, from the first team the CLI
   // shows (a team with tiles opens the pane, one without starts collapsed). A saved layout stands.
@@ -320,7 +323,9 @@ export function Workbench() {
                   )}
                 </div>
               ))}
-              <TileHostMount teamKey={activeTeamKey} />
+              {!terminalSectionShown && (
+                <TileHostMount teamKey={activeTeamKey} workspaceLeaves={false} />
+              )}
             </div>
 
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
@@ -365,7 +370,7 @@ export function Workbench() {
                 }
               >
                 {cliTeam && <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />}
-                <GlobalCli teamKey={cliTeam} />
+                <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
               </div>
 
               {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves

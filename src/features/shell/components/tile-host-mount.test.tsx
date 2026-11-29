@@ -112,6 +112,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
     subscribe: () => () => {},
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
+  selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
 }));
 const orgs = vi.hoisted(() => ({
   list: [
@@ -182,13 +183,24 @@ describe("the tile host mount", () => {
     expect(viewers.mounts).toEqual([]);
   });
 
-  it("with the flag on, mounts one viewer for the doc leaf and none for the workspace", async () => {
+  it("with the flag on, mounts one viewer for the doc leaf and the workspace's own body", async () => {
     flag.on = true;
     const { container } = await mount();
     expect(container.querySelector("[data-tile-host]")).toBeTruthy();
     expect(viewers.mounts).toEqual([BOARD]);
-    expect(container.querySelector('[data-tile-body="ws-1"] [data-tile-kind]')).toBeNull();
+    expect(
+      container.querySelectorAll('[data-tile-body="ws-1"] [data-tile-kind] [data-workspace-of]'),
+    ).toHaveLength(1);
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("not hosting workspace leaves, draws nothing for the workspace", async () => {
+    flag.on = true;
+    const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves={false} />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(view.container.querySelector('[data-tile-body="ws-1"] [data-tile-kind]')).toBeNull();
   });
 
   it("with the flag on, turns tiles on in the layout and returns orphaned tiled terminals", async () => {
@@ -397,7 +409,7 @@ describe("the tile host mount", () => {
     expect(frames(container)).toEqual(["/orgs/acme/core/content/ok.html"]);
   });
 
-  it("puts each tile-ref body under its tab bar, and no bar on a workspace leaf", async () => {
+  it("puts each tile-ref body under its tab bar, and no bar on a hosted workspace leaf", async () => {
     flag.on = true;
     const { container } = await mount();
     const doc = container.querySelector('[data-tile-body="doc:acme:core/board.html"]');

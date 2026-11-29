@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * The one place the tile host mounts in the app. With the tiles flag off it renders nothing and
- * the team view is today's. With it on it lays the host over the content area, on the active
- * team's foreground tree, and fills only tile-ref leaves: a `doc:` leaf is an `HtmlViewer` whose
- * frame loads once. A workspace leaf stays in today's team view, so no terminal gets a second
- * xterm; the host draws nothing over it and takes no pointer input there.
+ * the team view is today's. With it on the terminal section (`global-cli.tsx`) lays the host
+ * over its area, on the active team's foreground tree: a `doc:` leaf is an `HtmlViewer` whose
+ * frame loads once, and a workspace leaf is the workspace's terminal body, so the host owns every
+ * terminal and none gets a second xterm.
  *
  * Bodies come from the kinds below: the doc bodies (an HTML file's frame, a markdown file's
  * viewer) and the content kinds of `tileBodyKinds` (a dashboard, a story page, a diff, Notes, the
@@ -53,7 +53,11 @@ import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  activeForegroundLayout,
+  selectForegroundTileRoot,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
@@ -238,8 +242,9 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
 /** A tile-ref body in its tile's tab frame; a workspace leaf, drawn by the team view, has none.
  *  A diff's frame holds its story's worktrees, for its body and its bar's picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
-  const leaves = useContext(LeavesContext);
-  if (!bodyKindOf(tileKey, leaves)) return <>{children}</>;
+  const kind = bodyKindOf(tileKey, useContext(LeavesContext));
+  // A workspace draws its own bar and tabs.
+  if (!kind || kind === WORKSPACE_KIND) return <>{children}</>;
   return (
     <DiffWorktreesProvider tileKey={tileKey}>
       <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
@@ -269,9 +274,9 @@ function useTilesOn(): boolean {
   return on;
 }
 
-/** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none. Off
- *  until the team view stops drawing them, so no terminal shows twice; the same switch lets a
- *  terminal move into a tile (`terminal-tile-window.ts`). */
+/** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none, so
+ *  no terminal shows twice; the same switch lets a terminal move into a tile
+ *  (`terminal-tile-window.ts`). The terminal section mounts it (`global-cli.tsx`). */
 export function TileHostMount({
   teamKey,
   workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
@@ -298,8 +303,13 @@ function ActiveTeamHost({
   teamKey: string | null;
   workspaceLeaves: boolean;
 }) {
+  // Hosting workspace leaves, the host draws the team's whole tree, a preset's included.
   const root = useViewerStore((s) =>
-    teamKey ? (activeForegroundLayout(s, teamKey)?.root ?? null) : null,
+    !teamKey
+      ? null
+      : workspaceLeaves
+        ? selectForegroundTileRoot(s, teamKey)
+        : (activeForegroundLayout(s, teamKey)?.root ?? null),
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");

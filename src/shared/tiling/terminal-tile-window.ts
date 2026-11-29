@@ -6,14 +6,13 @@
  * Until the host draws workspace leaves (`HOST_DRAWS_WORKSPACE_LEAVES`, the tile host mount's
  * `workspaceLeaves`), the team view draws its own mosaic over the host. A terminal moved into a
  * tile there would be out of its strip and tray and under the team view: running where no one
- * can see or end it. Turning the switch on lifts this refusal in the main window; a satellite
- * still refuses, since a terminal does not yet move across windows.
+ * can see or end it. With the host drawing them, a terminal moves into a tile in the main
+ * window; a satellite still refuses, since a terminal does not yet move across windows.
  */
 import { isMainWindow } from "@/shared/lib/current-window";
 
-/** The tile host draws workspace leaves' bodies, and the team view draws none. Off until the
- *  host owns the CLI terminals. */
-export const HOST_DRAWS_WORKSPACE_LEAVES = false;
+/** The tile host draws workspace leaves' bodies, and the team view draws none. */
+export const HOST_DRAWS_WORKSPACE_LEAVES = true;
 
 /** Why a terminal does not move into a tile while the team view covers the tiles. */
 export const TERMINAL_TILE_COVERED_REASON =

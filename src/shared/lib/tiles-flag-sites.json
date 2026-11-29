@@ -36,7 +36,11 @@
   },
   {
     "file": "src/features/shell/components/tile-host-mount.tsx",
-    "what": "mounts the tile host over the content area, each tile kind's body in its tab frame"
+    "what": "mounts the tile host, in the terminal section while it shows and over the content area while it is hidden, each tile kind's body in its tab frame"
+  },
+  {
+    "file": "src/features/viewer/components/global-cli.tsx",
+    "what": "mounts the tile host in the terminal section, which then draws no terminal panels"
   },
   {
     "file": "src/shared/tiling/hosted-frame.ts",
