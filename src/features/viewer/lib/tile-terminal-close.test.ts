@@ -83,6 +83,7 @@ const TREE: MosaicNode = {
 };
 const tiled = (session: string, home: string): SeedTab => ({
   session,
+  name: "build",
   placement: "background",
   tags: { [TILE_TAG]: home },
 });
@@ -187,7 +188,7 @@ describe("a shell tile tab's close", () => {
     backend.running.set("t", "sleep 100");
     const closing = closeTileTab(TEAM, CELL, "t");
     await vi.waitFor(() => expect(asked()).not.toBeNull());
-    expect(asked()?.running).toEqual(["t — sleep 100"]);
+    expect(asked()?.running).toEqual(["build — sleep 100"]);
     // Nothing changes while it asks.
     expect(cellKeys()).toEqual([CELL, "t"]);
     expect(backend.killed).toEqual([]);
@@ -204,7 +205,7 @@ describe("a shell tile tab's close", () => {
     backend.background.set("t", ["npm run dev"]);
     const closing = closeTileTab(TEAM, CELL, "t");
     await vi.waitFor(() => expect(asked()).not.toBeNull());
-    expect(asked()?.running).toEqual(["t — npm run dev (background)"]);
+    expect(asked()?.running).toEqual(["build — npm run dev (background)"]);
     settleEndConfirm(false);
     await expect(closing).resolves.toBe(false);
   });
@@ -215,7 +216,7 @@ describe("a shell tile tab's close", () => {
     backend.probeFails = true;
     const closing = closeTileTab(TEAM, CELL, "t");
     await vi.waitFor(() => expect(asked()).not.toBeNull());
-    expect(asked()?.running).toEqual(["t — an unknown process"]);
+    expect(asked()?.running).toEqual(["build — an unknown process"]);
     settleEndConfirm(false);
     await expect(closing).resolves.toBe(false);
   });

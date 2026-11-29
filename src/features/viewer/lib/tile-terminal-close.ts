@@ -1,0 +1,72 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A terminal tile tab's close, the one path a tab bar's × and a later tile verb share.
+ *
+ * The close asks first (`beforeClose`, where the terminal check here is registered): a shell
+ * with a job running names it and waits for End, and a cancel, a failed check or a failed probe
+ * keeps the tile, its tab and its PTY. Then the tab leaves its cell, a cell it emptied leaves the
+ * tree, and the terminal goes: a shell ends, its PTY killed; an agent goes back to its home's
+ * Hidden tabs, still running. While a shell's kill runs it is in `endingTileKeys`, so the orphan
+ * reconcile never returns it to a tray; one whose end fails is returned there.
+ */
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { logger } from "@/shared/lib/logger";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { beforeClose, registerBeforeClose } from "@/shared/tiling/tile-before-close";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { closeTab, tabsOf } from "@/shared/tiling/tile-tabs";
+
+import {
+  getViewerState,
+  selectSessionHome,
+  selectTerminalPlace,
+} from "./cli-workspace/store/viewer-access";
+import { runningSessionOfAgentKey } from "./session-of-agent-key";
+import { askEndTileTerminals, endTileTerminals } from "./terminal-close";
+import { endingTileKeys, returnToTray } from "./tile-terminals";
+
+registerBeforeClose((tileKeys, { teamKey }) => askEndTileTerminals(teamKey, tileKeys));
+
+/** Whether `key` is a terminal's tile key, a shell's or an agent's. */
+export function isTerminalTileKey(key: string): boolean {
+  const kind = tileKindOf(key);
+  return kind === "shell" || kind === "agent";
+}
+
+const heldIn = (teamKey: string, cell: string, key: string) =>
+  tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).keys.includes(key);
+
+/**
+ * Closes the tab `key` of `teamKey`'s tile `cell`, asking first. Resolves true once the tab has
+ * left its cell, with a shell's end under way; false when the close was cancelled or failed, or
+ * the cell does not hold the key.
+ */
+export async function closeTileTab(teamKey: string, cell: string, key: string): Promise<boolean> {
+  if (!heldIn(teamKey, cell, key)) return false;
+  if (!(await beforeClose([key], { teamKey }))) return false;
+  // The ask may have waited: closed meanwhile, there is nothing left to close.
+  if (!heldIn(teamKey, cell, key)) return false;
+  const kind = tileKindOf(key);
+  const agentSession =
+    kind === "agent" ? runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions) : null;
+  if (kind === "shell") endingTileKeys.add(key);
+  let emptied = false;
+  useTileCellTabs.getState().update(teamKey, (cells) => {
+    const closed = closeTab(cells, cell, key);
+    emptied = closed.emptied;
+    return closed.cells;
+  });
+  if (emptied) getViewerState().closeForegroundTile(teamKey, cell);
+  if (kind === "shell") {
+    void endTileTerminals(teamKey, [key])
+      .catch((e) => logger.warn("terminal", `end tiled terminal failed: ${getErrorMessage(e)}`))
+      .finally(() => endingTileKeys.delete(key));
+  } else if (agentSession) {
+    const s = getViewerState();
+    const home = selectSessionHome(s, agentSession);
+    if (home?.teamKey === teamKey && selectTerminalPlace(s, key, () => agentSession) === "tile")
+      returnToTray({ teamKey, tabId: agentSession });
+  }
+  return true;
+}

@@ -15,10 +15,13 @@ import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { recordClosedTab } from "@/features/viewer/lib/closed-tab-history";
 import { heldRemotely } from "@/shared/lib/terminal-layout-projection";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
   getViewerState,
   selectActiveTerminalTab,
   selectHiddenTerminalTabs,
+  selectSessionHome,
+  selectTerminalPlace,
   selectWorkspaceTabs,
   type TerminalTab,
 } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
@@ -432,6 +435,59 @@ export async function closeWorkspace(teamKey: string, workspaceId: string): Prom
   const running = await probeRunning(ids);
   if (defaultCloseVerb(running, ids) === "Hide") hideWorkspace(teamKey, workspaceId);
   else await endWorkspace(teamKey, workspaceId, running);
+}
+
+// ---------------------------------------------------------------------------
+// Terminals in tiles — a tile's close ends the shells it holds
+// ---------------------------------------------------------------------------
+
+/** The shell a tile key names, moved into a tile of `teamKey` (any team when null), with its
+ *  home workspace; null for any other key. */
+function tiledShellOf(
+  teamKey: string | null,
+  key: string,
+): { teamKey: string; workspaceId: string; tab: TerminalTab } | null {
+  if (tileKindOf(key) !== "shell") return null;
+  const s = store();
+  const home = selectSessionHome(s, key);
+  if (!home || (teamKey !== null && home.teamKey !== teamKey)) return null;
+  if (selectTerminalPlace(s, key) !== "tile") return null;
+  return { teamKey: home.teamKey, workspaceId: home.workspaceId, tab: home.tab };
+}
+
+/** Asks once before tiles holding shells close, naming every job that would end with them; true
+ *  when nothing runs or the person picks End. A probe that fails reads as running. */
+export async function askEndTileTerminals(
+  teamKey: string | null,
+  tileKeys: readonly string[],
+): Promise<boolean> {
+  const tabs = tileKeys.flatMap((key) => tiledShellOf(teamKey, key)?.tab ?? []);
+  if (tabs.length === 0) return true;
+  const running = await probeRunning(tabs.map((t) => t.sessionId));
+  const busy = describeRunning(tabs, running);
+  if (busy.length === 0) return true;
+  const subject = tabs.length === 1 ? `“${tabs[0].name}”` : `${tabs.length} terminals`;
+  return confirmEnd(endRequest(subject, busy, tabs.length));
+}
+
+/** Ends the shells `tileKeys` name in `teamKey`'s tiles through their host (`kill`), remembering
+ *  each for Reopen Closed Tab. Resolves once every kill has settled. Asks nothing: the close
+ *  asked first (`askEndTileTerminals`). */
+export async function endTileTerminals(
+  teamKey: string,
+  tileKeys: readonly string[],
+): Promise<void> {
+  const ends = tileKeys.flatMap((key) => {
+    const shell = tiledShellOf(teamKey, key);
+    if (!shell) return [];
+    const { workspaceId, tab } = shell;
+    // Read before the close prunes the tab's status.
+    const wasAgent = wasAgentTab(tab);
+    const ended = store().removeTerminalTab(teamKey, tab.id, workspaceId, { kill: true });
+    recordClosedTab({ kind: "ended", teamKey, workspaceId, tab, wasAgent });
+    return [ended];
+  });
+  await Promise.all(ends);
 }
 
 // ---------------------------------------------------------------------------

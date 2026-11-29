@@ -162,6 +162,19 @@ async function returnTiledTerminal({ teamKey, tabId }: TiledTerminal): Promise<v
 
 const returning = new Set<string>();
 
+/** Tiled terminals a tile close is ending, by session: out of every tile while their kill runs,
+ *  and never returned to a tray. One whose end fails leaves the set and is returned. */
+export const endingTileKeys = new Set<string>();
+
+/** Returns `terminal` to its tray unless a return of it already runs. */
+export function returnToTray(terminal: TiledTerminal): void {
+  if (returning.has(terminal.tabId)) return;
+  returning.add(terminal.tabId);
+  void returnTiledTerminal(terminal)
+    .catch((e) => logger.warn("terminal", `return tiled terminal failed: ${getErrorMessage(e)}`))
+    .finally(() => returning.delete(terminal.tabId));
+}
+
 /** Keys other windows' tiles hold, by window label. No window reports any yet. */
 const heldElsewhere = new Map<string, ReadonlySet<string>>();
 
@@ -184,13 +197,8 @@ export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null):
   // Before the saved trees load, every leaf would read as gone.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
-  for (const orphan of orphanedTiledTerminals(s, held, rows)) {
-    if (returning.has(orphan.tabId)) continue;
-    returning.add(orphan.tabId);
-    void returnTiledTerminal(orphan)
-      .catch((e) => logger.warn("terminal", `return tiled terminal failed: ${getErrorMessage(e)}`))
-      .finally(() => returning.delete(orphan.tabId));
-  }
+  for (const orphan of orphanedTiledTerminals(s, held, rows))
+    if (!endingTileKeys.has(orphan.tabId)) returnToTray(orphan);
 }
 
 /** Where a terminal key is live, for `checkTileOpen`: the CLI workspace, or a tile, held by
