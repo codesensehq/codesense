@@ -88,6 +88,8 @@ fn invalid_declarations_keep_their_reason() {
         (with("old-lead", ""), Some("lead old-lead is archived".into())),
         (with("acme/ctx/child/reader", ""), None),
         (with("acme/ctx/parent/reader", ""), Some("lead acme/ctx/parent/reader doesn't exist".into())),
+        (with("child/reader", ""), None),
+        (with("parent/reader", ""), Some("lead parent/reader doesn't exist".into())),
         (with("''", ""), Some("lead.agent is missing".into())),
         (
             "title: Child\nhandles: []\nlead:\n  agent: reader\n".into(),

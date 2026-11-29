@@ -13,7 +13,7 @@ use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agents::{discover::discover_agents_for, roots, Agent, DiscoveredAgent};
+use crate::agents::{discover::discover_agents_for, keys::AgentKey, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
 use crate::context_repo::inheritance::{team_view, TeamView};
 use crate::context_repo::scratch_space::is_scratch_team;
@@ -389,8 +389,8 @@ pub(crate) fn validate(
     if str::is_empty(lead) {
         return Some("lead.agent is missing".into());
     }
-    let key = lead_key(org, team, lead);
-    match Iterator::find(&mut agents.iter(), |a| a.key.to_string() == key) {
+    let key = lead_agent_key(org, team, lead);
+    match Iterator::find(&mut agents.iter(), |a| Some(&a.key) == Option::as_ref(&key)) {
         None => return Some(format!("lead {lead} doesn't exist")),
         Some(agent) if Agent::is_archived(&agent.agent) => {
             return Some(format!("lead {lead} is archived"))
@@ -418,13 +418,27 @@ pub(crate) fn validate(
     None
 }
 
-/// The lead's agent key: a bare id names an agent in this team.
+/// The lead's agent key: a bare id names an agent in this team, `<team>/<id>` one in
+/// another team of this org.
 pub(crate) fn lead_key(org: &str, team: &str, agent: &str) -> String {
-    let agent = agent.trim();
-    if agent.contains('/') {
-        agent.into()
-    } else {
-        format!("{org}/{team}/{agent}")
+    Option::map_or_else(
+        lead_agent_key(org, team, agent),
+        || str::trim(agent).into(),
+        |k| AgentKey::to_string(&k),
+    )
+}
+
+/// [`lead_key`] as a parsed key, or `None` when the value names no agent.
+fn lead_agent_key(org: &str, team: &str, agent: &str) -> Option<AgentKey> {
+    let agent = str::trim(agent);
+    match str::split_once(agent, '/') {
+        None => Some(AgentKey::new(org, team, agent)),
+        Some((team, id)) if !str::contains(id, '/') => {
+            bool::then(!str::is_empty(team) && !str::is_empty(id), || {
+                AgentKey::new(org, team, id)
+            })
+        }
+        Some(_) => AgentKey::parse(agent),
     }
 }
 
