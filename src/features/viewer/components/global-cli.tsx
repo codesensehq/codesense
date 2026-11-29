@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useTerminalThemeConfig } from "@/themes/use-terminal-theme";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo } from "react";
 
 import { readEpicRepos, setEpicRepos } from "@/tauri/commands";
 import { useInstanceCount } from "@/shared/hooks/use-instance-count";
@@ -12,14 +12,13 @@ import {
   workspaceReposForTeam,
 } from "@/shared/lib/build-synthetic-repo";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import { tilesEnabled, tilesEnabledSettled } from "@/shared/lib/tiles-enabled";
 import { OwningScopeProvider, useMountedScopes } from "@/shared/lib/warm-scopes";
 import { isEpicShellWorkspace } from "@/shared/lib/workspace-predicates";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
-import { TileHostMount } from "@/features/shell/components/tile-host-mount";
+import { TileHostMount, useTilesFlag } from "@/features/shell/components/tile-host-mount";
 
 import {
   useActiveForegroundTileCount,
@@ -68,23 +67,6 @@ function useCliRepoPath(teamKey: string | null): string {
         : "",
     [teamKey, sourceRepoSlug],
   );
-}
-
-/** Whether tiles are on this session; null until the boot value is read. */
-function useTilesFlag(): boolean | null {
-  const [on, setOn] = useState<boolean | null>(tilesEnabledSettled);
-  useEffect(() => {
-    if (on !== null) return;
-    let live = true;
-    void (async () => {
-      const enabled = await tilesEnabled();
-      if (live) setOn(enabled);
-    })();
-    return () => {
-      live = false;
-    };
-  }, [on]);
-  return on;
 }
 
 /**
@@ -211,7 +193,11 @@ function GlobalCliBody({
   const backgroundCount = Object.keys(softClosedForTeam ?? {}).length;
   // SW-EW-18 AC-8 / SW-EW-40: no foreground tiles in the active slot (a selected epic with no
   // open member included) shows a real empty state, never a spawnable bare terminal.
-  const isEmptyTerminal = useActiveForegroundTileCount(teamKey) === 0;
+  // With the host drawing, a tile in its tree (a doc, a shell moved into a tile) is never covered.
+  const hostHoldsTiles = useViewerStore(
+    (s) => hosted && selectForegroundTileRoot(s, teamKey) !== null,
+  );
+  const isEmptyTerminal = useActiveForegroundTileCount(teamKey) === 0 && !hostHoldsTiles;
 
   // SW-EW-9 / SW-EW-15: the epic repos overlay over an epic workspace's terminal. The add picker
   // draws from the team's attached source repos; "needs clone" from the config's local paths.

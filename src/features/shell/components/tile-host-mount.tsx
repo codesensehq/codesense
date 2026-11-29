@@ -252,25 +252,34 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
   );
 }
 
-/** Whether tiles are on this session; false until the boot value is read. */
-function useTilesOn(): boolean {
-  const [on, setOn] = useState(false);
+/** The boot read a reader settled, and what it found: a reader mounted after it draws at once. */
+let ready: { boot: Promise<boolean>; on: boolean } | null = null;
+
+/**
+ * Whether tiles are on this session; null until the boot value is read and, with it on, the
+ * frame checks and the store have it. The one read of the flag the tile host and the terminal
+ * section share: a remount after the read starts from its value, never from off.
+ */
+export function useTilesFlag(): boolean | null {
+  const boot = tilesEnabled();
+  const [on, setOn] = useState<boolean | null>(ready?.boot === boot ? ready.on : null);
   const applyLayout = useViewerStore((s) => s.applyLayout);
   useEffect(() => {
+    if (on !== null) return;
     let live = true;
     void (async () => {
       const enabled = await tilesEnabled();
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
-      if (!live) return;
       // A tile's terminals leave the strip and tray only while tiles are on.
       if (enabled) applyLayout({ kind: "tiles", on: true });
-      setOn(enabled);
+      ready = { boot, on: enabled };
+      if (live) setOn(enabled);
     })();
     return () => {
       live = false;
     };
-  }, [applyLayout]);
+  }, [on, boot, applyLayout]);
   return on;
 }
 
@@ -284,7 +293,7 @@ export function TileHostMount({
   teamKey: string | null;
   workspaceLeaves?: boolean;
 }) {
-  const on = useTilesOn();
+  const on = useTilesFlag();
   if (!on) return null;
   return <ActiveTeamHost teamKey={teamKey} workspaceLeaves={workspaceLeaves} />;
 }

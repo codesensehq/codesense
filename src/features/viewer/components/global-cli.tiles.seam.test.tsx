@@ -30,7 +30,6 @@ const flag = vi.hoisted(() => {
 });
 vi.mock("@/shared/lib/tiles-enabled", () => ({
   tilesEnabled: () => flag.read,
-  tilesEnabledSettled: () => null,
 }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
