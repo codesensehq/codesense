@@ -100,6 +100,8 @@ permissions:
       - mcp__codesense__routine_list
       - mcp__codesense__records_list
       - mcp__codesense__agent_list
+      - mcp__codesense__agent_team_list
+      - mcp__codesense__agent_team_get
       - mcp__codesense__get_story_format
       - mcp__codesense__validate_story
       - mcp__codesense__reply

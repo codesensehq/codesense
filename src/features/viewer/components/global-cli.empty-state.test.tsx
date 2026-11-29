@@ -45,12 +45,16 @@ const workspace = {
   cwd: "/focused",
   status: "ready" as const,
 };
-const mount = () =>
-  render(
+/** Renders the CLI once the tiles flag is read (off here), as the section waits for it. */
+const mount = async () => {
+  const view = render(
     <TooltipProvider>
       <GlobalCli teamKey={TEAM} />
     </TooltipProvider>,
   );
+  await act(async () => {});
+  return view;
+};
 
 beforeEach(() => {
   delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
@@ -81,20 +85,20 @@ it.each([
   ["loading", "Loading team content"],
   ["unavailable", "Team content is unavailable"],
   ["no-teams", "Create a team to start an agent."],
-])("explains and disables Start while team content is %s", (kind, copy) => {
+])("explains and disables Start while team content is %s", async (kind, copy) => {
   content.kind = kind;
-  mount();
+  await mount();
   expect(screen.getByRole("button", { name: "Start an agent" })).toBeDisabled();
   const status = screen.getByRole("status");
   expect(status).toHaveTextContent(copy);
   if (kind === "no-teams") expect(status).not.toHaveTextContent("unavailable");
 });
 
-it("starts an agent through the real GlobalCli in the team's folder", () => {
+it("starts an agent through the real GlobalCli in the team's folder", async () => {
   content.kind = "ready";
   const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
   const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  mount();
+  await mount();
   fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
   expect(open).toHaveBeenCalledWith(
     expect.objectContaining({ teamKey: TEAM, cwd: "/team", focus: true, spawn: false }),
@@ -102,7 +106,7 @@ it("starts an agent through the real GlobalCli in the team's folder", () => {
   expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
 });
 
-it("restores the focused minimized workspace before adding the agent, even without loaded team content", () => {
+it("restores the focused minimized workspace before adding the agent, even without loaded team content", async () => {
   useViewerStore.setState({
     activeWorkspace: { [TEAM]: workspace.id },
     softClosedWorkspaces: { [TEAM]: { [workspace.id]: { workspace } } },
@@ -110,7 +114,7 @@ it("restores the focused minimized workspace before adding the agent, even witho
   const restore = vi.spyOn(useViewerStore.getState(), "reopenSoftClosedWorkspace");
   const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
   const open = vi.spyOn(useViewerStore.getState(), "openWorkspace");
-  mount();
+  await mount();
   expect(screen.getByRole("button", { name: "Start an agent" })).toBeEnabled();
   act(() => fireEvent.click(screen.getByRole("button", { name: "Start an agent" })));
   expect(restore).toHaveBeenCalledWith(TEAM, workspace.id);
@@ -136,7 +140,7 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
     activeWorkspace: { [TEAM]: workspace.id, [other]: workspace.id },
     epicReposOpen: { [workspaceGroupKey(other, workspace.id)]: true },
   });
-  const { rerender } = mount();
+  const { rerender } = await mount();
   const host = screen.getByTestId("global-cli");
   // Let the initial nonempty evaluation settle, then manually open the card.
   await act(async () => {});
@@ -158,7 +162,7 @@ it("keeps the CLI host while isolating repo-card state across teams with collidi
   expect(setEpicRepos).not.toHaveBeenCalled();
 });
 
-it("reveals the chosen workspace's rail when Start is clicked from an empty epic", () => {
+it("reveals the chosen workspace's rail when Start is clicked from an empty epic", async () => {
   const epic = {
     ...workspace,
     kind: "epic" as const,
@@ -174,24 +178,24 @@ it("reveals the chosen workspace's rail when Start is clicked from an empty epic
     epicReposOpen: {},
   });
   const add = vi.spyOn(useViewerStore.getState(), "addTerminalTab").mockResolvedValue(undefined);
-  mount();
+  await mount();
   fireEvent.click(screen.getByRole("button", { name: "Start an agent" }));
   expect(useViewerStore.getState().selectedEpicDirName[TEAM]).toBe("alpha");
   expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(workspace.id);
   expect(add).toHaveBeenCalledWith(TEAM, expect.objectContaining({ name: "Agent" }));
 });
 
-it("passes collapsed CLI visibility to the retained run review host", () => {
-  mount();
+it("passes collapsed CLI visibility to the retained run review host", async () => {
+  await mount();
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "true");
   act(() => useViewerStore.setState({ layoutMode: "viewer", terminalVisible: false }));
   expect(screen.getByTestId("run-review-host")).toHaveAttribute("data-shown", "false");
 });
 
-it("keeps the hide line after the one-time shortcuts hint is dismissed (SV-GHI-2)", () => {
+it("keeps the hide line after the one-time shortcuts hint is dismissed", async () => {
   useViewerStore.setState({ cliShortcutsHintSeen: true });
   try {
-    mount();
+    await mount();
     expect(screen.getByTestId("terminal-empty-state")).toBeInTheDocument();
     expect(screen.queryByTestId("cli-shortcuts-hint")).toBeNull();
     expect(screen.getByTestId("terminal-empty-state-hide-hint")).toHaveTextContent(

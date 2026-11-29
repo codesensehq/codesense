@@ -114,6 +114,8 @@ mod runtime;
 #[cfg(feature = "sanitizer-canary")]
 pub mod sanitizer_canary;
 mod shared;
+/// The team registry: each synced team as its `config/team.yaml` declares it, validated.
+mod team_registry;
 mod terminal;
 #[cfg(test)]
 mod test_logger;

@@ -35,6 +35,8 @@ const TOOLS = [
   "routine_list",
   "records_list",
   "agent_list",
+  "agent_team_list",
+  "agent_team_get",
   "get_story_format",
   "validate_story",
   // chat

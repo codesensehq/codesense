@@ -493,6 +493,26 @@ const ITEM_KEYWORDS: &[&str] = &[
     "macro_rules",
 ];
 
+/// True when `trees` starts an item: an item keyword, or `pub` (past an optional `(…)`) and then
+/// one. A `pub` and then a name is a field.
+fn starts_item(trees: &[TokenTree]) -> bool {
+    let keyword = |tree: Option<&TokenTree>| match tree {
+        Some(TokenTree::Ident(ident)) => {
+            let word = ident.to_string();
+            word != "pub" && ITEM_KEYWORDS.contains(&word.as_str())
+        }
+        _ => false,
+    };
+    match trees.first() {
+        Some(TokenTree::Ident(ident)) if ident == "pub" => {
+            let visibility = matches!(trees.get(1), Some(TokenTree::Group(group))
+                if group.delimiter() == Delimiter::Parenthesis);
+            keyword(trees.get(if visibility { 2 } else { 1 }))
+        }
+        first => keyword(first),
+    }
+}
+
 fn flatten(stream: TokenStream, out: &mut Vec<Tok>) {
     let trees: Vec<TokenTree> = stream.into_iter().collect();
     let mut i = 0;
@@ -510,8 +530,7 @@ fn flatten(stream: TokenStream, out: &mut Vec<Tok>) {
             {
                 at += 2;
             }
-            let item = matches!(&trees.get(at), Some(TokenTree::Ident(ident))
-                if ITEM_KEYWORDS.contains(&ident.to_string().as_str()));
+            let item = starts_item(&trees[at.min(trees.len())..]);
             if item {
                 i = at;
                 while i < trees.len() {
@@ -628,6 +647,23 @@ fn source_walk_mutation_skips_only_test_items() {
     let field_tokens = production_tokens("struct S { #[cfg(test)] probe: u8, live: u8 }");
     assert!(field_tokens.contains(&Tok::Ident("probe".into())));
     assert!(field_tokens.contains(&Tok::Ident("live".into())));
+    for text in [
+        "struct S { #[cfg(test)] pub probe: u8, pub live: u8 }",
+        "struct S { #[cfg(test)] pub(crate) probe: u8, pub(crate) live: u8 }",
+    ] {
+        assert!(
+            production_tokens(text).contains(&Tok::Ident("live".into())),
+            "{text}"
+        );
+    }
+    for text in [
+        "#[cfg(test)]\npub fn probe() {}\nfn live() {}",
+        "#[cfg(test)]\npub(crate) mod probe;\nfn live() {}",
+    ] {
+        let toks = production_tokens(text);
+        assert!(!toks.contains(&Tok::Ident("probe".into())), "{text}");
+        assert!(toks.contains(&Tok::Ident("live".into())), "{text}");
+    }
     assert_eq!(tile_verb_impls("#![cfg(test)]\nimpl TileVerb for P {}"), 0);
     assert_eq!(
         tile_verb_impls("//! A doc.\n#![allow(dead_code)]\n#![cfg(test)]\nimpl TileVerb for P {}"),

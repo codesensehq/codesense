@@ -12,7 +12,11 @@ import { createContext, useCallback, useMemo, useState } from "react";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { confirmEnd } from "@/features/viewer/lib/terminal-close";
+import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
@@ -34,7 +38,8 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
 );
 
 /** The window's tabs per cell and the bar's actions on them, for the team on screen. Closing a
- *  cell's last tab leaves the cell as it is: the tree is the team view's to change. */
+ *  cell's last tab leaves the cell as it is: the tree is the team view's to change, except a
+ *  terminal's, whose close prunes the tile it empties (`tile-terminal-close.ts`). */
 export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
@@ -67,7 +72,14 @@ export function useCellTabs(teamKey: string | null): {
           badge: badges.get(key) ?? null,
         }),
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
-      onClose: (cell, key) => setCells((c) => closeTab(c, cell, key).cells),
+      // A terminal's tab closes through the one tile close, which asks before it ends a shell.
+      onClose: (cell, key) => {
+        if (teamKey && isTerminalTileKey(key)) {
+          closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
+            logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
+          );
+        } else setCells((c) => closeTab(c, cell, key).cells);
+      },
       onReorder: (cell, from, to) =>
         setCells((c) => {
           const key = tabsOf(c, cell).keys[from];
@@ -78,7 +90,7 @@ export function useCellTabs(teamKey: string | null): {
       identityOf: identityOfTab,
       menuOf: menuOfTab,
     }),
-    [cells, setCells, badges, orgSlug, teamName],
+    [cells, setCells, badges, orgSlug, teamName, teamKey],
   );
   return { view, reportBadge };
 }

@@ -15,10 +15,14 @@ import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { recordClosedTab } from "@/features/viewer/lib/closed-tab-history";
 import { heldRemotely } from "@/shared/lib/terminal-layout-projection";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { CLOSED, type BeforeCloseScope, type CloseResult } from "@/shared/tiling/tile-before-close";
 import {
   getViewerState,
   selectActiveTerminalTab,
   selectHiddenTerminalTabs,
+  selectSessionHome,
+  selectTerminalPlace,
   selectWorkspaceTabs,
   type TerminalTab,
 } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
@@ -73,28 +77,37 @@ function remoteSessions(sessionIds: string[]): Set<string> {
 }
 
 async function probeRunning(sessionIds: string[]): Promise<RunningBySession> {
-  if (sessionIds.length === 0) return new Map();
+  return (await probeRunningOrFailed(sessionIds)).running;
+}
+
+/** `probeRunning`, saying too whether the probe failed (its shells read as running). */
+async function probeRunningOrFailed(
+  sessionIds: string[],
+): Promise<{ running: RunningBySession; failed: boolean }> {
+  if (sessionIds.length === 0) return { running: new Map(), failed: false };
   const remote = remoteSessions(sessionIds);
   const remoteJobs = (id: string): [string, RunningJobs] => [
     id,
     { foreground: ON_ITS_MACHINE, background: [] },
   ];
   const local = sessionIds.filter((id) => !remote.has(id));
-  if (local.length === 0) return new Map([...remote].map(remoteJobs));
+  if (local.length === 0) return { running: new Map([...remote].map(remoteJobs)), failed: false };
   try {
     const jobs = await sessionsRunningProcesses(local);
-    return new Map([
+    const running = new Map([
       ...local.map((id, i): [string, RunningJobs] => [id, jobs[i] ?? IDLE]),
       ...[...remote].map(remoteJobs),
     ]);
+    return { running, failed: false };
   } catch {
-    return new Map([
+    const running = new Map([
       ...local.map((id): [string, RunningJobs] => [
         id,
         { foreground: UNKNOWN_PROCESS, background: [] },
       ]),
       ...[...remote].map(remoteJobs),
     ]);
+    return { running, failed: true };
   }
 }
 
@@ -432,6 +445,87 @@ export async function closeWorkspace(teamKey: string, workspaceId: string): Prom
   const running = await probeRunning(ids);
   if (defaultCloseVerb(running, ids) === "Hide") hideWorkspace(teamKey, workspaceId);
   else await endWorkspace(teamKey, workspaceId, running);
+}
+
+// ---------------------------------------------------------------------------
+// Terminals in tiles — a tile's close ends the shells it holds
+// ---------------------------------------------------------------------------
+
+/** The shell a tile key names, moved into a tile of `teamKey` (any team when null), with its
+ *  home workspace; null for any other key. */
+function tiledShellOf(
+  teamKey: string | null,
+  key: string,
+): { teamKey: string; workspaceId: string; tab: TerminalTab } | null {
+  if (tileKindOf(key) !== "shell") return null;
+  const s = store();
+  const home = selectSessionHome(s, key);
+  if (!home || (teamKey !== null && home.teamKey !== teamKey)) return null;
+  if (selectTerminalPlace(s, key) !== "tile") return null;
+  return { teamKey: home.teamKey, workspaceId: home.workspaceId, tab: home.tab };
+}
+
+/**
+ * The check before tiles holding shells close: closed when nothing runs in them. Otherwise one
+ * ask through `scope.ask`, naming every job that would end; with `confirm`, no ask. A caller with
+ * no asker gets the refusal, its jobs and the fix. A probe that fails reads as running: the asker
+ * is asked about an unknown process, and with no asker or with `confirm` the close is refused.
+ */
+export async function askEndTileTerminals(
+  teamKey: string | null,
+  tileKeys: readonly string[],
+  scope: Pick<BeforeCloseScope, "ask" | "confirm"> = {},
+): Promise<CloseResult> {
+  const tabs = tileKeys.flatMap((key) => tiledShellOf(teamKey, key)?.tab ?? []);
+  if (tabs.length === 0) return CLOSED;
+  const { running, failed } = await probeRunningOrFailed(tabs.map((t) => t.sessionId));
+  const busy = describeRunning(tabs, running);
+  if (busy.length === 0) return CLOSED;
+  if (failed && (scope.confirm || !scope.ask)) {
+    return {
+      closed: false,
+      reason: "probeFailed",
+      fix: "What the terminal runs could not be read; try again once it answers.",
+      jobs: busy,
+    };
+  }
+  if (scope.confirm) return CLOSED;
+  if (!scope.ask) {
+    return {
+      closed: false,
+      reason: "runningJob",
+      fix: "Pass {confirm:true} to end it.",
+      jobs: busy,
+    };
+  }
+  const subject = tabs.length === 1 ? `“${tabs[0].name}”` : `${tabs.length} terminals`;
+  return (await scope.ask(endRequest(subject, busy, tabs.length)))
+    ? CLOSED
+    : { closed: false, reason: "cancelled", fix: "Close it again and pick End.", jobs: busy };
+}
+
+/** Ends the shells `tileKeys` name in `teamKey`'s tiles through their host (`kill`), remembering
+ *  each for Reopen Closed Tab. Resolves once every kill has settled; rejects then with the first
+ *  failure. Asks nothing: the close asked first (`askEndTileTerminals`). */
+export async function endTileTerminals(
+  teamKey: string,
+  tileKeys: readonly string[],
+): Promise<void> {
+  const ends = tileKeys.flatMap((key) => {
+    const shell = tiledShellOf(teamKey, key);
+    if (!shell) return [];
+    const { workspaceId, tab } = shell;
+    // Read before the close prunes the tab's status.
+    const wasAgent = wasAgentTab(tab);
+    const ended = store().removeTerminalTab(teamKey, tab.id, workspaceId, {
+      kill: true,
+      throwOnError: true,
+    });
+    recordClosedTab({ kind: "ended", teamKey, workspaceId, tab, wasAgent });
+    return [ended];
+  });
+  const failed = (await Promise.allSettled(ends)).find((r) => r.status === "rejected");
+  if (failed) throw failed.reason;
 }
 
 // ---------------------------------------------------------------------------

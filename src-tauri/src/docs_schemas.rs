@@ -17,6 +17,7 @@ const SOURCES: &[&str] = &[
     "src-tauri/src/packs/manifest.rs",
     "src-tauri/src/packs/lock.rs",
     "src-tauri/src/session_usage/spend_caps.rs",
+    "src-tauri/src/team_registry.rs",
     "src-tauri/src/docs_schemas.rs",
 ];
 
@@ -113,7 +114,8 @@ fn export_model_schemas() {
             "routine-yml": schema::<crate::routines::model::RoutineDef>(),
             "role-yaml": schema::<crate::queue_roles::RoleConfig>(),
             "pack-yml": schema::<crate::packs::manifest::PackManifest>(),
-            "packs-lock-yml": schema::<crate::packs::lock::PacksLock>()
+            "packs-lock-yml": schema::<crate::packs::lock::PacksLock>(),
+            "team-yaml": schema::<crate::team_registry::TeamDeclaration>()
         }
     });
     let rendered = format!("{}\n", serde_json::to_string_pretty(&fixture).unwrap());

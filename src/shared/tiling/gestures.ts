@@ -18,8 +18,11 @@ export const GESTURE_IDS = [
 
 type GestureId = (typeof GESTURE_IDS)[number];
 
-/** The layout saves no person gesture makes: a key moves, so the layout is saved under the new one. */
-export const SYSTEM_SAVES = ["rekey.workspace", "rekey.team"] as const;
+/**
+ * The layout saves no person gesture makes: a key moves, so the layout is saved under the new one,
+ * or a terminal's move into a new tile fails and the tile is taken back out.
+ */
+export const SYSTEM_SAVES = ["rekey.workspace", "rekey.team", "rollback.tileMove"] as const;
 
 type SystemSave = (typeof SYSTEM_SAVES)[number];
 

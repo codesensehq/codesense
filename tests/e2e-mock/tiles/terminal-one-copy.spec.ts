@@ -8,6 +8,8 @@ import type { SavedNode } from "./fixtures/tile-host";
  * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session
  * keeps its one display, which leaves the strip and tray for the tile, hears every byte its PTY
  * writes after the move, and survives the tile gestures around it. A second open makes no copy.
+ * The tile host owns every terminal body, so no display mounts outside it; the tile tab's ×
+ * asks before it ends a shell that runs a job, and its End prunes the tile.
  */
 
 // The agents world's team, whose content workspace runs a shell.
@@ -21,7 +23,6 @@ const TREE = "/src/shared/tiling/mosaic-tree.ts";
 const NOTES = "notes:scratch";
 const INBOX = "inbox:acme/widgets";
 const STORE = "/src/shared/stores/viewer-store.ts";
-const WINDOW = "/src/shared/tiling/terminal-tile-window.ts";
 
 type OpenResult = { status: string; key?: string; reason?: string };
 
@@ -77,18 +78,45 @@ const write = (page: Page, text: string) =>
     [SHELL, text] as const,
   );
 
+/** Starts `command` in the shell, as the process probe reads it. */
+const run = (page: Page, command: string) =>
+  page.evaluate(
+    ([session, command]) =>
+      (
+        window as unknown as {
+          __mockTerminalRun(session: string, command: string | null): void;
+        }
+      ).__mockTerminalRun(session, command),
+    [SHELL, command] as const,
+  );
+
+/** The terminal displays mounted outside the tile host (a parked display is mounted nowhere). */
+const displaysOutsideHost = (page: Page) =>
+  page.evaluate(
+    () =>
+      [...document.querySelectorAll(".xterm")].filter(
+        (el) => !el.closest("[data-tile-host-mount]") && !el.closest("#cs-terminal-parking"),
+      ).length,
+  );
+
 const MANAGER = "/src/shared/terminal/terminal-manager.ts";
 
-/** The shell display's buffer as text, and the last output seq it applied. */
+/** The shell display's buffer as text, a row the width wrapped joined to the one before, and
+ *  the last output seq it applied. */
 const displayOf = (page: Page) =>
   page.evaluate(
     async ([module, session]) => {
       const { terminalManager } = await import(/* @vite-ignore */ module);
       const buffer = terminalManager.terminal(session)?.buffer.active;
       const lines: string[] = [];
-      for (let i = 0; i < (buffer?.length ?? 0); i++)
-        lines.push(buffer!.getLine(i)?.translateToString(true) ?? "");
-      return { text: lines.join("\n"), seq: terminalManager.appliedSeq(session) as number | null };
+      for (let i = 0; i < (buffer?.length ?? 0); i++) {
+        const line = buffer!.getLine(i);
+        const row = line?.translateToString() ?? "";
+        if (line?.isWrapped && lines.length) lines[lines.length - 1] += row;
+        else lines.push(row);
+      }
+      const text = lines.map((line) => line.trimEnd()).join("\n");
+      return { text, seq: terminalManager.appliedSeq(session) as number | null };
     },
     [MANAGER, SHELL] as const,
   );
@@ -128,6 +156,34 @@ const placeBeside = (page: Page, key: string, beside: string, side: "before" | "
     [STORE, TEAM_KEY, key, beside, side] as const,
   );
 
+/** Where each mounted tile host is: in the terminal section, or over the content area. */
+const hostPlaces = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
+      el.closest('[data-testid="terminal-section"]')
+        ? "section"
+        : el.closest('[data-testid="workbench-viewer-region"]')
+          ? "content"
+          : "elsewhere",
+    ),
+  );
+
+const setTerminalVisible = (page: Page, visible: boolean) =>
+  page.evaluate((v) => window.__stores!.useViewerStore.getState().setTerminalVisible(v), visible);
+
+test("one tile host mounts, in the terminal section while it shows and over the content area while it is hidden @p0", async ({
+  page,
+}) => {
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  for (const visible of [true, false, true]) {
+    await setTerminalVisible(page, visible);
+    await expect.poll(() => hostPlaces(page)).toEqual([visible ? "section" : "content"]);
+  }
+  expect(await displaysOutsideHost(page)).toBe(0);
+});
+
 test("a terminal moved into a tile keeps its one display and its session @p0", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
@@ -140,21 +196,11 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   await markDisplay(page);
   expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
 
-  // While the team view covers the tiles, a terminal does not move into one.
+  // One tile host draws the workspaces: no terminal display mounts outside it.
+  expect(await hostPlaces(page)).toEqual(["section"]);
+  expect(await displaysOutsideHost(page)).toBe(0);
+
   const beside = { beside: CONTENT_WS, axis: "row", side: "after" };
-  expect(await openShell(page, beside)).toEqual({
-    status: "refused",
-    reason: "A terminal moves into a tile once tiles draw beside workspaces.",
-  });
-  expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
-  // The move itself, as it runs once the host draws workspace leaves.
-  await page.evaluate(
-    (module) =>
-      import(/* @vite-ignore */ module).then(({ __setHostDrawsWorkspaceLeavesForTest }) =>
-        __setHostDrawsWorkspaceLeavesForTest(true),
-      ),
-    WINDOW,
-  );
 
   // Into a new tile beside its workspace's.
   expect(await openShell(page, beside)).toEqual({
@@ -233,4 +279,29 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   }
   await write(page, "after the gestures\r\n");
   await expect.poll(() => textOf(page)).toContain("after the gestures");
+  expect(await hostPlaces(page)).toEqual(["section"]);
+  expect(await displaysOutsideHost(page)).toBe(0);
+
+  // Its tile tab's × with a job running asks first, naming the job; Cancel keeps it all.
+  await run(page, "sleep 100");
+  const close = page
+    .locator(`[data-tile-body="${SHELL}"]`)
+    .getByRole("button", { name: /^Close / });
+  const dialog = page.getByTestId("end-confirm-dialog");
+  await close.click();
+  await expect(dialog.getByTestId("end-confirm-running")).toContainText("sleep 100");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(inTile).toHaveCount(1);
+  expect(await sameDisplay(page)).toBe(true);
+  expect(await listedIn(page)).toEqual({ strip: false, tray: false, tile: true });
+
+  // End ends it: the emptied tile leaves the tree, and the terminal is in no strip or tray.
+  await close.click();
+  await dialog.getByRole("button", { name: "End", exact: true }).click();
+  await expect
+    .poll(async () => JSON.stringify(await treeWith(page, "same")).includes(`"${SHELL}"`))
+    .toBe(false);
+  await expect(shellDisplays(page)).toHaveCount(0);
+  await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: false, tile: false });
 });
