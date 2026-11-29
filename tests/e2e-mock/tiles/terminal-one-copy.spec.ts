@@ -101,16 +101,22 @@ const displaysOutsideHost = (page: Page) =>
 
 const MANAGER = "/src/shared/terminal/terminal-manager.ts";
 
-/** The shell display's buffer as text, and the last output seq it applied. */
+/** The shell display's buffer as text, a row the width wrapped joined to the one before, and
+ *  the last output seq it applied. */
 const displayOf = (page: Page) =>
   page.evaluate(
     async ([module, session]) => {
       const { terminalManager } = await import(/* @vite-ignore */ module);
       const buffer = terminalManager.terminal(session)?.buffer.active;
       const lines: string[] = [];
-      for (let i = 0; i < (buffer?.length ?? 0); i++)
-        lines.push(buffer!.getLine(i)?.translateToString(true) ?? "");
-      return { text: lines.join("\n"), seq: terminalManager.appliedSeq(session) as number | null };
+      for (let i = 0; i < (buffer?.length ?? 0); i++) {
+        const line = buffer!.getLine(i);
+        const row = line?.translateToString() ?? "";
+        if (line?.isWrapped && lines.length) lines[lines.length - 1] += row;
+        else lines.push(row);
+      }
+      const text = lines.map((line) => line.trimEnd()).join("\n");
+      return { text, seq: terminalManager.appliedSeq(session) as number | null };
     },
     [MANAGER, SHELL] as const,
   );
