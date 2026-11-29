@@ -12,6 +12,7 @@
 //! leaves earlier usage at the price it was billed at.
 
 pub mod agent_record;
+mod backfill;
 pub mod charge;
 pub(crate) mod contribution;
 pub mod conversation;
@@ -38,6 +39,8 @@ mod spend_scan_tests;
 mod session_report_tests;
 #[cfg(test)]
 mod charge_tests;
+#[cfg(test)]
+mod attribution_tests;
 
 use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
@@ -349,6 +352,20 @@ pub struct Filter {
     /// Only the rows spent on this story (a story id, e.g. `DEMO-5`; see each row's `story`). A
     /// session charged to more than one story keeps only its segments of this one.
     pub story: Option<String>,
+    /// Only the sessions whose session record names this team (exact match; the record's team,
+    /// not the team its usage was attributed to). A session with no record matches none.
+    pub team: Option<String>,
+    /// Only the sessions whose session record runs this agent, by its exact `key@revision`. A
+    /// session with no record matches none.
+    pub agent: Option<String>,
+    /// Only the sessions this launcher launched directly (a handle or a session id, as
+    /// `launchedBy` reads in sessions(), and a session id still matches once that launcher has
+    /// ended; a routine as `routine:<org>/<team>/<id>`, which also matches a record in the older
+    /// `routine <name>` form). A session with no record matches none.
+    pub launched_by: Option<String>,
+    /// Only the sessions of this work item (a `wi_` id, exact match). A session with no record
+    /// matches none.
+    pub work_item: Option<String>,
     /// The most rows to return, newest first. The totals still cover every row. Omitted: all.
     pub limit: Option<usize>,
     /// The `nextCursor` of the previous page: continue after the last row it returned. Pass the
@@ -368,6 +385,7 @@ fn cursor_key(filter: &Filter) -> u64 {
         &filter.session_id,
         &filter.cwd,
         filter.story.as_deref().map(|s| s.trim().to_lowercase()),
+        (&filter.team, &filter.agent, &filter.launched_by, &filter.work_item),
     )
         .hash(&mut h);
     h.finish()
@@ -827,16 +845,18 @@ impl UsageStore {
         tx.execute_batch(record::SCHEMA).map_err(db_err)?;
         // The launcher's tab and when the record took its handle, which a charge's launch chain
         // is checked by, and the work item the session belongs to. Additive columns; an older
-        // record has none of them.
+        // record has none of them; its root launcher is back-filled once, below.
         for (column, kind) in [
             ("launched_by_session", "TEXT"),
             ("handle_at_ms", "INTEGER"),
             ("work_item", "TEXT"),
+            ("root_launcher", "TEXT"),
         ] {
             if !has_column(&tx, "session_record", column)? {
                 tx.execute_batch(&format!("ALTER TABLE session_record ADD COLUMN {column} {kind};")).map_err(db_err)?;
             }
         }
+        tx.execute_batch(backfill::SCHEMA).map_err(db_err)?;
         // A session's charges to stories, before the story totals triggers that watch them.
         tx.execute_batch(charge::SCHEMA).map_err(db_err)?;
         tx.execute_batch(timing::SCHEMA).map_err(db_err)?;
@@ -904,7 +924,10 @@ impl UsageStore {
             }
         }
         tx.commit().map_err(db_err)?;
-        Ok(Self { conn })
+        let store = Self { conn };
+        // Older records' root launchers and work item reasons, once per store.
+        backfill::run(&store)?;
+        Ok(store)
     }
 
     /// Set a model's rate from `effective_from` (a local `YYYY-MM-DD`). A later day adds a rate, so
@@ -1342,6 +1365,17 @@ impl UsageStore {
                     launch_session_id: r.get(19)?,
                     tab_session_id: r.get(20)?,
                     charge_from: r.get(21)?,
+                    record: if r.get(22)? {
+                        Some(RecordKeys {
+                            team: r.get(23)?,
+                            agent: r.get(24)?,
+                            launched_by: r.get(25)?,
+                            work_item: r.get(26)?,
+                            launched_by_session: r.get(27)?,
+                        })
+                    } else {
+                        None
+                    },
                 }))
             })
             .map_err(db_err)?;
@@ -1355,6 +1389,9 @@ impl UsageStore {
                 unknown += 1;
                 continue;
             };
+            if !RecordKeys::match_filter(row.record.as_ref(), filter) {
+                continue;
+            }
             let acc = by_session
                 .entry((row.cli, row.session_id.clone(), row.charge_from))
                 .or_insert_with(|| Acc::new(row.at_ms));
@@ -1654,7 +1691,9 @@ fn usage_report_sql(by_session: bool) -> String {
                 COALESCE(r.session_id, e.attributed_launch_id),
                 (SELECT c.from_ms FROM session_story_charge c
                  WHERE c.tab_session_id = e.launch_session_id AND c.from_ms <= e.at_ms
-                 ORDER BY c.from_ms DESC LIMIT 1)
+                 ORDER BY c.from_ms DESC LIMIT 1),
+                r.session_id IS NOT NULL, r.team, r.agent, r.launched_by, r.work_item,
+                r.launched_by_session
          FROM attributed_usage e
          LEFT JOIN session_record r ON r.session_id = e.launch_session_id
          WHERE (?1 IS NULL OR e.day >= ?1)
@@ -1980,6 +2019,43 @@ struct StoredRow {
     tab_session_id: Option<String>,
     /// The start of the charge the event falls under; `None` before the first, or uncharged.
     charge_from: Option<i64>,
+    /// What the launch's session record says the attribution filters match; `None` when there
+    /// is no record.
+    record: Option<RecordKeys>,
+}
+
+/// The session record columns the attribution filters read.
+struct RecordKeys {
+    team: Option<String>,
+    agent: Option<String>,
+    launched_by: Option<String>,
+    work_item: Option<String>,
+    launched_by_session: Option<String>,
+}
+
+impl RecordKeys {
+    /// Whether a row whose session record holds `record` passes `filter`'s attribution keys. A
+    /// row with no record passes only a filter with none of them.
+    fn match_filter(record: Option<&RecordKeys>, filter: &Filter) -> bool {
+        let keyed = filter.team.is_some()
+            || filter.agent.is_some()
+            || filter.launched_by.is_some()
+            || filter.work_item.is_some();
+        let Some(record) = record else {
+            return !keyed;
+        };
+        let exact = |want: &Option<String>, have: &Option<String>| want.is_none() || want == have;
+        // A launcher by what the record names it, or by its session id, which still matches once
+        // that launcher has ended and the registry no longer maps it to its handle.
+        let launched_by = filter.launched_by.as_deref().is_none_or(|want| {
+            crate::commands::dashboard_launch::launcher_matches(record.launched_by.as_deref(), want)
+                || record.launched_by_session.as_deref() == Some(want)
+        });
+        exact(&filter.team, &record.team)
+            && exact(&filter.agent, &record.agent)
+            && launched_by
+            && exact(&filter.work_item, &record.work_item)
+    }
 }
 
 /// Per-session running totals while the stored rows are folded in.
@@ -2199,6 +2275,19 @@ pub fn launch_stories<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> HashMap<S
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// `filter` with its `launchedBy` read the way launches record it: a launcher's session id as
+/// its handle, so a filter by either selects the same sessions.
+pub fn with_launcher_normalized<R: tauri::Runtime>(app: &tauri::AppHandle<R>, mut filter: Filter) -> Filter {
+    use tauri::Manager;
+    if let (Some(raw), Some(launch)) = (
+        filter.launched_by.as_deref().map(str::trim).filter(|l| !str::is_empty(l)),
+        app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>(),
+    ) {
+        filter.launched_by = Some(crate::commands::dashboard_launch::DashboardLaunchState::normalize_launched_by(&launch, raw));
+    }
+    filter
 }
 
 /// The other sessions the registry lists on the thread of the one launched under `handle`, by

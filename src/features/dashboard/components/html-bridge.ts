@@ -1439,7 +1439,19 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
   sessionUsage: (args, ctx) => {
     const a = argObject(args, "sessionUsage");
     // An unknown key is refused, not ignored: a misspelt filter would otherwise read everything.
-    const known = ["sinceMs", "untilMs", "sessionId", "cwd", "story", "limit", "cursor"];
+    const known = [
+      "sinceMs",
+      "untilMs",
+      "sessionId",
+      "cwd",
+      "story",
+      "team",
+      "agent",
+      "launchedBy",
+      "workItem",
+      "limit",
+      "cursor",
+    ];
     const unknown = Object.keys(a).find((key) => !known.includes(key));
     if (unknown !== undefined) {
       throw new Error(`invalid: sessionUsage has no field ${unknown}`);
@@ -1463,6 +1475,22 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
       story: optionalNonEmptyString(
         a.story ?? undefined,
         "sessionUsage: story, if present, must be a story id",
+      ),
+      team: optionalNonEmptyString(
+        a.team ?? undefined,
+        "sessionUsage: team, if present, must be a team name",
+      ),
+      agent: optionalNonEmptyString(
+        a.agent ?? undefined,
+        "sessionUsage: agent, if present, must be an agent key@revision",
+      ),
+      launchedBy: optionalNonEmptyString(
+        a.launchedBy ?? undefined,
+        "sessionUsage: launchedBy, if present, must be a launcher handle, session id or routine",
+      ),
+      workItem: optionalNonEmptyString(
+        a.workItem ?? undefined,
+        "sessionUsage: workItem, if present, must be a work item id",
       ),
       limit: sessionUsageLimit(a.limit),
       cursor: optionalNonEmptyString(

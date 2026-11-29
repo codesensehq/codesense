@@ -313,9 +313,9 @@ pub const CATALOG: &[QueryDef] = &[
     QueryDef {
         name: "sessionUsage",
         describe: "Token use and spend per agent session on this Mac",
-        shares: "per session: id, CLI, org, team, agent, models, first and last activity, message and token counts, cost, and for a session charged to more than one story one row per segment with its span (segment fromMs, toMs); per day and in total: tokens and cost. Not the story each session was spent on (fields: story, its id, title, status and epic) or the working folder (fields: cwd). Newest activity first, at most 500 sessions, 50 by default. A cut list carries truncated, returned and total; days and totals still cover every session",
-        fields: Fields::Named(&["cwd", "story"]),
-        args: &["sinceMs", "untilMs", "sessionId", "cwd", "story", "limit", "cursor"],
+        shares: "per session: id, CLI, org, team, agent, models, first and last activity, message and token counts, cost, and for a session charged to more than one story one row per segment with its span (segment fromMs, toMs); per day and in total: tokens and cost. Not the story each session was spent on (fields: story, its id, title, status and epic), the working folder (fields: cwd) or a filter by work item (fields: workItem). Filters by the session record's team, agent, launcher (launchedBy) and work item match exactly; a session with no record matches none. Newest activity first, at most 500 sessions, 50 by default. A cut list carries truncated, returned and total; days and totals still cover every session",
+        fields: Fields::Named(&["cwd", "story", "workItem"]),
+        args: &["sinceMs", "untilMs", "sessionId", "cwd", "story", "team", "agent", "launchedBy", "workItem", "limit", "cursor"],
         run: session_usage,
     },
     QueryDef {
@@ -1261,6 +1261,14 @@ fn session_usage(ctx: LiveCtx, call: Call) -> BoxFuture<'static, Result<Value, Q
             return Err(QueryError::InvalidArgs(
                 "story is not shared by this dashboard".into(),
             ));
+        }
+        if filter.work_item.is_some() && !call.fields.iter().any(|f| f == "workItem") {
+            return Err(QueryError::InvalidArgs(
+                "workItem is not shared by this dashboard".into(),
+            ));
+        }
+        if let Some(app) = ctx.app.as_ref() {
+            filter = crate::session_usage::with_launcher_normalized(app, filter);
         }
         filter.limit = Some(capped(filter.limit));
         let launch_stories = ctx
@@ -2642,6 +2650,35 @@ pub(crate) mod tests {
         let mcp: crate::session_usage::Filter = serde_json::from_value(usage).unwrap();
         assert_eq!(ours.story.as_deref(), Some("SV-5"));
         assert_eq!(format!("{ours:?}"), format!("{mcp:?}"));
+    }
+
+    /// The attribution keys are sessionUsage args, parsed like the MCP tool's input.
+    #[test]
+    fn the_attribution_args_parse_into_the_usage_filter() {
+        let usage = json!({
+            "team": "delivery",
+            "agent": "acme/agents/story-lead@1",
+            "launchedBy": "routine:acme/ops/weekly",
+            "workItem": "wi_00000000000000a1",
+        });
+        let ours: crate::session_usage::Filter = strict(usage.clone(), query_args("sessionUsage")).unwrap();
+        let mcp: crate::session_usage::Filter = serde_json::from_value(usage).unwrap();
+        assert_eq!(ours.team.as_deref(), Some("delivery"));
+        assert_eq!(ours.agent.as_deref(), Some("acme/agents/story-lead@1"));
+        assert_eq!(ours.launched_by.as_deref(), Some("routine:acme/ops/weekly"));
+        assert_eq!(ours.work_item.as_deref(), Some("wi_00000000000000a1"));
+        assert_eq!(format!("{ours:?}"), format!("{mcp:?}"));
+    }
+
+    /// A viewer cannot filter by work item unless the dashboard shares it.
+    #[tokio::test]
+    async fn a_work_item_filter_needs_the_work_item_field() {
+        let q = find(CATALOG, "sessionUsage").unwrap();
+        let got = (q.run)(LiveCtx::default(), call(json!({"workItem": "wi_00000000000000a1"}))).await;
+        assert!(
+            matches!(&got, Err(QueryError::InvalidArgs(e)) if e.contains("workItem")),
+            "{got:?}"
+        );
     }
 
     /// Review S1: the dashboard fixes `queryContext`'s scope; the viewer only narrows.
