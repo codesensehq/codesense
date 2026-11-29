@@ -16,12 +16,12 @@ export const GESTURE_IDS = [
   "layout.preset",
 ] as const;
 
-export type GestureId = (typeof GESTURE_IDS)[number];
+type GestureId = (typeof GESTURE_IDS)[number];
 
 /** The layout saves no person gesture makes: a key moves, so the layout is saved under the new one. */
 export const SYSTEM_SAVES = ["rekey.workspace", "rekey.team"] as const;
 
-export type SystemSave = (typeof SYSTEM_SAVES)[number];
+type SystemSave = (typeof SYSTEM_SAVES)[number];
 
 /** Why a layout is saved: a person's gesture, or a save the app makes on its own. */
 export type LayoutCause = { gesture: GestureId } | { system: SystemSave };
