@@ -514,13 +514,13 @@ pub(crate) struct RunningLead {
 }
 
 /// The team's running leads: each session still running in `org/team` that runs the
-/// `lead` agent and leads its own work item, the way
-/// [`work_item_lead`](crate::commands::dashboard_launch::DashboardLaunchState::work_item_lead)
-/// finds it: no running session of that work item launched it. A lead the Foreman
-/// launched leads the work item its launch minted; one an ended predecessor launched, or
-/// whose launcher crashed, leads now. Found by the work item, never by a name. The team
-/// is the session list's, which falls back to the tab's workspace for a session launched
-/// with none.
+/// `lead` agent in a work item, unless its launcher still runs in that same work item.
+/// One hop only: unlike
+/// [`work_item_lead`](crate::commands::dashboard_launch::DashboardLaunchState::work_item_lead),
+/// it doesn't walk the launch chain, so one an ended predecessor launched, or whose
+/// launcher crashed, leads now. A lead the Foreman launched leads the work item its launch
+/// minted. Found by the work item, never by a name. The team is the session list's, which
+/// falls back to the tab's workspace for a session launched with none.
 pub(crate) fn running_leads(
     org: &str,
     team: &str,

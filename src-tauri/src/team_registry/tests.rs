@@ -467,6 +467,15 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
         "wi_00000000000000f6",
         "foreman",
     ));
+    // A lead the Foreman launched before its launches minted kept the Foreman's work item
+    // (a restore keeps it): while the Foreman runs it leads nothing, until it is relaunched.
+    sessions.push(session(
+        "ops-1",
+        "ops-lead",
+        "ops",
+        "wi_00000000000000d4",
+        "foreman",
+    ));
     // A release lead ended and launched its successor in the same work item.
     let mut ended = session(
         "release-1",
@@ -509,6 +518,14 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
         handles(&sessions, "research", "research-lead"),
         ["research-1"]
     );
+    assert!(handles(&sessions, "ops", "ops-lead").is_empty());
+    let mut foreman_ended = sessions.clone();
+    for s in &mut foreman_ended {
+        if s.handle == "foreman" {
+            s.state = SessionState::Exited;
+        }
+    }
+    assert_eq!(handles(&foreman_ended, "ops", "ops-lead"), ["ops-1"]);
     assert_eq!(handles(&sessions, "release", "release-lead"), ["release-2"]);
     assert_eq!(handles(&sessions, "delivery", "sprint-lead"), ["sprint-3"]);
     // Once the sprint lead crashes, its seat leads the work item.
