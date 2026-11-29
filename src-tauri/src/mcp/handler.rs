@@ -18064,6 +18064,23 @@ pub(crate) mod tests {
         "codesense_call_tool",
     ];
 
+    /// The golden gesture table agrees with the tile verbs and these served tools: a row that
+    /// isn't pending names a served tool, and every tile verb has a row.
+    #[test]
+    fn tile_verb_table_matches_the_served_tools() {
+        let rows: Vec<crate::groups::verb::GestureRow> =
+            serde_json::from_str(include_str!("../../../tests/fixtures/tile-gestures.json"))
+                .unwrap();
+        assert_eq!(
+            crate::groups::verb::verb_table_problems(
+                &rows,
+                crate::groups::verb::TILE_VERBS,
+                EXPECTED_MCP_TOOLS
+            ),
+            Vec::<String>::new()
+        );
+    }
+
     // The agent never handles a secret — there is NO MCP tool that sets a connector
     // credential (a token in a tool arg would leak into the transcript/logs/model context). This
     // pins the carve against a future re-add: the register tool is exposed, but no credential setter.

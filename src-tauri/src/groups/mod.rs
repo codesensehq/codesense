@@ -12,3 +12,4 @@ pub mod ops;
 pub mod shape;
 pub mod store;
 pub mod tile_key;
+pub mod verb;
