@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! The `teams` topic: every synced team as `agent_team_list` lists it, with its running leads.
 //! One row per team, keyed `<org>/<team>`, in that team's view (`team:<org>/<team>`) and in
-//! `all`. The hub re-reads the declarations when a team's `config/team.yaml` changes
-//! ([`note_path`]) and on every definitions change (a lead saved or archived, a team synced or
-//! removed, `teams.yml` edited), and projects the rows on each rebuild, so a lead that starts
-//! or ends shows with no re-read. An unchanged set publishes nothing.
+//! `all`. The hub re-reads the declarations when a team's `config/team.yaml` ([`note_path`])
+//! or the org's `teams.yml` ([`registry_file_handler`]) changes, by edit or pull, and when a
+//! lead is saved or archived or an org's membership changes (`teams_event`), and projects the
+//! rows on each rebuild, so a lead that starts or ends shows with no re-read. An unchanged set
+//! publishes nothing.
 
 use std::path::Path;
 
@@ -12,22 +13,37 @@ use serde_json::{json, Value};
 use tauri::Manager;
 
 use super::projection::{Delta, TopicRegistry};
+use crate::content_engine::DispatchHandler;
 use crate::context_repo::caller_scope::CallerScope;
+use crate::domain::Principal;
 use crate::mcp::team_registry_tools::topic_row;
 use crate::team_registry::{LiveSession, TeamEntry, TEAM_FILE};
 
 pub const TOPIC: &str = "teams";
+/// The org's team list, at the org root.
+const TEAMS_YML: &str = "teams.yml";
 
-/// The last registry read. Nothing is projected until the first read lands, so a hub that
-/// hasn't read yet never publishes no teams.
+/// The last registry read and the profile it was read for. Nothing is projected until the
+/// first read lands, so a hub that hasn't read yet never publishes no teams.
 #[derive(Default)]
 pub(crate) struct Registry {
-    entries: Option<Vec<TeamEntry>>,
+    entries: Option<(Principal, Vec<TeamEntry>)>,
 }
 
 impl Registry {
-    pub(crate) fn set(&mut self, entries: Vec<TeamEntry>) {
-        self.entries = Some(entries);
+    pub(crate) fn set(&mut self, principal: Principal, entries: Vec<TeamEntry>) {
+        self.entries = Some((principal, entries));
+    }
+
+    /// Drop another profile's read, so after a switch its teams leave the topic on the next
+    /// rebuild even when the new profile's read fails.
+    fn keep_only(&mut self, principal: &Principal) {
+        if let Some((read_for, entries)) = &mut self.entries {
+            if read_for != principal {
+                *read_for = principal.clone();
+                entries.clear();
+            }
+        }
     }
 
     /// Replace the topic's rows with the last read and `sessions`' running leads.
@@ -36,7 +52,7 @@ impl Registry {
         projections: &mut TopicRegistry,
         sessions: &[LiveSession],
     ) -> Result<Vec<Delta>, String> {
-        let Some(entries) = &self.entries else {
+        let Some((_, entries)) = &self.entries else {
             return Ok(Vec::new());
         };
         TopicRegistry::replace(projections, TOPIC, rows(entries, sessions), None)
@@ -79,25 +95,43 @@ pub(crate) fn note_path<R: tauri::Runtime>(
     }
 }
 
+/// The handler for the org root's direct children, registered beside its non-recursive
+/// watch: a change to `teams.yml`, by edit or pull, re-reads the registry.
+pub(crate) fn registry_file_handler<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    root: &Path,
+) -> DispatchHandler {
+    let file = root.join(TEAMS_YML);
+    let canonical = root.canonicalize().ok().map(|root| root.join(TEAMS_YML));
+    std::sync::Arc::new(move |path: &Path| {
+        if path == file || canonical.as_deref() == Some(path) {
+            if let Some(hub) = app.try_state::<super::LiveHub>() {
+                super::LiveHub::invalidate(&hub, super::REBUILD | super::TEAMS);
+            }
+        }
+    })
+}
+
 /// Read every synced team, as the human sees them, into the hub. A failed read keeps the
-/// last one.
+/// last one; a read that a profile switch overtook is dropped.
 pub(super) async fn refresh<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    let Ok((home, principal)) = crate::commands::route_to_context::resolve_ambient(app).await
-    else {
+    let Ok((home, user_id)) = crate::commands::route_to_context::resolve_ambient(app).await else {
         return;
     };
+    let principal = Principal::from(user_id);
+    let hub = app.state::<super::LiveHub>();
+    hub.model.lock().unwrap().teams.keep_only(&principal);
+    let reader = principal.clone();
     let read = crate::commands::await_blocking("live_hub.teams", move || {
-        crate::team_registry::read(&home, &principal.into(), &CallerScope::Human)
+        crate::team_registry::read(&home, &reader, &CallerScope::Human)
     })
     .await;
+    if crate::commands::local_profile::active(app).is_ok_and(|p| p.principal != principal) {
+        log::debug!(target: "live_hub", "teams: unavailable: profile changed");
+        return;
+    }
     match read {
-        Ok(entries) => app
-            .state::<super::LiveHub>()
-            .model
-            .lock()
-            .unwrap()
-            .teams
-            .set(entries),
+        Ok(entries) => hub.model.lock().unwrap().teams.set(principal, entries),
         Err(error) => log::warn!(target: "live_hub", "teams: {error}"),
     }
 }
@@ -145,7 +179,7 @@ mod tests {
                 registry: Registry::default(),
                 projections: TopicRegistry::default(),
             };
-            hub.registry.set(read(f));
+            hub.registry.set(me(), read(f));
             hub.registry.project(&mut hub.projections, &[]).unwrap();
             let key = super::super::view_key::team_key("acme/ctx", "child");
             hub.projections
@@ -157,7 +191,7 @@ mod tests {
         /// A file event re-reads the registry, then a rebuild projects it: the deltas the
         /// subscriber receives.
         fn reread(&mut self, f: &Fixture, sessions: &[LiveSession]) -> Vec<Delta> {
-            self.registry.set(read(f));
+            self.registry.set(me(), read(f));
             self.project(sessions)
         }
 
@@ -250,6 +284,107 @@ mod tests {
         );
         let ended = hub.project(&[lead_session(SessionState::Exited)]);
         assert_eq!(ended[0].upserts[0]["runningLeads"], json!([]));
+    }
+
+    /// With tiles off the topic carries the same rows as with them on, and neither read nor
+    /// projection writes a file.
+    #[test]
+    fn the_topic_ignores_the_tiles_flag_and_writes_nothing() {
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        f.write("child", "config/team.yaml", DECLARED);
+        // Every file under the home folder, the org's checkout and the app state among them.
+        let tree = || {
+            let mut files: Vec<(std::path::PathBuf, Vec<u8>)> = walkdir::WalkDir::new(&f.home)
+                .into_iter()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_file())
+                .map(|e| {
+                    let bytes = std::fs::read(e.path()).unwrap_or_default();
+                    (e.into_path(), bytes)
+                })
+                .collect();
+            files.sort();
+            files
+        };
+        let topic = |tiles: bool| {
+            crate::flags::tests::local_tiles(&f.home, tiles);
+            let before = tree();
+            let mut hub = Hub::new(&f);
+            hub.project(&[lead_session(SessionState::Running)]);
+            let rows = hub
+                .projections
+                .snapshot(TOPIC, "team:acme/ctx/child")
+                .unwrap()
+                .snapshot;
+            assert_eq!(tree(), before, "tiles {tiles}: the topic writes no file");
+            rows
+        };
+        let off = topic(false);
+        assert_eq!(off[0]["declared"], true);
+        assert_eq!(off, topic(true));
+    }
+
+    /// A profile switch drops the previous profile's teams from the topic.
+    #[test]
+    fn another_profiles_read_leaves_the_topic() {
+        let f = Fixture::new();
+        let mut hub = Hub::new(&f);
+        hub.registry.keep_only(&me());
+        assert!(
+            hub.project(&[]).is_empty(),
+            "the same profile keeps its read"
+        );
+        hub.registry.keep_only(&Principal::from(2u64));
+        let switched = hub.project(&[]);
+        assert_eq!(switched[0].removes, ["acme/ctx/child"]);
+    }
+
+    /// The flag wiring: a declaration or `teams.yml` event and the registry's own events set
+    /// TEAMS, which the hub loop re-reads on; routine, content and activity churn don't.
+    #[tokio::test]
+    async fn registry_events_and_only_they_reread_the_registry() {
+        use super::super::{event_flags, LiveHub, REBUILD, TEAMS};
+        use std::sync::atomic::Ordering;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(LiveHub::default());
+        let hub = app.state::<LiveHub>();
+        let org_root = Path::new("/r/acme/ctx");
+        let team_dir = org_root.join("child");
+        let dispatcher = crate::content_engine::Dispatcher::new(50, 100, 60_000, 500);
+        dispatcher.register_handler(
+            org_root,
+            registry_file_handler(app.handle().clone(), org_root),
+        );
+
+        dispatcher.dispatch(&org_root.join("org.yml"));
+        note_path(app.handle(), &team_dir, &team_dir.join("content/a.md"));
+        assert_eq!(hub.dirty.load(Ordering::Acquire), 0);
+
+        dispatcher.dispatch(&org_root.join(TEAMS_YML));
+        assert_eq!(hub.next_batch().await, REBUILD | TEAMS);
+        note_path(app.handle(), &team_dir, &team_dir.join("config/team.yaml"));
+        assert_eq!(hub.next_batch().await, REBUILD | TEAMS);
+
+        for event in [
+            "agents:changed",
+            "context-attachments-changed",
+            crate::commands::registry_local::ORG_REGISTRY_CHANGED_EVENT,
+            crate::commands::scratch_use::SCRATCH_USE_CHANGED_EVENT,
+            crate::commands::agent_accounts::LOGIN_EVENT,
+        ] {
+            assert_ne!(event_flags(event) & TEAMS, 0, "{event}");
+        }
+        for event in [
+            "routines:changed",
+            "context-index-changed",
+            "agents-changed",
+            crate::commands::agent_accounts::LIFECYCLE_EVENT,
+        ] {
+            assert_eq!(event_flags(event) & TEAMS, 0, "{event}");
+        }
     }
 
     #[test]

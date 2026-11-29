@@ -1,6 +1,6 @@
 {
   "counts": {
-    "builtins": 18,
+    "builtins": 19,
     "families": 1
   },
   "topics": [
@@ -815,6 +815,14 @@
           "description": "untyped (Value)"
         }
       ]
+    },
+    {
+      "name": "teams",
+      "rows": [
+        {
+          "description": "untyped (Value)"
+        }
+      ]
     }
   ],
   "families": [
@@ -1151,9 +1159,9 @@
     "admitsSource": "\n    let key = key.split(\"|\").next().unwrap_or(key);\n    key == \"all\" || scope == Some(key)\n"
   },
   "sources": {
-    "src-tauri/src/live_hub/projection.rs": "c16405d6c286f0cde43e6c45550b2d6d992acb2d3481b42e283860b6b14ec15e",
+    "src-tauri/src/live_hub/projection.rs": "13cdeb48768d6e8ca98eb73db760c2dc3cfd85e4af5dd5c4e98a8a29943bf00e",
     "src-tauri/src/live_hub/view_key.rs": "8e76214d7c961f122717219e2893d06ccd504dc042fe96790243089ea0a2ae37",
-    "src-tauri/src/live_hub/mod.rs": "279c0d7742ce7357ba14888ad3f42d1ce8b1e476f193953855cbccc14332f525",
+    "src-tauri/src/live_hub/mod.rs": "c738f1b257927f4646024881670c03e60d72a67ee1b8abca005e6c70e0e89f3d",
     "src-tauri/src/live_hub/agent_list/sessions.rs": "a9726ec640a283d333235a25f81e21791f49f9231fc786e52e0f11dc60cd851d",
     "src-tauri/src/mcp/session_list.rs": "8e3713c878646c7310cc0e4fd6aaa9d1bbfa2d5510e552f0ef4ec80e8823d97a",
     "src-tauri/src/agents/session_fields.rs": "9ec6c8ab4833c6b6d6242524dac58c6203df507271a4bfa13233838553c50416",
@@ -1185,6 +1193,7 @@
     "pins",
     "messageDelivery",
     "needsYou",
+    "teams",
     "ui:<slotId>"
   ]
 }

@@ -346,7 +346,7 @@ async fn every_domain_source_invalidates_the_projection_and_bursts_coalesce() {
     assert!(started.elapsed() >= COALESCE);
     assert_eq!(
         flags,
-        REBUILD | INBOX | HOSTS | FOOTPRINT | DEFINITIONS | MACHINE_STATS
+        REBUILD | INBOX | HOSTS | FOOTPRINT | DEFINITIONS | MACHINE_STATS | TEAMS
     );
     assert_eq!(hub.dirty.load(Ordering::Acquire), 0);
     for event in DOMAIN_EVENTS {

@@ -1407,6 +1407,22 @@ pub fn register_worktree_move_watch<R: tauri::Runtime>(
             "register_worktree_move_watch",
         );
     }
+    // The org root's own files, non-recursively: `teams.yml` re-reads the team registry.
+    // Team dirs keep their nearer handlers above.
+    state.dispatcher.register_handler(
+        org_root,
+        crate::live_hub::teams::registry_file_handler(app.clone(), org_root),
+    );
+    if let Err(e) = watcher.watch(WatchDir {
+        path: org_root.to_path_buf(),
+        recursive: false,
+    }) {
+        warn!(
+            target: "watch",
+            "register_worktree_move_watch: watch({}) failed: {}",
+            org_root.display(), e
+        );
+    }
 }
 
 /// Attach a recursive kernel watch for `dir` with `handler`, creating the

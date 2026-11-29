@@ -261,7 +261,7 @@ people: []
         required: true,
         default: null,
         description:
-          "The agent that leads the team's work: agent (an id in this team or a full agent key), role, exclusive (team, per-sprint or shared) and launch (the fields open_workspace takes).",
+          "The agent that leads the team's work: agent (a bare id in this team, `<team>/<id>` in another team of the org, or a full agent key), role, exclusive (team, per-sprint or shared) and launch (the fields open_workspace takes).",
       },
       {
         name: "runs",

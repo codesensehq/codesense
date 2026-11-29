@@ -62,7 +62,7 @@ const FILES: u8 = 64;
 const INBOX: u8 = 2;
 const HOSTS: u8 = 4;
 const FOOTPRINT: u8 = 8;
-/// Re-read the team registry: a team's declaration changed.
+/// Re-read the team registry: a declaration, `teams.yml` or a lead changed ([`teams_event`]).
 const TEAMS: u8 = 128;
 /// What woke a rebuild, kept apart from the dirty flags so `next_batch` flags stay exact.
 /// Activity is the churn of an agent's own state: `terminal-status-update`,
@@ -108,6 +108,16 @@ fn definition_membership_event(event: &str) -> bool {
             | crate::commands::scratch_use::SCRATCH_USE_CHANGED_EVENT
     )
 }
+/// The events that can change the team registry: a lead saved or archived, an org attached,
+/// detached or edited, a scratch-use or login change. Routine and content churn never can;
+/// a team's declaration and `teams.yml` arrive as file events ([`teams::note_path`],
+/// [`teams::registry_file_handler`]).
+fn teams_event(event: &str) -> bool {
+    matches!(
+        event,
+        "agents:changed" | crate::commands::agent_accounts::LOGIN_EVENT
+    ) || (definition_membership_event(event) && event != "context-index-changed")
+}
 fn event_cause(event: &str) -> u8 {
     if matches!(
         event,
@@ -141,6 +151,7 @@ fn event_flags(event: &str) -> u8 {
         } else {
             0
         }
+        | if teams_event(event) { TEAMS } else { 0 }
         | if matches!(
             event,
             "context-attachments-changed"
@@ -885,8 +896,7 @@ pub fn start(app: &tauri::AppHandle) {
             if flags & DEFINITIONS != 0 {
                 refresh_definitions(&handle).await;
             }
-            // A definitions change can save or archive a lead, or sync or remove a team.
-            if flags & (TEAMS | DEFINITIONS) != 0 {
+            if flags & TEAMS != 0 {
                 teams::refresh(&handle).await;
             }
             if flags & REBUILD != 0 {
@@ -1452,7 +1462,7 @@ pub(crate) fn story_totals_changed<R: tauri::Runtime>(
 pub(crate) fn refresh_sources(app: &tauri::AppHandle) {
     agent_definitions::membership_changed(app);
     if let Some(hub) = app.try_state::<LiveHub>() {
-        hub.invalidate(REBUILD | HOSTS | DEFINITIONS | INBOX | FOOTPRINT);
+        hub.invalidate(REBUILD | HOSTS | DEFINITIONS | INBOX | FOOTPRINT | TEAMS);
     }
 }
 pub(crate) fn inputs_changed(app: &tauri::AppHandle) {
