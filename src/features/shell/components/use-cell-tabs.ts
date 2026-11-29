@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * A window's tabs per tile cell, for the tile host mount: each cell's ordered tabs and the one it
- * shows, and the tab bar's actions on them. These are the tiles' own tabs, not the viewer's.
+ * shows (`tile-cell-tabs.ts`), and the tab bar's actions on them. These are the tiles' own tabs,
+ * not the viewer's.
  *
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
  * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
@@ -13,18 +14,11 @@ import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { parseTeamKey } from "@/shared/lib/team-key";
-import {
-  activateTab,
-  closeTab,
-  moveTab,
-  replaceTab,
-  tabsOf,
-  type CellTabsMap,
-} from "@/shared/tiling/tile-tabs";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { activateTab, closeTab, moveTab, replaceTab, tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
 
-const NO_TABS: CellTabsMap = new Map();
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
 
 /** Where an HTML file's frame reports its unread badge, by tile key. */
@@ -38,7 +32,8 @@ export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
 } {
-  const [cells, setCells] = useState(NO_TABS);
+  const cells = useTileCellTabs((s) => s.cells);
+  const setCells = useTileCellTabs((s) => s.update);
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
