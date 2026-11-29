@@ -18,7 +18,10 @@
 //!
 //! Point `CODESENSE_GUARD_ROOT` at another checkout's `src-tauri` to run it there.
 
+use std::str::FromStr;
+
 use codesense_guards::guard_support;
+use proc_macro2::{Delimiter::Bracket, Literal, TokenStream, TokenTree};
 
 /// The writer, whose subtree (`windows/persist/**` too) may name the file and its constants.
 const WRITER: &str = "windows/persist.rs";
@@ -26,11 +29,142 @@ const WRITER_DIR: &str = "windows/persist/";
 const WINDOWS_DIR: &str = "windows/";
 const CONSTANTS: [&str; 3] = ["WINDOWS_FILE", "WINDOWS_BAK", "WINDOWS_TMP_PREFIXES"];
 
-/// What the file at `label` breaks, one message per site with its label, line and rule. The
-/// rules are stubs, so every red row fails.
+/// Whether `text` names the file in any case: case-insensitive volumes open `Windows.json` as
+/// the same file.
+fn names_windows_file(text: &str) -> bool {
+    text.to_ascii_lowercase().contains("windows.json")
+}
+
+/// Whether `text` has a path segment `layouts` (any case, `\` read as `/`), so `./layouts` and
+/// `config\layouts` count and `mylayouts` and `layouts.json` don't.
+fn names_layout_folder(text: &str) -> bool {
+    text.split(['/', '\\'])
+        .any(|segment| segment.eq_ignore_ascii_case("layouts"))
+}
+
+/// The words of `text`: runs of alphanumerics, `_` and the chars of `extra`.
+fn words<'a>(text: &'a str, extra: &'a str) -> impl Iterator<Item = &'a str> {
+    text.split(move |c: char| !(c.is_alphanumeric() || c == '_' || extra.contains(c)))
+}
+
+/// A literal's decoded value, or its source text for a number or a form `syn` doesn't decode.
+fn literal_text(literal: &Literal) -> String {
+    match syn::parse_str::<syn::Lit>(&literal.to_string()) {
+        Ok(syn::Lit::Str(lit)) => lit.value(),
+        Ok(syn::Lit::ByteStr(lit)) => String::from_utf8_lossy(&lit.value()).into_owned(),
+        Ok(syn::Lit::CStr(lit)) => lit.value().to_string_lossy().into_owned(),
+        Ok(syn::Lit::Char(lit)) => lit.value().to_string(),
+        Ok(syn::Lit::Byte(lit)) => char::from(lit.value()).to_string(),
+        _ => literal.to_string(),
+    }
+}
+
+/// One scanned file, whether rules 1 and 2 or rule 3 hold in it, and what it has broken.
+struct File<'a> {
+    label: &'a str,
+    outside_writer: bool,
+    in_windows: bool,
+    found: Vec<String>,
+}
+
+impl File<'_> {
+    fn flag(&mut self, line: usize, rule: u8, what: &str) {
+        let label = self.label;
+        self.found
+            .push(format!("{label}:{line}: rule {rule}: {what}"));
+    }
+
+    /// The rules on a literal's value or a line of another file (rule 2 on literals only).
+    fn text(&mut self, line: usize, text: &str, literal: bool) {
+        if self.outside_writer && names_windows_file(text) {
+            self.flag(line, 1, "names windows.json outside the writer");
+        }
+        if self.outside_writer && literal && words(text, "").any(|w| CONSTANTS.contains(&w)) {
+            self.flag(line, 2, "names a writer constant outside the writer");
+        }
+        let layouts = if literal {
+            names_layout_folder(text)
+        } else {
+            words(text, ".-/\\").any(names_layout_folder)
+        };
+        if self.in_windows && layouts {
+            self.flag(line, 3, "names the Layout folder in window code");
+        }
+    }
+
+    fn tokens(&mut self, stream: TokenStream) {
+        let trees: Vec<TokenTree> = stream.into_iter().collect();
+        let mut i = 0;
+        while i < trees.len() {
+            if let Some(end) = doc_attribute_end(&trees, i) {
+                i = end;
+                continue;
+            }
+            match &trees[i] {
+                TokenTree::Group(group) => self.tokens(group.stream()),
+                TokenTree::Literal(literal) => {
+                    self.text(literal.span().start().line, &literal_text(literal), true);
+                }
+                TokenTree::Ident(ident) => {
+                    let line = ident.span().start().line;
+                    if self.outside_writer && spells_windows_json(&trees[i..]) {
+                        self.flag(line, 1, "spells windows.json in tokens outside the writer");
+                    }
+                    let name = ident.to_string();
+                    if self.outside_writer && CONSTANTS.contains(&name.trim_start_matches("r#")) {
+                        self.flag(line, 2, "names a writer constant outside the writer");
+                    }
+                }
+                TokenTree::Punct(_) => {}
+            }
+            i += 1;
+        }
+    }
+}
+
+/// Where a `#[doc ..]` or `#![doc ..]` attribute starting at `i` ends: doc comments lex as these.
+fn doc_attribute_end(trees: &[TokenTree], i: usize) -> Option<usize> {
+    let is_punct =
+        |at: usize, c: char| matches!(trees.get(at), Some(TokenTree::Punct(p)) if p.as_char() == c);
+    let at = if is_punct(i + 1, '!') { i + 2 } else { i + 1 };
+    match trees.get(at) {
+        Some(TokenTree::Group(group)) if is_punct(i, '#') && group.delimiter() == Bracket => {
+            let first = group.stream().into_iter().next();
+            matches!(first, Some(TokenTree::Ident(ident)) if ident == "doc").then_some(at + 1)
+        }
+        _ => None,
+    }
+}
+
+/// Whether the tokens start `windows . json` in any case (`stringify!(windows.json)`).
+fn spells_windows_json(trees: &[TokenTree]) -> bool {
+    let [TokenTree::Ident(a), TokenTree::Punct(dot), TokenTree::Ident(b), ..] = trees else {
+        return false;
+    };
+    dot.as_char() == '.' && format!("{a}.{b}").eq_ignore_ascii_case("windows.json")
+}
+
+/// What the file at `label` breaks, one message per site with its label, line and rule.
 fn violations(label: &str, bytes: &[u8]) -> Vec<String> {
-    let _ = (label, bytes, WRITER_DIR, WINDOWS_DIR, CONSTANTS);
-    vec![]
+    let mut file = File {
+        label,
+        outside_writer: label != WRITER && !label.starts_with(WRITER_DIR),
+        in_windows: label.starts_with(WINDOWS_DIR),
+        found: vec![],
+    };
+    if !label.ends_with(".rs") {
+        for (index, line) in bytes.split(|b| *b == b'\n').enumerate() {
+            file.text(index + 1, &String::from_utf8_lossy(line), false);
+        }
+    } else if let Some(stream) = std::str::from_utf8(bytes)
+        .ok()
+        .and_then(|src| TokenStream::from_str(src).ok())
+    {
+        file.tokens(stream);
+    } else {
+        file.flag(1, 1, "does not lex, so the guard can't read it");
+    }
+    file.found
 }
 
 #[test]
