@@ -16,6 +16,19 @@
 //!    no decoded literal (or, in another file, no word) has a path segment `layouts` in any case,
 //!    with `\` read as `/`.
 //!
+//! **Trust boundary.** This is a tripwire for honest code, not a barrier against a contributor
+//! who sets out to hide a second writer. Review owns the rest:
+//!
+//! - a name split across literals (`concat!`, `format!`, chars, macros), substituted from a
+//!   value or built at runtime;
+//! - an include or a `#[path]` module whose target is outside the source roots (one inside them
+//!   is scanned as its own file);
+//! - what persist hands out. Review's one positive check: no `pub` or `pub(crate)` item of
+//!   `windows::persist` returns the path or the name of `windows.json` or its `.bak` (the
+//!   sink's `state_dir` returns the data dir, which is allowed), and the module's
+//!   `pub`/`pub(crate)` surface is the seam the window persistence work defined, plus later
+//!   additions reviewed the same way.
+//!
 //! Point `CODESENSE_GUARD_ROOT` at another checkout's `src-tauri` to run it there.
 
 use std::str::FromStr;
