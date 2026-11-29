@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The window registry's Tauri commands: thin wrappers that name the calling window.
-//! Every window may call them but `window_main_state_applied`, which `command_acl.json` keeps
-//! to `main`; the registry checks what each window may change.
+//! Every window may call them but `window_main_state_applied` and `window_confirm_main_flush`,
+//! which `command_acl.json` keeps to `main`; the registry checks what each window may change.
 
 use tauri::State;
 
@@ -61,4 +61,16 @@ pub fn window_main_state_applied(
     registry: State<'_, WindowRegistry>,
 ) -> MainStateApplied {
     persist::main_state_applied(&app, &registry)
+}
+
+/// `main` has saved the items of `seqs` in its own state: their saved entries still returning
+/// go. Main-only (`command_acl.json`).
+#[tauri::command]
+pub fn window_confirm_main_flush(
+    registry: State<'_, WindowRegistry>,
+    seqs: Vec<u64>,
+) -> Result<(), String> {
+    persist::main_flush_confirmed(&registry, &seqs)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }

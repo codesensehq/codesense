@@ -38,5 +38,9 @@
   {
     "name": "window_main_state_applied",
     "reason": "Sends main the saved items still returning from the saved windows file and the recovery notices; a satellite calling it would trigger main's re-send."
+  },
+  {
+    "name": "window_confirm_main_flush",
+    "reason": "Clears the saved items main has confirmed from the saved windows file; a satellite calling it could drop items main never opened."
   }
 ]
