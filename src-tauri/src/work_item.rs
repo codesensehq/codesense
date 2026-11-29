@@ -346,66 +346,95 @@ mod tests {
             Mint,
             Is(WorkItemId),
         }
-        let rows: Vec<(&str, Option<&WorkItemId>, bool, LaunchKind<'_>, Want)> = vec![
+        let in_parent = Launcher {
+            work_item: Some(&parent),
+            is_foreman: false,
+        };
+        let by_foreman = Launcher {
+            work_item: Some(&parent),
+            is_foreman: true,
+        };
+        let rows: Vec<(&str, Launcher<'_>, bool, LaunchKind<'_>, Want)> = vec![
             (
                 "plain shell by a person",
-                None,
+                Launcher::NONE,
                 false,
                 LaunchKind::Fresh,
                 Want::None,
             ),
             (
                 "plain shell by an agent in a work item",
-                Some(&parent),
+                in_parent,
                 false,
                 LaunchKind::Fresh,
                 Want::None,
             ),
             (
-                "agent by a person, the Foreman or a routine",
-                None,
+                "agent by a person or a routine",
+                Launcher::NONE,
                 true,
                 LaunchKind::Fresh,
                 Want::Mint,
             ),
             (
                 "agent by an agent outside a work item",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Fresh,
                 Want::Mint,
             ),
             (
                 "agent by an agent in a work item",
-                Some(&parent),
+                in_parent,
                 true,
                 LaunchKind::Fresh,
                 Want::Is(parent.clone()),
             ),
             (
+                "agent by the Foreman, which has a work item",
+                by_foreman,
+                true,
+                LaunchKind::Fresh,
+                Want::Mint,
+            ),
+            (
+                "plain shell by the Foreman",
+                by_foreman,
+                false,
+                LaunchKind::Fresh,
+                Want::None,
+            ),
+            (
+                "restore under the Foreman keeps its own id",
+                by_foreman,
+                true,
+                LaunchKind::Restoring(Some(&kept)),
+                Want::Is(kept.clone()),
+            ),
+            (
                 "restore keeps its id",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Restoring(Some(&kept)),
                 Want::Is(kept.clone()),
             ),
             (
                 "restore under a launcher keeps its own id",
-                Some(&parent),
+                in_parent,
                 true,
                 LaunchKind::Restoring(Some(&kept)),
                 Want::Is(kept.clone()),
             ),
             (
                 "restore of a session with none never mints",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Restoring(None),
                 Want::None,
             ),
             (
                 "restored shell keeps none",
-                None,
+                Launcher::NONE,
                 false,
                 LaunchKind::Restoring(None),
                 Want::None,
@@ -418,7 +447,7 @@ mod tests {
                 Want::Is(expected) => assert_eq!(got, Some(expected), "{name}"),
                 Want::Mint => {
                     let got = got.unwrap_or_else(|| panic!("{name}: minted nothing"));
-                    assert_ne!(Some(&got), launcher, "{name}");
+                    assert_ne!(Some(&got), launcher.work_item, "{name}");
                     assert_ne!(got, parent, "{name}");
                     assert_ne!(got, kept, "{name}");
                 }
