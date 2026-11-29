@@ -170,6 +170,24 @@ revision: 1</code></pre>
         </p>
       </section>
 
+      <!-- =============== Live =============== -->
+      <section data-search="The team registry stays live: the teams topic" id="live">
+        <h2>It stays up to date</h2>
+        <p>
+          Save, change or delete a <code>config/team.yaml</code>, or save or archive its
+          lead agent, and the registry reads it again with no restart. A pull that changes
+          <code>teams.yml</code> does the same. A lead that starts or ends shows in the
+          team's running leads at the next update, with no re-read.
+        </p>
+        <p>
+          A page follows it with
+          <code>codesense.subscribe('teams', {onChange})</code>: one row per team, its
+          <code>id</code> <code>&lt;org&gt;/&lt;team&gt;</code>, the same fields
+          <code>agent_team_list</code> returns. A team's page sees its own team's row; an
+          all-teams page sees every team.
+        </p>
+      </section>
+
       <!-- =============== Via MCP =============== -->
       <section data-search="Read the team registry via MCP: agent_team_list, agent_team_get" id="via-mcp">
         <details open>

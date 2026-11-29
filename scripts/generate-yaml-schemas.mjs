@@ -68,6 +68,7 @@ const SOURCES = {
   routine: "src-tauri/src/routines/model.rs",
   org: "src-tauri/src/domain/org.rs",
   teams: "src-tauri/src/domain/team.rs",
+  team: "src-tauri/src/team_registry.rs",
   worktree: "src-tauri/src/install/worktree_index.rs",
   "story-frontmatter": "src-tauri/src/install/frontmatter_perf.rs",
   "epic-frontmatter": "src-tauri/src/install/frontmatter_perf.rs",
@@ -210,6 +211,115 @@ tag_schema:
         - id: p1
           label: High
 people: []
+`,
+  },
+
+  {
+    slug: "team-yaml",
+    name: "team.yaml",
+    kind: "yaml",
+    icon: "users",
+    description:
+      "A team's declaration: what it does, the work it takes, the agent that leads it and the pages that work opens in. Read into the team registry (agent_team_list); reading writes nothing. Keys a build doesn't know are kept.",
+    path: "<context repo>/<team>/config/team.yaml",
+    sourceRef: "team_registry.rs:TeamDeclaration",
+    sourceFile: SOURCES.team,
+    validator: null,
+    // Until the Rust schema export carries `team-yaml`, these rows stand in for it.
+    fields: [
+      {
+        name: "version",
+        type: "integer",
+        required: false,
+        default: 1,
+        description: "The declaration schema version. A version above 1 is not read.",
+      },
+      {
+        name: "title",
+        type: "string",
+        required: true,
+        default: null,
+        description: "The team's display title.",
+      },
+      {
+        name: "does",
+        type: "string",
+        required: false,
+        default: '""',
+        description: "One line on what the team does.",
+      },
+      {
+        name: "handles",
+        type: "array<string>",
+        required: false,
+        default: "[]",
+        description: "The kinds of work the team takes (for example story, bug). At least one.",
+      },
+      {
+        name: "lead",
+        type: "object",
+        required: true,
+        default: null,
+        description:
+          "The agent that leads the team's work: agent (an id in this team or a full agent key), role, exclusive (team, per-sprint or shared) and launch (the fields open_workspace takes).",
+      },
+      {
+        name: "runs",
+        type: "string",
+        required: false,
+        default: null,
+        description: "Where the team's runbook is, relative to the team folder.",
+      },
+      {
+        name: "handoff",
+        type: "string",
+        required: false,
+        default: null,
+        description: "Where the team's handoff notes are, relative to the team folder.",
+      },
+      {
+        name: "views",
+        type: "object",
+        required: false,
+        default: "{}",
+        description:
+          "story_page, agent_page, landing_page and lead (the lead's views): each a pane id or a path inside the team folder. The pane id pipeline in lead is the lead's Pipeline view.",
+      },
+      {
+        name: "origin",
+        type: "string",
+        required: false,
+        default: null,
+        allowed: ["shipped", "pack", "user"],
+        description: "Where the team came from.",
+      },
+      {
+        name: "revision",
+        type: "integer",
+        required: false,
+        default: 0,
+        description: "Raised by each change to the declaration.",
+      },
+      {
+        name: "members",
+        type: "array<string>",
+        required: false,
+        default: null,
+        description: "The team's agents by id. Absent means every agent saved in the team.",
+      },
+    ],
+    example: `version: 1
+title: Delivery
+does: Turns groomed stories into merged pull requests
+handles: [story, bug]
+lead:
+  agent: sprint-lead
+  exclusive: per-sprint
+views:
+  story_page: story
+  lead: [pipeline]
+origin: user
+revision: 1
 `,
   },
 
