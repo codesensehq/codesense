@@ -36,6 +36,7 @@ use super::pane_tools;
 use super::probe_environment::ProbeEnvironmentParams;
 use super::routine_tools;
 use super::setup_tools;
+use super::team_registry_tools;
 #[cfg(test)]
 #[path = "context_checkpoint_tests.rs"]
 mod context_checkpoint_tests;
@@ -5386,6 +5387,42 @@ impl CodesenseHandler {
                 .map_err(|m| ErrorData::invalid_params(m, None))?
                 .map_err(|e| ErrorData::internal_error(e, None))?;
         agent_json(&reply)
+    }
+
+    #[tool(
+        description = "Agent team list — every team synced on this Mac as its `config/team.yaml` declares it, read only. A team with no file yet is listed from `teams.yml` with `declared:false` and a `mark` (`No team file yet; gets work for owner/repo`). A declaration that fails a check (missing or archived lead agent, empty `handles`, a view leaving the team folder, a schema version newer than this build) is still listed, with `valid:false` and the `reason`. Returns { ok:true, data:{ teams:[{org, team, title, declared, valid, reason?, mark?, sourceRepos (owner/repo), members (agent ids), declaration? (team.yaml as read: version, title, does, handles, lead {agent, role?, exclusive?, launch?}, runs?, handoff?, views, origin?, revision, members?; keys this build doesn't know are kept), leadAgent? (the lead's agent_get id), runningLeads:[{handle, session?, workItem, state}]}] } }. A running lead is a live session of the lead agent that started its `wi_` work item; a session a teammate launched inside that work item is not one."
+    )]
+    async fn agent_team_list(
+        &self,
+        Parameters(_params): Parameters<EmptyParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = routine_reader(&self.app_handle).await?;
+        let scope = self.caller_scope().await;
+        let sessions = team_registry_tools::live_sessions(&self.app_handle).await;
+        let entries = commands::await_blocking("mcp.agent_team_list", move || {
+            crate::team_registry::read(&caller.home, &caller.principal, &scope)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(team_registry_tools::list_reply(&entries, &sessions))
+    }
+
+    #[tool(
+        description = "Agent team get — one synced team in full, read only. Required: `org` (the context-repo org slug) and `team`, as agent_team_list returns them. Returns { ok:true, data:{ the agent_team_list row (org, team, title, declared, valid, reason?, mark?, sourceRepos, members, declaration?, leadAgent?, runningLeads), views ({story_page?, agent_page?, landing_page?, lead?}: each a pane id or a path inside the team folder; `pipeline` in `lead` is the lead's Pipeline view), starters ([] for now) } }, or { ok:false, error:{code:\"not_found\", message} } for a team that isn't synced here or that you can't see."
+    )]
+    async fn agent_team_get(
+        &self,
+        Parameters(params): Parameters<team_registry_tools::AgentTeamGetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let caller = routine_reader(&self.app_handle).await?;
+        let scope = self.caller_scope().await;
+        let sessions = team_registry_tools::live_sessions(&self.app_handle).await;
+        let entries = commands::await_blocking("mcp.agent_team_get", move || {
+            crate::team_registry::read(&caller.home, &caller.principal, &scope)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(team_registry_tools::get_reply(&entries, &params, &sessions))
     }
 
     #[tool(
@@ -17704,6 +17741,8 @@ pub(crate) mod tests {
         "agent_delete",
         "agent_restore",
         "agent_unarchive",
+        "agent_team_list",
+        "agent_team_get",
         "set_machine_remote_mcp_control",
         "resolve_machine_identity",
         "list_machines",
@@ -18115,6 +18154,8 @@ pub(crate) mod tests {
             "agent_delete",
             "agent_restore",
             "agent_unarchive",
+            "agent_team_list",
+            "agent_team_get",
         ];
         let router = CodesenseHandler::served_tool_router();
         let mut served: Vec<String> = router

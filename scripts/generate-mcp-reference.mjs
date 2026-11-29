@@ -61,6 +61,8 @@ export const META = {
   agent_preview: { arc: "B", write: false },
   agent_restore: { arc: "B", write: false },
   agent_unarchive: { arc: "B", write: true },
+  agent_team_list: { arc: "B", write: false },
+  agent_team_get: { arc: "B", write: false },
   agent_update: { arc: "B", write: true },
   avatar_add: { arc: "B", write: true },
   avatar_list: { arc: "B", write: false },

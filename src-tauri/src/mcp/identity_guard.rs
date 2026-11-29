@@ -54,6 +54,8 @@ const NO_IDENTITY_TOOLS: &[&str] = &[
     "add_source_repo",
     "agent_get",
     "agent_list",
+    "agent_team_get",
+    "agent_team_list",
     "apply_canvas",
     "archive_team",
     "attach_context_repository",
