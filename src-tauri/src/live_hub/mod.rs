@@ -110,13 +110,17 @@ fn definition_membership_event(event: &str) -> bool {
 }
 /// The events that can change the team registry: a lead saved or archived, an org attached,
 /// detached or edited, a scratch-use or login change. Routine and content churn never can;
-/// a team's declaration and `teams.yml` arrive as file events ([`teams::note_path`],
-/// [`teams::registry_file_handler`]).
+/// a team's declaration, its agent files and `teams.yml` arrive as file events
+/// ([`teams::note_path`], [`agent_definitions::note_path`], [`teams::registry_file_handler`]).
 fn teams_event(event: &str) -> bool {
     matches!(
         event,
-        "agents:changed" | crate::commands::agent_accounts::LOGIN_EVENT
-    ) || (definition_membership_event(event) && event != "context-index-changed")
+        "agents:changed"
+            | "context-attachments-changed"
+            | crate::commands::registry_local::ORG_REGISTRY_CHANGED_EVENT
+            | crate::commands::scratch_use::SCRATCH_USE_CHANGED_EVENT
+            | crate::commands::agent_accounts::LOGIN_EVENT
+    )
 }
 fn event_cause(event: &str) -> u8 {
     if matches!(

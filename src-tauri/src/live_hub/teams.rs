@@ -367,6 +367,16 @@ mod tests {
         assert_eq!(hub.next_batch().await, REBUILD | TEAMS);
         note_path(app.handle(), &team_dir, &team_dir.join("config/team.yaml"));
         assert_eq!(hub.next_batch().await, REBUILD | TEAMS);
+        // A lead's agent file, added, edited or archived by a pull or by hand.
+        super::super::agent_definitions::note_path(
+            app.handle(),
+            &me(),
+            &team_dir,
+            "acme/ctx",
+            "child",
+            &team_dir.join("config/agents/reader/agent.yaml"),
+        );
+        assert_ne!(hub.next_batch().await & TEAMS, 0);
 
         for event in [
             "agents:changed",
@@ -385,6 +395,47 @@ mod tests {
         ] {
             assert_eq!(event_flags(event) & TEAMS, 0, "{event}");
         }
+    }
+
+    /// The registration the app makes on team activation: a non-recursive watch on the org
+    /// root, and a handler there that turns a `teams.yml` event into a re-read.
+    #[tokio::test]
+    async fn activation_watches_the_org_roots_teams_yml() {
+        use super::super::{LiveHub, TEAMS};
+        use crate::commands::watch::WatcherState;
+        let temporary = tempfile::tempdir().unwrap();
+        let home = temporary.path().join(".codesense");
+        let org_root = home.join("users/1/context/acme/ctx");
+        std::fs::create_dir_all(org_root.join("child/content")).unwrap();
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(WatcherState::default());
+        app.manage(LiveHub::default());
+        app.manage(crate::commands::local_profile::LocalProfileState::for_test(
+            &home,
+            1,
+            crate::commands::local_profile::MachineOwner::LegacyGithub { id: 1 },
+        ));
+        crate::commands::watch::start_watching_impl(app.handle().clone(), vec![], 0).unwrap();
+        let state = app.state::<WatcherState>();
+        crate::commands::watch::register_worktree_move_watch(
+            app.handle(),
+            &state,
+            &org_root,
+            "acme/ctx",
+        );
+
+        let watched = state.watcher_handle().unwrap().watched_paths().unwrap();
+        let canonical = org_root.canonicalize().unwrap();
+        assert!(watched.iter().any(|p| *p == org_root || *p == canonical));
+        let hub = app.state::<LiveHub>();
+        assert_eq!(
+            hub.dirty.load(std::sync::atomic::Ordering::Acquire) & TEAMS,
+            0
+        );
+        state.dispatcher.dispatch(&org_root.join(TEAMS_YML));
+        assert_ne!(hub.next_batch().await & TEAMS, 0);
     }
 
     #[test]
