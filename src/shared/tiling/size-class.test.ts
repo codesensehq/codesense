@@ -8,7 +8,9 @@ import { describe, expect, it } from "vitest";
 import {
   AGENT_BAR_FOLD_BELOW_PX,
   AGENT_BAR_OVERFLOW_BELOW_PX,
+  FULL_BAR,
   FULL_SIZE,
+  tabBarFit,
   TAB_FOLDERS_BELOW_PX,
   TILE_FLOOR_PX,
   TILE_RAIL_PX,
@@ -62,5 +64,21 @@ describe("the table", () => {
     expect(TAB_FOLDERS_BELOW_PX).toBe(420);
     expect(AGENT_BAR_FOLD_BELOW_PX).toBe(480);
     expect(AGENT_BAR_OVERFLOW_BELOW_PX).toBe(560);
+  });
+});
+
+describe("tabBarFit", () => {
+  it.each([
+    [250, false, 1],
+    [280, false, 1],
+    [300, false, 1],
+    [419, false, 3],
+    [420, true, 3],
+  ])("a %i px bar: folders %s, %i tab(s)", (width, folders, fits) => {
+    expect(tabBarFit(width)).toEqual({ folders, fits });
+  });
+
+  it("outside a tile a bar has room for everything", () => {
+    expect(FULL_BAR).toEqual({ folders: true, fits: Infinity });
   });
 });

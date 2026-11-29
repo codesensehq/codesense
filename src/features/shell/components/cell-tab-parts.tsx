@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The parts of a tile's tab bar each kind adds beyond its tab: a diff's worktree picker, ‹ › and
- * ⋯ items, and an HTML file's source. The window's cell tabs hand them to the bar by key.
+ * ⋯ items, and an HTML file's source. The window's cell tabs hand them to the bar by key. In an
+ * XS tile a diff's ‹ › fold into its ⋯, first; the picker keeps its place.
  */
 import type { ReactNode } from "react";
 
@@ -14,26 +15,46 @@ import {
   HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
+import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
 /** A diff's picker and ‹ ›. Picking a worktree shows its diff in this tab's place. */
 function DiffTabControls({ tileKey, onPick }: { tileKey: string; onPick(key: string): void }) {
   const rows = useDiffWorktrees();
   const picked = rows.find((row) => diffKeyOfRow(row) === tileKey);
+  const { xs } = useTileSizeClass();
   return (
     <>
       <DiffWorktreePicker rows={rows} picked={picked} onPick={(row) => onPick(diffKeyOfRow(row))} />
-      <DiffNavControls
-        onPrev={() => diffNavigatorOf(tileKey)?.prev()}
-        onNext={() => diffNavigatorOf(tileKey)?.next()}
-      />
+      {!xs && (
+        <DiffNavControls
+          onPrev={() => diffNavigatorOf(tileKey)?.prev()}
+          onNext={() => diffNavigatorOf(tileKey)?.next()}
+        />
+      )}
     </>
   );
 }
 
 function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
   const rows = useDiffWorktrees();
-  return <DiffTabMenu row={rows.find((row) => diffKeyOfRow(row) === tileKey)} />;
+  const { xs } = useTileSizeClass();
+  return (
+    <>
+      {xs && (
+        <>
+          <DropdownMenuItem onSelect={() => diffNavigatorOf(tileKey)?.prev()}>
+            Previous change
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => diffNavigatorOf(tileKey)?.next()}>
+            Next change
+          </DropdownMenuItem>
+        </>
+      )}
+      <DiffTabMenu row={rows.find((row) => diffKeyOfRow(row) === tileKey)} />
+    </>
+  );
 }
 
 /** The active tab's controls; `replace` puts another key in its place. */

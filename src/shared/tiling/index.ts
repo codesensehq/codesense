@@ -23,7 +23,13 @@ export { ROOT_SPLIT_KEY, stabilizeTree, type StableNode, type StableTree } from 
 export { TileGroup, reconcileSizes, type TileLike, type TileRenderContext } from "./tile-group";
 export * from "./zones";
 export * from "./size-class";
-export { TileSizeClassContext, TileSizeProvider, useTileSizeClass } from "./use-tile-size-class";
+export {
+  TabBarFitContext,
+  TileSizeClassContext,
+  TileSizeProvider,
+  useTabBarFit,
+  useTileSizeClass,
+} from "./use-tile-size-class";
 export {
   NO_ARRANGEMENT,
   arrangementPathKey,

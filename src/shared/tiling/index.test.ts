@@ -58,6 +58,10 @@ describe("tiling kit exports", () => {
     "useTileSizeClass",
     "TileSizeProvider",
     "TileSizeClassContext",
+    "tabBarFit",
+    "FULL_BAR",
+    "useTabBarFit",
+    "TabBarFitContext",
     "solveWidths",
     "NO_ARRANGEMENT",
   ])("exports %s", (name) => {

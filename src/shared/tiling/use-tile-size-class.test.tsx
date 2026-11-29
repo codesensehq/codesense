@@ -13,7 +13,7 @@ import type { MosaicNode } from "./mosaic-tree";
 import { FULL_SIZE } from "./size-class";
 import { TileHost, type TileBodyContext } from "./tile-host";
 import { row } from "./tile-host.test-util";
-import { TileSizeProvider, useTileSizeClass } from "./use-tile-size-class";
+import { TileSizeProvider, useTabBarFit, useTileSizeClass } from "./use-tile-size-class";
 
 vi.mock(
   "@/components/ui/resizable",
@@ -46,7 +46,18 @@ function Body({ tileKey }: { tileKey: string }) {
     </div>
   );
 }
-const renderBody = (key: string, _context: TileBodyContext) => <Body tileKey={key} />;
+const barRenders: Record<string, number> = {};
+function Bar({ tileKey }: { tileKey: string }) {
+  const fit = useTabBarFit();
+  barRenders[tileKey] = (barRenders[tileKey] ?? 0) + 1;
+  return <div data-testid={`bar-${tileKey}`} data-fits={fit.fits} data-folders={fit.folders} />;
+}
+const renderBody = (key: string, _context: TileBodyContext) => (
+  <>
+    <Bar tileKey={key} />
+    <Body tileKey={key} />
+  </>
+);
 
 function mount(node: MosaicNode, wrapBody = TileSizeProvider) {
   return render(
@@ -75,6 +86,7 @@ beforeEach(() => {
   boxes.set("a", { x: 0, y: 0, width: 300, height: 800 });
   boxes.set("b", { x: 300, y: 0, width: 700, height: 800 });
   for (const key of Object.keys(renders)) delete renders[key];
+  for (const key of Object.keys(barRenders)) delete barRenders[key];
 });
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -122,6 +134,20 @@ describe("useTileSizeClass", () => {
     resize("a", 0, 0);
     expect(body("a").dataset.xs).toBe("true");
     expect(body("a").dataset.short).toBe("false");
+    expect(renders).toEqual({});
+  });
+
+  it("the bar's fit changes the bar only, and only when what fits changes", () => {
+    mount(row("a", "b"));
+    expect(screen.getByTestId("bar-a").dataset.fits).toBe("1");
+    for (const key of Object.keys(renders)) delete renders[key];
+    for (const key of Object.keys(barRenders)) delete barRenders[key];
+    resize("a", 260);
+    expect(barRenders).toEqual({});
+    resize("b", 400);
+    expect(screen.getByTestId("bar-b").dataset.fits).toBe("3");
+    expect(screen.getByTestId("bar-b").dataset.folders).toBe("false");
+    expect(barRenders).toEqual({ b: 1 });
     expect(renders).toEqual({});
   });
 

@@ -40,8 +40,7 @@ const renderBody = (key: string, context: TileBodyContext) => (
 
 function floor(overrides: Partial<TileWidthFloor> = {}): TileWidthFloor {
   return {
-    navWidth: 0,
-    navFolded: false,
+    space: (width) => ({ width, navWidth: 0 }),
     onNavFold: vi.fn(),
     renderRail: (key) => <span data-testid={`rail-label-${key}`}>{key}</span>,
     ...overrides,
@@ -95,7 +94,7 @@ afterEach(() => {
 describe("the host's floor", () => {
   it("asks for the nav first, and folds nothing when that is enough", () => {
     const onNavFold = vi.fn();
-    mount(row("a", "b", "c"), floor({ navWidth: 240, onNavFold }));
+    mount(row("a", "b", "c"), floor({ space: (width) => ({ width, navWidth: 240 }), onNavFold }));
     fire();
     expect(onNavFold).toHaveBeenLastCalledWith(true);
     expect(rail("a")).toBeNull();
@@ -137,16 +136,29 @@ describe("the host's floor", () => {
 
   it("widening restores the arrangement and gives the nav back", () => {
     const onNavFold = vi.fn();
-    const { rerender } = mount(row("a", "b", "c"), floor({ navWidth: 100, onNavFold }));
+    // The host spans the nav, so the tiles' width is the host's less the open nav.
+    const space = (width: number) => ({ width: width - 100, navWidth: 100 });
+    mount(row("a", "b", "c"), floor({ space, onNavFold }));
     fire();
     expect(onNavFold).toHaveBeenLastCalledWith(true);
-    rerender(floor({ navWidth: 100, navFolded: true, onNavFold }));
     root.width = 1200;
     for (const [i, key] of ["a", "b", "c"].entries())
       boxes.set(key, { x: i * 400, y: 0, width: 400, height: 800 });
     fire();
     expect(rail("a")).toBeNull();
     expect(onNavFold).toHaveBeenLastCalledWith(false);
+  });
+
+  it("tells a view beside the host each arrangement, and its unfold opens the rail", () => {
+    const onArrangement = vi.fn();
+    mount(row("a", "b", "c"), floor({ onArrangement }));
+    fire();
+    const [drawn, unfold] = onArrangement.mock.lastCall!;
+    expect([...drawn.rails]).toEqual(["a"]);
+    act(() => unfold("a"));
+    fire();
+    expect(rail("a")).toBeNull();
+    expect([...onArrangement.mock.lastCall![0].rails]).toEqual(["b"]);
   });
 
   it("without a floor the host draws no rail, however narrow", () => {

@@ -70,9 +70,14 @@ vi.mock("@/features/viewer/components/diff-worktrees", () => ({
 
 /** Each team's foreground tree, by team key. */
 const store = vi.hoisted(() => ({ roots: {} as Record<string, unknown> }));
+const viewerState = vi.hoisted(() => ({
+  navCollapsed: {} as Record<string, boolean>,
+  settings: {},
+  setNavCollapsed: () => {},
+}));
 vi.mock("@/shared/stores/viewer-store", () => ({
-  useViewerStore: Object.assign((select: (s: unknown) => unknown) => select({}), {
-    getState: () => ({}),
+  useViewerStore: Object.assign((select: (s: unknown) => unknown) => select(viewerState), {
+    getState: () => viewerState,
     subscribe: () => () => {},
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),

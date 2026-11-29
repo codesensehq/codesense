@@ -37,7 +37,7 @@ import {
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
-import { NO_ARRANGEMENT, solveWidths, type TileArrangement } from "./width-solver";
+import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
 /** Where a body sits, relative to the host's root. A folded body (its cell measures no area)
@@ -91,17 +91,18 @@ export interface TileHostHandle {
   framesOf(key: string): HTMLIFrameElement[];
 }
 
-/** The 250 px floor, for a host that draws it: what the nav gives back, and the rail's face. */
+/** The 250 px floor, for a host that draws it: the tiles' space, and the rail's face. */
 export interface TileWidthFloor {
-  /** The nav's width: what collapsing it gives back. 0 when the person collapsed it. */
-  navWidth: number;
-  /** The nav is collapsed because `onNavFold(true)` asked for it, so the host's width includes
-   *  what it gave back. */
-  navFolded: boolean;
+  /** The tiles' space at the host's width: their width with the nav open, and what collapsing
+   *  the nav gives back (0 when the person collapsed it). Measured as if the nav were open, so
+   *  the floor's own collapse never changes it. Keep it stable. */
+  space(hostWidth: number): TileSpace;
   /** The tiles need the nav's width (true), or no longer do (false). */
   onNavFold(collapse: boolean): void;
   /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
   renderRail(key: string): ReactNode;
+  /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
+  onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
 }
 
 /** Test-only: told each time a body renders, and once when it mounts. */
@@ -506,26 +507,26 @@ function useWidthFloor(
   const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(NONE_UNFOLDED);
   const [drawn, setDrawn] = useState<TileArrangement>(NO_ARRANGEMENT);
   const on = !!floor;
-  const navWidth = floor?.navWidth ?? 0;
-  const navFolded = floor?.navFolded ?? false;
+  const space = floor?.space;
   useLayoutEffect(() => {
-    if (!on) return;
+    if (!space) return;
     const solve = () => {
-      // With the nav folded for the floor, the width it gave back is the floor's to give.
-      const space = { width: store.width - (navFolded ? navWidth : 0), navWidth };
-      const next = solveWidths(node, space, unfolded);
+      const at = space(store.width);
+      const next = solveWidths(node, at, unfolded);
       setDrawn((prev) => (sameArrangement(prev, next) ? prev : next));
       // Wide enough that nothing would fold: the person's unfolds are spent.
-      if (unfolded.size > 0 && solveWidths(node, space, NONE_UNFOLDED).rails.size === 0)
+      if (unfolded.size > 0 && solveWidths(node, at, NONE_UNFOLDED).rails.size === 0)
         setUnfolded(NONE_UNFOLDED);
     };
     solve();
     return store.subscribeWidth(solve);
-  }, [store, node, unfolded, on, navWidth, navFolded]);
+  }, [store, node, unfolded, space]);
 
   const onNavFold = useRef(floor?.onNavFold);
+  const onArrangement = useRef(floor?.onArrangement);
   useLayoutEffect(() => {
     onNavFold.current = floor?.onNavFold;
+    onArrangement.current = floor?.onArrangement;
   });
   const collapseNav = drawn.collapseNav;
   useEffect(() => {
@@ -536,7 +537,11 @@ function useWidthFloor(
     (id: string) => setUnfolded((prev) => (prev.has(id) ? prev : new Set(prev).add(id))),
     [],
   );
-  return { drawn: on ? drawn : NO_ARRANGEMENT, unfold };
+  const shown = on ? drawn : NO_ARRANGEMENT;
+  useEffect(() => {
+    if (on) onArrangement.current?.(shown, unfold);
+  }, [on, shown, unfold]);
+  return { drawn: shown, unfold };
 }
 
 interface TileBodyProps {
@@ -588,8 +593,9 @@ const TileBody = memo(function TileBody({
       style.top = `${rect.y}px`;
       style.width = `${rect.width}px`;
       style.height = `${rect.height}px`;
-      // A folded tile's body stays mounted, out of sight.
-      style.display = rect.folded ? "none" : "";
+      // A folded tile's body stays mounted, out of sight. One that never had a size has none to
+      // hide.
+      style.display = rect.folded && rect.width > 0 && rect.height > 0 ? "none" : "";
     };
     const rect = store.getTileRect(tileKey);
     if (rect) place(rect);

@@ -40,3 +40,25 @@ export function tileSizeClass(size: { width: number; height: number }): TileSize
   const short = size.height < TILE_SHORT_BELOW_PX;
   return xs ? (short ? XS_SHORT : XS) : short ? SHORT : FULL_SIZE;
 }
+
+/** The narrowest a tab is drawn in a bar: its icon, a few letters of its name and its ✕. */
+export const TAB_MIN_PX = 96;
+/** What a bar keeps for its own buttons: + New tab, +N, the controls, ⋯ and ✕. */
+export const TAB_BAR_RESERVE_PX = 110;
+
+/** What a tile's tab bar has room for: names with their folders, and how many tabs. */
+export interface TabBarFit {
+  readonly folders: boolean;
+  readonly fits: number;
+}
+
+export const FULL_BAR: TabBarFit = Object.freeze({ folders: true, fits: Infinity });
+
+/** A bar `width` px wide: under 420 px names drop their folders, and the tabs past what fits
+ *  fold into +N. One tab always shows. */
+export function tabBarFit(width: number): TabBarFit {
+  return {
+    folders: width >= TAB_FOLDERS_BELOW_PX,
+    fits: Math.max(1, Math.floor((width - TAB_BAR_RESERVE_PX) / TAB_MIN_PX)),
+  };
+}
