@@ -19,6 +19,7 @@ import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import {
+  activeForegroundLayout,
   selectSessionHome,
   selectTerminalPlace,
   selectWorkspaceKey,
@@ -187,9 +188,11 @@ export function openTerminalInTile(
   const cells = useTileCellTabs.getState().cells;
   const s = useViewerStore.getState();
   const cell = "cell" in target ? target.cell : target.beside;
+  // A leaf with no tabs of its own holds one, its own key.
+  const leaves = new Set(leafWorkspaceIds(activeForegroundLayout(s, teamKey)?.root ?? null));
   const check = checkTileOpen(ref, {
     cell,
-    cellHolding: (key) => cellHoldingTab(cells, key),
+    cellHolding: (key) => cellHoldingTab(cells, key) ?? (leaves.has(key) ? key : null),
     terminalPlace: (key) => terminalPlaceOf(s, cells, key, rows),
   });
   if (check.status === "refused") return check;

@@ -316,6 +316,11 @@ describe("openTerminalInTile", () => {
     expect(strip("w1")).toEqual(["b"]);
     reconcileTiledTerminals([]);
     await settle();
-    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" }); // A second open finds the tile the key is: its own leaf, which holds it as its one tab.
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: "w2" }, [])).toEqual({
+      status: "focused",
+      key: "a",
+      cell: "a",
+    });
   });
 });
