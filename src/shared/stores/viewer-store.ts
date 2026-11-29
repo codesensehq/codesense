@@ -2010,6 +2010,23 @@ export function effectiveMosaicRoot(
   return reconcileMosaic(base, orderedWorkspaceIds);
 }
 
+/** The tree a store write starts from: the effective tree, keeping the leaves that are tiles
+ *  rather than workspaces (a doc, an agent, a terminal moved into a tile), which the team
+ *  view's effective tree drops. A bare key is a tile only while its session is tiled, so a gone
+ *  workspace's leaf is still pruned. */
+function tileMosaicRoot(
+  s: ViewerState,
+  layout: ForegroundLayout,
+  orderedWorkspaceIds: string[],
+): MosaicNode | null {
+  if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
+  const tiles = leafWorkspaceIds(layout.root).filter((id) => {
+    const kind = tileKindOf(id);
+    return kind !== null && (kind !== "shell" || selectTerminalPlace(s, id) === "tile");
+  });
+  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tiles]);
+}
+
 // ---------------------------------------------------------------------------
 // SW-EW-40: per-epic foreground "slot" resolution.
 //
@@ -2171,11 +2188,18 @@ export function activeForegroundSlot(state: ForegroundSlotState, teamKey: string
 
 /** Saves the arrangement `teamKey`'s active foreground shows to its group file, made by
  *  `gesture` (the tiles flag on; `layout-store-client.ts`). */
-function saveActiveForeground(state: ForegroundSlotState, teamKey: string, gesture?: KitOp) {
+function saveActiveForeground(
+  state: ForegroundSlotState,
+  teamKey: string,
+  gesture?: KitOp,
+  root?: MosaicNode | null,
+) {
   const slot = activeForegroundSlot(state, teamKey);
   saveLayout(
     { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) },
-    effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
+    root !== undefined
+      ? root
+      : effectiveMosaicRoot(defaultForegroundLayout(slot.layout), slot.tileIds),
     gesture,
   );
 }
@@ -8022,6 +8046,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       return;
     }
     let gesture: KitOp | undefined;
+    let placed: MosaicNode | undefined;
     set((s) => {
       // SW-EW-40: operate on the active foreground slot (flat, or the selected
       // rail's slot in grouped mode) over its mode-aware tile set.
@@ -8030,7 +8055,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Start from the CURRENT effective arrangement (derives the grid/flat tree
       // when no custom root is stored yet) so a split off a preset preserves
       // what's on screen; reconcile has already appended a just-restored ws.
-      const current = effectiveMosaicRoot(base, slot.tileIds);
+      const current = tileMosaicRoot(s, base, slot.tileIds);
       if (!current) return {};
       const onScreen = leafWorkspaceIds(current).includes(workspaceId);
       const nextRoot = onScreen
@@ -8057,6 +8082,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // the preset to `custom` or leave expanded for a no-op (the pure tree ops
       // return the same reference unchanged).
       if (nextRoot === current) return {};
+      placed = nextRoot;
       // A directional split makes the arrangement a user-owned custom mosaic, shown as the
       // grid: it leaves expanded (a layout change, like a preset change).
       return {
@@ -8065,7 +8091,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       };
     });
     get().persistState();
-    if (gesture) saveActiveForeground(get(), teamKey, gesture);
+    if (gesture) saveActiveForeground(get(), teamKey, gesture, placed);
   },
 
   replaceFocusedLeafWorkspace: (teamKey, incomingWorkspaceId, opts) => {

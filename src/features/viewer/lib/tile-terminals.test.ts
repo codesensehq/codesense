@@ -12,7 +12,11 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
-import { TERMINAL_TILE_WINDOW_REASON } from "@/shared/tiling/terminal-tile-window";
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import {
+  __setHostDrawsWorkspaceLeavesForTest,
+  TERMINAL_TILE_COVERED_REASON,
+} from "@/shared/tiling/terminal-tile-window";
 import {
   installTerminalLayoutHarness,
   refetchTestLayout,
@@ -43,6 +47,11 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: client.saveLayout,
 }));
 const win = vi.hoisted(() => ({ main: true }));
 vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
@@ -120,11 +129,13 @@ const agentRow = (sessionId: string): SessionListRow =>
 
 beforeEach(() => {
   win.main = true;
+  __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
   s().applyLayout({ kind: "tiles", on: true });
 });
 
 afterEach(() => {
+  __setHostDrawsWorkspaceLeavesForTest(false);
   setTileKeysHeldElsewhere("satellite-1", new Set());
   vi.restoreAllMocks();
 });
@@ -242,15 +253,46 @@ describe("the orphan reconcile", () => {
     expect(tagsOf("t")).toEqual({ [USER_HIDDEN_TAG]: "tab" });
   });
 
-  it("waits while an agent key is held and the session list is not read", async () => {
+  it("waits while an agent key of its team is held and the session list is not read", async () => {
     seed({ w1: ["a", tiled("w1")] });
     holdInCell(AGENT);
     expect(
       orphanedTiledTerminals(s(), heldTileKeys(s(), useTileCellTabs.getState().byTeam), null),
-    ).toBeNull();
+    ).toEqual([]);
     reconcileTiledTerminals(null);
     await settle();
     expect(tagsOf("t")).toEqual({ [TILE_TAG]: "w1" });
+  });
+
+  it("an unread session list holds back only the terminals an agent key could name", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    // Another team's agent, here and in that team's own tree, can't name this team's session.
+    holdInCell("agent:acme:other/dev");
+    useViewerStore.setState({
+      foregroundLayout: {
+        ...s().foregroundLayout,
+        "acme:other": { preset: "custom", root: { kind: "leaf", id: "agent:acme:other/dev" } },
+      } as never,
+    });
+    reconcileTiledTerminals(null);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
+  });
+
+  it("a key held only by another team's tile does not hold this team's terminal", async () => {
+    seed({ w1: ["a", tiled("w1")] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: { preset: "custom", root: TREE },
+        "acme:other": { preset: "custom", root: { kind: "leaf", id: "t" } },
+      } as never,
+    });
+    useTileCellTabs.setState({
+      byTeam: { "acme:other": new Map([["t", { keys: ["t"], active: "t" }]]) },
+    });
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual(["t"]);
   });
 
   it("an agent key holds the session its handle runs, and only that one", async () => {
@@ -324,15 +366,25 @@ describe("openTerminalInTile", () => {
     );
   });
 
-  it("refuses outside the main window, with its reason, and moves nothing", () => {
+  it("refuses while the team view covers the tiles, with its reason, and moves nothing", () => {
     seed({ w1: ["a", "b"] });
-    win.main = false;
+    __setHostDrawsWorkspaceLeavesForTest(false);
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, [])).toEqual({
       status: "refused",
-      reason: TERMINAL_TILE_WINDOW_REASON,
+      reason: TERMINAL_TILE_COVERED_REASON,
     });
     expect(strip("w1")).toEqual(["a", "b"]);
     expect(cellOf(CELL).keys).toEqual([CELL]);
+  });
+
+  it("is not refused outside the main window", () => {
+    seed({ w1: ["a", "b"] });
+    win.main = false;
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, { cell: CELL }, [])).toEqual({
+      status: "opened",
+      key: "a",
+    });
+    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
   });
 
   it("an agent ref moves its running session under its agent key", async () => {
@@ -393,5 +445,43 @@ describe("openTerminalInTile", () => {
       key: "a",
       cell: "a",
     });
+  });
+
+  it("a second terminal tile keeps the first, and the saved tree keeps both", async () => {
+    seed({ w1: ["a", "b", "c"], w2: ["d"] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: "w2" },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never,
+    });
+    const beside = { beside: "w2", axis: "row", side: "after" } as const;
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, []).status).toBe(
+      "opened",
+    );
+    await settle();
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "b" }, beside, []).status).toBe(
+      "opened",
+    );
+    await settle();
+    const stored = s().foregroundLayout[TEAM]?.root ?? null;
+    expect(leafWorkspaceIds(stored)).toEqual(["w1", "w2", "b", "a"]);
+    const saved = client.saveLayout.mock.calls.at(-1)?.[1] as MosaicNode | null;
+    expect(leafWorkspaceIds(saved)).toEqual(["w1", "w2", "b", "a"]);
+    // Both stay held: neither returns to its tray.
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+    expect(strip("w1")).toEqual(["c"]);
   });
 });

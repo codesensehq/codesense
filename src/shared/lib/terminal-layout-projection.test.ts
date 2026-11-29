@@ -17,6 +17,7 @@ import {
   remoteLayoutPending,
   remoteLayoutWaitEnds,
   REMOTE_LAYOUT_WAIT_MS,
+  sessionHasTag,
   sessionTarget,
   type TerminalLayoutProjection,
   TILE_TAG,
@@ -702,6 +703,29 @@ function dropped(revision: string, frozenTabs: TerminalTabEntry[]): RuntimeAdmis
 }
 
 describe("applyLayoutInput — remote tabs beside This Mac's", () => {
+  it("a remote tab another client tiled stays on its strip here, its tag not this Mac's", () => {
+    const remote = remoteEntry("r");
+    const p = applyLayoutInput(
+      applyLayoutInput(EMPTY_TERMINAL_LAYOUT, { kind: "tiles", on: true }).next,
+      {
+        kind: "snapshot",
+        replies: [
+          live(snapshot("mac", 1, { [K]: layout([entry("a")]) })),
+          privateLive(
+            snapshot("box", 1, {
+              [K]: layout([{ ...remote, tags: { ...remote.tags, [TILE_TAG]: "w" } }], {
+                descriptor: TEAM,
+              }),
+            }),
+          ),
+        ],
+      },
+    ).next;
+    expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a", "r"]);
+    expect(p.byKey[K].tiledTabs).toBeUndefined();
+    expect(sessionHasTag(p, "r", TILE_TAG)).toBe(false);
+  });
+
   it("a privately admitted Machine's tabs show after This Mac's, marked with their origin", () => {
     const p = sideBySide();
     expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a", "r"]);

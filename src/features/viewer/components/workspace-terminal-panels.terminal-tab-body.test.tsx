@@ -37,6 +37,7 @@ vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
 
 import { selectActiveTerminalTab, useViewerStore } from "@/shared/stores/viewer-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import { terminalLayoutSourceMock as host } from "@/test/terminal-layout-source-mock";
 import { TerminalTabBody, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
@@ -50,6 +51,7 @@ const hidden = { visible: false, reportLoading: () => {} };
 const s = () => useViewerStore.getState();
 
 beforeEach(() => {
+  __setHostDrawsWorkspaceLeavesForTest(true);
   slots.active = {};
   useTileCellTabs.setState({ byTeam: {} });
   useViewerStore.setState({
@@ -63,6 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  __setHostDrawsWorkspaceLeavesForTest(false);
   cleanup();
   vi.restoreAllMocks();
 });

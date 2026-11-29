@@ -16,6 +16,7 @@ import { tabbedSessionIds } from "@/features/viewer/hooks/use-terminal-display-g
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { tabsOf, TABS_MAX } from "@/shared/tiling/tile-tabs";
+import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import {
   installTerminalLayoutHarness,
   seedTerminalTabs,
@@ -99,11 +100,13 @@ function tagsOf(session: string) {
 const running = (w: string) => selectRunningTerminalTabIndex(s())[TEAM]?.[w]?.map((t) => t.id);
 
 afterEach(() => {
+  __setHostDrawsWorkspaceLeavesForTest(false);
   vi.restoreAllMocks();
 });
 
 beforeEach(() => {
   win.main = true;
+  __setHostDrawsWorkspaceLeavesForTest(true);
   useTileCellTabs.setState({ byTeam: {} });
   useViewerStore.getState().applyLayout({ kind: "tiles", on: true });
 });
@@ -274,14 +277,21 @@ describe("moveTerminalTabToTile", () => {
     expect(cellOf(CELL, "acme:other").keys).toEqual([CELL]);
   });
 
-  it("refuses outside the main window and changes nothing", () => {
+  it("refuses while the team view covers the tiles and changes nothing", () => {
     seed({ w1: ["a", "b"] });
-    win.main = false;
+    __setHostDrawsWorkspaceLeavesForTest(false);
     const setTags = vi.spyOn(host, "terminalSetTags");
     expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(false);
     expect(setTags).not.toHaveBeenCalled();
     expect(strip("w1")).toEqual(["a", "b"]);
     expect(cellOf(CELL).keys).toEqual([CELL]);
+  });
+
+  it("is not refused outside the main window", () => {
+    seed({ w1: ["a", "b"] });
+    win.main = false;
+    expect(s().moveTerminalTabToTile(TEAM, "a", CELL)).toBe(true);
+    expect(cellOf(CELL).keys).toEqual([CELL, "a"]);
   });
 
   it("a hide waits on a move: the moving tab is not hidden, nor counted on its strip", () => {

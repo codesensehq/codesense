@@ -9,13 +9,15 @@
  * the tile, or the tab was closed from its tile), the reconcile here clears its tag and puts it
  * back in its home workspace's Hidden tabs, reopening a minimized home first. A home that is gone
  * hands the tab to the team's active workspace instead. Only the main window reconciles: it holds
- * every team's trees and the window's tile tabs. Only the main window moves a terminal into a
- * tile, too (`terminal-tile-window.ts`).
+ * every team's trees and the window's tile tabs. A terminal moves into a tile only once the tile
+ * host draws workspace leaves (`terminal-tile-window.ts`).
  *
  * A window's tile tabs are each team's own (`tile-cell-tabs.ts`), and a tab counts as held only
- * while its cell is a tile of its team's trees.
+ * while its cell is a tile of its team's trees. A terminal counts as held only by its own team's
+ * tiles, as its tile body draws only its own team's terminal. Only this Mac's terminals move
+ * into its tiles; a remote Machine's tab is never one of them.
  */
-import { checkTileOpen, tileKindOf, type TerminalPlace } from "@/shared/tiling/tile-kinds";
+import { checkTileOpen, tileRefOfKey, type TerminalPlace } from "@/shared/tiling/tile-kinds";
 import { leafWorkspaceIds, type TilePlacementTarget } from "@/shared/tiling/mosaic-tree";
 import { terminalTileRefusal } from "@/shared/tiling/terminal-tile-window";
 import { openTab } from "@/shared/tiling/tile-tabs";
@@ -24,6 +26,7 @@ import { isMainWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
+import { buildTeamKey } from "@/shared/lib/team-key";
 import {
   cellHoldingTab,
   cellsOfTeam,
@@ -54,13 +57,13 @@ export interface TiledTerminal {
   tabId: string;
 }
 
-/** Every tiled terminal the layout lists. */
+/** Every tiled terminal of this Mac the layout lists. */
 function tiledTerminals(s: ViewerState): TiledTerminal[] {
   const out: TiledTerminal[] = [];
   for (const [key, layout] of Object.entries(s.terminalLayout.byKey)) {
     const teamKey = parseWorkspaceKey(key)?.teamKey;
     if (!teamKey) continue;
-    for (const tab of layout.tiledTabs ?? []) out.push({ teamKey, tabId: tab.id });
+    for (const tab of layout.tiledTabs ?? []) if (!tab.origin) out.push({ teamKey, tabId: tab.id });
   }
   return out;
 }
@@ -74,47 +77,68 @@ function teamLeaves(s: ViewerState, teamKey: string): Set<string> {
   return new Set(roots.flatMap((layout) => leafWorkspaceIds(layout?.root ?? null)));
 }
 
-/** Every key a tile of this window holds: every team's tree leaves, in every rail, and the tabs
- *  of each of those tiles. `elsewhere` adds keys another window's tiles hold. */
+/** The keys this window's tiles hold, by team: each team's tree leaves, in every rail, and the
+ *  tabs of each of those tiles. `elsewhere` holds the keys another window's tiles hold, which
+ *  name no team. */
+export interface HeldTileKeys {
+  byTeam: ReadonlyMap<string, ReadonlySet<string>>;
+  elsewhere: ReadonlySet<string>;
+}
+
 export function heldTileKeys(
   s: ViewerState,
   byTeam: TeamCellTabs,
   elsewhere: Iterable<string> = [],
-): Set<string> {
-  const held = new Set<string>(elsewhere);
+): HeldTileKeys {
+  const held = new Map<string, ReadonlySet<string>>();
   const teams = new Set([
     ...Object.keys(s.foregroundLayout),
     ...Object.keys(s.foregroundLayoutByRail),
   ]);
   for (const teamKey of teams) {
     const leaves = teamLeaves(s, teamKey);
-    for (const id of leaves) held.add(id);
-    const tabs = heldCellTabKeys(cellsOfTeam(byTeam, teamKey), (cell) => leaves.has(cell));
-    for (const key of tabs) held.add(key);
+    const keys = new Set(leaves);
+    for (const key of heldCellTabKeys(cellsOfTeam(byTeam, teamKey), (cell) => leaves.has(cell)))
+      keys.add(key);
+    held.set(teamKey, keys);
   }
-  return held;
+  return { byTeam: held, elsewhere: new Set(elsewhere) };
+}
+
+/** The sessions `keys` name, and the teams whose agent keys wait on the session list. */
+function sessionsOfKeys(keys: Iterable<string>, rows: readonly SessionListRow[] | null) {
+  const sessions = new Set<string>();
+  const waiting = new Set<string>();
+  for (const key of keys) {
+    const ref = tileRefOfKey(key);
+    if (ref?.kind === "shell") sessions.add(key);
+    else if (ref?.kind === "agent") {
+      const session = runningSessionOfAgentKey(key, rows);
+      if (session) sessions.add(session);
+      else if (!rows) waiting.add(buildTeamKey(ref.org, ref.team));
+    }
+  }
+  return { sessions, waiting };
 }
 
 /**
- * The tiled terminals no held key names. Null while an agent key is held and the session list
- * is not read: that key may name any of them, so none is called an orphan yet.
+ * The tiled terminals no key held for their own team names. While the session list is not read,
+ * an agent key may name any running agent of the team it names, so that team's tiled terminals
+ * wait; every other terminal is still called an orphan.
  */
 export function orphanedTiledTerminals(
   s: ViewerState,
-  held: ReadonlySet<string>,
+  held: HeldTileKeys,
   rows: readonly SessionListRow[] | null,
-): TiledTerminal[] | null {
-  const sessions = new Set<string>();
-  for (const key of held) {
-    const kind = tileKindOf(key);
-    if (kind === "shell") sessions.add(key);
-    else if (kind === "agent") {
-      if (!rows) return null;
-      const session = runningSessionOfAgentKey(key, rows);
-      if (session) sessions.add(session);
-    }
-  }
-  return tiledTerminals(s).filter((t) => !sessions.has(t.tabId));
+): TiledTerminal[] {
+  const elsewhere = sessionsOfKeys(held.elsewhere, rows);
+  const byTeam = new Map<string, ReturnType<typeof sessionsOfKeys>>();
+  return tiledTerminals(s).filter(({ teamKey, tabId }) => {
+    let team = byTeam.get(teamKey);
+    if (!team) byTeam.set(teamKey, (team = sessionsOfKeys(held.byTeam.get(teamKey) ?? [], rows)));
+    if (team.sessions.has(tabId) || elsewhere.sessions.has(tabId)) return false;
+    return !team.waiting.has(teamKey) && !elsewhere.waiting.has(teamKey);
+  });
 }
 
 /** Returns a tiled terminal to its home's Hidden tabs (the tray), reopening a minimized home
@@ -152,15 +176,15 @@ function keysHeldElsewhere(): string[] {
 }
 
 /** Returns every orphaned tiled terminal to its tray, once each. A no-op before the layout and
- *  the saved trees are read, in a satellite window, or while an agent key waits on the session
- *  list. */
+ *  the saved trees are read, and in a satellite window; a team's terminals wait while its agent
+ *  key waits on the session list. */
 export function reconcileTiledTerminals(rows: readonly SessionListRow[] | null): void {
   if (!isMainWindow()) return;
   const s = getViewerState();
   // Before the saved trees load, every leaf would read as gone.
   if (!s.stateLoaded || !s.terminalLayout.hydrated || !s.terminalLayout.tiles) return;
   const held = heldTileKeys(s, useTileCellTabs.getState().byTeam, keysHeldElsewhere());
-  for (const orphan of orphanedTiledTerminals(s, held, rows) ?? []) {
+  for (const orphan of orphanedTiledTerminals(s, held, rows)) {
     if (returning.has(orphan.tabId)) continue;
     returning.add(orphan.tabId);
     void returnTiledTerminal(orphan)
@@ -198,7 +222,7 @@ export type OpenInTileResult =
  * check of a second live copy comes first (`checkTileOpen`): a tab a tile of the tree on screen
  * already holds is shown, one live in any other tile (another team's, another rail's, another
  * window's) is refused. A CLI-workspace terminal moves, the same PTY; a new tile is placed as a
- * leaf beside `target.beside`. Outside the main window nothing moves.
+ * leaf beside `target.beside`. Nothing moves while the team view covers the tiles.
  */
 export function openTerminalInTile(
   teamKey: string,

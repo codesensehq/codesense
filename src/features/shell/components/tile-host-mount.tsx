@@ -55,6 +55,7 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { activeForegroundLayout, useViewerStore } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
+import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
@@ -269,10 +270,11 @@ function useTilesOn(): boolean {
 }
 
 /** `workspaceLeaves`: the host draws workspace leaves' bodies, and the team view draws none. Off
- *  until the team view stops drawing them, so no terminal shows twice. */
+ *  until the team view stops drawing them, so no terminal shows twice; the same switch lets a
+ *  terminal move into a tile (`terminal-tile-window.ts`). */
 export function TileHostMount({
   teamKey,
-  workspaceLeaves = false,
+  workspaceLeaves = HOST_DRAWS_WORKSPACE_LEAVES,
 }: {
   teamKey: string | null;
   workspaceLeaves?: boolean;

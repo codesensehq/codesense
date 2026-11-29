@@ -300,7 +300,10 @@ function projectWorkspace(
       t,
     ]),
   );
-  const tiled = (entry: TerminalTabEntry) => tiles && TILE_TAG in entry.tags;
+  // Only this Mac's entries move into its tiles: a remote one tagged by another client's tiles
+  // reads by its placement here.
+  const tiled = (host: MemberLayout, entry: TerminalTabEntry) =>
+    tiles && host.target.member.slot !== "remote" && TILE_TAG in entry.tags;
   const shown = (placement: TerminalTabEntry["placement"] | "tile") =>
     held.flatMap(({ host, layout, entries }) =>
       entries
@@ -308,9 +311,9 @@ function projectWorkspace(
           (entry) =>
             !host.dismissed.includes(entry.session) &&
             (placement === "tile"
-              ? tiled(entry)
+              ? tiled(host, entry)
               : entry.placement === placement &&
-                !tiled(entry) &&
+                !tiled(host, entry) &&
                 // A Hidden tab stays listed once its process ends, marked ended or
                 // crashed, until the user restores, restarts or dismisses it.
                 (placement === "tab" || USER_HIDDEN_TAG in entry.tags || TILE_TAG in entry.tags)),
@@ -1052,16 +1055,18 @@ export function heldRemotely(projection: TerminalLayoutProjection, session: stri
   );
 }
 
-/** Whether a member's entry for `session` carries `tag`. */
+/** Whether a local member's entry for `session` carries `tag`: the tags this Mac sets. */
 export function sessionHasTag(
   projection: TerminalLayoutProjection,
   session: string,
   tag: string,
 ): boolean {
-  return Object.values(projection.members).some((member) =>
-    Object.values(member.workspaces).some((ws) =>
-      ws.tabs.some((t) => t.session === session && tag in t.tags),
-    ),
+  return Object.values(projection.members).some(
+    (member) =>
+      member.target.member.slot !== "remote" &&
+      Object.values(member.workspaces).some((ws) =>
+        ws.tabs.some((t) => t.session === session && tag in t.tags),
+      ),
   );
 }
 
