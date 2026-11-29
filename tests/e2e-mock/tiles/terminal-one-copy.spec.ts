@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
 
-import { holdLayout, writeLayout } from "./fixtures/app-layout";
+import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
 import type { SavedNode } from "./fixtures/tile-host";
 
 /**
@@ -47,6 +47,13 @@ const listedIn = (page: Page) =>
     },
     [STORE, TEAM_KEY, CONTENT_WS, SHELL] as const,
   );
+
+/** The viewer has read its saved state and the terminal layout. */
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
 
 /** Every `.xterm` showing the shell's session. */
 const shellDisplays = (page: Page) => page.locator(`[data-focus-pane="${SHELL}"] .xterm`);
@@ -124,6 +131,9 @@ const placeBeside = (page: Page, key: string, beside: string, side: "before" | "
 test("a terminal moved into a tile keeps its one display and its session @p0", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
+  // The team, the saved trees and the terminal layout are read, so the view stops settling.
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
   await expect(shellDisplays(page)).toHaveCount(1);
