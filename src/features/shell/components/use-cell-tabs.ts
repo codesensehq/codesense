@@ -84,7 +84,7 @@ export function useCellTabs(teamKey: string | null): {
       identityOf: identityOfTab,
       menuOf: menuOfTab,
     }),
-    [cells, setCells, badges, orgSlug, teamName],
+    [cells, setCells, badges, orgSlug, teamName, teamKey],
   );
   return { view, reportBadge };
 }

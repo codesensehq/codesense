@@ -49,7 +49,9 @@ export async function closeTileTab(teamKey: string, cell: string, key: string): 
   if (!heldIn(teamKey, cell, key)) return false;
   const kind = tileKindOf(key);
   const agentSession =
-    kind === "agent" ? runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions) : null;
+    kind === "agent"
+      ? runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions)
+      : null;
   if (kind === "shell") endingTileKeys.add(key);
   let emptied = false;
   useTileCellTabs.getState().update(teamKey, (cells) => {
