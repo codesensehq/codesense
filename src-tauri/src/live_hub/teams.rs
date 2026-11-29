@@ -13,7 +13,7 @@ use tauri::Manager;
 
 use super::projection::{Delta, TopicRegistry};
 use crate::context_repo::caller_scope::CallerScope;
-use crate::mcp::team_registry_tools::with_leads;
+use crate::mcp::team_registry_tools::topic_row;
 use crate::team_registry::{LiveSession, TeamEntry, TEAM_FILE};
 
 pub const TOPIC: &str = "teams";
@@ -48,11 +48,9 @@ fn rows(entries: &[TeamEntry], sessions: &[LiveSession]) -> Vec<(Option<String>,
     entries
         .iter()
         .map(|entry| {
-            let mut row = with_leads(entry, sessions);
-            row.insert("id".into(), json!(format!("{}/{}", entry.org, entry.team)));
             (
                 Some(super::view_key::team_key(&entry.org, &entry.team)),
-                Value::Object(row),
+                json!(topic_row(entry, sessions)),
             )
         })
         .collect()
@@ -109,6 +107,7 @@ mod tests {
     use super::*;
     use crate::context_repo::caller_scope::tests::Fixture;
     use crate::domain::Principal;
+    use crate::mcp::session_list::SessionState;
 
     const DECLARED: &str = "title: Child team\nhandles: [story]\nlead:\n  agent: reader\n";
 
@@ -120,7 +119,7 @@ mod tests {
         crate::team_registry::read(&f.home, &me(), &CallerScope::Human).unwrap()
     }
 
-    fn lead_session(state: &str) -> LiveSession {
+    fn lead_session(state: SessionState) -> LiveSession {
         LiveSession {
             handle: "reader-1".into(),
             session: Some("tab-reader".into()),
@@ -129,7 +128,8 @@ mod tests {
             team: Some("child".into()),
             work_item: Some("wi_00000000000000c3".into()),
             launched_by: None,
-            state: state.into(),
+            state,
+            crashed: false,
         }
     }
 
@@ -243,12 +243,12 @@ mod tests {
         f.write("child", "config/team.yaml", DECLARED);
         let mut hub = Hub::new(&f);
 
-        let started = hub.project(&[lead_session("busy")]);
+        let started = hub.project(&[lead_session(SessionState::Running)]);
         assert_eq!(
             started[0].upserts[0]["runningLeads"],
-            json!([{"handle": "reader-1", "session": "tab-reader", "workItem": "wi_00000000000000c3", "state": "busy"}])
+            json!([{"handle": "reader-1", "session": "tab-reader", "workItem": "wi_00000000000000c3", "state": "running"}])
         );
-        let ended = hub.project(&[lead_session("exited")]);
+        let ended = hub.project(&[lead_session(SessionState::Exited)]);
         assert_eq!(ended[0].upserts[0]["runningLeads"], json!([]));
     }
 

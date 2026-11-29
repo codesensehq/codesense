@@ -1900,7 +1900,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
             ..
         } = &mut *model;
         deltas.extend(agent_definitions.project(projections)?);
-        let sessions = crate::mcp::team_registry_tools::sessions_of(rows, |handle| {
+        let sessions = crate::mcp::team_registry_tools::sessions_from_rows(rows, |handle| {
             work_items.get(handle).cloned()
         });
         deltas.extend(teams::Registry::project(teams, projections, &sessions)?);

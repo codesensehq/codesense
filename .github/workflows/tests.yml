@@ -3,6 +3,8 @@ name: JS tests
 
 on:
   pull_request:
+    # A draft skips every job here but the Node scripts; ready_for_review starts the rest.
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
   merge_group:
@@ -17,6 +19,7 @@ concurrency:
 jobs:
   vitest:
     name: Vitest (shard ${{ matrix.shard }}/4)
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -55,6 +58,7 @@ jobs:
 
   mock-layout:
     name: Mock layout specs
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     # Playwright's browsers support Ubuntu 24.04, not the newer image ubuntu-latest names.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -105,6 +109,7 @@ jobs:
 
   tiles:
     name: Tile specs
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     # The tile specs (tests/e2e-mock/tiles/, see its README) on both engines, in their own job so
     # the @p0 gate can be a required check without pulling in mock-layout's hand list.
     runs-on: ubuntu-24.04
@@ -168,6 +173,7 @@ jobs:
 
   frame-security:
     name: Frame security specs
+    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     # Both projects, with the config's reporter that fails a run which skipped any spec. The
     # hostile-frame specs serve their fixtures from the app's own viewer routes through a test of
     # the app's library (hostile_fixture_server), so the job compiles the library's tests first,

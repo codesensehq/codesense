@@ -1,0 +1,236 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import type { SavedNode } from "./fixtures/tile-host";
+
+/**
+ * A terminal moved into a tile in the app itself, with tiles on (`?tiles=on`): the same session
+ * keeps its one display, which leaves the strip and tray for the tile, hears every byte its PTY
+ * writes after the move, and survives the tile gestures around it. A second open makes no copy.
+ */
+
+// The agents world's team, whose content workspace runs a shell.
+const TEAM_KEY = "acme/widgets:default";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SHELL = "demo-shell";
+
+const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const TREE = "/src/shared/tiling/mosaic-tree.ts";
+// A tile beside the terminal's, and one another writer adds.
+const NOTES = "notes:scratch";
+const INBOX = "inbox:acme/widgets";
+const STORE = "/src/shared/stores/viewer-store.ts";
+const WINDOW = "/src/shared/tiling/terminal-tile-window.ts";
+
+type OpenResult = { status: string; key?: string; reason?: string };
+
+/** `openTerminalInTile` for the shell, as a Move to ▸ or a drop will call it. */
+const openShell = (page: Page, target: Record<string, unknown>, teamKey = TEAM_KEY) =>
+  page.evaluate(
+    async ([module, teamKey, tabId, target]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ module);
+      return openTerminalInTile(teamKey, { kind: "shell", tabId }, target, null) as OpenResult;
+    },
+    [TILES, teamKey, SHELL, target] as const,
+  );
+
+/** Where the layout lists the shell: its workspace's strip, its Hidden tabs, or a tile. */
+const listedIn = (page: Page) =>
+  page.evaluate(
+    async ([module, teamKey, ws, tabId]) => {
+      const { selectWorkspaceKey, useViewerStore } = await import(/* @vite-ignore */ module);
+      const s = useViewerStore.getState();
+      const layout = s.terminalLayout.byKey[selectWorkspaceKey(s, teamKey, ws)] ?? {};
+      const has = (tabs?: Array<{ id: string }>) => (tabs ?? []).some((t) => t.id === tabId);
+      return { strip: has(layout.tabs), tray: has(layout.hiddenTabs), tile: has(layout.tiledTabs) };
+    },
+    [STORE, TEAM_KEY, CONTENT_WS, SHELL] as const,
+  );
+
+/** The viewer has read its saved state and the terminal layout. */
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+
+/** Every `.xterm` showing the shell's session. */
+const shellDisplays = (page: Page) => page.locator(`[data-focus-pane="${SHELL}"] .xterm`);
+
+/** Marks the shell's display element, to tell later whether it is the same one. */
+const markDisplay = (page: Page) =>
+  shellDisplays(page).evaluate((el) => {
+    (window as unknown as { shellDisplay: Element }).shellDisplay = el;
+  });
+const sameDisplay = (page: Page) =>
+  shellDisplays(page).evaluate(
+    (el) => (window as unknown as { shellDisplay: Element }).shellDisplay === el,
+  );
+
+const write = (page: Page, text: string) =>
+  page.evaluate(
+    ([session, text]) =>
+      (
+        window as unknown as { __mockTerminalWrite(session: string, text: string): void }
+      ).__mockTerminalWrite(session, text),
+    [SHELL, text] as const,
+  );
+
+const MANAGER = "/src/shared/terminal/terminal-manager.ts";
+
+/** The shell display's buffer as text, and the last output seq it applied. */
+const displayOf = (page: Page) =>
+  page.evaluate(
+    async ([module, session]) => {
+      const { terminalManager } = await import(/* @vite-ignore */ module);
+      const buffer = terminalManager.terminal(session)?.buffer.active;
+      const lines: string[] = [];
+      for (let i = 0; i < (buffer?.length ?? 0); i++)
+        lines.push(buffer!.getLine(i)?.translateToString(true) ?? "");
+      return { text: lines.join("\n"), seq: terminalManager.appliedSeq(session) as number | null };
+    },
+    [MANAGER, SHELL] as const,
+  );
+const textOf = async (page: Page) => (await displayOf(page)).text;
+
+/** The team's tree after `change` (`append` or `prune` of `key`), as another writer saves it. */
+const treeWith = (page: Page, change: "append" | "prune" | "same", key = "") =>
+  page.evaluate(
+    async ([store, tree, teamKey, change, key]) => {
+      const { useViewerStore } = await import(/* @vite-ignore */ store);
+      const { appendLeaf, pruneLeaf } = await import(/* @vite-ignore */ tree);
+      const root = useViewerStore.getState().foregroundLayout[teamKey]?.root ?? null;
+      if (change === "append") return appendLeaf(root, key) as SavedNode;
+      if (change === "prune") return pruneLeaf(root, key) as SavedNode;
+      return root as SavedNode;
+    },
+    [STORE, TREE, TEAM_KEY, change, key] as const,
+  );
+
+const setSizes = (page: Page, sizes: number[]) =>
+  page.evaluate(
+    ([module, teamKey, sizes]) =>
+      import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+        useViewerStore.getState().setForegroundNodeSizes(teamKey, [], sizes),
+      ),
+    [STORE, TEAM_KEY, sizes] as const,
+  );
+
+const placeBeside = (page: Page, key: string, beside: string, side: "before" | "after") =>
+  page.evaluate(
+    ([module, teamKey, key, beside, side]) =>
+      import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+        useViewerStore
+          .getState()
+          .placeWorkspaceTile(teamKey, key, { targetWorkspaceId: beside, axis: "row", side }),
+      ),
+    [STORE, TEAM_KEY, key, beside, side] as const,
+  );
+
+test("a terminal moved into a tile keeps its one display and its session @p0", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  // The team, the saved trees and the terminal layout are read, so the view stops settling.
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await holdLayout(page, TEAM_KEY);
+  await expect(shellDisplays(page)).toHaveCount(1);
+  await markDisplay(page);
+  expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
+
+  // While the team view covers the tiles, a terminal does not move into one.
+  const beside = { beside: CONTENT_WS, axis: "row", side: "after" };
+  expect(await openShell(page, beside)).toEqual({
+    status: "refused",
+    reason: "A terminal moves into a tile once tiles draw beside workspaces.",
+  });
+  expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
+  // The move itself, as it runs once the host draws workspace leaves.
+  await page.evaluate(
+    (module) =>
+      import(/* @vite-ignore */ module).then(({ __setHostDrawsWorkspaceLeavesForTest }) =>
+        __setHostDrawsWorkspaceLeavesForTest(true),
+      ),
+    WINDOW,
+  );
+
+  // Into a new tile beside its workspace's.
+  expect(await openShell(page, beside)).toEqual({
+    status: "opened",
+    key: SHELL,
+  });
+  await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: false, tile: true });
+  const inTile = page.locator(`[data-tile-body="${SHELL}"] [data-focus-pane="${SHELL}"] .xterm`);
+  await expect(inTile).toHaveCount(1);
+  await expect(shellDisplays(page)).toHaveCount(1);
+  expect(await sameDisplay(page)).toBe(true);
+  // No caption over it: the tile's tab bar names it.
+  await expect(page.locator(`[data-testid="terminal-grid-caption-${SHELL}"]`)).toHaveCount(0);
+  await expect(page.locator(`[data-tile-body="${SHELL}"] [data-tile-tab="${SHELL}"]`)).toHaveCount(
+    1,
+  );
+
+  // Its scrollback is there, and bytes written after the move reach it with no gap: a seq is
+  // the session's output length, so the display has applied every byte written.
+  await expect.poll(() => textOf(page)).toContain("README.md");
+  const before = (await displayOf(page)).seq ?? -1;
+  const chunks = ["after ", "the ", "move\r\n"];
+  for (const chunk of chunks) await write(page, chunk);
+  await expect.poll(() => textOf(page)).toContain("after the move");
+  await expect.poll(async () => (await displayOf(page)).seq).toBe(before + chunks.join("").length);
+
+  // A second open makes no second copy, and an open from a tree that does not hold its tile
+  // is refused rather than showing it twice.
+  expect((await openShell(page, { cell: SHELL })).status).toBe("focused");
+  expect(await openShell(page, { cell: SHELL }, `${TEAM_KEY.split(":")[0]}:other`)).toEqual({
+    status: "refused",
+    reason: "This terminal is already open in another tile.",
+  });
+  await expect(shellDisplays(page)).toHaveCount(1);
+
+  // The tile gestures of the action table, in the app, keep the display: the same element,
+  // still the shell's session.
+  // Each step names the tiles its tree then holds beside the terminal's, so a step that did
+  // nothing fails.
+  for (const [name, run, holds] of [
+    ["resize", () => setSizes(page, [30, 70]), []],
+    ["move", () => placeBeside(page, SHELL, CONTENT_WS, "before"), []],
+    [
+      "split",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", NOTES)),
+      [NOTES],
+    ],
+    [
+      "sibling close",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "prune", NOTES)),
+      [],
+    ],
+    [
+      "re-seed with equal keys",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "same")),
+      [],
+    ],
+    [
+      "another writer's rev adds a leaf",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", INBOX)),
+      [INBOX],
+    ],
+    ["resize back", () => setSizes(page, [50, 50]), [INBOX]],
+  ] as const) {
+    await test.step(name, async () => {
+      await run();
+      await expect
+        .poll(async () => {
+          const ids = JSON.stringify(await treeWith(page, "same"));
+          return [SHELL, NOTES, INBOX].filter((key) => ids.includes(`"${key}"`));
+        }, name)
+        .toEqual([SHELL, ...holds]);
+      await expect(inTile).toHaveCount(1);
+      expect(await sameDisplay(page), name).toBe(true);
+    });
+  }
+  await write(page, "after the gestures\r\n");
+  await expect.poll(() => textOf(page)).toContain("after the gestures");
+});

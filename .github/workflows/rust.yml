@@ -3,8 +3,11 @@ name: Rust tests
 
 on:
   pull_request:
-    # The defaults, plus labeled: adding ci:macos or ci:windows starts that OS's job (below) on the pull request.
-    types: [opened, synchronize, reopened, labeled]
+    # The defaults, plus ready_for_review, which starts the jobs a draft skips (below), and labeled:
+    # adding ci:macos or ci:windows starts that OS's job (below) on the pull request. A job a draft
+    # skipped reads as passed on that head until the ready run reports; the merge queue's run is
+    # the gate, so only a merge that bypasses the queue could rely on it.
+    types: [opened, synchronize, reopened, ready_for_review, labeled]
   merge_group:
   # The macOS and Windows jobs skip merge groups, so they run on each push to main instead, after the merge.
   # The nightly run on main saves the caches and tracks flaky tests.
@@ -569,7 +572,7 @@ jobs:
   rust-linux:
     name: Rust (Linux)
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -756,7 +759,7 @@ jobs:
     # macOS and Windows jobs it skips merge groups, and runs on pull requests, main and the nightly
     # run.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     # Measured: about 38 minutes (compile 5, Secret Service 5, the suites 26), before the updater's
     # beta build, which compiles the app once more. That step has its own 15-minute ceiling, and
@@ -937,7 +940,7 @@ jobs:
     # made. Not a required check: like the Linux app job it runs on every Rust or window-path
     # change and skips merge groups.
     needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && github.event_name != 'merge_group' }}
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' && github.event_name != 'merge_group' && (github.event_name != 'pull_request' || !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:

@@ -7,18 +7,19 @@
 //! `valid: false` and the reason, so its card can say why and the Foreman can skip it.
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::agents::{discover::discover_agents_for, roots, Agent, DiscoveredAgent};
+use crate::agents::{discover::discover_agents_for, keys::AgentKey, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
 use crate::context_repo::inheritance::{team_view, TeamView};
 use crate::context_repo::scratch_space::is_scratch_team;
 use crate::context_repo::{path_to_registry_file, path_to_team_config_dir};
-use crate::domain::{parse_teams_yml, Principal, RawTeamEntry, RegistryFile};
+use crate::domain::{is_content_relative, parse_teams_yml, Principal, RawTeamEntry, RegistryFile};
+use crate::mcp::session_list::SessionState;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -114,7 +115,9 @@ pub enum TeamOrigin {
 }
 
 /// The pages a team's work opens in. Each is a pane id (`<team>/panes/<id>.html`) or a
-/// path relative to the team folder, and stays inside the team folder.
+/// path relative to the team folder, and stays inside the team folder. A team with no
+/// declaration carries its `teams.yml` pages here instead, relative to its content folder
+/// (see [`ViewsBase`]).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, JsonSchema)]
 pub struct TeamViews {
     /// The page a story opens in.
@@ -131,6 +134,16 @@ pub struct TeamViews {
     pub lead: Vec<String>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
+}
+
+/// What a team's views are relative to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ViewsBase {
+    /// The team folder: a declaration's views.
+    TeamFolder,
+    /// The team's content folder: the `teams.yml` pages of a team with no declaration.
+    ContentRoot,
 }
 
 /// One team in the registry.
@@ -152,15 +165,26 @@ pub struct TeamEntry {
     pub mark: Option<String>,
     /// The team's source repos from `teams.yml`, as `owner/repo`.
     pub source_repos: Vec<String>,
+    /// The team `teams.yml` names as its parent.
+    #[serde(rename = "parentTeam", skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
     /// The team's agents by id: the declared members, else every unarchived agent saved
     /// in the team.
     pub members: Vec<String>,
     /// The declaration as read, when it could be read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub declaration: Option<TeamDeclaration>,
-    /// The lead agent's key (`<org>/<team>/<id>`), when the team declares one.
+    /// The lead agent's key (`<org>/<team>/<id>`), when the team declares one, valid or
+    /// not.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lead_agent: Option<String>,
+    /// The pages the team's work opens in: a valid declaration's views, a team with no
+    /// declaration's `teams.yml` pages, else none. `agent_team_get` returns them.
+    #[serde(skip)]
+    pub views: TeamViews,
+    /// What `views` are relative to.
+    #[serde(skip)]
+    pub views_base: ViewsBase,
 }
 
 /// Every synced team `principal` can see, in the order and with the visibility rules of
@@ -234,32 +258,24 @@ pub(crate) fn entry(
             .map(|a| a.agent.id.clone())
             .collect::<Vec<_>>()
     };
+    let view = team_view(org_root, org, team);
     let file = path_to_team_config_dir(org_root, team).join(TEAM_FILE);
-    let parsed = match std::fs::read_to_string(&file) {
-        Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => {
-            return TeamEntry {
-                org: org.into(),
-                team: team.into(),
-                title: team.into(),
-                declared: false,
-                valid: true,
-                reason: None,
-                mark: Some(no_file_mark(&source_repos)),
-                source_repos,
-                members: saved_members(),
-                declaration: None,
-                lead_agent: None,
-            };
-        }
-        Err(e) => Err(format!("team.yaml can't be read: {e}")),
-        Ok(text) => parse(&text),
-    };
-    let (declaration, reason) = match parsed {
-        Ok(declaration) => {
-            let reason = validate(&declaration, org, team, org_root, agents);
+    let text = read_declaration(&view, &file);
+    let declared = text.is_some();
+    let (declaration, reason) = match text.map(|text| text.and_then(|text| parse(&text))) {
+        None => (None, None),
+        Some(Ok(declaration)) => {
+            let reason = validate(&declaration, org, team, &view, agents);
             (Some(declaration), reason)
         }
-        Err(reason) => (None, Some(reason)),
+        Some(Err(reason)) => (None, Some(reason)),
+    };
+    let valid = reason.is_none();
+    // An invalid declaration's views are not handed out: one may lead out of the folder.
+    let (views, views_base) = match (&declaration, row) {
+        (Some(declaration), _) if valid => (declaration.views.clone(), ViewsBase::TeamFolder),
+        (None, Some(row)) if !declared => (teams_yml_views(row), ViewsBase::ContentRoot),
+        _ => (Default::default(), ViewsBase::TeamFolder),
     };
     TeamEntry {
         org: org.into(),
@@ -270,11 +286,12 @@ pub(crate) fn entry(
             .filter(|title| !str::is_empty(title))
             .unwrap_or(team)
             .into(),
-        declared: true,
-        valid: reason.is_none(),
+        declared,
+        valid,
         reason,
-        mark: None,
+        mark: (!declared).then(|| no_file_mark(&source_repos)),
         source_repos,
+        parent: row.and_then(RawTeamEntry::parent).map(str::to_string),
         members: declaration
             .as_ref()
             .and_then(|d| d.members.clone())
@@ -283,6 +300,49 @@ pub(crate) fn entry(
             .as_ref()
             .map(|d| lead_key(org, team, &d.lead.agent)),
         declaration,
+        views,
+        views_base,
+    }
+}
+
+/// The team's declaration text: `None` when the team has none, else the text or why it
+/// can't be read. The file is read where it really is, and only when that is inside the
+/// team folder, so a link can't lead the read out of it.
+fn read_declaration(view: &TeamView, file: &Path) -> Option<Result<String, String>> {
+    let missing = |e: &std::io::Error| std::io::Error::kind(e) == std::io::ErrorKind::NotFound;
+    match std::fs::symlink_metadata(file) {
+        Err(e) if missing(&e) => return None,
+        Err(e) => return Some(Err(format!("team.yaml can't be read: {e}"))),
+        Ok(_) => {}
+    }
+    let real = match Path::canonicalize(file) {
+        Ok(real) => real,
+        Err(e) if missing(&e) => return Some(Err("team.yaml is a broken link".into())),
+        Err(e) => return Some(Err(format!("team.yaml can't be read: {e}"))),
+    };
+    let inside = Path::canonicalize(&TeamView::own_team_dir(view))
+        .is_ok_and(|root| Path::starts_with(&real, &root));
+    if !inside {
+        return Some(Err("team.yaml leads out of the team folder".into()));
+    }
+    Some(std::fs::read_to_string(&real).map_err(|e| format!("team.yaml can't be read: {e}")))
+}
+
+/// A team's `teams.yml` pages as its views, each relative to its content folder. A page
+/// that would leave the content folder or names a hidden file is left out, as
+/// [`RawTeamEntry::into_domain`] leaves it out.
+fn teams_yml_views(row: &RawTeamEntry) -> TeamViews {
+    let page = |page: &Option<String>| {
+        page.as_deref()
+            .map(str::trim)
+            .filter(|page| is_content_relative(page))
+            .map(str::to_string)
+    };
+    TeamViews {
+        story_page: page(&row.story_page),
+        agent_page: page(&row.agent_page),
+        landing_page: page(&row.landing_page),
+        ..Default::default()
     }
 }
 
@@ -319,15 +379,18 @@ pub(crate) fn validate(
     declaration: &TeamDeclaration,
     org: &str,
     team: &str,
-    org_root: &Path,
+    view: &TeamView,
     agents: &[DiscoveredAgent],
 ) -> Option<String> {
+    if str::is_empty(declaration.title.trim()) {
+        return Some("title is empty".into());
+    }
     let lead = declaration.lead.agent.trim();
     if str::is_empty(lead) {
         return Some("lead.agent is missing".into());
     }
-    let key = lead_key(org, team, lead);
-    match Iterator::find(&mut agents.iter(), |a| a.key.to_string() == key) {
+    let key = lead_agent_key(org, team, lead);
+    match Iterator::find(&mut agents.iter(), |a| Some(&a.key) == Option::as_ref(&key)) {
         None => return Some(format!("lead {lead} doesn't exist")),
         Some(agent) if Agent::is_archived(&agent.agent) => {
             return Some(format!("lead {lead} is archived"))
@@ -347,29 +410,43 @@ pub(crate) fn validate(
         .into_iter()
         .filter_map(|(name, value)| value.as_deref().map(|v| (name.to_string(), v)))
         .chain(Iterator::enumerate(views.lead.iter()).map(|(i, v)| (format!("lead[{i}]"), &v[..])));
-    let view = team_view(org_root, org, team);
     for (name, value) in paths {
-        if !stays_inside(&view, value) {
+        if !stays_inside(view, value) {
             return Some(format!("view {name} leaves the team folder: {value}"));
         }
     }
     None
 }
 
-/// The lead's agent key: a bare id names an agent in this team.
+/// The lead's agent key: a bare id names an agent in this team, `<team>/<id>` one in
+/// another team of this org.
 pub(crate) fn lead_key(org: &str, team: &str, agent: &str) -> String {
-    let agent = agent.trim();
-    if agent.contains('/') {
-        agent.into()
-    } else {
-        format!("{org}/{team}/{agent}")
+    Option::map_or_else(
+        lead_agent_key(org, team, agent),
+        || str::trim(agent).into(),
+        |k| AgentKey::to_string(&k),
+    )
+}
+
+/// [`lead_key`] as a parsed key, or `None` when the value names no agent.
+fn lead_agent_key(org: &str, team: &str, agent: &str) -> Option<AgentKey> {
+    let agent = str::trim(agent);
+    match str::split_once(agent, '/') {
+        None => Some(AgentKey::new(org, team, agent)),
+        Some((team, id)) if !str::contains(id, '/') => {
+            bool::then(!str::is_empty(team) && !str::is_empty(id), || {
+                AgentKey::new(org, team, id)
+            })
+        }
+        Some(_) => AgentKey::parse(agent),
     }
 }
 
 /// Whether a view stays inside the team folder: a pane id is its pane file
 /// (`<team>/panes/<id>.html`), anything else a path relative to the team folder. Checked by
-/// its words (no root, no `..` past the folder) and, for what exists on disk, by where it
-/// really is, so a symlink can't lead out.
+/// its words, by the rule `teams.yml` pages follow ([`is_content_relative`]: no root, no
+/// `..`, no hidden file or folder), and, for what exists on disk, by where it really is, so
+/// a symlink can't lead out.
 pub(crate) fn stays_inside(view: &TeamView, value: &str) -> bool {
     let team_dir = TeamView::own_team_dir(view);
     let target = if crate::panes::is_valid_pane_id(value) {
@@ -377,21 +454,10 @@ pub(crate) fn stays_inside(view: &TeamView, value: &str) -> bool {
             Some(path) => path,
             None => return false,
         }
+    } else if is_content_relative(value) {
+        team_dir.join(value)
     } else {
-        if str::is_empty(value.trim()) || value.contains('\\') {
-            return false;
-        }
-        let path = Path::new(value);
-        let mut depth = 0usize;
-        for component in path.components() {
-            match component {
-                Component::Normal(_) => depth += 1,
-                Component::CurDir => {}
-                Component::ParentDir if depth > 0 => depth -= 1,
-                Component::ParentDir | Component::RootDir | Component::Prefix(_) => return false,
-            }
-        }
-        team_dir.join(path)
+        return false;
     };
     let Ok(root) = team_dir.canonicalize() else {
         // No folder to escape from: the words already stayed inside.
@@ -412,8 +478,8 @@ pub(crate) fn stays_inside(view: &TeamView, value: &str) -> bool {
 }
 
 /// One session as the launch registry and session list see it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct LiveSession {
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LiveSession {
     pub handle: String,
     pub session: Option<String>,
     /// The saved agent it runs, by its key.
@@ -424,25 +490,36 @@ pub struct LiveSession {
     pub work_item: Option<String>,
     /// Its launcher, by handle or session id.
     pub launched_by: Option<String>,
-    /// Its `list_sessions` state; `exited` is not running.
-    pub state: String,
+    /// Its `list_sessions` state.
+    pub state: SessionState,
+    /// Its agent crashed: the session has ended though its tab may stay.
+    pub crashed: bool,
 }
 
-/// A running lead of a team: the session that started its work item.
+/// Whether a session still runs: not exited and not crashed. One on a machine that isn't
+/// connected now (`offline`, `unknown`) may still run there, so it counts.
+fn still_runs(session: &LiveSession) -> bool {
+    session.state != SessionState::Exited && !session.crashed
+}
+
+/// A running lead of a team: the session that leads its work item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct RunningLead {
+pub(crate) struct RunningLead {
     pub handle: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session: Option<String>,
     pub work_item: String,
-    pub state: String,
+    pub state: SessionState,
 }
 
 /// The team's running leads: each session still running in `org/team` that runs the
-/// `lead` agent and leads its work item, that is no session of the same work item
-/// launched it. Found by the work item, never by a name.
-pub fn running_leads(
+/// `lead` agent in a work item, unless a running session of the same `lead` agent in that
+/// work item launched it (a lead's own helper). A lead the Foreman launched, or one an
+/// ended predecessor launched, leads now, though its launch copied the launcher's work
+/// item. Found by the work item, never by a name. The team is the session list's, which
+/// falls back to the tab's workspace for a session launched with none.
+pub(crate) fn running_leads(
     org: &str,
     team: &str,
     lead: &str,
@@ -450,22 +527,24 @@ pub fn running_leads(
 ) -> Vec<RunningLead> {
     let mut leads: Vec<RunningLead> = sessions
         .iter()
-        .filter(|s| s.state != "exited")
+        .filter(|s| still_runs(s))
         .filter(|s| s.org.as_deref() == Some(org) && s.team.as_deref() == Some(team))
         .filter(|s| s.agent.as_deref() == Some(lead))
         .filter_map(|s| {
             let work_item = s.work_item.as_deref()?;
-            let launched_inside = s.launched_by.as_deref().is_some_and(|by| {
+            let launched_by_lead = s.launched_by.as_deref().is_some_and(|by| {
                 sessions.iter().any(|up| {
                     (up.handle == by || up.session.as_deref() == Some(by))
+                        && still_runs(up)
+                        && up.agent.as_deref() == Some(lead)
                         && up.work_item.as_deref() == Some(work_item)
                 })
             });
-            (!launched_inside).then(|| RunningLead {
+            (!launched_by_lead).then(|| RunningLead {
                 handle: s.handle.clone(),
                 session: s.session.clone(),
                 work_item: work_item.into(),
-                state: s.state.clone(),
+                state: s.state,
             })
         })
         .collect();

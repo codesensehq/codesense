@@ -747,13 +747,15 @@ impl TeamView {
             manifest
         }))
     }
-    /// This view's own team folder. A path only, for scoping watchers; never read through it.
+    /// This view's own team folder. A path only, for scoping watchers and checking that a path
+    /// stays inside the folder; never read through it.
     pub(crate) fn own_team_dir(&self) -> PathBuf {
         self.root.join(&self.team)
     }
     /// The path a pane file of `owner` has or had, for watcher recovery of a deleted file.
     /// The view's own team always; an inherited owner only when its sharing admits that pane
-    /// (a glob check, so it works for a deleted file). A path only; never read through it.
+    /// (a glob check, so it works for a deleted file). A path only, for recovery and for
+    /// checking where a pane file really is; never read through it.
     pub(crate) fn pane_recovery_path(&self, owner: &str, id: &str) -> Option<PathBuf> {
         if validate_path_segment(owner).is_some() || !crate::panes::is_valid_pane_id(id) {
             return None;

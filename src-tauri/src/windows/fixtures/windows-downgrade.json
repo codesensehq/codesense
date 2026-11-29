@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 2,
+  "journalSeq": 0,
+  "profiles": {
+    "A": {
+      "windows": [
+        {
+          "label": "pane-n",
+          "kind": "cockpit",
+          "layoutRef": null,
+          "items": [
+            { "kind": "tab", "team": "acme:docs", "id": "from-newer.md" },
+            { "kind": "hologram", "team": "acme:docs", "id": "h-1" }
+          ],
+          "bounds": null,
+          "cockpitMode": "split"
+        }
+      ],
+      "returning": []
+    }
+  }
+}
