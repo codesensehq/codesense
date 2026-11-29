@@ -161,6 +161,25 @@ fn a_second_back_fill_changes_nothing() {
 }
 
 #[test]
+fn the_launch_chain_walk_reads_a_handle_holder_by_the_handle_index() {
+    let (_dir, store) = super::tests::store();
+    let mut stmt = store
+        .conn
+        .prepare(&format!("EXPLAIN QUERY PLAN {}", super::charge::HANDLE_HOLDER_SQL))
+        .unwrap();
+    let plan = stmt
+        .query_map(rusqlite::params!["lead@1", 1_790_000_000_000_i64], |r| r.get::<_, String>(3))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .join("\n");
+    assert!(
+        plan.contains("USING INDEX session_record_by_handle (handle=?)"),
+        "the handle lookup should search the handle index:\n{plan}"
+    );
+}
+
+#[test]
 fn a_record_written_with_its_root_keeps_it_through_the_back_fill() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("usage.sqlite");
