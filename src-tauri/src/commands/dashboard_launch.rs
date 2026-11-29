@@ -2260,7 +2260,10 @@ impl DashboardLaunchState {
             return Ok(false);
         }
         let work_item = crate::work_item::resolve_for_launch(
-            launcher_work_item.as_ref(),
+            crate::work_item::Launcher {
+                work_item: launcher_work_item.as_ref(),
+                is_foreman: false,
+            },
             true,
             match &kept_work_item {
                 Some(kept) => crate::work_item::LaunchKind::Restoring(kept.as_ref()),
@@ -2505,7 +2508,7 @@ impl DashboardLaunchState {
         }
         // A registration starts no work: it only keeps the one its session had before.
         entry.work_item = crate::work_item::resolve_for_launch(
-            None,
+            crate::work_item::Launcher::NONE,
             entry.names_an_agent(),
             crate::work_item::LaunchKind::Restoring(persisted_work_item.as_ref()),
         );
@@ -7041,7 +7044,10 @@ fn remote_work_item(
         .and_then(|launcher| inner.by_handle.get(launcher))
         .and_then(|entry| entry.work_item.as_ref());
     crate::work_item::resolve_for_launch(
-        launcher,
+        crate::work_item::Launcher {
+            work_item: launcher,
+            is_foreman: false,
+        },
         record.agent.is_some(),
         match (&record.identity.work_item, record.identity.restoring) {
             (Some(kept), _) => crate::work_item::LaunchKind::Restoring(Some(kept)),
@@ -7068,7 +7074,10 @@ fn settle_opened_tab_work_item(inner: &mut Inner, handle: &str) -> bool {
         .and_then(|launcher| inner.by_handle.get(launcher))
         .and_then(|launcher| launcher.work_item.clone());
     let work_item = crate::work_item::resolve_for_launch(
-        launcher.as_ref(),
+        crate::work_item::Launcher {
+            work_item: launcher.as_ref(),
+            is_foreman: false,
+        },
         true,
         crate::work_item::LaunchKind::Fresh,
     );
