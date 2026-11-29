@@ -30,6 +30,11 @@ const TILE_FEATURE_FILES = [
   "features/dashboard/components/story-aware-markdown.tsx",
   "features/viewer/components/source-diff-overlay.tsx",
   "features/viewer/components/scratch-note-panel.tsx",
+  "features/viewer/components/story-tile-body.tsx",
+  "features/viewer/components/diff-tile-body.tsx",
+  "features/viewer/components/workspace-terminal-panels.tsx",
+  "features/shell/components/cell-tab-parts.tsx",
+  "features/viewer/lib/tile-arrangement.ts",
 ];
 
 /** The source with its comments blanked, so a number in prose is not a threshold. */

@@ -4,18 +4,25 @@
  * owning team's story page for it. The team is the story workspace's, else the team on screen
  * when the body first mounted (its `place`), which no team switch changes; the file comes from
  * that team's pipeline tree.
+ *
+ * In a small tile it shows a small form above the page, which stays mounted and hidden, so its
+ * frame never loads again: at XS the title, stage and Purpose with More; when short the title,
+ * stage and next step. The form reads the story's file when it first shows, and again on each
+ * new scan of the team's tree.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { storyFilePathFromTree } from "@/shared/lib/pipeline-graph/resolve-story-file-path";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
-import type { FrameTeam } from "@/tauri/commands";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
+import { readFile, type FrameTeam } from "@/tauri/commands";
 
 import type { TilePlace } from "@/features/shell/components/tile-body-kinds";
 
+import { storySummary, type StorySummary } from "../lib/story-summary";
 import { useTeamTree } from "../lib/team-surface-store";
 
 const STORY_PAGE = /^story-page:(.+)$/;
@@ -39,6 +46,10 @@ export function StoryTileBody({
   const tree = useTeamTree(teamKey);
   const filePath = tree && storyId ? storyFilePathFromTree(tree, storyId) : null;
 
+  const size = useTileSizeClass();
+  const form = size.xs ? "xs" : size.short ? "short" : null;
+  const summary = useSummary(form ? filePath : null, tree);
+
   const { reportLoading } = context;
   const waiting = !!teamKey && !tree;
   useEffect(() => reportLoading(waiting), [waiting, reportLoading]);
@@ -54,10 +65,78 @@ export function StoryTileBody({
       </div>
     );
   return (
-    <StoryAwareMarkdown
-      hostTeamKey={teamKey}
-      filePath={filePath}
-      teamContentPath={pathToTeamContentDirSync(place.orgRoot, team)}
-    />
+    <>
+      <div hidden={form !== null} className="h-full w-full">
+        <StoryAwareMarkdown
+          hostTeamKey={teamKey}
+          filePath={filePath}
+          teamContentPath={pathToTeamContentDirSync(place.orgRoot, team)}
+        />
+      </div>
+      {form && <StorySmallForm form={form} summary={summary} storyId={storyId} />}
+    </>
+  );
+}
+
+/** The story's summary while `filePath` is set, read again on each new tree. */
+function useSummary(filePath: string | null, tree: unknown): StorySummary | null {
+  const [read, setRead] = useState<{ path: string; summary: StorySummary } | null>(null);
+  useEffect(() => {
+    if (!filePath) return;
+    let live = true;
+    readFile(filePath).then(
+      (text) => live && setRead({ path: filePath, summary: storySummary(text) }),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [filePath, tree]);
+  return read && read.path === filePath ? read.summary : null;
+}
+
+function StorySmallForm({
+  form,
+  summary,
+  storyId,
+}: {
+  form: "xs" | "short";
+  summary: StorySummary | null;
+  storyId: string;
+}) {
+  const [more, setMore] = useState(false);
+  return (
+    <div data-story-form={form} className="flex h-full flex-col gap-2 overflow-auto p-3 text-sm">
+      <div className="flex min-w-0 items-start gap-2">
+        <h2 className="min-w-0 flex-1 font-medium break-words text-foreground">
+          {summary?.title ?? storyId}
+        </h2>
+        {summary?.stage && (
+          <span className="flex-shrink-0 rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
+            {summary.stage}
+          </span>
+        )}
+      </div>
+      {form === "xs" && summary?.purpose && (
+        <div className="flex flex-col items-start gap-1">
+          <p className={`whitespace-pre-line text-muted-foreground ${more ? "" : "line-clamp-4"}`}>
+            {summary.purpose}
+          </p>
+          <button
+            type="button"
+            onClick={() => setMore((m) => !m)}
+            className="text-xs text-foreground underline-offset-2 hover:underline"
+          >
+            {more ? "Less" : "More"}
+          </button>
+        </div>
+      )}
+      {form === "short" && summary?.nextStep && (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-xs text-muted-foreground">Next step</span>
+          <p className="text-foreground">{summary.nextStep}</p>
+        </div>
+      )}
+    </div>
   );
 }
