@@ -78,7 +78,7 @@ async fn registry_changes_wake_inbox_footprint_reconciliation() {
     .unwrap();
     assert_eq!(
         app.state::<LiveHub>().next_batch().await,
-        REBUILD | FOOTPRINT | DEFINITIONS
+        REBUILD | FOOTPRINT | DEFINITIONS | TEAMS
     );
 }
 
@@ -1090,7 +1090,7 @@ async fn context_and_registry_changes_reconcile_inbox_rows_counts_and_reloads() 
         .push(FootprintHost::team("attached"));
     app.emit("context-attachments-changed", ()).unwrap();
     let flags = hub.next_batch().await;
-    assert_eq!(flags, REBUILD | FOOTPRINT | DEFINITIONS);
+    assert_eq!(flags, REBUILD | FOOTPRINT | DEFINITIONS | TEAMS);
     refresh_inbox_with_host(app.handle(), &host, flags & FOOTPRINT != 0)
         .await
         .unwrap();
@@ -1190,7 +1190,7 @@ async fn context_and_registry_changes_reconcile_inbox_rows_counts_and_reloads() 
     )
     .unwrap();
     let flags = hub.next_batch().await;
-    assert_eq!(flags, REBUILD | FOOTPRINT | DEFINITIONS);
+    assert_eq!(flags, REBUILD | FOOTPRINT | DEFINITIONS | TEAMS);
     refresh_inbox_with_host(app.handle(), &host, flags & FOOTPRINT != 0)
         .await
         .unwrap();
