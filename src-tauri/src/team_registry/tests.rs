@@ -391,13 +391,9 @@ fn running_leads_are_found_by_their_work_item_on_the_1402_fixture() {
         serde_json::to_value(&delivery).unwrap(),
         json!([{"handle": "sprint-3", "session": "tab-sprint-lead", "workItem": "wi_00000000000000a1", "state": "running"}])
     );
-    // The sprint lead launched the story leads into its work item, but it doesn't run the
-    // story-lead agent: were story-lead a team's lead, each would lead that team's work.
-    let story = running_leads("acme", "delivery", "acme/delivery/story-lead", &sessions);
-    assert_eq!(
-        story.iter().map(|l| &l.handle[..]).collect::<Vec<_>>(),
-        ["story-418", "story-431"]
-    );
+    // The sprint lead launched the story leads into its work item, so it leads that item
+    // and they lead nothing, whatever agent each runs.
+    assert!(running_leads("acme", "delivery", "acme/delivery/story-lead", &sessions).is_empty());
     // A lead whose sessions all ended, and one that never ran, have none.
     assert!(running_leads("acme", "delivery", "acme/delivery/analyst", &sessions).is_empty());
     assert!(running_leads("acme", "delivery", "acme/delivery/rt-lead", &sessions).is_empty());
@@ -463,11 +459,20 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
         crashed: false,
     };
     let mut sessions = sample_sessions();
-    // The Foreman launches a research lead; the launch copies the Foreman's work item.
+    // The Foreman launches a research lead, which mints its own work item.
     sessions.push(session(
         "research-1",
         "research-lead",
         "research",
+        "wi_00000000000000f6",
+        "foreman",
+    ));
+    // A lead the Foreman launched before its launches minted kept the Foreman's work item
+    // (a restore keeps it): while the Foreman runs it leads nothing, until it is relaunched.
+    sessions.push(session(
+        "ops-1",
+        "ops-lead",
+        "ops",
         "wi_00000000000000d4",
         "foreman",
     ));
@@ -513,6 +518,14 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
         handles(&sessions, "research", "research-lead"),
         ["research-1"]
     );
+    assert!(handles(&sessions, "ops", "ops-lead").is_empty());
+    let mut foreman_ended = sessions.clone();
+    for s in &mut foreman_ended {
+        if s.handle == "foreman" {
+            s.state = SessionState::Exited;
+        }
+    }
+    assert_eq!(handles(&foreman_ended, "ops", "ops-lead"), ["ops-1"]);
     assert_eq!(handles(&sessions, "release", "release-lead"), ["release-2"]);
     assert_eq!(handles(&sessions, "delivery", "sprint-lead"), ["sprint-3"]);
     // Once the sprint lead crashes, its seat leads the work item.

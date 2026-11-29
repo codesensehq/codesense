@@ -211,9 +211,10 @@ revision: 1</code></pre>
           <p>
             A running lead is a session of the lead agent in a work item that hasn't exited
             or crashed. One on a machine that isn't connected now still counts, since it
-            may still run there. A session that a running session of the same lead agent
-            launched inside its work item is not one; a lead the Foreman launched, or one
-            an ended predecessor launched, is. Nothing is matched by name. Check
+            may still run there. A session that a running session launched inside its
+            work item is not one, while one an ended predecessor launched is, and one the
+            Foreman launched leads the work item its launch minted. Nothing is matched by
+            name. Check
             <code>valid</code> before using a row: <code>leadAgent</code> is the declared
             lead, valid or not. When the session list can't be read,
             <code>runningLeads</code> is <code>null</code> with
