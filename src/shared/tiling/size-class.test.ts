@@ -16,6 +16,7 @@ import {
   TILE_XS_BELOW_PX,
   tileSizeClass,
 } from "./size-class";
+import type { TileRect } from "./tile-host";
 
 const tall = 800;
 const wide = 1000;
@@ -46,8 +47,9 @@ describe("tileSizeClass", () => {
   });
 
   it("a folded rect keeps its class: the host keeps its last width and height", () => {
-    const rect = { x: 0, y: 0, width: 300, height: 340, folded: false };
-    expect(tileSizeClass({ ...rect, folded: true })).toBe(tileSizeClass(rect));
+    const rect: TileRect = { x: 0, y: 0, width: 300, height: 340, folded: false };
+    const folded: TileRect = { ...rect, folded: true };
+    expect(tileSizeClass(folded)).toBe(tileSizeClass(rect));
   });
 });
 

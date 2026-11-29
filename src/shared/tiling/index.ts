@@ -22,3 +22,12 @@ export { MosaicView, type MosaicRenderProbe, type MosaicViewProps } from "./mosa
 export { ROOT_SPLIT_KEY, stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
 export { TileGroup, reconcileSizes, type TileLike, type TileRenderContext } from "./tile-group";
 export * from "./zones";
+export * from "./size-class";
+export { TileSizeClassContext, TileSizeProvider, useTileSizeClass } from "./use-tile-size-class";
+export {
+  NO_ARRANGEMENT,
+  arrangementPathKey,
+  solveWidths,
+  type TileArrangement,
+  type TileSpace,
+} from "./width-solver";

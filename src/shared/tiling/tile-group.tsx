@@ -54,6 +54,15 @@ interface TileGroupProps<T extends TileLike> {
   disabled?: boolean;
   /** Gesture ownership for a persistent group whose layout changes teams. */
   resizeIdentity?: string;
+  /** What the group draws instead of `sizes` while the width solver holds a tile at the floor
+   *  or folds one to a rail (parallel to `tiles`). Drawn only: a divider release commits the
+   *  stored `sizes` with just the two shares either side of that divider changed. */
+  drawnSizes?: readonly number[];
+  /** Tiles folded to a rail, drawn `railPx` wide. */
+  railKeys?: ReadonlySet<string>;
+  railPx?: number;
+  /** A rail was dragged back out. */
+  onUnfold?: (key: string) => void;
 }
 
 /**
@@ -94,9 +103,19 @@ export function TileGroup<T extends TileLike>({
   zoomedKey,
   disabled = false,
   resizeIdentity,
+  drawnSizes,
+  railKeys,
+  railPx = 30,
+  onUnfold,
 }: TileGroupProps<T>) {
   const groupRef = useGroupRef();
-  const reconciled = reconcileSizes(sizes, tiles.length);
+  const stored = reconcileSizes(sizes, tiles.length);
+  const drawn =
+    drawnSizes && drawnSizes.length === tiles.length
+      ? reconcileSizes([...drawnSizes], tiles.length)
+      : null;
+  // The layout the group is held to: the solver's while it draws one, else the stored sizes.
+  const reconciled = drawn ?? stored;
   const layoutFor = (values: number[]): Layout =>
     Object.fromEntries(tiles.map((t, i) => [t.key, values[i]]));
   const inTileOrder = (layout: Layout): number[] =>
@@ -140,6 +159,8 @@ export function TileGroup<T extends TileLike>({
     userResizingRef.current = false;
   }
   const userResizeEndRef = useRef<(() => void) | null>(null);
+  // The divider the person is dragging, by index, when they took hold of one.
+  const dividerRef = useRef<number | null>(null);
   useLayoutEffect(() => {
     userResizingRef.current = false;
     userResizeEndRef.current?.();
@@ -148,7 +169,8 @@ export function TileGroup<T extends TileLike>({
       userResizeEndRef.current?.();
     };
   }, [resizeIdentity]);
-  const beginUserResize = () => {
+  const beginUserResize = (event: { target: EventTarget; currentTarget: EventTarget }) => {
+    dividerRef.current = dividerIndex(event.currentTarget, event.target);
     userResizingRef.current = true;
     if (userResizeEndRef.current) return;
     // The group reports the drag's layout on release; the flag drops just after.
@@ -166,6 +188,7 @@ export function TileGroup<T extends TileLike>({
   };
   const onSeparatorKey = (target: EventTarget) => {
     if (!(target instanceof Element) || !target.hasAttribute("data-separator")) return;
+    dividerRef.current = target.parentElement ? dividerIndex(target.parentElement, target) : null;
     userResizingRef.current = true;
     setTimeout(() => {
       if (!userResizeEndRef.current) userResizingRef.current = false;
@@ -182,12 +205,33 @@ export function TileGroup<T extends TileLike>({
     if (Math.abs(ordered.reduce((a, b) => a + b, 0) - 100) > 1) return;
     if (sameLayout(ordered, reconciled)) return;
     if (userResizingRef.current) {
-      onSizesCommit(ordered);
+      onSizesCommit(drawn ? draggedPair(ordered) : ordered);
       return;
     }
     if (assertedRef.current && sameLayout(ordered, assertedRef.current)) return;
     const group = groupRef.current;
     if (group) assertedRef.current = inTileOrder(group.setLayout(layoutFor(reconciled)));
+  };
+
+  // While the solver draws the split, a release changes only the two shares either side of the
+  // dragged divider: every other tile, folded or held at the floor, keeps its stored share. A
+  // rail dragged wider than a rail is unfolded.
+  const draggedPair = (ordered: number[]): number[] => {
+    const base = drawn ?? stored;
+    const moved = ordered.map((v, i) => Math.abs(v - base[i]) > LAYOUT_TOLERANCE_PCT);
+    const first = moved.indexOf(true);
+    const held = dividerRef.current;
+    const at = held !== null && held >= 0 && held < tiles.length - 1 ? held : Math.max(0, first);
+    const pair = ordered[at] + ordered[at + 1];
+    const total = stored[at] + stored[at + 1];
+    const next = [...stored];
+    next[at] = pair > 0 ? (total * ordered[at]) / pair : total / 2;
+    next[at + 1] = total - next[at];
+    for (const i of [at, at + 1]) {
+      const key = tiles[i].key;
+      if (railKeys?.has(key) && ordered[i] > base[i] + LAYOUT_TOLERANCE_PCT) onUnfold?.(key);
+    }
+    return next;
   };
 
   // Double-clicking a divider evens the two tiles either side of it.
@@ -232,7 +276,7 @@ export function TileGroup<T extends TileLike>({
           key={tile.key}
           tileKey={tile.key}
           isLast={i === tiles.length - 1}
-          minSize={minSizePx ?? `${minSizePct}%`}
+          minSize={railKeys?.has(tile.key) ? railPx : (minSizePx ?? `${minSizePct}%`)}
           zoomActive={zoomActive}
           isZoomed={tile.key === zoomedKey}
           onEvenPair={() => evenPairAt(i)}
@@ -242,6 +286,16 @@ export function TileGroup<T extends TileLike>({
       ))}
     </ResizablePanelGroup>
   );
+}
+
+/** The index of the divider `target` sits in, among `group`'s own, or null for none. */
+function dividerIndex(group: EventTarget, target: EventTarget): number | null {
+  if (!(group instanceof Element) || !(target instanceof Element)) return null;
+  const separator = target.closest("[data-separator]");
+  if (!separator || separator.parentElement !== group) return null;
+  const all = [...group.children].filter((child) => child.hasAttribute("data-separator"));
+  const index = all.indexOf(separator);
+  return index >= 0 ? index : null;
 }
 
 interface PanelWithHandleProps {

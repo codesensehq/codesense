@@ -14,6 +14,8 @@ import {
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
 import { TileGroup, type TileLike } from "./tile-group";
+import { TILE_RAIL_PX } from "./size-class";
+import { arrangementPathKey, NO_ARRANGEMENT, type TileArrangement } from "./width-solver";
 
 // ---------------------------------------------------------------------------
 // MosaicView — renders a mosaic tree as nested resizable groups. The one
@@ -47,6 +49,14 @@ export interface MosaicViewProps {
   resizeIdentity?: string;
   /** Test-only render counter for splits. */
   renderProbe?: MosaicRenderProbe;
+  /** What the width solver draws beside `node` (`solveWidths`): rails and held sizes. Drawn
+   *  only; a divider release still commits the stored shares, with only the dragged pair
+   *  changed. With one set, each leaf sits in a wrapper a rail can hide. */
+  arrangement?: TileArrangement;
+  /** What a folded tile's rail shows: its tab's icon and name. */
+  renderRail?: (id: string) => ReactNode;
+  /** A rail was clicked or dragged back out. */
+  onUnfold?: (id: string) => void;
 }
 
 interface MosaicContextValue {
@@ -55,6 +65,13 @@ interface MosaicContextValue {
   resizeIdentity?: string;
   commit: (split: StableNode, sizes: number[]) => void;
   renderProbe?: MosaicRenderProbe;
+  /** Set when an arrangement is drawn: the rails, and each split's drawn sizes by stable key. */
+  folding?: {
+    rails: ReadonlySet<string>;
+    drawn: ReadonlyMap<string, readonly number[]>;
+    renderRail?: (id: string) => ReactNode;
+    unfold: (id: string) => void;
+  };
 }
 
 const MosaicContext = createContext<MosaicContextValue | null>(null);
@@ -70,6 +87,9 @@ export function MosaicView({
   minSizePx,
   resizeIdentity,
   renderProbe,
+  arrangement,
+  renderRail,
+  onUnfold,
 }: MosaicViewProps) {
   const committedRef = useRef<StableTree | null>(null);
   const tree = useMemo(() => stabilizeTree(committedRef.current, node), [node]);
@@ -88,6 +108,22 @@ export function MosaicView({
     if (path) onSizesCommitRef.current(path, sizes);
   }, []);
 
+  const onUnfoldRef = useRef(onUnfold);
+  useLayoutEffect(() => {
+    onUnfoldRef.current = onUnfold;
+  }, [onUnfold]);
+  const unfold = useCallback((id: string) => onUnfoldRef.current?.(id), []);
+  const folds = arrangement !== undefined;
+  const drawn = useMemo(
+    () => (arrangement ? drawnByKey(tree.root, arrangement) : NO_DRAWN),
+    [tree, arrangement],
+  );
+  const rails = arrangement?.rails;
+  const folding = useMemo(
+    () => (folds && rails ? { rails, drawn, renderRail, unfold } : undefined),
+    [folds, rails, drawn, renderRail, unfold],
+  );
+
   const minRow = minSizePx?.row;
   const minColumn = minSizePx?.column;
   const context = useMemo<MosaicContextValue>(
@@ -100,8 +136,9 @@ export function MosaicView({
       resizeIdentity,
       commit,
       renderProbe,
+      folding,
     }),
-    [renderLeaf, minRow, minColumn, resizeIdentity, commit, renderProbe],
+    [renderLeaf, minRow, minColumn, resizeIdentity, commit, renderProbe, folding],
   );
 
   const trailKeys = zoomTrail(tree.root, zoomPath);
@@ -118,6 +155,22 @@ export function MosaicView({
       </ZoomTrailContext.Provider>
     </MosaicContext.Provider>
   );
+}
+
+const NO_DRAWN: ReadonlyMap<string, readonly number[]> = new Map();
+
+/** The arrangement's drawn sizes by the stable key of the split they draw; the one empty map
+ *  when it draws none, so a tree change with nothing drawn changes no context. */
+function drawnByKey(root: StableNode | null, arrangement: TileArrangement) {
+  if (!root || arrangement === NO_ARRANGEMENT || arrangement.sizes.size === 0) return NO_DRAWN;
+  const out = new Map<string, readonly number[]>();
+  const walk = (at: StableNode, path: number[]) => {
+    const sizes = arrangement.sizes.get(arrangementPathKey(path));
+    if (sizes) out.set(at.key, sizes);
+    at.children.forEach((child, i) => walk(child, [...path, i]));
+  };
+  walk(root, []);
+  return out;
 }
 
 /** The keys along `zoomPath`, from the root to the zoomed node, or none when the path
@@ -165,8 +218,33 @@ const MosaicNodeView = memo(function MosaicNodeView({ stable, hidden }: MosaicNo
 });
 
 function MosaicLeafView({ id }: { id: string }) {
-  const { renderLeaf } = useMosaic();
-  return <MosaicLeaf id={id} renderLeaf={renderLeaf} />;
+  const { renderLeaf, folding } = useMosaic();
+  if (!folding) return <MosaicLeaf id={id} renderLeaf={renderLeaf} />;
+  // A folded leaf stays mounted, hidden, so whatever measures it reads no area; its rail draws
+  // in its place.
+  const folded = folding.rails.has(id);
+  return (
+    <>
+      <div
+        data-tile-folded={folded ? "" : undefined}
+        className="h-full w-full"
+        style={folded ? { display: "none" } : undefined}
+      >
+        <MosaicLeaf id={id} renderLeaf={renderLeaf} />
+      </div>
+      {folded && (
+        <button
+          type="button"
+          data-tile-rail={id}
+          aria-label="Unfold this tile"
+          onClick={() => folding.unfold(id)}
+          className="flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted [writing-mode:vertical-rl]"
+        >
+          {folding.renderRail?.(id)}
+        </button>
+      )}
+    </>
+  );
 }
 
 /** A leaf's content, redrawn only for a new id or a new `renderLeaf`. */
@@ -185,7 +263,7 @@ interface FrameTile extends TileLike {
 }
 
 function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
-  const { minSizePx, resizeIdentity, commit, renderProbe } = useMosaic();
+  const { minSizePx, resizeIdentity, commit, renderProbe, folding } = useMosaic();
   const trail = useContext(ZoomTrailContext);
   renderProbe?.(stable.key, "render");
   useEffect(() => {
@@ -197,6 +275,18 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
   const { node } = stable;
   if (node.kind !== "split") return null;
   const tiles: FrameTile[] = stable.children.map((child) => ({ key: child.key, stable: child }));
+  const railKeys = folding
+    ? new Set(
+        stable.children
+          .filter((child) => child.node.kind === "leaf" && folding.rails.has(child.node.id))
+          .map((child) => child.key),
+      )
+    : undefined;
+  const drawnSizes = folding?.drawn.get(stable.key);
+  const unfoldTile = (key: string) => {
+    const child = stable.children.find((c) => c.key === key);
+    if (child?.node.kind === "leaf") folding?.unfold(child.node.id);
+  };
 
   // Two-level zoom: at each split on the trail to the zoomed leaf, zoom the
   // on-trail child so the zoomed leaf fills the whole region up the tree.
@@ -214,6 +304,10 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       zoomedKey={zoomedChildKey}
       disabled={hidden}
       minSizePx={minSizePx?.[node.axis]}
+      drawnSizes={drawnSizes}
+      railKeys={node.axis === "row" ? railKeys : undefined}
+      railPx={TILE_RAIL_PX}
+      onUnfold={unfoldTile}
       renderTile={(tile) => (
         <MosaicNodeView
           stable={tile.stable}

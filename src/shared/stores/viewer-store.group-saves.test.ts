@@ -153,7 +153,9 @@ describe("a divider drag beside a rail saves one resize and keeps the rail's sto
     useViewerStore.setState({
       workspaces: { [TEAM]: [ws(A), ws(B), ws(M)] },
       softClosedWorkspaces: { [TEAM]: {} },
-      foregroundLayout: { [TEAM]: { preset: "columns", sizes: [], root: three([A, B, M]) } },
+      foregroundLayout: {
+        [TEAM]: { preset: "columns", direction: "row", sizes: [], root: three([A, B, M]) },
+      },
     });
     useViewerStore.getState().setForegroundNodeSizes(TEAM, [], dragged);
     expect(client.saveLayout).toHaveBeenCalledTimes(1);
