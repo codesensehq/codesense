@@ -19,6 +19,7 @@ import {
   REMOTE_LAYOUT_WAIT_MS,
   sessionTarget,
   type TerminalLayoutProjection,
+  TILE_TAG,
   USER_HIDDEN_TAG,
 } from "./terminal-layout-projection";
 
@@ -149,6 +150,73 @@ describe("applyLayoutInput — the projection's one way in", () => {
     expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a"]);
     expect(p.byKey[K].hiddenTabs.map((t) => t.id)).toEqual(["hid", "gone"]);
     expect(p.byKey[K].hiddenTabs[1].exit).toEqual({ code: 0, signal: null });
+  });
+
+  describe("a tab moved into a tile", () => {
+    const tiled = () =>
+      snapshot("e1", 1, {
+        [K]: layout([
+          entry("a"),
+          entry("t", { placement: "background", tags: { [TILE_TAG]: "w" } }),
+          entry("hid", { placement: "background", tags: { [USER_HIDDEN_TAG]: "tab" } }),
+        ]),
+      });
+    const tilesOn = (p: TerminalLayoutProjection) =>
+      applyLayoutInput(p, { kind: "tiles", on: true }).next;
+
+    it("with tiles on is in tiledTabs, in no strip or tray", () => {
+      const p = tilesOn(hydrate(tiled()));
+      expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a"]);
+      expect(p.byKey[K].hiddenTabs.map((t) => t.id)).toEqual(["hid"]);
+      expect(p.byKey[K].tiledTabs?.map((t) => t.id)).toEqual(["t"]);
+    });
+
+    it("tiles turned on before the snapshot route it the same way", () => {
+      const on = applyLayoutInput(EMPTY_TERMINAL_LAYOUT, { kind: "tiles", on: true }).next;
+      const p = applyLayoutInput(on, { kind: "snapshot", replies: [live(tiled())] }).next;
+      expect(p.byKey[K].tiledTabs?.map((t) => t.id)).toEqual(["t"]);
+      expect(p.byKey[K].hiddenTabs.map((t) => t.id)).toEqual(["hid"]);
+    });
+
+    it("a tiled entry with a strip placement still leaves the strip", () => {
+      const p = tilesOn(
+        hydrate(
+          snapshot("e1", 1, {
+            [K]: layout([entry("a"), entry("t", { tags: { [TILE_TAG]: "w" } })]),
+          }),
+        ),
+      );
+      expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a"]);
+      expect(p.byKey[K].tiledTabs?.map((t) => t.id)).toEqual(["t"]);
+    });
+
+    it("with tiles off reads as a Hidden tab of its home, its tag kept", () => {
+      const p = hydrate(tiled());
+      expect(p.byKey[K].tabs.map((t) => t.id)).toEqual(["a"]);
+      expect(p.byKey[K].hiddenTabs.map((t) => t.id)).toEqual(["t", "hid"]);
+      expect(p.byKey[K].tiledTabs).toBeUndefined();
+    });
+
+    it("tiles turned off again send it back to the tray", () => {
+      const on = tilesOn(hydrate(tiled()));
+      const off = applyLayoutInput(on, { kind: "tiles", on: false }).next;
+      expect(off.byKey[K].hiddenTabs.map((t) => t.id)).toEqual(["t", "hid"]);
+      expect(off.byKey[K].tiledTabs).toBeUndefined();
+    });
+
+    it("the same flag twice is stale and keeps every object", () => {
+      const on = tilesOn(hydrate(tiled()));
+      const again = applyLayoutInput(on, { kind: "tiles", on: true });
+      expect(again.outcome).toBe("stale");
+      expect(again.next).toBe(on);
+    });
+
+    it("an unrelated change keeps the tiled tab objects", () => {
+      const on = tilesOn(hydrate(tiled()));
+      const before = on.byKey[K].tiledTabs;
+      const next = applyLayoutInput(on, { kind: "focused", key: K, session: "a" }).next;
+      expect(next.byKey[K].tiledTabs).toBe(before);
+    });
   });
 
   it("a workspace no viewer focused shows its first tab", () => {
