@@ -6,7 +6,8 @@ import { leaf, split } from "./fixtures/tile-host";
 
 /**
  * A tab's team chip in a narrow tile, laid out by the engine: a long name truncates and the
- * chip after it stays whole, inside its tab and its tile.
+ * chip after it stays whole, inside its tab and its tile. The tile is laid out at 15%, and the
+ * width floor holds it at 250 px.
  */
 
 // The team the app opens on, and an HTML file from a team in another org.
@@ -37,13 +38,17 @@ test("a long tab name truncates and its team chip stays whole in a narrow tile @
   const chip = tab.locator("[data-tile-tab-chip]");
   await expect(chip).toBeVisible();
   await expect(chip).toHaveText("default");
-  // The name is cut: it overflows the room it is given.
+  // The name is cut: it, or the head it ellipsizes, overflows the room it is given.
   const cut = await tab
     .locator("[data-tile-tab-name]")
-    .evaluate((name) => name.scrollWidth > name.clientWidth);
+    .evaluate((name) =>
+      [name, ...name.querySelectorAll("*")].some((el) => el.scrollWidth > el.clientWidth),
+    );
   expect(cut).toBe(true);
 
   const [tile, pill, mark] = [await boxOf(frame), await boxOf(tab), await boxOf(chip)];
+  // 15% is under the 250 px floor, so the tile is held at it.
+  expect(tile.width).toBeGreaterThanOrEqual(249);
   expect(mark.width).toBeGreaterThan(0);
   expect(mark.x).toBeGreaterThanOrEqual(pill.x);
   expect(mark.x + mark.width).toBeLessThanOrEqual(pill.x + pill.width);
