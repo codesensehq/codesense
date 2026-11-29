@@ -14,8 +14,9 @@
 //!   parse is kept as raw JSON and written back unchanged; unknown fields ride along in
 //!   `extras`; a newer `schemaVersion` is kept. Only a file that is not a JSON object with a
 //!   `schemaVersion` is corrupt, and then `.bak` is read instead. A newer file this build
-//!   can't parse, or a read that fails with an I/O error, is left as it is: nothing is written
-//!   that session.
+//!   can't parse, or a read of the file or `.bak` that fails with an I/O error (anything but
+//!   not-found), is left as it is: nothing is written by that boot, and a later write, which
+//!   reads the file again, fails while that read does.
 //! - **Boot.** The active profile's satellite items move under its `returning` in one write
 //!   (each entry stays, emptied); `window_main_state_applied` sends `returning` to `main`
 //!   through `return_by_kind(.., Boot)`, on every call. Other profiles' sections are left as
@@ -260,8 +261,8 @@ pub enum ReadSource {
     /// A newer build's file that this build can't parse: it reads as empty and is never
     /// written over, so the newer build finds it as it left it.
     Newer,
-    /// Reading `windows.json` failed with an I/O error: that is not corruption, so the file
-    /// reads as empty and is left alone.
+    /// Reading `windows.json`, or the `.bak` behind it, failed with an I/O error other than
+    /// not-found: that is not corruption, so the file reads as empty and both are left alone.
     ReadError,
 }
 
@@ -278,7 +279,7 @@ fn is_newer(bytes: &[u8]) -> bool {
 }
 
 /// Reads `dir`'s `windows.json`, or its `.bak` when the file does not parse or is missing
-/// beside it. A newer build's file and an I/O error read as empty ([`ReadSource::Newer`],
+/// beside it. A newer build's file and an I/O error on either file read as empty ([`ReadSource::Newer`],
 /// [`ReadSource::ReadError`]). A leftover tmp is never read. Two windows naming one
 /// `layoutRef` in a section: the first by label keeps it.
 fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
@@ -324,7 +325,14 @@ fn read_bak(dir: &Path) -> (WindowsFile, ReadSource) {
             Err(_) if is_newer(&bytes) => (empty_file(), ReadSource::Newer),
             Err(_) => (empty_file(), ReadSource::Unrecoverable),
         },
-        Err(_) => (empty_file(), ReadSource::Unrecoverable),
+        Err(e) if std::io::Error::kind(&e) == io::ErrorKind::NotFound => {
+            (empty_file(), ReadSource::Unrecoverable)
+        }
+        // `.bak` may be the one good copy: a failed read of it is not a lost `.bak`.
+        Err(e) => {
+            log::warn!(target: "windows", "{BAK_NAME} unreadable, left as it is: {e}");
+            (empty_file(), ReadSource::ReadError)
+        }
     }
 }
 
@@ -1172,6 +1180,33 @@ mod writer {
         quit_write(&booted);
         assert_eq!(sink.write_count(), 0);
         assert_eq!(sink.bytes(BAK_NAME), Some(good));
+    }
+
+    #[test]
+    fn a_read_error_on_bak_behind_a_bad_main_leaves_both_alone() {
+        // The main file does not parse, or is missing, and `.bak` fails to read: recovering to
+        // an empty file would let the next write copy it over the good `.bak`.
+        for main in [Some(&b"{ not json"[..]), None] {
+            let sink = Fake::new("A");
+            a_file_with_one_satellite(&sink);
+            match main {
+                Some(bytes) => sink.put_raw(FILE_NAME, bytes),
+                None => std::fs::remove_file(sink.path(FILE_NAME)).unwrap(),
+            }
+            std::fs::create_dir(sink.path(BAK_NAME)).unwrap();
+            let (booted, rec, applied) = launch(&sink);
+            assert!(boot_sent(&rec).is_empty());
+            assert_eq!(applied.notices, vec![READ_ERROR_NOTICE.to_owned()]);
+            assert_eq!(
+                sink.write_count(),
+                0,
+                "an I/O error on .bak is not a lost .bak"
+            );
+            assert_eq!(sink.bytes(FILE_NAME).as_deref(), main);
+            quit_write(&booted);
+            assert_eq!(sink.write_count(), 0);
+            assert!(sink.path(BAK_NAME).is_dir(), ".bak is left as it is");
+        }
     }
 
     #[test]
