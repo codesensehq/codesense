@@ -39,7 +39,9 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: ({ className }: any) => <div data-testid="handle" className={className} />,
+  ResizableHandle: ({ className }: any) => (
+    <div data-testid="handle" data-separator="" className={className} />
+  ),
 }));
 
 describe("reconcileSizes (R-3 — no stale/desynced sizes)", () => {
@@ -253,4 +255,95 @@ it("cancels an in-flight resize when the persistent mosaic changes teams, even w
   fireEvent.pointerDown(screen.getByTestId("panel-group"));
   act(() => resizeProbe.changed?.({ "same-a": 40, "same-b": 60 }));
   expect(commitB).toHaveBeenCalledWith([40, 60]);
+});
+
+describe("a rail and a floor-clamped tile", () => {
+  const props = {
+    direction: "row" as const,
+    renderTile: (tile: { key: string }) => <span data-testid={`live-${tile.key}`}>{tile.key}</span>,
+  };
+  const abc = [{ key: "a" }, { key: "b" }, { key: "c" }];
+  const drag = (divider: number, layout: Record<string, number>) => {
+    fireEvent.pointerDown(screen.getAllByTestId("handle")[divider]);
+    act(() => resizeProbe.changed?.(layout));
+  };
+
+  it("draws a rail at 30 px with its body still mounted, and the drawn sizes seed the group", () => {
+    render(
+      <TileGroup
+        {...props}
+        tiles={abc}
+        sizes={[30, 30, 40]}
+        drawnSizes={[45, 45, 10]}
+        railKeys={new Set(["c"])}
+        minSizePx={250}
+        onSizesCommit={vi.fn()}
+      />,
+    );
+    expect(screen.getByTestId("panel-c").getAttribute("data-min-size")).toBe("30");
+    expect(screen.getByTestId("panel-a").getAttribute("data-min-size")).toBe("250");
+    expect(screen.getByTestId("live-c")).toBeTruthy();
+    expect(
+      JSON.parse(screen.getByTestId("panel-group").getAttribute("data-default-layout")!),
+    ).toEqual({ a: 45, b: 45, c: 10 });
+  });
+
+  it("a divider drag beside a rail commits the two dragged shares only", () => {
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        {...props}
+        tiles={abc}
+        sizes={[30, 30, 40]}
+        drawnSizes={[45, 45, 10]}
+        railKeys={new Set(["c"])}
+        onSizesCommit={commit}
+      />,
+    );
+    drag(0, { a: 55, b: 35, c: 10 });
+    expect(commit).toHaveBeenCalledTimes(1);
+    const [sizes] = commit.mock.calls[0] as [number[]];
+    expect(sizes[0]).toBeCloseTo((60 * 55) / 90);
+    expect(sizes[1]).toBeCloseTo((60 * 35) / 90);
+    expect(sizes[2]).toBe(40);
+  });
+
+  it("a divider drag beside a floor-clamped tile keeps the clamped tile's stored share", () => {
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        {...props}
+        tiles={abc}
+        sizes={[10, 45, 45]}
+        drawnSizes={[25, 37.5, 37.5]}
+        onSizesCommit={commit}
+      />,
+    );
+    drag(1, { a: 25, b: 45, c: 30 });
+    const [sizes] = commit.mock.calls[0] as [number[]];
+    expect(sizes[0]).toBe(10);
+    expect(sizes[1]).toBeCloseTo((90 * 45) / 75);
+    expect(sizes[2]).toBeCloseTo((90 * 30) / 75);
+  });
+
+  it("dragging a rail back out unfolds it", () => {
+    const commit = vi.fn();
+    const unfold = vi.fn();
+    render(
+      <TileGroup
+        {...props}
+        tiles={abc}
+        sizes={[30, 30, 40]}
+        drawnSizes={[45, 45, 10]}
+        railKeys={new Set(["c"])}
+        onSizesCommit={commit}
+        onUnfold={unfold}
+      />,
+    );
+    drag(1, { a: 45, b: 30, c: 25 });
+    expect(unfold).toHaveBeenCalledWith("c");
+    const [sizes] = commit.mock.calls[0] as [number[]];
+    expect(sizes[0]).toBe(30);
+    expect(sizes[1] + sizes[2]).toBeCloseTo(70);
+  });
 });
