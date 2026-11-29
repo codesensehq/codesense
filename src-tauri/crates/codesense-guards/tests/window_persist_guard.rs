@@ -5,8 +5,8 @@
 //!   except in the writer's own name constants. A literal is a string, raw, byte or C string,
 //!   in code or in any macro's tokens; a macro is a `concat!` (any path, nested ones
 //!   included) whose literals join into the name, a `stringify!` whose tokens spell it, or an
-//!   `include_str!` or `include_bytes!` whose file names it (or whose path isn't a literal the
-//!   guard can read).
+//!   `include_str!` or `include_bytes!` whose file names it (or whose path the guard can't
+//!   read: it reads a literal, or a `concat!` of literals and `env!("CARGO_MANIFEST_DIR")`).
 //! - **The writer's exemption is narrow.** In `windows/persist.rs` the name may appear only in
 //!   the private top-level constants of [`NAME_CONSTS`], and those may be used only inside the
 //!   private writer fns of [`WRITER_FNS`], which may return only the types in
@@ -99,6 +99,41 @@ fn is_template(stream: &TokenStream) -> bool {
     })
 }
 
+/// The file an include's argument names, for a source in `dir`: a literal relative to `dir`,
+/// or a `concat!` of literals and `env!("CARGO_MANIFEST_DIR")`, which is the nearest folder
+/// above `dir` holding a `Cargo.toml`. `None` for any other argument.
+fn include_path(dir: &Path, stream: &TokenStream) -> Option<PathBuf> {
+    if let Ok(path) = syn::parse2::<syn::LitStr>(stream.clone()) {
+        return Some(dir.join(path.value()));
+    }
+    let trees: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let [TokenTree::Ident(name), TokenTree::Punct(bang), TokenTree::Group(args)] = &trees[..]
+    else {
+        return None;
+    };
+    if name != "concat" || bang.as_char() != '!' {
+        return None;
+    }
+    let args: Vec<TokenTree> = args.stream().into_iter().collect();
+    let mut joined = String::new();
+    for part in args.split(|tree| matches!(tree, TokenTree::Punct(p) if p.as_char() == ',')) {
+        match part {
+            [] => {}
+            [TokenTree::Literal(literal)] => joined.push_str(&literal_text(literal)?),
+            [TokenTree::Ident(env), TokenTree::Punct(bang), TokenTree::Group(var)]
+                if env == "env"
+                    && bang.as_char() == '!'
+                    && var.stream().to_string() == "\"CARGO_MANIFEST_DIR\"" =>
+            {
+                let manifest = dir.ancestors().find(|d| d.join("Cargo.toml").is_file())?;
+                joined.push_str(&manifest.to_string_lossy());
+            }
+            _ => return None,
+        }
+    }
+    Some(PathBuf::from(joined))
+}
+
 /// What `stringify!` makes of `stream`, without the spaces it may put between tokens.
 fn spelled(stream: &TokenStream) -> String {
     stream.to_string().split_whitespace().collect()
@@ -182,17 +217,17 @@ impl Scan<'_> {
     }
 
     fn include(&mut self, span: Span, stream: &TokenStream) {
-        let Ok(path) = syn::parse2::<syn::LitStr>(stream.clone()) else {
-            if !is_template(stream) {
-                self.flag(span, "includes a path the guard can't read".to_owned());
-            }
+        if is_template(stream) {
+            return;
+        }
+        let Some(path) = self.dir.and_then(|dir| include_path(dir, stream)) else {
+            self.flag(span, "includes a path the guard can't read".to_owned());
             return;
         };
-        let file = self.dir.map(|dir| dir.join(path.value()));
-        let Some(bytes) = file.and_then(|file| std::fs::read(file).ok()) else {
+        let Ok(bytes) = std::fs::read(&path) else {
             self.flag(
                 span,
-                format!("includes {:?}, which the guard can't read", path.value()),
+                format!("includes {}, which the guard can't read", path.display()),
             );
             return;
         };
@@ -200,13 +235,13 @@ impl Scan<'_> {
         if names_windows_file(&content) {
             self.flag(
                 span,
-                format!("includes {:?}, which names the windows file", path.value()),
+                format!("includes {}, which names the windows file", path.display()),
             );
         }
         if self.window_code && names_layout_folder(&content) {
             self.flag(
                 span,
-                format!("includes {:?}, which names the Layout folder", path.value()),
+                format!("includes {}, which names the Layout folder", path.display()),
             );
         }
     }
@@ -496,6 +531,8 @@ fn planted_forms_are_caught() {
         r#"fn f() -> &'static [u8] { include_bytes!("included_name.txt") }"#,
         r#"fn f() -> &'static str { include_str!("missing.txt") }"#,
         r#"fn f() -> &'static str { include_str!(concat!(env!("OUT_DIR"), "/x")) }"#,
+        // A manifest-relative include is read, and caught when its file names it.
+        r#"fn f() -> &'static str { include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/window_persist/included_name.txt")) }"#,
     ];
     let dir = fixture_dir();
     for src in elsewhere {
@@ -570,6 +607,11 @@ fn test_code_and_other_folders_pass() {
     assert!(
         violations("lib.rs", template).is_empty(),
         "a template's include path is built where it is called"
+    );
+    let manifest = r#"const T: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/window_persist/layouts_join.rs"));"#;
+    assert!(
+        violations_in("lib.rs", manifest, Some(&fixture_dir())).is_empty(),
+        "a manifest-relative include the guard can read passes when its file names neither"
     );
     let plain = r#"const T: &str = include_str!("layouts_join.rs");"#;
     assert!(
