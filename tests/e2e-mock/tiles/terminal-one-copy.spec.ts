@@ -150,6 +150,34 @@ const placeBeside = (page: Page, key: string, beside: string, side: "before" | "
     [STORE, TEAM_KEY, key, beside, side] as const,
   );
 
+/** Where each mounted tile host is: in the terminal section, or over the content area. */
+const hostPlaces = (page: Page) =>
+  page.evaluate(() =>
+    [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
+      el.closest('[data-testid="terminal-section"]')
+        ? "section"
+        : el.closest('[data-testid="workbench-viewer-region"]')
+          ? "content"
+          : "elsewhere",
+    ),
+  );
+
+const setTerminalVisible = (page: Page, visible: boolean) =>
+  page.evaluate((v) => window.__stores!.useViewerStore.getState().setTerminalVisible(v), visible);
+
+test("one tile host mounts, in the terminal section while it shows and over the content area while it is hidden @p0", async ({
+  page,
+}) => {
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  for (const visible of [true, false, true]) {
+    await setTerminalVisible(page, visible);
+    await expect.poll(() => hostPlaces(page)).toEqual([visible ? "section" : "content"]);
+  }
+  expect(await displaysOutsideHost(page)).toBe(0);
+});
+
 test("a terminal moved into a tile keeps its one display and its session @p0", async ({ page }) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
@@ -162,7 +190,8 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   await markDisplay(page);
   expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
 
-  // The tile host draws the workspaces: no terminal display mounts outside it.
+  // One tile host draws the workspaces: no terminal display mounts outside it.
+  expect(await hostPlaces(page)).toEqual(["section"]);
   expect(await displaysOutsideHost(page)).toBe(0);
 
   const beside = { beside: CONTENT_WS, axis: "row", side: "after" };
@@ -244,6 +273,7 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   }
   await write(page, "after the gestures\r\n");
   await expect.poll(() => textOf(page)).toContain("after the gestures");
+  expect(await hostPlaces(page)).toEqual(["section"]);
   expect(await displaysOutsideHost(page)).toBe(0);
 
   // Its tile tab's × with a job running asks first, naming the job; Cancel keeps it all.
