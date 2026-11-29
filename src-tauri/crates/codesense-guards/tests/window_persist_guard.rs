@@ -1,12 +1,19 @@
 // SPDX-License-Identifier: MIT
 //! `windows.json` has one writer, and no window code copies a Layout.
 //!
-//! - **One writer.** Any literal or macro that can produce `windows.json` is a violation,
-//!   except in the writer's own name constants. A literal is any string, raw, byte, C string,
-//!   char or byte char literal, in code or in a macro's tokens. Every macro is judged on each of
-//!   its literals and on all of them joined (`concat!` by any path, nested or not, and
-//!   `format!("{}{}", "windows", ".json")` alike), a `stringify!` on the tokens it spells, and
-//!   an `include!`, `include_str!` or `include_bytes!` on the text of the file it names. The
+//! - **One writer.** Any literal or macro that can produce `windows.json`, in any case, is a
+//!   violation, except in the writer's own name constants. A literal is any string, raw, byte,
+//!   C string, char or byte char literal, in code or in a macro's tokens. Every macro is judged
+//!   on each of its literals and on all of them joined (`concat!` by any path, nested or not,
+//!   and `format!("{}{}", "windows", ".json")` alike), a `stringify!` on the tokens it spells,
+//!   and an `include!`, `include_str!` or `include_bytes!` on the text of the file it names. A
+//!   format macro (`format!`, `format_args!`, `write!`, the `print!` and `panic!` families and
+//!   the log levels) is also judged with its literal arguments put in their placeholders, so
+//!   `format!("{}.json", "windows")` and `format!("{s}.json", s = "windows")` count. A call of a
+//!   `macro_rules!` defined in the same file is judged on its literals joined before and after
+//!   each arm body's, and on that body with each `$` fragment bound, in order, to the call's
+//!   literals and scanned like any macro's tokens, so `json_name!("windows")` with a body
+//!   `concat!($s, ".json")` or `format!("{}.json", $s)` counts. The
 //!   guard reads that file where rustc does: a literal is relative to the scanned file, and
 //!   `env!("CARGO_MANIFEST_DIR")` in a `concat!` of literals is the scanned file's crate, one of
 //!   the source roots' crates (never the nearest `Cargo.toml`). An include whose path it can't
@@ -25,6 +32,13 @@
 //!   the `log::` ones, since each could hand the name out. So a `pub` constant, a re-export, a
 //!   path fn or a format string that hands the name or a path built from it out of the writer
 //!   fns is a violation.
+//! - **The writer's module tree has its rules but not its exemption.** A file module of the
+//!   writer (what a `mod` in it loads, by rustc's path rules, `#[path]` ones included, and what
+//!   those load in turn) and any text the writer or such a module includes may not name
+//!   `windows.json` or use a name constant by any path (`super::FILE_NAME`,
+//!   `crate::windows::persist::FILE_NAME`, a `use` alias), not even in a fn named like a writer
+//!   fn: the exemption is only in `windows/persist.rs`. Such a module, a journal say, may do
+//!   anything else, and reaches `windows.json` only by calling the writer's fns.
 //! - **No Layout copy.** Nothing under `windows/` names the Layout folder (`config/layouts`,
 //!   owned by the Layout store): any literal, macro output or included word with a path segment
 //!   `layouts` (any case, `\` read as `/`, so `./layouts`, `config//layouts` and
@@ -35,12 +49,16 @@
 //! who sets out to hide a second writer: review covers that. Its rules are simple and
 //! conservative, and a false positive is fixed at the site. What it still can't see:
 //!
-//! - a name built at runtime (from chars, bytes, a split, an env var or a file read);
+//! - a name built at runtime (from chars, bytes, a split, an env var or a file read) or put
+//!   together from separate literals (`d.join("windows").with_extension("json")`, or
+//!   `let stem = "windows";` then `format!("{stem}.json")`);
+//! - a name substituted from a value that isn't a literal: a format argument or a macro
+//!   argument that is a variable, a constant or another macro's output;
 //! - what a writer fn hands out through an argument, a closure or a field of its return value,
 //!   and what the sink it passes the path to does with it;
 //! - code a macro expands to beyond its tokens: a proc macro or derive, or a `macro_rules!`
-//!   defined in another file whose body names the constants, called in the writer file outside
-//!   its writer fns;
+//!   defined in another file, whether its body names the constants (called in the writer file
+//!   outside its writer fns) or joins its arguments into the name;
 //! - a `log` module of the crate's own that shadows the `log` crate in the writer fns;
 //! - a `cfg_attr` nested in another `cfg_attr`, and the includes of an included file, whose
 //!   text is read but not parsed.
@@ -100,11 +118,37 @@ const ITEM_KEYWORDS: [&str; 13] = [
     "extern",
 ];
 
+/// The macros whose first lone string literal is a format string.
+const FORMAT_MACROS: [&str; 17] = [
+    "format",
+    "format_args",
+    "write",
+    "writeln",
+    "print",
+    "println",
+    "eprint",
+    "eprintln",
+    "panic",
+    "unreachable",
+    "todo",
+    "unimplemented",
+    "trace",
+    "debug",
+    "info",
+    "warn",
+    "error",
+];
+
+/// What a value the guard can't read becomes in a placeholder, so no name is made up around it.
+const UNKNOWN: &str = "\0";
+
 /// The window code that may never name the Layout folder.
 const WINDOWS_DIR: &str = "windows/";
 
+/// Whether `text` names the file in any case: case-insensitive volumes open `Windows.json` as
+/// the same file.
 fn names_windows_file(text: &str) -> bool {
-    text.contains("windows.json")
+    text.to_ascii_lowercase().contains("windows.json")
 }
 
 /// Whether `text` has a path segment `layouts` (any case, `\` read as `/`). Empty and `.`
@@ -139,17 +183,198 @@ fn literal_text(token: &proc_macro2::Literal) -> Option<String> {
     lit_text(&syn::Lit::new(token.clone()))
 }
 
-/// Every literal in `stream`, groups and nested macros included, joined.
-fn joined_literals(stream: TokenStream) -> String {
-    let mut out = String::new();
+/// Every literal in `stream`, groups and nested macros included, in order.
+fn literal_tokens(stream: TokenStream) -> Vec<proc_macro2::Literal> {
+    let mut out = vec![];
     for tree in stream {
         match tree {
-            TokenTree::Group(group) => out.push_str(&joined_literals(group.stream())),
-            TokenTree::Literal(literal) => out.extend(literal_text(&literal)),
+            TokenTree::Group(group) => out.extend(literal_tokens(group.stream())),
+            TokenTree::Literal(literal) => out.push(literal),
             TokenTree::Ident(_) | TokenTree::Punct(_) => {}
         }
     }
     out
+}
+
+/// Every literal in `stream`, groups and nested macros included, joined.
+fn joined_literals(stream: TokenStream) -> String {
+    literal_tokens(stream)
+        .iter()
+        .filter_map(literal_text)
+        .collect()
+}
+
+fn is_comma(tree: &TokenTree) -> bool {
+    matches!(tree, TokenTree::Punct(p) if p.as_char() == ',')
+}
+
+/// An argument's text when it is one literal, else [`UNKNOWN`].
+fn argument(tokens: &[TokenTree]) -> String {
+    match tokens {
+        [TokenTree::Literal(literal)] => {
+            literal_text(literal).unwrap_or_else(|| UNKNOWN.to_owned())
+        }
+        _ => UNKNOWN.to_owned(),
+    }
+}
+
+/// What a format macro's tokens make: its format string, the first argument that is a lone
+/// string literal, with each placeholder (`{}`, `{0}`, `{name}`) replaced by its argument.
+/// `None` when the tokens hold no format string.
+fn formatted(stream: &TokenStream) -> Option<String> {
+    let trees: Vec<TokenTree> = stream.clone().into_iter().collect();
+    let args: Vec<&[TokenTree]> = trees.split(is_comma).collect();
+    let (at, template) = args.iter().enumerate().find_map(|(i, arg)| match *arg {
+        [TokenTree::Literal(literal)] => match syn::Lit::new(literal.clone()) {
+            syn::Lit::Str(template) => Some((i, template.value())),
+            _ => None,
+        },
+        _ => None,
+    })?;
+    let mut positional = vec![];
+    let mut named = BTreeMap::new();
+    for arg in &args[at + 1..] {
+        match *arg {
+            [TokenTree::Ident(name), TokenTree::Punct(eq), value @ ..]
+                if eq.as_char() == '=' && eq.spacing() == proc_macro2::Spacing::Alone =>
+            {
+                named.insert(name.to_string(), argument(value));
+            }
+            value => positional.push(argument(value)),
+        }
+    }
+    let mut out = String::new();
+    let mut next = 0;
+    let mut chars = template.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '{' | '}' if chars.peek() == Some(&c) => {
+                chars.next();
+                out.push(c);
+            }
+            '{' => {
+                let spec: String = chars.by_ref().take_while(|c| *c != '}').collect();
+                let (arg, format) = spec.split_once(':').unwrap_or((spec.as_str(), ""));
+                // A `.*` precision takes the next positional argument before the value.
+                if format.contains(".*") {
+                    next += 1;
+                }
+                let value = if arg.is_empty() {
+                    next += 1;
+                    positional.get(next - 1)
+                } else if let Ok(index) = arg.parse::<usize>() {
+                    positional.get(index)
+                } else {
+                    named.get(arg)
+                };
+                out.push_str(value.map_or(UNKNOWN, String::as_str));
+            }
+            c => out.push(c),
+        }
+    }
+    Some(out)
+}
+
+/// The arm bodies of every `macro_rules!` a file defines, by name: as items, or in another
+/// macro's tokens.
+#[derive(Default)]
+struct LocalMacros(BTreeMap<String, Vec<TokenStream>>);
+
+/// Records the bodies of `arms`, each the group after a `=>`, as `name`'s.
+fn define_rules(macros: &mut LocalMacros, name: String, arms: TokenStream) {
+    let trees: Vec<TokenTree> = arms.into_iter().collect();
+    let bodies = macros.0.entry(name).or_default();
+    for arm in trees.windows(3) {
+        if let [TokenTree::Punct(eq), TokenTree::Punct(gt), TokenTree::Group(body)] = arm {
+            if eq.as_char() == '=' && gt.as_char() == '>' {
+                bodies.push(body.stream());
+            }
+        }
+    }
+}
+
+/// Records each `macro_rules! name { .. }` in `stream`, nested ones included.
+fn nested_rules(macros: &mut LocalMacros, stream: TokenStream) {
+    let trees: Vec<TokenTree> = stream.into_iter().collect();
+    for (i, tree) in trees.iter().enumerate() {
+        if let TokenTree::Group(group) = tree {
+            nested_rules(macros, group.stream());
+        }
+        let window = &trees[i..trees.len().min(i + 4)];
+        if let [rules, bang, TokenTree::Ident(name), TokenTree::Group(arms)] = window {
+            if matches!(rules, TokenTree::Ident(rules) if rules == "macro_rules")
+                && matches!(bang, TokenTree::Punct(bang) if bang.as_char() == '!')
+            {
+                define_rules(macros, name.to_string(), arms.stream());
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for LocalMacros {
+    fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+        if let Some(name) = item
+            .ident
+            .as_ref()
+            .filter(|_| item.mac.path.is_ident("macro_rules"))
+        {
+            define_rules(self, name.to_string(), item.mac.tokens.clone());
+        }
+        visit::visit_item_macro(self, item);
+    }
+
+    fn visit_macro(&mut self, mac: &'ast syn::Macro) {
+        nested_rules(self, mac.tokens.clone());
+    }
+}
+
+/// `body` with each `$` fragment replaced by the call's literal in `args` it binds to, in
+/// order of first use, or by an [`UNKNOWN`] one past them.
+fn bind(body: TokenStream, args: &[proc_macro2::Literal], bound: &mut Vec<String>) -> TokenStream {
+    let trees: Vec<TokenTree> = body.into_iter().collect();
+    let mut out = vec![];
+    let mut i = 0;
+    while i < trees.len() {
+        match (&trees[i], trees.get(i + 1)) {
+            (TokenTree::Punct(dollar), Some(TokenTree::Ident(fragment)))
+                if dollar.as_char() == '$' && fragment != "crate" =>
+            {
+                let fragment = fragment.to_string();
+                let at = match bound.iter().position(|b| *b == fragment) {
+                    Some(at) => at,
+                    None => {
+                        bound.push(fragment);
+                        bound.len() - 1
+                    }
+                };
+                let literal = args
+                    .get(at)
+                    .cloned()
+                    .unwrap_or_else(|| proc_macro2::Literal::string(UNKNOWN));
+                out.push(TokenTree::Literal(literal));
+                i += 1;
+            }
+            (TokenTree::Group(group), _) => {
+                let mut inner =
+                    proc_macro2::Group::new(group.delimiter(), bind(group.stream(), args, bound));
+                inner.set_span(group.span());
+                out.push(TokenTree::Group(inner));
+            }
+            (tree, _) => out.push(tree.clone()),
+        }
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
+/// What a call with `call` tokens of a local `macro_rules!` arm with `body` may make: the
+/// call's literals joined before and after the body's, and the body with its fragments bound.
+fn expansion(body: &TokenStream, call: &TokenStream) -> ([String; 2], TokenStream) {
+    let args = literal_tokens(call.clone());
+    let theirs: String = args.iter().filter_map(literal_text).collect();
+    let own = joined_literals(body.clone());
+    let bound = bind(body.clone(), &args, &mut vec![]);
+    ([format!("{theirs}{own}"), format!("{own}{theirs}")], bound)
 }
 
 /// `path` with `.` dropped and each `..` taken back, without touching the disk.
@@ -255,6 +480,8 @@ struct Tree {
     crates: Vec<PathBuf>,
     /// Every `.rs` file scanned, by its path, with its label.
     files: BTreeMap<PathBuf, String>,
+    /// The writer and the files in its module tree, which get its rules.
+    writer_tree: BTreeSet<PathBuf>,
 }
 
 /// A `mod name;` or an `include!` that loads another file.
@@ -479,6 +706,28 @@ fn test_only(loads: &[Load], files: &BTreeMap<PathBuf, String>) -> BTreeSet<Path
     }
 }
 
+/// The writer and every file it loads, by `mod` (every candidate rustc may pick) or
+/// `include!`, and what those load in turn.
+fn writer_tree(loads: &[Load], files: &BTreeMap<PathBuf, String>) -> BTreeSet<PathBuf> {
+    let mut found: BTreeSet<PathBuf> = files
+        .iter()
+        .filter(|(_, label)| *label == WRITER)
+        .map(|(path, _)| path.clone())
+        .collect();
+    loop {
+        let more: BTreeSet<PathBuf> = loads
+            .iter()
+            .filter(|load| found.contains(&normal(&load.from)))
+            .flat_map(|load| load.to.iter().map(|to| normal(to)))
+            .filter(|to| files.contains_key(to) && !found.contains(to))
+            .collect();
+        if more.is_empty() {
+            return found;
+        }
+        found.extend(more);
+    }
+}
+
 /// What the production `#[path]` modules in `loads` (of the file `label`) load that the scan
 /// can't vouch for: a file it doesn't scan, the writer a second time, or, from window code, a
 /// file outside window code.
@@ -527,6 +776,13 @@ struct Scan<'a> {
     crates: &'a [PathBuf],
     /// Whether this file is the writer, whose name constants may name `windows.json`.
     writer: bool,
+    /// Whether this file is the writer or in its module tree, where the name constants may be
+    /// used only in the writer's writer fns.
+    writer_tree: bool,
+    /// The `macro_rules!` this file defines.
+    local_macros: &'a LocalMacros,
+    /// Whether the scan is in a local macro's body bound to a call's literals.
+    expanding: bool,
     /// Whether this file is window code, which may never name the Layout folder.
     window_code: bool,
     context: Context,
@@ -552,7 +808,7 @@ impl Scan<'_> {
         if !exempt && names_windows_file(text) {
             self.flag(span, format!("{text:?} names the windows file"));
         }
-        if self.writer && self.context != Context::WriterFn {
+        if self.writer_tree && self.context != Context::WriterFn {
             if let Some(name) = NAME_CONSTS.iter().find(|name| text.contains(*name)) {
                 self.flag(
                     span,
@@ -566,7 +822,7 @@ impl Scan<'_> {
     }
 
     fn ident(&mut self, ident: &proc_macro2::Ident) {
-        if self.writer
+        if self.writer_tree
             && self.context != Context::WriterFn
             && NAME_CONSTS.iter().any(|n| ident == n)
         {
@@ -581,6 +837,25 @@ impl Scan<'_> {
     fn macro_call(&mut self, name: &str, span: Span, stream: &TokenStream) {
         let joined = joined_literals(stream.clone());
         self.text(span, &joined);
+        if FORMAT_MACROS.contains(&name) {
+            if let Some(text) = formatted(stream) {
+                self.text(span, &text);
+            }
+        }
+        // One level: a local macro called in a bound body is judged on its tokens alone.
+        let local_macros = self.local_macros;
+        for body in local_macros.0.get(name).into_iter().flatten() {
+            if self.expanding {
+                break;
+            }
+            let (joined, bound) = expansion(body, stream);
+            for text in joined {
+                self.text(span, &text);
+            }
+            let outer = std::mem::replace(&mut self.expanding, true);
+            Scan::tokens(self, bound);
+            self.expanding = outer;
+        }
         match name {
             "stringify" => {
                 let spelled = spelled(stream);
@@ -619,6 +894,14 @@ impl Scan<'_> {
                 span,
                 format!("includes {}, which names the windows file", path.display()),
             );
+        }
+        if self.writer_tree {
+            if let Some(name) = NAME_CONSTS.iter().find(|name| content.contains(*name)) {
+                self.flag(
+                    span,
+                    format!("includes {}, which reaches `{name}`", path.display()),
+                );
+            }
         }
         if self.window_code && text_names_layout_folder(&content) {
             self.flag(
@@ -847,11 +1130,17 @@ fn violations_in(label: &str, src: &str, file: Option<&Path>, tree: &Tree) -> Ve
     if names_test(&syntax.attrs) {
         return vec![];
     }
+    let mut local_macros = <LocalMacros as Default>::default();
+    local_macros.visit_file(&syntax);
     let mut scan = Scan {
         label,
         dir: file.and_then(Path::parent),
         crates: &tree.crates,
         writer: label == WRITER,
+        writer_tree: label == WRITER
+            || file.is_some_and(|file| tree.writer_tree.contains(&normal(file))),
+        local_macros: &local_macros,
+        expanding: false,
         window_code: label.starts_with(WINDOWS_DIR),
         context: Context::Other,
         depth: 0,
@@ -879,7 +1168,7 @@ fn only_persist_writes_windows_json_and_no_window_code_names_a_layout_file() {
     for root in &roots {
         rust_files(root, &mut paths);
     }
-    let tree = Tree {
+    let mut tree = Tree {
         crates: roots
             .iter()
             .filter_map(|root| root.parent())
@@ -889,6 +1178,7 @@ fn only_persist_writes_windows_json_and_no_window_code_names_a_layout_file() {
             .iter()
             .map(|path| (normal(path), guard_support::source_label(path)))
             .collect(),
+        writer_tree: BTreeSet::new(),
     };
     let sources: Vec<(PathBuf, String, String)> = tree
         .files
@@ -907,6 +1197,7 @@ fn only_persist_writes_windows_json_and_no_window_code_names_a_layout_file() {
         }
     }
     let tests = test_only(&all, &tree.files);
+    tree.writer_tree = writer_tree(&all, &tree.files);
     let mut found = vec![];
     let mut saw_writer = false;
     for (path, label, src) in &sources {
@@ -947,6 +1238,7 @@ fn fixture_tree() -> Tree {
             .into_iter()
             .map(|(name, label)| (normal(&dir.join(name)), label.to_owned()))
             .collect(),
+        writer_tree: BTreeSet::new(),
     }
 }
 
@@ -985,6 +1277,23 @@ fn planted_forms_are_caught() {
         r#"fn f() -> &'static str { concat!("windows", '.', "json") }"#,
         r#"fn f() -> String { format!("{}{}", "windows", ".json") }"#,
         r#"fn f() -> Vec<u8> { vec![b'w', b'i', b'n', b'd', b'o', b'w', b's', b'.', b'j', b's', b'o', b'n'] }"#,
+        // Any case.
+        r#"fn f() -> &'static str { "Windows.JSON" }"#,
+        r#"fn f() -> &'static str { concat!("WINDOWS", ".json") }"#,
+        // Literal arguments put in a format string's placeholders.
+        r#"fn f() -> String { format!("{}.json", "windows") }"#,
+        r#"fn f() -> String { format!("{stem}.json", stem = "windows") }"#,
+        r#"fn f() -> String { format!("{1}{0}", ".json", "windows") }"#,
+        r#"fn f() -> String { format!("{:.*}.json", 7, "windows") }"#,
+        r#"fn f(o: &mut String) { let _ = std::fmt::Write::write_fmt(o, format_args!("{}.json", "windows")); }"#,
+        r#"fn f(o: &mut String) { let _ = write!(o, "{}.json", "windows"); }"#,
+        r#"fn f() { println!("{}.json", "windows"); }"#,
+        r#"fn f() { log::warn!(target: "x", "{}.json", "windows"); }"#,
+        // A same-file `macro_rules!` that joins its arguments with its body.
+        r#"macro_rules! json_name { ($s:literal) => { concat!($s, ".json") }; } fn f() -> &'static str { json_name!("windows") }"#,
+        r#"macro_rules! stem { ($s:literal) => { concat!("windows", $s) }; } fn f() -> &'static str { stem!(".json") }"#,
+        r#"macro_rules! name { ($a:literal, $b:literal) => { concat!($a, ".", $b) }; } fn f() -> &'static str { name!("windows", "json") }"#,
+        r#"fn f() -> String { macro_rules! named { ($s:expr) => { format!("{}.json", $s) }; } named!("windows") }"#,
         // Byte, C and raw strings, in code and in a macro's tokens.
         r#"fn f() -> &'static [u8] { b"windows.json" }"#,
         r#"fn f() -> &'static std::ffi::CStr { c"windows.json" }"#,
@@ -1132,6 +1441,7 @@ fn a_decoy_cargo_toml_never_moves_the_manifest_dir() {
     let known = Tree {
         crates: vec![normal(&base)],
         files: BTreeMap::new(),
+        writer_tree: BTreeSet::new(),
     };
     let in_the_crate = violations_in("commands/other.rs", src, Some(file.as_path()), &known);
     let unknown = <Tree as Default>::default();
@@ -1144,6 +1454,103 @@ fn a_decoy_cargo_toml_never_moves_the_manifest_dir() {
     assert!(
         !in_no_crate.is_empty(),
         "a source in no known crate has no manifest dir the guard can read"
+    );
+}
+
+#[test]
+fn the_writers_module_tree_gets_its_rules_without_its_exemption() {
+    let base = std::env::temp_dir().join(format!("window-persist-tree-{}", std::process::id()));
+    let src = base.join("src");
+    let name = r#"const FILE_NAME: &str = "windows.json"; const BAK_NAME: &str = "windows.json.bak"; const TMP_PREFIXES: [&str; 1] = [".windows.json."];"#;
+    let sources = [
+        (
+            "windows/persist.rs",
+            format!("{name} mod journal; mod alias; mod by_crate; mod globbed; mod writer_fn; mod clean;"),
+        ),
+        // A child module may read its parent's private constants; the guard may not let it.
+        (
+            "windows/persist/journal.rs",
+            "pub(crate) fn write_journal(d: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> { std::fs::write(d.join(super::FILE_NAME), bytes) }".to_owned(),
+        ),
+        (
+            "windows/persist/alias.rs",
+            "use super::BAK_NAME as NAME; pub(crate) fn bak(d: &std::path::Path) -> std::path::PathBuf { d.join(NAME) }".to_owned(),
+        ),
+        (
+            "windows/persist/by_crate.rs",
+            "pub(crate) fn tmp(n: &str) -> bool { crate::windows::persist::TMP_PREFIXES.iter().any(|p| n.starts_with(p)) }".to_owned(),
+        ),
+        (
+            "windows/persist/globbed.rs",
+            r#"use super::*; pub(crate) fn name() -> String { format!("{FILE_NAME}") }"#.to_owned(),
+        ),
+        // A writer fn's name grants nothing outside the writer.
+        (
+            "windows/persist/writer_fn.rs",
+            "fn write_windows_file(d: &std::path::Path) -> bool { d.join(super::FILE_NAME).exists() }".to_owned(),
+        ),
+        // A module that names neither passes, and what it loads is in the tree too.
+        (
+            "windows/persist/clean.rs",
+            r#"mod deep; pub(crate) fn journal_path(d: &std::path::Path) -> std::path::PathBuf { d.join("journal.log") }"#.to_owned(),
+        ),
+        (
+            "windows/persist/clean/deep.rs",
+            "pub(crate) fn len() -> usize { super::super::FILE_NAME.len() }".to_owned(),
+        ),
+    ];
+    for (path, text) in &sources {
+        let path = src.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+    }
+    std::fs::write(
+        src.join("windows/persist/body.in"),
+        "fn write_journal(d: &std::path::Path) { let _ = std::fs::write(d.join(FILE_NAME), b\"\"); }",
+    )
+    .unwrap();
+    let files: BTreeMap<PathBuf, String> = sources
+        .iter()
+        .map(|(path, _)| (normal(&src.join(path)), (*path).to_owned()))
+        .collect();
+    let mut all = vec![];
+    for (path, text) in &sources {
+        all.extend(loads(
+            &normal(&src.join(path)),
+            &syn::parse_file(text).unwrap(),
+        ));
+    }
+    let tree = Tree {
+        crates: vec![normal(&base)],
+        writer_tree: writer_tree(&all, &files),
+        files,
+    };
+    let found: BTreeMap<&str, Vec<String>> = sources
+        .iter()
+        .map(|(path, text)| {
+            let file = src.join(path);
+            (
+                *path,
+                violations_in(path, text, Some(file.as_path()), &tree),
+            )
+        })
+        .collect();
+    // Text the writer includes gets the rules too.
+    let writer = src.join(WRITER);
+    let included = violations_in(
+        WRITER,
+        &format!(r#"{name} include!("persist/body.in");"#),
+        Some(writer.as_path()),
+        &tree,
+    );
+    std::fs::remove_dir_all(&base).unwrap();
+    for (path, found) in &found {
+        let clean = ["windows/persist.rs", "windows/persist/clean.rs"].contains(path);
+        assert_eq!(found.is_empty(), clean, "{path}: {found:?}");
+    }
+    assert!(
+        !included.is_empty(),
+        "an include whose text uses `FILE_NAME`"
     );
 }
 
@@ -1220,6 +1627,24 @@ fn test_code_and_other_folders_pass() {
     assert!(
         violations("lib.rs", joined).is_empty(),
         "joined literals that never spell the name pass"
+    );
+    let substituted = r#"macro_rules! json_name { ($s:literal) => { concat!($s, ".json") }; }
+        fn f(n: u32) -> [String; 3] { [format!("windows{}.json", n), format!("{}.json", "window"), json_name!("panes").to_owned()] }"#;
+    assert!(
+        violations("lib.rs", substituted).is_empty(),
+        "a runtime value never completes the name, nor literals that substitute to another"
+    );
+    let cased =
+        r#"fn f() -> bool { cfg!(target_os = "windows") && !"Windows JSON export".is_empty() }"#;
+    assert!(
+        violations("lib.rs", cased).is_empty(),
+        "the word Windows alone passes"
+    );
+    let own_name =
+        r#"pub const FILE_NAME: &str = "disconnect.log"; fn f() -> &'static str { FILE_NAME }"#;
+    assert!(
+        violations("commands/disconnect_log.rs", own_name).is_empty(),
+        "a `FILE_NAME` outside the writer's module tree is another file's"
     );
     let rules = r#"macro_rules! label { ($x:expr) => { format!("pane-{}", $x) }; }"#;
     assert!(
