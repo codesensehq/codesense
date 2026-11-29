@@ -249,6 +249,60 @@ fn remote_launches_follow_the_same_rule() {
     assert_eq!(row.meta.launched_by.as_deref(), Some("lead"));
 }
 
+/// The Foreman spans work items: an agent it launches, locally, remotely or in a tab it
+/// opened, mints a work item of its own, and a worker inside that item inherits it.
+#[test]
+fn an_agent_the_foreman_launches_mints_and_its_worker_inherits() {
+    let state = DashboardLaunchState::new(16);
+    launch_agent(&state, "foreman", "s-foreman", by(None));
+    let foreman_revision = format!("{}@1", crate::verbs::foreman_launch::FOREMAN_KEY);
+    state.set_agent_revision_if_absent("foreman", foreman_revision);
+    let foreman = state.work_item("foreman").expect("a person's Foreman launch mints");
+    let fresh = |handle: &str| {
+        let id = state.work_item(handle).unwrap_or_else(|| panic!("{handle} minted nothing"));
+        assert_ne!(id, foreman, "{handle} mints its own work item");
+        id
+    };
+
+    // A local launch by the Foreman, and its lead's worker.
+    launch_agent(&state, "story-lead", "s-story-lead", by(Some("s-foreman")));
+    let story = fresh("story-lead");
+    launch_agent(&state, "story-lead#dev", "s-dev", by(Some("s-story-lead")));
+    assert_eq!(state.work_item("story-lead#dev"), Some(story.clone()), "a worker inherits");
+    assert_eq!(
+        state.work_item_lead("story-lead#dev"),
+        lead_of(&story, Some("s-story-lead"), "story-lead", "story-lead"),
+        "the Foreman's lead leads its own work item"
+    );
+
+    // A tab the Foreman opened that then runs a named agent, and one its lead opened.
+    state.register_opened_tab("foreman-tab", "s-foreman-tab", Some("s-foreman"));
+    state.set_agent_revision_if_absent("foreman-tab", "acme/dev/worker@1".into());
+    let tab = fresh("foreman-tab");
+    state.register_opened_tab("story-tab", "s-story-tab", Some("s-story-lead"));
+    state.set_agent_revision_if_absent("story-tab", "acme/dev/worker@1".into());
+    assert_eq!(state.work_item("story-tab"), Some(story.clone()), "its lead's tab inherits");
+
+    // A remote agent the Foreman launches, and one its lead launches.
+    let mut remote = roster_remote_record("remote-lead", "rs-1", "1", true);
+    remote.identity.launched_by = Some("foreman".into());
+    state.reserve_remote_shell(remote).unwrap();
+    let remote = fresh("remote-lead");
+    let mut worker = roster_remote_record("remote-worker", "rs-2", "1", true);
+    worker.request_id = uuid::Uuid::new_v4();
+    worker.identity.launched_by = Some("story-lead".into());
+    state.reserve_remote_shell(worker).unwrap();
+    assert_eq!(state.work_item("remote-worker"), Some(story.clone()), "its lead's remote worker inherits");
+
+    // A plain shell the Foreman opens still gets none.
+    state.register_opened_tab("foreman-shell", "s-foreman-shell", Some("s-foreman"));
+    assert_eq!(state.work_item("foreman-shell"), None);
+
+    let all = [&foreman, &story, &tab, &remote];
+    let distinct: std::collections::HashSet<_> = all.iter().collect();
+    assert_eq!(distinct.len(), all.len(), "each Foreman launch mints its own");
+}
+
 #[test]
 fn a_work_item_is_not_something_a_remote_launcher_says() {
     let identity = crate::commands::pty_layout::RemoteLaunchIdentity {
