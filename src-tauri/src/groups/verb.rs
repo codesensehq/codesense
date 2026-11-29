@@ -216,7 +216,9 @@ pub trait TileVerb {
     fn target(args: &Self::Args) -> Option<&VerbTarget>;
 
     /// The kit ops that carry out `args` on `head` (`None` for a group that doesn't exist or
-    /// was deleted) in the window labelled `window`, or the reply that refuses them.
+    /// was deleted) in the window labelled `window`, or the reply that refuses them. It returns
+    /// at least one op: the store refuses an empty write, which [`dispatch`] answers as
+    /// `validation`, so a verb with nothing to change returns its own [`Reply`] instead.
     fn reduce(
         head: Option<&SavedNode>,
         args: &Self::Args,

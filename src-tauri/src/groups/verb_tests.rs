@@ -9,6 +9,7 @@ use crate::groups::ops::parse_op;
 use crate::groups::shape::OwnerKind;
 use crate::windows::registry::test_host::Recorder;
 use crate::windows::target::MainOnly;
+use proc_macro2::{Delimiter, TokenStream, TokenTree};
 use serde_json::json;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -458,9 +459,170 @@ fn production_sources() -> Vec<(PathBuf, String)> {
     out
 }
 
-/// `text` up to its first `#[cfg(test)]`, where a module's tests start.
-fn before_tests(text: &str) -> &str {
-    text.find("#[cfg(test)]").map_or(text, |at| &text[..at])
+/// One token of a source file, flattened: a group shows as its open and close delimiters.
+#[derive(Debug, PartialEq)]
+enum Tok {
+    Ident(String),
+    Punct(char),
+    Literal,
+}
+
+fn is_cfg_test(tree: Option<&TokenTree>) -> bool {
+    matches!(tree, Some(TokenTree::Group(group))
+        if group.delimiter() == Delimiter::Bracket
+            && group.stream().to_string().replace(' ', "") == "cfg(test)")
+}
+
+fn flatten(stream: TokenStream, out: &mut Vec<Tok>) {
+    let trees: Vec<TokenTree> = stream.into_iter().collect();
+    let mut i = 0;
+    while i < trees.len() {
+        if matches!(&trees[i], TokenTree::Punct(p) if p.as_char() == '#')
+            && is_cfg_test(trees.get(i + 1))
+        {
+            // Skip the item: its other attributes, then up to its first `;` or block.
+            i += 2;
+            while i < trees.len() {
+                let end = match &trees[i] {
+                    TokenTree::Punct(p) => p.as_char() == ';',
+                    TokenTree::Group(group) => group.delimiter() == Delimiter::Brace,
+                    _ => false,
+                };
+                i += 1;
+                if end {
+                    break;
+                }
+            }
+            continue;
+        }
+        match &trees[i] {
+            TokenTree::Ident(ident) => out.push(Tok::Ident(ident.to_string())),
+            TokenTree::Punct(p) => out.push(Tok::Punct(p.as_char())),
+            TokenTree::Literal(_) => out.push(Tok::Literal),
+            TokenTree::Group(group) => {
+                let (open, close) = match group.delimiter() {
+                    Delimiter::Brace => (Some('{'), Some('}')),
+                    Delimiter::Parenthesis => (Some('('), Some(')')),
+                    Delimiter::Bracket => (Some('['), Some(']')),
+                    Delimiter::None => (None, None),
+                };
+                out.extend(open.map(Tok::Punct));
+                flatten(group.stream(), out);
+                out.extend(close.map(Tok::Punct));
+            }
+        }
+        i += 1;
+    }
+}
+
+/// The tokens of `text` that a normal build compiles: every `#[cfg(test)]` item is left out,
+/// wherever it is, and a file that is `#![cfg(test)]` as a whole has none.
+fn production_tokens(text: &str) -> Vec<Tok> {
+    let stream: TokenStream = text.parse().expect("the source tokenizes");
+    let trees: Vec<TokenTree> = stream.clone().into_iter().collect();
+    // The file's inner attributes lead it: `#`, `!`, `[…]` each.
+    for attr in trees.chunks(3) {
+        let inner = matches!(&attr[0], TokenTree::Punct(p) if p.as_char() == '#')
+            && matches!(attr.get(1), Some(TokenTree::Punct(p)) if p.as_char() == '!');
+        if !inner {
+            break;
+        }
+        if is_cfg_test(attr.get(2)) {
+            return Vec::new();
+        }
+    }
+    let mut out = Vec::new();
+    flatten(stream, &mut out);
+    out
+}
+
+/// True when `text`'s production code names a `WindowChoice::` path.
+fn reads_window_choice(text: &str) -> bool {
+    production_tokens(text).windows(3).any(|w| {
+        w == [
+            Tok::Ident("WindowChoice".into()),
+            Tok::Punct(':'),
+            Tok::Punct(':'),
+        ]
+    })
+}
+
+/// How many `impl … TileVerb for …` blocks `text`'s production code has, through any path to
+/// the trait and with any generics.
+fn tile_verb_impls(text: &str) -> usize {
+    let toks = production_tokens(text);
+    let mut count = 0;
+    for (at, tok) in toks.iter().enumerate() {
+        if *tok != Tok::Ident("impl".into()) {
+            continue;
+        }
+        let mut depth = 0usize;
+        let mut last: Option<&str> = None;
+        for next in &toks[at + 1..] {
+            match next {
+                Tok::Punct('<') => depth += 1,
+                Tok::Punct('>') => depth = depth.saturating_sub(1),
+                Tok::Punct('{' | ';') => break,
+                Tok::Ident(name) if depth == 0 && name == "for" => {
+                    if last == Some("TileVerb") {
+                        count += 1;
+                    }
+                    break;
+                }
+                Tok::Ident(name) if depth == 0 => last = Some(name.as_str()),
+                _ => {}
+            }
+        }
+    }
+    count
+}
+
+#[test]
+fn source_walk_mutation_skips_only_test_items() {
+    let early_test_mod =
+        "#[cfg(test)]\nmod t;\nimpl TileVerb for A {}\nfn f() { WindowChoice::New; }";
+    assert_eq!(tile_verb_impls(early_test_mod), 1);
+    assert!(reads_window_choice(early_test_mod));
+    let test_items =
+        "#[cfg(test)]\n#[path = \"t.rs\"]\nmod t;\n#[cfg(test)]\nimpl TileVerb for P {}\n\
+        #[cfg(test)]\nmod tests { fn f() { WindowChoice::New; } impl TileVerb for Q {} }";
+    assert_eq!(tile_verb_impls(test_items), 0);
+    assert!(!reads_window_choice(test_items));
+    assert_eq!(tile_verb_impls("#![cfg(test)]\nimpl TileVerb for P {}"), 0);
+    assert_eq!(
+        tile_verb_impls("//! A doc.\n#![allow(dead_code)]\n#![cfg(test)]\nimpl TileVerb for P {}"),
+        0
+    );
+    assert!(!reads_window_choice(
+        "// WindowChoice::New\nconst S: &str = \"WindowChoice::New\";"
+    ));
+}
+
+#[test]
+fn tile_verb_impls_mutation_any_path_or_generics() {
+    for text in [
+        "impl TileVerb for A {}",
+        "impl verb::TileVerb for A {}",
+        "impl super::verb::TileVerb for A {}",
+        "impl crate::groups::verb::TileVerb for A {}",
+        "impl<T: Clone> TileVerb for A<T> {}",
+        "impl<T> crate::groups::verb::TileVerb for A<T> where T: Send {}",
+    ] {
+        assert_eq!(tile_verb_impls(text), 1, "{text}");
+    }
+    for text in [
+        "impl A {}",
+        "impl Other for A {}",
+        "impl TileVerbs for A {}",
+        "impl From<TileVerb> for A {}",
+        "fn f() -> impl TileVerb { A }",
+    ] {
+        assert_eq!(tile_verb_impls(text), 0, "{text}");
+    }
+    assert_eq!(
+        tile_verb_impls("impl TileVerb for A {}\nimpl TileVerb for B {}"),
+        2
+    );
 }
 
 #[test]
@@ -473,7 +635,7 @@ fn window_single_reader_grep() {
     );
     let readers: Vec<&PathBuf> = sources
         .iter()
-        .filter(|(path, text)| *path != verb && before_tests(text).contains("WindowChoice::"))
+        .filter(|(path, text)| *path != verb && reads_window_choice(text))
         .map(|(path, _)| path)
         .collect();
     assert!(
@@ -489,7 +651,23 @@ fn dispatch_writes_once_under_lock() {
     let home = tempdir().unwrap();
     let s = store(home.path());
     let registry = WindowRegistry::new();
+    let held_during_reduce = std::rc::Rc::new(std::cell::Cell::new(None));
+    {
+        let seen = std::rc::Rc::clone(&held_during_reduce);
+        during_reduce(move || {
+            seen.set(Some(matches!(
+                DISPATCH.try_lock(),
+                Err(std::sync::TryLockError::WouldBlock)
+            )))
+        });
+    }
     let reply = probe(&s, true, &registry, place("ws-a")).unwrap();
+    during_reduce(|| {});
+    assert_eq!(
+        held_during_reduce.get(),
+        Some(true),
+        "the reduce runs under DISPATCH"
+    );
     assert_eq!(
         reply,
         Reply::Ok {
@@ -685,23 +863,12 @@ fn row_mut<'a>(rows: &'a mut [GestureRow], id: &str) -> &'a mut GestureRow {
     rows.iter_mut().find(|row| row.id == id).unwrap()
 }
 
-/// The served tools the live rows name, enough for the green case.
-const SERVED: &[&str] = &["open_terminal_tab", "close_terminal_tab"];
-
-#[test]
-fn tile_verb_table_green_baseline() {
-    assert_eq!(
-        verb_table_problems(&table(), TILE_VERBS, SERVED),
-        Vec::<String>::new()
-    );
-}
-
 #[test]
 fn tile_verb_table_mutation_verb_missing_from_expected_tools() {
     let mut rows = table();
     row_mut(&mut rows, "tile.drop").pending = false;
     assert_eq!(
-        verb_table_problems(&rows, TILE_VERBS, SERVED),
+        verb_table_problems(&rows, TILE_VERBS, &expected_mcp_tools()),
         ["tile.drop: tile_move is not a served tool"]
     );
 }
@@ -720,7 +887,7 @@ fn tile_verb_table_mutation_pending_with_verb() {
         .map(|id| format!("{id}: pending, but group_arrange is a tile verb now; flip the row"))
         .collect();
     assert_eq!(
-        verb_table_problems(&rows, &["group_arrange"], SERVED),
+        verb_table_problems(&rows, &["group_arrange"], &expected_mcp_tools()),
         expected
     );
 }
@@ -728,7 +895,7 @@ fn tile_verb_table_mutation_pending_with_verb() {
 #[test]
 fn tile_verb_table_mutation_tile_verb_without_row() {
     assert_eq!(
-        verb_table_problems(&table(), &["tile_nope"], SERVED),
+        verb_table_problems(&table(), &["tile_nope"], &expected_mcp_tools()),
         ["tile_nope: a tile verb no gesture row names"]
     );
 }
@@ -797,11 +964,7 @@ fn expected_tools_parse_mutation_fails_loudly() {
 fn tile_verbs_match_the_impls() {
     let impls: usize = production_sources()
         .iter()
-        .map(|(_, text)| {
-            let code = before_tests(text);
-            code.matches("impl TileVerb for").count()
-                + code.matches("impl verb::TileVerb for").count()
-        })
+        .map(|(_, text)| tile_verb_impls(text))
         .sum();
     assert_eq!(
         impls,
