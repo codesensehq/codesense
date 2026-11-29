@@ -21,6 +21,7 @@ const TREE = "/src/shared/tiling/mosaic-tree.ts";
 const NOTES = "notes:scratch";
 const INBOX = "inbox:acme/widgets";
 const STORE = "/src/shared/stores/viewer-store.ts";
+const WINDOW = "/src/shared/tiling/terminal-tile-window.ts";
 
 type OpenResult = { status: string; key?: string; reason?: string };
 
@@ -129,8 +130,24 @@ test("a terminal moved into a tile keeps its one display and its session @p0", a
   await markDisplay(page);
   expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
 
+  // While the team view covers the tiles, a terminal does not move into one.
+  const beside = { beside: CONTENT_WS, axis: "row", side: "after" };
+  expect(await openShell(page, beside)).toEqual({
+    status: "refused",
+    reason: "A terminal moves into a tile once tiles draw beside workspaces.",
+  });
+  expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
+  // The move itself, as it runs once the host draws workspace leaves.
+  await page.evaluate(
+    (module) =>
+      import(/* @vite-ignore */ module).then(({ __setHostDrawsWorkspaceLeavesForTest }) =>
+        __setHostDrawsWorkspaceLeavesForTest(true),
+      ),
+    WINDOW,
+  );
+
   // Into a new tile beside its workspace's.
-  expect(await openShell(page, { beside: CONTENT_WS, axis: "row", side: "after" })).toEqual({
+  expect(await openShell(page, beside)).toEqual({
     status: "opened",
     key: SHELL,
   });
