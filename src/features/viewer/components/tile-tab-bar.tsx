@@ -19,7 +19,13 @@
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
  */
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   Bot,
   BookOpen,
@@ -68,7 +74,6 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
-  onReorder?: (from: number, to: number) => void;
   /** + New tab. Unset, the button is not drawn. */
   onNewTab?: () => void;
   /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
@@ -80,7 +85,18 @@ export interface TileTabBarProps {
   menuOf?: (key: string) => ReactNode;
   /** A tab's own id and its body's panel id. Unset, tabs name no panel. */
   idsOf?: (key: string) => { tab: string; panel: string };
+  /** The tiles' drag: a press on a tab (its key) or on the bar's empty part (null, the tile).
+   *  A tab moved along its bar is the same drag: it reorders. */
+  onDragPress?: (e: ReactPointerEvent<HTMLElement>, key: string | null) => void;
+  /** Where a tab dragged along this bar would drop: the gap before the drawn tab at this
+   *  place, or after the last. The tabs from the gap on slide aside to open it. */
+  dropGap?: number | null;
+  /** The tab dragged along this bar, drawn lifted while it has a gap. */
+  dragKey?: string | null;
 }
+
+/** How far the tabs past a drop gap slide to open it. */
+const GAP_PX = 24;
 
 const KIND_ICONS: Record<TileKind, typeof FileText> = {
   dashboard: LayoutDashboard,
@@ -118,19 +134,23 @@ export function TileTabBar({
   activeKey,
   onSelect,
   onClose,
-  onReorder,
   onNewTab,
   identity,
   controls,
   menuOf,
   idsOf,
+  onDragPress,
+  dropGap = null,
+  dragKey = null,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const drag = useRef<{ from: number; startX: number; rects: (DOMRect | null)[] } | null>(null);
-  const [dragOver, setDragOver] = useState<number | null>(null);
-  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  // A gap beside the dragged tab's own place moves nothing, so nothing slides.
+  const dragFrom =
+    dropGap === null || dragKey === null ? -1 : tabs.findIndex((t) => t.key === dragKey);
+  const opens =
+    dropGap !== null && (dragFrom < 0 || (dropGap !== dragFrom && dropGap !== dragFrom + 1));
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const activeIdx = tabs.findIndex((t) => t.key === activeKey);
   const stopKey = tabs.some((t) => t.key === focusedKey)
@@ -181,33 +201,18 @@ export function TileTabBar({
     pillRefs.current[to]?.focus();
   };
 
-  const endDrag = () => {
-    drag.current = null;
-    setDragOver(null);
-    setDragFrom(null);
-  };
-
   return (
     <div
       data-testid="tile-tab-bar"
       data-tile-bar=""
       className="flex h-8 min-w-0 flex-shrink-0 items-end gap-1 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
-      // A press anywhere on the bar belongs to the bar (reorder, its buttons), never a tile drag.
-      onPointerDown={(e) => e.stopPropagation()}
-      onPointerMove={(e) => {
-        const state = drag.current;
-        if (!state || Math.abs(e.clientX - state.startX) < 5) return;
-        const at = state.rects.findIndex((r) => r && e.clientX >= r.left && e.clientX <= r.right);
-        if (at >= 0) setDragOver(at);
+      // A press anywhere on the bar belongs to the bar (its buttons, the tiles' drag of this
+      // tile from its empty part), never the drag of a tile around it.
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
+        if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
-      onPointerUp={() => {
-        const state = drag.current;
-        if (state && dragOver !== null && dragOver !== state.from)
-          // Shown places to the bar's own, past any tabs folded into +N.
-          onReorder?.(allTabs.indexOf(tabs[state.from]), allTabs.indexOf(tabs[dragOver]));
-        endDrag();
-      }}
-      onPointerLeave={endDrag}
     >
       <div
         role="tablist"
@@ -219,12 +224,21 @@ export function TileTabBar({
           const full = tab.fullName ?? tab.name;
           const Icon = KIND_ICONS[tab.kind];
           const ids = idsOf?.(tab.key);
+          const lifted = idx === dragFrom;
+          const slides = opens && !lifted && idx >= (dropGap ?? Infinity);
           return (
             <div
               key={tab.key}
               role="presentation"
               data-tile-tab={tab.key}
-              className={`group relative flex min-w-0 items-end ${dragOver === idx && dragFrom !== idx ? "border-l-2 border-accent" : ""}`}
+              data-tile-tab-lifted={lifted ? "" : undefined}
+              data-tile-tab-slid={slides ? "" : undefined}
+              style={slides ? { transform: `translateX(${GAP_PX}px)` } : undefined}
+              className={`group relative flex min-w-0 items-end transition-transform duration-150 ${
+                lifted ? "opacity-40" : ""
+              } ${dropGap === idx ? "border-l-2 border-accent" : ""} ${
+                dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""
+              }`}
             >
               <button
                 ref={(el) => {
@@ -254,14 +268,7 @@ export function TileTabBar({
                   openTabMenu(tab.key, e.clientX, e.clientY);
                 }}
                 onPointerDown={(e) => {
-                  if (e.button === 0 && onReorder) {
-                    drag.current = {
-                      from: idx,
-                      startX: e.clientX,
-                      rects: pillRefs.current.map((el) => el?.getBoundingClientRect() ?? null),
-                    };
-                    setDragFrom(idx);
-                  }
+                  if (e.button === 0) onDragPress?.(e, tab.key);
                   if (e.button === 1) {
                     e.preventDefault();
                     onClose(tab.key);

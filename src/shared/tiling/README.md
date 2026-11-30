@@ -196,8 +196,10 @@ from, with the width solver's `narrowsUnderFloor` at the tiles' width
 (`options.width`, default the width the rects span): a drop is refused when a
 tile ends under the floor narrower than it was, or new. A tile that leaves
 first lets its target grow before it splits, and a tile already under the floor
-refuses only the drops that narrow it further. A join narrows no tile, so the
-floor never refuses one.
+refuses only the drops that narrow it further. A tile renamed when its namesake
+tab leaves is measured as the tile it was, not a new one. So a join narrows no
+tile, and the floor never refuses one: a tile it closes gives its width to the
+one beside, and a tile it renames keeps its width.
 
 A tab can pull off its own tile's edge only while that tile holds another tab,
 and never joins its own tile; a tile offers nothing to itself. A one-tab

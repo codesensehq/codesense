@@ -3,13 +3,15 @@
  * Feeds the tile-focus store from real keyboard focus: focus moving into a tile focuses its cell
  * (a tile ref's frame, or a workspace leaf's body), and focus moving anywhere outside the tiles
  * leaves none focused, the one it left kept as the last. The window's tile host runs it for the
- * team on screen.
+ * team on screen; focus inside a warm team hidden behind it changes nothing.
  */
+import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 
 /** Feeds `teamKey`'s tile focus until the returned stop is called. */
 export function feedTileFocus(teamKey: string): () => void {
   const onFocusIn = (event: FocusEvent) => {
+    if (event.target instanceof Element && isInHiddenTeam(event.target)) return;
     const cell = event.target instanceof Element ? cellOf(event.target) : null;
     const store = useTileFocus.getState();
     if (cell) store.focusTile(teamKey, cell);

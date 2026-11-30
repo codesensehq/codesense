@@ -20,6 +20,11 @@ export const GESTURE_IDS = [
   "tab.pick",
   "tab.reorder",
   "tile.closeKey",
+  "tile.dragJoin",
+  "tile.dragSplit",
+  "tile.dragReorder",
+  "tile.dragSwap",
+  "layout.undo",
   "tile.open",
 ] as const;
 

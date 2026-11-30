@@ -274,6 +274,12 @@ describe("dragZoneTiles", () => {
       expect(sides(tab("a", "doc"), 300, "b")).not.toContain("center");
     });
 
+    it("measures a tile its namesake tab leaves as the tile it was, not a new one", () => {
+      // At 300 px every tile is 150 px. Tab a leaves tile a, which takes doc's name at 150 px.
+      expect(sides(tab("a", "a"), 300, "b")).not.toContain("center");
+      expect(sides(tab("a", "a"), 300, "c")).not.toContain("center");
+    });
+
     it("measures the floor at the width it is given over the rects' span", () => {
       const disabled = dragZoneTiles(HALVES, tab("a", "doc"), rectsAt(1000), {
         width: 980,

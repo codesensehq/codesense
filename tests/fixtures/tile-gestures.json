@@ -95,32 +95,28 @@
     "gesture": "Drag a tile to join another",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragSplit",
     "gesture": "Pull a tab off into a split",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragReorder",
     "gesture": "Drag to reorder tiles",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragSwap",
     "gesture": "Drag to swap two tiles",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "agentTile.view",
@@ -630,8 +626,7 @@
     "gesture": "Undo a layout change",
     "verb": "layout_undo",
     "owner": "layout-undo",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "layout.redo",
