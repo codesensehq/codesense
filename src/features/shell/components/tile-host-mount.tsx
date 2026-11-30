@@ -55,7 +55,11 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
+import {
+  TileFocusFrame,
+  TileTabFrame,
+  TileTabsContext,
+} from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
   tileGridWidth,
@@ -260,8 +264,9 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
  *  picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
-  // A workspace draws its own bar and tabs.
-  if (!kind || kind === WORKSPACE_KIND) return <>{children}</>;
+  if (!kind) return <>{children}</>;
+  // A workspace draws its own bar and tabs; its frame draws only the focus chrome.
+  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>

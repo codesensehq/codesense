@@ -45,6 +45,23 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
+/** A tile that draws its own bar (a workspace's strip, marked `data-tile-bar`) in the frame that
+ *  draws the focus edge, tint and underline while it is the focused tile. */
+export function TileFocusFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+  const view = useContext(TileTabsContext);
+  if (!view) return <>{children}</>;
+  const cell = cellOf(view.cells, tileKey);
+  return (
+    <div
+      data-tile-frame={cell}
+      data-tile-focused={view.focused === cell ? "" : undefined}
+      className="cs-tile-frame h-full w-full"
+    >
+      {children}
+    </div>
+  );
+}
+
 export function TileTabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;

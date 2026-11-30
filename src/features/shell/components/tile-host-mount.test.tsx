@@ -98,7 +98,9 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
     context: { visible: boolean };
   }) => <div data-terminal-of={tabId} data-team={teamKey} data-visible={String(context.visible)} />,
   WorkspaceLeafBody: ({ workspaceId }: { workspaceId: string }) => (
-    <div data-workspace-of={workspaceId} />
+    <div data-workspace-of={workspaceId}>
+      <button type="button">terminal</button>
+    </div>
   ),
 }));
 // An agent tab's bar parts are their own file's to test; here the bar draws none.
@@ -283,6 +285,25 @@ describe("the tile host mount", () => {
     const body = view.container.querySelector('[data-tile-body="ws-1"]');
     expect(body?.querySelectorAll('[data-tile-kind] [data-workspace-of="ws-1"]')).toHaveLength(1);
     expect(view.container.querySelector("[data-terminal-of]")).toBeNull();
+  });
+
+  it("draws the focus chrome on a workspace leaf focused, as on a tile ref", async () => {
+    flag.on = true;
+    const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const frameOf = (cell: string) =>
+      view.container.querySelector<HTMLElement>(`[data-tile-frame="${cell}"]`)!;
+    const workspace = frameOf("ws-1");
+    const doc = frameOf("doc:acme:core/board.html");
+    expect(workspace.classList.contains("cs-tile-frame")).toBe(true);
+    act(() => workspace.querySelector("button")!.focus());
+    expect(workspace.hasAttribute("data-tile-focused")).toBe(true);
+    expect(doc.hasAttribute("data-tile-focused")).toBe(false);
+    act(() => doc.querySelector<HTMLElement>('[role="tab"]')!.focus());
+    expect(workspace.hasAttribute("data-tile-focused")).toBe(false);
+    expect(doc.hasAttribute("data-tile-focused")).toBe(true);
   });
 
   it("never reads a workspace id as a terminal tab, hosted or not", async () => {

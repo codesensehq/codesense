@@ -15,7 +15,7 @@
   pointer-events: none;
   z-index: 20;
 }
-.cs-tile-frame[data-tile-focused] > [data-tile-bar] {
+.cs-tile-frame[data-tile-focused] [data-tile-bar] {
   background-color: color-mix(in srgb, var(--ring) 18%, var(--background));
 }
 .cs-tile-frame [data-tile-bar] [role="tab"][aria-selected="true"] {

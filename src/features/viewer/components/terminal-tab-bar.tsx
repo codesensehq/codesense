@@ -294,6 +294,8 @@ export function TerminalTabBar({
   return (
     <div
       data-testid="terminal-tab-strip"
+      // A workspace tile's bar: tinted and underlined while the tile is focused (`tile-focus.css`).
+      data-tile-bar=""
       className={`flex items-end gap-0 flex-1 min-w-0 ${pillMinWidth == null ? "overflow-x-auto overflow-y-hidden" : ""}`}
       style={
         pillMinWidth != null
