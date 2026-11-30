@@ -9,7 +9,10 @@ import type { SavedNode } from "./tile-host";
  */
 
 type GroupsWindow = Window & {
-  __mockGroups: { write: (teamKey: string, root: unknown) => Promise<void> };
+  __mockGroups: {
+    write: (teamKey: string, root: unknown) => Promise<void>;
+    rev: (teamKey: string) => Promise<number>;
+  };
 };
 
 /** Makes the window hold `teamKey`'s layout, so it watches the team's layout file. */
@@ -38,3 +41,7 @@ export const activeTeamKey = (page: Page) =>
     const { activeOrgSlug, activeTeamName } = window.__stores?.useOrgStore.getState() ?? {};
     return `${activeOrgSlug}:${activeTeamName}`;
   });
+
+/** The revision of the team's layout file: every write and every commit moves it. */
+export const layoutRev = (page: Page, teamKey: string) =>
+  page.evaluate((teamKey) => (window as unknown as GroupsWindow).__mockGroups.rev(teamKey), teamKey);
