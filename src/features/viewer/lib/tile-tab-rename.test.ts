@@ -41,7 +41,12 @@ import {
 } from "@/shared/stores/viewer-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
-import { canRenameTileTab, renameTileTab, tileTabLabelOf } from "./tile-tab-rename";
+import {
+  canRenameTileTab,
+  renameTileTab,
+  tileTabLabelsOf,
+  tileTabSessionsOf,
+} from "./tile-tab-rename";
 
 installTerminalLayoutHarness();
 
@@ -96,6 +101,10 @@ beforeEach(() => {
   undo.record.mockClear();
 });
 
+/** The label of the tab `key`, as the tile host reads it, or null for none. */
+const labelOf = (key: string, rows: readonly SessionListRow[] | null): string | null =>
+  tileTabLabelsOf(s(), [key], tileTabSessionsOf([key], rows))[key] ?? null;
+
 describe("a tile tab's rename", () => {
   it("is for a shell's and an agent's tab only", () => {
     expect(canRenameTileTab(SHELL)).toBe(true);
@@ -105,11 +114,11 @@ describe("a tile tab's rename", () => {
   });
 
   it("a shell's label is its terminal tab's name, and a rename writes that name", () => {
-    expect(tileTabLabelOf(s(), SHELL, ROWS)).toBe("Terminal 2");
+    expect(labelOf(SHELL, ROWS)).toBe("Terminal 2");
     const cells = useTileCellTabs.getState().byTeam;
     const tree = selectForegroundTileRoot(s(), TEAM);
     expect(renameTileTab(TEAM, SHELL, "build", ROWS)).toBe(true);
-    expect(tileTabLabelOf(s(), SHELL, ROWS)).toBe("build");
+    expect(labelOf(SHELL, ROWS)).toBe("build");
     // The label only: no tile, tab or layout undo step changes.
     expect(useTileCellTabs.getState().byTeam).toBe(cells);
     expect(selectForegroundTileRoot(s(), TEAM)).toBe(tree);
@@ -117,15 +126,15 @@ describe("a tile tab's rename", () => {
   });
 
   it("an agent's label is unset until renamed, then the name chosen for its session", () => {
-    expect(tileTabLabelOf(s(), AGENT, ROWS)).toBeNull();
+    expect(labelOf(AGENT, ROWS)).toBeNull();
     expect(renameTileTab(TEAM, AGENT, "reviewer", ROWS)).toBe(true);
-    expect(tileTabLabelOf(s(), AGENT, ROWS)).toBe("reviewer");
+    expect(labelOf(AGENT, ROWS)).toBe("reviewer");
     expect(undo.record).not.toHaveBeenCalled();
   });
 
   it("an agent with no running session, or a file, renames nothing", () => {
     expect(renameTileTab(TEAM, AGENT, "reviewer", [])).toBe(false);
     expect(renameTileTab(TEAM, BOARD, "board", ROWS)).toBe(false);
-    expect(tileTabLabelOf(s(), BOARD, ROWS)).toBeNull();
+    expect(labelOf(BOARD, ROWS)).toBeNull();
   });
 });

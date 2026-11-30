@@ -64,18 +64,6 @@ function labelOf(s: ViewerState, key: string, session: string | null): string | 
   return s.agentIdentity[buildTeamKey(ref.org, ref.team)]?.[session]?.name ?? null;
 }
 
-/**
- * A tile tab's label, or null to show its face's name: a shell's terminal tab name, an agent's
- * name chosen for its running session once renamed. Null for any other kind.
- */
-export function tileTabLabelOf(
-  s: ViewerState,
-  key: string,
-  rows: readonly SessionListRow[] | null,
-): string | null {
-  return labelOf(s, key, sessionOf(key, rows)?.session ?? null);
-}
-
 /** The session each of `keys` runs, in order, null for none: all a tab's label reads of the
  *  session list, so a list change for other sessions changes nothing here. */
 export function tileTabSessionsOf(
