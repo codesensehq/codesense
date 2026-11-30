@@ -77,10 +77,6 @@ export const config: WebdriverIO.Config = {
         embeddedPort: port,
         captureBackendLogs: true,
         captureFrontendLogs: true,
-        // The service drops lines below info by default. The debug app logs bridge-timing at
-        // Debug, which a red run's log needs.
-        backendLogLevel: "debug",
-        frontendLogLevel: "debug",
       },
     } as WebdriverIO.Capabilities,
   ],
