@@ -2014,6 +2014,36 @@ impl BenchScanCache {
             scan_cache::ScanParseCache::new(),
         ))
     }
+
+    /// Write this cache as `root`'s file in `dir`, as the app's writer does.
+    pub fn save(&self, root: &Path, dir: &Path) -> Result<BenchSave, String> {
+        let persist = scan_cache::persist::Persist::new(dir.to_path_buf());
+        let saved = scan_cache::persist::save(&self.0, root, &persist)?;
+        Ok(BenchSave {
+            bytes: saved.bytes,
+            snapshot: saved.snapshot,
+            write: saved.write,
+        })
+    }
+
+    /// A new cache loaded from `root`'s file in `dir`, as a relaunched app's
+    /// first scan of `root` loads it. Empty when the file can't be used.
+    pub fn load(root: &Path, dir: &Path) -> Self {
+        let persist = scan_cache::persist::Persist::new(dir.to_path_buf());
+        Self(crate::content_engine::mtime_cache::shared(
+            scan_cache::persist::load(root, &persist),
+        ))
+    }
+}
+
+/// What [`BenchScanCache::save`] wrote, and how long its snapshot of the
+/// cache and its write took.
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy)]
+pub struct BenchSave {
+    pub bytes: u64,
+    pub snapshot: std::time::Duration,
+    pub write: std::time::Duration,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
