@@ -436,6 +436,49 @@ const NAV_WHEEL_PX = 1_000;
 /** Wheel steps `nav_100k` times, all inside its open 42,000-row folder. */
 const NAV_100K_STEPS = 100;
 
+/**
+ * Wheels the nav down by `NAV_WHEEL_PX` up to `maxSteps` times and returns each step's time from
+ * its wheel input to the first frame that shows the list moved. It stops at the list's end; with
+ * `endIsError`, reaching the end before `maxSteps` steps fails the run instead.
+ */
+async function timeWheelSteps(
+  page: Page,
+  { maxSteps, endIsError }: { maxSteps: number; endIsError: boolean },
+): Promise<number[]> {
+  const list = page.locator(NAV_LIST);
+  const area = (await list.boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  const steps: number[] = [];
+  for (let step = 0; step < maxSteps; step++) {
+    const atEnd = await list.evaluate((nav) => {
+      if (nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1) return true;
+      const before = nav.scrollTop;
+      window.__perf.done = new Promise((resolve, reject) => {
+        const onWheel = () => {
+          window.removeEventListener("wheel", onWheel, true);
+          const start = performance.now();
+          const frame = () => {
+            const ms = performance.now() - start;
+            if (nav.scrollTop !== before) return resolve({ ms, endState: "moved" });
+            if (ms > 5_000) return reject(new Error("the nav did not scroll in 5 s"));
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        };
+        window.addEventListener("wheel", onWheel, true);
+      });
+      return false;
+    });
+    if (atEnd && endIsError) {
+      throw new Error(`the nav reached its end after ${step} of ${maxSteps} steps`);
+    }
+    if (atEnd) break;
+    await page.mouse.wheel(0, NAV_WHEEL_PX);
+    steps.push((await page.evaluate(() => window.__perf.done!)).ms);
+  }
+  return steps;
+}
+
 /** All 12 tiles are on screen, each with its terminal drawn. */
 const tilesReady = (page: Page) =>
   page.waitForFunction(
@@ -700,34 +743,7 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
         await expect(page.locator(NAV_FILE("file-00000.md"))).toBeVisible();
 
         // Scroll to the end: each wheel step's input to the next frame that shows it moved.
-        const list = page.locator(NAV_LIST);
-        const area = (await list.boundingBox())!;
-        await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-        const steps: number[] = [];
-        for (let guard = 0; guard < 1_000; guard++) {
-          const atEnd = await list.evaluate((nav) => {
-            if (nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1) return true;
-            const before = nav.scrollTop;
-            window.__perf.done = new Promise((resolve, reject) => {
-              const onWheel = () => {
-                window.removeEventListener("wheel", onWheel, true);
-                const start = performance.now();
-                const frame = () => {
-                  const ms = performance.now() - start;
-                  if (nav.scrollTop !== before) return resolve({ ms, endState: "moved" });
-                  if (ms > 5_000) return reject(new Error("the nav did not scroll in 5 s"));
-                  requestAnimationFrame(frame);
-                };
-                requestAnimationFrame(frame);
-              };
-              window.addEventListener("wheel", onWheel, true);
-            });
-            return false;
-          });
-          if (atEnd) break;
-          await page.mouse.wheel(0, NAV_WHEEL_PX);
-          steps.push((await page.evaluate(() => window.__perf.done!)).ms);
-        }
+        const steps = await timeWheelSteps(page, { maxSteps: 1_000, endIsError: false });
         await expect(page.locator(NAV_FILE("file-04999.md"))).toBeVisible();
         if (!steps.length) throw new Error("the nav was already at its end");
         const p95 = percentile(steps, 0.95);
@@ -760,35 +776,7 @@ test.describe("perf baseline: a 100,000-file nav (measurement)", () => {
 
         // A fixed number of wheel steps down that folder: each step's input to the next frame
         // that shows it moved. The folder is far taller than the steps, so none reaches the end.
-        const list = page.locator(NAV_LIST);
-        const area = (await list.boundingBox())!;
-        await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-        const steps: number[] = [];
-        for (let step = 0; step < NAV_100K_STEPS; step++) {
-          const atEnd = await list.evaluate((nav) => {
-            if (nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1) return true;
-            const before = nav.scrollTop;
-            window.__perf.done = new Promise((resolve, reject) => {
-              const onWheel = () => {
-                window.removeEventListener("wheel", onWheel, true);
-                const start = performance.now();
-                const frame = () => {
-                  const ms = performance.now() - start;
-                  if (nav.scrollTop !== before) return resolve({ ms, endState: "moved" });
-                  if (ms > 5_000) return reject(new Error("the nav did not scroll in 5 s"));
-                  requestAnimationFrame(frame);
-                };
-                requestAnimationFrame(frame);
-              };
-              window.addEventListener("wheel", onWheel, true);
-            });
-            return false;
-          });
-          if (atEnd)
-            throw new Error(`the nav reached its end after ${step} of ${NAV_100K_STEPS} steps`);
-          await page.mouse.wheel(0, NAV_WHEEL_PX);
-          steps.push((await page.evaluate(() => window.__perf.done!)).ms);
-        }
+        const steps = await timeWheelSteps(page, { maxSteps: NAV_100K_STEPS, endIsError: true });
         await expect(page.locator(openRow).first()).toBeVisible();
         const p95 = percentile(steps, 0.95);
 

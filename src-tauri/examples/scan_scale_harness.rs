@@ -11,6 +11,12 @@
 //! the mutation scenarios, run on a copy outside the root):
 //! `... --example scan_scale_harness -- --root <content dir> --runs 3`
 //!
+//! The `scan-scale-harness.yml` workflow uploads a macOS build. A downloaded
+//! artifact loses its exec bit, and a browser download is quarantined, so run
+//! `chmod +x scan_scale_harness` and, after a browser download,
+//! `xattr -d com.apple.quarantine scan_scale_harness` before
+//! `./scan_scale_harness --root <content dir> --runs 3`.
+//!
 //! The JSON (`--json <file>`) is one object:
 //!
 //! ```text

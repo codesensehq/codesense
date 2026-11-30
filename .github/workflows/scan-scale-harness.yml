@@ -4,7 +4,10 @@ name: Scan scale harness
 # Run by hand from the Actions tab (or `gh workflow run scan-scale-harness.yml --ref <branch>`)
 # to measure the classic pipeline list and the file view on generated 10k and 100k file trees on
 # a macOS runner. It uploads the report's JSON and the harness binary, so a run on a real content
-# dir can follow on a Mac without a build: `scan_scale_harness --root <content dir> --runs 3`.
+# dir can follow on a Mac without a build. A downloaded artifact loses its exec bit, and a browser
+# download is quarantined, so first run `chmod +x scan_scale_harness` and
+# `xattr -d com.apple.quarantine scan_scale_harness` (that one only after a browser download),
+# then `./scan_scale_harness --root <content dir> --runs 3`.
 # src-tauri/examples/scan_scale_harness.rs describes the options and the JSON.
 # The ref is the run's own, picked when it is dispatched: a ref input checked out here would let
 # a dispatch build code its run's ref never held.

@@ -92,6 +92,13 @@ impl ContentAccess {
         };
         apply_tints(&self.git_tints(pathspec), rows.iter_mut());
     }
+    /// The pathspec [`Self::git_tints`] passes git for a status scoped to `path`, or `None`
+    /// when that status would be the whole repository's.
+    #[cfg(any(test, feature = "bench-support"))]
+    pub(crate) fn tint_pathspec(&self, path: &Path) -> Option<PathBuf> {
+        let repo = git2::Repository::discover(&self.own).ok()?;
+        scoped_pathspec(repo.workdir()?, path).map(Path::to_path_buf)
+    }
     /// One git status over this content's repository, narrowed to `pathspec` when given:
     /// each changed file's tint, by its absolute path.
     pub(crate) fn git_tints(&self, pathspec: Option<&Path>) -> Tints {
@@ -103,7 +110,7 @@ impl ContentAccess {
             return tints;
         };
         let mut options = tint_status_options();
-        let pathspec = pathspec.and_then(|path| path.strip_prefix(workdir).ok());
+        let pathspec = pathspec.and_then(|path| scoped_pathspec(workdir, path));
         if let Some(relative) = pathspec {
             options.pathspec(relative);
         }
@@ -322,6 +329,11 @@ impl ContentAccess {
         }
         Ok(rows)
     }
+}
+
+/// `path` relative to the work tree, which a scoped status passes git; `None` outside it.
+fn scoped_pathspec<'a>(workdir: &Path, path: &'a Path) -> Option<&'a Path> {
+    path.strip_prefix(workdir).ok()
 }
 
 /// Git tints by absolute file path: the row state and, for a rename, the old file name.

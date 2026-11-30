@@ -135,7 +135,11 @@ fn a_scoped_status_returns_only_the_folders_dirty_paths() {
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
     let wide = mix.wide_folder().unwrap();
 
+    crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
     let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1).unwrap();
+    // The reported pathspec is the one the scoped status passed git.
+    let passed = crate::commands::file_surface::TINT_STATUSES.take();
+    assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
     assert_eq!(report.dirty, 10);
     let folder = &report.folders[1];
     assert_eq!(folder.folder, wide);
@@ -167,10 +171,57 @@ fn a_symlinked_root_still_scopes_its_status() {
     let link = tmp.path().join("link");
     std::os::unix::fs::symlink(tree.root(), &link).unwrap();
 
+    crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
     let report = measure_html(&link, &[wide.to_owned()], 1).unwrap();
     let folder = &report.folders[0];
     assert_eq!(folder.scoped.pathspec.as_deref(), Some(wide));
     assert_eq!(folder.scoped.paths, 3);
+    let passed = crate::commands::file_surface::TINT_STATUSES.take();
+    assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn walks_list_what_the_file_view_lists_and_end_on_a_link_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("content");
+    for (path, body) in [
+        ("a/one.md", "# One\n"),
+        ("a/b/two.html", "<p>Two</p>"),
+        (".claude/three.md", "# Three\n"),
+        (".env.md", "SECRET=1\n"),
+        (".git/four.md", "# Four\n"),
+        ("a/notes.txt", "not a pipeline file"),
+    ] {
+        let path = root.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, body).unwrap();
+    }
+    // A folder linking back to the root: listed, never walked into.
+    std::os::unix::fs::symlink(&root, root.join("a/loop")).unwrap();
+
+    let files: Vec<_> = pipeline_files(&root)
+        .into_iter()
+        .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
+        .collect();
+    let expected: Vec<PathBuf> = [".claude/three.md", "a/b/two.html", "a/one.md"]
+        .iter()
+        .map(PathBuf::from)
+        .collect();
+    assert_eq!(files, expected);
+    let mut sizes = folder_sizes(&root);
+    sizes.sort();
+    assert_eq!(
+        sizes,
+        [
+            (String::from(".claude"), 1),
+            (String::from("a"), 1),
+            (String::from("a/b"), 1)
+        ]
+    );
+    // Listing `a` reads its file, `b`'s file and, through the link, the root's
+    // listed files (none: its md files sit in folders or are secret).
+    assert_eq!(listing_reads(&root.join("a")), 2);
 }
 
 // ----- the entry ----------------------------------------------------------
@@ -338,4 +389,35 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     assert_eq!(report.trees[0].classic.len(), 7);
     assert!(copy.join("docs/area-big").is_dir());
     assert!(!copy.join(".git").exists(), "the copy leaves git out");
+}
+
+#[test]
+fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mix = ShapeMix::measured();
+    let tree = ShapedTree::write_with(&tmp.path().join("content"), 200, &mix, 7).unwrap();
+    let before = snapshot(tree.root());
+    let root = tree.root().to_str().unwrap();
+
+    for inside in ["new/copy", "docs"] {
+        let copy = tree.root().join(inside);
+        let refused = run(&args(&[
+            "--root",
+            root,
+            "--mutate-copy",
+            copy.to_str().unwrap(),
+            "--runs",
+            "1",
+        ]));
+        assert_eq!(
+            refused.err().as_deref(),
+            Some("--mutate-copy must be outside --root"),
+            "{inside}"
+        );
+        assert_eq!(
+            snapshot(tree.root()),
+            before,
+            "{inside}: the root is unchanged"
+        );
+    }
 }

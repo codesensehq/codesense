@@ -476,9 +476,6 @@ fn measure_html(root: &Path, folders: &[String], runs: usize) -> Result<HtmlRepo
         })
         .collect::<Result<_, _>>()?;
 
-    let workdir = git2::Repository::discover(&root)
-        .ok()
-        .and_then(|repo| repo.workdir().map(Path::to_path_buf));
     let mut reports = Vec::with_capacity(folders.len());
     for folder in folders {
         let absolute = root.join(folder);
@@ -499,9 +496,8 @@ fn measure_html(root: &Path, folders: &[String], runs: usize) -> Result<HtmlRepo
                 "the status scoped to {folder:?} returned {outside}, outside the folder"
             ));
         }
-        let pathspec = workdir
-            .as_ref()
-            .and_then(|workdir| absolute.strip_prefix(workdir).ok())
+        let pathspec = access
+            .tint_pathspec(&absolute)
             .map(|relative| relative.to_string_lossy().into_owned());
         reports.push(FolderReport {
             folder: folder.clone(),
@@ -551,34 +547,55 @@ fn first_paint(access: &ContentAccess) -> Result<(usize, usize), String> {
 }
 
 /// The files a listing of `dir` opens: the md/html files in it, and in each of
-/// its folders for that folder's summary.
+/// its folders (a symlinked one too, as the listing follows it) for that
+/// folder's summary.
 fn listing_reads(dir: &Path) -> usize {
-    let (files, folders) = visible_children(dir);
-    files.len()
-        + folders
+    let children = listed_children(dir);
+    children.files.len()
+        + children
+            .folders
             .iter()
-            .map(|folder| visible_children(folder).0.len())
+            .chain(&children.linked_folders)
+            .map(|folder| listed_children(folder).files.len())
             .sum::<usize>()
 }
 
-/// A dir's md/html files and its folders, hidden entries left out.
-fn visible_children(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
-    let (mut files, mut folders) = (Vec::new(), Vec::new());
+/// What a listing of one dir shows, split for the harness.
+#[derive(Default)]
+struct Children {
+    /// The md/html files: those a listing reads.
+    files: Vec<PathBuf>,
+    folders: Vec<PathBuf>,
+    /// Symlinks to folders: listed, but never walked into, so a link loop ends.
+    linked_folders: Vec<PathBuf>,
+}
+
+/// `dir`'s entries the file view lists, with the filters its listing applies
+/// (cruft, secrets and VCS dirs left out).
+fn listed_children(dir: &Path) -> Children {
+    use codesense_fs_core::filters::{is_ignored, is_secret_path, is_vcs_metadata_dir};
+    let mut children = Children::default();
     let Ok(entries) = fs::read_dir(dir) else {
-        return (files, folders);
+        return children;
     };
     for entry in entries.flatten() {
-        if entry.file_name().to_string_lossy().starts_with('.') {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignored(&name) || is_secret_path(&name) || is_vcs_metadata_dir(&name) {
             continue;
         }
         let path = entry.path();
+        let linked = entry.file_type().is_ok_and(|kind| kind.is_symlink());
         if path.is_dir() {
-            folders.push(path);
+            if linked {
+                children.linked_folders.push(path);
+            } else {
+                children.folders.push(path);
+            }
         } else if is_pipeline_file(&path) {
-            files.push(path);
+            children.files.push(path);
         }
     }
-    (files, folders)
+    children
 }
 
 fn is_pipeline_file(path: &Path) -> bool {
@@ -588,15 +605,28 @@ fn is_pipeline_file(path: &Path) -> bool {
         .is_some()
 }
 
-/// Every md/html file under `root`, hidden entries left out.
-fn pipeline_files(root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
+/// Visit each listed dir under `root`, `root` first, with its listed children.
+/// Symlinked folders are not walked into.
+fn walk(
+    root: &Path,
+    mut visit: impl FnMut(&Path, &Children) -> Result<(), String>,
+) -> Result<(), String> {
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        let (files, folders) = visible_children(&dir);
-        found.extend(files);
-        dirs.extend(folders);
+        let children = listed_children(&dir);
+        visit(&dir, &children)?;
+        dirs.extend(children.folders);
     }
+    Ok(())
+}
+
+/// Every md/html file under `root` the file view lists.
+fn pipeline_files(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let _ = walk(root, |_, children| {
+        found.extend(children.files.iter().cloned());
+        Ok(())
+    });
     found.sort();
     found
 }
@@ -612,45 +642,60 @@ fn classify(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 /// Each folder under `root`, relative, with its md/html child count.
 fn folder_sizes(root: &Path) -> Vec<(String, usize)> {
     let mut sizes = Vec::new();
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        let (files, folders) = visible_children(&dir);
-        if dir != root {
-            if let Ok(relative) = dir.strip_prefix(root) {
-                sizes.push((relative.to_string_lossy().into_owned(), files.len()));
+    let _ = walk(root, |dir, children| {
+        if let Ok(relative) = dir.strip_prefix(root) {
+            if !relative.as_os_str().is_empty() {
+                sizes.push((
+                    relative.to_string_lossy().into_owned(),
+                    children.files.len(),
+                ));
             }
         }
-        dirs.extend(folders);
-    }
+        Ok(())
+    });
     sizes
 }
 
-/// Copy `root`'s visible files into `copy`, which must be new or empty and
-/// outside `root`. Returns the copy's canonical path.
+/// Copy `root`'s listed md/html files into `copy`, which must be new or empty
+/// and outside `root`; nothing is created until that holds. Returns the copy's
+/// canonical path.
 fn prepare_copy(root: &Path, copy: &Path) -> Result<PathBuf, String> {
     let error = |error: std::io::Error| format!("{}: {error}", copy.display());
-    fs::create_dir_all(copy).map_err(error)?;
-    let copy = copy.canonicalize().map_err(error)?;
-    if copy.starts_with(root) {
+    if resolved(copy).map_err(error)?.starts_with(root) {
         return Err("--mutate-copy must be outside --root".into());
     }
+    fs::create_dir_all(copy).map_err(error)?;
+    let copy = copy.canonicalize().map_err(error)?;
     if fs::read_dir(&copy).map_err(error)?.next().is_some() {
         return Err(format!("--mutate-copy {} is not empty", copy.display()));
     }
-    let mut dirs = vec![root.to_path_buf()];
-    while let Some(dir) = dirs.pop() {
-        let (files, folders) = visible_children(&dir);
-        for file in files {
+    walk(root, |_, children| {
+        for file in &children.files {
             let relative = file.strip_prefix(root).map_err(|e| e.to_string())?;
             let target = copy.join(relative);
             if let Some(parent) = target.parent() {
                 fs::create_dir_all(parent).map_err(error)?;
             }
-            fs::copy(&file, &target).map_err(error)?;
+            fs::copy(file, &target).map_err(error)?;
         }
-        dirs.extend(folders);
-    }
+        Ok(())
+    })?;
     Ok(copy)
+}
+
+/// Where `path` would be once created: its nearest existing ancestor,
+/// canonical, joined with the rest.
+fn resolved(path: &Path) -> std::io::Result<PathBuf> {
+    let absolute = std::path::absolute(path)?;
+    let mut existing = absolute.as_path();
+    let mut rest = Vec::new();
+    while !existing.exists() {
+        rest.push(existing.file_name().unwrap_or_default().to_owned());
+        existing = existing.parent().unwrap_or(Path::new("/"));
+    }
+    let mut out = existing.canonicalize()?;
+    out.extend(rest.iter().rev());
+    Ok(out)
 }
 
 fn time_runs<T>(
