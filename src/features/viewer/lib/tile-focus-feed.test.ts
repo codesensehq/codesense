@@ -54,6 +54,17 @@ describe("the tile focus feed", () => {
     expect(focus().focused).toBe("w1");
   });
 
+  it("ignores focus inside a warm team hidden behind the one on screen", () => {
+    press(tile(mount, BOARD));
+    const hidden = document.body.appendChild(document.createElement("div"));
+    hidden.style.display = "none";
+    const inner = hidden.appendChild(document.createElement("div"));
+    inner.dataset.tileHostMount = "";
+    tile(inner, NOTES).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    hidden.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(focus()).toEqual({ focused: BOARD, last: null });
+  });
+
   it("leaves no tile focused once focus moves out of the tiles, keeping the last one", () => {
     press(tile(mount, BOARD));
     press(document.body);
