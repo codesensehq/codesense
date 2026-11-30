@@ -35,6 +35,7 @@ import {
   stepTab,
   tileNeighbour,
   type ClosedEntry,
+  type TileClose,
   type TileDirection,
   type TileLayout,
 } from "@/shared/tiling/tile-keys";
@@ -47,6 +48,8 @@ import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { confirmEnd } from "./terminal-close";
 import { closeTileTab, isTerminalTileKey } from "./tile-terminal-close";
 
+// The keys read the flag themselves rather than through `hosted-frame`'s read: every module that
+// records layout undo awaits `tilesEnabled()` in its own code (`tiles-flag.guard.test.ts`).
 let flag = false;
 let read: Promise<boolean> | null = null;
 
@@ -77,6 +80,8 @@ export function resetTileKeysForTests(): void {
   closedTiles.clear();
 }
 
+type Cells = TileLayout["cells"];
+
 /** The active team's tiles as the keys see them. */
 interface TileScope {
   teamKey: string;
@@ -89,6 +94,13 @@ interface TileScope {
   focused: string | null;
 }
 
+/** The key layout undo and the closed list hold `teamKey`'s foreground layout by: its rail's
+ *  when a rail is active. A drop or any other tile op records its step under this key. */
+export function layoutUndoKeyOf(teamKey: string): string {
+  const rail = activeRailKey(useViewerStore.getState(), teamKey);
+  return rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`;
+}
+
 function scopeOf(teamKey = getActiveTeamKey()): TileScope | null {
   if (!tileKeysOn() || !teamKey) return null;
   const s = useViewerStore.getState();
@@ -99,7 +111,8 @@ function scopeOf(teamKey = getActiveTeamKey()): TileScope | null {
   // Only a tree that holds a tile: a tree of workspaces alone keeps today's keys.
   if (leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
-  const rail = activeRailKey(s, teamKey);
+  // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
+  // becomes the one source of truth once it is.
   const candidates = [
     focusedCellInDom(cells),
     focusOfTeam(useTileFocus.getState().byTeam, teamKey).focused,
@@ -107,19 +120,18 @@ function scopeOf(teamKey = getActiveTeamKey()): TileScope | null {
   ];
   return {
     teamKey,
-    layoutKey: rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`,
+    layoutKey: layoutUndoKeyOf(teamKey),
     layout: { tree, cells },
     workspaces,
     focused: candidates.find((c): c is string => !!c && leaves.includes(c)) ?? null,
   };
 }
 
-/** `teamKey`'s tree and cells as they are now. */
-function layoutOf(teamKey: string): TileLayout {
-  return {
-    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
-    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
-  };
+/** The tile the keys act on in `teamKey` (the active team by default): the one holding keyboard
+ *  focus, else the tile-focus store's, else the active workspace's leaf. A workspace leaf can be
+ *  it. Null with the flag off, no tile on screen, or none of those in the tree. */
+export function focusedTileOf(teamKey = getActiveTeamKey()): string | null {
+  return scopeOf(teamKey)?.focused ?? null;
 }
 
 /** The cell of the tile frame or body that holds keyboard focus, or null. */
@@ -144,16 +156,44 @@ function snapshot(scope: TileScope, layout: TileLayout): LayoutSnapshot {
   return { key: scope.layoutKey, tree: layout.tree, tabs };
 }
 
-/** Commits `next` over `scope`'s layout and records it once. False when nothing changed. */
-function commit(scope: TileScope, next: TileLayout, cause: LayoutCause, gesture?: KitOp): boolean {
+/** Commits `next` over `scope`'s layout and, unless `record` is false, records it once for
+ *  undo. False when nothing changed. */
+function commit(
+  scope: TileScope,
+  next: TileLayout,
+  cause: LayoutCause,
+  gesture?: KitOp,
+  record = true,
+): boolean {
   const { layout, teamKey } = scope;
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
   if (next.tree !== layout.tree)
     useViewerStore.getState().commitForegroundTileTree(teamKey, next.tree, cause, gesture);
-  recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), { kind: "person" });
+  if (record)
+    recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), { kind: "person" });
   return true;
 }
+
+/**
+ * Commits `next` as `teamKey`'s tiles, the cells and the tree in one step, and records it once
+ * for layout undo under `layoutUndoKeyOf(teamKey)`. `gesture` is the one kit op the change is,
+ * when it is one; the group file then gets that op, not a rebuild. Every tile op outside these
+ * keys (a drop, a menu) commits through here. False with the flag off, no tile on screen, or
+ * nothing changed.
+ */
+export function commitTileLayout(
+  teamKey: string,
+  next: TileLayout,
+  cause: LayoutCause,
+  gesture?: KitOp,
+): boolean {
+  const scope = scopeOf(teamKey);
+  return !!scope && commit(scope, next, cause, gesture);
+}
+
+/** How many frames a focus move waits for a new tile's frame to mount. */
+const FOCUS_FRAMES = 3;
 
 /** Moves keyboard focus to `cell` of `scope`'s team: a workspace through today's switch, a tile
  *  onto its shown tab. */
@@ -165,8 +205,21 @@ function focusCell(scope: TileScope, cell: string): void {
     return;
   }
   useTileFocus.getState().focusTile(scope.teamKey, cell);
-  const frame = document.querySelector<HTMLElement>(`[data-tile-frame="${CSS.escape(cell)}"]`);
-  frame?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  focusShownTab(cell, FOCUS_FRAMES);
+}
+
+/**
+ * Focuses the selected tab of `cell`'s shown body, after the commit renders: every tab body
+ * draws a frame of its own and the hidden ones can't take focus, and a tile just opened has no
+ * frame until it mounts. Tries again each frame, `frames` times, then gives up.
+ */
+function focusShownTab(cell: string, frames: number): void {
+  requestAnimationFrame(() => {
+    const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
+    const tab = document.querySelector<HTMLElement>(`${frame} [role="tab"][aria-selected="true"]`);
+    if (tab) tab.focus();
+    else if (frames > 1) focusShownTab(cell, frames - 1);
+  });
 }
 
 /** ⌥⌘+arrow: focus moves to the tile beside; at an edge nothing happens. */
@@ -186,30 +239,34 @@ export function moveFocusedTabToward(direction: TileDirection): boolean {
   const key = tabsOf(scope.layout.cells, cell).active;
   const moved = moveTabToward(scope.layout, cell, key, direction);
   // A move into a workspace would put a tile tab among a workspace's own terminals.
-  if (!moved || scope.workspaces.has(moved.cell === key ? cell : moved.cell)) return true;
+  if (!moved || scope.workspaces.has(moved.cell)) return true;
   commit(scope, moved.layout, { gesture: "tile.joinSplit" });
   focusCell({ ...scope, layout: moved.layout }, moved.cell);
   return true;
 }
 
-/** ⌥⌘1…9: shows tab N of the focused tile; ⌥⌘9 the last. */
-export function pickFocusedTab(n: number): boolean {
+/** Shows another tab of the focused tile (`show` picks it), recording nothing, and keyboard
+ *  focus follows onto it when it was in the tile. */
+function showFocusedTab(show: (cells: Cells, cell: string) => Cells): boolean {
   const scope = scopeOf();
   const cell = focusedTile(scope);
   if (!scope || !cell) return false;
-  const cells = pickTab(scope.layout.cells, cell, n);
-  if (cells !== scope.layout.cells) useTileCellTabs.getState().update(scope.teamKey, () => cells);
+  const cells = show(scope.layout.cells, cell);
+  if (cells === scope.layout.cells) return true;
+  const inTile = focusedCellInDom(scope.layout.cells) === cell;
+  useTileCellTabs.getState().update(scope.teamKey, () => cells);
+  if (inTile) focusCell(scope, cell);
   return true;
+}
+
+/** ⌥⌘1…9: shows tab N of the focused tile; ⌥⌘9 the last. */
+export function pickFocusedTab(n: number): boolean {
+  return showFocusedTab((cells, cell) => pickTab(cells, cell, n));
 }
 
 /** ⇧⌘] and ⇧⌘[: shows the next or previous tab of the focused tile, wrapping at the ends. */
 export function stepFocusedTab(way: "next" | "prev"): boolean {
-  const scope = scopeOf();
-  const cell = focusedTile(scope);
-  if (!scope || !cell) return false;
-  const cells = stepTab(scope.layout.cells, cell, way);
-  if (cells !== scope.layout.cells) useTileCellTabs.getState().update(scope.teamKey, () => cells);
-  return true;
+  return showFocusedTab((cells, cell) => stepTab(cells, cell, way));
 }
 
 /** ⌥⇧⌘, and ⌥⇧⌘.: moves the focused tile's shown tab one place left or right in its bar. */
@@ -241,9 +298,10 @@ const reopenable = (key: string) => tileKindOf(key) !== "shell";
 
 /**
  * ⌘W in a tile: closes the focused tile's shown tab, after the close checks (`beforeClose`; a
- * shell asks before it ends). A terminal's goes through its tile close: an agent keeps running,
- * a shell ends. The last tab closes the tile, and its neighbour takes the space. Only with
- * keyboard focus in the tile: ⌘W anywhere else closes what it closes today.
+ * shell asks before it ends). Every tab leaves by the kit's close: the last tab closes the tile,
+ * its neighbour takes the space and focus. A terminal's then ends through its tile close: an
+ * agent keeps running, a shell ends. Only with keyboard focus in the tile: ⌘W anywhere else
+ * closes what it closes today.
  */
 export function closeFocusedTab(): boolean {
   const scope = scopeOf();
@@ -254,35 +312,37 @@ export function closeFocusedTab(): boolean {
 }
 
 async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<void> {
-  const before = scope.layout;
-  let closed = closeKey(before, cell, key);
-  if (!closed) return;
+  if (!closeKey(scope.layout, cell, key)) return;
+  // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
+  let left = null as { scope: TileScope; closed: TileClose } | null;
+  const leave = (record: boolean) => {
+    const now = scopeOf(scope.teamKey);
+    const closed = now ? closeKey(now.layout, cell, key) : null;
+    if (!now || !closed) return false;
+    const gesture: KitOp | undefined =
+      closed.entry.kind === "tile" ? { op: "close", leafId: cell } : undefined;
+    commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, record);
+    left = { scope: now, closed };
+    return true;
+  };
   if (isTerminalTileKey(key)) {
-    const result = await closeTileTab(scope.teamKey, cell, key, { ask: confirmEnd });
-    if (!result.closed) return;
     // An ended shell has no terminal to bring back, so only an agent's close is undoable.
-    if (tileKindOf(key) === "agent")
-      recordLayoutChange(snapshot(scope, before), snapshot(scope, layoutOf(scope.teamKey)), {
-        kind: "person",
-      });
+    const record = tileKindOf(key) === "agent";
+    const result = await closeTileTab(scope.teamKey, cell, key, {
+      ask: confirmEnd,
+      leave: () => leave(record),
+    });
+    if (!result.closed) return;
   } else {
     const asked = await beforeClose([key], { ask: confirmEnd });
-    if (!asked.closed) return;
-    // The ask may have waited: read the tiles again, and close only a tab still there.
-    const now = scopeOf(scope.teamKey);
-    closed = now ? closeKey(now.layout, cell, key) : null;
-    if (!now || !closed) return;
-    const whole = closed.entry.kind === "tile";
-    commit(
-      now,
-      closed.layout,
-      { gesture: "tile.closeKey" },
-      whole ? { op: "close", leafId: cell } : undefined,
-    );
-    // Focus passes to the tile that took the space.
-    if (whole && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
+    if (!asked.closed || !leave(true)) return;
   }
-  if (reopenable(key)) remember(scope.layoutKey, closed.entry);
+  if (!left) return;
+  const { scope: now, closed } = left;
+  // Focus stays in the tile, or passes to the one that took its space.
+  const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
+  if (next) focusCell({ ...now, layout: closed.layout }, next);
+  if (reopenable(key)) remember(now.layoutKey, closed.entry);
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
