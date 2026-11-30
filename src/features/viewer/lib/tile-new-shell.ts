@@ -11,6 +11,7 @@
  * here and its caller runs today's action (⌘D's split of the CLI workspace grid).
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { launchAgentInWorkspace } from "@/features/story-launch/story-agent-launch";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import { activeWorkspaceIdForTeam, getActiveTeamKey } from "@/shared/lib/team-key";
@@ -65,8 +66,6 @@ export function openNewAgentInTile(
   agentKey: string,
 ): Promise<boolean> {
   return openStartedInTile(teamKey, target, async (workspaceKey) => {
-    // Loaded on demand: the launch pulls in the dashboard launch spine.
-    const { launchAgentInWorkspace } = await import("@/features/story-launch/story-agent-launch");
     const result = await launchAgentInWorkspace({ teamKey, workspaceKey, agent: agentKey });
     for (const warning of result.warnings ?? [])
       postStatusLine({ kind: "info", text: warning.message });
