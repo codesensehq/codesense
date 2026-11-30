@@ -4,6 +4,8 @@
 //! lead a work item and run its declared lead agent, found by the work item and its launch
 //! tree, never by a name.
 
+use std::collections::HashMap;
+
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,14 +38,26 @@ pub(crate) async fn live_sessions(app: &tauri::AppHandle) -> Sessions {
             format!("the session list can't be read: {e}")
         })?;
     let launch = app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>();
+    let work_items = launch_work_items(launch.as_deref(), &rows);
     Ok(sessions_from_rows(&rows, |handle| {
-        launch
-            .as_ref()
-            .and_then(|launch| {
-                crate::commands::dashboard_launch::DashboardLaunchState::work_item(launch, handle)
-            })
-            .map(|id| id.to_string())
+        work_items.get(handle).cloned().flatten()
     }))
+}
+
+/// Each row's work item by its handle, read from the launch registry under one lock.
+fn launch_work_items(
+    launch: Option<&crate::commands::dashboard_launch::DashboardLaunchState>,
+    rows: &[SessionListRow],
+) -> HashMap<String, Option<String>> {
+    let Some(launch) = launch else {
+        return HashMap::new();
+    };
+    let handles = rows.iter().map(|row| &row.handle[..]);
+    let work_items =
+        crate::commands::dashboard_launch::DashboardLaunchState::work_items(launch, handles);
+    Iterator::zip(rows.iter(), work_items)
+        .map(|(row, id)| (row.handle.clone(), id.map(|id| id.to_string())))
+        .collect()
 }
 
 /// The session list's rows as sessions, each with the work item `work_item` gives its
