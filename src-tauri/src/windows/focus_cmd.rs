@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
 //! The one way to bring a window forward: [`focus_window`].
 //!
-//! A ready registered window is unminimized, shown and focused, in that order; `main` goes
-//! through `lifecycle::show_main`, the one way back to a hidden `main`. A pending window (still
-//! booting, or a move's target) and an unknown label are refused with a reason. Every path that
-//! brings a window forward calls it: the `window_focus` command (Go to Window, Next Window) and
-//! `impl WindowHost for AppHandle`'s `focus`, so `window_focus_owner`, `window_set_layout`'s
-//! `{focused}`, a committed move and a refused close or quit do too.
+//! A ready registered window is unminimized, shown and focused, in that order; `main` is
+//! unminimized, then goes through `lifecycle::show_main`, the one way back to a hidden `main`.
+//! A pending window (still booting, or a move's target) and an unknown label are refused with a
+//! reason. Every path that brings a window forward calls it: the `window_focus` command (Go to
+//! Window, Next Window) and `impl WindowHost for AppHandle`'s `focus`, so `window_focus_owner`,
+//! `window_set_layout`'s `{focused}`, a committed move and a refused close or quit do too.
 //!
 //! It writes no slice and sends no event: bringing a window forward repaints nothing.
 
@@ -26,14 +26,16 @@ pub trait WindowSurface {
     fn show_main(&self);
 }
 
-/// Brings `label` forward: `main` through `show_main`; a ready registered window is
-/// unminimized, shown and focused. A pending or unknown label is refused with a reason.
+/// Brings `label` forward: `main` is unminimized, then goes through `show_main`; a ready
+/// registered window is unminimized, shown and focused. A pending or unknown label is refused with a reason.
 pub fn focus_window(
     surface: &impl WindowSurface,
     registry: &WindowRegistry,
     label: &str,
 ) -> Result<(), String> {
     if is_main(label) {
+        // `show_main` shows and focuses, and focusing a minimized window does nothing.
+        WindowSurface::unminimize(surface, label);
         WindowSurface::show_main(surface);
         return Ok(());
     }
@@ -236,11 +238,16 @@ mod focus_cmd {
     }
 
     #[test]
-    fn main_goes_through_show_main() {
+    fn a_minimized_main_is_unminimized_then_goes_through_show_main() {
         let reg = WindowRegistry::new();
         let surface = Surface::new(&reg);
+        surface.minimize(MAIN);
         focus_window(&surface, &reg, MAIN).unwrap();
-        assert_eq!(surface.steps(), vec![Step::MainShown]);
+        assert_eq!(
+            surface.steps(),
+            vec![Step::Unminimized(MAIN.into()), Step::MainShown]
+        );
+        assert!(surface.minimized.borrow().is_empty());
     }
 
     #[test]
