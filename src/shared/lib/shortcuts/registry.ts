@@ -1325,7 +1325,8 @@ const shortcutActions: readonly ShortcutAction[] = [
 // rebound keys and native accelerators that never emit a document keydown.
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
   // A name that reads the tiles flag (⌘J's) stays a getter, and is not read here: a read at
-  // import would ask for the flag before the app can answer.
+  // import would ask for the flag before the app can answer. Only names stay getters: a default
+  // key that is a getter (⌘[ and ⌘]'s) is read once here, as it always was.
   const named = ["label", "menuPath"] as const;
   const getters = named.filter((key) => Object.getOwnPropertyDescriptor(action, key)?.get);
   const values = Object.fromEntries(
