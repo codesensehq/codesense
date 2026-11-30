@@ -1753,6 +1753,34 @@ mod remap {
     }
 
     #[test]
+    fn a_rename_during_a_move_out_of_main_commits_the_new_key_in_the_target() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2]);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
     fn the_replies_are_camel_case() {
         let json = serde_json::to_value(RemapOutcome::Collision {
             label: "pane-2".into(),
@@ -1990,6 +2018,30 @@ mod close_item {
         };
         assert_eq!(
             moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_close_during_a_move_out_of_main_drops_the_move_so_the_target_gets_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(!reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
             moves::AckOutcome::Ignored
         );
         assert_eq!(reg.owner(&a), MAIN_LABEL);

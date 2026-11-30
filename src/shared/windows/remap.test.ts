@@ -44,10 +44,12 @@ beforeEach(() => {
 });
 
 describe("remapItem @P1", () => {
-  it("a main-owned key remaps main's tab and makes no registry call", async () => {
+  it("a main-owned key remaps main's tab, then asks the registry for a move carrying it", async () => {
+    remapCall.mockResolvedValueOnce({ status: "notHeld" });
     await remapItem(TEAM, OLD, NEW);
     expect(remapTabPath).toHaveBeenCalledWith(TEAM, OLD, NEW);
-    expect(remapCall).not.toHaveBeenCalled();
+    expect(remapCall).toHaveBeenCalledTimes(1);
+    expect(remapCall).toHaveBeenCalledWith(TEAM, OLD, NEW);
   });
 
   it("a satellite-owned key calls the registry once, after main's own remap", async () => {
@@ -78,10 +80,12 @@ describe("closeItem @P1", () => {
     expect(closeCall).toHaveBeenCalledWith(OLD_KEY);
   });
 
-  it("a main-owned key closes main's tab and makes no registry call", async () => {
+  it("a main-owned key closes main's tab, then asks the registry for a move carrying it", async () => {
+    closeCall.mockResolvedValueOnce(false);
     await closeItem(TEAM, REPO, OLD);
     expect(closeTab).toHaveBeenCalledWith(TEAM, REPO, OLD);
-    expect(closeCall).not.toHaveBeenCalled();
+    expect(closeCall).toHaveBeenCalledTimes(1);
+    expect(closeCall).toHaveBeenCalledWith(OLD_KEY);
   });
 
   it("a failed close is logged", async () => {
