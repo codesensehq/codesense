@@ -12,6 +12,7 @@
  */
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -211,12 +212,13 @@ function focusCell(scope: TileScope, cell: string): void {
 /**
  * Focuses the selected tab of `cell`'s shown body, after the commit renders: every tab body
  * draws a frame of its own and the hidden ones can't take focus, and a tile just opened has no
- * frame until it mounts. Tries again each frame, `frames` times, then gives up.
+ * frame until it mounts. A warm team hidden behind this one may hold a tile of the same key, so
+ * the lookup skips hidden teams. Tries again each frame, `frames` times, then gives up.
  */
 function focusShownTab(cell: string, frames: number): void {
   requestAnimationFrame(() => {
     const frame = `[data-tile-body][data-tile-shown="true"] [data-tile-frame="${CSS.escape(cell)}"]`;
-    const tab = document.querySelector<HTMLElement>(`${frame} [role="tab"][aria-selected="true"]`);
+    const tab = queryShown(`${frame} [role="tab"][aria-selected="true"]`);
     if (tab) tab.focus();
     else if (frames > 1) focusShownTab(cell, frames - 1);
   });

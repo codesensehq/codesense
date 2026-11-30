@@ -10,6 +10,7 @@ import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
 
@@ -120,9 +121,7 @@ function draw(focus?: string) {
 }
 
 const shownTab = (cell: string) =>
-  document.querySelector<HTMLElement>(
-    `[data-tile-shown="true"] [data-tile-frame="${cell}"] [aria-selected="true"]`,
-  );
+  queryShown(`[data-tile-shown="true"] [data-tile-frame="${cell}"] [aria-selected="true"]`);
 /** Waits out the frames a focus move takes to find a tile that has just rendered. */
 async function frames() {
   for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
@@ -245,6 +244,21 @@ describe("keyboard focus", () => {
     expect(focusTileToward("left")).toBe(true);
     await frames();
     expect(domFocus()).toEqual([BOARD, NOTES]);
+  });
+
+  it("never lands in a warm team hidden behind this one", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    // A hidden team's tiles first in the document, the same keys as this team's.
+    const hidden = document.createElement("div");
+    hidden.style.display = "none";
+    hidden.append(...[...document.body.children].map((child) => child.cloneNode(true)));
+    document.body.prepend(hidden);
+    shownTab(PLAN)?.focus();
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(domFocus()).toEqual([BOARD, NOTES]);
+    expect(hidden.contains(document.activeElement)).toBe(false);
   });
 
   it("follows the tab that pick and step show", async () => {
