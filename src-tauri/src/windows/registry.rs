@@ -1794,6 +1794,40 @@ mod remap {
     }
 
     #[test]
+    fn a_rename_onto_a_held_key_during_a_move_out_of_main_ends_only_the_move() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, rec) = live(
+            &sink,
+            &[("pane-1", None, &[]), ("pane-2", None, &[b.clone()])],
+        );
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &b).unwrap(),
+            RemapOutcome::Collision {
+                label: "pane-2".into()
+            }
+        );
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        let file = sink.file();
+        assert_eq!(everywhere(&file, "A"), vec![b.clone()]);
+        assert_eq!(held(&file, "A")["pane-2"], vec![b]);
+    }
+
+    #[test]
     fn the_replies_are_camel_case() {
         let json = serde_json::to_value(RemapOutcome::Collision {
             label: "pane-2".into(),
