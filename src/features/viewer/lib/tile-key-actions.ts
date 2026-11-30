@@ -277,7 +277,7 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
       now,
       closed.layout,
       { gesture: "tile.closeKey" },
-      whole ? { op: "close", leafId: cell } : undefined,
+      whole ? { op: "closeToNeighbour", leafId: cell } : undefined,
     );
     // Focus passes to the tile that took the space.
     if (whole && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);

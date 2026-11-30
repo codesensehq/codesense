@@ -6,8 +6,15 @@ import { describe, expect, it } from "vitest";
 import { buildRootWorkspaceId } from "../lib/team-key";
 import { storyIdFromPath } from "../lib/worktree/resolve";
 import { genericWorkspaceId } from "../stores/viewer-store";
-import type { Axis, GroupFile, OwnerKind, SavedNode } from "./group-file.generated";
+import type {
+  Axis,
+  ClosedEntry as SavedClosedEntry,
+  GroupFile,
+  OwnerKind,
+  SavedNode,
+} from "./group-file.generated";
 import { parseMosaicNode, serializeMosaicNode } from "./mosaic-tree";
+import { closeKey, closeTile, type ClosedEntry } from "./tile-keys";
 
 // The same file the Rust store's tests read and write, so the two sides share one shape.
 const fixture: GroupFile = JSON.parse(readFileSync("tests/fixtures/group-file-v2.json", "utf8"));
@@ -32,6 +39,36 @@ describe("the Rust-generated unions", () => {
   it("holds every owner and split axis the fixture uses", () => {
     expect(owners).toContain(fixture.owner);
     for (const axis of splitAxes(fixture.root)) expect(axes).toContain(axis);
+  });
+});
+
+describe("the file's closes", () => {
+  // The kit's entry and the Rust one are one shape: each assigns to the other, or this fails to
+  // type-check.
+  const toFile = (entry: ClosedEntry): SavedClosedEntry => entry;
+  const fromFile = (entry: SavedClosedEntry): ClosedEntry => entry;
+
+  it("write a kit entry of either form as the file holds it", () => {
+    const tree = parseMosaicNode({
+      kind: "split",
+      axis: "row",
+      children: [
+        { kind: "leaf", id: "ws-a", workspaceId: "ws-a" },
+        { kind: "leaf", id: "ws-b", workspaceId: "ws-b" },
+      ],
+      sizes: [40, 60],
+    });
+    const cells = new Map([["ws-b", { keys: ["ws-b", "doc:o:t/x.md"], active: "ws-b" }]]);
+    const tile = closeTile({ tree, cells }, "ws-a")!.entry;
+    const tab = closeKey({ tree, cells }, "ws-b", "doc:o:t/x.md")!.entry;
+    for (const entry of [tile, tab]) {
+      const file: GroupFile = { ...fixture, closed: [toFile(entry)] };
+      expect(fromFile(JSON.parse(JSON.stringify(file)).closed[0])).toEqual(entry);
+    }
+    expect(JSON.stringify(toFile(tile))).toBe(
+      '{"kind":"tile","tileKey":"ws-a","tabs":["ws-a"],"active":"ws-a",' +
+        '"place":{"parent":[],"index":0,"axis":"row","sizes":[40,60]}}',
+    );
   });
 });
 

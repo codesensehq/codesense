@@ -58,6 +58,10 @@ pub enum KitOp {
     Close {
         leaf_id: String,
     },
+    /// `pruneLeafToNeighbour`.
+    CloseToNeighbour {
+        leaf_id: String,
+    },
     /// `setNodeSizes`.
     Resize {
         path: Vec<usize>,
@@ -99,7 +103,7 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         .and_then(Value::as_str)
         .ok_or("an op names its kind in \"op\"")?;
     let (required, optional): (&[&str], &[&str]) = match kind {
-        "place" | "close" | "pin" | "unpin" => (&["leafId"], &[]),
+        "place" | "close" | "closeToNeighbour" | "pin" | "unpin" => (&["leafId"], &[]),
         "splitAt" => (&["targetLeafId", "axis", "side", "leafId"], &[]),
         "move" => (&["leafId", "target"], &[]),
         "resize" => (&["path", "sizes"], &[]),
@@ -122,6 +126,9 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
             leaf_id: id("leafId")?,
         },
         "close" => KitOp::Close {
+            leaf_id: id("leafId")?,
+        },
+        "closeToNeighbour" => KitOp::CloseToNeighbour {
             leaf_id: id("leafId")?,
         },
         "pin" => KitOp::Pin {
@@ -245,6 +252,7 @@ pub fn touched_keys(root: Option<&SavedNode>, op: &KitOp) -> Vec<String> {
     match op {
         KitOp::Place { leaf_id }
         | KitOp::Close { leaf_id }
+        | KitOp::CloseToNeighbour { leaf_id }
         | KitOp::Pin { leaf_id }
         | KitOp::Unpin { leaf_id } => vec![leaf_id.clone()],
         KitOp::SplitAt {
@@ -270,6 +278,9 @@ pub fn apply(root: Option<SavedNode>, op: &KitOp) -> Result<Option<SavedNode>, O
     Ok(match op {
         KitOp::Place { leaf_id } => Some(append_leaf(root, leaf_id)),
         KitOp::Close { leaf_id } => root.and_then(|r| prune_leaf(r, leaf_id)),
+        KitOp::CloseToNeighbour { leaf_id } => {
+            root.and_then(|r| prune_leaf_to_neighbour(r, leaf_id))
+        }
         KitOp::SplitAt {
             target_leaf_id,
             axis,
@@ -294,7 +305,7 @@ fn can_apply(root: Option<&SavedNode>, op: &KitOp) -> bool {
     let split_at_path = |path: &[usize]| root.and_then(|r| node_at(r, path)).and_then(split_len);
     match op {
         KitOp::Pin { .. } | KitOp::Unpin { .. } => false,
-        KitOp::Place { .. } | KitOp::Close { .. } => true,
+        KitOp::Place { .. } | KitOp::Close { .. } | KitOp::CloseToNeighbour { .. } => true,
         KitOp::SplitAt {
             target_leaf_id,
             leaf_id,
@@ -488,6 +499,42 @@ fn prune_leaf(root: SavedNode, id: &str) -> Option<SavedNode> {
         None => Some(root),
         Some(path) if Vec::is_empty(&path) => None,
         Some(path) => replace_at(root, &path, None),
+    }
+}
+
+/// The kit's `pruneLeafToNeighbour`: as [`prune_leaf`], except that in a split of three or more
+/// the leaf's share goes to the sibling before it (else the one after) and the others keep theirs.
+fn prune_leaf_to_neighbour(root: SavedNode, id: &str) -> Option<SavedNode> {
+    let path = find_leaf_path(&root, id).unwrap_or_default();
+    let Some((&index, parent)) = path.split_last() else {
+        return prune_leaf(root, id);
+    };
+    let next = match node_at(&root, parent) {
+        Some(SavedNode::Split {
+            axis,
+            children,
+            sizes,
+        }) if children.len() > 2 => {
+            let count = children.len();
+            let mut shares: Vec<f64> = (0..count)
+                .map(|i| sizes.get(i).copied().unwrap_or(100.0 / count as f64))
+                .collect();
+            let taker = if index > 0 { index - 1 } else { 1 };
+            shares[taker] += shares[index];
+            shares.remove(index);
+            let mut kept = children.clone();
+            kept.remove(index);
+            Some(SavedNode::Split {
+                axis: *axis,
+                children: kept,
+                sizes: normalize_sizes(&shares),
+            })
+        }
+        _ => None,
+    };
+    match next {
+        Some(next) => Some(with_node_at(root, parent, next)),
+        None => prune_leaf(root, id),
     }
 }
 
