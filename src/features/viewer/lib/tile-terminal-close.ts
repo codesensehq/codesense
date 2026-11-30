@@ -92,7 +92,7 @@ export async function closeTileTab(
       emptied = closed.emptied;
       return closed.cells;
     });
-    if (emptied) getViewerState().closeForegroundTile(teamKey, cell);
+    if (emptied) getViewerState().closeForegroundTile(teamKey, cell, { gesture: "tab.close" });
     if (kind === "shell") {
       try {
         await endTileTerminals(teamKey, [key]);

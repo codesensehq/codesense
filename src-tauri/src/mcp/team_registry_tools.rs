@@ -36,7 +36,7 @@ pub(crate) async fn live_sessions(app: &tauri::AppHandle) -> Sessions {
             format!("the session list can't be read: {e}")
         })?;
     let launch = app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>();
-    Ok(sessions_from_rows(rows, |handle| {
+    Ok(sessions_from_rows(&rows, |handle| {
         launch
             .as_ref()
             .and_then(|launch| {
@@ -49,21 +49,21 @@ pub(crate) async fn live_sessions(app: &tauri::AppHandle) -> Sessions {
 /// The session list's rows as sessions, each with the work item `work_item` gives its
 /// handle.
 pub(crate) fn sessions_from_rows(
-    rows: Vec<SessionListRow>,
+    rows: &[SessionListRow],
     work_item: impl Fn(&str) -> Option<String>,
 ) -> Vec<LiveSession> {
-    rows.into_iter()
+    rows.iter()
         .map(|row| LiveSession {
             work_item: work_item(&row.handle[..]),
             // The tab's session id; the row's `id` is its handle.
-            session: row.session,
-            agent: row.agent,
+            session: row.session.clone(),
+            agent: row.agent.clone(),
             org: row.team.as_ref().map(|t| t.org.clone()),
-            team: row.team.map(|t| t.team),
-            launched_by: row.launched_by,
+            team: row.team.as_ref().map(|t| t.team.clone()),
+            launched_by: row.launched_by.clone(),
             state: row.state,
             crashed: row.crashed,
-            handle: row.handle,
+            handle: row.handle.clone(),
         })
         .collect()
 }
@@ -80,7 +80,7 @@ struct TeamRow<'a> {
     running_leads_reason: Option<&'a str>,
 }
 
-fn team_row<'a>(entry: &'a TeamEntry, sessions: &'a Sessions) -> TeamRow<'a> {
+fn team_row<'a>(entry: &'a TeamEntry, sessions: Result<&'a [LiveSession], &'a str>) -> TeamRow<'a> {
     match sessions {
         Ok(sessions) => TeamRow {
             entry,
@@ -96,8 +96,29 @@ fn team_row<'a>(entry: &'a TeamEntry, sessions: &'a Sessions) -> TeamRow<'a> {
         Err(reason) => TeamRow {
             entry,
             running_leads: None,
-            running_leads_reason: Some(&reason[..]),
+            running_leads_reason: Some(reason),
         },
+    }
+}
+
+/// [`Sessions`] borrowed, as [`team_row`] takes them.
+fn borrowed(sessions: &Sessions) -> Result<&[LiveSession], &str> {
+    sessions.as_deref().map_err(|e| &e[..])
+}
+
+/// One entry as the `teams` topic carries it: its `agent_team_list` row with an `id`.
+#[derive(Serialize)]
+pub(crate) struct TopicRow<'a> {
+    id: String,
+    #[serde(flatten)]
+    row: TeamRow<'a>,
+}
+
+/// The `teams` topic's row for `entry`, with the running leads among `sessions`.
+pub(crate) fn topic_row<'a>(entry: &'a TeamEntry, sessions: &'a [LiveSession]) -> TopicRow<'a> {
+    TopicRow {
+        id: format!("{}/{}", entry.org, entry.team),
+        row: team_row(entry, Ok(sessions)),
     }
 }
 
@@ -117,7 +138,7 @@ struct TeamGetRow<'a> {
 pub(crate) fn list_reply(entries: &[TeamEntry], sessions: &Sessions) -> Value {
     let teams: Vec<TeamRow> = entries
         .iter()
-        .map(|entry| team_row(entry, sessions))
+        .map(|entry| team_row(entry, borrowed(sessions)))
         .collect();
     json!({ "ok": true, "data": { "teams": teams } })
 }
@@ -140,7 +161,7 @@ pub(crate) fn get_reply(
         });
     };
     let row = TeamGetRow {
-        row: team_row(entry, sessions),
+        row: team_row(entry, borrowed(sessions)),
         views: &entry.views,
         views_base: entry.views_base,
         starters: [],
@@ -371,7 +392,7 @@ mod tests {
             crashed,
             row("sprint-5", "tab-away", SessionState::Offline),
         ];
-        let sessions = sessions_from_rows(rows, |handle| Some(format!("wi_{handle}")));
+        let sessions = sessions_from_rows(&rows, |handle| Some(format!("wi_{handle}")));
         assert_eq!(sessions[0].session.as_deref(), Some("tab-sprint-lead"));
         assert_eq!(sessions[0].work_item.as_deref(), Some("wi_sprint-3"));
         assert!(sessions[1].crashed);

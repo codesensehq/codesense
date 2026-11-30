@@ -179,6 +179,24 @@ revision: 1</code></pre>
         </p>
       </section>
 
+      <!-- =============== Live =============== -->
+      <section data-search="The team registry stays live: the teams topic" id="live">
+        <h2>It stays up to date</h2>
+        <p>
+          Save, change or delete a <code>config/team.yaml</code>, or save or archive its
+          lead agent, and the registry reads it again with no restart. A pull or an edit that
+          changes the org's <code>teams.yml</code> does the same. A lead that starts or ends shows in the
+          team's running leads at the next update, with no re-read.
+        </p>
+        <p>
+          A page follows it with
+          <code>codesense.subscribe('teams', {onChange})</code>: one row per team, its
+          <code>id</code> <code>&lt;org&gt;/&lt;team&gt;</code>, the same fields
+          <code>agent_team_list</code> returns. A team's page sees its own team's row; an
+          all-teams page sees every team.
+        </p>
+      </section>
+
       <!-- =============== Via MCP =============== -->
       <section data-search="Read the team registry via MCP: agent_team_list, agent_team_get" id="via-mcp">
         <details open>
@@ -193,9 +211,10 @@ revision: 1</code></pre>
           <p>
             A running lead is a session of the lead agent in a work item that hasn't exited
             or crashed. One on a machine that isn't connected now still counts, since it
-            may still run there. A session that a running session of the same lead agent
-            launched inside its work item is not one; a lead the Foreman launched, or one
-            an ended predecessor launched, is. Nothing is matched by name. Check
+            may still run there. A session that a running session launched inside its
+            work item is not one, while one an ended predecessor launched is, and one the
+            Foreman launched leads the work item its launch minted. Nothing is matched by
+            name. Check
             <code>valid</code> before using a row: <code>leadAgent</code> is the declared
             lead, valid or not. When the session list can't be read,
             <code>runningLeads</code> is <code>null</code> with

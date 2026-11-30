@@ -263,7 +263,7 @@ impl DashboardLaunchState {
         // A restore keeps the work item the session had, and never mints one.
         let kept = launch.work_item.clone().or(persisted_work_item);
         entry.work_item = crate::work_item::resolve_for_launch(
-            None,
+            crate::work_item::Launcher::NONE,
             entry.names_an_agent(),
             crate::work_item::LaunchKind::Restoring(kept.as_ref()),
         );

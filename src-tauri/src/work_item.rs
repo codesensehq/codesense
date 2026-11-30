@@ -2,10 +2,15 @@
 //! Work items: the one piece of work a lead launch starts, shared by every session below it.
 //!
 //! A work item is minted when an agent session or a routine run starts and its launcher
-//! has none (a person, the Foreman, a routine, or an agent outside a work item). A launch
-//! by a session that has one inherits it, a restore keeps the id it had and never mints,
-//! and a plain shell never gets one. [`resolve_for_launch`] is the one place that rule lives, and
-//! [`WorkItemId::mint`] is private to this module so no other code can make an id.
+//! has none (a person, a routine, or an agent outside a work item), or its launcher is the
+//! Foreman, which spans work items. A launch by any other session that has one inherits it,
+//! a restore keeps the id it had and never mints, and a plain shell never gets one.
+//! [`resolve_for_launch`] is the one place that rule lives. Each fresh-launch caller in
+//! `commands::dashboard_launch` tells it whether the launcher is the Foreman, from the
+//! launcher's registry entry: the remote launch and a settled opened tab through
+//! [`Launcher::of`], and the local launch from [`is_foreman`] read under the same lock as
+//! the launcher's work item. [`WorkItemId::mint`] is private to this module so no other
+//! code can make an id.
 
 use serde::{Deserialize, Serialize};
 
@@ -79,22 +84,57 @@ pub enum LaunchKind<'a> {
     Restoring(Option<&'a WorkItemId>),
 }
 
+/// The session a launch comes from, for [`resolve_for_launch`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Launcher<'a> {
+    /// The launcher's work item, if it has one.
+    pub work_item: Option<&'a WorkItemId>,
+    /// The launcher is the Foreman, which spans work items, so it passes none on.
+    pub is_foreman: bool,
+}
+
+impl<'a> Launcher<'a> {
+    /// No launcher session: a person or a routine, or a restore, which reads no launcher.
+    pub const NONE: Launcher<'static> = Launcher {
+        work_item: None,
+        is_foreman: false,
+    };
+
+    /// A launcher session from its registry entry: its work item and its `agent_revision`
+    /// (`key@revision`), read from the same snapshot.
+    pub fn of(work_item: Option<&'a WorkItemId>, agent_revision: Option<&str>) -> Self {
+        Self {
+            work_item,
+            is_foreman: is_foreman(agent_revision),
+        }
+    }
+}
+
 /// The work item a launch records.
 ///
 /// - A restore keeps the id it had, and never mints.
 /// - A plain shell (`names_an_agent` false) never has one.
-/// - An agent launched by a session that has a work item inherits it.
+/// - An agent launched by a session that has a work item inherits it, unless that session
+///   is the Foreman ([`Launcher::is_foreman`], which the caller sets from the launcher's
+///   registry entry: [`Launcher::of`] on the remote and settled-tab paths, [`is_foreman`]
+///   under the registry lock on the local launch).
 /// - Any other agent session or routine run, launched by a person, the Foreman, a routine
 ///   or an agent outside a work item, mints a new one.
 pub fn resolve_for_launch(
-    launcher: Option<&WorkItemId>,
+    launcher: Launcher<'_>,
     names_an_agent: bool,
     kind: LaunchKind<'_>,
 ) -> Option<WorkItemId> {
     match kind {
         LaunchKind::Restoring(kept) => kept.cloned(),
         LaunchKind::Fresh if !names_an_agent => None,
-        LaunchKind::Fresh => Some(launcher.cloned().unwrap_or_else(WorkItemId::mint)),
+        LaunchKind::Fresh => Some(
+            launcher
+                .work_item
+                .filter(|_| !launcher.is_foreman)
+                .cloned()
+                .unwrap_or_else(WorkItemId::mint),
+        ),
     }
 }
 
@@ -346,66 +386,95 @@ mod tests {
             Mint,
             Is(WorkItemId),
         }
-        let rows: Vec<(&str, Option<&WorkItemId>, bool, LaunchKind<'_>, Want)> = vec![
+        let in_parent = Launcher {
+            work_item: Some(&parent),
+            is_foreman: false,
+        };
+        let by_foreman = Launcher {
+            work_item: Some(&parent),
+            is_foreman: true,
+        };
+        let rows: Vec<(&str, Launcher<'_>, bool, LaunchKind<'_>, Want)> = vec![
             (
                 "plain shell by a person",
-                None,
+                Launcher::NONE,
                 false,
                 LaunchKind::Fresh,
                 Want::None,
             ),
             (
                 "plain shell by an agent in a work item",
-                Some(&parent),
+                in_parent,
                 false,
                 LaunchKind::Fresh,
                 Want::None,
             ),
             (
-                "agent by a person, the Foreman or a routine",
-                None,
+                "agent by a person or a routine",
+                Launcher::NONE,
                 true,
                 LaunchKind::Fresh,
                 Want::Mint,
             ),
             (
                 "agent by an agent outside a work item",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Fresh,
                 Want::Mint,
             ),
             (
                 "agent by an agent in a work item",
-                Some(&parent),
+                in_parent,
                 true,
                 LaunchKind::Fresh,
                 Want::Is(parent.clone()),
             ),
             (
+                "agent by the Foreman, which has a work item",
+                by_foreman,
+                true,
+                LaunchKind::Fresh,
+                Want::Mint,
+            ),
+            (
+                "plain shell by the Foreman",
+                by_foreman,
+                false,
+                LaunchKind::Fresh,
+                Want::None,
+            ),
+            (
+                "restore under the Foreman keeps its own id",
+                by_foreman,
+                true,
+                LaunchKind::Restoring(Some(&kept)),
+                Want::Is(kept.clone()),
+            ),
+            (
                 "restore keeps its id",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Restoring(Some(&kept)),
                 Want::Is(kept.clone()),
             ),
             (
                 "restore under a launcher keeps its own id",
-                Some(&parent),
+                in_parent,
                 true,
                 LaunchKind::Restoring(Some(&kept)),
                 Want::Is(kept.clone()),
             ),
             (
                 "restore of a session with none never mints",
-                None,
+                Launcher::NONE,
                 true,
                 LaunchKind::Restoring(None),
                 Want::None,
             ),
             (
                 "restored shell keeps none",
-                None,
+                Launcher::NONE,
                 false,
                 LaunchKind::Restoring(None),
                 Want::None,
@@ -418,7 +487,7 @@ mod tests {
                 Want::Is(expected) => assert_eq!(got, Some(expected), "{name}"),
                 Want::Mint => {
                     let got = got.unwrap_or_else(|| panic!("{name}: minted nothing"));
-                    assert_ne!(Some(&got), launcher, "{name}");
+                    assert_ne!(Some(&got), launcher.work_item, "{name}");
                     assert_ne!(got, parent, "{name}");
                     assert_ne!(got, kept, "{name}");
                 }

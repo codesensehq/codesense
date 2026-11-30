@@ -206,6 +206,106 @@ export function pruneLeaf(root: MosaicNode | null, workspaceId: string): MosaicN
   return replaceAt(root, path, null);
 }
 
+/** Where a leaf sits: the path of the split holding it, its index there, and that split's axis
+ *  and sizes. */
+export interface LeafPlace {
+  parent: number[];
+  index: number;
+  axis: Axis;
+  sizes: number[];
+}
+
+/** `workspaceId`'s place in `root`, or null for a root leaf or an id not in it. */
+export function leafPlace(root: MosaicNode | null, workspaceId: string): LeafPlace | null {
+  const path = root ? findLeafPath(root, workspaceId) : null;
+  if (!root || !path || path.length === 0) return null;
+  const parentPath = path.slice(0, -1);
+  const parent = nodeAt(root, parentPath);
+  if (parent?.kind !== "split") return null;
+  const n = parent.children.length;
+  return {
+    parent: parentPath,
+    index: path[path.length - 1],
+    axis: parent.axis,
+    sizes: parent.children.map((_, i) => parent.sizes[i] ?? 100 / n),
+  };
+}
+
+/** The sibling that takes a leaf's share when it leaves: the one before it, else the one after. */
+const takerOf = (index: number) => (index > 0 ? index - 1 : 1);
+
+/** Removes a leaf as `pruneLeaf` does, except that its share goes to the sibling beside it (the
+ *  one before it, else the one after) and its other siblings keep theirs. */
+export function pruneLeafToNeighbour(
+  root: MosaicNode | null,
+  workspaceId: string,
+): MosaicNode | null {
+  const place = leafPlace(root, workspaceId);
+  if (!root || !place || place.sizes.length === 2) return pruneLeaf(root, workspaceId);
+  const parent = nodeAt(root, place.parent) as Extract<MosaicNode, { kind: "split" }>;
+  const taker = takerOf(place.index);
+  const sizes = place.sizes
+    .map((s, i) => (i === taker ? s + place.sizes[place.index] : s))
+    .filter((_, i) => i !== place.index);
+  const children = parent.children.filter((_, i) => i !== place.index);
+  return withNodeAt(root, place.parent, { ...parent, children, sizes: normalizeSizes(sizes) });
+}
+
+/**
+ * Puts leaf `workspaceId` back at `place`, the inverse of `pruneLeafToNeighbour`: its share comes
+ * back from the sibling now beside it, and the rest keep theirs. Exact when that split is still
+ * as the prune left it; then its sizes are `place.sizes` again. A split of two left only its
+ * sibling at the path, and the place holds no record of which node that was, so it is exact only
+ * while that node is a leaf; a split there may be one made since, and the leaf wraps it, not
+ * exact. Null when the place no longer fits: nothing at its parent path, or a split there on the
+ * other axis.
+ */
+export function restoreLeaf(
+  root: MosaicNode,
+  place: LeafPlace,
+  workspaceId: string,
+): { tree: MosaicNode; exact: boolean } | null {
+  const at = nodeAt(root, place.parent);
+  if (!at) return null;
+  const size = place.sizes[place.index] ?? 0;
+  if (place.sizes.length === 2) {
+    // A split of two left as the one sibling, which now sits at its path: wrap that again.
+    const children = place.index === 0 ? [leaf(workspaceId), at] : [at, leaf(workspaceId)];
+    const split: MosaicNode = {
+      kind: "split",
+      axis: place.axis,
+      children,
+      sizes: [...place.sizes],
+    };
+    const exact = at.kind === "leaf";
+    return { tree: withNodeAt(root, place.parent, split), exact };
+  }
+  if (at.kind !== "split" || at.axis !== place.axis) return null;
+  const n = at.children.length;
+  const index = Math.min(place.index, n);
+  const current = at.children.map((_, i) => at.sizes[i] ?? 100 / n);
+  const taker = place.index > 0 ? index - 1 : 0;
+  const left = place.sizes
+    .map((s, i) => (i === takerOf(place.index) ? s + size : s))
+    .filter((_, i) => i !== place.index);
+  const exact = n === place.sizes.length - 1 && sameSizes(normalizeSizes(left), current);
+  let sizes: number[];
+  if (exact) sizes = [...place.sizes];
+  else if (current[taker] > size) {
+    // The sibling beside it gives the share back; the others keep their sizes.
+    sizes = current.map((s, i) => (i === taker ? s - size : s));
+    sizes.splice(index, 0, size);
+  } else {
+    // Too small to give it all: every sibling gives its part.
+    sizes = current.map((s) => (s / 100) * (100 - size));
+    sizes.splice(index, 0, size);
+  }
+  const children = [...at.children];
+  children.splice(index, 0, leaf(workspaceId));
+  const split: MosaicNode = { ...at, children, sizes: normalizeSizes(sizes) };
+  return { tree: withNodeAt(root, place.parent, split), exact };
+}
+
 /** SW-EW-33 — structural equality of two arrangements, IGNORING split sizes.
  *  Two trees are "the same" when they have the same nesting, axes, and leaf order
  *  — a pure size difference (e.g. a 30/70 split reset to 50/50) does NOT count as

@@ -904,7 +904,8 @@ pub(crate) fn note_path<R: tauri::Runtime>(
                 .unwrap()
                 .agent_definitions
                 .note(&key.to_string(), false);
-            hub.invalidate(super::REBUILD | super::DEFINITIONS);
+            // A lead's agent file decides its team's `lead.agent` validity.
+            hub.invalidate(super::REBUILD | super::DEFINITIONS | super::TEAMS);
         }
     }
 }

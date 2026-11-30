@@ -108,15 +108,18 @@ describe("a foreground gesture saves the tiles its tree holds", () => {
 
   it("closing a tile's leaf prunes only that leaf", () => {
     seed();
-    s().closeForegroundTile(TEAM, DOC);
+    s().closeForegroundTile(TEAM, DOC, { gesture: "tab.close" });
     expect(storedLeaves()).toEqual(["w1", "w2", "t"]);
     expect(savedLeaves()).toEqual(["w1", "w2", "t"]);
-    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ op: "close", leafId: DOC });
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { gesture: "tab.close" },
+      { op: "close", leafId: DOC },
+    ]);
   });
 
   it("closing a workspace's leaf is not a tile close", () => {
     seed();
-    s().closeForegroundTile(TEAM, "w1");
+    s().closeForegroundTile(TEAM, "w1", { gesture: "tab.close" });
     expect(storedLeaves()).toEqual(["w1", "w2", DOC, "t"]);
     expect(client.saveLayout).not.toHaveBeenCalled();
   });

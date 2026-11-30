@@ -20,6 +20,9 @@ import {
   replaceLeafWorkspaceId,
   sameMosaicStructure,
   placementChangesLayout,
+  leafPlace,
+  pruneLeafToNeighbour,
+  restoreLeaf,
 } from "./mosaic-tree";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id: id });
@@ -201,6 +204,118 @@ describe("pruneLeaf", () => {
   it("pruning an absent id is a no-op", () => {
     const row = seedTreeFromFlat(["a", "b"], "row")!;
     expect(pruneLeaf(row, "zzz")).toEqual(row);
+  });
+});
+
+describe("leafPlace + pruneLeafToNeighbour + restoreLeaf", () => {
+  const three: MosaicNode = {
+    kind: "split",
+    axis: "row",
+    children: [leaf("a"), leaf("b"), leaf("c")],
+    sizes: [20, 30, 50],
+  };
+  const nested: MosaicNode = {
+    kind: "split",
+    axis: "column",
+    children: [three, leaf("d")],
+    sizes: [60, 40],
+  };
+
+  it("places a leaf by its parent's path, its index and the parent's sizes", () => {
+    expect(leafPlace(nested, "b")).toEqual({
+      parent: [0],
+      index: 1,
+      axis: "row",
+      sizes: [20, 30, 50],
+    });
+    expect(leafPlace(nested, "d")).toEqual({
+      parent: [],
+      index: 1,
+      axis: "column",
+      sizes: [60, 40],
+    });
+    expect(leafPlace(leaf("a"), "a")).toBeNull();
+    expect(leafPlace(nested, "zz")).toBeNull();
+  });
+
+  it("gives the freed share to the sibling before, else the one after", () => {
+    expect(pruneLeafToNeighbour(three, "b")).toEqual({
+      ...three,
+      children: [leaf("a"), leaf("c")],
+      sizes: [50, 50],
+    });
+    expect(pruneLeafToNeighbour(three, "a")).toEqual({
+      ...three,
+      children: [leaf("b"), leaf("c")],
+      sizes: [50, 50],
+    });
+    expect(pruneLeafToNeighbour(three, "c")).toEqual({
+      ...three,
+      children: [leaf("a"), leaf("b")],
+      sizes: [20, 80],
+    });
+  });
+
+  it("collapses a split of two as pruneLeaf does, and leaves an absent id be", () => {
+    expect(pruneLeafToNeighbour(nested, "d")).toEqual(pruneLeaf(nested, "d"));
+    expect(pruneLeafToNeighbour(leaf("a"), "a")).toBeNull();
+    expect(pruneLeafToNeighbour(nested, "zz")).toEqual(nested);
+  });
+
+  it("restores a leaf exactly when its split is as the prune left it", () => {
+    const place = leafPlace(nested, "b")!;
+    const back = restoreLeaf(pruneLeafToNeighbour(nested, "b")!, place, "b");
+    expect(back).toEqual({ tree: nested, exact: true });
+    // d's sibling was a split, which its place cannot tell from one made since.
+    const dPlace = leafPlace(nested, "d")!;
+    expect(restoreLeaf(pruneLeafToNeighbour(nested, "d")!, dPlace, "d")).toEqual({
+      tree: nested,
+      exact: false,
+    });
+  });
+
+  it("is exact for a split of two only while the sibling at its path is a leaf", () => {
+    const pair: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("a"), leaf("x")],
+      sizes: [70, 30],
+    };
+    const place = leafPlace(pair, "x")!;
+    const since: MosaicNode = { ...pair, children: [leaf("a"), leaf("b")], sizes: [50, 50] };
+    const back = restoreLeaf(since, place, "x")!;
+    expect(back.exact).toBe(false);
+    expect(back.tree).toEqual({ ...pair, children: [since, leaf("x")] });
+    expect(restoreLeaf(leaf("a"), place, "x")?.exact).toBe(true);
+  });
+
+  it("takes the share back from the taker only when the split was resized since", () => {
+    const place = leafPlace(three, "b")!;
+    const resized: MosaicNode = { ...three, children: [leaf("a"), leaf("c")], sizes: [70, 30] };
+    const back = restoreLeaf(resized, place, "b")!;
+    expect(back.exact).toBe(false);
+    const sizes = back.tree.kind === "split" ? back.tree.sizes : [];
+    [40, 30, 30].forEach((size, i) => expect(sizes[i]).toBeCloseTo(size));
+  });
+
+  it("scales every sibling down when the taker is too small to give the share back", () => {
+    const place = leafPlace(three, "b")!;
+    const resized: MosaicNode = { ...three, children: [leaf("a"), leaf("c")], sizes: [10, 90] };
+    const back = restoreLeaf(resized, place, "b")!;
+    const sizes = back.tree.kind === "split" ? back.tree.sizes : [];
+    [7, 30, 63].forEach((size, i) => expect(sizes[i]).toBeCloseTo(size));
+  });
+
+  it("refuses a place whose path no longer holds a split on that axis", () => {
+    const place = leafPlace(three, "b")!;
+    const turned: MosaicNode = {
+      ...three,
+      axis: "column",
+      children: [leaf("a"), leaf("c")],
+      sizes: [50, 50],
+    };
+    expect(restoreLeaf(turned, place, "b")).toBeNull();
+    expect(restoreLeaf(leaf("a"), { ...place, parent: [0] }, "b")).toBeNull();
   });
 });
 

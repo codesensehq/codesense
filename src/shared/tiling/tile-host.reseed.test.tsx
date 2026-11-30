@@ -152,7 +152,12 @@ describe("a re-seed from the group file moves no body", () => {
     });
     commands.groupRead.mockResolvedValue(head(2, TREE));
     const shownBefore = slices.get().foregroundLayout[TEAM].root;
-    saveLayout(FG, row("ws-a", "ws-b"), { op: "close", leafId: "doc:core/x.md" });
+    saveLayout(
+      FG,
+      row("ws-a", "ws-b"),
+      { gesture: "tab.close" },
+      { op: "close", leafId: "doc:core/x.md" },
+    );
     await settle();
     expect(commands.groupCommit).toHaveBeenCalledTimes(1);
     expect(slices.get().foregroundLayout[TEAM].root).not.toBe(shownBefore);
@@ -176,7 +181,12 @@ describe("a re-seed from the group file moves no body", () => {
     ]);
     commands.groupCommit.mockResolvedValue({ rev: 3 });
     commands.groupRead.mockResolvedValue(head(3, grown));
-    saveLayout(FG, row("ws-a", "ws-b"), { op: "close", leafId: "doc:core/x.md" });
+    saveLayout(
+      FG,
+      row("ws-a", "ws-b"),
+      { gesture: "tab.close" },
+      { op: "close", leafId: "doc:core/x.md" },
+    );
     await settle();
     expect(counts.mounts).toEqual({ "agent:team-2/review.bot_1": 1 });
     expect(counts.renders).toEqual({ "agent:team-2/review.bot_1": 1 });

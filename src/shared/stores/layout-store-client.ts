@@ -30,6 +30,7 @@ import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
+import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
   parseMosaicNode,
@@ -390,12 +391,23 @@ async function sendPending(f: LayoutFile): Promise<void> {
 }
 
 /**
- * Saves `next`, the layout `target` now shows, made by `gesture`. A resize waits up to 100 ms
- * for the steps after it; any other gesture sends at once. When `gesture` doesn't make `next`
- * from what the file holds (no file yet, or no gesture), the ops close what it holds and
- * build `next`.
+ * Saves `next`, the layout `target` now shows, made by `gesture`, for `cause`: the person's
+ * gesture or the app's own save (`gestures.ts`). A resize waits up to 100 ms for the steps after
+ * it; any other gesture sends at once. When `gesture` doesn't make `next` from what the file
+ * holds (no file yet, or no gesture), the ops close what it holds and build `next`. A missing or
+ * unregistered cause throws in dev and tests; in release it is logged and the layout still saved.
  */
-export function saveLayout(target: LayoutTarget, next: MosaicNode | null, gesture?: KitOp): void {
+export function saveLayout(
+  target: LayoutTarget,
+  next: MosaicNode | null,
+  cause: LayoutCause,
+  gesture?: KitOp,
+): void {
+  if (!isLayoutCause(cause)) {
+    const problem = `A layout save has no registered cause: ${JSON.stringify(cause) ?? "none"}`;
+    if (import.meta.env.DEV) throw new Error(problem);
+    logger.warn("tiling", problem);
+  }
   void inLane(async () => {
     if (!(await tilesEnabled())) return;
     const f = await fileFor(target);

@@ -21,22 +21,24 @@ type MosaicNode =
 A split has two or more children and one percent size per child, summing
 to 100. Every op is pure and returns a new tree:
 
-| Op                                                 | Does                                                           |
-| -------------------------------------------------- | -------------------------------------------------------------- |
-| `seedTreeFromFlat(ids, axis, sizes?)`              | One flat split (or a leaf, or null).                           |
-| `buildPresetTree(preset, ids, maxCols?, maxRows?)` | The even `columns`, `rows` or `grid` arrangement.              |
-| `reconcilePresetTree(saved, preset, ids, …)`       | The preset tree, keeping a saved resize that still fits.       |
-| `splitAt(tree, target, axis, side, id)`            | Put a new leaf beside `target`.                                |
-| `moveLeaf(tree, id, target)`                       | Move a leaf to another tile's edge.                            |
-| `appendLeaf(tree, id)`                             | Add a leaf at the end of the root, evening the root.           |
-| `pruneLeaf(tree, id)`                              | Remove a leaf; a split left with one child collapses.          |
-| `reconcileMosaic(tree, liveIds)`                   | Prune leaves that are gone, append live ones that are missing. |
-| `replaceLeafWorkspaceId(tree, old, next)`          | Put another id in a leaf's place.                              |
-| `swapLeaves(tree, a, b)`                           | Exchange two leaves' places, keeping every size.               |
-| `setNodeSizes(tree, path, sizes)`                  | Commit one split's sizes.                                      |
-| `evenSizes(tree, path?)`                           | Even out one split, or every split with no path.               |
+| Op                                                 | Does                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------ |
+| `seedTreeFromFlat(ids, axis, sizes?)`              | One flat split (or a leaf, or null).                               |
+| `buildPresetTree(preset, ids, maxCols?, maxRows?)` | The even `columns`, `rows` or `grid` arrangement.                  |
+| `reconcilePresetTree(saved, preset, ids, …)`       | The preset tree, keeping a saved resize that still fits.           |
+| `splitAt(tree, target, axis, side, id)`            | Put a new leaf beside `target`.                                    |
+| `moveLeaf(tree, id, target)`                       | Move a leaf to another tile's edge.                                |
+| `appendLeaf(tree, id)`                             | Add a leaf at the end of the root, evening the root.               |
+| `pruneLeaf(tree, id)`                              | Remove a leaf; a split left with one child collapses.              |
+| `pruneLeafToNeighbour(tree, id)`                   | Remove a leaf; the sibling beside it takes its share.              |
+| `restoreLeaf(tree, place, id)`                     | Put a leaf back at its `LeafPlace`; null when that no longer fits. |
+| `reconcileMosaic(tree, liveIds)`                   | Prune leaves that are gone, append live ones that are missing.     |
+| `replaceLeafWorkspaceId(tree, old, next)`          | Put another id in a leaf's place.                                  |
+| `swapLeaves(tree, a, b)`                           | Exchange two leaves' places, keeping every size.                   |
+| `setNodeSizes(tree, path, sizes)`                  | Commit one split's sizes.                                          |
+| `evenSizes(tree, path?)`                           | Even out one split, or every split with no path.                   |
 
-Readers: `leafId`, `leafWorkspaceIds`, `findLeafPath`, `sameMosaicStructure`,
+Readers: `leafId`, `leafWorkspaceIds`, `findLeafPath`, `leafPlace`, `sameMosaicStructure`,
 `placementChangesLayout`, `balancedColsRows` and `clampedGridShape`.
 
 ### Identity
@@ -108,6 +110,31 @@ wraps each tile frame's whole tree in a `Profiler` and records every commit unde
 it as `tile:<id>`. A row that changes one tile then asserts that no other tile
 committed.
 
+## Tile keys
+
+`tile-keys.ts` holds the keyboard's ops over a `TileLayout` (the tree and each
+cell's tabs). Each is pure. The tab-bar ops (`pickTab`, `stepTab`, `shiftTab`) return their
+input when they change nothing; the others return null when they refuse:
+
+| Op                                      | Does                                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`  | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                          |
+| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                            |
+| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 or more shows the last.                                                                                     |
+| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                                                        |
+| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                                                      |
+| `closeTile(layout, cell)`               | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                           |
+| `closeKey(layout, cell, key)`           | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                  |
+| `reopenClosed(layout, entry, focused)`  | Puts a closed tile or tab back where it was, exactly if its place still fits.                                                |
+| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile. |
+
+A `ClosedEntry` is `{kind: "tile"}` with the tile's tabs and its `LeafPlace` (parent path, index,
+axis and the parent's sizes), or `{kind: "tab"}` with its tile and index. Reopening never opens a
+key twice: keys open since stay where they are.
+
+`leafRects(tree)` lays the leaves out in the unit square, which is what
+`tileNeighbour` measures.
+
 ## Drop zones
 
 `EDGE_BANDS` is the one table of drop bands, as fractions of a tile:
@@ -131,3 +158,39 @@ Draw the bands from `EDGE_BANDS` and resolve the drop with `resolveZoneAt`, so
 the highlighted band and the drop always agree. The workspace grid does this:
 each tile registers one frame droppable carrying its disabled sides, and the
 drag's collision detection rebuilds the tiles from those rects.
+
+## Agent verbs: dispatcher and gesture table
+
+Every layout save names its cause: `saveLayout` takes a `LayoutCause`, either
+`{ gesture }` from `GESTURE_IDS` or `{ system }` from `SYSTEM_SAVES` (in
+`gestures.ts`). In dev and tests a save with no registered cause throws; in a
+release build it logs a warning and still saves. The cause stays in the
+frontend and never crosses IPC.
+
+`tests/fixtures/tile-gestures.json` is the golden gesture table. Each row is a
+person gesture and the agent verb that does the same thing. A row names a
+`verb`, or is `pending` with an `owner` (the work that ships the verb), or is
+`exempt` with a reason and no verb. A row whose gesture hasn't shipped names
+its `gestureWork`. `gestureTableProblems` checks the table against
+`GESTURE_IDS` in Vitest, and `verb_table_problems` in `groups::verb` checks it
+against the Rust tile verbs and the served MCP tools.
+
+An agent's tile and group writes go through one route, `groups::verb::dispatch`.
+It checks the tiles flag, parses the args, resolves the window, reduces the
+verb over the group's head and writes as the agent, re-reducing when a
+person's commit raced in. It answers with one envelope, `status` of `ok`,
+`validation` or `refused`; a refusal's text comes from `verb-refusals.json`,
+which this folder shares with the Rust side.
+
+To add a verb:
+
+1. Implement `TileVerb` for it and add its `NAME` to `TILE_VERBS`.
+2. Flip its rows in the gesture table from `pending`.
+3. Register the tool, so it is in the served MCP tools.
+
+The cargo table check fails until all three agree.
+
+A placement verb's args carry the window as a named field, `target: VerbTarget`,
+never `#[serde(flatten)]`. Those verbs are `tile_open`, `tile_move` (a tab move
+is a `tile_move` with a tab ref) and `group_show`. `open_workspace`, whose
+`target` is already a string, takes a top-level `window` instead.
