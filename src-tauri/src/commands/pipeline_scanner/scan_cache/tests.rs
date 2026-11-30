@@ -5,10 +5,11 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use super::super::{
-    default_summary_headings, scan_and_heal_index, scan_pipeline_tree_with_deadline_for,
+    default_summary_headings, scan_and_heal_index, scan_for_bench, BenchScanCache,
     DerivedPipelineTree, MetadataValidityConfig,
 };
 use super::seams::{self, Counts};
@@ -184,22 +185,9 @@ fn scan_without_deadline(
     content: &Path,
 ) -> Counts {
     let snapshot = FrontmatterCache::snapshot(fc);
-    seams::take_counts();
-    scan_pipeline_tree_with_deadline_for(
-        content,
-        "",
-        "",
-        "",
-        &default_summary_headings(),
-        Some(&*snapshot),
-        &MetadataValidityConfig::default(),
-        None,
-        &Default::default(),
-        Some(cache),
-        None,
-    )
-    .unwrap();
-    seams::take_counts().unwrap()
+    let bench = BenchScanCache(Arc::clone(cache));
+    let (_, counts) = scan_for_bench(content, &snapshot, &bench).unwrap();
+    (counts.hits, counts.inline, counts.stale)
 }
 
 fn json(tree: &DerivedPipelineTree) -> String {

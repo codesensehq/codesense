@@ -2002,6 +2002,72 @@ pub(crate) fn scan_pipeline_tree_for(
     .map(|(tree, _)| tree)
 }
 
+/// A scan parse cache the bench harness owns. It holds its own map, outside the
+/// per-root registry, so a new one is truly cold. Not in a default build.
+#[cfg(any(test, feature = "bench-support"))]
+pub struct BenchScanCache(scan_cache::SharedScanParseCache);
+
+#[cfg(any(test, feature = "bench-support"))]
+impl BenchScanCache {
+    pub fn new() -> Self {
+        Self(crate::content_engine::mtime_cache::shared(
+            scan_cache::ScanParseCache::new(),
+        ))
+    }
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+impl Default for BenchScanCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What one scan read: files served without a read (`hits`), files read and
+/// parsed (`inline`) and, of those, cached stories found stale (`stale`).
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ScanCounts {
+    pub hits: usize,
+    pub inline: usize,
+    pub stale: usize,
+}
+
+/// A whole-root scan of `root` for the bench harness and the scale tests: no
+/// deadline, `index` as the frontmatter cache and `cache` as the scan cache,
+/// with the scan's counts. Not in a default build.
+#[cfg(any(test, feature = "bench-support"))]
+pub fn scan_for_bench(
+    root: &Path,
+    index: &crate::install::frontmatter_cache::FrontmatterCache,
+    cache: &BenchScanCache,
+) -> Result<(DerivedPipelineTree, ScanCounts), String> {
+    scan_cache::last_counts::take();
+    let (tree, _) = scan_pipeline_tree_with_deadline_for(
+        root,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        Some(index),
+        &MetadataValidityConfig::default(),
+        None,
+        &Default::default(),
+        Some(&cache.0),
+        None,
+    )?;
+    let (hits, inline, stale) =
+        scan_cache::last_counts::take().ok_or("the scan recorded no counts")?;
+    Ok((
+        tree,
+        ScanCounts {
+            hits,
+            inline,
+            stale,
+        },
+    ))
+}
+
 /// Work a scan runs on its tree once the walk has finished, under the walk's
 /// deadline, scan cache and counts: the inherited-team overlay.
 type ScanOverlay<'a> =
@@ -2164,8 +2230,8 @@ fn scan_pipeline_tree_with_deadline_for(
     let hits = stats.hits();
     let inline = stats.inline();
     crate::install::frontmatter_perf::note_scan(hits, inline);
-    #[cfg(test)]
-    scan_cache::seams::record_counts((hits, inline, stale));
+    #[cfg(any(test, feature = "bench-support"))]
+    scan_cache::last_counts::record((hits, inline, stale));
     if let Some(phase) = stats.phase_totals() {
         let total = hits + inline;
         // Vacuously 1.0 for an empty scan (0 files) — the emit is a diagnostic,
