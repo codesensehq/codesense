@@ -420,6 +420,53 @@ fn the_read_ignores_the_tiles_flag_and_writes_nothing() {
     assert_eq!(tree(), before, "a read with tiles on writes no file");
 }
 
+#[test]
+fn get_equals_the_list_row_for_every_fixture_team() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    f.agent("sibling", "helper");
+    declare(&f, "child", VALID);
+    declare(
+        &f,
+        "parent",
+        "title: Parent\nhandles: [story]\nlead: {agent: rt-lead}\n",
+    );
+    std::fs::write(
+        f.root.join("teams.yml"),
+        "teams:\n  - name: child\n    parent_team: parent\n  - name: parent\n    parent_team: grand\n  - name: grand\n  - name: sibling\n    parent_team: grand\n    landing_page: README.md\n    source_repos:\n      - owner: codesensehq\n        repo: docs\n",
+    )
+    .unwrap();
+    let all = read_all(&f);
+    assert_eq!(all.len(), 4);
+    let sessions = Ok(sample_sessions());
+    let list = list_reply(&all, &sessions);
+    for (entry, row) in all.iter().zip(list["data"]["teams"].as_array().unwrap()) {
+        let one = read_one(&f.home, &me(), &CallerScope::default(), ORG, &entry.team)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{} is read on its own", entry.team));
+        assert_eq!(&one, entry);
+        let params = AgentTeamGetParams {
+            org: ORG.into(),
+            team: entry.team.clone(),
+        };
+        let mut got = get_reply(&[one], &params, &sessions)["data"].clone();
+        let got = got.as_object_mut().unwrap();
+        for key in ["views", "viewsBase", "starters"] {
+            got.remove(key);
+        }
+        assert_eq!(&Value::Object(got.clone()), row, "{}", entry.team);
+    }
+    // A team that isn't synced here, another org's and the scratch space read as none.
+    for (org, name) in [
+        (ORG, "nowhere"),
+        ("acme/other", "child"),
+        (ORG, crate::context_repo::scratch_space::SCRATCH_TEAM),
+    ] {
+        let none = read_one(&f.home, &me(), &CallerScope::default(), org, name).unwrap();
+        assert_eq!(none, None, "{org}/{name}");
+    }
+}
+
 /// The fixture's agents as the launch registry and session list would hand them over:
 /// each runs its team's agent by key, and its launcher is a handle.
 pub(crate) fn sample_sessions() -> Vec<LiveSession> {

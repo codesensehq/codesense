@@ -1,16 +1,20 @@
 // SPDX-License-Identifier: MIT
 //! The team registry MCP tools: `agent_team_list` and `agent_team_get`. Both read
-//! [`crate::team_registry`] and write nothing. A team's running leads are the sessions that
+//! [`crate::team_registry`] through [`read_teams`] and write nothing. A team's running leads are the sessions that
 //! lead a work item and run its declared lead agent, found by the work item and its launch
 //! tree, never by a name.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 
+use rmcp::model::ErrorData;
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::session_list::SessionListRow;
+use crate::context_repo::caller_scope::CallerScope;
+use crate::domain::Principal;
 use crate::team_registry::{
     running_leads, LiveSession, RunningLead, TeamEntry, TeamViews, ViewsBase,
 };
@@ -58,6 +62,31 @@ fn launch_work_items(
     Iterator::zip(rows.iter(), work_items)
         .map(|(row, id)| (row.handle.clone(), id.map(|id| id.to_string())))
         .collect()
+}
+
+/// What both team tools read: the live sessions, and every team `principal` can see in
+/// `scope`, or only `only`'s team, read off the async runtime.
+pub(crate) async fn read_teams(
+    app: &tauri::AppHandle,
+    home: PathBuf,
+    principal: Principal,
+    scope: CallerScope,
+    only: Option<&AgentTeamGetParams>,
+) -> Result<(Vec<TeamEntry>, Sessions), ErrorData> {
+    let sessions = live_sessions(app).await;
+    let only = only.map(|params| (params.org.clone(), params.team.clone()));
+    let label = match only {
+        Some(_) => "mcp.agent_team_get",
+        None => "mcp.agent_team_list",
+    };
+    let entries = crate::commands::await_blocking(label, move || match only {
+        Some((org, team)) => crate::team_registry::read_one(&home, &principal, &scope, &org, &team)
+            .map(|entry| entry.into_iter().collect()),
+        None => crate::team_registry::read(&home, &principal, &scope),
+    })
+    .await
+    .map_err(|e| ErrorData::internal_error(e, None))?;
+    Ok((entries, sessions))
 }
 
 /// The session list's rows as sessions, each with the work item `work_item` gives its

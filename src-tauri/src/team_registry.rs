@@ -199,18 +199,52 @@ pub(crate) fn read(
     let agents = discover_agents_for(home, principal, true, scope).map_err(|e| e.to_string())?;
     let mut out = Vec::new();
     for (root, _) in roots::team_roots(home, principal).map_err(|e| e.to_string())? {
-        if is_scratch_team(&root.team) {
-            continue;
-        }
-        let org_root =
-            roots::org_root(home, principal, &root.org, None).map_err(|e| e.to_string())?;
-        let config = path_to_team_config_dir(&org_root, &root.team);
-        if !CallerScope::allows(scope, &config) {
-            continue;
-        }
-        out.push(entry(&root.org, &root.team, &org_root, &agents));
+        out.extend(visible_entry(
+            home, principal, scope, &root.org, &root.team, &agents,
+        )?);
     }
     Ok(out)
+}
+
+/// One synced team as [`read`] lists it, or `None` when it isn't synced here or [`read`]
+/// leaves it out. No other team's declaration is read.
+pub(crate) fn read_one(
+    home: &Path,
+    principal: &Principal,
+    scope: &CallerScope,
+    org: &str,
+    team: &str,
+) -> Result<Option<TeamEntry>, String> {
+    let roots = roots::team_roots(home, principal).map_err(|e| e.to_string())?;
+    if !Iterator::any(&mut roots.iter(), |(root, _)| {
+        root.org == org && root.team == team
+    }) {
+        return Ok(None);
+    }
+    // Every agent, since a lead may be one saved in another team of the org.
+    let agents = discover_agents_for(home, principal, true, scope).map_err(|e| e.to_string())?;
+    visible_entry(home, principal, scope, org, team, &agents)
+}
+
+/// A synced team's entry, unless it is the scratch space or its `config/` is hidden from
+/// `scope`.
+fn visible_entry(
+    home: &Path,
+    principal: &Principal,
+    scope: &CallerScope,
+    org: &str,
+    team: &str,
+    agents: &[DiscoveredAgent],
+) -> Result<Option<TeamEntry>, String> {
+    if is_scratch_team(team) {
+        return Ok(None);
+    }
+    let org_root = roots::org_root(home, principal, org, None).map_err(|e| e.to_string())?;
+    let config = path_to_team_config_dir(&org_root, team);
+    if !CallerScope::allows(scope, &config) {
+        return Ok(None);
+    }
+    Ok(Some(entry(org, team, &org_root, agents)))
 }
 
 /// One team's entry from its folder, its `teams.yml` row and the agents found on disk.
