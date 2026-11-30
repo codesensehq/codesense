@@ -106,7 +106,7 @@ pub enum WindowMenuItem {
 }
 
 impl WindowMenuItem {
-    pub const fn label(self) -> &'static str {
+    pub const fn menu_text(self) -> &'static str {
         match self {
             WindowMenuItem::Minimize => "Minimize",
             WindowMenuItem::Zoom => "Zoom",
@@ -327,11 +327,11 @@ fn build_menu_internal<R: Runtime>(
     let mut window_builder = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window");
     for item in WINDOW_MENU_ITEMS {
         window_builder = match item {
-            WindowMenuItem::Minimize => window_builder.minimize_with_text(item.label()),
-            WindowMenuItem::Zoom => window_builder.maximize_with_text(item.label()),
+            WindowMenuItem::Minimize => window_builder.minimize_with_text(item.menu_text()),
+            WindowMenuItem::Zoom => window_builder.maximize_with_text(item.menu_text()),
             WindowMenuItem::BringAllToFront => window_builder
                 .separator()
-                .bring_all_to_front_with_text(item.label()),
+                .bring_all_to_front_with_text(item.menu_text()),
         };
     }
     let window_sub = window_builder.build()?;
@@ -461,7 +461,7 @@ mod items {
 
     #[test]
     fn window_menu_items_are_minimize_zoom_and_bring_all_to_front() {
-        let labels: Vec<&str> = WINDOW_MENU_ITEMS.iter().map(|i| i.label()).collect();
+        let labels: Vec<&str> = WINDOW_MENU_ITEMS.iter().map(|i| i.menu_text()).collect();
         assert_eq!(labels, vec!["Minimize", "Zoom", "Bring All to Front"]);
     }
 
@@ -471,7 +471,7 @@ mod items {
             assert!(
                 !MENU_ITEMS
                     .iter()
-                    .any(|(_, label, _)| *label == item.label()),
+                    .any(|(_, label, _)| *label == item.menu_text()),
                 "{item:?} is a predefined item, not a menu:action row"
             );
         }
