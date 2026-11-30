@@ -63,7 +63,7 @@ afterEach(() => {
 describe("the tab menu's moves", () => {
   it("has Split Right, Split Down and Move to, and no Pinned edge row", () => {
     registerPinEdge({
-      row: () => ({ explanation: "Keeps plan.md one click away", hint: "", full: false }),
+      row: () => ({ explanation: "Keeps plan.md one click away", hint: null, full: false }),
       pin: async () => "pinned",
     });
     menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);

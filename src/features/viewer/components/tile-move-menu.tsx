@@ -135,7 +135,7 @@ function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
         id={`${id}-text`}
         className={`line-clamp-2 max-w-64 text-xs ${full ? "text-foreground" : "text-muted-foreground"}`}
       >
-        {full ? hint : explanation}
+        {full ? (hint ?? explanation) : explanation}
       </span>
     </DropdownMenuItem>
   );

@@ -305,7 +305,7 @@ describe("the Pinned edge row", () => {
   it("on pinned, closes the tile out of the tree once and says where it went", async () => {
     seed();
     const pin = vi.fn(async () => "pinned" as const);
-    registerPinEdge({ row: () => ({ explanation: "", hint: "", full: false }), pin });
+    registerPinEdge({ row: () => ({ explanation: "", hint: null, full: false }), pin });
     await pinTileToEdge(TEAM, PLAN);
     expect(pin).toHaveBeenCalledWith(PLAN);
     expect(leaves()).toEqual(["w1", BOARD]);
@@ -315,6 +315,21 @@ describe("the Pinned edge row", () => {
     expect(hints()).toEqual([
       { key: "hint", kind: "info", text: `Pinned ${tileNameOf(TEAM, PLAN)} to the right edge` },
     ]);
+  });
+
+  it("says the edge's own pinned text when its row gives one", async () => {
+    seed();
+    registerPinEdge({
+      row: () => ({
+        explanation: "",
+        hint: null,
+        full: false,
+        pinned: "Pinned plan to the right edge",
+      }),
+      pin: async () => "pinned",
+    });
+    await pinTileToEdge(TEAM, PLAN);
+    expect(hints()).toEqual([{ key: "hint", kind: "info", text: "Pinned plan to the right edge" }]);
   });
 
   it("on cancelled, changes and records nothing", async () => {

@@ -192,7 +192,10 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
 export async function pinTileToEdge(teamKey: string, cell: string): Promise<boolean> {
   const slot = pinEdgeSlot();
   if (!slot) return false;
-  const name = tileName(teamKey, tileLayoutOf(teamKey), cell);
+  // The edge's own words when it gives them, read before the pin; ours otherwise.
+  const pinned =
+    slot.row(cell).pinned ??
+    `Pinned ${tileName(teamKey, tileLayoutOf(teamKey), cell)} to the right edge`;
   if ((await slot.pin(cell)) !== "pinned") return false;
   const layout = tileLayoutOf(teamKey);
   if (!leafWorkspaceIds(layout.tree).includes(cell)) return false;
@@ -200,7 +203,7 @@ export async function pinTileToEdge(teamKey: string, cell: string): Promise<bool
   const gesture: KitOp = { op: "close", leafId: cell };
   if (!commitTileLayout(teamKey, { ...layout, tree }, { gesture: "tile.pinnedEdge" }, gesture))
     return false;
-  postMoveHint(`Pinned ${name} to the right edge`);
+  postMoveHint(pinned);
   return true;
 }
 

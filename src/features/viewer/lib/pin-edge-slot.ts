@@ -9,10 +9,12 @@
 interface PinEdgeRow {
   /** What a pin does, shown while the edge has room. */
   explanation: string;
-  /** What a click will ask, shown when the edge is full. */
-  hint: string;
+  /** What a click will ask, shown when the edge is full; null while it has room. */
+  hint: string | null;
   /** True when the edge holds all it can: the click opens a chooser first. */
   full: boolean;
+  /** What the status line says once the tile is pinned, in the edge's own words. */
+  pinned?: string;
 }
 
 export interface PinEdgeSlot {
