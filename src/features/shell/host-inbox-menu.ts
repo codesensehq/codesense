@@ -9,6 +9,7 @@ import type {
 import { openRoleEditor } from "@/features/agents/stores/role-editor-store";
 import { ROLE_QUEUE_MENU_ITEMS } from "@/features/inbox/lib/role-queue-menu-items";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import type { HostMenuItem, HostMenuRequest, MenuShortcut } from "./host-menu-context";
 
 type StoredMessage = InboxMessageRow & { team?: InboxTeam };
@@ -86,12 +87,13 @@ async function writeBatch(request: HostMenuRequest, verb: string, rows: StoredMe
       messageIds: batch.map((m) => m.messageId),
     });
 }
+/** The sender's running session as a menu item, named for it in `name`. */
 async function terminalItem(request: HostMenuRequest, handle: string | undefined) {
   if (!handle || handle === "human" || handle.startsWith("#") || handle.startsWith("role:"))
     return undefined;
   const sessions = (await runOf(request)("sessions", {}).catch(() => [])) as SessionListRow[];
   const session = sessions.find((s) => s.handle === handle && s.state !== "exited");
-  return session && { id: "go-to-terminal", label: "Go to session" };
+  return session && { id: "go-to-terminal", label: "Go to session", name: session.displayName };
 }
 function commonChoose(request: HostMenuRequest, rows: StoredMessage[], handle?: string) {
   return async (id: string): Promise<void | (() => void)> => {
@@ -129,6 +131,29 @@ async function conversationMenu(request: HostMenuRequest): Promise<InboxMenu | n
   const terminal = await terminalItem(request, handle);
   const self = rows.every((m) => m.from === "human" && m.to === "human");
   const readable = rows.filter(received);
+  // With the tiles flag on the row's ⋯ leads with where the sender is, then the thread and its
+  // read state; Reply and Archive follow the separator.
+  if (await tilesEnabled()) {
+    const unread = readable.some((m) => m.unread);
+    const tiled: HostMenuItem[] = [
+      ...(terminal ? [{ id: terminal.id, label: `Go to ${terminal.name || handle}` }] : []),
+      ...pageItems(request, [{ id: "open", label: "Open thread" }]),
+      ...(readable.length
+        ? [
+            keyed(
+              unread
+                ? { id: "mark-read", label: "Mark as read" }
+                : { id: "mark-unread", label: "Mark as unread" },
+              "U",
+            ),
+          ]
+        : []),
+    ];
+    if (tiled.length) tiled.push(separator);
+    tiled.push(...pageItems(request, !self ? [{ id: "reply", label: "Reply" }] : []));
+    tiled.push(archiveItem("E"));
+    return { items: tiled, choose: commonChoose(request, rows, handle) };
+  }
   const items: HostMenuItem[] = pageItems(request, [
     { id: "open", label: "Open" },
     ...(!self ? [{ id: "reply", label: "Reply" }] : []),
@@ -141,7 +166,7 @@ async function conversationMenu(request: HostMenuRequest): Promise<InboxMenu | n
         "U",
       ),
     );
-  if (terminal) items.push(terminal);
+  if (terminal) items.push({ id: terminal.id, label: terminal.label });
   if (items.length) items.push(separator);
   items.push(archiveItem("E"));
   return { items, choose: commonChoose(request, rows, handle) };
@@ -186,7 +211,7 @@ async function messageMenu(request: HostMenuRequest): Promise<InboxMenu | null> 
   items.push({ id: "copy-text", label: "Copy text" });
   if (toYou) {
     items.push(separator, markItem(m.unread));
-    if (terminal) items.push(terminal);
+    if (terminal) items.push({ id: terminal.id, label: terminal.label });
     if (m.contentType === "html") items.push({ id: "open-in-tab", label: "Open in tab" });
   }
   items.push(separator, archiveItem());
