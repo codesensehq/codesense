@@ -1,0 +1,157 @@
+// SPDX-License-Identifier: MIT
+/**
+ * An agent tab's body in a tile: the one chat body (thread, composer, held-output count) over the
+ * agent's parked terminal, through the terminal tab body, so Chat covering the CLI or the tile
+ * moving never re-creates the xterm. The tile shows its own view (`agent-tile-view.ts`); its
+ * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
+ *
+ * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
+ * as the agent-open timing reads a focused tile's first drawn frame.
+ *
+ * A headless agent has no terminal: its tile shows the run output, with no composer and no
+ * switch. An agent that exited, or one the session list does not know yet, renders nothing.
+ */
+import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import type { TileBodyContext } from "@/shared/tiling/tile-host";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
+
+import { useCliRepoPath } from "../hooks/use-cli-repo-path";
+import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
+import { useAgentListProjectionStore } from "../lib/agent-list-projection";
+import { isHeadlessSession } from "../lib/agent-row-presentation";
+import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
+import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
+import { AgentRunOutputBody } from "./agent-result-panel";
+import { TerminalTabBody } from "./workspace-terminal-panels";
+
+/** The agents list's row for the agent `tileKey` names, or undefined, read now. */
+export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
+  const handle = handleOfAgentKey(tileKey);
+  const rows = useAgentListProjectionStore.getState().sessions;
+  return handle ? rows?.find((row) => row.handle === handle) : undefined;
+}
+
+/** `pick` of the agents list's row for the agent `tileKey` names. `pick` returns primitives (or
+ *  an object of them, compared shallowly), so a list update about another agent re-renders
+ *  nothing here. */
+export function useAgentRowFields<T>(
+  tileKey: string,
+  pick: (row: AgentSessionRow | undefined) => T,
+): T {
+  const handle = handleOfAgentKey(tileKey);
+  return useAgentListProjectionStore(
+    useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
+  );
+}
+
+/** The running session of the agent `tileKey` names, or "" (exited, unknown, not read). */
+export function useRunningSessionOfAgentKey(tileKey: string): string {
+  return useInboxSessionsStore((s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "");
+}
+
+/** The running session of the agent tile `leafId`: a tile key, or a cell of the team on screen
+ *  whose shown tab is one. Null for a tile that is not an agent or whose agent has exited. */
+export function agentTileSession(leafId: string): string | null {
+  let key = leafId;
+  if (tileKindOf(key) !== "agent") {
+    const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, getActiveTeamKey());
+    key = tabsOf(cells, leafId).active;
+  }
+  if (!key || tileKindOf(key) !== "agent") return null;
+  return runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
+}
+
+export function AgentTileBody({
+  tileKey,
+  context,
+  place,
+}: {
+  tileKey: string;
+  context: TileBodyContext;
+  place: { team: FrameTeam | null };
+}) {
+  // The team whose tree the tile was in when it first mounted: a key in one team's tile never
+  // shows another team's agent.
+  const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
+  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
+  const running = useRunningSessionOfAgentKey(tileKey);
+  const tabId = headless ? "" : running;
+  const teamKey = useSessionTeamKey(tabId);
+  const view = useAgentTileView(tileKey, tabId);
+  const focused = useAgentTileFocused(tileKey, tileTeam);
+  const [focusWithin, setFocusWithin] = useState(false);
+  // In a tile, the view the person left it on comes back as it mounts.
+  useEffect(() => {
+    if (tabId) applyStoredAgentTileView(tileKey, tabId);
+  }, [tileKey, tabId]);
+
+  if (headless) {
+    return tileTeam ? (
+      <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} context={context} />
+    ) : null;
+  }
+  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
+  return (
+    <div
+      data-session-id={tabId}
+      data-focused={focused || focusWithin ? "true" : undefined}
+      className="flex h-full min-h-0 flex-col"
+      onFocus={() => setFocusWithin(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
+      }}
+    >
+      <TerminalTabBody
+        teamKey={teamKey}
+        tabId={tabId}
+        context={context}
+        chatShown={view === "chat"}
+      />
+    </div>
+  );
+}
+
+/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles. */
+function useAgentTileFocused(tileKey: string, teamKey: string | null): boolean {
+  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  const cell = useTileCellTabs((s) =>
+    teamKey ? cellHoldingTab(cellsOfTeam(s.byTeam, teamKey), tileKey) : null,
+  );
+  return focused !== null && (focused === tileKey || focused === cell);
+}
+
+/** A headless agent's tile: its run's output, live while it runs. */
+function HeadlessAgentTileBody({
+  tileKey,
+  teamKey,
+  context,
+}: {
+  tileKey: string;
+  teamKey: string;
+  context: TileBodyContext;
+}) {
+  const repoPath = useCliRepoPath(teamKey);
+  const run = useAgentRowFields(tileKey, (row) => ({
+    runId: row?.provenance?.runId || row?.outputRunId || null,
+    sessionId: row?.alive ? row.sessionId : null,
+    storyId: row?.provenance?.storyId || null,
+  }));
+  return (
+    <div data-agent-tile-run={tileKey} className="flex h-full min-h-0 flex-col">
+      <AgentRunOutputBody
+        teamKey={teamKey}
+        repoPath={repoPath}
+        visible={context.visible}
+        run={run}
+      />
+    </div>
+  );
+}

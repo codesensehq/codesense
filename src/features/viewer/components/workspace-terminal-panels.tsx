@@ -1521,6 +1521,9 @@ interface PaneView {
   onContextHoldTimeout: () => void;
   /** Whether its caption shows above its terminal. Default true; a tile's tab bar is its caption. */
   caption?: boolean;
+  /** What an agent tile shows (its chat covering the terminal, or not), in place of the
+   *  session's chat state. Unset, the chat state decides. */
+  chatShown?: boolean;
 }
 
 /** The values every pane of a body shares. */
@@ -1629,7 +1632,7 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
       {/* `isCell`-only behavior (cell-focus marker, keyboard close targeting
           via `data-pane-id`) remains gated above; the caption itself is now
           universal. Hidden tiles keep their existing rail; warm neighbours do not. */}
-      <InboxSplit tab={tab} teamKey={teamKey} visible={view.inboxVisible}>
+      <InboxSplit tab={tab} teamKey={teamKey} visible={view.inboxVisible} shown={view.chatShown}>
         {tab.origin && ws ? (
           <RemoteTerminalPane
             tab={tab}
@@ -2014,6 +2017,9 @@ export interface TerminalTabBodyProps {
   /** The tab's session id. */
   tabId: string;
   context: TileBodyContext;
+  /** An agent's tile: its chat over the terminal, covering it while true. Unset, a tile shows
+   *  the terminal alone. */
+  chatShown?: boolean;
 }
 
 const NO_CONTEXT_HOLD = () => {};
@@ -2029,6 +2035,7 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   teamKey,
   tabId,
   context,
+  chatShown,
 }: TerminalTabBodyProps) {
   const tab = useSessionTab(tabId);
   const tiled = useSessionTiled(tabId);
@@ -2048,7 +2055,9 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       isCell: false,
       isActiveTab: true,
       isVisible: context.visible,
-      inboxVisible: false,
+      // A hidden agent tile keeps its chat mounted, as a hidden strip does.
+      inboxVisible: chatShown !== undefined,
+      chatShown,
       paneFocus: undefined,
       tileFocusIndicator: undefined,
       // A tile's context says nothing of its focus yet; a press in the terminal focuses it.

@@ -766,25 +766,39 @@ function useLiveTail(
   return { tail: current?.tail ?? "", lastChunkAt: current?.lastChunkAt ?? null };
 }
 
+/** A run a host shows on its own, apart from the bottom agent area's target: an agent tile's. */
+export interface AgentRunTarget {
+  runId: string | null;
+  sessionId: string | null;
+  storyId: string | null;
+}
+
 /** The run output body — wires the target store + data fetch + live enrichment to the pure content
  *  and the run-detail tabs. Host-agnostic: the host supplies its chrome through `header`, which
- *  receives the durable outcome so the chrome can name the run without a second read. */
+ *  receives the durable outcome so the chrome can name the run without a second read. A host
+ *  passing `run` shows that run, opening on its output, instead of the store's target. */
 export function AgentRunOutputBody({
   teamKey,
   repoPath,
   header,
   visible = true,
+  run,
 }: {
   teamKey: string;
   repoPath: string;
   visible?: boolean;
   header?: (outcome: RunOutcome | null) => ReactNode;
+  run?: AgentRunTarget;
 }): React.JSX.Element {
-  const runId = useAgentResultStore((s) => s.runId);
-  const sessionId = useAgentResultStore((s) => s.sessionId);
+  const targetRunId = useAgentResultStore((s) => s.runId);
+  const targetSessionId = useAgentResultStore((s) => s.sessionId);
   // The story key (Evidence needs `(story_id, run_id)`) and which tab the run opens on.
-  const storyId = useAgentResultStore((s) => s.storyId);
-  const defaultView = useAgentResultStore((s) => s.defaultView);
+  const targetStoryId = useAgentResultStore((s) => s.storyId);
+  const targetView = useAgentResultStore((s) => s.defaultView);
+  const runId = run ? run.runId : targetRunId;
+  const sessionId = run ? run.sessionId : targetSessionId;
+  const storyId = run ? run.storyId : targetStoryId;
+  const defaultView: RunDetailView = run ? "output" : targetView;
   // Live enrichment ONLY when a sessionId is present (in-flight) — BLANK once the run completes.
   const liveSummary = useManagedSessionStore((s) =>
     sessionId ? s.summaries[sessionId] : undefined,

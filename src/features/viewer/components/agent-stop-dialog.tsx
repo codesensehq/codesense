@@ -20,6 +20,10 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { logger } from "@/shared/lib/logger";
 import { type AgentSessionRow, wvRosterForSession, wvWorkerForceClose } from "@/tauri/commands";
 
+/** Why an agent on an offline machine can't be stopped yet, as its ⋯ says. */
+export const OFFLINE_STOP_REASON =
+  "This machine is offline: the agent can be stopped once it reconnects.";
+
 export interface StopApproval {
   id: string;
   requester: string;

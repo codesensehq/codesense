@@ -6,6 +6,7 @@ import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
 import { hasLiveFrames } from "@/features/dashboard/lib/frame-lifecycle";
 import { resolveSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
 import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
+import { flipFocusedAgentTile } from "@/features/viewer/lib/agent-tile-keys";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { create } from "zustand";
@@ -736,6 +737,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     macCmdOnly: true,
     run: () => {
+      if (flipFocusedAgentTile()) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       const activeTabId = selectActiveTerminalTab(useViewerStore.getState(), teamKey, workspace.id);
