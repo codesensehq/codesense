@@ -234,8 +234,8 @@ async fn apply_local_edit<R: tauri::Runtime>(
             app,
             String::from(org_slug),
             PathBuf::clone(&org_root),
-            old_name,
-            new_name,
+            Clone::clone(old_name),
+            Clone::clone(new_name),
         )
         .await;
 
