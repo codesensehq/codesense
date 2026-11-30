@@ -2,7 +2,8 @@
 /**
  * ⌘I with tiles on, over the real stores: it flips the focused agent tile only, stays inert in a
  * focused file tile (a file being edited) and under a view override, and leaves a focused
- * workspace, a file tile the keyboard has left, or tiles off, to today's flip. Only the flag read and the layout writes are faked.
+ * workspace, a file tile the keyboard has left, or tiles off, to today's flip. Only the flag
+ * read and the layout writes are faked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
