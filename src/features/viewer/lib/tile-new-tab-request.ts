@@ -2,7 +2,9 @@
 /**
  * ⌥⇧⌘N with the tiles flag on: the focused tile's bar opens its + New tab menu. The key only asks
  * (`requestNewTabMenu`); the bar of that tile takes the request once (`takeNewTabMenuRequest`) and
- * opens the menu itself, as a click on its + would.
+ * opens the menu itself, as a click on its + would. A request no bar takes by the next task (the
+ * tile's bar is not drawn: folded to a rail, or its team not on screen) is dropped, so it never
+ * opens a menu later, unasked.
  *
  * With the flag off, or focus on a workspace's own terminals, nothing is asked.
  */
@@ -26,10 +28,16 @@ export const useTileNewTabRequest = create<{ request: NewTabMenuRequest | null }
 
 let nonce = 0;
 
-/** Asks the bar of tile `cell` in `teamKey`'s tiles to open its + New tab menu. */
+/** Asks the bar of tile `cell` in `teamKey`'s tiles to open its + New tab menu. A bar drawn now
+ *  takes it at once; one that isn't by the next task, the request is dropped. */
 export function requestNewTabMenu(teamKey: string, cell: string): void {
   nonce += 1;
-  useTileNewTabRequest.setState({ request: { teamKey, cell, nonce } });
+  const request = { teamKey, cell, nonce };
+  useTileNewTabRequest.setState({ request });
+  setTimeout(() => {
+    if (useTileNewTabRequest.getState().request === request)
+      useTileNewTabRequest.setState({ request: null });
+  }, 0);
 }
 
 /** Takes the pending request when it is for tile `cell` of `teamKey`, clearing it; true then. */

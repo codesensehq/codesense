@@ -50,6 +50,13 @@ describe("a + New tab menu request", () => {
     expect(request()!.nonce).toBeGreaterThan(first!.nonce);
   });
 
+  it("is dropped when no bar takes it by the next task, so it never opens a menu later", async () => {
+    requestNewTabMenu(TEAM, BOARD);
+    await new Promise((r) => setTimeout(r, 0));
+    expect(request()).toBeNull();
+    expect(takeNewTabMenuRequest(TEAM, BOARD)).toBe(false);
+  });
+
   it("⌥⇧⌘N asks the focused tile's bar", () => {
     expect(openFocusedTileNewTab(TEAM)).toBe(true);
     expect(request()).toMatchObject({ teamKey: TEAM, cell: BOARD });
