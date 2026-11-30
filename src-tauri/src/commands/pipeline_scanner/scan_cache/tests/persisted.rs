@@ -416,15 +416,24 @@ fn the_parse_fixture_matches_the_golden_for_this_scan_cache_version() {
         );
     }
     let digest = hasher.finalize().to_hex().to_string();
-    let (version, golden) = persist::SCAN_CACHE_GOLDEN;
+    let goldens = persist::SCAN_CACHE_GOLDENS;
+    for i in 1..goldens.len() {
+        let ((before, old), (after, new)) = (goldens[i - 1], goldens[i]);
+        assert!(after > before, "one row per version, oldest first");
+        assert_ne!(old, new, "a new version pins a new digest");
+    }
+    let (version, golden) = goldens[goldens.len() - 1];
+    let next = persist::SCAN_CACHE_VERSION + 1;
     assert_eq!(
         version,
         persist::SCAN_CACHE_VERSION,
-        "pin the golden for the new SCAN_CACHE_VERSION: {digest}"
+        "add the row ({}, \"{digest}\") for the new SCAN_CACHE_VERSION",
+        persist::SCAN_CACHE_VERSION
     );
     assert_eq!(
         digest, golden,
-        "the disk format or a parse changed: bump SCAN_CACHE_VERSION and pin this digest"
+        "the disk format or a parse changed: bump SCAN_CACHE_VERSION to {next} and add the \
+         row ({next}, \"{digest}\"); a pinned row is never edited"
     );
 }
 
@@ -685,26 +694,58 @@ fn the_file_and_its_directory_are_owner_only() {
 #[test]
 fn saves_are_throttled_and_only_follow_a_changed_cache() {
     let (tmp, docs) = docs_root(4);
-    let root = tmp.path();
+    let root = tmp.path().to_path_buf();
     let sandbox = sandbox();
-    let persist = &sandbox.persist;
+    // A second scan lands while the first one's writer waits out the interval.
+    let (second_scan, second_writer) = (
+        Arc::new(AtomicBool::new(false)),
+        Arc::new(AtomicBool::new(false)),
+    );
+    let persist = sandbox.persist.clone().with_sleeper({
+        let (now, sleeps) = (Arc::clone(&sandbox.now), Arc::clone(&sandbox.sleeps));
+        let (root, doc, outer) = (root.clone(), docs[2].clone(), sandbox.persist.clone());
+        let (second_scan, second_writer) = (Arc::clone(&second_scan), Arc::clone(&second_writer));
+        move |pause| {
+            if !second_scan.swap(true, Ordering::SeqCst) {
+                edit(&doc);
+                let cache = persist::cache_for(&root, Some(&outer));
+                scan(None, &cache, &root);
+                let writer = persist::after_scan(&root, &outer);
+                second_writer.store(writer.is_some(), Ordering::SeqCst);
+            }
+            sleeps.lock().unwrap().push(pause);
+            *now.lock().unwrap() += pause;
+        }
+    });
 
-    assert!(app_scan(root, persist).1);
-    assert_eq!(persist::writes(root), 1, "a changed cache writes at once");
+    assert!(app_scan(&root, &persist).1);
+    assert_eq!(persist::writes(&root), 1, "a changed cache writes at once");
     assert!(sandbox.sleeps().is_empty(), "the first write doesn't wait");
 
     edit(&docs[3]);
-    assert!(app_scan(root, persist).1);
-    assert_eq!(persist::writes(root), 2, "written once");
+    assert!(app_scan(&root, &persist).1);
+    assert!(second_scan.load(Ordering::SeqCst), "the second scan ran");
+    assert!(
+        !second_writer.load(Ordering::SeqCst),
+        "the second scan starts no writer while one waits"
+    );
+    assert_eq!(persist::writes(&root), 2, "two scans, one write");
     assert_eq!(
         sandbox.sleeps(),
         vec![Duration::from_secs(30)],
-        "by the trailing write at the last write plus 30 s"
+        "the trailing write waits for the last write plus 30 s"
     );
+    let loaded = persist::load(&root, &persist);
+    for doc in [&docs[2], &docs[3]] {
+        assert!(
+            loaded.get(doc, stamp(doc)).is_some(),
+            "both scans' parses are in the one write"
+        );
+    }
 
-    let (_, wrote) = app_scan(root, persist);
+    let (_, wrote) = app_scan(&root, &persist);
     assert!(!wrote, "an unchanged scan starts no writer");
-    assert_eq!(persist::writes(root), 2);
+    assert_eq!(persist::writes(&root), 2);
 }
 
 #[test]
@@ -751,10 +792,13 @@ fn a_concurrent_first_load_is_parsed_once_and_memory_wins() {
         ScanParse::Entry(Arc::clone(&mine)),
     );
 
+    let start = Arc::new(std::sync::Barrier::new(2));
     let scans: Vec<_> = (0..2)
         .map(|_| {
             let (root, persist) = (m.own.clone(), sandbox.persist.clone());
+            let start = Arc::clone(&start);
             std::thread::spawn(move || {
+                start.wait();
                 let cache = persist::cache_for(&root, Some(&persist));
                 scan(None, &cache, &root).1
             })
@@ -839,6 +883,58 @@ fn over_the_cap_no_file_is_kept() {
         uncached(None, &m.own),
         "the next scan is correct"
     );
+}
+
+#[test]
+fn over_the_byte_limit_no_file_is_kept() {
+    let m = mixed();
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, &m.own);
+    let saved = persist::save(&cache, &m.own, &sandbox.persist).unwrap();
+    let file = sandbox.file(&m.own);
+    assert!(file.exists());
+
+    let limited = sandbox.persist.clone().with_byte_limit(saved.bytes - 1);
+    let over = persist::save(&cache, &m.own, &limited).unwrap();
+    assert_eq!((over.entries, over.bytes), (0, 0), "nothing written");
+    assert!(!file.exists(), "the old file is removed");
+
+    let fits = sandbox.persist.clone().with_byte_limit(saved.bytes);
+    persist::save(&cache, &m.own, &fits).unwrap();
+    assert_eq!(
+        persist::load(&m.own, &fits).len(),
+        lock_recover(&cache).len(),
+        "a file at the limit is written and loads"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_root_is_memory_only() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join(std::ffi::OsStr::from_bytes(b"odd-\xff"));
+    let sandbox = sandbox();
+    let cache = persist::cache_for(&root, Some(&sandbox.persist));
+    lock_recover(&cache).insert(
+        root.join("a.md"),
+        FileStamp::new(1, 1),
+        ScanParse::Entry(Arc::new(EntryParse {
+            fields: Default::default(),
+            parse_error: None,
+            open_tags: Default::default(),
+            mtime: Some(1),
+        })),
+    );
+    assert_eq!(persist::loads(&root), 0, "no load");
+    assert!(
+        persist::after_scan(&root, &sandbox.persist).is_none(),
+        "and no writer to fail and retry"
+    );
+    assert!(persist::save(&cache, &root, &sandbox.persist).is_err());
+    assert!(!sandbox.persist.dir().exists(), "nothing on disk");
 }
 
 #[cfg(unix)]

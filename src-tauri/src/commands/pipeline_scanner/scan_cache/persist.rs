@@ -18,9 +18,12 @@
 //!   and is retried by the next scan's writer. A load on its own never writes.
 //! - **The file follows memory.** It is a snapshot of the map, so it shrinks
 //!   only once a complete, unscoped walk prunes the map.
-//! - **Owner-only** and atomic, through the private compact JSON writer. Over
-//!   the entry cap nothing is written and the old file is removed.
+//! - **Owner-only** and atomic, through the private text writer. Over the
+//!   entry cap or the byte limit nothing is written and the old file is
+//!   removed, so a file a load would refuse is never kept. A root that isn't
+//!   UTF-8 is memory only.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -41,9 +44,12 @@ use crate::content_engine::mtime_cache::{lock_recover, FileStamp, MtimeKeyedCach
 /// a parse; the golden test below fails until it is bumped.
 pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_VERSION: u32 = 1;
 
-/// The digest of the fixture parses for [`SCAN_CACHE_VERSION`].
+/// Each [`SCAN_CACHE_VERSION`]'s digest of the fixture parses, oldest first.
+/// A changed digest is a new row under a bumped version; a pinned row is
+/// never edited.
 #[cfg(test)]
-pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDEN: (u32, &str) = (1, "unpinned");
+pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDENS: &[(u32, &str)] =
+    &[(1, "unpinned")];
 
 /// A file from another app version is an empty cache, so a parser change that
 /// keeps the format never serves an old parse after an update.
@@ -52,7 +58,7 @@ const APP: &str = env!("CARGO_PKG_VERSION");
 /// Over this many entries nothing is written, and nothing is loaded.
 const CAP: usize = 250_000;
 
-/// A file larger than this is never read.
+/// A file larger than this is never read, and never written.
 const BYTE_LIMIT: u64 = 512 * 1024 * 1024;
 
 /// The shortest time between two writes of one root.
@@ -221,24 +227,25 @@ fn snapshot(cache: &ScanParseCache) -> Snapshot {
         .collect()
 }
 
-/// What a write put on disk: the entries and bytes, or nothing over the cap.
+/// What a write put on disk: the entries and bytes, or no file and why.
 enum Written {
     File { entries: usize, bytes: u64 },
-    OverCap,
+    Removed(String),
+}
+
+/// Remove `root`'s file, if there is one.
+fn remove(file: &Path) -> Result<(), String> {
+    match std::fs::remove_file(file) {
+        Ok(()) => Ok(()),
+        Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("could not remove the old file: {e}")),
+    }
 }
 
 /// Write `entries` as `root`'s file. Entries whose path isn't UTF-8 are left
-/// out. Over `cap` nothing is written and the old file is removed.
-fn write(file: &Path, root: &Path, entries: &Snapshot, cap: usize) -> Result<Written, String> {
-    if entries.len() > cap {
-        match std::fs::remove_file(file) {
-            Ok(()) => {}
-            Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("could not remove the file over the cap: {e}")),
-        }
-        return Ok(Written::OverCap);
-    }
-    let root = std::path::Path::to_str(root).ok_or("the root isn't UTF-8")?;
+/// out. Over `byte_limit` nothing is written and the old file is removed,
+/// since a load would refuse the file.
+fn write(file: &Path, root: &str, entries: &Snapshot, byte_limit: u64) -> Result<Written, String> {
     let entries: Vec<DiskEntryRef> = entries
         .iter()
         .filter_map(|(path, stamp, parse)| {
@@ -257,9 +264,15 @@ fn write(file: &Path, root: &Path, entries: &Snapshot, cap: usize) -> Result<Wri
         root,
         entries,
     };
-    crate::shared::json_io::write_json_atomic_compact_private(file, &disk)
-        .map_err(|e| e.to_string())?;
-    let bytes = std::fs::metadata(file).map(|m| m.len()).unwrap_or(0);
+    let json = serde_json::to_string(&disk).map_err(|e| e.to_string())?;
+    let bytes = u64::try_from(json.len()).unwrap_or(u64::MAX);
+    if bytes > byte_limit {
+        remove(file)?;
+        return Ok(Written::Removed(format!(
+            "{bytes} bytes is over the {byte_limit} byte limit"
+        )));
+    }
+    crate::shared::json_io::write_text_atomic_private(file, &json).map_err(|e| e.to_string())?;
     Ok(Written::File {
         entries: count,
         bytes,
@@ -358,33 +371,42 @@ pub(in crate::commands::pipeline_scanner) struct Saved {
 }
 
 /// Write `cache` as `root`'s file: a snapshot under the lock, then the write
-/// off it.
+/// off it. Over the cap nothing is copied and the old file is removed.
 pub(in crate::commands::pipeline_scanner) fn save(
     cache: &SharedScanParseCache,
     root: &Path,
     persist: &Persist,
 ) -> Result<Saved, String> {
+    let file = file_for(&persist.dir, root);
+    let root = std::path::Path::to_str(root).ok_or("the root isn't UTF-8")?;
     let started = Instant::now();
     let (generation, entries) = {
         let cache = lock_recover(cache);
-        (MtimeKeyedCache::generation(&cache), snapshot(&cache))
+        let held = MtimeKeyedCache::len(&cache);
+        let entries = if held > persist.cap {
+            Err(held)
+        } else {
+            Ok(snapshot(&cache))
+        };
+        (MtimeKeyedCache::generation(&cache), entries)
     };
     let snapshot = started.elapsed();
     if let Some(hook) = &persist.after_snapshot {
         hook();
     }
     let started = Instant::now();
-    let written = write(&file_for(&persist.dir, root), root, &entries, persist.cap)?;
+    let written = match &entries {
+        Ok(entries) => write(&file, root, entries, persist.byte_limit)?,
+        Err(held) => {
+            remove(&file)?;
+            Written::Removed(format!("{held} entries is over the cap of {}", persist.cap))
+        }
+    };
     let write = started.elapsed();
     let (entries, bytes) = match written {
         Written::File { entries, bytes } => (entries, bytes),
-        Written::OverCap => {
-            info!(
-                target: "pipeline_scanner",
-                "scan cache not written: {} entries is over the cap of {}",
-                entries.len(),
-                persist.cap
-            );
+        Written::Removed(why) => {
+            info!(target: "pipeline_scanner", "scan cache not written: {why}");
             (0, 0)
         }
     };
@@ -432,7 +454,8 @@ fn state_for(root: &Path) -> Arc<RootState> {
 }
 
 /// The scan cache for `root`. With `persist`, the first call for a root
-/// merges the root's file into it; without, it is memory only.
+/// merges the root's file into it; without, or for a root that isn't UTF-8,
+/// it is memory only.
 pub(in crate::commands::pipeline_scanner) fn cache_for(
     root: &Path,
     persist: Option<&Persist>,
@@ -441,6 +464,10 @@ pub(in crate::commands::pipeline_scanner) fn cache_for(
     let Some(persist) = persist else {
         return cache;
     };
+    // Never loaded, so `after_scan` never writes it.
+    if std::path::Path::to_str(root).is_none() {
+        return cache;
+    }
     let state = state_for(root);
     state.loaded.get_or_init(|| {
         state.loads.fetch_add(1, Ordering::Relaxed);
@@ -502,11 +529,27 @@ pub(in crate::commands::pipeline_scanner) fn interval(last_write: Duration) -> D
 }
 
 /// Clears `running` however the writer ends, a panic included.
-struct Running(Arc<RootState>);
+struct Running {
+    state: Arc<RootState>,
+    /// Still to clear: a writer that ends on its own clears it under the
+    /// lock it decided with, so it never clears a later writer's.
+    armed: Cell<bool>,
+}
+
+impl Running {
+    /// End the writer under `writer`, the lock it decided with, so a scan
+    /// that changes the cache after that decision starts a new writer.
+    fn finish(&self, writer: &mut WriterState) {
+        writer.running = false;
+        self.armed.set(false);
+    }
+}
 
 impl Drop for Running {
     fn drop(&mut self) {
-        self.0.writer().running = false;
+        if self.armed.get() {
+            self.state.writer().running = false;
+        }
     }
 }
 
@@ -529,7 +572,10 @@ pub(in crate::commands::pipeline_scanner) fn after_scan(
         }
         writer.running = true;
     }
-    let running = Running(Arc::clone(&state));
+    let running = Running {
+        state: Arc::clone(&state),
+        armed: Cell::new(true),
+    };
     let (root, persist) = (root.to_path_buf(), persist.clone());
     let spawned =
         std::thread::Builder::name(std::thread::Builder::new(), "scan-cache-writer".into())
@@ -546,10 +592,10 @@ pub(in crate::commands::pipeline_scanner) fn after_scan(
 /// Write until the file holds the cache's generation, at most once per
 /// interval. A failed write ends the writer; the next scan's writer retries.
 fn run_writer(running: &Running, cache: &SharedScanParseCache, root: &Path, persist: &Persist) {
-    let state = &running.0;
+    let state = &running.state;
     loop {
         {
-            let writer = state.writer();
+            let mut writer = state.writer();
             let generation = MtimeKeyedCache::generation(&lock_recover(cache));
             let now = persist.now();
             match plan(
@@ -559,7 +605,10 @@ fn run_writer(running: &Running, cache: &SharedScanParseCache, root: &Path, pers
                 writer.written_gen,
                 interval(writer.last_write),
             ) {
-                Plan::Idle => return,
+                Plan::Idle => {
+                    Running::finish(running, &mut writer);
+                    return;
+                }
                 Plan::WriteAt(at) => {
                     drop(writer);
                     (persist.sleeper)(at.saturating_duration_since(now));
@@ -588,6 +637,7 @@ fn run_writer(running: &Running, cache: &SharedScanParseCache, root: &Path, pers
             }
             Err(e) => {
                 warn!(target: "pipeline_scanner", "scan cache not written: {e}");
+                Running::finish(running, &mut writer);
                 return;
             }
         }
