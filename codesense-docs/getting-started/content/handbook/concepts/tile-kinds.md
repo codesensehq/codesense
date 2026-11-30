@@ -8,7 +8,7 @@ Each content tile shows one tab bar, whether it holds one tab or five. Each tab 
 
 Each tab is paired with its content for a screen reader. A right-click on a tab, or the menu key on a focused tab, opens that tab's menu without switching to it. The menu closes if its tab closes.
 
-Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running.
+Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running. To move a tab or a tile, drag it: see [Dragging tabs and tiles](tile-drag.md).
 
 Today a tile's content comes from the team's layout file, which an agent can write. There is no way yet to open a new tab from the bar.
 
