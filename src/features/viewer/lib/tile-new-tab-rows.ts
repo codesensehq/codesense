@@ -26,10 +26,10 @@ import { openNewAgentInTile, openNewShellInTile } from "./tile-new-shell";
 export const NEW_TAB_FOOTER = "Joins this tile as a tab";
 
 /** Why a row with no opener into a tile yet is disabled. */
-export const NOT_IN_TILE_YET = "Not available in a tile yet";
+const NOT_IN_TILE_YET = "Not available in a tile yet";
 
 /** A key as drawn (`⌘T`) and as announced (`aria-keyshortcuts`). */
-export interface NewTabKey {
+interface NewTabKey {
   display: string;
   aria: string;
 }
