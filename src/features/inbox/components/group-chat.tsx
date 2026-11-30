@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { ChevronLeft, MessagesSquare } from "lucide-react";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useCurrentUser } from "@/shared/lib/get-current-user";
 import type { SessionListRow, WorkspaceChatMessage } from "@/tauri/commands";
 import {
@@ -71,16 +71,19 @@ export function useRoomLabel(workspaceId: string) {
   const workspaces = useViewerStore((s) => s.workspaces);
   return useMemo(() => {
     const storyId = workspaceId.startsWith("story:") ? workspaceId.slice(6) : null;
-    const ws = Object.values(workspaces)
-      .flat()
-      .find(
-        (w) =>
-          w.id === workspaceId ||
-          chatIdForWorkspace(w) === workspaceId ||
-          (storyId && w.storyId === storyId),
-      );
+    const matches = (w: Workspace) =>
+      w.id === workspaceId ||
+      chatIdForWorkspace(w) === workspaceId ||
+      Boolean(storyId && w.storyId === storyId);
+    const ws = Object.values(workspaces).flat().find(matches);
+    const keys = Object.keys(workspaces).filter((key) => workspaces[key]?.some(matches));
     const name = roomName(ws, storyId, workspaceId);
-    return { name, short: ws?.storyId || storyId || middleTruncate(name, 24) };
+    return {
+      name,
+      short: ws?.storyId || storyId || middleTruncate(name, 24),
+      /** The one team key whose workspaces hold the room; null at none or more than one. */
+      teamKey: keys.length === 1 ? keys[0] : null,
+    };
   }, [workspaces, workspaceId]);
 }
 export function GroupAvatar() {

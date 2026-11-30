@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 import type { GifProvider } from "@/tauri/commands";
+import { GIF_PROVIDER_IDS } from "./gif-providers";
 
-/** The GIF providers a search or pick may name, as the kit picker's `GIF_PROVIDERS`. */
-export const GIF_PROVIDERS: readonly GifProvider[] = ["giphy", "klipy"];
-
+/** A provider a search or pick may name (the kit picker's `GIF_PROVIDERS`). */
 export const isGifProvider = (value: unknown): value is GifProvider =>
-  GIF_PROVIDERS.includes(value as GifProvider);
+  (GIF_PROVIDER_IDS as readonly unknown[]).includes(value);
 
 /** An optional positive limit, floored; absent or null is undefined. */
 export function optionalLimit(value: unknown, verb: string): number | undefined {
