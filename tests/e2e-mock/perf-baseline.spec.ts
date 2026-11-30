@@ -40,8 +40,12 @@ import { percentile } from "../../scripts/perf-baseline.mjs";
  * on macOS, Playwright WebKit's WebContent memory (`rss_12_tiles_renderer`,
  * `footprint_12_tiles_webcontent`, MiB). `nav_5k` (`?perf=nav5k`, a 5,000-file team): the nav's
  * first paint from the mock's scan answer (`nav_first_paint`) and the p95 of input to the next
- * painted frame while scrolling the fully expanded nav to its end (`nav_scroll`). A failed check
- * throws, so nothing is recorded for that run.
+ * painted frame while scrolling the fully expanded nav to its end (`nav_scroll`). A third serial
+ * `describe` holds `nav_100k`, so neither world's failure skips the other's: `nav_100k`
+ * (`?perf=nav100k`, a 100,000-file team in the scan scale harness's measured mix): the same first
+ * paint with only its largest folder open (`nav_100k_first_paint`, 42,000 rows) and the p95 over
+ * a fixed `NAV_100K_STEPS` wheel steps down that folder (`nav_100k_scroll`). A failed check throws,
+ * so nothing is recorded for that run.
  */
 
 const ENABLED = process.env.MEASURE_PERF_BASELINE === "1";
@@ -192,7 +196,7 @@ function installClock(page: Page) {
 
       window.__perf = { ends: { agent, team, schedule }, shown, done: null, start: null };
       const startFrame = () => {
-        // The 5,000-file world's scan stamps its own start (`perf-worlds.ts`); keep it.
+        // The nav worlds' scan stamps its own start (`perf-worlds.ts`); keep it.
         if (window.__perf.start) return;
         const at = performance.now();
         if (shell()) window.__perf.start = { ms: at, endState: "shell" };
@@ -212,11 +216,11 @@ function installClock(page: Page) {
             return;
           }
         }
-        if (performance.now() < cap * 12) requestAnimationFrame(navFrame);
+        // Long enough for the 100,000-file world's first paint.
+        if (performance.now() < cap * 36) requestAnimationFrame(navFrame);
       };
-      if (new URLSearchParams(location.search).get("perf") === "nav5k") {
-        requestAnimationFrame(navFrame);
-      }
+      const world = new URLSearchParams(location.search).get("perf");
+      if (world === "nav5k" || world === "nav100k") requestAnimationFrame(navFrame);
     },
     { cap: END_CAP_MS },
   );
@@ -422,13 +426,58 @@ test.describe("perf baseline (measurement)", () => {
   });
 });
 
-// --- 12 tiles and a 5,000-file nav ------------------------------------------------------------
+// --- 12 tiles, a 5,000-file nav and a 100,000-file nav ----------------------------------------
 
 const TILE_PANELS = '[data-testid^="workspace-panels-"]';
 const IDLE_FLOOR_FPS = 30;
 const NAV_LIST = '[role="list"]:has([data-filepath])';
 const NAV_FILE = (name: string) => `[role="listitem"][data-filepath$="/${name}"]`;
 const NAV_WHEEL_PX = 1_000;
+/** Wheel steps `nav_100k` times, all inside its open 42,000-row folder. */
+const NAV_100K_STEPS = 100;
+
+/**
+ * Wheels the nav down by `NAV_WHEEL_PX` up to `maxSteps` times and returns each step's time from
+ * its wheel input to the first frame that shows the list moved. It stops at the list's end; with
+ * `endIsError`, reaching the end before `maxSteps` steps fails the run instead.
+ */
+async function timeWheelSteps(
+  page: Page,
+  { maxSteps, endIsError }: { maxSteps: number; endIsError: boolean },
+): Promise<number[]> {
+  const list = page.locator(NAV_LIST);
+  const area = (await list.boundingBox())!;
+  await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
+  const steps: number[] = [];
+  for (let step = 0; step < maxSteps; step++) {
+    const atEnd = await list.evaluate((nav) => {
+      if (nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1) return true;
+      const before = nav.scrollTop;
+      window.__perf.done = new Promise((resolve, reject) => {
+        const onWheel = () => {
+          window.removeEventListener("wheel", onWheel, true);
+          const start = performance.now();
+          const frame = () => {
+            const ms = performance.now() - start;
+            if (nav.scrollTop !== before) return resolve({ ms, endState: "moved" });
+            if (ms > 5_000) return reject(new Error("the nav did not scroll in 5 s"));
+            requestAnimationFrame(frame);
+          };
+          requestAnimationFrame(frame);
+        };
+        window.addEventListener("wheel", onWheel, true);
+      });
+      return false;
+    });
+    if (atEnd && endIsError) {
+      throw new Error(`the nav reached its end after ${step} of ${maxSteps} steps`);
+    }
+    if (atEnd) break;
+    await page.mouse.wheel(0, NAV_WHEEL_PX);
+    steps.push((await page.evaluate(() => window.__perf.done!)).ms);
+  }
+  return steps;
+}
 
 /** All 12 tiles are on screen, each with its terminal drawn. */
 const tilesReady = (page: Page) =>
@@ -694,40 +743,45 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
         await expect(page.locator(NAV_FILE("file-00000.md"))).toBeVisible();
 
         // Scroll to the end: each wheel step's input to the next frame that shows it moved.
-        const list = page.locator(NAV_LIST);
-        const area = (await list.boundingBox())!;
-        await page.mouse.move(area.x + area.width / 2, area.y + area.height / 2);
-        const steps: number[] = [];
-        for (let guard = 0; guard < 1_000; guard++) {
-          const atEnd = await list.evaluate((nav) => {
-            if (nav.scrollTop + nav.clientHeight >= nav.scrollHeight - 1) return true;
-            const before = nav.scrollTop;
-            window.__perf.done = new Promise((resolve, reject) => {
-              const onWheel = () => {
-                window.removeEventListener("wheel", onWheel, true);
-                const start = performance.now();
-                const frame = () => {
-                  const ms = performance.now() - start;
-                  if (nav.scrollTop !== before) return resolve({ ms, endState: "moved" });
-                  if (ms > 5_000) return reject(new Error("the nav did not scroll in 5 s"));
-                  requestAnimationFrame(frame);
-                };
-                requestAnimationFrame(frame);
-              };
-              window.addEventListener("wheel", onWheel, true);
-            });
-            return false;
-          });
-          if (atEnd) break;
-          await page.mouse.wheel(0, NAV_WHEEL_PX);
-          steps.push((await page.evaluate(() => window.__perf.done!)).ms);
-        }
+        const steps = await timeWheelSteps(page, { maxSteps: 1_000, endIsError: false });
         await expect(page.locator(NAV_FILE("file-04999.md"))).toBeVisible();
         if (!steps.length) throw new Error("the nav was already at its end");
         const p95 = percentile(steps, 0.95);
 
         record("nav_first_paint", "ms", paint.ms, paint.endState);
         record("nav_scroll", "ms", p95, `steps:${steps.length} opened:${opened}`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
+});
+
+test.describe("perf baseline: a 100,000-file nav (measurement)", () => {
+  test.skip(!ENABLED, "opt-in: set MEASURE_PERF_BASELINE=1");
+  test.describe.configure({ mode: "serial" });
+
+  test("nav_100k", async ({ browser }) => {
+    // 20 times nav_5k's rows: first paint may take far longer, so each run gets 6 minutes.
+    test.setTimeout(30_000 + RUNS * 360_000);
+    const navReady = (page: Page) =>
+      page.waitForFunction(() => !!window.__perf.navPaint, null, { timeout: 180_000 });
+    const openRow = '[role="listitem"][data-filepath*="/reviews/findings/file-"]';
+    for (let run = 0; run < RUNS; run++) {
+      const { context, page } = await freshPage(browser, "/?perf=nav100k", navReady);
+      try {
+        const paint = (await page.evaluate(() => window.__perf.navPaint))!;
+        // First paint opened only the largest folder; its rows are the ones on screen.
+        await expect(page.locator(openRow).first()).toBeVisible();
+
+        // A fixed number of wheel steps down that folder: each step's input to the next frame
+        // that shows it moved. The folder is far taller than the steps, so none reaches the end.
+        const steps = await timeWheelSteps(page, { maxSteps: NAV_100K_STEPS, endIsError: true });
+        await expect(page.locator(openRow).first()).toBeVisible();
+        const p95 = percentile(steps, 0.95);
+
+        record("nav_100k_first_paint", "ms", paint.ms, paint.endState);
+        record("nav_100k_scroll", "ms", p95, `steps:${steps.length}`);
       } finally {
         await context.close();
       }
