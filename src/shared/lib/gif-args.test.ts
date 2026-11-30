@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
-import { gifPickedArgs, gifSearchArgs, isGifProvider, optionalLimit } from "./gif-args";
+import { argObject, gifPickedArgs, gifSearchArgs, isGifProvider, optionalLimit } from "./gif-args";
+
+describe("argObject", () => {
+  it("takes an object, and absent args as an empty one", () => {
+    expect(argObject({ a: 1 }, "v")).toEqual({ a: 1 });
+    expect(argObject(undefined, "v")).toEqual({});
+    expect(argObject(null, "v")).toEqual({});
+  });
+  it.each([[[1]], ["x"], [3]])("refuses %j", (value) => {
+    expect(() => argObject(value, "v")).toThrow("v: args must be an object");
+  });
+});
 
 describe("gifSearchArgs", () => {
   it("takes a query with a limit and provider", () => {

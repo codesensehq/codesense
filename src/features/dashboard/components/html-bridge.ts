@@ -130,7 +130,7 @@ import {
 import { launchUnderAgent, openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { openAgentInboxForRow } from "@/features/viewer/lib/agent-inbox-actions";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
-import { gifPickedArgs, gifSearchArgs, optionalLimit } from "@/shared/lib/gif-args";
+import { argObject, gifPickedArgs, gifSearchArgs, optionalLimit } from "@/shared/lib/gif-args";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import {
@@ -572,15 +572,6 @@ async function inboxWrite<T>(
     const message = error instanceof Error ? error.message : String(error);
     throw new Error(message.startsWith(`${verb}:`) ? message : `${verb}: ${message}`);
   }
-}
-
-/** The doc's args as an object (`undefined`/`null` → `{}`), or a shape error. */
-function argObject(args: unknown, verb: string): Record<string, unknown> {
-  if (args === undefined || args === null) return {};
-  if (typeof args !== "object" || Array.isArray(args)) {
-    throw new Error(`${verb}: args must be an object`);
-  }
-  return args as Record<string, unknown>;
 }
 
 /** The live topics only the host reads, as `HOST_ONLY_TOPICS` in the Rust live hub

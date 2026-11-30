@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { useMemo, useState } from "react";
 import { useInboxSessions } from "@/features/inbox/hooks/use-inbox-sessions";
+import { sameTeam } from "@/features/inbox/model";
 import { NO_TEAM_SENTINEL, parseTeamKey } from "@/shared/lib/team-key";
 import type { InboxTeam, SessionListRow } from "@/tauri/commands";
 
-const sameTeam = (a: InboxTeam, b: InboxTeam) => a.org === b.org && a.team === b.team;
 const sameOrNone = (a: InboxTeam | null, b: InboxTeam | null) =>
   a === b || (a !== null && b !== null && sameTeam(a, b));
 

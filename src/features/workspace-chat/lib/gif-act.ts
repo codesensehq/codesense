@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
-import { gifPickedArgs, gifSearchArgs, isGifProvider } from "@/shared/lib/gif-args";
+import { argObject, gifPickedArgs, gifSearchArgs, isGifProvider } from "@/shared/lib/gif-args";
 import { GIF_PROVIDER_IDS } from "@/shared/lib/gif-providers";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import {
@@ -79,14 +79,6 @@ export type GifAdapterFactory = (team: InboxTeam) => GifAdapter;
 /** The copy the picker shows (its "Couldn't search" state) while no profile is signed in. */
 const NO_OWNER_MESSAGE = "Sign in to a profile to search for GIFs.";
 
-function args(value: unknown, verb: string): Record<string, unknown> {
-  if (value === undefined || value === null) return {};
-  if (typeof value !== "object" || Array.isArray(value)) {
-    throw new Error(`${verb}: args must be an object`);
-  }
-  return value as Record<string, unknown>;
-}
-
 function granted(provider: GifProvider | null, verb: string): GifProvider {
   if (!provider || !readGifConsent().consent[provider]) {
     throw new Error(`${verb}: GIF search with ${provider ?? "no provider"} isn't allowed yet`);
@@ -97,7 +89,7 @@ function granted(provider: GifProvider | null, verb: string): GifProvider {
 /** The native adapter: `team` is the room team, the one every search and pick uses. */
 export const nativeGifAdapter: GifAdapterFactory = (team) => ({
   act: async (verb, raw) => {
-    const a = args(raw, verb);
+    const a = argObject(raw, verb);
     switch (verb) {
       case "gifProvider":
         // With no profile there is nowhere to keep consent: the picker shows its unavailable
@@ -115,7 +107,7 @@ export const nativeGifAdapter: GifAdapterFactory = (team) => ({
       }
       case "setUiState": {
         if (a.topic !== "ui:gif") throw new Error("setUiState: the composer keeps only ui:gif");
-        const patch = args(a.patch, verb);
+        const patch = argObject(a.patch, verb);
         if (Object.keys(patch).some((k) => k !== "consent")) {
           throw new Error("setUiState: ui:gif takes only {consent}");
         }

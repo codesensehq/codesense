@@ -2,6 +2,15 @@
 import type { GifProvider } from "@/tauri/commands";
 import { GIF_PROVIDER_IDS } from "./gif-providers";
 
+/** A bridge verb's args as an object (`undefined`/`null` → `{}`), or a shape error. */
+export function argObject(args: unknown, verb: string): Record<string, unknown> {
+  if (args === undefined || args === null) return {};
+  if (typeof args !== "object" || Array.isArray(args)) {
+    throw new Error(`${verb}: args must be an object`);
+  }
+  return args as Record<string, unknown>;
+}
+
 /** A provider a search or pick may name (the kit picker's `GIF_PROVIDERS`). */
 export const isGifProvider = (value: unknown): value is GifProvider =>
   (GIF_PROVIDER_IDS as readonly unknown[]).includes(value);

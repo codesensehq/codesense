@@ -2,6 +2,7 @@
 import { createContext, useContext } from "react";
 
 import type { InboxTeam } from "@/tauri/commands";
+import type { GifPick } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/gif-picker.js";
 
 import type { ConversationMessage, InboxSource, RoleSummary } from "../api";
 import type { Directory, RoleScope, Self } from "../model";
@@ -28,17 +29,7 @@ const consumed = new WeakSet<ReplyRequest>();
 
 /** A staged GIF on a draft: the whole pick, its alt text as last edited, and the team its search
  *  used, which is the only team it may be sent under. */
-export interface DraftGif {
-  provider: "giphy" | "klipy";
-  id: string;
-  url: string;
-  title: string;
-  alt: string;
-  previewData: string | null;
-  width: number;
-  height: number;
-  team: InboxTeam;
-}
+export type DraftGif = GifPick & { team: InboxTeam };
 
 /** An unsent draft: its text and, when one was chosen, the recipient it was written for. */
 export interface InboxDraft {
