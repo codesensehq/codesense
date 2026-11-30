@@ -19,6 +19,14 @@ describe("useWorkspaceCycleIntercept — registry parity (OC-7)", () => {
     expect(orphans).toEqual([]);
   });
 
+  it("a tile's tab moves are caught before xterm, as the terminal tab keys are", () => {
+    const moves = SHORTCUT_ACTIONS.map((a) => a.id).filter((id) =>
+      id.startsWith("viewer.move-tab-"),
+    );
+    expect(moves).toHaveLength(6);
+    expect(moves.filter((id) => !PTY_INTERCEPTED_ACTION_IDS.includes(id))).toEqual([]);
+  });
+
   it("every intercepted action id is unique in the list", () => {
     expect(new Set(PTY_INTERCEPTED_ACTION_IDS).size).toBe(PTY_INTERCEPTED_ACTION_IDS.length);
   });
