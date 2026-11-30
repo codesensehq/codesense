@@ -18,7 +18,7 @@ The tile under the pointer shows its drop zones: a band along each edge and one 
 - **A tab on an edge** pulls it out into a new tile on that side ("Split left", "Split right", "Split up", "Split down"). That works on the tab's own tile too, when it has two or more tabs.
 - **A tile on another tile's centre** swaps the two ("Swap").
 - **A tile on an edge** moves it to that side.
-- **A terminal from a workspace** joins a tile's centre as its shown tab, or splits off on an edge into a tile of its own, beside its own workspace's tile too.
+- **A terminal from a workspace** joins a tile's centre as its shown tab, or splits off on an edge into a tile of its own, beside its own workspace's tile too. Moving a workspace's only terminal minimizes that workspace, which stays the terminal's home.
 - **A tab along its own tab bar** reorders it. The tabs from the gap slide aside to make room, and a marker shows where it will land. If the bar folds tabs into **+N**, a tab dropped after the last tab shown lands before the folded ones.
 
 A tab or a terminal can join any tile whatever its kind, except a workspace, whose tabs are its own terminals. A zone that would leave a tile narrower than 250 px is not offered.
@@ -29,7 +29,7 @@ What moved keeps running: a terminal keeps its session and scrollback, a dashboa
 
 The status line says where it went, such as "Moved notes.md to plan.md, right", with **Undo** for 10 seconds. Undo puts the layout back as it was before that one drop. If the layout has changed since, Undo says "Nothing to undo" and changes nothing.
 
-Undo for a terminal dragged out of a workspace puts it in that workspace's Hidden tabs, still running, not back in its place among the workspace's tabs. If moving it minimized the workspace, because it was the only tab, the workspace opens again.
+Undo for a terminal dragged out of a workspace puts it in that workspace's Hidden tabs, still running, not back in its place among the workspace's tabs. If moving it minimized the workspace, because it was the only tab, the workspace opens again with the terminal in its Hidden tabs.
 
 ## Cancelling a drag
 
