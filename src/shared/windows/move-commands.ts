@@ -71,6 +71,8 @@ function refusalText(reason: string, name: string): string | null {
     case "gone":
     case "unknown_target":
       return `Couldn’t move ${name}: the other window closed`;
+    case "persist_failed":
+      return `Couldn’t move ${name}: windows couldn’t be saved`;
     default:
       return `Couldn’t move ${name}`;
   }

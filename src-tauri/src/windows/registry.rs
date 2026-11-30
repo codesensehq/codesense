@@ -170,9 +170,23 @@ struct State {
     frozen: Option<Frozen>,
     /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
     notices: Vec<String>,
+    /// Fails the next `reassign_item`, for the move commit's restore row.
+    #[cfg(test)]
+    fail_next_reassign: bool,
 }
 
 impl State {
+    /// Whether a test asked the next `reassign_item` to fail, clearing the ask.
+    #[cfg(test)]
+    fn take_injected_failure(&mut self) -> bool {
+        std::mem::take(&mut self.fail_next_reassign)
+    }
+
+    #[cfg(not(test))]
+    fn take_injected_failure(&mut self) -> bool {
+        false
+    }
+
     fn entry(&self, label: &str) -> Result<&WindowEntry, String> {
         self.entries
             .get(label)
@@ -283,6 +297,9 @@ impl State {
         to: &str,
     ) -> Result<bool, String> {
         self.entry(to)?;
+        if State::take_injected_failure(self) {
+            return Err("injected reassign failure".to_owned());
+        }
         let holders: Vec<String> = self
             .entries
             .values()
@@ -434,8 +451,21 @@ impl Locked<'_> {
         State::reassign_item(&mut self.state, host, key, to)
     }
 
+    /// Drops an empty satellite and, in the same transaction, its saved entry
+    /// (`persist::drop_entry`): a key only that entry holds stays, for boot to return. A failed
+    /// write is logged; the window goes anyway.
     pub fn remove_empty_satellite(&mut self, label: &str) -> Result<(), String> {
-        State::remove_satellite(&mut self.state, label)
+        State::remove_satellite(&mut self.state, label)?;
+        if let Err(e) = super::persist::drop_entry(self, label) {
+            log::warn!(target: "windows", "saved entry of {label} not dropped: {e}");
+        }
+        Ok(())
+    }
+
+    /// Makes the next `reassign_item` fail.
+    #[cfg(test)]
+    pub fn fail_next_reassign(&mut self) {
+        self.state.fail_next_reassign = true;
     }
 
     pub fn book(&mut self) -> &mut MoveBook {
@@ -524,6 +554,8 @@ impl WindowRegistry {
                 sink: Sink(sink),
                 frozen: None,
                 notices: Vec::new(),
+                #[cfg(test)]
+                fail_next_reassign: false,
             }),
         }
     }
