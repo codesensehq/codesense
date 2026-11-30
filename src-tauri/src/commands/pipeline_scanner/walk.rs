@@ -7,14 +7,16 @@
 use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use log::warn;
 
-use super::scan_cache;
+use super::scan_cache::{self, EntryParse, MainParse};
 use super::{
     has_pipeline_extension, is_pipeline_document, is_supporting_doc, main_doc_priority_names,
     natural_cmp, FileStamp, ScanStats,
 };
+use crate::install::frontmatter_cache::{CacheEntry, FrontmatterCache};
 
 /// Every dir and file the walk has seen, in breadth-first order. `dirs[0]` is
 /// the root; `dirs[listed..]` are seen but not yet listed.
@@ -291,5 +293,131 @@ fn list_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
     listed.main = main.map(|main| index(first_file + main));
     listed.subdirs = index(first_dir)..index(listing.dirs.len());
     listed.pipeline_json = pipeline_json;
+    true
+}
+
+/// What `resolve` found for one listed file, index-aligned with
+/// `DirListing::files`.
+pub(super) enum Resolved<'c> {
+    /// A fresh frontmatter-cache entry: no read.
+    Fresh(&'c CacheEntry),
+    /// A story's parse, from the scan cache or a read.
+    Parse(Arc<EntryParse>),
+    /// The dir's main doc.
+    Main(Arc<MainParse>),
+    /// A deadline scan couldn't read it; the scan fails.
+    Unread,
+    /// Not resolved: not a story or main doc, or past a cut or a failure.
+    Skipped,
+}
+
+/// Resolve every listed dir's main doc and stories, depth first in pre-order
+/// (the recursive walk's visit order), until done or the deadline passes.
+pub(super) fn resolve<'c>(
+    listing: &DirListing,
+    headings: &[String],
+    cache: Option<&'c FrontmatterCache>,
+    stats: &ScanStats,
+) -> Vec<Resolved<'c>> {
+    let mut slots: Vec<Resolved<'c>> = std::iter::repeat_with(|| Resolved::Skipped)
+        .take(listing.files.len())
+        .collect();
+    let mut pending: Vec<u32> = vec![0];
+    while let Some(at) = pending.pop() {
+        let dir = &listing.dirs[at as usize];
+        if !resolve_dir(listing, dir, headings, cache, stats, &mut slots) {
+            break;
+        }
+        pending.extend(dir.subdirs.clone().rev());
+    }
+    slots
+}
+
+/// Resolve one dir's main doc and stories. `false` when the deadline passed.
+fn resolve_dir<'c>(
+    listing: &DirListing,
+    dir: &ListedDir,
+    headings: &[String],
+    cache: Option<&'c FrontmatterCache>,
+    stats: &ScanStats,
+    slots: &mut [Resolved<'c>],
+) -> bool {
+    // The walk's failures, raised in visit order: the first one wins.
+    if let Some(failure) = &dir.walk_failure {
+        let mut read_failure = stats.read_failure.borrow_mut();
+        read_failure.get_or_insert_with(|| failure.clone());
+    }
+    if stats.expired() {
+        return false;
+    }
+    if let Some(main) = dir.main {
+        let file: &ListedFile = &listing.files[main as usize];
+        let parse: Arc<MainParse> = stats.main_parse(&file.path, file.stamp, headings);
+        slots[main as usize] = Resolved::Main(parse);
+    }
+
+    // R-14: a fresh frontmatter-cache entry is served with zero file I/O; any
+    // other story is parsed, from the scan cache when the walk's stamp still
+    // matches. `build` routes both through `route_file_entry`.
+    for at in dir.files.clone() {
+        let file: &ListedFile = &listing.files[at as usize];
+        if file.kind != EntryKind::Story || dir.main == Some(at) {
+            continue;
+        }
+        if stats.expired() {
+            return false;
+        }
+        let path = file.path.as_path();
+        let cached: Option<&'c CacheEntry> =
+            cache.and_then(|c: &'c FrontmatterCache| c.entries.get(path));
+        if let Some(entry) = cached {
+            // SW-FX-9 disk-truth gate: trust the cached fields only when the
+            // backing file is no newer than the cached mtime. A stale entry
+            // falls through to the parse below so the scan reflects disk.
+            if crate::install::frontmatter_cache::entry_is_fresh(entry) {
+                stats.bump_hit();
+                slots[at as usize] = Resolved::Fresh(entry);
+                continue;
+            }
+            stats.bump_stale();
+        }
+        // RF-perf-11 (AC-1): a read here is the read+parse phase.
+        let parse: Option<Arc<EntryParse>> = stats.entry_parse(path, file.stamp);
+        if parse.is_none() && stats.deadline.is_some() {
+            let mut read_failure = stats.read_failure.borrow_mut();
+            read_failure
+                .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
+            slots[at as usize] = Resolved::Unread;
+            // The rest of this dir's stories stay unread; its sub-dirs don't.
+            return true;
+        }
+        // A legacy scan with no deadline still lists an unreadable file, as a
+        // doc with default fields.
+        let parse: Arc<EntryParse> = parse.unwrap_or_else(|| {
+            Arc::new(EntryParse {
+                fields: Default::default(),
+                parse_error: None,
+                open_tags: Default::default(),
+                mtime: crate::install::frontmatter_cache::mtime_of(path),
+            })
+        });
+        let fields = &parse.fields;
+        let is_story = fields.is_pipeline_story();
+        // SF-3 AC-14 / SW-FX-9 / SW-FX-12: a miss is a pipeline story the
+        // cache has no entry for; a stale entry was counted above.
+        if cache.is_some() && cached.is_none() && is_story {
+            stats.bump_miss(path);
+        }
+        // SW-LN-B50: an indexable story the index has no entry for, or one
+        // whose story_id differs from disk: the scan command re-indexes it.
+        if cache.is_some()
+            && is_story
+            && fields.source_repo.is_some()
+            && cached.is_none_or(|e: &CacheEntry| e.story_id() != fields.story_id.as_deref())
+        {
+            stats.note_index_gap(path);
+        }
+        slots[at as usize] = Resolved::Parse(parse);
+    }
     true
 }
