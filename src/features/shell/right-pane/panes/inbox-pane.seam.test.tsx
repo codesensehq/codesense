@@ -75,6 +75,8 @@ import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
 import { applyFieldPatch } from "@/shared/lib/field-patch";
 import { matchShortcut } from "@/shared/hooks/use-shortcut-handler";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import { buildInboxMenu } from "@/features/shell/host-inbox-menu";
 import { revealSlot, resolveSlot, resolveInboxDashboard } from "@/features/shell/slots/reveal-slot";
 function activateInbox(target?: { conversation?: string; team?: { org: string; team: string } }) {
   revealSlot("right-pane", {
@@ -4954,6 +4956,55 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
     expect(button.row).toMatchObject({ kind: "conversation", key: "Mia" });
     // The click on … does not open the conversation.
     expect(el(p, "inbox").dataset.view).toBe("list");
+  });
+
+  it("with tiles on, the … request opens the host conversation menu led by Go to ‹sender›", async () => {
+    // The pinned Inbox's overlay is this pane in a tile body: the row's … sends the same request.
+    const p = await openInbox();
+    const mia = [...p.doc.querySelectorAll<HTMLElement>(".ib-row")].find((r) =>
+      r.textContent?.includes("Mia"),
+    )!;
+    const more = mia.querySelector<HTMLButtonElement>(
+      'button[aria-label="Actions for conversation with Mia"]',
+    )!;
+    // Shown on hover or focus, as the row's other actions are.
+    expect(more.getAttribute("aria-label")).toBe("Actions for conversation with Mia");
+    const menus = () => p.sent.filter((m) => m.type === "codesense:contextmenu");
+    await act(async () => more.click());
+    await waitFor(() => expect(menus()).toHaveLength(1));
+    tauriInvoke.mockImplementation(async (cmd: string, args?: Record<string, any>) =>
+      cmd === "tiles_enabled" ? true : stubTauri(cmd, args),
+    );
+    resetTilesEnabledForTests();
+    try {
+      const run = async (verb: string, args: Record<string, any>) =>
+        verb === "sessions"
+          ? sessions
+          : verb === "inbox"
+            ? {
+                messages: messages.filter((m) => m.from === args.conversation || m.to === args.conversation),
+                hasMore: false,
+              }
+            : {};
+      const menu = await buildInboxMenu({
+        type: "inbox",
+        row: menus()[0].row,
+        team: { org: ORG, team: TEAM },
+        teamKey: `${ORG}:${TEAM}`,
+        frame: screen.getByTestId("pane-body").querySelector("iframe")!,
+        origin: ORIGIN,
+        anchorRect: { x: 0, y: 0, width: 0, height: 0 },
+        run,
+        page: { enabled: () => true, notify: async () => {}, run },
+      });
+      expect(menu?.items.slice(0, 3).map((i) => i.label)).toEqual([
+        "Go to Mia",
+        "Open thread",
+        expect.stringMatching(/^Mark as (un)?read$/),
+      ]);
+    } finally {
+      resetTilesEnabledForTests();
+    }
   });
 
   it("U toggles a focused row read and unread; E archives it, keeps the list position and Undo brings it back", async () => {
