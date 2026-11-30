@@ -26,7 +26,8 @@ import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-term
 import {
   canRenameTileTab,
   renameTileTab,
-  tileTabLabelOf,
+  tileTabLabelsOf,
+  tileTabSessionsOf,
 } from "@/features/viewer/lib/tile-tab-rename";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
@@ -76,19 +77,17 @@ export function useCellTabs(teamKey: string | null): {
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
-  // A shell's or an agent's label, by key, for the tabs of every cell.
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const labels = useViewerStore(
-    useShallow((s) => {
-      const out: Record<string, string> = {};
-      for (const { keys } of cells.values())
-        for (const key of keys) {
-          const label = canRenameTileTab(key) ? tileTabLabelOf(s, key, rows) : null;
-          if (label) out[key] = label;
-        }
-      return out;
-    }),
+  // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
+  // sessions those tabs run, then their labels, so a change to any other session, or to the
+  // layout of terminals none of these tabs runs, redraws nothing here.
+  const renamable = useMemo(
+    () => [...cells.values()].flatMap(({ keys }) => keys.filter(canRenameTileTab)),
+    [cells],
   );
+  const sessions = useInboxSessionsStore(
+    useShallow((s) => tileTabSessionsOf(renamable, s.sessions)),
+  );
+  const labels = useViewerStore(useShallow((s) => tileTabLabelsOf(s, renamable, sessions)));
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
     setBadges((current) => {
       if (badge === null ? !current.has(key) : sameBadge(current.get(key), badge)) return current;

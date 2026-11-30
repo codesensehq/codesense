@@ -37,15 +37,31 @@ function sessionOf(
   return session ? { session, teamKey: buildTeamKey(ref.org, ref.team) } : null;
 }
 
-/** The name of the terminal tab running `session`, wherever its workspace holds it. */
-function terminalTabName(s: ViewerState, session: string): string | null {
-  for (const layout of Object.values(s.terminalLayout.byKey)) {
-    for (const tabs of [layout.tiledTabs, layout.tabs, layout.hiddenTabs]) {
-      const tab = tabs?.find((t) => t.sessionId === session);
-      if (tab) return tab.name;
-    }
-  }
-  return null;
+/** Each terminal tab's name by its session, wherever its workspace holds it, kept per terminal
+ *  layout so every tab bar reads one index between layout changes. */
+const namesByLayout = new WeakMap<ViewerState["terminalLayout"]["byKey"], Map<string, string>>();
+
+function terminalTabNames(s: ViewerState): Map<string, string> {
+  const byKey = s.terminalLayout.byKey;
+  let names = namesByLayout.get(byKey);
+  if (names) return names;
+  names = new Map();
+  for (const layout of Object.values(byKey))
+    for (const tabs of [layout.tiledTabs, layout.tabs, layout.hiddenTabs])
+      for (const tab of tabs ?? [])
+        if (!names.has(tab.sessionId)) names.set(tab.sessionId, tab.name);
+  namesByLayout.set(byKey, names);
+  return names;
+}
+
+/** The label of the tab `key` running `session`: a shell's terminal tab name, an agent's name
+ *  chosen for its session once renamed. */
+function labelOf(s: ViewerState, key: string, session: string | null): string | null {
+  const ref = tileRefOfKey(key);
+  if (!session) return null;
+  if (ref?.kind === "shell") return terminalTabNames(s).get(session) ?? null;
+  if (ref?.kind !== "agent") return null;
+  return s.agentIdentity[buildTeamKey(ref.org, ref.team)]?.[session]?.name ?? null;
 }
 
 /**
@@ -57,10 +73,31 @@ export function tileTabLabelOf(
   key: string,
   rows: readonly SessionListRow[] | null,
 ): string | null {
-  const found = sessionOf(key, rows);
-  if (!found) return null;
-  if (found.teamKey === null) return terminalTabName(s, found.session);
-  return s.agentIdentity[found.teamKey]?.[found.session]?.name ?? null;
+  return labelOf(s, key, sessionOf(key, rows)?.session ?? null);
+}
+
+/** The session each of `keys` runs, in order, null for none: all a tab's label reads of the
+ *  session list, so a list change for other sessions changes nothing here. */
+export function tileTabSessionsOf(
+  keys: readonly string[],
+  rows: readonly SessionListRow[] | null,
+): (string | null)[] {
+  return keys.map((key) => sessionOf(key, rows)?.session ?? null);
+}
+
+/** The labels of `keys` running `sessions` (`tileTabSessionsOf`), by key, for those that have
+ *  one. */
+export function tileTabLabelsOf(
+  s: ViewerState,
+  keys: readonly string[],
+  sessions: readonly (string | null)[],
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  keys.forEach((key, i) => {
+    const label = labelOf(s, key, sessions[i] ?? null);
+    if (label) out[key] = label;
+  });
+  return out;
 }
 
 /**
