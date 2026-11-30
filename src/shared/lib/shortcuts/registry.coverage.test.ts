@@ -79,7 +79,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // viewer.move-tab-earlier/later — a tab along its bar).
     // View → Show Main Window: + 1 (window.show-main — back to a hidden main, unbound).
     // Landmarks: + 2 (viewer.focus-landmark-next/prev — F6 and ⇧F6 between the window's regions).
-    expect(SHORTCUT_ACTIONS).toHaveLength(83);
+    // New tab in a tile: + 1 (viewer.new-tile-tab — ⌥⇧⌘N, the focused tile's + New tab menu).
+    expect(SHORTCUT_ACTIONS).toHaveLength(84);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
