@@ -154,6 +154,26 @@ const heldLines = (page: Page) =>
     [HELD, SESSION] as const,
   );
 
+/** The held count once it reads the same across two animation frames, the write coalescer's
+ *  interval, so no flush or re-show is still on its way to it. */
+const settledHeld = (page: Page) =>
+  page.evaluate(
+    async ([module, session]) => {
+      const { useHeldOutputStore } = await import(/* @vite-ignore */ module);
+      const read = () => (useHeldOutputStore.getState().bySession[session] ?? 0) as number;
+      const frames = () =>
+        new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+      let last = read();
+      for (;;) {
+        await frames();
+        const now = read();
+        if (now === last) return now;
+        last = now;
+      }
+    },
+    [HELD, SESSION] as const,
+  );
+
 /** What the CLI needs of the person, as the agents list reads it from the hooks. */
 const setNeeds = (page: Page, kind: "permission" | null) =>
   page.evaluate(
@@ -283,7 +303,6 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
     ["resize back", () => setSizes(page, [50, 50]), [INBOX]],
   ] as const) {
     await test.step(name, async () => {
-      const held = await heldLines(page);
       await run();
       // The CLI shown on the way applied every held line.
       if (name === flipRow.name) await expect.poll(() => heldLines(page), name).toBe(0);
@@ -300,12 +319,13 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
       if (name !== "hide and show") expect(await same(page, SIBLING, "sibling"), name).toBe(true);
       else await mark(page, SIBLING, "sibling");
       await expectView(page, "chat");
+      // The count to beat, read once the gesture has settled: parking can flush a stray line
+      // into it, and a display shown again on the way (notifyShown) resets it to 0.
+      const held = await settledHeld(page);
       const line = `after ${name}\r\n`;
       written.push(line);
       await write(page, line);
-      await expect
-        .poll(() => heldLines(page), name)
-        .toBeGreaterThan(name === flipRow.name ? 0 : held);
+      await expect.poll(() => heldLines(page), name).toBeGreaterThan(held);
     });
   }
   await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();

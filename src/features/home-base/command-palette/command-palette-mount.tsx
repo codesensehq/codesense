@@ -59,6 +59,7 @@ import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashbo
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
+import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
 
 import { useEnterTeam } from "../lib/enter-team";
 import {
@@ -341,8 +342,10 @@ export function CommandPaletteMount() {
         // repoPath is best-effort for nav-reveal only; the tab commit keys off
         // teamKey + filePath, so a cross-team open still lands the file as a tab
         // that renders when the team's view mounts (revealOpenedFile no-ops
-        // safely on an unresolved repoPath).
-        useViewerStore.getState().openFile(buildTeamKey(activeOrg.slug, teamName), "", filePath);
+        // safely on an unresolved repoPath). With tiles on, it opens in the team's tiles.
+        const teamKey = buildTeamKey(activeOrg.slug, teamName);
+        if (openFileInTiles(teamKey, filePath)) return;
+        useViewerStore.getState().openFile(teamKey, "", filePath);
       },
       switchAccount: (userId) => void useLocalProfileStore.getState().select(String(userId)),
       createTeam: () => openManageTeams("create"),

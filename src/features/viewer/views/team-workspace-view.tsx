@@ -89,6 +89,7 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
+import { openFileInTiles } from "../lib/tile-key-actions";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
 import {
@@ -844,6 +845,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       filePath: string,
       options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
     ) => {
+      // With tiles on, a person's open lands in the tiles; an anchor or an open they didn't ask
+      // for stays in the viewer.
+      if (!options?.hash && !options?.keepLayout && openFileInTiles(teamKey, filePath)) return;
       const store = useViewerStore.getState();
       const fileSource = resolveFileSource(filePath, resolveContentSource(navRepoPath));
       const fileRepoPath =
@@ -893,7 +897,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     (filePath: string) => {
       // SW-FX-10: open-or-switch (pins a preview tab). Single-click
       // (`onFileSelect`) and meta-click (terminal) are unchanged; only
-      // double-click routes here.
+      // double-click routes here. With tiles on, it opens in the tiles.
+      if (openFileInTiles(teamKey, filePath)) return;
       useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
     },
     [navRepoPath, teamKey],
@@ -1894,7 +1899,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           // console mode) and nothing else. It intentionally does NOT boot the
           // story's CLI workspace; that stays a deliberate gesture (⌘K palette).
           // Logic lives in a store-slice-narrowed helper so the workspace
-          // side-effect is unreachable from here by construction.
+          // side-effect is unreachable from here by construction. With tiles on, it opens in
+          // the tiles.
+          openFileInTiles(teamKey, fullPath) ||
           handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, fullPath)
         }
         items={effectiveQuickOpenFiles.map((f) => ({

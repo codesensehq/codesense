@@ -46,6 +46,21 @@ When the window or a split would make a tile narrower than 250 px, the team's na
 
 When the window widens again, rails open and the nav comes back, unless you opened or closed the nav yourself in the meantime. None of this changes your saved layout. Dragging a divider next to a rail changes only the two tiles beside that divider.
 
+## Keys
+
+With the tiles preview on, these keys act on the tiles of the window you're in. With it off, each keeps what it did before.
+
+- **Focus.** The focused tile draws an accent edge. A tile with a tab bar also tints its bar, and only its selected tab is underlined in the accent; the other tiles' selected tabs are underlined in grey. A workspace tile has no tab bar, so it draws the edge alone. <kbd>⌥⌘</kbd> with an arrow focuses the tile beside it that way. At the window's edge it does nothing; it never wraps around.
+- **Open.** An HTML or Markdown file you open from the nav, <kbd>⌘P</kbd> or <kbd>⌘K</kbd> opens as a tab of the focused tile, or of the tile focused last when focus is outside the tiles. Never in a workspace tile. A file that is already open is shown and focused where it is, never opened twice; another view of the same file is a tab of its own. When every tile is full, the status line says so. Other files, and links to a heading, open in the viewer as before.
+- **Reopen.** <kbd>⇧⌘T</kbd> reopens the tab or tile you closed last, where it was: the same tile, side and size. An agent that is still running comes back on its own session. Focus goes to it and the status line says where it opened. Press it again to walk further back. Each workspace and group remembers its own closed tiles.
+- **Pick a tab.** <kbd>⌥⌘1</kbd> to <kbd>⌥⌘8</kbd> pick that tab in the focused tile, and <kbd>⌥⌘9</kbd> the last. <kbd>⇧⌘[</kbd> and <kbd>⇧⌘]</kbd> step to the previous and next tab, wrapping at the ends.
+- **Move a tab.** <kbd>⌥⇧⌘</kbd> with an arrow moves the selected tab into the nearest tile that way, or into a new tile of its own when there is none. A tile closes when its last tab leaves, and its neighbour takes the space. <kbd>⌥⇧⌘,</kbd> and <kbd>⌥⇧⌘.</kbd> move the tab earlier or later in its bar.
+- **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
+- **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
+- **Dialogs.** While a dialog is open over the tiles, they take no focus or clicks and leave the accessibility tree. When it closes, focus goes back to where it was in them.
+
+Keys to split a tile, and a Move to menu, are still to come.
+
 ## A tile keeps its place
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.

@@ -42,9 +42,9 @@ afterEach(() => {
 describe("the tile focus feed", () => {
   it("focuses the tile keyboard focus moves into, by its frame's cell", () => {
     press(tile(mount, BOARD, NOTES));
-    expect(focus()).toEqual({ focused: BOARD, last: null });
+    expect(focus()).toEqual({ focused: BOARD, last: null, recent: [BOARD] });
     press(tile(mount, NOTES));
-    expect(focus()).toEqual({ focused: NOTES, last: BOARD });
+    expect(focus()).toEqual({ focused: NOTES, last: BOARD, recent: [NOTES, BOARD] });
   });
 
   it("focuses a workspace leaf, which has no frame, by its body", () => {
@@ -62,13 +62,13 @@ describe("the tile focus feed", () => {
     inner.dataset.tileHostMount = "";
     tile(inner, NOTES).dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
     hidden.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
-    expect(focus()).toEqual({ focused: BOARD, last: null });
+    expect(focus()).toEqual({ focused: BOARD, last: null, recent: [BOARD] });
   });
 
   it("leaves no tile focused once focus moves out of the tiles, keeping the last one", () => {
     press(tile(mount, BOARD));
     press(document.body);
-    expect(focus()).toEqual({ focused: null, last: BOARD });
+    expect(focus()).toEqual({ focused: null, last: BOARD, recent: [BOARD] });
   });
 
   it("stops feeding once stopped", () => {

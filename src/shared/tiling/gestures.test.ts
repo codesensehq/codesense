@@ -52,6 +52,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.dragReorder": { verb: "tile_move", owner: "tile-verbs" },
   "tile.dragSwap": { verb: "tile_move", owner: "tile-verbs" },
   "layout.undo": { verb: "layout_undo", owner: "layout-undo" },
+  "tile.open": { verb: "tile_open", owner: "read-and-open" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);
