@@ -6,7 +6,16 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { browser, expect } from "@wdio/globals";
-import { freshId, invoke, MAIN, open, principal, probeResults, seed } from "./lib/driver";
+import {
+  freshId,
+  invoke,
+  MAIN,
+  open,
+  principal,
+  probeResults,
+  seed,
+  waitForProbeRead,
+} from "./lib/driver";
 
 describe("a satellite under the command ACL", () => {
   let probeHtml: string;
@@ -34,25 +43,11 @@ describe("a satellite under the command ACL", () => {
 
   it("reads a team file through a satellite dashboard's bridge, then hears it change", async () => {
     const readFile = path.join(path.dirname(probeHtml), "probe-read.txt");
-    const label = await open({ id: freshId("probe"), probe: probeHtml });
+    await open({ id: freshId("probe"), probe: probeHtml });
 
-    // The probe route reports its window ready, so its entry is no longer pending.
-    await browser.waitUntil(
-      async () => {
-        const own = await invoke("window_get_slice", { label });
-        return own.ok && (own.value as { pending: boolean }).pending === false;
-      },
-      { timeoutMsg: `${label} stayed pending` },
-    );
-
-    await browser
-      .waitUntil(async () => "read" in (await probeResults()), { timeout: 30_000 })
-      .catch(async () => {
-        // The visibilities the frame heard say whether the bridge was holding the read.
-        throw new Error(
-          `the probe dashboard never reported its read: ${JSON.stringify(await probeResults())}`,
-        );
-      });
+    // Wait on the frame's own handshake, not the paint or the registry's `pending`: both pass
+    // before the frame's document runs. A stall names its stage.
+    await waitForProbeRead();
     expect((await probeResults()).read).toBe(readFileSync(readFile, "utf8"));
 
     // A rewrite from outside the app reaches the dashboard as a files push, and its re-read
