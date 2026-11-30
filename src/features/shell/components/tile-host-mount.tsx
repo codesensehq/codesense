@@ -48,6 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -93,8 +94,8 @@ import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
-/** The window's pins. Empty until pins reach the window. */
-const PINS: ReadonlySet<string> = new Set();
+/** No pins: the window's own until the org root is known. */
+const NO_PINS: ReadonlySet<string> = new Set();
 
 /** A doc ref's org, team and path, or null for any other key and for one the group store's
  *  leaf-id grammar refuses. */
@@ -405,6 +406,11 @@ function ActiveTeamHost({
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // The window's pins mount for their overlay only, and none until the org root is known, so a
+  // pinned doc never mounts against an empty root.
+  const pinKeys = usePinnedEdge((s) => s.pins);
+  const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
+  const overlay = usePinnedEdge((s) => s.open);
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
@@ -473,7 +479,8 @@ function ActiveTeamHost({
                 wrapBody={TabFrame}
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
-                pins={PINS}
+                pins={pins}
+                overlay={overlay}
                 widthFloor={widthFloor}
               />
             </TileTabsContext.Provider>
