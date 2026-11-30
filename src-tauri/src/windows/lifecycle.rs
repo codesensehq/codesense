@@ -1262,15 +1262,13 @@ mod quit_flush {
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
         let started = Instant::now();
-        let (missing, ()) = tokio::join!(
-            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
-            async {
-                sleep(ms(20)).await;
-                assert!(quit_flush_ack(&life, "pane-1"));
-                sleep(ms(200)).await;
-                assert!(quit_flush_ack(&life, MAIN_LABEL));
-            }
-        );
+        let asked = labels(&[MAIN_LABEL, "pane-1"]);
+        let (missing, ()) = tokio::join!(quit_flush(&host, &life, &asked), async {
+            sleep(ms(20)).await;
+            assert!(quit_flush_ack(&life, "pane-1"));
+            sleep(ms(200)).await;
+            assert!(quit_flush_ack(&life, MAIN_LABEL));
+        });
         let took = started.elapsed();
         assert!(missing.is_empty(), "{missing:?}");
         assert!(took >= ms(220), "{took:?}");
@@ -1283,15 +1281,13 @@ mod quit_flush {
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
         let started = Instant::now();
-        let (missing, ()) = tokio::join!(
-            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
-            async {
-                tokio::task::yield_now().await;
-                assert!(quit_flush_ack(&life, MAIN_LABEL));
-                sleep(ms(300)).await;
-                assert!(quit_flush_ack(&life, "pane-1"));
-            }
-        );
+        let asked = labels(&[MAIN_LABEL, "pane-1"]);
+        let (missing, ()) = tokio::join!(quit_flush(&host, &life, &asked), async {
+            tokio::task::yield_now().await;
+            assert!(quit_flush_ack(&life, MAIN_LABEL));
+            sleep(ms(300)).await;
+            assert!(quit_flush_ack(&life, "pane-1"));
+        });
         let took = started.elapsed();
         assert!(missing.is_empty(), "{missing:?}");
         assert!(took >= ms(300), "{took:?}");
@@ -1304,17 +1300,11 @@ mod quit_flush {
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
         let started = Instant::now();
-        let (missing, ()) = tokio::join!(
-            quit_flush(
-                &host,
-                &life,
-                &labels(&[MAIN_LABEL, "pane-1", "pane-2", "pane-3"])
-            ),
-            async {
-                tokio::task::yield_now().await;
-                assert!(quit_flush_ack(&life, MAIN_LABEL));
-            }
-        );
+        let asked = labels(&[MAIN_LABEL, "pane-1", "pane-2", "pane-3"]);
+        let (missing, ()) = tokio::join!(quit_flush(&host, &life, &asked), async {
+            tokio::task::yield_now().await;
+            assert!(quit_flush_ack(&life, MAIN_LABEL));
+        });
         let took = started.elapsed();
         assert_eq!(missing, labels(&["pane-1", "pane-2", "pane-3"]));
         assert!(took >= ms(500), "{took:?}");
@@ -1327,13 +1317,11 @@ mod quit_flush {
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
         let started = Instant::now();
-        let (missing, ()) = tokio::join!(
-            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
-            async {
-                tokio::task::yield_now().await;
-                assert!(quit_flush_ack(&life, "pane-1"));
-            }
-        );
+        let asked = labels(&[MAIN_LABEL, "pane-1"]);
+        let (missing, ()) = tokio::join!(quit_flush(&host, &life, &asked), async {
+            tokio::task::yield_now().await;
+            assert!(quit_flush_ack(&life, "pane-1"));
+        });
         let took = started.elapsed();
         assert_eq!(missing, labels(&[MAIN_LABEL]));
         assert!(took >= ms(500), "{took:?}");

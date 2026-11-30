@@ -37,7 +37,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -1403,6 +1405,21 @@ pub(crate) mod bench {
         }
 
         fn focus(&self, _: &str) {}
+    }
+
+    /// The watchdog's give-up reaches the lifecycle; nothing here hides or shows a window.
+    impl crate::windows::lifecycle::LifecycleHost for Rec {
+        fn main_hidden(&self) -> bool {
+            false
+        }
+
+        fn hide_main(&self) {}
+
+        fn show_main_window(&self) {}
+
+        fn set_app_visible(&self, _: bool) {}
+
+        fn exit(&self) {}
     }
 
     impl MoveHost for Rec {
@@ -3026,7 +3043,7 @@ mod writer {
         let _: fn(&mut Locked<'_>, &str) -> io::Result<bool> = drop_entry;
         let _: fn(&mut Locked<'_>, &ItemKey) -> io::Result<bool> = drop_item;
         let _: fn(&mut Locked<'_>, &[(ItemKey, ItemKey)]) -> io::Result<bool> = rekey_items;
-        let _: fn(&mut Locked<'_>, &[u64]) -> io::Result<bool> = confirm_main_flush;
+        let _: fn(&mut Locked<'_>, &Principal, &[u64]) -> io::Result<bool> = confirm_main_flush;
         let _: fn(&mut Locked<'_>, &ItemKey, &str) -> io::Result<MoveWrite> = move_write;
         let _: fn(
             &mut Locked<'_>,

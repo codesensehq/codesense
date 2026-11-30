@@ -72,7 +72,8 @@ fn open_codesense_calls_show_main() {
 #[test]
 fn self_test_the_scan_reads_one_block_without_comments() {
     let source = "fn open_codesense(app: &A) {\n    // windows::lifecycle::show_main(app);\n    if x { y(); }\n}\nfn other() { windows::lifecycle::show_main(app); }\n";
-    let body = block_from(&code(source), "fn open_codesense(", ")").unwrap();
+    let source = code(source);
+    let body = block_from(&source, "fn open_codesense(", ")").unwrap();
     assert!(
         !body.contains(CALL),
         "a comment or a later fn counted: {body}"

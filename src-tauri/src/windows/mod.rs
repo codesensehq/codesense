@@ -32,4 +32,3 @@ pub mod target;
 pub mod terminal_refusal;
 
 pub use label::{emit_to_owner, is_main, main_window, MAIN_LABEL};
-pub use pending_timeout::{pending_timeout_ms, PENDING_TIMEOUT_MS};
