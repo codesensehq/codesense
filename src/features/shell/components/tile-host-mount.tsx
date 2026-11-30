@@ -57,6 +57,7 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import { useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
 import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
   TileFocusFrame,
@@ -68,9 +69,7 @@ import {
   tileGridWidth,
   useTileGridDrawn,
 } from "@/features/viewer/lib/tile-arrangement";
-import { join } from "@/shared/lib/path";
-import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
-import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { parseTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -118,22 +117,8 @@ interface BodyKind {
 const isHtml = (path: string) => /\.html?$/i.test(path);
 const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
-/** A doc's file and its team's content folder, on its own org's root, which no team or org
- *  switch changes; null until that root is known. */
-function useDocFile(tileKey: string) {
-  const { org, team, path } = docRef(tileKey)!;
-  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === org)?.org_root ?? "");
-  if (!orgRoot) return null;
-  const teamRoot = pathToTeamContentDirSync(orgRoot, team);
-  return {
-    filePath: join(teamRoot, path),
-    teamContentPath: teamRoot,
-    teamKey: buildTeamKey(org, team),
-  };
-}
-
 function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
-  const file = useDocFile(tileKey);
+  const file = useTileDocFile(tileKey);
   const report = useContext(DocBadgeContext);
   const onBadge = useCallback(
     (badge: DocBadge | null) => report(tileKey, badge),
@@ -178,7 +163,7 @@ const DocFrame = memo(function DocFrame({
 /** A markdown file in its team's content, in the viewer an `.md` tab opens, or in its editor
  *  while the tile edits. A body that leaves takes its edit mode with it. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
-  const file = useDocFile(tileKey);
+  const file = useTileDocFile(tileKey);
   const editing = useTileFileEditing(tileKey);
   useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
   if (!file) return null;
