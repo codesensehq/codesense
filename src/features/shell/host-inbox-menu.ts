@@ -35,11 +35,16 @@ const received = (m: StoredMessage) => m.toHuman && m.from !== "human";
 // The row menus show the list's keys: U toggles read and E archives the row.
 const keyed = (item: HostMenuItem, shortcut?: MenuShortcut): HostMenuItem =>
   shortcut ? { ...item, shortcut } : item;
-const markItem = (unread: boolean, shortcut?: "U") =>
-  keyed(
-    unread ? { id: "mark-read", label: "Mark read" } : { id: "mark-unread", label: "Mark unread" },
+/** Mark read or unread; `as` reads "Mark as read" (the tiles flag's wording). */
+const markItem = (unread: boolean, shortcut?: "U", { as = false } = {}) => {
+  const word = as ? "Mark as" : "Mark";
+  return keyed(
+    unread
+      ? { id: "mark-read", label: `${word} read` }
+      : { id: "mark-unread", label: `${word} unread` },
     shortcut,
   );
+};
 const archiveItem = (shortcut?: "E") => keyed({ id: "archive", label: "Archive" }, shortcut);
 
 async function conversationMessages(request: HostMenuRequest): Promise<StoredMessage[]> {
@@ -138,16 +143,7 @@ async function conversationMenu(request: HostMenuRequest): Promise<InboxMenu | n
     const tiled: HostMenuItem[] = [
       ...(terminal ? [{ id: terminal.id, label: `Go to ${terminal.name || handle}` }] : []),
       ...pageItems(request, [{ id: "open", label: "Open thread" }]),
-      ...(readable.length
-        ? [
-            keyed(
-              unread
-                ? { id: "mark-read", label: "Mark as read" }
-                : { id: "mark-unread", label: "Mark as unread" },
-              "U",
-            ),
-          ]
-        : []),
+      ...(readable.length ? [markItem(unread, "U", { as: true })] : []),
     ];
     if (tiled.length) tiled.push(separator);
     tiled.push(...pageItems(request, !self ? [{ id: "reply", label: "Reply" }] : []));
