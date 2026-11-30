@@ -503,8 +503,6 @@ fn update_section(
 /// One section write keyed by an explicit principal, under the held lock: `f` changes the
 /// section and says whether it changed it, and the file is written only when it did. Every
 /// other section and the journal seq are copied through. Returns whether it wrote.
-// `drop_item` and `rekey_items` call it, and the item close and the team rename call them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn write_section(
     locked: &mut Locked<'_>,
     principal: &Principal,
@@ -797,8 +795,6 @@ pub fn drop_entry(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
 
 /// Removes `key` from its window entry and from `returning`, under the held lock. With no
 /// active profile nothing is written. Returns whether it wrote.
-// The item close calls it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn drop_item(locked: &mut Locked<'_>, key: &ItemKey) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
@@ -806,20 +802,17 @@ pub fn drop_item(locked: &mut Locked<'_>, key: &ItemKey) -> io::Result<bool> {
     write_section(locked, &principal, |section| forget_key(section, key))
 }
 
-/// Rewrites each `(old, new)` key in the window entries and in `returning`, in one write,
-/// under the held lock. It changes only the file: on an error the caller leaves the registry
-/// as it is. With no active profile nothing is written. Returns whether it wrote.
-// The team rename and the item remap call it.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn rekey_items(locked: &mut Locked<'_>, rekeys: &[(ItemKey, ItemKey)]) -> io::Result<bool> {
+/// Rewrites each old key of `rekeys` to its new one in the window entries and in `returning`,
+/// in one write, under the held lock. It changes only the file: on an error the caller leaves
+/// the registry as it is. With no active profile nothing is written. Returns whether it wrote.
+pub fn rekey_items(
+    locked: &mut Locked<'_>,
+    rekeys: &BTreeMap<ItemKey, ItemKey>,
+) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
     };
-    let new_of = |key: &ItemKey| {
-        rekeys
-            .iter()
-            .find_map(|(old, new)| (old == key).then(|| new.clone()))
-    };
+    let new_of = |key: &ItemKey| rekeys.get(key).cloned();
     write_section(locked, &principal, |section| {
         let mut changed = false;
         for window in &mut section.windows {
@@ -1072,8 +1065,12 @@ pub struct Owed {
 /// may confirm, each for its own key, whatever a `window:items-returned` event claims. Empty
 /// with no data dir or profile, or when the file does not read. Writes nothing.
 pub fn returning_entries(registry: &WindowRegistry) -> Vec<Owed> {
-    let locked = WindowRegistry::locked(registry);
-    let sink = Locked::sink(&locked);
+    returning_owed(&WindowRegistry::locked(registry))
+}
+
+/// [`returning_entries`] under a lock the caller holds.
+pub fn returning_owed(locked: &Locked<'_>) -> Vec<Owed> {
+    let sink = Locked::sink(locked);
     let sink = &*sink;
     let (Some(dir), Some(principal)) = (PersistSink::state_dir(sink), PersistSink::principal(sink))
     else {
@@ -2786,6 +2783,10 @@ mod writer {
         assert!(everywhere(&sink.file(), "A").is_empty());
     }
 
+    fn pairs(rekeys: &[(ItemKey, ItemKey)]) -> BTreeMap<ItemKey, ItemKey> {
+        rekeys.iter().cloned().collect()
+    }
+
     #[test]
     fn rekey_items_rewrites_window_entries_and_returning_in_one_write() {
         let sink = Fake::new("A");
@@ -2800,7 +2801,11 @@ mod writer {
         );
         let (reg, _) = reg(&sink, &[]);
         let n = sink.write_count();
-        assert!(rekey_items(&mut reg.locked(), &[(a, a2.clone()), (b, b2.clone())]).unwrap());
+        assert!(rekey_items(
+            &mut reg.locked(),
+            &pairs(&[(a, a2.clone()), (b, b2.clone())])
+        )
+        .unwrap());
         let file = sink.file();
         assert_eq!(held(&file, "A")["pane-1"], vec![a2]);
         assert_eq!(returning(&file, "A"), vec![b2]);
@@ -2822,7 +2827,7 @@ mod writer {
                 (sink, made)
             },
             |(reg, _): &(WindowRegistry, Rec)| {
-                let _ = rekey_items(&mut reg.locked(), &[(a.clone(), a2.clone())]);
+                let _ = rekey_items(&mut reg.locked(), &pairs(&[(a.clone(), a2.clone())]));
             },
             |point, sink| {
                 let sink = sink.reboot("A");
@@ -2843,7 +2848,7 @@ mod writer {
         let a = tab("a.md");
         let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
         *sink.fail_writes.lock().unwrap() = true;
-        assert!(rekey_items(&mut reg.locked(), &[(a.clone(), tab("a2.md"))]).is_err());
+        assert!(rekey_items(&mut reg.locked(), &pairs(&[(a.clone(), tab("a2.md"))])).is_err());
         assert_eq!(reg.owner(&a), "pane-1");
     }
 
@@ -2855,7 +2860,7 @@ mod writer {
         *sink.principal.lock().unwrap() = None;
         let n = sink.write_count();
         assert!(!drop_item(&mut reg.locked(), &a).unwrap());
-        assert!(!rekey_items(&mut reg.locked(), &[(a, tab("a2.md"))]).unwrap());
+        assert!(!rekey_items(&mut reg.locked(), &pairs(&[(a, tab("a2.md"))])).unwrap());
         assert_eq!(sink.write_count(), n);
     }
 
@@ -3042,7 +3047,7 @@ mod writer {
         let _: fn(&mut Locked<'_>, &[ItemKey]) -> io::Result<Vec<Option<u64>>> = journal_return;
         let _: fn(&mut Locked<'_>, &str) -> io::Result<bool> = drop_entry;
         let _: fn(&mut Locked<'_>, &ItemKey) -> io::Result<bool> = drop_item;
-        let _: fn(&mut Locked<'_>, &[(ItemKey, ItemKey)]) -> io::Result<bool> = rekey_items;
+        let _: fn(&mut Locked<'_>, &BTreeMap<ItemKey, ItemKey>) -> io::Result<bool> = rekey_items;
         let _: fn(&mut Locked<'_>, &Principal, &[u64]) -> io::Result<bool> = confirm_main_flush;
         let _: fn(&mut Locked<'_>, &ItemKey, &str) -> io::Result<MoveWrite> = move_write;
         let _: fn(
@@ -3796,5 +3801,93 @@ mod resend {
         let (reg, rec, applied) = launch(&sink);
         assert_eq!(applied.notices.len(), 1);
         assert!(main_state_applied(&rec, &reg).notices.is_empty());
+    }
+}
+
+/// The team rename's writes, in the writer's filter (`windows::persist::writer`).
+#[cfg(test)]
+mod writer_team_rekey {
+    use super::bench::*;
+    use super::*;
+    use crate::windows::registry::test_host::Recorder;
+
+    fn of(team: &str, name: &str) -> ItemKey {
+        ItemKey {
+            kind: "tab".into(),
+            team: team.into(),
+            id: format!("/r/acme/{name}/content/a.md"),
+        }
+    }
+
+    fn rename(reg: &WindowRegistry) -> Result<(), String> {
+        reg.rekey_team(&Recorder::default(), "acme:old", "acme:new", "old", "new")
+            .map(|_| ())
+    }
+
+    #[test]
+    fn a_crash_after_the_rekey_boots_with_the_new_key_and_before_it_with_the_old() {
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        kill_rows(
+            || {
+                let sink = Fake::new("A");
+                let made = live(&sink, &[("pane-1", None, &[old.clone()])]);
+                (sink, made)
+            },
+            |(reg, _): &(WindowRegistry, Rec)| {
+                let _ = rename(reg);
+            },
+            |point, sink| {
+                let sink = sink.reboot("A");
+                let (_, rec, _) = launch(&sink);
+                let expected = if point == KillPoint::AfterRename {
+                    new.clone()
+                } else {
+                    old.clone()
+                };
+                assert_eq!(boot_sent(&rec), vec![expected], "{point:?}");
+            },
+        );
+    }
+
+    #[test]
+    fn a_returned_but_unconfirmed_item_renamed_before_a_crash_boots_under_the_new_key() {
+        let sink = Fake::new("A");
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        sink.put_file(&file_of(
+            4,
+            serde_json::json!({ "A": section(&[], &[(4, old.clone())]) }),
+        ));
+        let (reg, _) = reg(&sink, &[]);
+        rename(&reg).unwrap();
+        assert_eq!(returning(&sink.file(), "A"), vec![new.clone()]);
+        assert_eq!(seqs(&sink.file(), "A"), vec![4], "the seq stays");
+        drop(reg);
+        let (_, rec, _) = launch(&sink.reboot("A"));
+        assert_eq!(boot_sent(&rec), vec![new]);
+    }
+
+    #[test]
+    fn with_no_principal_the_rekey_writes_nothing_and_stands_in_memory() {
+        let sink = Fake::new("A");
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old.clone()])]);
+        *sink.principal.lock().unwrap() = None;
+        let n = sink.write_count();
+        rename(&reg).unwrap();
+        assert_eq!(sink.write_count(), n);
+        assert_eq!(reg.owner(&new), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old]);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_keys() {
+        let sink = Fake::new("A");
+        let old = of("acme:old", "old");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        assert!(rename(&reg).is_err());
+        assert_eq!(reg.owner(&old), "pane-1");
+        *sink.fail_writes.lock().unwrap() = false;
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old]);
     }
 }

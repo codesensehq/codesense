@@ -52,14 +52,16 @@ pub(crate) struct FrontmatterPerfCounters {
     /// RF-perf-11 (AC-1): `scan_pipeline_tree` invocations — one per FE nav-refresh
     /// tick (150 ms debounce). The denominator the per-scan phase totals hang off.
     scan_calls: AtomicU64,
-    /// RF-perf-11: cumulative **cache-hit** story entries across all scans (the
-    /// zero-read warm arm). With [`scan_inline_parses`] it gives the steady-state
-    /// cache-hit ratio (OQ-2) — the live "× frequency" half; the `#[ignore]`d
-    /// bench supplies the per-phase wall-time half.
+    /// RF-perf-11: cumulative **cache-hit** files across all scans (the zero-read
+    /// warm arm): md/html files and main docs the frontmatter cache or the scan's
+    /// own parse cache served without a read. With [`scan_inline_parses`] it gives
+    /// the steady-state cache-hit ratio (OQ-2) — the live "× frequency" half; the
+    /// `#[ignore]`d bench supplies the per-phase wall-time half.
     scan_cache_hits: AtomicU64,
-    /// RF-perf-11: cumulative **inline-parsed** story entries (the cache-miss arm —
-    /// genuine index gap, stale re-parse, or a cache-less test/query scan). Bumped
-    /// alongside `scan_cache_hits` so `hits / (hits + inline)` is the hit ratio.
+    /// RF-perf-11: cumulative files a scan actually **read** (neither cache had a
+    /// matching parse — a new or changed file, a cold cache, or a cache-less
+    /// test/query scan). Bumped alongside `scan_cache_hits` so
+    /// `hits / (hits + inline)` is the hit ratio.
     scan_inline_parses: AtomicU64,
 }
 
@@ -92,8 +94,9 @@ impl FrontmatterPerfCounters {
 
     /// RF-perf-11 (AC-1): one aggregate tally per `scan_pipeline_tree` — a single
     /// set of `Relaxed` adds at scan end (not one per file), mirroring
-    /// `note_story_id_lookup`'s add-the-total shape. `hits` + `inline` = the scan's
-    /// story-entry count; their running ratio is the steady-state cache-hit ratio.
+    /// `note_story_id_lookup`'s add-the-total shape. `hits` + `inline` = the md/html
+    /// files and main docs the scan looked at; their running ratio is the
+    /// steady-state cache-hit ratio.
     pub(crate) fn note_scan(&self, hits: usize, inline: usize) {
         self.scan_calls.fetch_add(1, Relaxed);
         self.scan_cache_hits.fetch_add(hits as u64, Relaxed);

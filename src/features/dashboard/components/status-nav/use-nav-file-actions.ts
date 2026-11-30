@@ -30,6 +30,7 @@ import { parseTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useScratchTeamUseState } from "@/shared/stores/scratch-team-use-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { closeItem, remapItem } from "@/shared/windows/remap";
 import type { DerivedPipelineTree, StoryRef } from "@/shared/lib/pipeline-graph/types";
 import { canExportCanvas, createCanvasForDoc } from "@/features/dashboard/lib/create-canvas";
 import { collectAllStories } from "@/shared/lib/pipeline-graph/collect-all-stories";
@@ -183,8 +184,8 @@ export function useNavFileActions({
       markContentPathChanged(repoPath, deleteTarget);
       // SW-VE-6 (AC-3): the deleted file's open tab closes to empty state
       // (no-op when it wasn't open). Self-heals: the nav refresh above
-      // reconciles the row independently.
-      useViewerStore.getState().closeTab(teamKey, repoPath, deleteTarget);
+      // reconciles the row independently. A satellite holding it closes it too.
+      void closeItem(teamKey, repoPath, deleteTarget);
     } else {
       toast.error(`Couldn't delete: ${result.error}`);
     }
@@ -200,10 +201,9 @@ export function useNavFileActions({
       if (result.ok) {
         toast.success("Renamed");
         markContentPathChanged(repoPath, result.newPath ?? renameTarget);
-        // SW-VE-6 (AC-2): the open tab follows the rename rather than stranding.
-        if (result.newPath) {
-          useViewerStore.getState().remapTabPath(teamKey, renameTarget, result.newPath);
-        }
+        // SW-VE-6 (AC-2): the open tab follows the rename rather than stranding, in
+        // whichever window holds it.
+        if (result.newPath) void remapItem(teamKey, renameTarget, result.newPath);
       } else {
         toast.error(`Couldn't rename: ${result.error}`);
       }
@@ -318,11 +318,11 @@ export function useNavFileActions({
         if (outOfView) {
           // closeTab is a no-op when the file wasn't open, so keep the toast
           // neutral rather than asserting a tab was closed.
-          useViewerStore.getState().closeTab(teamKey, repoPath, from);
+          void closeItem(teamKey, repoPath, from);
           toast.success("Moved to another scope");
         } else {
           toast.success("Moved");
-          if (result.newPath) useViewerStore.getState().remapTabPath(teamKey, from, result.newPath);
+          if (result.newPath) void remapItem(teamKey, from, result.newPath);
         }
       } else if (result.collision) {
         toast.error("A file with that name already exists there — pick another destination");

@@ -136,6 +136,21 @@ impl MoveBook {
         Iterator::find(&mut self.moves.values(), |m| m.key == *key)
     }
 
+    /// The key each move in flight holds.
+    pub(super) fn keys(&self) -> impl Iterator<Item = &ItemKey> {
+        Iterator::map(self.moves.iter(), |(_, m)| &m.key)
+    }
+
+    /// Each move holding an old key of `rekeys` holds its new key instead: a rename commits
+    /// the move under the new key.
+    pub(super) fn rekey(&mut self, rekeys: &BTreeMap<ItemKey, ItemKey>) {
+        for (_, m) in &mut self.moves {
+            if let Some(new) = rekeys.get(&m.key) {
+                m.key = new.clone();
+            }
+        }
+    }
+
     fn open(
         &mut self,
         key: &ItemKey,
@@ -289,7 +304,7 @@ fn run_after(host: &impl MoveHost, after: After) {
 }
 
 /// Destroys the windows an abort left, once the lock is released.
-fn destroy_after(host: &impl MoveHost, labels: Vec<String>) {
+pub(super) fn destroy_after(host: &impl MoveHost, labels: Vec<String>) {
     for label in labels {
         MoveHost::destroy_window(host, &label);
     }
@@ -564,6 +579,28 @@ fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &s
         serde_json::json!({ "key": m.key, "moveId": m.id, "reason": why }),
     );
     destroy
+}
+
+/// The item `key` was closed while a move held it: the move ends without a commit, so it
+/// puts nothing back, and a target made for it is dropped. The source hears nothing: its
+/// slice no longer holds the item, and its ack finds no move. Returns the windows to destroy
+/// once the lock is released.
+pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<String> {
+    let Some(id) = Option::map(MoveBook::find_key(Locked::book_ref(locked), key), |m| {
+        m.id.clone()
+    }) else {
+        return vec![];
+    };
+    let Some(m) = MoveBook::close(Locked::book(locked), &id) else {
+        return vec![];
+    };
+    if !m.created {
+        return vec![];
+    }
+    if let Err(e) = Locked::remove_empty_satellite(locked, &m.target) {
+        log::warn!(target: "windows", "move target {} not removed: {e}", m.target);
+    }
+    vec![m.target]
 }
 
 /// A move timer fired. It aborts its move only if the move is still in the phase the

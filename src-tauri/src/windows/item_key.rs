@@ -28,12 +28,76 @@ impl ItemKey {
             .expect("a tuple of strings always serializes")
     }
 
+    /// This key moved from its team to `new_team` by a rename of the team folder `old_name`
+    /// to `new_name`: the id follows by [`rewrite_team_segment`], whatever the kind.
+    pub fn rekeyed_team(&self, new_team: &str, old_name: &str, new_name: &str) -> Self {
+        Self {
+            kind: self.kind.clone(),
+            team: str::to_owned(new_team),
+            id: rewrite_team_segment(&self.id, old_name, new_name),
+        }
+    }
+
     /// Parses a canonical string back into its key.
     #[cfg(test)]
     pub fn from_canonical(s: &str) -> Result<Self, serde_json::Error> {
         let (kind, team, id): (String, String, String) = serde_json::from_str(s)?;
         Ok(Self { kind, team, id })
     }
+}
+
+/// The folders a team's content path holds after its team segment.
+const TEAM_FOLDERS: [&str; 4] = ["content", "install", "repos", "libraries"];
+
+/// The tile id prefixes whose next segment is the team.
+const TILE_PREFIXES: [&str; 2] = ["agent:", "doc:"];
+
+fn is_sep(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
+/// The team-folder rule of a team rename, as the frontend's `rewriteTeamSegment`
+/// (`src/shared/windows/team-rekey.ts`) and `fixtures/team-rekey.json` define it: an id that
+/// starts with `agent:old/` or `doc:old/` gets `new` there; otherwise the first `{sep}old{sep}`
+/// followed by a team folder and then a separator or the end becomes `{sep}new{sep}`, the
+/// separators kept as they were. Anything else comes back unchanged.
+pub fn rewrite_team_segment(id: &str, old_name: &str, new_name: &str) -> String {
+    if str::is_empty(old_name) {
+        return str::to_owned(id);
+    }
+    for prefix in TILE_PREFIXES {
+        let tail = Option::and_then(str::strip_prefix(id, prefix), |rest| {
+            str::strip_prefix(rest, old_name)
+        });
+        if let Some(tail) = tail {
+            if str::starts_with(tail, '/') {
+                return format!("{prefix}{new_name}{tail}");
+            }
+        }
+    }
+    for (at, c) in str::char_indices(id) {
+        if !is_sep(c) {
+            continue;
+        }
+        let head = &id[..at + 1];
+        let Some(tail) = str::strip_prefix(&id[at + 1..], old_name) else {
+            continue;
+        };
+        let mut chars = str::chars(tail);
+        if !Option::is_some_and(Iterator::next(&mut chars), is_sep) {
+            continue;
+        }
+        let rest = &tail[1..];
+        let folder = Iterator::any(&mut <[&str]>::iter(&TEAM_FOLDERS), |folder| {
+            Option::is_some_and(str::strip_prefix(rest, *folder), |end| {
+                str::is_empty(end) || str::starts_with(end, is_sep)
+            })
+        });
+        if folder {
+            return format!("{head}{new_name}{tail}");
+        }
+    }
+    str::to_owned(id)
 }
 
 #[cfg(test)]
@@ -101,5 +165,53 @@ mod tests {
             r#"{"kind":"not-yet-defined","team":"acme:docs","id":"x"}"#
         );
         assert_eq!(serde_json::from_str::<ItemKey>(&wire).unwrap(), key);
+    }
+}
+
+#[cfg(test)]
+mod team_rekey {
+    use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Row {
+        name: String,
+        path: String,
+        old_name: String,
+        new_name: String,
+        expected: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        rows: Vec<Row>,
+    }
+
+    #[test]
+    fn every_fixture_row_rewrites_as_the_frontend_does() {
+        let fixture: Fixture =
+            serde_json::from_str(include_str!("fixtures/team-rekey.json")).expect("fixture parses");
+        assert!(fixture.rows.len() >= 16, "{} rows", fixture.rows.len());
+        for row in fixture.rows {
+            assert_eq!(
+                rewrite_team_segment(&row.path, &row.old_name, &row.new_name),
+                row.expected,
+                "row {}",
+                row.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_of_the_old_team_takes_the_new_team_and_its_id_follows() {
+        let key = ItemKey {
+            kind: "tab".into(),
+            team: "acme:old".into(),
+            id: "/r/acme/old/content/a.md".into(),
+        };
+        let moved = key.rekeyed_team("acme:new", "old", "new");
+        assert_eq!(moved.team, "acme:new");
+        assert_eq!(moved.id, "/r/acme/new/content/a.md");
+        assert_eq!(moved.kind, "tab");
     }
 }

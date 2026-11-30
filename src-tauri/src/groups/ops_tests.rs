@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The kit ops' table (`tests/fixtures/kit-ops.json`), read here and by the Vitest of
-//! `apply-kit-op.ts`: every op's shape and what every op does to a tree.
+//! `apply-kit-op.ts`: every op's shape, what every op does to a tree and to a file's closed list.
 
 use super::*;
 use serde::Deserialize;
@@ -24,9 +24,20 @@ struct ApplyRow {
 }
 
 #[derive(Deserialize)]
+struct ClosedRow {
+    name: String,
+    before: Vec<ClosedEntry>,
+    op: Value,
+    after: Vec<ClosedEntry>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Fixture {
     shapes: Vec<ShapeRow>,
     apply: Vec<ApplyRow>,
+    closed: Vec<ClosedRow>,
+    closed_kept: usize,
 }
 
 fn fixture() -> Fixture {
@@ -69,7 +80,20 @@ fn same_tree(a: &Option<SavedNode>, b: &Option<SavedNode>) -> bool {
 fn every_shape_row_is_accepted_or_refused_as_listed() {
     let rows = fixture().shapes;
     let kinds = [
-        "place", "splitAt", "move", "close", "resize", "swap", "evenOut", "replace", "pin", "unpin",
+        "place",
+        "splitAt",
+        "move",
+        "close",
+        "closeToNeighbour",
+        "resize",
+        "swap",
+        "evenOut",
+        "replace",
+        "pin",
+        "unpin",
+        "remember",
+        "forget",
+        "reopen",
     ];
     for kind in kinds {
         assert!(
@@ -259,4 +283,112 @@ fn split_of(children: Vec<SavedNode>) -> SavedNode {
         children,
         sizes: vec![40.0, 60.0],
     }
+}
+
+#[test]
+fn the_store_keeps_as_many_closes_as_the_window() {
+    assert_eq!(CLOSED_KEPT, fixture().closed_kept);
+}
+
+fn closed_tab(n: u32) -> ClosedEntry {
+    ClosedEntry::Tab {
+        tile_key: "ws-a".into(),
+        index: n,
+        tab: format!("doc:acme:core/{n}.md"),
+    }
+}
+
+fn remember(entry: &ClosedEntry) -> KitOp {
+    KitOp::Remember {
+        entry: entry.clone(),
+    }
+}
+
+#[test]
+fn remember_keeps_the_newest_closes_only() {
+    let mut closed = vec![];
+    for n in 0..(CLOSED_KEPT as u32 + 3) {
+        apply_closed(&mut closed, &remember(&closed_tab(n)));
+    }
+    assert_eq!(closed.len(), CLOSED_KEPT);
+    assert_eq!(closed.first(), Some(&closed_tab(3)));
+    assert_eq!(closed.last(), Some(&closed_tab(CLOSED_KEPT as u32 + 2)));
+}
+
+/// A forget or a reopen drops the newest copy of the entry it names, wherever it sits, so one
+/// rebased past another window's close leaves that close. One it doesn't find changes nothing.
+#[test]
+fn every_closed_row_leaves_the_list_the_kit_leaves() {
+    let rows = fixture().closed;
+    assert!(rows.len() >= 6);
+    for row in rows {
+        let mut closed = row.before;
+        apply_closed(&mut closed, &op(row.op));
+        assert_eq!(closed, row.after, "{}", row.name);
+    }
+}
+
+/// What a close of a leaf would record: the leaf's tabs and shown tab (its own ref when it holds
+/// none) and its place, which a reopen of that entry puts back exactly.
+#[test]
+fn a_closed_entry_of_a_leaf_reopens_it_where_it_was() {
+    let root = tree();
+    let Some(ClosedEntry::Tile {
+        tile_key,
+        tabs,
+        active,
+        place,
+    }) = closed_entry_of(&root, "ws-b")
+    else {
+        panic!("ws-b is a leaf of the tree");
+    };
+    assert_eq!(
+        (tile_key.as_str(), tabs, active.as_str()),
+        ("ws-b", vec!["ws-b".to_string()], "ws-b")
+    );
+    let place = place.unwrap();
+    assert_eq!(
+        (place.parent, place.index, place.axis),
+        (vec![1], 0, Axis::Column)
+    );
+    assert!(same_sizes(&place.sizes, &[30.0, 70.0]));
+    assert_eq!(closed_entry_of(&root, "ws-x"), None);
+
+    let entry = closed_entry_of(&root, "ws-b").unwrap();
+    let left = apply(
+        Some(root.clone()),
+        &op(serde_json::json!({"op": "closeToNeighbour", "leafId": "ws-b"})),
+    )
+    .unwrap();
+    let back = apply(
+        left,
+        &KitOp::Reopen {
+            entry,
+            leaf_id: "ws-b".into(),
+        },
+    )
+    .unwrap();
+    assert!(same_tree(&back, &Some(root)), "{back:?}");
+
+    let tabbed = tabbed_tree();
+    let Some(ClosedEntry::Tile { tabs, active, .. }) = closed_entry_of(&tabbed, "ws-a") else {
+        panic!("ws-a is a leaf of the tree");
+    };
+    assert_eq!(tabs, ["ws-a", "story-page:DEMO-63", "notes:scratch"]);
+    assert_eq!(active, "story-page:DEMO-63");
+}
+
+#[test]
+fn a_root_leaf_has_no_place() {
+    let root = SavedNode::Leaf {
+        id: "ws-a".into(),
+        workspace_id: "ws-a".into(),
+        tabs: vec![],
+        active: String::new(),
+    };
+    assert_eq!(leaf_place(&root, "ws-a"), None);
+    assert!(matches!(
+        closed_entry_of(&root, "ws-a"),
+        Some(ClosedEntry::Tile { place: None, .. })
+    ));
 }

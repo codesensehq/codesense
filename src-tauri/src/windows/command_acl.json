@@ -62,5 +62,17 @@
   {
     "name": "select_local_profile",
     "reason": "Switches the active profile; main runs the switch after returning every satellite's items, so a satellite calling it would skip that return."
+  },
+  {
+    "name": "window_remap_item",
+    "reason": "Follows main's file-nav rename in the satellite that holds the tab; a satellite calling it could rekey another window's item."
+  },
+  {
+    "name": "window_rekey_team",
+    "reason": "Moves every saved item of a renamed team to its new key in every window; a satellite calling it could rekey items it does not hold."
+  },
+  {
+    "name": "window_team_removed",
+    "reason": "Gives every window's items of a deleted team back to main; a satellite calling it could empty other windows of a team that still exists."
   }
 ]

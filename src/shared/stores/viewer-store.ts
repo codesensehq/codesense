@@ -174,9 +174,12 @@ import { itemKeyForTab, type ItemKey } from "@/shared/windows/item-key";
 import {
   onOwnerMapChange,
   ownerMapSize,
+  ownerOfItem,
   pullMainSlice,
   satelliteOwnedTabs,
+  windowNumberOf,
 } from "@/shared/windows/owner-map";
+import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
@@ -266,6 +269,7 @@ import {
   hydrateLayouts,
   savedRoot,
   saveLayout,
+  type LayoutTarget,
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -2238,16 +2242,20 @@ function saveActiveForeground(
   cause: LayoutCause,
   gesture?: KitOp,
   root?: MosaicNode | null,
+  closes?: readonly KitOp[],
 ) {
   const slot = activeForegroundSlot(state, teamKey);
-  saveLayout(
-    { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) },
+  const target = foregroundTarget(state, teamKey);
+  const tree =
     root !== undefined
       ? root
-      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
-    cause,
-    gesture,
-  );
+      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
+  saveLayout(target, tree, cause, gesture, closes);
+}
+
+/** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */
+export function foregroundTarget(state: ViewerState, teamKey: string): LayoutTarget {
+  return { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) };
 }
 
 /** Saves each foreground slot `teamKey` holds, flat and per rail, to its group file. */
@@ -3189,13 +3197,14 @@ export interface ViewerState {
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** Commits `tree` as the tree `teamKey`'s active foreground shows (`selectForegroundTileRoot`),
    *  made by a tile key: it becomes the person's own arrangement, leaves Expanded and is saved for
-   *  `cause`, by `gesture` when one op makes it. The tree already shown changes nothing. Returns
-   *  whether it changed. */
+   *  `cause`, by `gesture` when one op makes it, with `closes` (closed-list ops) in the same
+   *  commit. The tree already shown changes nothing. Returns whether it changed. */
   commitForegroundTileTree: (
     teamKey: string,
     tree: MosaicNode | null,
     cause: LayoutCause,
     gesture?: KitOp,
+    closes?: readonly KitOp[],
   ) => boolean;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
@@ -4153,11 +4162,8 @@ export function rewriteTeamContentPaths(
   oldName: string,
   newName: string,
 ): Partial<ViewerState> {
-  // Either separator, written back as matched, so a `C:\` path keeps its backslashes.
-  const fromRe = new RegExp(
-    `([\\\\/])${oldName}([\\\\/])(content|install|repos|libraries)([\\\\/]|$)`,
-  );
-  const fix = (p: string): string => p.replace(fromRe, `$1${newName}$2$3$4`);
+  // The one team-folder rule, shared with the window registry (`team-rekey.ts`).
+  const fix = (p: string): string => rewriteTeamSegment(p, oldName, newName);
   const fixTab = (t: TabState): TabState => {
     const path = fix(t.path);
     return path === t.path ? t : { ...t, path };
@@ -7184,9 +7190,41 @@ let paneLayoutRevision = 0;
  *   focuses the owner window. A preview swap, the hydrate and a map update focus nothing.
  *   `openFile` and `openFilePreview` leave the history alone for a key a satellite
  *   holds, `openFilePreview` changes nothing at all, and Back and Forward step past it.
- * - A path that is dirty in `main` is kept and logged: the one case where an item is
- *   open in two windows. Once it is saved, the guard drops it.
+ * - A path that is dirty in `main` is kept: the one case where an item is open in two
+ *   windows. `main` posts one notice per collision naming both windows (`noticeTwoWindows`), however many writes
+ *   follow; the collision ends when the copy is dropped, saved or closed, or the satellite
+ *   lets the key go, so a later one posts again. Once it is saved, the guard drops it.
  */
+/** The tabs kept in `main` while a satellite holds them, by `bucket\0path`: noticed once. */
+const twoWindowCopies = new Set<string>();
+
+function noticeTwoWindows(tk: string, path: string): void {
+  const id = `${tk}\0${path}`;
+  if (twoWindowCopies.has(id)) return;
+  twoWindowCopies.add(id);
+  // `main` is window 1; the owner's number comes from its slice.
+  const name = basename(path) || path;
+  void windowNumberOf(ownerOfItem(itemKeyForTab(tk, { path }))).then((n) =>
+    toast.info(
+      n === null
+        ? `${name} is open in two windows: save or close one`
+        : `${name} is open in windows 1 and ${n}: save or close one`,
+    ),
+  );
+}
+
+/** Ends the collisions of `tk` other than `kept`, or of every bucket a satellite no longer
+ *  holds the path of. */
+function endTwoWindowCopies(tk: string | null, kept: ReadonlySet<string>): void {
+  const owned = satelliteOwnedTabs();
+  for (const id of twoWindowCopies) {
+    const [bucket, path] = id.split("\0") as [string, string];
+    if (tk === null ? !owned.get(bucket)?.has(path) : bucket === tk && !kept.has(path)) {
+      twoWindowCopies.delete(id);
+    }
+  }
+}
+
 interface SatelliteFilterResult {
   openTabs: Record<string, TabState[]>;
   activeTab: Record<string, string>;
@@ -7210,13 +7248,16 @@ function filterSatelliteTabs(
     const paths = owned.get(tk);
     if (!paths) continue;
     const dirty = dirtyPaths[tk];
+    const keptHere = new Set<string>();
     const kept = (path: string) => {
       if (!dirty?.includes(path)) return false;
-      logger.warn("windows", `kept ${path} in ${tk}: a satellite holds it and it is unsaved here`);
+      keptHere.add(path);
+      noticeTwoWindows(tk, path);
       return true;
     };
     const tabs = nextOpen[tk];
     const filtered = tabs?.filter((t) => !paths.has(t.path) || kept(t.path));
+    endTwoWindowCopies(tk, keptHere);
     if (tabs && filtered && filtered.length !== tabs.length) {
       if (nextOpen === openTabs) nextOpen = { ...openTabs };
       nextOpen[tk] = filtered;
@@ -7279,7 +7320,10 @@ export const guardSatelliteItems =
   (config: StateCreator<ViewerState>): StateCreator<ViewerState> =>
   (set, get, api) => {
     const guarded = ((partial, replace) => {
-      if (ownerMapSize() === 0) return (set as ViewerSet)(partial as ViewerState, replace as true);
+      if (ownerMapSize() === 0) {
+        twoWindowCopies.clear();
+        return (set as ViewerSet)(partial as ViewerState, replace as true);
+      }
       const prev = get();
       const next = typeof partial === "function" ? partial(prev) : partial;
       if (!("openTabs" in next) && !("activeTab" in next) && !("editingDirtyPaths" in next)) {
@@ -7306,6 +7350,7 @@ export const guardSatelliteItems =
     api.setState = guarded;
     // A map update filters the current state once, with no focus.
     onOwnerMapChange(() => {
+      endTwoWindowCopies(null, new Set());
       const s = get();
       const result = filterSatelliteTabs(
         s,
@@ -8525,7 +8570,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     saveActiveForeground(get(), teamKey, { gesture: "layout.preset" });
   },
 
-  commitForegroundTileTree: (teamKey, tree, cause, gesture) => {
+  commitForegroundTileTree: (teamKey, tree, cause, gesture, closes) => {
     let changed = false;
     set((s) => {
       if (selectForegroundTileRoot(s, teamKey) === tree) return {};
@@ -8539,7 +8584,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
     if (!changed) return false;
     get().persistState();
-    saveActiveForeground(get(), teamKey, cause, gesture, tree);
+    saveActiveForeground(get(), teamKey, cause, gesture, tree, closes);
     return true;
   },
 

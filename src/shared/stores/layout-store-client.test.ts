@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import {
   parseMosaicNode,
   serializeMosaicNode,
@@ -52,6 +53,7 @@ vi.mock("@/shared/lib/logger", () => ({
 
 import {
   buildOps,
+  closedOf,
   flushGroupCommits,
   hydrateLayouts,
   layoutFileRef,
@@ -180,6 +182,17 @@ describe("saving a layout", () => {
     expect(ops).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
   });
 
+  it("sends a close to the neighbour in a split of three as its one op, not a rebuild", async () => {
+    const three = split("row", [leaf("ws-a"), leaf("ws-b"), leaf("ws-c")], [20, 30, 50]);
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(three) });
+    const close: KitOp = { op: "closeToNeighbour", leafId: "ws-b" };
+    const next = split("row", [leaf("ws-a"), leaf("ws-c")], [50, 50]);
+    save(FG, next, close);
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(commitOps(0)).toEqual([close]);
+  });
+
   it("builds a layout with no group file yet from nothing", async () => {
     commands.groupRead.mockResolvedValue(null);
     commands.groupCommit.mockResolvedValue({ rev: 1 });
@@ -210,6 +223,82 @@ describe("saving a layout", () => {
     expect(commands.groupCommit).not.toHaveBeenCalled();
     expect(set).not.toHaveBeenCalled();
     expect(hub.watch).not.toHaveBeenCalled();
+  });
+});
+
+describe("the closed list", () => {
+  const entry = (tileKey: string): ClosedEntry => ({
+    kind: "tile",
+    tileKey,
+    tabs: [tileKey],
+    active: tileKey,
+    place: null,
+  });
+  const close = (id: string): KitOp => ({ op: "closeToNeighbour", leafId: id });
+
+  it("reads what the head holds, leaving out an entry the window can't read", async () => {
+    commands.groupRead.mockResolvedValue({
+      rev: 3,
+      tree: wire(TREE),
+      closed: [entry("ws-d"), { kind: "tile", tileKey: "ws-e" }],
+    });
+    save(FG, TREE);
+    await flushGroupCommits();
+    expect(closedOf(FG)).toEqual([entry("ws-d")]);
+  });
+
+  it("sends a close's remember after its tree op, and shows it before the reply", async () => {
+    save(FG, TREE);
+    await flushGroupCommits();
+    const next = applyAll(TREE, [close("ws-a")]);
+    const remember: KitOp = { op: "remember", entry: entry("ws-a") };
+    saveLayout(FG, next, { gesture: "tile.closeKey" }, close("ws-a"), [remember]);
+    expect(closedOf(FG)).toEqual([entry("ws-a")]);
+    await flushGroupCommits();
+    expect(commitOps(0)).toEqual([close("ws-a"), remember]);
+    expect(closedOf(FG)).toEqual([entry("ws-a")]);
+  });
+
+  it("sends closed-list ops alone when the tree is unchanged", async () => {
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE), closed: [entry("ws-d")] });
+    save(FG, TREE);
+    await flushGroupCommits();
+    const forget: KitOp = { op: "forget", entry: entry("ws-d") };
+    saveLayout(FG, TREE, { gesture: "tile.reopen" }, undefined, [forget]);
+    expect(closedOf(FG)).toEqual([]);
+    await flushGroupCommits();
+    expect(commitOps(0)).toEqual([forget]);
+    expect(closedOf(FG)).toEqual([]);
+  });
+
+  it("a reopen the head can't replay is rebuilt and still forgets its entry", async () => {
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE), closed: [entry("ws-b")] });
+    save(FG, TREE);
+    await flushGroupCommits();
+    // The tile is open already, so the reopen can't apply and the tree is rebuilt.
+    const reopen: KitOp = { op: "reopen", entry: entry("ws-b"), leafId: "ws-b" };
+    const next = split("row", [leaf("ws-a"), leaf("ws-b")]);
+    saveLayout(FG, next, { gesture: "tile.reopen" }, reopen);
+    await flushGroupCommits();
+    expect(commitOps(0).at(-1)).toEqual({ op: "forget", entry: entry("ws-b") });
+    expect(saved(applyAll(TREE, commitOps(0).slice(0, -1)))).toBe(saved(next));
+    expect(closedOf(FG)).toEqual([]);
+  });
+
+  it("is empty for a file not read yet", () => {
+    expect(closedOf(GRID)).toEqual([]);
+  });
+
+  it("drops a close it shows once the flag turns tiles off and nothing is sent", async () => {
+    save(FG, TREE);
+    await flushGroupCommits();
+    flag.on = false;
+    const remember: KitOp = { op: "remember", entry: entry("ws-a") };
+    saveLayout(FG, TREE, { gesture: "tile.closeKey" }, undefined, [remember]);
+    expect(closedOf(FG)).toEqual([entry("ws-a")]);
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(closedOf(FG)).toEqual([]);
   });
 });
 
@@ -556,6 +645,20 @@ describe("a group delta", () => {
     await flushGroupCommits();
     expect(commands.groupCommit.mock.calls[0][2]).toBe(4);
     expect(commands.groupRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("from another writer brings what closed there", async () => {
+    const { fg } = await hydrated();
+    const closed: ClosedEntry = {
+      kind: "tile",
+      tileKey: "ws-b",
+      tabs: ["ws-b"],
+      active: "ws-b",
+      place: null,
+    };
+    const row = groupRow(fg, 4, NEXT);
+    await deliver("group", `acme:${fg}`, [{ ...row, file: { ...row.file, closed: [closed] } }]);
+    expect(closedOf(FG)).toEqual([closed]);
   });
 
   it("at or below the rev the window holds changes nothing", async () => {

@@ -2,6 +2,7 @@
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import { expect, type Page } from "@playwright/test";
+import { flipKey } from "./flip-key";
 import { probeCounts, watchProbeLoads, writeProbe, type ProbeCounts } from "./probe";
 
 /**
@@ -123,6 +124,8 @@ export async function mountTileHost(
     shown,
     mounted,
     instanceOf,
+    /** Presses ⌘I where focus is, as the person would. */
+    flip: () => flipKey(page),
     /** Starts recording body and frame nodes the host adds or removes; `take` drains them. */
     watch: async () => {
       await page.evaluate(() => {

@@ -88,7 +88,7 @@ export function useCellTabs(teamKey: string | null): {
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
-      menuOf: menuOfTab,
+      menuOf: (key) => menuOfTab(key, teamKey ?? ""),
     }),
     [cells, setCells, badges, orgSlug, teamName, teamKey],
   );

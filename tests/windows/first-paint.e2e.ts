@@ -14,7 +14,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browser, expect } from "@wdio/globals";
-import { freshId, MAIN, open, probeResults, seed } from "./lib/driver";
+import { closeWindowAndWait, freshId, MAIN, open, probeResults, seed } from "./lib/driver";
 
 const WARM = 5;
 const artifacts = path.join(path.dirname(fileURLToPath(import.meta.url)), "artifacts");
@@ -56,7 +56,7 @@ describe("first paint of a pane window", () => {
       });
       times.push(Number((await probeResults()).painted) - start);
       rssDeltaKb.push(webProcessRssKb() - rssBefore);
-      await browser.closeWindow();
+      await closeWindowAndWait();
     }
     const [cold, ...warm] = times;
     const run = [

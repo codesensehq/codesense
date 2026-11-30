@@ -1,5 +1,6 @@
 {
-  "about": "The kit ops' table: each op's shape, valid or not, and what each op does to a tree (or that it fails there). Read by the Vitest of apply-kit-op.ts and the cargo test of groups/ops.rs, so a window and the group store agree.",
+  "about": "The kit ops' table: each op's shape, valid or not, what each op does to a tree (or that it fails there), what each does to a file's closed list, and how many closes a file keeps. Read by the Vitest of apply-kit-op.ts and the cargo test of groups/ops.rs, so a window and the group store agree.",
+  "closedKept": 20,
   "shapes": [
     {
       "name": "place",
@@ -286,6 +287,21 @@
       "valid": false
     },
     {
+      "name": "closeToNeighbour",
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "valid": true
+    },
+    {
+      "name": "closeToNeighbour without its leaf",
+      "op": {
+        "op": "closeToNeighbour"
+      },
+      "valid": false
+    },
+    {
       "name": "an empty swap ref",
       "op": {
         "op": "swap",
@@ -564,6 +580,523 @@
           "targetWorkspaceId": "ws-b",
           "axis": "row",
           "side": "after"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "remember a tile",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "remember a tile with no place",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "remember a tile of two tabs",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            "doc:acme:core/a.md"
+          ],
+          "active": "doc:acme:core/a.md",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "remember a tab",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "forget",
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      },
+      "valid": true
+    },
+    {
+      "name": "reopen",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "valid": true
+    },
+    {
+      "name": "reopen a tab",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-t"
+      },
+      "valid": true
+    },
+    {
+      "name": "remember without its entry",
+      "op": {
+        "op": "remember"
+      },
+      "valid": false
+    },
+    {
+      "name": "remember with a leaf",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "reopen without its leaf",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "reopen a tile under the name of a tab it holds",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            "doc:acme:core/a.md"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "doc:acme:core/a.md"
+      },
+      "valid": true
+    },
+    {
+      "name": "reopen a tile under a ref it doesn't hold",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "ws-x"
+      },
+      "valid": false
+    },
+    {
+      "name": "reopen a tab under its tile's ref",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "an entry of another kind",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "split",
+          "tileKey": "ws-a"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "an entry that is not an object",
+      "op": {
+        "op": "remember",
+        "entry": "ws-a"
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry with an empty tab list",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry showing a tab it doesn't hold",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-x",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry with an empty tab",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            ""
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry listing a tab twice",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry with an extra key",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          },
+          "index": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry with no place key",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a place whose index is past its sizes",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 3,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a place with one size",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 0,
+            "axis": "row",
+            "sizes": [
+              100
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a place on no axis",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "diagonal",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a place with an extra key",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ],
+            "side": "after"
+          }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tab entry with a fractional index",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1.5,
+          "tab": "ws-t"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tab entry with a negative index",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": -1,
+          "tab": "ws-t"
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tab entry with no tab",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tab entry with an empty tile key",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "",
+          "index": 1,
+          "tab": "ws-t"
         }
       },
       "valid": false
@@ -1483,6 +2016,352 @@
       "before": null,
       "op": {
         "op": "close",
+        "leafId": "ws-a"
+      },
+      "after": null
+    },
+    {
+      "name": "close to neighbour: the one before takes the share",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour: a first leaf's share goes to the one after",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour: a last leaf's share goes to the one before",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-c"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          20,
+          80
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour in a nested split keeps the outer sizes",
+      "before": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-b",
+                "workspaceId": "ws-b"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              50,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour in a split of two collapses as close does",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          30,
+          70
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "leaf",
+        "id": "ws-b",
+        "workspaceId": "ws-b"
+      }
+    },
+    {
+      "name": "close to neighbour of a gone leaf",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-x"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour of the last leaf",
+      "before": {
+        "kind": "leaf",
+        "id": "ws-a",
+        "workspaceId": "ws-a"
+      },
+      "op": {
+        "op": "closeToNeighbour",
         "leafId": "ws-a"
       },
       "after": null
@@ -2555,6 +3434,1178 @@
         "leafId": "ws-a"
       },
       "fails": true
+    },
+    {
+      "name": "remember leaves the tree",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "forget leaves the tree",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        }
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile at its place, its sizes back",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a first tile at its place",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": {
+            "parent": [],
+            "index": 0,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile whose split was resized: the one beside gives its share back",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          70,
+          30
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          40,
+          30,
+          30
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile beside one too small to give its share: every sibling gives",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          25,
+          75
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          17.5,
+          30,
+          52.5
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile of a split of two wraps its sibling again",
+      "before": {
+        "kind": "leaf",
+        "id": "ws-b",
+        "workspaceId": "ws-b"
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": {
+            "parent": [],
+            "index": 0,
+            "axis": "column",
+            "sizes": [
+              30,
+              70
+            ]
+          }
+        },
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          30,
+          70
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile in a nested split keeps the outer sizes",
+      "before": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              50,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [
+              0
+            ],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-b",
+                "workspaceId": "ws-b"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile whose place no longer fits opens beside the first",
+      "before": {
+        "kind": "leaf",
+        "id": "ws-a",
+        "workspaceId": "ws-a"
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile with no place opens beside the first",
+      "before": {
+        "kind": "leaf",
+        "id": "ws-a",
+        "workspaceId": "ws-a"
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a tile on an empty tree",
+      "before": null,
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "leaf",
+        "id": "ws-b",
+        "workspaceId": "ws-b"
+      }
+    },
+    {
+      "name": "reopen a tile already placed",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": {
+            "parent": [],
+            "index": 1,
+            "axis": "row",
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          }
+        },
+        "leafId": "ws-c"
+      },
+      "fails": true
+    },
+    {
+      "name": "reopen a tab into a tile leaves the tree",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      },
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-t"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "reopen a tab on an empty tree",
+      "before": null,
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-t"
+      },
+      "after": {
+        "kind": "leaf",
+        "id": "ws-t",
+        "workspaceId": "ws-t"
+      }
+    }
+  ],
+  "closed": [
+    {
+      "name": "remember adds the entry newest",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "remember a tab",
+      "before": [],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      },
+      "after": [
+        {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      ]
+    },
+    {
+      "name": "forget drops the newest copy of its entry only",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "reopen drops the newest copy of its entry, the newer closes kept",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "ws-b"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "reopen a tab drops its entry",
+      "before": [
+        {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-t"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "forget an entry the list doesn't hold leaves it",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "an entry is the same whatever its key order",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "place": null,
+          "active": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "tileKey": "ws-a",
+          "kind": "tile"
+        }
+      },
+      "after": []
+    },
+    {
+      "name": "a tree op leaves the list",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "place",
+        "leafId": "ws-z"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ]
     }
   ]
 }

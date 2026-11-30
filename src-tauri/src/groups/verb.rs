@@ -338,7 +338,7 @@ pub fn dispatch<V: TileVerb>(
     let _dispatch = DispatchGuard::lock();
     for _ in 0..=REPLAYS {
         let (base_rev, head) = match GroupStore::group_head(store, &file.id) {
-            Ok(Some((rev, root))) => (rev, root),
+            Ok(Some((rev, root, _))) => (rev, root),
             Ok(None) => (0, None),
             Err(error) => return store_reply(error),
         };
