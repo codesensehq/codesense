@@ -487,3 +487,59 @@ fn headings_key_is_a_pinned_length_prefixed_blake3() {
 }
 
 const HEADINGS_KEY_PIN: u64 = 0;
+
+// ----- AC 3: roots are isolated ------------------------------------------
+
+#[test]
+fn two_roots_persist_and_load_independently() {
+    let a = mixed();
+    let b = mixed();
+    let sandbox = sandbox();
+    let persist = &sandbox.persist;
+    let (cache_a, cache_b) = (fresh_cache(), fresh_cache());
+    scan(None, &cache_a, &a.own);
+    scan(None, &cache_b, &b.own);
+    persist::save(&cache_a, &a.own, persist).unwrap();
+    persist::save(&cache_b, &b.own, persist).unwrap();
+    let (file_a, file_b) = (sandbox.file(&a.own), sandbox.file(&b.own));
+    assert_ne!(file_a, file_b, "one file per root");
+    let bytes_b = fs::read(&file_b).unwrap();
+
+    edit(&a.own.join("notes/doc-1.md"));
+    scan(None, &cache_a, &a.own);
+    persist::save(&cache_a, &a.own, persist).unwrap();
+    assert_eq!(
+        fs::read(&file_b).unwrap(),
+        bytes_b,
+        "A's write left B's file"
+    );
+
+    fs::write(&file_a, b"{\"corrupt").unwrap();
+    assert!(persist::load(&a.own, persist).is_empty());
+    let (_, (_, inline, _)) = scan(None, &relaunched(&b.own, persist), &b.own);
+    assert_eq!(inline, 0, "B stays warm with A's file corrupt");
+
+    fs::remove_file(&file_a).unwrap();
+    let (_, (_, inline, _)) = scan(None, &relaunched(&b.own, persist), &b.own);
+    assert_eq!(inline, 0, "B stays warm with A's file gone");
+}
+
+#[test]
+fn a_childs_file_keeps_its_inherited_files_through_its_prune() {
+    let m = mixed();
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, &m.own);
+    scan(None, &cache, &m.own);
+    persist::save(&cache, &m.own, &sandbox.persist).unwrap();
+
+    let inherited = m.parent.join("epic/p1.md");
+    let loaded = persist::load(&m.own, &sandbox.persist);
+    assert!(loaded.get(&inherited, stamp(&inherited)).is_some());
+    let (tree, (_, inline, _)) = scan(None, &shared(loaded), &m.own);
+    assert_eq!(
+        inline, 0,
+        "the inherited files are hits after a relaunch too"
+    );
+    assert!(json(&tree).contains("p1.md"));
+}
