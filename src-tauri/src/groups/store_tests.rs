@@ -1655,3 +1655,34 @@ fn a_file_with_no_closes_writes_no_closed_key() {
         "an older build still reads it"
     );
 }
+
+#[test]
+fn a_closed_entry_keeps_with_a_key_it_does_not_hold_in_it_or_its_place() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    let place = serde_json::json!({"parent": [], "index": 0, "axis": "row", "sizes": [50, 50]});
+    let tile = serde_json::json!({"kind": "tile", "tileKey": "ws-2", "tabs": ["ws-2"], "active": "ws-2", "place": place});
+    let mut extra = tile.clone();
+    extra["extra"] = serde_json::json!(1);
+    let mut extra_in_place = tile.clone();
+    extra_in_place["place"]["extra"] = serde_json::json!(1);
+    let stored = serde_json::json!({
+        "version": 2,
+        "owner": "group",
+        "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": [extra, extra_in_place]
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+
+    let entry = serde_json::from_value::<ClosedEntry>(tile).unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        vec![entry.clone(), entry],
+        "both are kept, the key they don't hold ignored"
+    );
+}

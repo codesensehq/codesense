@@ -26,8 +26,10 @@ pub struct GroupFile {
     pub root: Option<SavedNode>,
     /// What closed here, oldest first, at most [`CLOSED_KEPT`], so it can reopen where it was.
     /// Optional on v2: a file with none writes no `closed` and reads as before, so an older build
-    /// still reads it. Only a file holding closed entries trips an older build's
-    /// `deny_unknown_fields`, which is acceptable while it is written only behind the `tiles` flag.
+    /// still reads it. An older build's `parse_head` refuses any key but `version`, `owner`, `rev`
+    /// and `root`, so to it a file holding closed entries can't be read: it is listed as
+    /// unreadable and every write to it is refused until that build is updated. That is accepted
+    /// while closes are written only behind the `tiles` flag.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<ClosedEntry>,
 }
@@ -50,7 +52,8 @@ impl GroupFile {
 }
 
 /// What closed: a whole tile, or one tab of a tile. The tiling kit's `ClosedEntry`
-/// (`src/shared/tiling/tile-keys.ts`) is the same shape.
+/// (`src/shared/tiling/tile-keys.ts`) is the same shape. A key it doesn't hold, in it or in its
+/// place, is ignored, as a newer build's addition would be.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum ClosedEntry {
@@ -75,7 +78,6 @@ pub enum ClosedEntry {
 /// Where a closed tile sat: the path of the split that held it, its index there, and that split's
 /// axis and sizes. The kit's `LeafPlace` (`src/shared/tiling/mosaic-tree.ts`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
 pub struct LeafPlace {
     pub parent: Vec<u32>,
     pub index: u32,

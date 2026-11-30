@@ -367,11 +367,11 @@ impl GroupStore {
             }
         }
         let planned = self.transact(path, |_, head| {
-            let (head_rev, live) = match head {
+            let (head_rev, live, closed) = match head {
                 Head::Unreadable => return Err(StoreError::Unreadable),
-                Head::Absent => (0, false),
-                Head::Deleted(rev) => (*rev, false),
-                Head::File(loaded) => (loaded.file.rev, true),
+                Head::Absent => (0, false, vec![]),
+                Head::Deleted(rev) => (*rev, false, vec![]),
+                Head::File(loaded) => (loaded.file.rev, true, loaded.file.closed.clone()),
             };
             if matches!(change, Change::Delete) && !live {
                 return Err(StoreError::NotFound);
@@ -382,10 +382,6 @@ impl GroupStore {
                 });
             }
             let rev = next_rev(head_rev)?;
-            let closed = match head {
-                Head::File(loaded) => loaded.file.closed.clone(),
-                _ => vec![],
-            };
             let body = match &change {
                 Change::Put { owner, root } => Body::File(GroupFile {
                     version: VERSION,
