@@ -519,7 +519,7 @@ mod split {
     use crate::commands::pipeline_scanner::scan_cache::{ScanSession, SharedScanParseCache};
     use crate::commands::pipeline_scanner::walk_oracle::oracle_walk_dir;
     use crate::commands::pipeline_scanner::{
-        default_summary_headings, scan_outcome, walk_dir, DerivedPipelineTree,
+        default_summary_headings, scan_dir, scan_outcome, DerivedPipelineTree,
         MetadataValidityConfig, ScanStats,
     };
     use crate::context_repo::caller_scope::CallerScope;
@@ -654,7 +654,7 @@ mod split {
     /// scan cache, and assert they agree. Returns the split's result.
     fn compare(root: &Path, scan: &Scan, sides: &Sides) -> Result<DerivedPipelineTree, String> {
         let (oracle, oracle_counts) = run(oracle_walk_dir, root, scan, sides.oracle.as_ref());
-        let (split, split_counts) = run(walk_dir, root, scan, sides.split.as_ref());
+        let (split, split_counts) = run(scan_dir, root, scan, sides.split.as_ref());
         match (&oracle, &split) {
             (Ok(oracle), Ok(split)) => assert_same("tree", &json(oracle), &json(split)),
             (oracle, split) => assert_eq!(
