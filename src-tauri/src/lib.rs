@@ -97,10 +97,11 @@ mod panes;
 mod platform_caps;
 #[cfg(feature = "bench-support")]
 pub mod perf_support;
-// The shaped-tree builder also serves the scan's unit tests, which build
-// without `bench-support`.
+// The shaped-tree builder also serves the scan's unit tests, and the scan
+// scale harness runs its own, both in builds without `bench-support`.
 #[cfg(all(test, not(feature = "bench-support")))]
 mod perf_support {
+    pub(crate) mod scan_scale;
     pub(crate) mod shaped_tree;
     pub(crate) use shaped_tree::ShapedTree;
 }

@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+import { afterEach, describe, expect, it } from "vitest";
+
+import { focusLandmark, registerLandmark, type LandmarkStop } from "./landmarks";
+
+let unregisters: Array<() => void> = [];
+afterEach(() => {
+  for (const unregister of unregisters) unregister();
+  unregisters = [];
+  document.body.replaceChildren();
+});
+
+/** A region in `parent` registered as `stop`, holding one button. */
+function region(stop: LandmarkStop, parent: HTMLElement = document.body): HTMLElement {
+  const el = parent.appendChild(document.createElement("div"));
+  el.dataset.stop = stop;
+  el.appendChild(document.createElement("button")).textContent = stop;
+  unregisters.push(registerLandmark(stop, el));
+  return el;
+}
+
+const buttonOf = (el: HTMLElement) => el.querySelector("button") as HTMLButtonElement;
+/** The stop holding focus. */
+const at = () =>
+  (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-stop]")?.dataset.stop;
+
+describe("the F6 landmarks", () => {
+  it("visits the stops in order whatever order they register in, wrapping at the ends", () => {
+    region("cli");
+    region("tiles");
+    region("title-bar");
+    region("nav");
+    const seen = [1, 2, 3, 4, 5].map(() => (focusLandmark(1), at()));
+    expect(seen).toEqual(["title-bar", "nav", "tiles", "cli", "title-bar"]);
+  });
+
+  it("goes back with ⇧F6, from outside every stop to the last", () => {
+    region("title-bar");
+    region("nav");
+    region("tiles");
+    const seen = [1, 2, 3, 4].map(() => (focusLandmark(-1), at()));
+    expect(seen).toEqual(["tiles", "nav", "title-bar", "tiles"]);
+  });
+
+  it("skips a stop that is gone, hidden or inert, and a stop unregistered", () => {
+    region("title-bar");
+    region("nav").inert = true;
+    region("tiles").hidden = true;
+    region("strip").remove();
+    const cli = region("cli");
+    focusLandmark(1);
+    focusLandmark(1);
+    expect(at()).toBe("cli");
+    unregisters.pop()?.();
+    expect(cli.isConnected).toBe(true);
+    focusLandmark(1);
+    focusLandmark(1);
+    expect(at()).toBe("title-bar");
+  });
+
+  it("skips a stop that takes no focus", () => {
+    region("title-bar");
+    const nav = region("nav");
+    region("tiles");
+    // As under `display: none`, where nothing focuses.
+    nav.focus = () => {};
+    buttonOf(nav).focus = () => {};
+    focusLandmark(1);
+    focusLandmark(1);
+    expect(at()).toBe("tiles");
+    focusLandmark(-1);
+    expect(at()).toBe("title-bar");
+  });
+
+  it("returns to where focus last was in a stop, else focuses the stop itself", () => {
+    const bar = region("title-bar");
+    const tiles = region("tiles");
+    buttonOf(tiles).focus();
+    focusLandmark(1);
+    expect(document.activeElement).toBe(bar);
+    focusLandmark(1);
+    expect(document.activeElement).toBe(buttonOf(tiles));
+  });
+
+  it("moves out of a stop nested in another, never back into the inner one", () => {
+    region("title-bar");
+    const cli = region("cli");
+    const tiles = region("tiles", cli);
+    buttonOf(cli).focus();
+    buttonOf(tiles).focus();
+    // From the tiles inside the CLI, F6 goes on to the CLI's own focus, not the tiles'.
+    focusLandmark(1);
+    expect(document.activeElement).toBe(buttonOf(cli));
+    focusLandmark(-1);
+    expect(document.activeElement).toBe(buttonOf(tiles));
+  });
+
+  it("never enters a stop at a focus that a stop registered since inside it holds", () => {
+    region("title-bar");
+    const cli = region("cli");
+    // Focus lands in the tiles before they register as a stop of their own.
+    const tiles = cli.appendChild(document.createElement("div"));
+    tiles.dataset.stop = "tiles";
+    tiles.appendChild(document.createElement("button")).textContent = "tiles";
+    buttonOf(tiles).focus();
+    unregisters.push(registerLandmark("tiles", tiles));
+    focusLandmark(1);
+    expect(document.activeElement).toBe(cli);
+  });
+
+  it("does nothing with no stop registered", () => {
+    expect(focusLandmark(1)).toBe(false);
+  });
+});

@@ -81,6 +81,9 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.move-tab-down",
   "viewer.move-tab-earlier",
   "viewer.move-tab-later",
+  // F6 and ⇧F6 leave the terminal for the next or previous region (tiles on only, as above).
+  "viewer.focus-landmark-next",
+  "viewer.focus-landmark-prev",
 ];
 
 export function useWorkspaceCycleIntercept(repoPath: string | null): void {

@@ -116,17 +116,17 @@ committed.
 cell's tabs). Each is pure. The tab-bar ops (`pickTab`, `stepTab`, `shiftTab`) return their
 input when they change nothing; the others return null when they refuse:
 
-| Op                                      | Does                                                                                                                         |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `tileNeighbour(tree, from, direction)`  | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                          |
-| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                            |
-| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 or more shows the last.                                                                                     |
-| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                                                        |
-| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                                                      |
-| `closeTile(layout, cell)`               | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                           |
-| `closeKey(layout, cell, key)`           | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                  |
-| `reopenClosed(layout, entry, focused)`  | Puts a closed tile or tab back where it was, exactly if its place still fits.                                                |
-| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile. |
+| Op                                                 | Does                                                                                                                         |
+| -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`             | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                          |
+| `moveTabToward(layout, cell, key, dir)`            | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                            |
+| `pickTab(cells, cell, n)`                          | Shows tab `n`; 9 or more shows the last.                                                                                     |
+| `stepTab(cells, cell, way)`                        | Shows the next or previous tab, wrapping at the ends.                                                                        |
+| `shiftTab(cells, cell, key, by)`                   | Moves a tab one place in its bar, stopping at the ends.                                                                      |
+| `closeTile(layout, cell)`                          | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                           |
+| `closeKey(layout, cell, key)`                      | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                  |
+| `reopenClosed(layout, entry, focused, workspaces)` | Puts a closed tile or tab back where it was, exactly if its place still fits; a tab never goes into one of `workspaces`.     |
+| `placeKey(layout, key, focus)`                     | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile. |
 
 A `ClosedEntry` is `{kind: "tile"}` with the tile's tabs and its `LeafPlace` (parent path, index,
 axis and the parent's sizes), or `{kind: "tab"}` with its tile and index. Reopening never opens a
@@ -134,6 +134,16 @@ key twice: keys open since stay where they are.
 
 `leafRects(tree)` lays the leaves out in the unit square, which is what
 `tileNeighbour` measures.
+
+## Landmarks
+
+`landmarks.ts` holds the window's F6 stops, in `LANDMARK_ORDER`: title bar, nav, workspace
+header, tiles, dividers, pinned edge, strip and CLI workspace. A region registers its element while
+it shows (`useLandmark(stop, present)` returns the ref to set on it) and draws its own role and name. `focusLandmark(1)`
+(F6) moves focus to the next shown stop after the one holding focus, and `focusLandmark(-1)` (⇧F6)
+to the one before, wrapping at the ends; a stop nobody registered, or one inert or hidden, is
+skipped. Entering a stop focuses where focus last was inside it, else the region itself. Stops may
+nest (the CLI workspace holds the tiles while it hosts them): the innermost one holds focus.
 
 ## Drop zones
 
@@ -186,8 +196,10 @@ from, with the width solver's `narrowsUnderFloor` at the tiles' width
 (`options.width`, default the width the rects span): a drop is refused when a
 tile ends under the floor narrower than it was, or new. A tile that leaves
 first lets its target grow before it splits, and a tile already under the floor
-refuses only the drops that narrow it further. A join narrows no tile, so the
-floor never refuses one.
+refuses only the drops that narrow it further. A tile renamed when its namesake
+tab leaves is measured as the tile it was, not a new one. So a join narrows no
+tile, and the floor never refuses one: a tile it closes gives its width to the
+one beside, and a tile it renames keeps its width.
 
 A tab can pull off its own tile's edge only while that tile holds another tab,
 and never joins its own tile; a tile offers nothing to itself. A one-tab

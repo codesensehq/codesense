@@ -14,7 +14,9 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
+import { SheetOpen } from "@/shared/lib/open-sheets";
 import { navSolverFolded, setNavSolverFold } from "@/shared/stores/nav-solver-fold";
+import { focusLandmark } from "@/shared/tiling/landmarks";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { FakeObserver, stubTileMeasure, type TestBox } from "@/shared/tiling/tile-host.test-util";
 
@@ -96,7 +98,9 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
     context: { visible: boolean };
   }) => <div data-terminal-of={tabId} data-team={teamKey} data-visible={String(context.visible)} />,
   WorkspaceLeafBody: ({ workspaceId }: { workspaceId: string }) => (
-    <div data-workspace-of={workspaceId} />
+    <div data-workspace-of={workspaceId}>
+      <button type="button">terminal</button>
+    </div>
   ),
 }));
 // An agent tab's bar parts are their own file's to test; here the bar draws none.
@@ -133,6 +137,10 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
+}));
+// The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
+vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
+  tilesLandmarkLabel: () => "Workspace: Core",
 }));
 const orgs = vi.hoisted(() => ({
   list: [
@@ -217,6 +225,19 @@ describe("the tile host mount", () => {
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
   });
 
+  it("is the window's main, named for what it shows, an F6 stop and inert under a sheet", async () => {
+    flag.on = true;
+    const { getByRole } = await mount();
+    const main = getByRole("main", { name: "Workspace: Core" });
+    expect(main.hasAttribute("data-tile-host-mount")).toBe(true);
+    focusLandmark(1);
+    expect(document.activeElement).toBe(main);
+    const sheet = render(<SheetOpen />);
+    expect(main.hasAttribute("inert")).toBe(true);
+    sheet.unmount();
+    expect(main.hasAttribute("inert")).toBe(false);
+  });
+
   it("a remount after the boot read draws the host in its first render, never off first", async () => {
     flag.on = true;
     flag.boot = Promise.resolve(true);
@@ -264,6 +285,25 @@ describe("the tile host mount", () => {
     const body = view.container.querySelector('[data-tile-body="ws-1"]');
     expect(body?.querySelectorAll('[data-tile-kind] [data-workspace-of="ws-1"]')).toHaveLength(1);
     expect(view.container.querySelector("[data-terminal-of]")).toBeNull();
+  });
+
+  it("draws the focus chrome on a workspace leaf focused, as on a tile ref", async () => {
+    flag.on = true;
+    const view = render(<TileHostMount teamKey="acme:core" workspaceLeaves />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const frameOf = (cell: string) =>
+      view.container.querySelector<HTMLElement>(`[data-tile-frame="${cell}"]`)!;
+    const workspace = frameOf("ws-1");
+    const doc = frameOf("doc:acme:core/board.html");
+    expect(workspace.classList.contains("cs-tile-frame")).toBe(true);
+    act(() => workspace.querySelector("button")!.focus());
+    expect(workspace.hasAttribute("data-tile-focused")).toBe(true);
+    expect(doc.hasAttribute("data-tile-focused")).toBe(false);
+    act(() => doc.querySelector<HTMLElement>('[role="tab"]')!.focus());
+    expect(workspace.hasAttribute("data-tile-focused")).toBe(false);
+    expect(doc.hasAttribute("data-tile-focused")).toBe(true);
   });
 
   it("never reads a workspace id as a terminal tab, hosted or not", async () => {

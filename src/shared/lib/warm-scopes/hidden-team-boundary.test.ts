@@ -175,6 +175,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "singleton window focus/blur tracker for OS attention.",
   },
+  "src/features/viewer/lib/tile-focus-feed.ts": {
+    count: 1,
+    reason:
+      "Gated: the focusin listener returns when its target is in a hidden team (isInHiddenTeam); it only records which tile of the team on screen has focus.",
+  },
   "src/features/viewer/lib/tile-question-focus.ts": {
     count: 3,
     reason: "Gated: every lookup filters its matches through isInHiddenTeam.",

@@ -63,5 +63,9 @@
   {
     "file": "src/features/viewer/lib/tile-key-actions.ts",
     "what": "runs the tile keys on the tile tree and cell tabs, records each change for layout undo and remembers closes for reopen"
+  },
+  {
+    "file": "src/features/shell/components/tile-drop-handler.ts",
+    "what": "starts a tile drag from a tab or a tab bar and commits its drop: a join, a pull-off, a swap, a re-dock or a reorder, recorded once for layout undo"
   }
 ]

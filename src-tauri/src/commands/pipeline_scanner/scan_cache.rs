@@ -205,6 +205,29 @@ impl ScanSession {
     }
 }
 
+/// The counts of the last scan on this thread that finished, for the tests and
+/// the bench harness. Not in a default build.
+#[cfg(any(test, feature = "bench-support"))]
+pub(super) mod last_counts {
+    use std::cell::Cell;
+
+    /// `(hits, inline, stale)` of a finished scan.
+    pub(in crate::commands::pipeline_scanner) type Counts = (usize, usize, usize);
+
+    thread_local! {
+        static LAST: Cell<Option<Counts>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn record(counts: Counts) {
+        LAST.with(|c| c.set(Some(counts)));
+    }
+
+    /// The counts of the last scan on this thread that finished, then cleared.
+    pub(in crate::commands::pipeline_scanner) fn take() -> Option<Counts> {
+        LAST.with(|c| c.take())
+    }
+}
+
 /// Test-only seams: a deadline that fires after a number of reads, a hook
 /// between a read and its re-stat, and the counts of the last scan.
 #[cfg(test)]
@@ -212,15 +235,13 @@ pub(super) mod seams {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
 
-    /// `(hits, inline, stale)` of a finished scan.
-    pub(in crate::commands::pipeline_scanner) type Counts = (usize, usize, usize);
+    pub(in crate::commands::pipeline_scanner) use super::last_counts::Counts;
 
     type Hook = Box<dyn FnMut(&Path)>;
 
     thread_local! {
         static READ_BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
         static BEFORE_RESTAT: RefCell<Option<Hook>> = const { RefCell::new(None) };
-        static LAST_COUNTS: Cell<Option<Counts>> = const { Cell::new(None) };
     }
 
     /// Make the scan's deadline fire once it has made `reads` reads.
@@ -245,12 +266,8 @@ pub(super) mod seams {
         });
     }
 
-    pub(in crate::commands::pipeline_scanner) fn record_counts(counts: Counts) {
-        LAST_COUNTS.with(|c| c.set(Some(counts)));
-    }
-
     /// The counts of the last scan on this thread that finished, then cleared.
     pub(in crate::commands::pipeline_scanner) fn take_counts() -> Option<Counts> {
-        LAST_COUNTS.with(|c| c.take())
+        super::last_counts::take()
     }
 }

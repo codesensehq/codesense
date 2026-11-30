@@ -10,6 +10,7 @@ import { Lock } from "lucide-react";
 import { privateFile } from "@/shared/lib/private-file";
 import { resolveFileSource } from "@/shared/lib/file-source";
 import { useNavSource } from "@/shared/hooks/use-nav-source";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { bridgeTiming, nowMs } from "@/features/dashboard/lib/bridge-timing";
 import { useEffect, useLayoutEffect, useRef, useCallback, useState, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -383,6 +384,15 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   );
 
   const sidebarRef = useRef<HTMLDivElement>(null);
+  // The nav is an F6 stop while its team is on screen and it isn't folded away.
+  const navLandmark = useLandmark("nav", isActiveView && !navCollapsed);
+  const sidebarRefs = useCallback(
+    (el: HTMLDivElement | null) => {
+      sidebarRef.current = el;
+      navLandmark(el);
+    },
+    [navLandmark],
+  );
   const viewerContentRef = useRef<HTMLDivElement>(null);
   const [findVisible, setFindVisible] = useState(false);
   // Right-click target for the viewer context menu. `null` = background
@@ -1454,7 +1464,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     >
       {/* Left nav sidebar — status nav for pipeline repos, file tree fallback */}
       <div
-        ref={sidebarRef}
+        ref={sidebarRefs}
+        role="navigation"
+        aria-label="Team"
         data-surface="sidebar"
         className="h-full flex flex-col flex-shrink-0"
         // SW-FX-8 a11y: when collapsed (width 0, but kept mounted), mark

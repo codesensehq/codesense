@@ -65,6 +65,7 @@ import {
   revealCollapsedTerminal,
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
+import { focusLandmark } from "@/shared/tiling/landmarks";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import {
   clearFocusedTerminal,
@@ -935,6 +936,30 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
+  // F6 and ⇧F6: focus moves to the window's next or previous landmark (the kit's
+  // `LANDMARK_ORDER`). Tiles on only; also caught at capture phase, so a terminal lets go of it.
+  {
+    id: "viewer.focus-landmark-next",
+    label: "Focus Next Region",
+    menuPath: ["Go", "Focus Next Region"],
+    defaultKeystroke: "F6",
+    scope: "team",
+    available: tileKeysOn,
+    run: () => {
+      focusLandmark(1);
+    },
+  },
+  {
+    id: "viewer.focus-landmark-prev",
+    label: "Focus Previous Region",
+    menuPath: ["Go", "Focus Previous Region"],
+    defaultKeystroke: "Shift+F6",
+    scope: "team",
+    available: tileKeysOn,
+    run: () => {
+      focusLandmark(-1);
+    },
+  },
   // ⌥⇧⌘, and ⌥⇧⌘.: the focused tile's shown tab one place left or right in its bar.
   {
     id: "viewer.move-tab-earlier",
@@ -1329,6 +1354,12 @@ export const NAV_AXES: readonly NavAxis[] = [
       "viewer.move-tab-later",
     ],
     // Tiles on only: no native menu item to show with the flag off.
+    inNativeMenu: false,
+  },
+  {
+    label: "Region",
+    actionIds: ["viewer.focus-landmark-next", "viewer.focus-landmark-prev"],
+    // Tiles on only, like the tile tab moves.
     inNativeMenu: false,
   },
   {

@@ -5,6 +5,7 @@ import { Dialog as DialogPrimitive } from "radix-ui";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { XIcon } from "lucide-react";
+import { SheetOpen } from "@/shared/lib/open-sheets";
 import { ScopeGate } from "@/shared/lib/warm-scopes";
 
 function Dialog({ ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
@@ -63,6 +64,8 @@ function DialogContent({
         )}
         {...props}
       >
+        {/* The tiles under it go inert while it is open. */}
+        <SheetOpen />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close data-slot="dialog-close" asChild>

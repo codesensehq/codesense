@@ -15,7 +15,7 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
-import { closedOf, saveLayout } from "@/shared/stores/layout-store-client";
+import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -27,7 +27,12 @@ import {
 } from "@/shared/stores/viewer-store";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
-import { recordLayoutChange, type LayoutSnapshot } from "@/shared/tiling/layout-undo";
+import { restoreLayout } from "@/shared/tiling/layout-restore";
+import {
+  recordLayoutChange,
+  undoLayoutChange,
+  type LayoutSnapshot,
+} from "@/shared/tiling/layout-undo";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
@@ -199,6 +204,38 @@ export function commitTileLayout(
 ): boolean {
   const scope = scopeOf(teamKey);
   return !!scope && commit(scope, next, cause, gesture);
+}
+
+/**
+ * Undoes `teamKey`'s last recorded tile layout change: the step's layout before goes back
+ * through the same commit a drop or a key makes, with nothing recorded (the step moves to redo).
+ * The one place a layout step is applied, for the status line's Undo and the undo key. When the
+ * layout drifted from what the step left, or nothing is recorded, nothing changes and the status
+ * line says so. False when nothing was undone, and with the flag off or no tile on screen.
+ */
+export function undoTileLayout(teamKey: string): boolean {
+  const scope = scopeOf(teamKey);
+  if (!scope) return false;
+  const before = undoLayoutChange(snapshot(scope, scope.layout));
+  if (!before) {
+    postStatusLine({ kind: "info", text: "Nothing to undo" });
+    return false;
+  }
+  const back = restoreLayout(before, scope.layout);
+  return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
+}
+
+/** Moves keyboard focus to `cell` of `teamKey`'s tiles, after the commit that put it there
+ *  renders: a workspace through today's switch, a tile onto its shown tab. */
+export function focusTileCell(teamKey: string, cell: string): void {
+  const scope = scopeOf(teamKey);
+  if (scope) focusCell(scope, cell);
+}
+
+/** A tile key's name for the status line: a workspace's own name, else its tab's. */
+export function tileNameOf(teamKey: string, key: string): string {
+  const scope = scopeOf(teamKey);
+  return scope ? nameOf(scope, key) : tabFaceOfKey(key).name;
 }
 
 /** How many frames a focus move waits for a new tile's frame to mount. */
@@ -379,11 +416,38 @@ export function reopenLastClosed(): boolean {
       closes: moves ? skipped : [...skipped, op],
     });
     focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
-    postStatusLine({ kind: "announcement", text: reopenedText(scope, entry, reopened) });
+    announceReopen(op, scope, entry, reopened);
     return true;
   }
   if (skipped.length > 0) commit(scope, scope.layout, cause, undefined, { closes: skipped });
   return false;
+}
+
+/**
+ * Says what came back once the store has the reopen: where it is when the file took it as sent;
+ * only its name when it was replayed on a newer head, where the head decides its place; that it
+ * couldn't when the save was dropped.
+ */
+function announceReopen(
+  op: KitOp,
+  scope: TileScope,
+  entry: ClosedEntry,
+  reopened: NonNullable<ReturnType<typeof reopenClosed>>,
+): void {
+  const say = (text: string) => {
+    postStatusLine({ kind: "announcement", text });
+  };
+  const name = nameOf(
+    scope,
+    entry.kind === "tab" ? entry.tab : tabsOf(reopened.layout.cells, reopened.cell).active,
+  );
+  const placed = whenPlaced(op);
+  if (!placed) return say(reopenedText(scope, entry, reopened));
+  void placed.then((outcome) => {
+    if (outcome === "placed") say(reopenedText(scope, entry, reopened));
+    else if (outcome === "replayed") say(`Reopened ${name}`);
+    else say(`Couldn't reopen ${name}`);
+  });
 }
 
 function reopenedText(
