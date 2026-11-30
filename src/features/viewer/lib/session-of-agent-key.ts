@@ -5,7 +5,8 @@
  * `_worker/<org>/<team>/<name>`, unique within its team; the key never carries the handle's
  * slashes. This resolves a key back to that handle and the session running under it, read from
  * the app's session list (`useInboxSessions`). A handle can be reused by a later run, so the
- * answer is read again for each check, never kept.
+ * answer is read again for each check, never kept. The other way, a terminal's session names
+ * its tile key: an agent's key, or the session id for a shell.
  */
 import type { SessionListRow } from "@/tauri/commands";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -23,6 +24,25 @@ const UNKNOWN: AgentKeySession = { state: "unknown" };
 export function handleOfAgentKey(key: string): string | null {
   const ref = tileRefOfKey(key);
   return ref?.kind === "agent" ? `_worker/${ref.org}/${ref.team}/${ref.name}` : null;
+}
+
+/** The agent key a session handle names, or null for a handle no agent has. */
+export function agentKeyOfHandle(handle: string): string | null {
+  const parts = handle.split("/");
+  if (parts[0] !== "_worker" || parts.length < 4) return null;
+  const [team, name] = parts.slice(-2);
+  const key = `agent:${parts.slice(1, -2).join("/")}:${team}/${name}`;
+  return handleOfAgentKey(key) === handle ? key : null;
+}
+
+/** The tile key of the terminal running `sessionId`: its agent's key when `rows` list it under
+ *  an agent's handle, else the session id, a shell's key. */
+export function terminalTileKeyOf(
+  sessionId: string,
+  rows: readonly SessionListRow[] | null,
+): string {
+  const row = rows?.find((r) => r.sessionId === sessionId);
+  return (row && agentKeyOfHandle(row.handle)) ?? sessionId;
 }
 
 /** The session `key` names in `rows` (null while the list is not read). */

@@ -8,7 +8,7 @@ Each content tile shows one tab bar, whether it holds one tab or five. Each tab 
 
 Each tab is paired with its content for a screen reader. A right-click on a tab, or the menu key on a focused tab, opens that tab's menu without switching to it. The menu closes if its tab closes.
 
-Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running.
+Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running. To move a tab or a tile, drag it: see [Dragging tabs and tiles](tile-drag.md).
 
 Today a tile's content comes from the team's layout file, which an agent can write. There is no way yet to open a new tab from the bar.
 
@@ -28,7 +28,7 @@ A terminal that moves into a tile is the same terminal: the same session, the sa
 
 A terminal that no tile shows any more goes back to its workspace's Hidden tabs, where you can see it and end it. That happens after a crash, or when a layout change drops its tile. If its workspace is minimized, the workspace reopens first. With the tiles preview off, a terminal from a tile shows in its workspace's Hidden tabs.
 
-There is no menu or drag yet that moves a terminal into a tile, and a terminal tile beside workspace tiles is not drawn yet. Workspaces stay in the team view for now.
+To move a terminal into a tile, drag it by its caption in its workspace's tile: see [Dragging tabs and tiles](tile-drag.md).
 
 ## Narrow and short tiles
 

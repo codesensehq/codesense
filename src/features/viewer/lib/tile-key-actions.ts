@@ -206,6 +206,17 @@ export function commitTileLayout(
   return !!scope && commit(scope, next, cause, gesture);
 }
 
+/** Records the change from `before` to `teamKey`'s tiles as they are now as one layout undo
+ *  step, for a change committed elsewhere (a terminal opened into a tile). A tree of workspaces
+ *  alone counts. False with the flag off or nothing changed. */
+export function recordTileLayoutChange(teamKey: string, before: TileLayout): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  return recordLayoutChange(snapshot(scope, before), snapshot(scope, scope.layout), {
+    kind: "person",
+  });
+}
+
 /**
  * Undoes `teamKey`'s last recorded tile layout change: the step's layout before goes back
  * through the same commit a drop or a key makes, with nothing recorded (the step moves to redo).

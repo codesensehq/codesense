@@ -37,7 +37,8 @@ const groupView = (viewKey: string, head: Head | undefined) => ({
  * A window's pins are kept for the page's life.
  *
  * `window.__mockGroups.write(teamKey, root)` writes a team's foreground file as another writer
- * (an agent) would, and the window hears it through the hub's `group` topic.
+ * (an agent) would, and the window hears it through the hub's `group` topic;
+ * `window.__mockGroups.rev(teamKey)` reads the file's revision, which every write and commit moves.
  */
 export function tilesHandlers(search: string, events: MockEventBus) {
   const on = isTilesWorld(search);
@@ -90,7 +91,11 @@ export function tilesHandlers(search: string, events: MockEventBus) {
         removes: [],
       });
     };
-    Object.assign(window, { __mockGroups: { write } });
+    const rev = async (teamKey: string) => {
+      const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
+      return heads.get(viewKeyOf(org, file))?.rev ?? 0;
+    };
+    Object.assign(window, { __mockGroups: { write, rev } });
   }
 
   return { handlers, subscribe };

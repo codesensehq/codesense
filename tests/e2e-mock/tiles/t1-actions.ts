@@ -133,6 +133,41 @@ export const T1_ACTIONS: TileAction[] = [
       await host.loaded(OTHER_AGENT);
     },
   },
+  // The tiles' drag: each drop runs the op the drop handler runs (`dropAt`, `moveTab`). ws-b's
+  // tile holds ws-a2 as its second tab since the re-tab row.
+  {
+    name: "drag a tab onto a tile's centre to join",
+    adds: [],
+    run: (host) =>
+      host
+        .call("drop", { kind: "tab", cell: "ws-b", key: "ws-a2" }, "ws-a", "center")
+        .then(() => {}),
+  },
+  {
+    name: "drag a tab along its bar",
+    adds: [],
+    run: (host) => host.call("reorder", "ws-a", "ws-a2", 0).then(() => {}),
+  },
+  {
+    name: "pull a tab off onto its own tile's edge",
+    adds: [],
+    run: (host) =>
+      host
+        .call("drop", { kind: "tab", cell: "ws-a", key: "ws-a2" }, "ws-a", "right")
+        .then(() => {}),
+  },
+  {
+    name: "drag a tile onto a centre to swap",
+    adds: [],
+    run: (host) =>
+      host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-d", "center").then(() => {}),
+  },
+  {
+    name: "drag a tile onto an edge",
+    adds: [],
+    run: (host) =>
+      host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-b", "left").then(() => {}),
+  },
 ];
 
 /** Every key a walk of `T1_ACTIONS` shows, beyond `T1_TREE`'s. */

@@ -36,6 +36,7 @@ const LAYOUT: TileLayout = {
 
 const tab = (cell: string, key: string): TileDragSource => ({ kind: "tab", cell, key });
 const tile = (cell: string): TileDragSource => ({ kind: "tile", cell });
+const terminal = (cell: string, key: string): TileDragSource => ({ kind: "terminal", cell, key });
 
 describe("dropAt: a tab on a centre joins that tile", () => {
   it("becomes the target's shown tab, and its tile keeps the rest", () => {
@@ -163,6 +164,39 @@ describe("dropAt: a tile by its tab bar", () => {
   });
 });
 
+describe("dropAt: a terminal from a workspace's panes", () => {
+  it("joins a tile's centre as its shown tab, the tree untouched", () => {
+    const drop = dropAt(LAYOUT, terminal("c", "sh-1"), { tileId: "b", side: "center" })!;
+    expect(drop.cell).toBe("b");
+    expect(tabsOf(drop.layout.cells, "b")).toEqual({ keys: ["b", "sh-1"], active: "sh-1" });
+    expect(drop.layout.tree).toBe(TREE);
+    expect(drop.closed).toBeNull();
+  });
+
+  it("splits off into a tile of its own on an edge, its workspace's own edge too", () => {
+    const beside = dropAt(LAYOUT, terminal("c", "sh-1"), { tileId: "a", side: "left" })!;
+    expect(beside.cell).toBe("sh-1");
+    expect(leafWorkspaceIds(beside.layout.tree)).toEqual(["sh-1", "a", "b", "c"]);
+    const own = dropAt(LAYOUT, terminal("c", "sh-1"), { tileId: "c", side: "bottom" })!;
+    expect(leafWorkspaceIds(own.layout.tree)).toEqual(["a", "b", "c", "sh-1"]);
+    // Its workspace keeps its tile: the terminal leaves only the workspace's panes.
+    expect(own.closed).toBeNull();
+  });
+
+  it("refuses its workspace's centre, a full tile, a tile not in the tree, and a tiled terminal", () => {
+    const full: TileLayout = {
+      tree: TREE,
+      cells: cells({ b: { keys: Array.from({ length: TABS_MAX }, (_, i) => `k${i}`) } }),
+    };
+    expect(dropAt(full, terminal("c", "sh-1"), { tileId: "b", side: "center" })).toBeNull();
+    expect(dropAt(LAYOUT, terminal("c", "sh-1"), { tileId: "c", side: "center" })).toBeNull();
+    expect(dropAt(LAYOUT, terminal("c", "sh-1"), { tileId: "gone", side: "left" })).toBeNull();
+    expect(dropAt(LAYOUT, terminal("gone", "sh-1"), { tileId: "a", side: "left" })).toBeNull();
+    expect(dropAt(LAYOUT, terminal("c", "doc"), { tileId: "b", side: "left" })).toBeNull();
+    expect(dropAt(LAYOUT, terminal("c", "b"), { tileId: "a", side: "left" })).toBeNull();
+  });
+});
+
 describe("dragZoneTiles", () => {
   // 1500 px at the tree's 60/40: a is 900 px, b and c 600 px, so every split keeps the floor.
   const RECTS = new Map<string, ZoneRect>([
@@ -201,6 +235,10 @@ describe("dragZoneTiles", () => {
     const rects = new Map(RECTS);
     rects.delete("c");
     expect(dragZoneTiles(LAYOUT, tile("a"), rects).map((t) => t.id)).toEqual(["a", "b"]);
+  });
+
+  it("offers a terminal its own workspace's edges, never that workspace's centre", () => {
+    expect(sidesOf(terminal("c", "sh-1"))).toEqual({ a: [], b: [], c: ["center"] });
   });
 
   it("offers a one-tab tile's tab no edge its tile already holds", () => {

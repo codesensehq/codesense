@@ -32,6 +32,7 @@ import {
 } from "@/features/viewer/components/tile-tab-frame";
 import {
   appendLeaf,
+  dropAt,
   moveLeaf,
   parseMosaicNode,
   pruneLeaf,
@@ -41,6 +42,7 @@ import {
   type Axis,
   type MosaicNode,
   type SplitSide,
+  type TileDragSource,
 } from "@/shared/tiling";
 import {
   TileHost,
@@ -49,6 +51,8 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
+import { moveTab } from "@/shared/tiling/tile-tabs";
+import type { TileDropSide } from "@/shared/tiling/zones";
 import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
 const PANES_DIR = "/mock-ctx/default/panes";
@@ -126,6 +130,18 @@ const api = {
     set({ root: parseMosaicNode(serializeMosaicNode(appendLeaf(state.root, key))) }),
   sizes: (path: number[], sizes: number[]) => set({ root: setNodeSizes(tree(), path, sizes) }),
   zoom: (path: number[] | null) => set({ zoomPath: path }),
+  /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
+  drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {
+    const dropped = dropAt({ tree: tree(), cells: state.tabs }, source, { tileId, side });
+    if (!dropped) throw new Error(`the drop of ${source.cell} on ${tileId} moved nothing`);
+    set({ root: dropped.layout.tree, tabs: dropped.layout.cells });
+  },
+  /** A tab dragged along its bar to `index`, as the drag's reorder does (`moveTab`). */
+  reorder: (cell: string, key: string, index: number) => {
+    const tabs = moveTab(state.tabs, cell, key, index);
+    if (tabs === state.tabs) throw new Error(`${key} is already at ${index} in ${cell}`);
+    set({ tabs });
+  },
   tabs: (cell: string, keys: string[], active: string) =>
     set({ tabs: new Map([...state.tabs, [cell, { keys, active }]]) }),
   width: (px: number) => set({ width: px }),
