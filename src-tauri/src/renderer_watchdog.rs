@@ -467,6 +467,34 @@ pub fn renderer_heartbeat(
     }
 }
 
+/// The event the watchdog emits at each edge of a memory pressure episode, `{ over: bool }`:
+/// `true` once `main` is seen over [`RENDERER_PRESSURE_BYTES`], `false` when it clears. The
+/// tile host halves its hidden-body cap while it holds. It never reloads anything (SR-10).
+pub const RENDERER_MEMORY_PRESSURE_EVENT: &str = "renderer-memory-pressure";
+
+/// The last memory pressure edge the watchdog emitted, for a listener that mounts, or a
+/// renderer that reloads, mid-episode: it reads this instead of waiting for the next edge.
+#[derive(Default)]
+pub struct RendererPressure {
+    over: AtomicBool,
+}
+
+impl RendererPressure {
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, over: bool) {
+        self.over.store(over, Ordering::Relaxed);
+    }
+}
+
+/// Whether the renderer is in a memory pressure episode, as last emitted.
+#[tauri::command]
+pub fn renderer_memory_pressure_state(state: tauri::State<'_, RendererPressure>) -> bool {
+    RendererPressure::is_over(&state)
+}
+
 /// Why the watchdog is reloading — the AC-4 forensic cause tag carried by
 /// [`WatchdogAction::Reload`]. The two **liveness** triggers (process death and
 /// render stall) share **one** anti-thrash backoff budget (AC-5) — the cause only
@@ -609,6 +637,27 @@ fn accrue_pressure_samples(prev: u32, sample: Option<u64>, threshold_bytes: u64)
     match sample {
         Some(rss) if rss >= threshold_bytes => prev.saturating_add(1),
         _ => 0,
+    }
+}
+
+/// The pressure event to emit, given the last one emitted (`prev`, `false` before any) and
+/// what this tick saw (`now`): `Some(true)` on a rising edge, `Some(false)` on a falling one,
+/// `None` while it holds. A falling edge whose rising one never went emits nothing.
+pub fn pressure_edge(prev: bool, now: bool) -> Option<bool> {
+    (prev != now).then_some(now)
+}
+
+/// What `main`'s tick saw of pressure, given the last emit. Over only on a tick that observed
+/// it: a stall reload or a backoff wait at episode start defers the rising edge to the next
+/// tick `main` is seen alive over the ceiling. Clear as soon as the episode ends, whatever the
+/// step. A reload or wait mid-episode keeps the last emit.
+pub fn pressure_seen(emitted: bool, pressure_over: bool, step: &WatchStep) -> bool {
+    if !pressure_over {
+        false
+    } else if matches!(step, WatchStep::PressureObserved { .. }) {
+        true
+    } else {
+        emitted
     }
 }
 
@@ -941,6 +990,21 @@ pub fn sync_watches(
     }
 }
 
+/// Records a pressure edge for a late reader and emits it to every window.
+fn publish_pressure(app: &tauri::AppHandle, over: bool) {
+    RendererPressure::set(&Manager::state::<RendererPressure>(app), over);
+    if let Err(e) = tauri::Emitter::emit(
+        app,
+        RENDERER_MEMORY_PRESSURE_EVENT,
+        serde_json::json!({ "over": over }),
+    ) {
+        log::warn!(
+            target: "webview-watchdog",
+            "renderer memory pressure event (over={over}) not emitted: {e}"
+        );
+    }
+}
+
 /// Start the renderer-liveness watchdog. Seeds `main`'s ack to `now` (startup grace),
 /// then ticks every [`WATCHDOG_TICK_MS`] for the life of the process, stepping every
 /// registered, non-pending window ([`watch_step`]). Called once from Tauri `setup()`.
@@ -975,6 +1039,9 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
         // logs once per pressure episode, not every tick. Cleared when the episode
         // ends (`!pressure_over`), independent of what action the tick took.
         let mut pressure_logged = false;
+        // The last pressure edge emitted, apart from the log flag: the rising emit waits for a
+        // tick that observes pressure (`pressure_seen`), and a falling emit needs a rising one.
+        let mut pressure_emitted = false;
         // SR-10 (AC-1): the most recent resolved WebContent RSS (`None` = unresolved),
         // so the observed-pressure warn can carry the ACTUAL bytes — the value the
         // leak investigation cares about — not just the fixed ceiling.
@@ -1164,6 +1231,14 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                         target: "webview-watchdog",
                         "renderer over memory ceiling (RSS {rss} ≥ ceiling {RENDERER_PRESSURE_BYTES} bytes, {pressure_samples} samples) — NOT reloading (a reload reclaims no renderer memory)"
                     );
+                }
+                // One app-wide episode, so one emit site: `main`'s step.
+                if is_main(&label) {
+                    let seen = pressure_seen(pressure_emitted, pressure_over, &step);
+                    if let Some(over) = pressure_edge(pressure_emitted, seen) {
+                        pressure_emitted = over;
+                        publish_pressure(&app, over);
+                    }
                 }
                 if give_up {
                     mark_giving_up(watch);
@@ -2489,8 +2564,15 @@ mod pressure_edges {
         let mut watch = watch_from(0, 0, 0);
         let mut emitted = false;
         let mut edges = Vec::new();
-        for (i, over) in [false, true, true, true, false, false].into_iter().enumerate() {
-            let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000 * (i as u64 + 1), over));
+        for (i, over) in [false, true, true, true, false, false]
+            .into_iter()
+            .enumerate()
+        {
+            let (_, edge) = tick(
+                &mut watch,
+                &mut emitted,
+                &alive(15_000 * (i as u64 + 1), over),
+            );
             Vec::extend(&mut edges, edge);
         }
         assert_eq!(edges, vec![true, false]);
@@ -2506,7 +2588,10 @@ mod pressure_edges {
         assert_eq!(edge, None);
         record_reload(&mut watch, 15_000, ReloadCause::RenderStall);
         let (step, edge) = tick(&mut watch, &mut emitted, &alive(30_000, true));
-        assert!(matches!(step, WatchStep::PressureObserved { .. }), "{step:?}");
+        assert!(
+            matches!(step, WatchStep::PressureObserved { .. }),
+            "{step:?}"
+        );
         assert_eq!(edge, Some(true));
     }
 
@@ -2562,7 +2647,10 @@ mod pressure_edges {
         let mut emitted = false;
         for i in 1..=40u64 {
             let (step, _) = tick(&mut watch, &mut emitted, &alive(15_000 * i, true));
-            assert!(matches!(step, WatchStep::PressureObserved { .. }), "{step:?}");
+            assert!(
+                matches!(step, WatchStep::PressureObserved { .. }),
+                "{step:?}"
+            );
         }
     }
 }
