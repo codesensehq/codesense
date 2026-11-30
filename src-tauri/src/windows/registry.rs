@@ -596,7 +596,7 @@ impl Locked<'_> {
         }
         for (_, e) in &mut self.state.entries {
             e.items = Iterator::collect(Iterator::map(BTreeSet::iter(&e.items), |k| {
-                Option::unwrap_or_else(Option::cloned(pairs.get(k)), || k.clone())
+                Option::unwrap_or_else(<Option<&ItemKey>>::cloned(pairs.get(k)), || k.clone())
             }));
         }
         Locked::rekey_incoming(self, &pairs);
