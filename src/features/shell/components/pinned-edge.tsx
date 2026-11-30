@@ -21,6 +21,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
@@ -29,6 +30,7 @@ import {
   loadPins,
   openPinOverlay,
   PIN_LIMIT,
+  pinEdgeRow,
   placedAmong,
   replacePins,
   usePinnedEdge,
@@ -377,6 +379,12 @@ export function PinnedEdge() {
   // it only while it is not, so one read serves either.
   const inboxPinned = org !== null && pins.includes(`inbox:${org}`);
   const waiting = useInboxWaiting(shown && inboxPinned);
+
+  // The tile menu's Pinned edge row shows while the edge does.
+  useEffect(
+    () => (shown ? registerPinEdge({ row: pinEdgeRow, pin: pinTile }) : undefined),
+    [shown],
+  );
 
   useEffect(() => {
     if (!shown || org === null) return;

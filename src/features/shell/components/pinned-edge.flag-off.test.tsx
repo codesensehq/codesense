@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * With the tiles flag off the window is today's: no pinned edge, no overlay, no chooser and no
- * title-bar Inbox count, and no pin is read or written.
+ * title-bar Inbox count, no Pinned edge row in the tile menu, and no pin is read or written.
  */
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -17,13 +17,14 @@ vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () 
 
 import { InboxTitleCount, PinnedEdge, pinTile } from "./pinned-edge";
 import { openPinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 
 beforeEach(() => {
   resetWorld();
   backend.pins = [INBOX, NOTES];
 });
 
-it("draws no edge, overlay, chooser or title-bar count, and reads no pins", async () => {
+it("draws no edge, overlay, chooser, title-bar count or menu row, and reads no pins", async () => {
   const { container } = render(
     <>
       <PinnedEdge />
@@ -39,4 +40,5 @@ it("draws no edge, overlay, chooser or title-bar count, and reads no pins", asyn
   expect(commandsMock.windowPinsRead).not.toHaveBeenCalled();
   expect(commandsMock.windowPinsWrite).not.toHaveBeenCalled();
   expect(commandsMock.agentReadNeedsYouCount).not.toHaveBeenCalled();
+  expect(pinEdgeSlot()).toBeNull();
 });

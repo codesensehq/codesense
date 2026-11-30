@@ -27,6 +27,7 @@ import {
   placedAmong,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
@@ -224,6 +225,16 @@ describe("pinEdgeRow", () => {
 
   it("is never full for a key already pinned", () => {
     expect(pinEdgeRow(NOTES, [INBOX, NOTES, DASHBOARD]).full).toBe(false);
+  });
+
+  it("is the tile menu's Pinned edge row while the edge shows, and is gone once it unmounts", async () => {
+    const { unmount } = render(<PinnedEdge />);
+    await edge();
+    const slot = pinEdgeSlot();
+    expect(slot?.row(DASHBOARD)).toEqual(pinEdgeRow(DASHBOARD));
+    expect(slot?.pin).toBe(pinTile);
+    unmount();
+    expect(pinEdgeSlot()).toBeNull();
   });
 });
 

@@ -10,8 +10,7 @@
  */
 import { create } from "zustand";
 
-import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
-import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
@@ -98,13 +97,15 @@ export function chooseUnpin(key: string): Promise<string | null> {
 
 /** The Move to ▸ "Pinned edge" row's text for `tileKey`, read before any click: what pinning
  *  does, with the edge full the hint that a pin has to go first, and the status line's hint once
- *  the pin lands. A pinned key is never full: pinning it again changes nothing. */
+ *  the pin lands. A pinned key is never full: pinning it again changes nothing. The tile menu
+ *  reads it through the pin slot the edge registers. */
 export function pinEdgeRow(
   tileKey: string,
   pins: readonly string[] = usePinnedEdge.getState().pins,
 ): { explanation: string; hint: string | null; full: boolean; pinned: string } {
   const full = !pins.includes(tileKey) && pins.length >= PIN_LIMIT;
-  const { name } = tabFaceOfKey(tileKey);
+  // Named as the tile menu names a tile, a workspace by its label.
+  const name = tileNameOf(getActiveTeamKey(), tileKey);
   return {
     explanation: `Moves ${name} to the right edge, one click away; up to ${PIN_LIMIT} pins`,
     hint: full ? `Pinned holds ${PIN_LIMIT}: choose one to unpin` : null,
