@@ -24,6 +24,8 @@ interface PinnedEdgeState {
   lastUsed: string | null;
   /** What held focus when the overlay opened. */
   returnFocus: HTMLElement | null;
+  /** The "Pinned holds 3" chooser while it asks: the key to pin, and how it settles. */
+  chooser: { key: string; settle(unpin: string | null): void } | null;
 }
 
 export const usePinnedEdge = create<PinnedEdgeState>(() => ({
@@ -31,6 +33,7 @@ export const usePinnedEdge = create<PinnedEdgeState>(() => ({
   open: null,
   lastUsed: null,
   returnFocus: null,
+  chooser: null,
 }));
 
 /** Reads this window's pins into the edge. */
@@ -71,3 +74,18 @@ export function closePinOverlay() {
   usePinnedEdge.setState({ open: null, returnFocus: null });
   if (returnFocus?.isConnected) returnFocus.focus();
 }
+
+/** Asks which pin to unpin so `key` can be pinned: the pin chosen, or null when cancelled. A
+ *  second ask cancels the first. */
+export function chooseUnpin(key: string): Promise<string | null> {
+  usePinnedEdge.getState().chooser?.settle(null);
+  return new Promise((resolve) => {
+    const settle = (unpin: string | null) => {
+      if (usePinnedEdge.getState().chooser?.settle === settle)
+        usePinnedEdge.setState({ chooser: null });
+      resolve(unpin);
+    };
+    usePinnedEdge.setState({ chooser: { key, settle } });
+  });
+}
+

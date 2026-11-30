@@ -8,7 +8,7 @@
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
@@ -19,6 +19,7 @@ import {
   closePinOverlay,
   loadPins,
   openPinOverlay,
+  PIN_LIMIT,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
@@ -143,6 +144,86 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   );
 }
 
+/** "Pinned holds 3": which pin to unpin so another can be pinned. Its rows are menu items; the
+ *  arrows move between them, Enter picks one and Esc cancels. Focus goes back on close. */
+function UnpinChooser() {
+  const chooser = usePinnedEdge((s) => s.chooser);
+  const pins = usePinnedEdge((s) => s.pins);
+  const menu = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!chooser) return;
+    const from = document.activeElement;
+    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    return () => {
+      if (from instanceof HTMLElement && from.isConnected) from.focus();
+    };
+  }, [chooser]);
+
+  if (!chooser) return null;
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+    if (step !== undefined) {
+      event.preventDefault();
+      items[(at + step + items.length) % items.length]?.focus();
+    } else if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      items[at]?.click();
+    } else if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      chooser.settle(null);
+    }
+  };
+  return (
+    <div
+      ref={menu}
+      role="menu"
+      aria-label={`Pinned holds ${PIN_LIMIT}`}
+      onKeyDown={onKeyDown}
+      className="fixed top-12 right-10 z-50 w-72 rounded-md border border-border bg-popover p-1.5 text-sm text-popover-foreground shadow-md"
+    >
+      <div className="px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">
+        Unpin one to pin {tabFaceOfKey(chooser.key).name}:
+      </div>
+      {pins.map((key) => {
+        const face = tabFaceOfKey(key);
+        const Icon = KIND_ICONS[face.kind];
+        return (
+          <button
+            key={key}
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            aria-label={`Unpin ${face.name}`}
+            onClick={() => chooser.settle(key)}
+            className="flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+          >
+            <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
+            <span className="min-w-0 flex-1 truncate">{face.name}</span>
+            <span className="text-xs text-muted-foreground">Unpin</span>
+          </button>
+        );
+      })}
+      <hr className="my-1 border-border" />
+      <button
+        type="button"
+        role="menuitem"
+        tabIndex={-1}
+        onClick={() => chooser.settle(null)}
+        className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
+      >
+        Cancel
+      </button>
+    </div>
+  );
+}
+
 /** The window's pinned edge, on the right of the window. */
 export function PinnedEdge() {
   const shown = useEdgeShown();
@@ -160,10 +241,13 @@ export function PinnedEdge() {
 
   if (!shown) return null;
   return (
-    <PinStrip
-      placed={placed}
-      onFocusPlaced={(key) => openKeyInTiles(teamKey, key)}
-      waiting={waiting}
-    />
+    <>
+      <PinStrip
+        placed={placed}
+        onFocusPlaced={(key) => openKeyInTiles(teamKey, key)}
+        waiting={waiting}
+      />
+      <UnpinChooser />
+    </>
   );
 }
