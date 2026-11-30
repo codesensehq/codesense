@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The drag's ops over a layout: what a drop on a zone does. A tab dropped on a tile's centre
+ * joins that tile, shown there; on an edge it splits off into a tile of its own on that side,
+ * its own tile's edge included when that tile has another tab. A tile dragged by its tab bar
+ * swaps places with the tile whose centre it is dropped on, and re-docks on an edge. The keys'
+ * ops (`tile-keys.ts`) take and place the tab, so a drag and its keyboard twin are one change.
+ *
+ * Every op is pure and returns null when it refuses or changes nothing, so the zones offered
+ * (`dragZoneTiles`) are only the drops that move something and keep the 250 px floor.
+ */
+import { findLeafPath, leafWorkspaceIds, moveLeaf, swapLeaves } from "./mosaic-tree";
+import { joinTaken, splitTaken, takeTab, type TileLayout, type TileRename } from "./tile-keys";
+import { tabsOf } from "./tile-tabs";
+import { narrowsUnderFloor } from "./width-solver";
+import {
+  EDGE_SPLIT,
+  TILE_EDGE_SIDES,
+  type TileDragKind,
+  type TileDropSide,
+  type ZoneRect,
+  type ZoneTile,
+} from "./zones";
+
+/** What a drag holds: a tile's tab, or the tile itself. */
+export type TileDragSource =
+  | { kind: Extract<TileDragKind, "tab">; cell: string; key: string }
+  | { kind: Extract<TileDragKind, "tile">; cell: string };
+
+/** Where a drag is dropped: a tile and one of its zones. */
+export interface TileDropZone {
+  tileId: string;
+  side: TileDropSide;
+}
+
+/** A drop's layout, and what it did. */
+export interface TileDrop {
+  layout: TileLayout;
+  /** The tile the dragged tab or tile is now. */
+  cell: string;
+  /** The tile a tab's drop closed, its last tab gone. */
+  closed: string | null;
+  /** The tile a namesake tab's drop renamed. */
+  renamed: TileRename | null;
+}
+
+const ALL_SIDES: readonly TileDropSide[] = [...TILE_EDGE_SIDES, "center"];
+
+/** Drops `source` on `zone`. Null when the drop is refused or moves nothing: a tile onto itself,
+ *  a tab onto its own tile's centre, a one-tab tile's tab onto its own edge, a full tile, a tile
+ *  re-docked on the edge it holds, or a tile not in the tree. A one-tab tile's tab on an edge is
+ *  its tile: it moves as the tile does, sizes and all. */
+export function dropAt(
+  layout: TileLayout,
+  source: TileDragSource,
+  zone: TileDropZone,
+): TileDrop | null {
+  const { tree } = layout;
+  const { tileId, side } = zone;
+  if (!tree || !findLeafPath(tree, source.cell) || !findLeafPath(tree, tileId)) return null;
+  if (source.kind === "tile") {
+    if (tileId === source.cell) return null;
+    const next =
+      side === "center"
+        ? swapLeaves(tree, source.cell, tileId)
+        : moveLeaf(tree, source.cell, { targetWorkspaceId: tileId, ...EDGE_SPLIT[side] });
+    if (next === tree) return null;
+    return {
+      layout: { tree: next, cells: layout.cells },
+      cell: source.cell,
+      closed: null,
+      renamed: null,
+    };
+  }
+  const own = tileId === source.cell;
+  const only = tabsOf(layout.cells, source.cell).keys.length < 2;
+  // A tab joins only another tile; its own tile's edge pulls it off only beside another tab.
+  if (own && (side === "center" || only)) return null;
+  if (only && side !== "center") return dropAt(layout, { kind: "tile", cell: source.cell }, zone);
+  const taken = takeTab(layout, source.cell, source.key);
+  if (!taken) return null;
+  if (side === "center") return joinTaken(taken, source.key, tileId);
+  const { axis, side: at } = EDGE_SPLIT[side];
+  return splitTaken(taken, source.key, own ? taken.source : tileId, axis, at);
+}
+
+/** What `dragZoneTiles` needs besides the layout and the rects. */
+export interface DragZoneTilesOptions {
+  /** The sides the caller blocks for a tile (say a workspace leaf's centre, whose tabs are the
+   *  workspace's own). */
+  blocked?: (tileId: string) => readonly TileDropSide[];
+  /** The tiles' width, for the floor. Default the width the rects span. */
+  width?: number;
+}
+
+/**
+ * The tiles as the zone rule sees them during a drag of `source`: each leaf with a rect, its
+ * disabled sides the drops `dropAt` refuses, the drops that would narrow a tile under the 250 px
+ * floor (`narrowsUnderFloor`, at the tiles' width and the stored shares before and after the
+ * drop), and the sides `blocked` names. A tile already under the floor refuses only the drops
+ * that narrow it further, so one narrow tile never refuses a swap elsewhere. A join narrows no
+ * tile: a tile it closes gives its width to the one beside, and a tile its namesake tab leaves
+ * keeps its width under the next tab's name, measured as the tile it was. A leaf with no rect
+ * is left out.
+ */
+export function dragZoneTiles(
+  layout: TileLayout,
+  source: TileDragSource,
+  rects: ReadonlyMap<string, ZoneRect>,
+  options: DragZoneTilesOptions = {},
+): ZoneTile[] {
+  const width = options.width ?? spanOf(rects.values());
+  const offered = (tileId: string, side: TileDropSide) => {
+    const drop = dropAt(layout, source, { tileId, side });
+    if (!drop?.layout.tree) return false;
+    return !narrowsUnderFloor(layout.tree, drop.layout.tree, width, drop.renamed);
+  };
+  const tiles: ZoneTile[] = [];
+  for (const id of leafWorkspaceIds(layout.tree)) {
+    const rect = rects.get(id);
+    if (!rect) continue;
+    const off = options.blocked?.(id) ?? [];
+    const disabledSides = ALL_SIDES.filter((side) => off.includes(side) || !offered(id, side));
+    tiles.push({ id, rect, disabledSides });
+  }
+  return tiles;
+}
+
+/** The width a set of rects spans, left edge to right edge. */
+function spanOf(rects: Iterable<ZoneRect>): number {
+  let left = Infinity;
+  let right = -Infinity;
+  for (const r of rects) {
+    left = Math.min(left, r.left);
+    right = Math.max(right, r.left + r.width);
+  }
+  return right > left ? right - left : 0;
+}

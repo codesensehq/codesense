@@ -43,7 +43,8 @@ const steps = new Map<string, KeySteps>();
 const sameSizes = (a: readonly number[], b: readonly number[]) =>
   a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-9);
 
-function sameTree(a: MosaicNode | null, b: MosaicNode | null): boolean {
+/** Whether two trees are the same layout: same shape and ids, sizes within float noise. */
+export function sameTree(a: MosaicNode | null, b: MosaicNode | null): boolean {
   if (a === b) return true;
   if (a === null || b === null) return false;
   if (a.kind === "leaf" || b.kind === "leaf")

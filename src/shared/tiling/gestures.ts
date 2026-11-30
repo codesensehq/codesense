@@ -14,6 +14,17 @@ export const GESTURE_IDS = [
   "tile.replaceFocused",
   "tabGrid.resize",
   "layout.preset",
+  "tile.reopen",
+  "tile.focusArrow",
+  "tile.joinSplit",
+  "tab.pick",
+  "tab.reorder",
+  "tile.closeKey",
+  "tile.dragJoin",
+  "tile.dragSplit",
+  "tile.dragReorder",
+  "tile.dragSwap",
+  "layout.undo",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];

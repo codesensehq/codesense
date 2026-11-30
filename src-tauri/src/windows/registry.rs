@@ -33,8 +33,9 @@ use tauri::{Emitter, Manager, Runtime};
 
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
-use super::moves::MoveBook;
+use super::moves::{self, MoveBook, MoveHost};
 use super::persist::PersistSink;
+use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
 pub const SLICE_EVENT: &str = "window:slice";
@@ -110,6 +111,19 @@ pub struct SetLayoutOutcome {
     pub focused: Option<String>,
 }
 
+/// The result of `window_remap_item`, as `{status, ...}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum RemapOutcome {
+    /// The satellite's item now has the new key, saved.
+    Remapped,
+    /// No satellite holds the old key and no move carries it: `main`'s own remap covers it.
+    NotHeld,
+    /// The satellite `label` already holds the new key: the remapped item was closed and
+    /// `label` focused.
+    Collision { label: String },
+}
+
 /// Where the registry's effects land: a slice sent to one window, a window focused.
 pub trait WindowHost {
     fn send_slice(&self, slice: &WindowSlice);
@@ -170,9 +184,23 @@ struct State {
     frozen: Option<Frozen>,
     /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
     notices: Vec<String>,
+    /// Fails the next `reassign_item`, for the move commit's restore row.
+    #[cfg(test)]
+    fail_next_reassign: bool,
 }
 
 impl State {
+    /// Whether a test asked the next `reassign_item` to fail, clearing the ask.
+    #[cfg(test)]
+    fn take_injected_failure(&mut self) -> bool {
+        std::mem::take(&mut self.fail_next_reassign)
+    }
+
+    #[cfg(not(test))]
+    fn take_injected_failure(&mut self) -> bool {
+        false
+    }
+
     fn entry(&self, label: &str) -> Result<&WindowEntry, String> {
         self.entries
             .get(label)
@@ -283,6 +311,9 @@ impl State {
         to: &str,
     ) -> Result<bool, String> {
         self.entry(to)?;
+        if State::take_injected_failure(self) {
+            return Err("injected reassign failure".to_owned());
+        }
         let holders: Vec<String> = self
             .entries
             .values()
@@ -293,7 +324,7 @@ impl State {
         if (Vec::is_empty(&holders) && to_main) || (holders.len() == 1 && holders[0] == to) {
             return Ok(false);
         }
-        let mut changed: Vec<String> = Vec::new();
+        let mut changed: Vec<String> = vec![];
         for label in &holders {
             if label != to {
                 if let Some(e) = self.entries.get_mut(label) {
@@ -434,8 +465,212 @@ impl Locked<'_> {
         State::reassign_item(&mut self.state, host, key, to)
     }
 
+    /// Drops an empty satellite and, in the same transaction, its saved entry
+    /// (`persist::drop_entry`): a key only that entry holds stays, for boot to return. A failed
+    /// write is logged; the window goes anyway.
     pub fn remove_empty_satellite(&mut self, label: &str) -> Result<(), String> {
-        State::remove_satellite(&mut self.state, label)
+        State::remove_satellite(&mut self.state, label)?;
+        if let Err(e) = super::persist::drop_entry(self, label) {
+            log::warn!(target: "windows", "saved entry of {label} not dropped: {e}");
+        }
+        Ok(())
+    }
+
+    /// Rekeys the satellite item `old` to `new` and saves it in the same transaction
+    /// (`persist::rekey_items`), then bumps `main`'s slice and the owner's. A move holding
+    /// `old`, out of a satellite or out of `main`, holds `new` instead, as does its pending
+    /// target's incoming item, so the item lands at `new` wherever the move ends. A failed
+    /// write changes nothing. When another satellite holds `new`, the remapped item is closed
+    /// instead ([`Locked::close_item`]'s drop; out of `main`, only its move ends) and the
+    /// outcome names the holder, for the caller to focus once the lock is released. Also
+    /// returns the windows to destroy then.
+    pub fn remap_item(
+        &mut self,
+        host: &impl WindowHost,
+        old: &ItemKey,
+        new: &ItemKey,
+    ) -> Result<(RemapOutcome, Vec<String>), String> {
+        if old == new {
+            return Ok((RemapOutcome::Remapped, vec![]));
+        }
+        let owner = Locked::item_owner(self, old);
+        let moving = Iterator::any(&mut MoveBook::keys(&self.state.moves), |k| k == old);
+        if owner == MAIN_LABEL && !moving {
+            return Ok((RemapOutcome::NotHeld, vec![]));
+        }
+        let holder = Locked::item_owner(self, new);
+        if holder != MAIN_LABEL {
+            // Out of `main`, the item is `main`'s tab: only its move ends here.
+            let destroy = if owner == MAIN_LABEL {
+                moves::drop_move_locked(self, old)
+            } else {
+                Locked::drop_held_item(self, host, &owner, old)?
+            };
+            return Ok((RemapOutcome::Collision { label: holder }, destroy));
+        }
+        let rekey: BTreeMap<ItemKey, ItemKey> =
+            Iterator::collect(std::iter::once((old.clone(), new.clone())));
+        if let Err(e) = super::persist::rekey_items(self, &rekey) {
+            return Err(format!("remap of {} not saved: {e}", old.id));
+        }
+        // `main` holds no items in its entry: out of `main`, only the move is rekeyed.
+        if owner != MAIN_LABEL {
+            if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, &*owner) {
+                BTreeSet::remove(&mut e.items, old);
+                BTreeSet::insert(&mut e.items, new.clone());
+            }
+        }
+        let targets = Locked::rekey_incoming(self, &rekey);
+        MoveBook::rekey(&mut self.state.moves, &rekey);
+        State::bump_slice(&mut self.state, host, MAIN_LABEL);
+        if owner != MAIN_LABEL {
+            State::bump_slice(&mut self.state, host, &owner);
+        }
+        for label in &targets {
+            State::bump_slice(&mut self.state, host, label);
+        }
+        Ok((RemapOutcome::Remapped, vec![]))
+    }
+
+    /// Each pending target's incoming item with an old key of `rekeys` takes its new key.
+    /// Returns those targets.
+    fn rekey_incoming(&mut self, rekeys: &BTreeMap<ItemKey, ItemKey>) -> Vec<String> {
+        let mut targets: Vec<String> = vec![];
+        for (_, e) in &mut self.state.entries {
+            if let Some(incoming) = Option::as_mut(&mut e.incoming) {
+                if let Some(new) = rekeys.get(&incoming.key) {
+                    incoming.key = new.clone();
+                    targets.push(e.label.clone());
+                }
+            }
+        }
+        targets
+    }
+
+    /// A rename of `old_team` (folder `old_name`) to `new_team` (folder `new_name`): every
+    /// satellite item, pending target's incoming item, move and `returning` entry of the team
+    /// takes its rekeyed key ([`ItemKey::rekeyed_team`]), saved in one transaction
+    /// (`persist::rekey_items`) before anything changes in memory. Then `main`'s slice is sent,
+    /// then each changed satellite's. A failed write changes nothing. Returns `main`'s slice,
+    /// for `main` to apply before it rekeys its own state.
+    pub fn rekey_team(
+        &mut self,
+        host: &impl WindowHost,
+        old_team: &str,
+        new_team: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<WindowSlice, String> {
+        let rekey = |key: &ItemKey| ItemKey::rekeyed_team(key, new_team, old_name, new_name);
+        let mut pairs: BTreeMap<ItemKey, ItemKey> = BTreeMap::new();
+        let mut changed: Vec<String> = vec![];
+        let add = |pairs: &mut BTreeMap<ItemKey, ItemKey>, key: &ItemKey| {
+            if key.team == old_team {
+                pairs.entry(key.clone()).or_insert_with(|| rekey(key));
+            }
+        };
+        for (_, e) in &self.state.entries {
+            let incoming = Option::map(Option::as_ref(&e.incoming), |i| &i.key);
+            let held = Iterator::any(&mut BTreeSet::iter(&e.items), |k| k.team == old_team);
+            if held || Option::is_some_and(incoming, |k| k.team == old_team) {
+                changed.push(e.label.clone());
+            }
+            for key in BTreeSet::iter(&e.items) {
+                add(&mut pairs, key);
+            }
+            if let Some(key) = incoming {
+                add(&mut pairs, key);
+            }
+        }
+        for key in MoveBook::keys(&self.state.moves) {
+            add(&mut pairs, key);
+        }
+        for owed in super::persist::returning_owed(self) {
+            add(&mut pairs, &owed.key);
+        }
+        if <BTreeMap<ItemKey, ItemKey>>::is_empty(&pairs) {
+            return State::slice(&self.state, MAIN_LABEL);
+        }
+        if let Err(e) = super::persist::rekey_items(self, &pairs) {
+            return Err(format!("team rename of {old_team} not saved: {e}"));
+        }
+        for (_, e) in &mut self.state.entries {
+            e.items = Iterator::collect(Iterator::map(BTreeSet::iter(&e.items), |k| {
+                Option::unwrap_or_else(<Option<&ItemKey>>::cloned(pairs.get(k)), || k.clone())
+            }));
+        }
+        Locked::rekey_incoming(self, &pairs);
+        MoveBook::rekey(&mut self.state.moves, &pairs);
+        if !<[String]>::is_empty(&changed) {
+            State::bump_slice(&mut self.state, host, MAIN_LABEL);
+            for label in &changed {
+                State::bump_slice(&mut self.state, host, label);
+            }
+        }
+        State::slice(&self.state, MAIN_LABEL)
+    }
+
+    /// Every satellite-held key whose team `gone` says is gone, sorted.
+    fn keys_of_teams(&self, gone: impl Fn(&str) -> bool) -> Vec<ItemKey> {
+        let mut keys: Vec<ItemKey> = vec![];
+        for (_, e) in &self.state.entries {
+            for key in BTreeSet::iter(&e.items) {
+                if gone(&key.team) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        keys.sort();
+        keys
+    }
+
+    /// Closes the satellite item `key`: it leaves its entry and the saved file
+    /// (`persist::drop_item`) in one transaction, and the satellite stays open, empty. A move
+    /// holding `key`, out of a satellite or out of `main`, ends with it
+    /// ([`moves::drop_move_locked`]), so its commit puts nothing back. `main` or the owner may
+    /// close it; any other window is refused. Returns whether a satellite held it, and the
+    /// windows to destroy once the lock is released.
+    pub fn close_item(
+        &mut self,
+        host: &impl WindowHost,
+        caller: &str,
+        key: &ItemKey,
+    ) -> Result<(bool, Vec<String>), String> {
+        let owner = Locked::item_owner(self, key);
+        if caller != MAIN_LABEL && caller != owner {
+            return Err(format!("{caller} cannot close an item of {owner}"));
+        }
+        if owner == MAIN_LABEL {
+            return Ok((false, moves::drop_move_locked(self, key)));
+        }
+        let destroy = Locked::drop_held_item(self, host, &owner, key)?;
+        Ok((true, destroy))
+    }
+
+    /// Drops `key` from the file, then from `owner`'s entry and any move holding it, and
+    /// bumps `main` and `owner`. Returns the windows to destroy once the lock is released.
+    fn drop_held_item(
+        &mut self,
+        host: &impl WindowHost,
+        owner: &str,
+        key: &ItemKey,
+    ) -> Result<Vec<String>, String> {
+        if let Err(e) = super::persist::drop_item(self, key) {
+            return Err(format!("close of {} not saved: {e}", key.id));
+        }
+        if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, owner) {
+            BTreeSet::remove(&mut e.items, key);
+        }
+        let destroy = moves::drop_move_locked(self, key);
+        State::bump_slice(&mut self.state, host, MAIN_LABEL);
+        State::bump_slice(&mut self.state, host, owner);
+        Ok(destroy)
+    }
+
+    /// Makes the next `reassign_item` fail.
+    #[cfg(test)]
+    pub fn fail_next_reassign(&mut self) {
+        self.state.fail_next_reassign = true;
     }
 
     pub fn book(&mut self) -> &mut MoveBook {
@@ -524,6 +759,8 @@ impl WindowRegistry {
                 sink: Sink(sink),
                 frozen: None,
                 notices: Vec::new(),
+                #[cfg(test)]
+                fail_next_reassign: false,
             }),
         }
     }
@@ -646,6 +883,86 @@ impl WindowRegistry {
         self.reassign_item(host, key, MAIN_LABEL)
     }
 
+    /// [`Locked::remap_item`], then, outside the lock, the windows it left are destroyed and
+    /// the holder is focused on a collision.
+    pub fn remap_item(
+        &self,
+        host: &impl MoveHost,
+        old: &ItemKey,
+        new: &ItemKey,
+    ) -> Result<RemapOutcome, String> {
+        let mut locked = self.locked();
+        let (outcome, destroy) = Locked::remap_item(&mut locked, host, old, new)?;
+        drop(locked);
+        moves::destroy_after(host, destroy);
+        if let RemapOutcome::Collision { label } = &outcome {
+            WindowHost::focus(host, label);
+        }
+        Ok(outcome)
+    }
+
+    /// [`Locked::rekey_team`].
+    pub fn rekey_team(
+        &self,
+        host: &impl WindowHost,
+        old_team: &str,
+        new_team: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<WindowSlice, String> {
+        Locked::rekey_team(
+            &mut WindowRegistry::locked(self),
+            host,
+            old_team,
+            new_team,
+            old_name,
+            new_name,
+        )
+    }
+
+    /// The teams `teams` (team keys) were deleted: every satellite item of theirs goes back to
+    /// `main` as `removed_team` ([`returns::return_by_kind_locked`]), so `main` opens none of
+    /// them and posts one notice per team. The satellites stay open. Sends nothing when no
+    /// satellite holds one. Returns the keys.
+    pub fn team_removed(&self, host: &impl MoveHost, teams: &[String]) -> Vec<ItemKey> {
+        self.return_removed(host, |team| {
+            Iterator::any(&mut <[String]>::iter(teams), |t| t == team)
+        })
+    }
+
+    /// The context repo of `org_slug` was detached: [`WindowRegistry::team_removed`] for
+    /// every team of the org (team keys `{org_slug}:...`).
+    pub fn team_removed_in_org(&self, host: &impl MoveHost, org_slug: &str) -> Vec<ItemKey> {
+        self.return_removed(host, |team| {
+            Option::is_some_and(str::strip_prefix(team, org_slug), |rest| {
+                str::starts_with(rest, ':')
+            })
+        })
+    }
+
+    fn return_removed(&self, host: &impl MoveHost, gone: impl Fn(&str) -> bool) -> Vec<ItemKey> {
+        let mut locked = WindowRegistry::locked(self);
+        let keys = Locked::keys_of_teams(&locked, gone);
+        if !<[ItemKey]>::is_empty(&keys) {
+            returns::return_by_kind_locked(host, &mut locked, &keys, ReturnReason::RemovedTeam);
+        }
+        keys
+    }
+
+    /// [`Locked::close_item`], then the windows it left are destroyed, outside the lock.
+    pub fn close_item(
+        &self,
+        host: &impl MoveHost,
+        caller: &str,
+        key: &ItemKey,
+    ) -> Result<bool, String> {
+        let mut locked = WindowRegistry::locked(self);
+        let (held, destroy) = Locked::close_item(&mut locked, host, caller, key)?;
+        drop(locked);
+        moves::destroy_after(host, destroy);
+        Ok(held)
+    }
+
     /// Focuses the satellite that owns `key`; a no-op for a key `main` owns. Returns the
     /// focused label.
     pub fn focus_owner(&self, host: &impl WindowHost, key: &ItemKey) -> Option<String> {
@@ -733,6 +1050,24 @@ pub(crate) mod test_host {
                 .borrow_mut()
                 .push(Effect::Focused(label.to_owned()));
         }
+    }
+
+    /// Slices and focus only: its windows exist, and it sends no event, makes or destroys
+    /// no window and arms no timer.
+    impl MoveHost for Recorder {
+        fn send_event(&self, _: &str, _: &str, _: serde_json::Value) {}
+
+        fn window_exists(&self, _: &str) -> bool {
+            true
+        }
+
+        fn create_window(&self, _: &str) -> Result<(), String> {
+            Ok(())
+        }
+
+        fn destroy_window(&self, _: &str) {}
+
+        fn schedule(&self, _: u64, _: super::moves::MoveTimer) {}
     }
 }
 
@@ -1308,5 +1643,748 @@ mod focus {
         host.clear();
         assert_eq!(reg.focus_owner(&host, &key("a.md")), None);
         assert!(host.effects.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod remap {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::moves;
+    use crate::windows::persist::bench::*;
+    use crate::windows::persist::KillPoint;
+
+    fn labels(host: &Recorder) -> Vec<String> {
+        host.sent_to().into_iter().map(|(l, _)| l).collect()
+    }
+
+    #[test]
+    fn a_satellite_key_is_rekeyed_and_persisted_in_one_transaction() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2]);
+        assert_eq!(
+            sink.write_count(),
+            n + 2,
+            "one write: its .bak and the file"
+        );
+        assert_eq!(
+            labels(&host),
+            vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]
+        );
+        assert!(host.focused().is_empty());
+    }
+
+    #[test]
+    fn a_main_owned_key_is_not_held_and_nothing_changes() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("b.md")])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert_eq!(
+            reg.remap_item(&host, &tab("a.md"), &tab("a2.md")).unwrap(),
+            RemapOutcome::NotHeld
+        );
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_rename_during_a_move_into_main_rewrites_the_pending_key_and_persists_it() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &a, MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2.clone()]);
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), MAIN_LABEL);
+        let returned = rec.returned();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(
+            returned[0]["items"],
+            serde_json::json!([a2]),
+            "main opens the new path"
+        );
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_rename_during_a_move_into_a_new_window_commits_the_new_key_there() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, target } =
+            moves::move_item(&rec, &reg, "pane-1", &a, moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        let incoming = reg.get_slice(MAIN_LABEL, &target).unwrap().incoming;
+        assert_eq!(incoming.map(|i| i.key), Some(a2.clone()));
+        moves::window_ready(&rec, &reg, &target).unwrap();
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), target);
+        assert_eq!(held(&sink.file(), "A")[target.as_str()], vec![a2]);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_rename_during_a_move_out_of_main_commits_the_new_key_in_the_target() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2]);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_rename_onto_a_held_key_during_a_move_out_of_main_ends_only_the_move() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, rec) = live(
+            &sink,
+            &[("pane-1", None, &[]), ("pane-2", None, &[b.clone()])],
+        );
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert_eq!(
+            reg.remap_item(&Recorder::default(), &a, &b).unwrap(),
+            RemapOutcome::Collision {
+                label: "pane-2".into()
+            }
+        );
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        let file = sink.file();
+        assert_eq!(everywhere(&file, "A"), vec![b.clone()]);
+        assert_eq!(held(&file, "A")["pane-2"], vec![b]);
+    }
+
+    #[test]
+    fn the_replies_are_camel_case() {
+        let json = serde_json::to_value(RemapOutcome::Collision {
+            label: "pane-2".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"status": "collision", "label": "pane-2"})
+        );
+        let json = serde_json::to_value(RemapOutcome::NotHeld).unwrap();
+        assert_eq!(json, serde_json::json!({"status": "notHeld"}));
+    }
+
+    #[test]
+    fn a_failed_write_changes_nothing_and_sends_no_slice() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(reg.remap_item(&host, &a, &a2).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(reg.owner(&a2), MAIN_LABEL);
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a]);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_returning_entry_under_the_old_key_is_rewritten() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        sink.put_file(&file_of(
+            3,
+            serde_json::json!({ "A": section(&[("pane-1", None, &[a.clone()])], &[(3, a.clone())]) }),
+        ));
+        let (reg, _) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![a2.clone()]);
+        assert_eq!(seqs(&file, "A"), vec![3], "the seq stays");
+        assert_eq!(held(&file, "A")["pane-1"], vec![a2]);
+    }
+
+    #[test]
+    fn a_kill_during_the_remap_write_boots_with_the_old_key_or_the_new() {
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        kill_rows(
+            || {
+                let sink = Fake::new("A");
+                let made = live(&sink, &[("pane-1", None, &[a.clone()])]);
+                (sink, made)
+            },
+            |(reg, _): &(WindowRegistry, Rec)| {
+                let _ = reg.remap_item(&Recorder::default(), &a, &a2);
+            },
+            |point, sink| {
+                let sink = sink.reboot("A");
+                let (_, rec, _) = launch(&sink);
+                let expected = if point == KillPoint::AfterRename {
+                    a2.clone()
+                } else {
+                    a.clone()
+                };
+                assert_eq!(boot_sent(&rec), vec![expected], "{point:?}");
+            },
+        );
+    }
+
+    #[test]
+    fn with_no_principal_nothing_is_written_and_the_rekey_stands() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.principal.lock().unwrap() = None;
+        let n = sink.write_count();
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        assert_eq!(sink.write_count(), n);
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(
+            labels(&host),
+            vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_new_key_another_satellite_holds_closes_the_remapped_item_and_focuses_the_holder() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, _) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[a.clone()]),
+                ("pane-2", None, &[b.clone()]),
+            ],
+        );
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &b).unwrap(),
+            RemapOutcome::Collision {
+                label: "pane-2".into()
+            }
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert_eq!(reg.owner(&b), "pane-2");
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the emptied satellite stays"
+        );
+        let file = sink.file();
+        assert!(!everywhere(&file, "A").contains(&a));
+        assert_eq!(held(&file, "A")["pane-2"], vec![b]);
+        assert_eq!(host.focused(), vec!["pane-2".to_owned()]);
+        assert!(!reg.is_locked());
+    }
+}
+
+#[cfg(test)]
+mod close_item {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::moves;
+    use crate::windows::persist::bench::*;
+
+    #[test]
+    fn main_closes_a_satellite_item_and_drops_it_from_the_file() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        assert!(reg.close_item(&host, MAIN_LABEL, &a).unwrap());
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the satellite stays open"
+        );
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+        let labels: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]);
+        let slice = reg.get_slice(MAIN_LABEL, "pane-1").unwrap();
+        assert!(
+            slice.items.is_empty(),
+            "the slice shows the empty placeholder"
+        );
+    }
+
+    #[test]
+    fn the_owner_may_close_its_own_item() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        assert!(reg.close_item(&Recorder::default(), "pane-1", &a).unwrap());
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+    }
+
+    #[test]
+    fn a_third_window_is_refused_and_nothing_changes() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, _) = live(
+            &sink,
+            &[("pane-1", None, &[a.clone()]), ("pane-2", None, &[b])],
+        );
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert!(reg.close_item(&host, "pane-2", &a).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_closes_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(reg.close_item(&host, MAIN_LABEL, &a).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_close_during_a_move_into_main_drops_the_move_so_its_commit_adds_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &a, MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert!(
+            <[serde_json::Value]>::is_empty(&rec.returned()),
+            "main gets nothing back"
+        );
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_close_during_a_move_into_a_new_window_drops_the_move_and_its_window() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, target } =
+            moves::move_item(&rec, &reg, "pane-1", &a, moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        assert!(!reg.locked().has_window(&target));
+        assert!(rec.fx.borrow().contains(&Fx::Destroyed(target.clone())));
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_close_during_a_move_out_of_main_drops_the_move_so_the_target_gets_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, MAIN_LABEL, &a, "pane-1", true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(!reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, MAIN_LABEL, &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_main_owned_key_closes_nothing() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("b.md")])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert!(!reg.close_item(&host, MAIN_LABEL, &tab("a.md")).unwrap());
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod rekey {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::moves;
+    use crate::windows::persist::bench::*;
+
+    fn of(kind: &str, team: &str, id: &str) -> ItemKey {
+        ItemKey {
+            kind: kind.into(),
+            team: team.into(),
+            id: id.into(),
+        }
+    }
+
+    fn old_tab() -> ItemKey {
+        of("tab", "acme:old", "/r/acme/old/content/a.md")
+    }
+
+    fn new_tab() -> ItemKey {
+        of("tab", "acme:new", "/r/acme/new/content/a.md")
+    }
+
+    fn rename(reg: &WindowRegistry, host: &impl WindowHost) -> Result<WindowSlice, String> {
+        reg.rekey_team(host, "acme:old", "acme:new", "old", "new")
+    }
+
+    #[test]
+    fn a_tab_and_a_tile_of_the_team_take_the_new_team_and_another_team_is_untouched() {
+        let sink = Fake::new("A");
+        let tile = of("tile", "acme:old", "agent:old/lead");
+        let other = of("tab", "acme:other", "/r/acme/old/content/a.md");
+        let (reg, _) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[old_tab(), tile.clone()]),
+                ("pane-2", None, &[other.clone()]),
+            ],
+        );
+        let host = Recorder::default();
+        rename(&reg, &host).unwrap();
+        let new_tile = of("tile", "acme:new", "agent:new/lead");
+        assert_eq!(reg.owner(&new_tab()), "pane-1");
+        assert_eq!(reg.owner(&new_tile), "pane-1");
+        assert_eq!(reg.owner(&old_tab()), MAIN_LABEL);
+        assert_eq!(reg.owner(&tile), MAIN_LABEL);
+        assert_eq!(reg.owner(&other), "pane-2", "another team keeps its key");
+        let file = sink.file();
+        let mut saved = held(&file, "A")["pane-1"].clone();
+        saved.sort();
+        let mut expected = vec![new_tab(), new_tile];
+        expected.sort();
+        assert_eq!(saved, expected);
+        assert_eq!(held(&file, "A")["pane-2"], vec![other]);
+        let labels: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn main_s_new_map_is_sent_before_the_reply_and_the_reply_is_that_slice() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let host = Recorder::default();
+        let reply = rename(&reg, &host).unwrap();
+        let sent = host.effects.borrow();
+        let Some(test_host::Effect::Sent(first)) = sent.first() else {
+            panic!("a slice was sent: {sent:?}");
+        };
+        assert_eq!(first.label, MAIN_LABEL);
+        assert_eq!(*first, reply);
+        let owners = reply.owners.expect("main's slice has the map");
+        assert_eq!(
+            owners.get(&new_tab().canonical()).map(String::as_str),
+            Some("pane-1")
+        );
+        assert!(!owners.contains_key(&old_tab().canonical()));
+    }
+
+    #[test]
+    fn a_key_in_a_pending_move_commits_under_the_new_key() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &old_tab(), MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        rename(&reg, &Recorder::default()).unwrap();
+        rec.clear();
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&new_tab()), MAIN_LABEL);
+        assert!(reg.locked().items_held_by("pane-1").is_empty());
+        let returned = rec.returned();
+        assert_eq!(returned.len(), 1, "{returned:?}");
+        assert_eq!(returned[0]["items"], serde_json::json!([new_tab()]));
+        assert_eq!(returning(&sink.file(), "A"), vec![new_tab()]);
+    }
+
+    #[test]
+    fn a_pending_target_s_incoming_key_is_rewritten() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let moves::MoveStart::Started { target, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &old_tab(), moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        rename(&reg, &Recorder::default()).unwrap();
+        let slice = reg.get_slice(MAIN_LABEL, &target).unwrap();
+        assert_eq!(slice.incoming.map(|i| i.key), Some(new_tab()));
+    }
+
+    #[test]
+    fn return_to_main_gives_back_the_new_key() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let host = Recorder::default();
+        rename(&reg, &host).unwrap();
+        assert!(reg.return_to_main(&host, &new_tab()).unwrap());
+        assert!(!reg.return_to_main(&host, &old_tab()).unwrap());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_keys_and_sends_nothing() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(rename(&reg, &host).is_err());
+        assert_eq!(reg.owner(&old_tab()), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old_tab()]);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_team_no_satellite_holds_changes_nothing_and_still_replies_with_main_s_slice() {
+        let sink = Fake::new("A");
+        let other = of("tab", "acme:other", "/r/acme/other/content/a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[other])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        let reply = rename(&reg, &host).unwrap();
+        assert_eq!(reply.label, MAIN_LABEL);
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod team_removed {
+    use super::*;
+    use crate::windows::persist::bench::*;
+
+    fn of(kind: &str, team: &str, id: &str) -> ItemKey {
+        ItemKey {
+            kind: kind.into(),
+            team: team.into(),
+            id: id.into(),
+        }
+    }
+
+    fn docs_tab() -> ItemKey {
+        of("tab", "acme:docs", "/r/acme/docs/content/a.md")
+    }
+
+    fn docs_tile() -> ItemKey {
+        of("tile", "acme:docs", "agent:docs/lead")
+    }
+
+    fn general_tab() -> ItemKey {
+        of("tab", "acme:general", "/r/acme/general/content/a.md")
+    }
+
+    #[test]
+    fn the_team_s_tab_and_tile_return_as_removed_team_and_another_team_s_key_stays() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(
+            &sink,
+            &[("pane-1", None, &[docs_tab(), docs_tile(), general_tab()])],
+        );
+        let returned = reg.team_removed(&rec, &["acme:docs".to_owned()]);
+        let mut expected = vec![docs_tab(), docs_tile()];
+        expected.sort();
+        assert_eq!(returned, expected);
+        assert_eq!(reg.owner(&docs_tab()), MAIN_LABEL);
+        assert_eq!(reg.owner(&docs_tile()), MAIN_LABEL);
+        assert_eq!(reg.owner(&general_tab()), "pane-1");
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the satellite stays open"
+        );
+        let events = rec.returned();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["reason"], "removed_team");
+        assert_eq!(events[0]["items"], serde_json::json!(expected));
+    }
+
+    #[test]
+    fn keys_in_two_satellites_return_in_one_event() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[docs_tab()]),
+                ("pane-2", None, &[docs_tile()]),
+            ],
+        );
+        assert_eq!(reg.team_removed(&rec, &["acme:docs".to_owned()]).len(), 2);
+        assert_eq!(rec.returned().len(), 1);
+    }
+
+    #[test]
+    fn a_team_no_satellite_holds_sends_nothing() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[general_tab()])]);
+        assert!(reg.team_removed(&rec, &["acme:docs".to_owned()]).is_empty());
+        assert!(rec.returned().is_empty());
+        assert_eq!(reg.owner(&general_tab()), "pane-1");
+    }
+
+    #[test]
+    fn a_detached_org_returns_every_team_s_keys_once_and_no_other_org_s() {
+        let sink = Fake::new("A");
+        let other_org = of("tab", "acme2:docs", "/r/acme2/docs/content/a.md");
+        let (reg, rec) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[docs_tab(), general_tab()]),
+                ("pane-2", None, &[other_org.clone()]),
+            ],
+        );
+        let mut expected = vec![docs_tab(), general_tab()];
+        expected.sort();
+        assert_eq!(reg.team_removed_in_org(&rec, "acme"), expected);
+        assert_eq!(reg.owner(&other_org), "pane-2");
+        assert!(reg.team_removed_in_org(&rec, "acme").is_empty(), "once");
+        let events = rec.returned();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["reason"], "removed_team");
+    }
+
+    #[test]
+    fn a_returned_key_is_journaled_for_main_to_confirm() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[docs_tab()])]);
+        reg.team_removed(&rec, &["acme:docs".to_owned()]);
+        assert_eq!(returning(&sink.file(), "A"), vec![docs_tab()]);
+        assert!(rec.returned()[0]["seqs"][0].is_u64());
+    }
+
+    /// The command and the MCP tool share one detach, which returns the org's keys after the
+    /// detach succeeds and before the attachments-changed event.
+    #[test]
+    fn the_shared_detach_returns_the_org_s_keys_for_the_command_and_the_mcp_tool() {
+        let detach = include_str!("../commands/context_attachments.rs");
+        let body = &detach[detach
+            .find("pub async fn detach_context_repository")
+            .expect("the shared detach")..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let after_detach = body
+            .find("context_attachments::detach(")
+            .expect("the detach");
+        let returns = body
+            .find("team_removed_in_org(")
+            .expect("the return of the org's keys");
+        let changed = body
+            .find("CONTEXT_ATTACHMENTS_CHANGED_EVENT")
+            .expect("the attachments-changed event");
+        assert!(after_detach < returns && returns < changed);
+        let mcp = include_str!("../mcp/handler.rs");
+        assert!(mcp.contains("commands::context_attachments::detach_context_repository("));
     }
 }

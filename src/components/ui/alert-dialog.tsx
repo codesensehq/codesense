@@ -4,6 +4,7 @@ import { AlertDialog as AlertDialogPrimitive } from "radix-ui";
 
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
+import { SheetOpen } from "@/shared/lib/open-sheets";
 import { ScopeGate } from "@/shared/lib/warm-scopes";
 
 function AlertDialog({ ...props }: React.ComponentProps<typeof AlertDialogPrimitive.Root>) {
@@ -57,6 +58,8 @@ function AlertDialogContent({
         )}
         {...props}
       >
+        {/* The tiles under it go inert while it is open. */}
+        <SheetOpen />
         {children}
       </AlertDialogPrimitive.Content>
     </AlertDialogPortal>

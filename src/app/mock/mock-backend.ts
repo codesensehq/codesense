@@ -119,8 +119,9 @@ export function createMockBackend(
     Object.assign(handlers, agentContextHandlers(state, events, handlers, search));
   // The left nav's demo world, opt-in (`?nav=demo`).
   if (isLeftNavDemo(search)) Object.assign(handlers, leftNavDemoHandlers(state, events, handlers));
-  // The perf baseline's 5,000-file nav (`?perf=nav5k`).
+  // The perf baseline's 5,000- and 100,000-file navs (`?perf=nav5k`, `?perf=nav100k`).
   if (isPerfWorld(search, "nav5k")) Object.assign(handlers, navPerfHandlers(handlers));
+  if (isPerfWorld(search, "nav100k")) Object.assign(handlers, navPerfHandlers(handlers, "nav100k"));
   if (isChatMediaWorld(search)) Object.assign(handlers, workspaceChatMediaHandlers(events));
   if (isGifComposerWorld(search)) Object.assign(handlers, gifComposerHandlers(events, search));
   Object.assign(handlers, navGitHandlers(search));

@@ -13,7 +13,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::ops::parse_op;
-use super::shape::{OwnerKind, SavedNode};
+use super::shape::{ClosedEntry, OwnerKind, SavedNode};
 use super::store::{GroupStore, StoreError, StoreWrite, Writer};
 use crate::commands::async_helpers::await_blocking;
 
@@ -25,11 +25,14 @@ pub struct GroupFileRef {
     pub id: String,
 }
 
-/// A file's head as `group_read` returns it; `tree` is null for a deleted file.
+/// A file's head as `group_read` returns it; `tree` is null for a deleted file. `closed` is what
+/// closed in it, newest last, and left out when nothing did.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GroupHead {
     pub rev: u64,
     pub tree: Option<SavedNode>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedEntry>,
 }
 
 /// What `group_commit` did: `{rev}` when the ops were written, `{conflict}` when nothing was.
@@ -56,7 +59,7 @@ pub fn read(store: &GroupStore, file: &GroupFileRef) -> Result<Option<GroupHead>
         return Err(StoreError::TilesOff.to_string());
     }
     let head = GroupStore::group_head(store, &file.id).map_err(|e| e.to_string())?;
-    Ok(head.map(|(rev, tree)| GroupHead { rev, tree }))
+    Ok(head.map(|(rev, tree, closed)| GroupHead { rev, tree, closed }))
 }
 
 /// `group_commit` on `store` from the window labelled `window`.

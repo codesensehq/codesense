@@ -6,7 +6,7 @@ import { isMainWindow } from "@/shared/lib/current-window";
 
 import { invoke } from "@tauri-apps/api/core";
 import type { WakeHistoryEntry } from "@/shared/lib/wake-events";
-import type { OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
+import type { ClosedEntry, OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ContextRepoInfo, LoadedOrg } from "@/shared/types";
 import type {
@@ -26,6 +26,7 @@ import type {
   ContextQueryResult,
 } from "@/shared/lib/context-query/types";
 import type { RunEvidence } from "@/shared/lib/run-evidence";
+import type { ItemKey } from "@/shared/windows/item-key";
 import type { SessionTranscript } from "@/shared/lib/session-transcript";
 
 // === SW-FX-64: renderer liveness ack (webview watchdog) ===
@@ -6087,10 +6088,12 @@ export interface GroupFileRef {
   owner: OwnerKind;
   id: string;
 }
-/** A group file's head: `tree` is null once the file is deleted. */
+/** A group file's head: `tree` is null once the file is deleted. `closed` is what closed in it,
+ *  newest last; left out when nothing did. */
 export interface GroupHead {
   rev: number;
   tree: SavedNode | null;
+  closed?: ClosedEntry[];
 }
 /**
  * A commit's reply. `collided` is set only when an agent's write touched the op's tiles: reload
@@ -10894,6 +10897,18 @@ export const windowReady = () => invoke<void>("window_ready");
 export const windowMainStateApplied = () =>
   invoke<{ notices: string[] }>("window_main_state_applied");
 
+/** A saved item still returning to `main`, with its journal seq. */
+export type ReturningEntry = { seq: number; key: ItemKey };
+
+/** The saved items still returning to `main`, each with its journal seq: the only seqs `main`
+ *  may confirm, each for its own item. Main-only. */
+export const windowReturning = () => invoke<ReturningEntry[]>("window_returning");
+
+/** Tells the registry `main` has saved the returned items of `seqs` in its own state, so
+ *  their journal entries go. Main-only. */
+export const windowConfirmMainFlush = (seqs: number[]) =>
+  invoke<void>("window_confirm_main_flush", { seqs });
+
 /** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
  *  that already holds `layoutRef`. */
 export const windowSetLayout = (label: string, layoutRef: string | null) =>
@@ -10906,6 +10921,40 @@ export const windowSetLayout = (label: string, layoutRef: string | null) =>
  *  owns it. */
 export const windowFocusOwner = (key: import("@/shared/windows/item-key").ItemKey) =>
   invoke<string | null>("window_focus_owner", { key });
+
+/** Follows `main`'s file-nav rename of the tab `oldId` of `team` to `newId` in the satellite
+ *  that holds it. Main-only. */
+export const windowRemapItem = (team: string, oldId: string, newId: string) =>
+  invoke<import("@/shared/windows/window-slice").RemapOutcome>("window_remap_item", {
+    team,
+    oldId,
+    newId,
+  });
+
+/** Rekeys every satellite item of the team `oldTeam` to `newTeam` (team keys; the names
+ *  rewrite the team folder in each id) and resolves to `main`'s new slice. Main-only. */
+export const windowRekeyTeam = (
+  oldTeam: string,
+  newTeam: string,
+  oldName: string,
+  newName: string,
+) =>
+  invoke<import("@/shared/windows/window-slice").WindowSlice>("window_rekey_team", {
+    oldTeam,
+    newTeam,
+    oldName,
+    newName,
+  });
+
+/** Gives every satellite item of the deleted teams `teams` (team keys) back to `main` as
+ *  `removed_team`; resolves to the keys. Main-only. */
+export const windowTeamRemoved = (teams: string[]) =>
+  invoke<import("@/shared/windows/item-key").ItemKey[]>("window_team_removed", { teams });
+
+/** Closes `key` in the satellite that holds it, which stays open. `main` or the owner may
+ *  call it. Resolves to whether a satellite held it. */
+export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<boolean>("window_close_item", { key });
 
 /** Moves `key` from this window to `to`: `"new"`, `"main"` or a window's label. */
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>

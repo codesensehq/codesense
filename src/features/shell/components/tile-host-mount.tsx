@@ -8,11 +8,12 @@
  *
  * Bodies come from the kinds below: the doc bodies (an HTML file's frame, a markdown file's
  * viewer) and the content kinds of `tileBodyKinds` (a dashboard, a story page, a diff, Notes, the
- * Inbox), and a terminal's. A terminal moved into a tile (a bare tab id or an `agent:` key) is its
- * one pane, `TerminalTabBody`, attached to the same PTY. A workspace leaf's id is a bare id too,
- * so it is matched first, by the workspaces the window has: it never reads as a tab id. A
- * workspace leaf stays in today's team view unless the mount is told to host workspace leaves
- * (`workspaceLeaves`); then its body is the workspace's terminal body, in the host.
+ * Inbox, an agent), and a shell's. A terminal moved into a tile (a bare tab id, or an `agent:` key
+ * through its agent body) is its one pane, `TerminalTabBody`, attached to the same PTY. A
+ * workspace leaf's id is a bare id too, so it is matched first, by the workspaces the window has:
+ * it never reads as a tab id. A workspace leaf stays in today's team view unless the mount is
+ * told to host workspace leaves (`workspaceLeaves`); then its body is the workspace's terminal
+ * body, in the host.
  *
  * A doc key names its org, so a doc body resolves its file against that org's root, and two
  * orgs' trees that each hold a team of one name show two docs. A content body keeps the place it
@@ -45,8 +46,8 @@ import {
 
 import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
+import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
-import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -54,8 +55,11 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
-import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
+import {
+  TileFocusFrame,
+  TileTabFrame,
+  TileTabsContext,
+} from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
   tileGridWidth,
@@ -67,18 +71,26 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
+import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
+import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
+import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
+import { TileDragLayer } from "./tile-drag-layer";
+import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
 /** The window's pins. Empty until pins reach the window. */
@@ -188,16 +200,14 @@ const terminalSkeleton = (
   <div data-tile-skeleton="terminal" className="h-full w-full bg-muted/40" />
 );
 
-/** A terminal moved into a tile: a shell key is its tab id; an agent key names its handle, whose
- *  running session the session list gives. It shows only a session of the team whose tree its
- *  tile was in when it first mounted (a team switch keeps it, hidden): a key in one team's tile
- *  never shows another team's terminal. Nothing renders until the session's tab is known. */
+/** A shell moved into a tile: its key is its tab id. It shows only a session of the team whose
+ *  tree its tile was in when it first mounted (a team switch keeps it, hidden): a key in one
+ *  team's tile never shows another team's terminal. Nothing renders until the session's tab is
+ *  known. An agent's body is its kind's (`tile-body-kinds.tsx`). */
 function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const onScreen = useContext(LeavesContext).teamKey;
   const [tileTeam] = useState(onScreen);
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const tabId =
-    tileKindOf(tileKey) === "agent" ? (runningSessionOfAgentKey(tileKey, rows) ?? "") : tileKey;
+  const tabId = tileKey;
   const teamKey = useSessionTeamKey(tabId);
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
@@ -211,10 +221,7 @@ const KINDS: readonly BodyKind[] = [
     skeleton: docSkeleton,
   },
   {
-    matches: (key) => {
-      const kind = tileKindOf(key);
-      return kind === "shell" || kind === "agent";
-    },
+    matches: (key) => tileKindOf(key) === "shell",
     Body: TerminalLeafBody,
     skeleton: terminalSkeleton,
   },
@@ -259,8 +266,9 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
  *  picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
-  // A workspace draws its own bar and tabs.
-  if (!kind || kind === WORKSPACE_KIND) return <>{children}</>;
+  if (!kind) return <>{children}</>;
+  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
+  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -343,6 +351,8 @@ export function useTilesFlag(): boolean | null {
       const enabled = await tilesEnabled();
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
+      // And the tile keys: no key reaches a tile before they know the flag.
+      if (enabled) await readTileKeysFlag();
       // A tile's terminals leave the strip and tray only while tiles are on.
       if (enabled) applyLayout({ kind: "tiles", on: true });
       ready = { boot, on: enabled };
@@ -394,7 +404,23 @@ function ActiveTeamHost({
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
-  const { view: tabs, reportBadge } = useCellTabs(teamKey);
+  const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // Keyboard focus in a tile focuses it; its frames draw the focus edge.
+  useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
+  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
+  // The tiles are the window's `main` and an F6 stop, inert under an open sheet.
+  const landmarkRef = useLandmark("tiles");
+  const label = useViewerStore((s) => tilesLandmarkLabel(s, teamKey));
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => (hostEl ? inertUnderSheets(hostEl) : undefined), [hostEl]);
+  const hostRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      landmarkRef(el);
+      setHostEl(el);
+    },
+    [landmarkRef],
+  );
   const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
@@ -412,6 +438,8 @@ function ActiveTeamHost({
     }),
     [teamKey, workspaces, workspaceLeaves],
   );
+  // A drag over one team's tiles ends when another team shows.
+  useEffect(() => cancelTileDrag, [teamKey]);
   const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[]) => {
@@ -423,10 +451,16 @@ function ActiveTeamHost({
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
     <div
+      ref={hostRef}
+      role="main"
+      aria-label={label}
       data-tile-host-mount=""
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <TiledTerminalReconcile />
+      <TileDragLayer />
+      {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
+      <AgentTileStopHost />
       <PlaceContext.Provider value={place}>
         <LeavesContext.Provider value={leaves}>
           <DocBadgeContext.Provider value={reportBadge}>

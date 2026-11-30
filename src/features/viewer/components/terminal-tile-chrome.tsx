@@ -12,7 +12,7 @@ import {
 import { useTabAgentLook } from "@/features/viewer/hooks/use-tab-agent-look";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { isFleetAgent } from "@/features/viewer/lib/agent-rows";
-import { useAgentStop } from "./agent-stop-dialog";
+import { OFFLINE_STOP_REASON, useAgentStop } from "./agent-stop-dialog";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { RemindPopover } from "./remind-popover";
 import { WorkspaceMachineMark } from "@/features/machines/components/machine-location-badge";
@@ -792,7 +792,7 @@ export function TerminalTileChrome({
         onStopAgent={menuAgent ? () => requestStop(menuAgent) : undefined}
         stopAgentDisabledReason={
           menuTab?.origin?.offlineSince !== undefined
-            ? "This machine is offline: the agent can be stopped once it reconnects."
+            ? OFFLINE_STOP_REASON
             : menuTabEnded || (menuAgent && !menuAgent.alive)
               ? "This session has ended."
               : undefined

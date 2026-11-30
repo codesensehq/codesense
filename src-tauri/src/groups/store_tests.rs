@@ -1596,3 +1596,255 @@ fn the_pins_file_is_not_listed_as_a_group() {
         Err(StoreError::InvalidId(_))
     ));
 }
+
+#[test]
+fn a_files_closes_load_capped_and_ride_along_with_every_write() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    assert_eq!(s.commit("main", 0, put(leaf("ws-1"))), Ok(1));
+    let tab = |n: usize| serde_json::json!({"kind": "tab", "tileKey": "ws-1", "index": n, "tab": "doc:acme:core/a.md"});
+    let mut closed: Vec<serde_json::Value> = (0..CLOSED_KEPT + 2).map(tab).collect();
+    // Not the shape: dropped, and the file still reads.
+    closed.push(serde_json::json!({"kind": "tile"}));
+    let stored = serde_json::json!({
+        "version": 2,
+        "owner": "group",
+        "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": closed
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = s.load("main").unwrap().file;
+    assert_eq!(
+        loaded.closed.len(),
+        CLOSED_KEPT,
+        "the oldest past the cap are dropped"
+    );
+    let oldest = serde_json::from_value::<ClosedEntry>(tab(2)).unwrap();
+    assert_eq!(loaded.closed.first(), Some(&oldest));
+
+    assert_eq!(s.commit("main", 1, put(leaf("ws-2"))), Ok(2));
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        loaded.closed,
+        "a put keeps them"
+    );
+    s.write("main", by(window("main"), 2, vec![place("ws-3")]))
+        .unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        loaded.closed,
+        "a kit-op write keeps them"
+    );
+}
+
+#[test]
+fn a_file_with_no_closes_writes_no_closed_key() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    assert_eq!(s.commit("main", 0, put(leaf("ws-1"))), Ok(1));
+    let bytes = std::fs::read(file_of(tmp.path(), "main")).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        json.get("closed").is_none(),
+        "an older build still reads it"
+    );
+}
+
+#[test]
+fn a_closed_entry_keeps_with_a_key_it_does_not_hold_in_it_or_its_place() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    scratch_space::open_group_space(tmp.path(), &me(), ORG, true).unwrap();
+    let place = serde_json::json!({"parent": [], "index": 0, "axis": "row", "sizes": [50, 50]});
+    let tile = serde_json::json!({"kind": "tile", "tileKey": "ws-2", "tabs": ["ws-2"], "active": "ws-2", "place": place});
+    let mut extra = tile.clone();
+    extra["extra"] = serde_json::json!(1);
+    let mut extra_in_place = tile.clone();
+    extra_in_place["place"]["extra"] = serde_json::json!(1);
+    let stored = serde_json::json!({
+        "version": 2,
+        "owner": "group",
+        "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": [extra, extra_in_place]
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+
+    let entry = serde_json::from_value::<ClosedEntry>(tile).unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        vec![entry.clone(), entry],
+        "both are kept, the key they don't hold ignored"
+    );
+}
+
+fn closed_tile(id: &str, index: u32) -> serde_json::Value {
+    serde_json::json!({
+        "kind": "tile", "tileKey": id, "tabs": [id], "active": id,
+        "place": {"parent": [], "index": index, "axis": "row", "sizes": [50, 50]}
+    })
+}
+
+fn entry(value: &serde_json::Value) -> ClosedEntry {
+    serde_json::from_value(value.clone()).unwrap()
+}
+
+/// A close and its reopen each go in one write with their tree op: the entry is remembered with
+/// the close and dropped as the tile comes back where it was.
+#[test]
+fn a_close_remembers_its_entry_and_the_reopen_puts_it_back() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    let main = by(window("main"), 0, vec![place("ws-1"), place("ws-2")]);
+    s.write("main", main).unwrap();
+    let ws2 = closed_tile("ws-2", 1);
+    let close = vec![
+        op(serde_json::json!({"op": "closeToNeighbour", "leafId": "ws-2"})),
+        op(serde_json::json!({"op": "remember", "entry": ws2})),
+    ];
+    s.write("main", by(window("main"), 1, close)).unwrap();
+    let closed = s.load("main").unwrap().file;
+    assert_eq!(closed.closed, vec![entry(&ws2)]);
+    assert_eq!(closed.root, Some(leaf("ws-1")));
+
+    let reopen = op(serde_json::json!({"op": "reopen", "entry": ws2, "leafId": "ws-2"}));
+    s.write("main", by(window("main"), 2, vec![reopen]))
+        .unwrap();
+    let back = s.load("main").unwrap().file;
+    assert_eq!(back.closed, vec![]);
+    assert!(matches!(
+        back.root,
+        Some(SavedNode::Split { ref children, .. }) if children == &[leaf("ws-1"), leaf("ws-2")]
+    ));
+}
+
+/// Another window closes something between a window's read and its reopen: the reopen is rebased
+/// onto that head and drops the entry it names, so the other window's close is still there.
+#[test]
+fn a_reopen_rebased_past_another_windows_close_drops_its_own_entry() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    s.write(
+        "main",
+        by(
+            window("main"),
+            0,
+            vec![place("ws-1"), place("ws-2"), place("ws-3")],
+        ),
+    )
+    .unwrap();
+    let ws2 = closed_tile("ws-2", 1);
+    let ws3 = closed_tile("ws-3", 1);
+    let close = |id: &str, e: &serde_json::Value| {
+        vec![
+            op(serde_json::json!({"op": "closeToNeighbour", "leafId": id})),
+            op(serde_json::json!({"op": "remember", "entry": e})),
+        ]
+    };
+    s.write("main", by(window("main"), 1, close("ws-2", &ws2)))
+        .unwrap();
+    // The other window closes ws-3 at rev 3; this one still holds rev 2.
+    s.write("main", by(window("other"), 2, close("ws-3", &ws3)))
+        .unwrap();
+    let reopen = op(serde_json::json!({"op": "reopen", "entry": ws2, "leafId": "ws-2"}));
+    assert_eq!(
+        s.write("main", by(window("main"), 2, vec![reopen]))
+            .map(|p| p.rev),
+        Ok(4)
+    );
+    let head = s.load("main").unwrap().file;
+    assert_eq!(
+        head.closed,
+        vec![entry(&ws3)],
+        "the other window's close is kept"
+    );
+    let held = head.root.as_ref().map(leaf_ids_of).unwrap_or_default();
+    assert_eq!(held, ["ws-1", "ws-2"]);
+}
+
+fn leaf_ids_of(node: &SavedNode) -> Vec<String> {
+    match node {
+        SavedNode::Leaf { id, .. } => vec![id.clone()],
+        SavedNode::Split { children, .. } => children.iter().flat_map(leaf_ids_of).collect(),
+    }
+}
+
+/// A tab goes back into a tile with no tree change: the window sends the tab's own ref, and the
+/// write that drops its entry is placed.
+#[test]
+fn a_tab_reopen_as_the_window_sends_it_drops_its_entry() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    s.write("main", by(window("main"), 0, vec![place("ws-1")]))
+        .unwrap();
+    let tab = serde_json::json!({"kind": "tab", "tileKey": "ws-1", "index": 1, "tab": "ws-t"});
+    let remember = op(serde_json::json!({"op": "remember", "entry": tab}));
+    s.write("main", by(window("main"), 1, vec![remember]))
+        .unwrap();
+    assert_eq!(s.load("main").unwrap().file.closed, vec![entry(&tab)]);
+
+    let reopen = op(serde_json::json!({"op": "reopen", "entry": tab, "leafId": "ws-t"}));
+    assert_eq!(
+        s.write("main", by(window("main"), 2, vec![reopen]))
+            .map(|p| p.rev),
+        Ok(3)
+    );
+    let head = s.load("main").unwrap().file;
+    assert_eq!(head.closed, vec![]);
+    assert_eq!(head.root, Some(leaf("ws-1")));
+}
+
+/// An entry the store can't hold: a ref the leaf rule refuses is refused in an op and dropped from
+/// a file; tabs listed twice, a place past its sizes or a reopen of a ref the entry doesn't hold
+/// are refused as the op is read, and dropped from a file too.
+#[test]
+fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    s.write("main", by(window("main"), 0, vec![place("ws-1")]))
+        .unwrap();
+    let bad_ref = closed_tile("not a ref", 0);
+    let remember = op(serde_json::json!({"op": "remember", "entry": bad_ref}));
+    assert!(matches!(
+        s.write("main", by(window("main"), 1, vec![remember])),
+        Err(StoreError::InvalidOp(_))
+    ));
+    assert_eq!(s.load("main").unwrap().file.rev, 1, "nothing was written");
+
+    let mut duplicate_tabs = closed_tile("ws-2", 0);
+    duplicate_tabs["tabs"] = serde_json::json!(["ws-2", "ws-2"]);
+    let mut past_sizes = closed_tile("ws-2", 0);
+    past_sizes["place"]["index"] = serde_json::json!(2);
+    for bad in [&duplicate_tabs, &past_sizes] {
+        let remember = serde_json::json!({"op": "remember", "entry": bad});
+        assert!(crate::groups::ops::parse_op(&remember).is_err(), "{bad}");
+    }
+    let other =
+        serde_json::json!({"op": "reopen", "entry": closed_tile("ws-2", 0), "leafId": "ws-9"});
+    assert!(crate::groups::ops::parse_op(&other).is_err());
+
+    let stored = serde_json::json!({
+        "version": 2, "owner": "group", "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": [bad_ref, duplicate_tabs, past_sizes, closed_tile("ws-2", 0)]
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        vec![entry(&closed_tile("ws-2", 0))]
+    );
+}

@@ -88,6 +88,8 @@ type ReturnReason =
 export interface ItemsReturned {
   items: ItemKey[];
   reason: ReturnReason;
+  /** Each item's journal seq, parallel to `items`; `null` for an item with no entry. */
+  seqs: (number | null)[];
 }
 
 export interface HandOffAck {
@@ -103,3 +105,11 @@ export type MoveStart =
   | { status: "refused"; reason: MoveRefusal };
 
 export type AckOutcome = "committed" | "aborted" | "ignored";
+
+/** `window_remap_item`'s answer. `remapped` covers a move carrying the key: the move takes
+ *  the new key. `collision`: the satellite `label` already holds the new key; the remapped
+ *  item was closed and `label` focused. */
+export type RemapOutcome =
+  | { status: "remapped" }
+  | { status: "notHeld" }
+  | { status: "collision"; label: string };

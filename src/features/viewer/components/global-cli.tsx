@@ -6,11 +6,7 @@ import { readEpicRepos, setEpicRepos } from "@/tauri/commands";
 import { useInstanceCount } from "@/shared/hooks/use-instance-count";
 import { useTeamContentContext } from "@/shared/hooks/use-team-content-context";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
-import {
-  buildSyntheticRepoPathFromPrompt,
-  parseSyntheticRepoKey,
-  workspaceReposForTeam,
-} from "@/shared/lib/build-synthetic-repo";
+import { parseSyntheticRepoKey, workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { OwningScopeProvider, useMountedScopes } from "@/shared/lib/warm-scopes";
 import { isEpicShellWorkspace } from "@/shared/lib/workspace-predicates";
@@ -19,6 +15,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { TileHostMount, useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useLandmark } from "@/shared/tiling/landmarks";
 
 import {
   useActiveForegroundTileCount,
@@ -26,6 +23,7 @@ import {
   useOpeningWorkspaceId,
   useSoftClosedForTeam,
 } from "../lib/cli-workspace/store/terminal-selectors";
+import { useCliRepoPath } from "../hooks/use-cli-repo-path";
 import { CliDragStaleContext, useCliDragStale } from "../lib/cli-drag-scope";
 import { isTerminalColumnShown } from "../lib/terminal-column";
 import { resolveEpicCommandContext } from "../lib/epic-workspace-opener";
@@ -48,24 +46,6 @@ function useCliTeams(activeTeam: string | null): string[] {
   return useMemo(
     () => (activeTeam === null ? [] : warm.includes(activeTeam) ? warm : [...warm, activeTeam]),
     [warm, activeTeam],
-  );
-}
-
-/** The synthetic repo key rooting a team's terminals: its focused workspace's own repo (a
- *  slug-less epic workspace has none). */
-function useCliRepoPath(teamKey: string | null): string {
-  const activeWorkspaceId = useActiveWorkspaceId(teamKey ?? "");
-  const sourceRepoSlug = useViewerStore((s) =>
-    teamKey
-      ? s.workspaces[teamKey]?.find((w) => w.id === activeWorkspaceId)?.sourceRepoSlug
-      : undefined,
-  );
-  return useMemo(
-    () =>
-      teamKey && sourceRepoSlug
-        ? (buildSyntheticRepoPathFromPrompt({ teamKey, sourceRepoSlug }) ?? "")
-        : "",
-    [teamKey, sourceRepoSlug],
   );
 }
 
@@ -100,9 +80,14 @@ export function GlobalCli({
   // AC-20: capture-phase intercept of Cmd+Opt+] / Cmd+Opt+[ inside the CLI, so xterm.js doesn't
   // read them as escape sequences. One CLI, so one listener: each key runs once.
   useWorkspaceCycleIntercept(teamKey ? repoPath : null);
+  // An F6 stop while the section shows. A group, not a landmark: it holds the tiles' `main`.
+  const landmarkRef = useLandmark("cli", hostTiles);
 
   return (
     <div
+      ref={landmarkRef}
+      role="group"
+      aria-label="CLI workspace"
       // CLI_HOST_SELECTOR: the one host the CLI's focus checks and terminal scans are scoped to.
       data-xterm-host
       data-repo-path={repoPath}

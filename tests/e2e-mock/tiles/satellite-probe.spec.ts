@@ -39,6 +39,9 @@ test("a satellite probe reads a team file and hears it change @p0", async ({ pag
       read: "written after the probe loaded",
       push: "probe-read.txt",
       visibility: expect.stringMatching(/(^|,)true$/),
+      // When the iframe got its src, and when the host accepted the frame's ready.
+      frame: expect.stringMatching(/^\d{13}$/),
+      ready: expect.stringMatching(/^\d{13}$/),
       // When the viewer's frame first drew, which the real-app first-paint spec reads.
       painted: expect.stringMatching(/^\d{13}$/),
     });

@@ -35,6 +35,7 @@ import {
 import { closeAgentResult } from "@/features/viewer/components/agent-result-panel";
 import { isRunOutputFocused } from "@/features/viewer/components/agent-run-output-host";
 import { closeActiveTerminalTab } from "@/features/viewer/lib/terminal-close";
+import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
 import { useMcpActions } from "@/shared/hooks/use-mcp-actions";
 import { useRightPaneMenuSync } from "@/features/shell/right-pane/panel-menu";
 import { useDashboardCommandsSync } from "@/features/dashboard/lib/dashboard-commands";
@@ -683,6 +684,12 @@ function App() {
         if (isRunOutputFocused()) {
           e.preventDefault();
           closeAgentResult();
+          return;
+        }
+
+        // With tiles on, a tile with keyboard focus closes its shown tab.
+        if (closeFocusedTab()) {
+          e.preventDefault();
           return;
         }
 

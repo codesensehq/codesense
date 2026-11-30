@@ -20,6 +20,10 @@
  * and applies a newer head to that layout's slice alone, with its pending resizes on top. A
  * head the window already shows changes nothing in the store, so no mounted tile re-renders.
  *
+ * Each file also keeps what closed in it (`closedOf`), so ⇧⌘T reopens it where it was. The keys
+ * save a close and its reopen with `saveLayout`'s `closes` ops, in the same commit as their tree
+ * op, and `closedOf` shows them at once, before the commit's reply.
+ *
  * With the flag on, `app-state.json` keeps the roots it held at launch as a read-only fallback:
  * `savedRoot` hands them back to the store's persist, so its bytes for them never change. With
  * the flag off nothing here reads or writes a group file, and `app-state.json` saves the layout
@@ -29,7 +33,7 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
-import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
+import { applyClosed, applyKitOp, KIT_OP_FAILED, kitOpProblem } from "@/shared/tiling/apply-kit-op";
 import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
@@ -38,6 +42,7 @@ import {
   type MosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
+import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import { groupCommit, groupRead, type GroupFileRef } from "@/tauri/commands";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
@@ -155,7 +160,24 @@ interface LayoutFile {
   /** Coalesced resizes by split path, sent in the order first seen. */
   pending: Map<string, KitOp>;
   timer: ReturnType<typeof setTimeout> | null;
+  /** What closed, newest last, as the head holds it. */
+  closed: readonly ClosedEntry[];
+  /** Closed-list ops saved but not yet settled, shown on top of `closed`. */
+  unsent: KitOp[];
 }
+
+const CLOSED_OPS: ReadonlySet<KitOp["op"]> = new Set(["remember", "forget", "reopen"]);
+
+/** The closed entries a head holds; one the window can't read is left out. */
+function closedOfHead(value: unknown): readonly ClosedEntry[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter(
+    (entry): entry is ClosedEntry => kitOpProblem({ op: "remember", entry }) === null,
+  );
+}
+
+const foldClosed = (closed: readonly ClosedEntry[], ops: readonly KitOp[]) =>
+  ops.reduce(applyClosed, closed);
 
 let files = new Map<string, LayoutFile>();
 let lane: Promise<void> = Promise.resolve();
@@ -210,9 +232,13 @@ export function groupFilesOwnRoots(): boolean {
 }
 
 /** Runs `step` after every step before it, so ops reach a file in the order they were made. */
-function inLane(step: () => Promise<void>): Promise<void> {
-  lane = lane.then(step).catch((error) => console.error("group commit failed", error));
-  return lane;
+function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
+  const run = lane.then(step);
+  lane = run.then(
+    () => {},
+    (error) => console.error("group commit failed", error),
+  );
+  return run.catch(() => undefined);
 }
 
 const targetKey = (t: LayoutTarget) =>
@@ -223,6 +249,7 @@ async function readHead(f: LayoutFile): Promise<void> {
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
+  f.closed = closedOfHead(head?.closed);
 }
 
 async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
@@ -238,6 +265,8 @@ async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
     shown: null,
     pending: new Map(),
     timer: null,
+    closed: [],
+    unsent: [],
   };
   await readHead(f);
   files.set(key, f);
@@ -277,7 +306,7 @@ function reshow(f: LayoutFile, before: MosaicNode | null): void {
 async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> {
   if (row && "unreadable" in row) return;
   const before = f.shown;
-  const file = row?.file as { rev: number; root: unknown } | undefined;
+  const file = row?.file as { rev: number; root: unknown; closed?: unknown } | undefined;
   if (!file) {
     if (f.rev === 0) return;
     await readHead(f);
@@ -285,6 +314,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     if (file.rev <= f.rev) return;
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
+    f.closed = closedOfHead(file.closed);
   }
   reshow(f, before);
 }
@@ -340,23 +370,33 @@ function show(f: LayoutFile) {
 
 /** Sends `ops` on the file's rev and settles the reply. A commit that throws re-reads the
  *  head and shows it, so the next save goes out on a rev the store holds. */
-async function commit(f: LayoutFile, ops: KitOp[]): Promise<void> {
+/**
+ * What became of a save: `placed` as sent, on the rev the window held, so the file holds what the
+ * screen showed; `replayed` on a newer head, so where it landed is the head's to say; `dropped`,
+ * the head shown without it.
+ */
+export type Placed = "placed" | "replayed" | "dropped";
+
+async function commit(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
+  let placed: Placed = "dropped";
   try {
-    if (await place(f, ops)) return;
+    placed = await place(f, ops);
+    if (placed === "placed") return placed;
   } catch (error) {
     logger.warn("tiling", `A layout change wasn't saved: ${String(error)}`);
     await readHead(f);
   }
   show(f);
+  return placed;
 }
 
 /**
  * Sends `ops` on the file's rev, and after each plain conflict reloads the head and replays them
- * on it, up to {@link REPLAYS} times; past that the gesture is dropped and logged. True when the
- * first send placed them as the next rev, which the screen already shows; else the file holds
+ * on it, up to {@link REPLAYS} times; past that the gesture is dropped and logged. `placed` when
+ * the first send placed them as the next rev, which the screen already shows; else the file holds
  * the head to show.
  */
-async function place(f: LayoutFile, ops: KitOp[]): Promise<boolean> {
+async function place(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
   for (let replay = 0; ; replay++) {
     const base = f.rev;
     const reply = await groupCommit(f.org, f.file, base, ops);
@@ -364,19 +404,20 @@ async function place(f: LayoutFile, ops: KitOp[]): Promise<boolean> {
       const after = applyAll(f.tree, ops);
       if (reply.rev !== base + 1 || after === KIT_OP_FAILED) {
         await readHead(f);
-        return false;
+        return "replayed";
       }
       f.rev = reply.rev;
       f.tree = after;
+      f.closed = foldClosed(f.closed, ops);
       const shown = applyAll(after, [...f.pending.values()]);
       f.shown = shown === KIT_OP_FAILED ? after : shown;
-      return replay === 0;
+      return replay === 0 ? "placed" : "replayed";
     }
     await readHead(f);
-    if (reply.conflict.collided) return false;
+    if (reply.conflict.collided) return "dropped";
     if (replay === REPLAYS) {
       logger.warn("tiling", `A layout change was dropped after ${REPLAYS} conflicting replays`);
-      return false;
+      return "dropped";
     }
   }
 }
@@ -394,42 +435,81 @@ async function sendPending(f: LayoutFile): Promise<void> {
  * Saves `next`, the layout `target` now shows, made by `gesture`, for `cause`: the person's
  * gesture or the app's own save (`gestures.ts`). A resize waits up to 100 ms for the steps after
  * it; any other gesture sends at once. When `gesture` doesn't make `next` from what the file
- * holds (no file yet, or no gesture), the ops close what it holds and build `next`. A missing or
- * unregistered cause throws in dev and tests; in release it is logged and the layout still saved.
+ * holds (no file yet, or no gesture), the ops close what it holds and build `next`. `closes` are
+ * closed-list ops (`remember`, `forget`, `reopen`) sent in the same commit, after the tree's; with the tree
+ * unchanged they are sent alone. A missing or unregistered cause throws in dev and tests; in
+ * release it is logged and the layout still saved.
  */
 export function saveLayout(
   target: LayoutTarget,
   next: MosaicNode | null,
   cause: LayoutCause,
   gesture?: KitOp,
+  closes: readonly KitOp[] = [],
 ): void {
   if (!isLayoutCause(cause)) {
     const problem = `A layout save has no registered cause: ${JSON.stringify(cause) ?? "none"}`;
     if (import.meta.env.DEV) throw new Error(problem);
     logger.warn("tiling", problem);
   }
-  void inLane(async () => {
-    if (!(await tilesEnabled())) return;
-    const f = await fileFor(target);
-    const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
-    if (gesture?.op === "resize" && made !== KIT_OP_FAILED && sameTree(made, next)) {
-      f.pending.set(JSON.stringify(gesture.path), gesture);
-      f.shown = made;
-      f.timer ??= setTimeout(() => void inLane(() => sendPending(f)), COALESCE_MS);
-      return;
+  // Shown by `closedOf` at once; settled into the head's list when the commit is placed.
+  const unsent = [...(gesture ? [gesture] : []), ...closes].filter((op) => CLOSED_OPS.has(op.op));
+  const held = files.get(targetKey(target));
+  held?.unsent.push(...unsent);
+  const placed = inLane(async (): Promise<Placed> => {
+    try {
+      // Nothing is saved, so nothing contradicts the screen.
+      if (!(await tilesEnabled())) return "placed";
+      return await save(await fileFor(target), next, gesture, [...closes]);
+    } finally {
+      if (held) held.unsent = held.unsent.filter((op) => !unsent.includes(op));
     }
-    await sendPending(f);
-    if (sameTree(f.tree, next)) return;
-    const ops =
-      gesture && made !== KIT_OP_FAILED && sameTree(made, next)
-        ? [gesture]
-        : [
-            ...(f.tree ? leafIds(f.tree).map((leafId): KitOp => ({ op: "close", leafId })) : []),
-            ...buildOps(next),
-          ];
-    f.shown = next;
-    await commit(f, ops);
-  });
+  }).then((outcome) => outcome ?? "dropped");
+  for (const op of unsent) placedBy.set(op, placed);
+}
+
+/** What became of the save that sent closed-list op `op` (a reopen, say), once its reply is
+ *  in; undefined for an op no save sent. */
+export function whenPlaced(op: KitOp): Promise<Placed> | undefined {
+  return placedBy.get(op);
+}
+
+const placedBy = new WeakMap<KitOp, Promise<Placed>>();
+
+async function save(
+  f: LayoutFile,
+  next: MosaicNode | null,
+  gesture: KitOp | undefined,
+  closes: KitOp[],
+): Promise<Placed> {
+  const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
+  const resizes = gesture?.op === "resize" && closes.length === 0;
+  if (resizes && made !== KIT_OP_FAILED && sameTree(made, next)) {
+    f.pending.set(JSON.stringify(gesture.path), gesture);
+    f.shown = made;
+    f.timer ??= setTimeout(() => void inLane(() => sendPending(f)), COALESCE_MS);
+    return "placed";
+  }
+  await sendPending(f);
+  if (sameTree(f.tree, next)) return closes.length > 0 ? commit(f, closes) : "placed";
+  const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
+  const ops = replays
+    ? [gesture]
+    : [
+        ...(f.tree ? leafIds(f.tree).map((leafId): KitOp => ({ op: "close", leafId })) : []),
+        ...buildOps(next),
+        // A rebuilt reopen still takes its entry off the list.
+        ...(gesture?.op === "reopen" ? [{ op: "forget", entry: gesture.entry } as const] : []),
+      ];
+  f.shown = next;
+  return commit(f, [...ops, ...closes]);
+}
+
+/** What closed in `target`'s file, newest last, with the closes saved since on top. Empty before
+ *  the file is read. */
+export function closedOf(target: LayoutTarget): readonly ClosedEntry[] {
+  const f = files.get(targetKey(target));
+  return f ? foldClosed(f.closed, f.unsent) : [];
 }
 
 function leafIds(node: MosaicNode): string[] {

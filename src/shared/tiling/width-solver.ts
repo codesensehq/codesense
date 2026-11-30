@@ -77,6 +77,35 @@ function underFloor(node: MosaicNode, width: number): boolean {
   );
 }
 
+/** Each leaf's width at its stored share of `width`, by leaf id. */
+function leafWidths(node: MosaicNode, width: number, into = new Map<string, number>()) {
+  if (node.kind === "leaf") return into.set(leafId(node), width);
+  const shares = shareOf(node);
+  node.children.forEach((child, i) =>
+    leafWidths(child, node.axis === "row" ? (shares[i] / 100) * width : width, into),
+  );
+  return into;
+}
+
+/**
+ * Whether going from `before` to `after` at `width` narrows a tile under the floor: a tile that
+ * ends under it and is narrower than it was, or is new. A tile already under the floor that the
+ * change leaves as wide, or widens, doesn't count, so one narrow tile refuses no other change.
+ * A tile the change `renamed` is measured against the tile it was.
+ */
+export function narrowsUnderFloor(
+  before: MosaicNode | null,
+  after: MosaicNode,
+  width: number,
+  renamed: { from: string; to: string } | null = null,
+): boolean {
+  const was = before ? leafWidths(before, width) : new Map<string, number>();
+  const wasOf = (id: string) => was.get(id === renamed?.to ? renamed.from : id) ?? Infinity;
+  for (const [id, now] of leafWidths(after, width))
+    if (now < TILE_FLOOR_PX && now < wasOf(id)) return true;
+  return false;
+}
+
 /** The narrowest the node can be drawn: the floor per open tile, a rail per folded one. */
 function minWidth(node: MosaicNode, rails: ReadonlySet<string>): number {
   if (node.kind === "leaf") return rails.has(leafId(node)) ? TILE_RAIL_PX : TILE_FLOOR_PX;

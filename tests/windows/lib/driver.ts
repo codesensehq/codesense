@@ -4,6 +4,7 @@
 // handles are the window labels), and a plain `invoke` in whichever window is current.
 import { randomUUID } from "node:crypto";
 import { browser } from "@wdio/globals";
+import { probeReached } from "../../../src/app/e2e-probe-stage";
 
 export const MAIN = "main";
 
@@ -58,6 +59,21 @@ export async function open(options: { id: string; probe?: string }): Promise<str
   return label;
 }
 
+/**
+ * Closes the current window, waits until its handle is gone, then switches to `main`. Switching
+ * before the handle is gone sends `switchToWindow` to the closed label, and the next window's
+ * script then times out.
+ */
+export async function closeWindowAndWait(): Promise<void> {
+  const label = await browser.getWindowHandle();
+  await browser.closeWindow();
+  await browser.waitUntil(async () => !(await browser.getWindowHandles()).includes(label), {
+    timeout: 10_000,
+    timeoutMsg: `${label} still has a window handle 10 s after its close`,
+  });
+  await browser.switchToWindow(MAIN);
+}
+
 // Never `error`: a script result with an `error` field reads to the WebDriver client as a
 // W3C error response, which it throws with that field's text.
 export type Invoked = { ok: true; value: unknown } | { ok: false; refusal: string };
@@ -88,4 +104,38 @@ export async function principal(): Promise<string> {
 /** The current window's probe results, `{}` until its dashboard posts one. */
 export async function probeResults(): Promise<Record<string, string>> {
   return await browser.execute(() => ({ ...(window as DriverWindow).__CODESENSE_PROBE_RESULTS__ }));
+}
+
+/**
+ * How long each handshake stage may take, in ms. They total 70 s. A spec that waits on them also
+ * spends up to 50 s in `open` and 30 s on the rewrite wait, so it sets its own mocha timeout.
+ */
+const PROBE_STAGE_TIMEOUTS = {
+  frame: 30_000,
+  ready: 15_000,
+  visibility: 10_000,
+  read: 15_000,
+} as const;
+
+/**
+ * Waits for the probe's handshake in stages: `frame`, `ready`, `visibility` heard `true`, then
+ * `read`. The stage that times out throws `probe stalled at <stage>: <results JSON>`, so a red
+ * run names where the bridge stopped. Any other error is rethrown as it is.
+ */
+export async function waitForProbeRead(): Promise<Record<string, string>> {
+  for (const [stage, timeout] of Object.entries(PROBE_STAGE_TIMEOUTS) as [
+    keyof typeof PROBE_STAGE_TIMEOUTS,
+    number,
+  ][]) {
+    try {
+      await browser.waitUntil(async () => probeReached(stage, await probeResults()), { timeout });
+    } catch (cause) {
+      if (!(cause instanceof Error) || !/^waitUntil condition timed out/.test(cause.message))
+        throw cause;
+      // A failed read here must not replace the stall error.
+      const results = await probeResults().catch(() => ({ unread: "results unavailable" }));
+      throw new Error(`probe stalled at ${stage}: ${JSON.stringify(results)}`, { cause });
+    }
+  }
+  return probeResults();
 }

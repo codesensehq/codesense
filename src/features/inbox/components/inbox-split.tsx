@@ -17,22 +17,29 @@ const UNMEASURED = { width: 640, height: 480 };
  * element whether or not the chat shows, so opening it never remounts (or re-attaches) the
  * terminal; while the chat covers it the terminal is parked and takes no keys. Flipped to the
  * CLI, the chat stays mounted out of sight, so flipping back keeps its thread, scroll and draft.
+ *
+ * `shown`, when given, is what the tab shows in place of its chat state (an agent tile's view,
+ * its override included). `chatSlot` sits in the chat above its conversation.
  */
 export function InboxSplit({
   tab,
   teamKey,
   visible = true,
+  shown: shownView,
+  chatSlot,
   children,
 }: {
   tab: { id: string; sessionId: string };
   teamKey: string;
   visible?: boolean;
+  shown?: boolean;
+  chatSlot?: ReactNode;
   children: ReactNode;
 }) {
   const runningAgent = useRunningAgent(tab.sessionId);
   const target = useAgentInboxRailStore((s) => s.bySession[tab.sessionId]);
-  const shown = target?.shown === true;
-  const hasChat = !!target;
+  const shown = shownView ?? target?.shown === true;
+  const hasChat = !!target || shownView !== undefined;
   const ref = useRef<HTMLDivElement>(null);
   const [split, setSplit] = useState({ width: 0, height: 0 });
 
@@ -67,7 +74,7 @@ export function InboxSplit({
       {/* Hidden behind the CLI, the chat keeps its layout box (`visibility`, not `display`, so
           its scroll position holds) and takes no keys, clicks or focus. A hidden chat whose CLI
           exited is unmounted: the tab is a plain shell, and only the person's choice is kept. */}
-      {target && visible && (runningAgent || shown) && (
+      {hasChat && visible && (runningAgent || shown) && (
         <div
           data-surface="canvas"
           hidden={!runningAgent}
@@ -80,10 +87,11 @@ export function InboxSplit({
               tabId={tab.id}
               sessionId={tab.sessionId}
               teamKey={teamKey}
-              composeRequest={target.composeRequest}
+              composeRequest={target?.composeRequest ?? 0}
               size={size}
               visible={runningAgent && shown}
               style={style}
+              slot={chatSlot}
             />
           </Suspense>
         </div>

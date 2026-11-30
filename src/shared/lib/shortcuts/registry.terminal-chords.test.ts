@@ -27,6 +27,12 @@ const GENERATED_UNCHANGED: ReadonlyArray<[string, string]> = [
   ["viewer.focus-pane-right", "CmdOrCtrl+Alt+ArrowRight"],
   ["viewer.focus-pane-up", "CmdOrCtrl+Alt+ArrowUp"],
   ["viewer.focus-pane-down", "CmdOrCtrl+Alt+ArrowDown"],
+  ["viewer.move-tab-left", "CmdOrCtrl+Alt+Shift+ArrowLeft"],
+  ["viewer.move-tab-right", "CmdOrCtrl+Alt+Shift+ArrowRight"],
+  ["viewer.move-tab-up", "CmdOrCtrl+Alt+Shift+ArrowUp"],
+  ["viewer.move-tab-down", "CmdOrCtrl+Alt+Shift+ArrowDown"],
+  ["viewer.move-tab-earlier", "CmdOrCtrl+Alt+Shift+,"],
+  ["viewer.move-tab-later", "CmdOrCtrl+Alt+Shift+."],
 ];
 
 /** [action id, default binding, terminal chord off macOS]. */
@@ -78,6 +84,8 @@ const TABLE: ReadonlyArray<[string, string, string]> = [
   ["viewer.split-terminal", "CmdOrCtrl+D", "CmdOrCtrl+Shift+D"],
   ["viewer.reopen-closed-tab", "CmdOrCtrl+Shift+T", ""],
   ["viewer.rename-terminal-tab", "F2", "F2"],
+  ["viewer.focus-landmark-next", "F6", "F6"],
+  ["viewer.focus-landmark-prev", "Shift+F6", "Shift+F6"],
   ["viewer.find-in-terminal", "CmdOrCtrl+F", "CmdOrCtrl+Shift+F"],
   ["viewer.clear-terminal", "CmdOrCtrl+Shift+K", ""],
   ["story.launch-agent", "CmdOrCtrl+Shift+A", "CmdOrCtrl+Shift+A"],

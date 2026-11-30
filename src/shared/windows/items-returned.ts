@@ -13,6 +13,17 @@
  *   notice per team. One whose team is otherwise unavailable when it comes back, or once
  *   it is ready to open (archived, a malformed key, no org root, no teams), is not
  *   reopened, with one "team isn't available" notice per team.
+ *
+ * An item's journal seq (`boot-return.ts`) is marked applied once the item is open in
+ * `main` (its open returned, now or from the queue) or can never open again (its team was
+ * removed, and `main` sees it gone: deleted from its listed org, its org's last team deleted
+ * this session (`team-removal.ts`), or its org detached). A
+ * `removed_team` seq that comes before `main`'s own org refresh is held and applied when the
+ * refresh shows the team gone. Every other item stays outstanding: the registry re-sends it
+ * on each `window_main_state_applied`, and its notice shows once per launch.
+ *
+ * Any window can send `main` that event, so an event's seqs are claims: `main` keeps a seq
+ * only when the registry's journal (`windowReturning`) holds it for that same item.
  */
 import { toast } from "sonner";
 
@@ -21,8 +32,11 @@ import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { windowReturning } from "@/tauri/commands";
 
+import { firstNoticeOf, markSeqApplied } from "./boot-return";
 import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { resetDeletedTeamsForTests, teamWasDeleted } from "./team-removal";
 import type { ItemsReturned } from "./window-slice";
 
 /** The kinds `main` knows. Only a tab has an opener so far; a workspace, tile or notes
@@ -51,6 +65,26 @@ export function openItemTab(key: ItemKey, repoPath: string, preview = false): vo
 interface Waiting {
   key: ItemKey;
   preview: boolean;
+  /** The newest journal seq received for the key. */
+  seq: number | null;
+}
+
+/** Marks `seq` applied and schedules the save that confirms it: an item closed with its
+ *  removed team changes no state that would save on its own. */
+function applySeq(seq: number | null): void {
+  markSeqApplied(seq);
+  if (seq !== null) useViewerStore.getState().persistState();
+}
+
+/** Opens `item`'s tab and marks its seq applied; an open that throws leaves it outstanding. */
+function openAndApply(item: Waiting, repoPath: string): void {
+  try {
+    openItemTab(item.key, repoPath, item.preview);
+  } catch (e) {
+    logger.warn("windows", `returned item ${item.key.id} did not open: ${String(e)}`);
+    return;
+  }
+  applySeq(item.seq);
 }
 
 // Items whose team was not ready when they came back, opened when it becomes ready.
@@ -62,10 +96,10 @@ function openWaiting(): void {
   for (const item of waiting.splice(0)) {
     const content = contentOfItem(item.key);
     if (content.kind === "ready") {
-      openItemTab(item.key, content.source.repoPath, item.preview);
+      openAndApply(item, content.source.repoPath);
     } else if (content.kind === "loading") {
       waiting.push(item);
-    } else {
+    } else if (firstNoticeOf(item.seq)) {
       // `unavailable` and `no-teams` last until the org list changes: do not wait on them.
       gone.push(item.key);
     }
@@ -77,19 +111,20 @@ function openWaiting(): void {
   }
 }
 
-/** Opens `key` in its origin team, or queues it while that team is loading. A queued item
- *  is dropped, with the team-unavailable notice, if its team turns out unavailable or there
+/** Opens `key` in its origin team, or queues it while that team is loading; `seq` is
+ *  marked applied once it opens. A key queued again keeps the newest seq. A queued item is
+ *  dropped, with the team-unavailable notice, if its team turns out unavailable or there
  *  are no teams. */
-export function openWhenTeamReady(key: ItemKey, preview = false): void {
+export function openWhenTeamReady(key: ItemKey, preview = false, seq: number | null = null): void {
   const repoPath = repoPathForItem(key);
   if (repoPath !== null) {
-    openItemTab(key, repoPath, preview);
+    openAndApply({ key, preview, seq }, repoPath);
     return;
   }
   logger.warn("windows", `returned item ${key.id} waits: ${key.team} is not ready`);
-  if (!waiting.some((w) => canonicalItemKey(w.key) === canonicalItemKey(key))) {
-    waiting.push({ key, preview });
-  }
+  const queued = waiting.find((w) => canonicalItemKey(w.key) === canonicalItemKey(key));
+  if (!queued) waiting.push({ key, preview, seq });
+  else if (seq !== null) queued.seq = seq;
   stopWatching ??= useOrgStore.subscribe(openWaiting);
 }
 
@@ -98,6 +133,10 @@ export function resetWaitingItemsForTests(): void {
   waiting.length = 0;
   stopWatching?.();
   stopWatching = null;
+  removedPending = [];
+  stopWatchingRemoved?.();
+  stopWatchingRemoved = null;
+  resetDeletedTeamsForTests();
 }
 
 function plural(n: number): string {
@@ -131,20 +170,102 @@ function teamIsGone(key: ItemKey): boolean {
   return kind === "unavailable" || kind === "no-teams";
 }
 
-/** Opens, closes or lists each returned item by its kind and its team (see above). */
-export function openReturnedItems({ items, reason }: ItemsReturned): void {
+/** Whether `main` sees `key`'s team removed: once discovery is done, its org is not listed
+ *  (detached), or it does not list the team and either lists others or this session deleted
+ *  the team (an org's last team). An archived team, an org with no root and an org with no
+ *  teams or only archived ones are not removed. */
+function teamWasRemoved(key: ItemKey): boolean {
+  const { orgs, discoveryComplete } = useOrgStore.getState();
+  if (!discoveryComplete) return false;
+  const { orgSlug, teamName } = parseTeamKey(key.team);
+  if (teamName === null) return false;
+  const org = orgs.find((o) => o.slug === orgSlug);
+  if (!org) return true;
+  if (org.teams.some((t) => t.name === teamName)) return false;
+  return org.teams.length > 0 || teamWasDeleted(key.team);
+}
+
+// `removed_team` seqs whose team `main` still lists, applied once it sees the team removed.
+let removedPending: { key: ItemKey; seq: number }[] = [];
+let stopWatchingRemoved: (() => void) | null = null;
+
+function applyRemovedPending(): void {
+  const still = removedPending.filter((item) => !teamWasRemoved(item.key));
+  for (const item of removedPending) if (!still.includes(item)) applySeq(item.seq);
+  removedPending = still;
+  if (removedPending.length === 0) {
+    stopWatchingRemoved?.();
+    stopWatchingRemoved = null;
+  }
+}
+
+/** Applies a `removed_team` seq now if `main` sees the team removed, or once it does. */
+function applyWhenRemoved(key: ItemKey, seq: number | null): void {
+  if (teamWasRemoved(key)) {
+    applySeq(seq);
+    return;
+  }
+  if (seq === null || removedPending.some((item) => item.seq === seq)) return;
+  removedPending.push({ key, seq });
+  stopWatchingRemoved ??= useOrgStore.subscribe(applyRemovedPending);
+}
+
+/** The one applier of returned items: opens, closes or lists each by its kind and its
+ *  team, and marks the seqs it may confirm (see above). */
+export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void {
   const removed: ItemKey[] = [];
   const unavailable: ItemKey[] = [];
   let newer = 0;
-  for (const key of items) {
-    if (reason === "removed_team") removed.push(key);
-    else if (!KNOWN_KINDS.has(key.kind)) newer += 1;
-    else if (teamIsGone(key)) unavailable.push(key);
-    else if (key.kind === TAB_ITEM_KIND) openWhenTeamReady(key);
-  }
-  if (newer > 0 && reason !== "move") {
+  items.forEach((key, i) => {
+    const seq = seqs[i] ?? null;
+    if (reason === "removed_team") {
+      removed.push(key);
+      // The reason is the event's word: the seq goes only once `main` sees the team gone too.
+      applyWhenRemoved(key, seq);
+    } else if (!KNOWN_KINDS.has(key.kind)) {
+      // A move shows no notice, so it leaves the notice for the next time the item is sent.
+      if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
+    } else if (teamIsGone(key)) {
+      if (firstNoticeOf(seq)) unavailable.push(key);
+    } else if (key.kind === TAB_ITEM_KIND) {
+      openWhenTeamReady(key, false, seq);
+    }
+    // A known kind with no opener in this build stays outstanding.
+  });
+  if (newer > 0) {
     toast.info(`Couldn't reopen ${plural(newer)} from a newer version`);
   }
   noticeRemoved(removed);
   noticeUnavailable(unavailable);
+}
+
+/** Each seq of `event` the journal holds for that same item; any other is dropped, its item
+ *  applied with no seq. A failed read keeps none. */
+async function withJournalSeqs(event: ItemsReturned): Promise<ItemsReturned> {
+  if (event.seqs.every((seq) => seq === null)) return event;
+  let journal = new Map<number, string>();
+  try {
+    journal = new Map(
+      (await windowReturning()).map(({ seq, key }) => [seq, canonicalItemKey(key)]),
+    );
+  } catch (e) {
+    logger.warn("windows", `returned items' seqs not checked: ${String(e)}`);
+  }
+  const seqs = event.items.map((key, i) => {
+    const seq = event.seqs[i] ?? null;
+    return seq !== null && journal.get(seq) === canonicalItemKey(key) ? seq : null;
+  });
+  return { ...event, seqs };
+}
+
+// Each event applies after the one before it.
+let received: Promise<void> = Promise.resolve();
+
+/** `window:items-returned` as `main` hears it: its seqs checked against the journal, then
+ *  applied, in the order the events came. */
+export function receiveItemsReturned(event: ItemsReturned): Promise<void> {
+  received = received
+    .then(async () => applyReturnedItems(await withJournalSeqs(event)))
+    .catch((e: unknown) => logger.warn("windows", `returned items not applied: ${String(e)}`));
+  return received;
 }

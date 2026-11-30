@@ -304,6 +304,29 @@ describe("a shell tile tab's close", () => {
     expect(backend.killed).toEqual(["t"]);
   });
 
+  it("a caller's own leave takes the tab out instead, after the ask, and the shell still ends", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    const leave = vi.fn(() => {
+      useTileCellTabs.setState({ byTeam: { [TEAM]: new Map() } });
+      return true;
+    });
+    await expect(closeTileTab(TEAM, CELL, "t", { ...UI, leave })).resolves.toEqual(CLOSED);
+    expect(leave).toHaveBeenCalledTimes(1);
+    expect(leaves()).toEqual([CELL, "leaf-2"]);
+    await settle();
+    expect(backend.killed).toEqual(["t"]);
+  });
+
+  it("a leave that declines falls back to the close here", async () => {
+    seed({ w1: ["a", tiled("t", "w1")] });
+    holdInCell("t");
+    await expect(closeTileTab(TEAM, CELL, "t", { ...UI, leave: () => false })).resolves.toEqual(
+      CLOSED,
+    );
+    expect(cellKeys()).toEqual([CELL]);
+  });
+
   it("a key of another team's terminal ends nothing", async () => {
     seed({ w1: ["a", tiled("t", "w1")] });
     holdInCell("t");

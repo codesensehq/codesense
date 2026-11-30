@@ -15,6 +15,7 @@ use serde::Serialize;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{MoveHost, ITEMS_RETURNED_EVENT};
+use super::persist;
 use super::registry::{Locked, WindowRegistry};
 
 /// Why items come back to `main`. On the wire as the snake_case name; `main`'s handler also
@@ -32,30 +33,64 @@ pub enum ReturnReason {
     RepoRemoved,
 }
 
-/// Returns `items` to `main` under the held lock, then sends `main` one
-/// `window:items-returned`. Each transfer sends `main` its new owner map before the event; a
-/// key no satellite holds sends nothing and is still in the event. There is no per-kind or
-/// per-reason branch: `main`'s handler decides.
+/// Returns `items` to `main` under the held lock, journals them, then sends `main` one
+/// `window:items-returned` with each item's journal seq (`null` for one with no entry). Each
+/// transfer sends `main` its new owner map before the event; a key no satellite holds sends
+/// nothing and is still in the event. Every reason but `Boot` journals its keys in one write
+/// (`Boot`'s are under `returning` already, and are sent with their seqs); a failed journal
+/// write is logged and the return goes on. There is no per-kind branch: `main`'s handler
+/// decides.
 pub fn return_by_kind_locked(
     host: &impl MoveHost,
     locked: &mut Locked<'_>,
     items: &[ItemKey],
     reason: ReturnReason,
 ) {
+    transfer_to_main(host, locked, items);
+    let seqs: Vec<Option<u64>> = if reason == ReturnReason::Boot {
+        persist::returning_seqs(locked, items)
+    } else {
+        match persist::journal_return(locked, items) {
+            Ok(seqs) => seqs,
+            Err(e) => {
+                log::warn!(target: "windows", "return of {} items not journaled: {e}", items.len());
+                Iterator::collect(items.iter().map(|_| None))
+            }
+        }
+    };
+    MoveHost::send_event(
+        host,
+        MAIN_LABEL,
+        ITEMS_RETURNED_EVENT,
+        serde_json::json!({ "items": items, "reason": reason, "seqs": seqs }),
+    );
+}
+
+/// The re-send of the entries still returning, under the held lock: `items` with the seqs the
+/// caller read with them, one each, as one `window:items-returned {reason: boot}`. Nothing is
+/// journaled or read.
+pub fn resend_locked(
+    host: &impl MoveHost,
+    locked: &mut Locked<'_>,
+    items: &[ItemKey],
+    seqs: &[u64],
+) {
+    transfer_to_main(host, locked, items);
+    MoveHost::send_event(
+        host,
+        MAIN_LABEL,
+        ITEMS_RETURNED_EVENT,
+        serde_json::json!({ "items": items, "reason": ReturnReason::Boot, "seqs": seqs }),
+    );
+}
+
+fn transfer_to_main(host: &impl MoveHost, locked: &mut Locked<'_>, items: &[ItemKey]) {
     // Until the registry carries a shell flag, a shell window's keys return like any other.
     for key in items {
         if let Err(e) = Locked::reassign_item(locked, host, key, MAIN_LABEL) {
             log::warn!(target: "windows", "{} not returned: {e}", ItemKey::canonical(key));
         }
     }
-    // Journal seam: every reason but `Boot` records the return here, once the window journal
-    // exists.
-    MoveHost::send_event(
-        host,
-        MAIN_LABEL,
-        ITEMS_RETURNED_EVENT,
-        serde_json::json!({ "items": items, "reason": reason }),
-    );
 }
 
 /// [`return_by_kind_locked`] under the registry's lock, for a caller that removes no window.
@@ -203,7 +238,7 @@ mod by_kind {
             assert_eq!(reg.owner(&a), MAIN_LABEL, "{name}");
             assert_eq!(
                 rec.returned(),
-                vec![serde_json::json!({ "items": [a], "reason": name })],
+                vec![serde_json::json!({ "items": [a], "reason": name, "seqs": [null] })],
                 "{name}"
             );
         }
@@ -238,7 +273,7 @@ mod by_kind {
         assert_eq!(reg.owner(&newer), MAIN_LABEL);
         assert_eq!(
             rec.returned(),
-            vec![serde_json::json!({ "items": items, "reason": "crash" })]
+            vec![serde_json::json!({ "items": items, "reason": "crash", "seqs": [null, null] })]
         );
     }
 
@@ -251,7 +286,7 @@ mod by_kind {
         assert_eq!(rec.slices_to(MAIN_LABEL), 0);
         assert_eq!(
             rec.returned(),
-            vec![serde_json::json!({ "items": [a], "reason": "boot" })]
+            vec![serde_json::json!({ "items": [a], "reason": "boot", "seqs": [null] })]
         );
         assert_eq!(rec.fx.borrow().len(), 1);
     }
@@ -282,5 +317,31 @@ mod by_kind {
             assert_eq!(reg.owner(k), MAIN_LABEL);
         }
         assert_eq!(rec.returned().len(), 1);
+    }
+
+    #[test]
+    fn event_seqs_parallel_to_items() {
+        use crate::windows::persist::bench::{file_of, section, Fake};
+        use crate::windows::persist::{main_state_applied, PersistSink};
+        let (a, b) = (tab("/repo/a.md"), tab("/repo/b.md"));
+        let sink = Fake::new("A");
+        sink.put_file(&file_of(
+            9,
+            serde_json::json!({ "A": section(&[], &[(9, b.clone())]) }),
+        ));
+        let rec = Rec::default();
+        let reg = WindowRegistry::with_persist_sink(sink as std::sync::Arc<dyn PersistSink>);
+        return_by_kind(&rec, &reg, &[a.clone(), b.clone()], ReturnReason::Boot);
+        let sent = rec.returned();
+        assert_eq!(
+            sent,
+            vec![serde_json::json!({ "items": [a, b], "reason": "boot", "seqs": [null, 9] })]
+        );
+        rec.clear();
+        main_state_applied(&rec, &reg);
+        assert_eq!(
+            rec.returned(),
+            vec![serde_json::json!({ "items": [b], "reason": "boot", "seqs": [9] })]
+        );
     }
 }

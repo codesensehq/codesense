@@ -39,13 +39,9 @@ import {
   showAgentChat,
   showAgentCli,
   useAgentChatShown,
-  useTabAgentCli,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
-import { useHeldLines } from "@/features/viewer/stores/held-output-store";
-import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { useContainerWidth } from "@/shared/hooks/use-container-width";
-import { ChatCliSwitch } from "@/features/inbox/components/chat-cli-switch";
-import { useTabInboxCounts } from "@/features/inbox/hooks/use-tab-inbox-unread";
+import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { cn } from "@/lib/utils";
@@ -148,18 +144,12 @@ export function TerminalGridCaption({
   const diffOpen = useSourceDiffShown(tab.sessionId);
   const editorOpen = useWorktreeEditorOpen(tab.sessionId);
   const hudShown = useStoryHudShown(ws.id);
-  const { running: runningAgent, pendingCover } = useTabAgentCli(tab.sessionId);
   const inboxOpen = useAgentChatShown(tab.sessionId);
   const handCli = useHandStartedCli(tab.sessionId);
   const hand = handCli ? cliLabel(handCli) : null;
-  const inboxCounts = useTabInboxCounts(tab.sessionId);
-  const inboxUnread = inboxCounts.direct + inboxCounts.group;
   const diffShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-source-diff"));
   const editorShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-code-editor"));
   const hudShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-story-hud"));
-  const inboxShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-agent-inbox"));
-  const heldLines = useHeldLines(tab.sessionId);
-  const cliNeeds = useCliNeedsYou(tab.sessionId);
   // The caption is as wide as its pane: the switch reads that width (not a container query).
   const [measureCaption, captionWidth] = useContainerWidth<HTMLDivElement>();
   const toggleDiff = () =>
@@ -558,25 +548,17 @@ export function TerminalGridCaption({
             onClick={toggleDiff}
           />
         )}
-        {runningAgent && (
-          <ChatCliSwitch
-            tabId={tab.id}
-            mode={inboxOpen ? "chat" : "cli"}
-            onChange={(next, how) => {
-              const focus = how === "pointer" ? "focus" : "keep";
-              if (next === "chat") showAgentChat(tab.sessionId, focus);
-              else showAgentCli(tab.sessionId, focus);
-            }}
-            width={captionWidth ?? 0}
-            unread={inboxUnread}
-            unreadDetail={`${inboxCounts.direct} messages · ${inboxCounts.group} in group chat`}
-            heldLines={heldLines}
-            needs={cliNeeds}
-            shortcut={inboxShortcut}
-            // The pending ring names the CLI before the roster lists it.
-            pendingCover={pendingCover && cliLabel(pendingCover)}
-          />
-        )}
+        <SessionChatCliSwitch
+          tabId={tab.id}
+          sessionId={tab.sessionId}
+          mode={inboxOpen ? "chat" : "cli"}
+          onChange={(next, how) => {
+            const focus = how === "pointer" ? "focus" : "keep";
+            if (next === "chat") showAgentChat(tab.sessionId, focus);
+            else showAgentCli(tab.sessionId, focus);
+          }}
+          width={captionWidth ?? 0}
+        />
       </div>
       <InfoTip label={tabCloseTooltip(verbFor(tab.id))}>
         {/* The close × — 12px glyph in a 20px hit box, 4px from the bar edge

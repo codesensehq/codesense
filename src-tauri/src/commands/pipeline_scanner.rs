@@ -18,6 +18,7 @@
 use std::fs::{self, File};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use log::{debug, warn};
 use serde::{Deserialize, Serialize};
@@ -26,9 +27,13 @@ use serde_json::Value;
 use crate::commands::files::{is_derived_render_artifact, validate_context_path_owned};
 use crate::commands::pipeline_format;
 use crate::content_engine::atomic_io;
+use crate::content_engine::mtime_cache::FileStamp;
 use tauri::Manager;
 
 mod inherited;
+mod scan_cache;
+
+use scan_cache::{EntryParse, MainParse, ScanParse};
 
 // ----- Normalization ---------------------------------------------------------
 
@@ -858,45 +863,102 @@ pub(crate) const MAIN_DOC_DEFAULTS: &[&str] = &[
     "index.htm",
 ];
 
-/// Build `MainDoc` from a file path. Single read: extracts frontmatter
-/// fields and metadata validity, plus the summary section (capped), from one buffer.
+/// Build `MainDoc` from a file path: frontmatter fields and metadata validity,
+/// plus the summary section (capped), from one read. The read comes from the
+/// scan cache when the file's stamp and the summary headings still match.
 ///
 /// SW-EW-32: `headings` is the configured ordered list the summary keys off
 /// (first match wins); defaults to `["Purpose", "Story"]` at the command
 /// boundary so the epic banner resolves `## Purpose` as before.
-fn build_main_doc(path: &Path, headings: &[String], meta_cfg: &MetadataValidityConfig) -> MainDoc {
-    let mut buf = [0u8; STORY_META_READ_CAP];
-    let text = match File::open(path) {
-        Ok(mut f) => match f.read(&mut buf) {
-            Ok(n) => String::from_utf8_lossy(&buf[..n]).to_string(),
-            Err(e) => {
-                warn!(target: "pipeline_scanner", "main_doc read failed {}: {}", path.display(), e);
-                String::new()
-            }
-        },
-        Err(e) => {
-            warn!(target: "pipeline_scanner", "main_doc open failed {}: {}", path.display(), e);
-            String::new()
-        }
-    };
-    let format = pipeline_format::format_of(path);
-    let (fm, _, parse_error) = fields_from_chunk(format, &text);
+fn build_main_doc(
+    path: &Path,
+    stamp: Option<FileStamp>,
+    headings: &[String],
+    meta_cfg: &MetadataValidityConfig,
+    stats: &ScanStats,
+) -> MainDoc {
+    let parse = stats.main_parse(path, stamp, headings);
+    let fm = &parse.fields;
     let (metadata_valid, metadata_invalid_reason) =
-        compute_metadata_validity(&fm, meta_cfg, parse_error.as_deref());
-    let purpose_text =
-        pipeline_format::extract_first_section(format, &text, headings, Some(PURPOSE_TEXT_CAP));
+        compute_metadata_validity(fm, meta_cfg, parse.parse_error.as_deref());
     MainDoc {
         file_path: path.display().to_string(),
         metadata_valid,
         metadata_invalid_reason,
-        title_meta: pipeline_format::extract_meta_title(format, &text),
-        story_id: sanitize_optional_string(fm.story_id),
-        status: sanitize_optional_string(fm.status),
-        sprint: sanitize_optional_string(fm.sprint),
-        supporting_docs: fm.supporting_docs,
-        purpose_text,
-        subject_id: sanitize_optional_string(fm.subject_id),
+        title_meta: parse.title_meta.clone(),
+        story_id: sanitize_optional_string(fm.story_id.clone()),
+        status: sanitize_optional_string(fm.status.clone()),
+        sprint: sanitize_optional_string(fm.sprint.clone()),
+        supporting_docs: fm.supporting_docs.clone(),
+        purpose_text: parse.purpose_text.clone(),
+        subject_id: sanitize_optional_string(fm.subject_id.clone()),
     }
+}
+
+/// Read and parse a main doc's first chunk. The bool is whether the read
+/// succeeded: an unreadable main doc still builds (with empty fields), but its
+/// parse is never cached.
+fn read_main_parse(path: &Path, headings: &[String], headings_key: u64) -> (MainParse, bool) {
+    let mut buf = [0u8; STORY_META_READ_CAP];
+    let (text, read_ok) = match File::open(path) {
+        Ok(mut f) => match f.read(&mut buf) {
+            Ok(n) => (String::from_utf8_lossy(&buf[..n]).to_string(), true),
+            Err(e) => {
+                warn!(target: "pipeline_scanner", "main_doc read failed {}: {}", path.display(), e);
+                (String::new(), false)
+            }
+        },
+        Err(e) => {
+            warn!(target: "pipeline_scanner", "main_doc open failed {}: {}", path.display(), e);
+            (String::new(), false)
+        }
+    };
+    let format = pipeline_format::format_of(path);
+    let (fields, _, parse_error) = fields_from_chunk(format, &text);
+    let parse = MainParse {
+        headings_key,
+        fields,
+        parse_error,
+        title_meta: pipeline_format::extract_meta_title(format, &text),
+        purpose_text: pipeline_format::extract_first_section(
+            format,
+            &text,
+            headings,
+            Some(PURPOSE_TEXT_CAP),
+        ),
+    };
+    (parse, read_ok)
+}
+
+/// Read and parse a md/html file's first chunk: its fields, parse diagnostic
+/// and, for a pipeline story, its open tags. `None` when it can't be read.
+fn read_entry_parse(
+    path: &Path,
+) -> Option<(
+    pipeline_format::FrontmatterFields,
+    Option<String>,
+    std::collections::BTreeMap<String, Vec<String>>,
+)> {
+    // One read yields the meta, whether the block parses and the raw chunk
+    // the open tags come from.
+    let (meta_opt, _block_parse_ok, chunk) = read_meta_parse_ok_and_chunk(path);
+    let (text, format) = chunk?;
+    // `None` meta is a cs-less HTML, a supporting doc with default fields;
+    // `route_file_entry`'s `is_pipeline_story()` split keeps it out of
+    // `stories[]`.
+    let mut meta = meta_opt.unwrap_or_default();
+    let parse_error = meta.metadata_parse_error.take();
+    let fields = crate::install::frontmatter_cache::story_meta_to_fields(meta);
+    // Open tags only for a story (a `docs[]` entry carries no queryable
+    // `StoryRef`).
+    let open_tags = if fields.is_pipeline_story() {
+        open_tags_map(crate::commands::frontmatter_editor::open_tag_values(
+            format, &text,
+        ))
+    } else {
+        Default::default()
+    };
+    Some((fields, parse_error, open_tags))
 }
 
 /// The mainDoc name precedence, single-sourced: configured name first (if any),
@@ -925,24 +987,34 @@ fn main_doc_priority_names(configured_name: Option<&str>) -> Vec<String> {
 /// Returns `(Option<MainDoc>, Option<usize>)` — the second value is the
 /// index into `story_entries` to remove if the main doc was found there.
 fn detect_main_doc(
-    main_doc_candidates: &[(String, PathBuf)],
-    story_entries: &[(String, PathBuf)],
+    main_doc_candidates: &[(String, PathBuf, fs::Metadata)],
+    story_entries: &[(String, PathBuf, fs::Metadata)],
     configured_name: Option<&str>,
     headings: &[String],
     meta_cfg: &MetadataValidityConfig,
+    stats: &ScanStats,
 ) -> (Option<MainDoc>, Option<usize>) {
+    let build = |path: &Path, metadata: &fs::Metadata| {
+        build_main_doc(
+            path,
+            scan_cache::stamp_of(metadata),
+            headings,
+            meta_cfg,
+            stats,
+        )
+    };
     for target in &main_doc_priority_names(configured_name) {
         // Check main_doc_candidates first (README/index).
-        for (name, path) in main_doc_candidates {
+        for (name, path, metadata) in main_doc_candidates {
             if name.to_ascii_lowercase() == *target {
-                return (Some(build_main_doc(path, headings, meta_cfg)), None);
+                return (Some(build(path, metadata)), None);
             }
         }
         // Then check story_entries (for configured names like "Epic.md"
         // that pass is_pipeline_document()).
-        for (idx, (name, path)) in story_entries.iter().enumerate() {
+        for (idx, (name, path, metadata)) in story_entries.iter().enumerate() {
             if name.to_ascii_lowercase() == *target {
-                return (Some(build_main_doc(path, headings, meta_cfg)), Some(idx));
+                return (Some(build(path, metadata)), Some(idx));
             }
         }
     }
@@ -1129,11 +1201,12 @@ struct ScanStats {
     /// mid-write, before its frontmatter landed). The scan command re-indexes these
     /// so the index heals on the next scan instead of waiting for another write.
     index_gaps: std::cell::RefCell<Vec<PathBuf>>,
-    /// RF-perf-11 (AC-1): fresh cache-hit story entries (the zero-read warm arm).
+    /// RF-perf-11 (AC-1): files served without a read (the zero-read warm arm):
+    /// a fresh frontmatter-cache entry, or a scan-cache parse whose stamp matches.
     cache_hits: std::cell::Cell<usize>,
-    /// RF-perf-11: story entries served via the cache-miss inline-parse arm
-    /// (genuine index gap, stale re-parse, or a cache-less scan). `cache_hits +
-    /// inline_parses` = total story entries; the ratio is the cache-hit ratio (OQ-2).
+    /// RF-perf-11: files actually read (a new or changed file, a cold cache, or a
+    /// cache-less scan). `cache_hits + inline_parses` = every md/html file and
+    /// main doc the scan looked at; the ratio is the cache-hit ratio (OQ-2).
     inline_parses: std::cell::Cell<usize>,
     /// RF-perf-11 (AC-1): per-phase wall-time accumulators (nanos, summed across the
     /// recursive walk). `Some` **only** when the RF-perf-0/9 timing gate is armed —
@@ -1142,6 +1215,10 @@ struct ScanStats {
     /// scan phases). Read live by grepping the gated per-scan `debug!` emit; measured
     /// cold/warm by the `#[ignore]`d benchmark (which derives phases externally).
     phase: Option<PhaseAccum>,
+    /// This scan's use of its root's parse cache. `None` for a scan that runs
+    /// without one (tests, queries, the sprint registry): every file the
+    /// frontmatter cache doesn't serve is then read.
+    scan: Option<scan_cache::ScanSession>,
 }
 
 /// RF-perf-11 (AC-1): the three scan phases the ranking hangs off. `Cell<u128>`
@@ -1180,6 +1257,7 @@ impl ScanStats {
             // Resolve the gate ONCE — every per-phase `timer()` below is then a
             // branchless `Option` check, never a repeated gate read or clock read.
             phase: crate::install::frontmatter_perf::timing_enabled().then(PhaseAccum::default),
+            scan: None,
         }
     }
     // Navigation rejects partial enumeration. Legacy scanner helpers retain
@@ -1194,8 +1272,75 @@ impl ScanStats {
         true
     }
     fn expired(&self) -> bool {
+        #[cfg(test)]
+        if scan_cache::seams::read_budget_spent(self.inline()) {
+            return true;
+        }
         self.deadline
             .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+    }
+
+    /// The parse of a md/html file the frontmatter cache didn't serve fresh:
+    /// from the scan cache when `stamp` (the walk's stat) still matches, else
+    /// read, re-stat and stored. `None` when the file can't be read.
+    fn entry_parse(&self, path: &Path, stamp: Option<FileStamp>) -> Option<Arc<EntryParse>> {
+        if let Some(parse) = self
+            .scan
+            .as_ref()
+            .and_then(|scan| scan.cached_entry(path, stamp))
+        {
+            self.bump_hit();
+            return Some(parse);
+        }
+        self.bump_inline();
+        let read_parse_t = self.timer();
+        let parse = read_entry_parse(path).map(|(fields, parse_error, open_tags)| {
+            let after = scan_cache::restamp(path);
+            let parse = Arc::new(EntryParse {
+                fields,
+                parse_error,
+                open_tags,
+                // Freshness data reaches `DocSummary` even with no warm cache. A
+                // stat failure degrades to `None` (Freshness excludes the doc).
+                mtime: after.map(scan_cache::stamp_mtime),
+            });
+            if let Some(scan) = &self.scan {
+                scan.store_parse(path, stamp, after, ScanParse::Entry(Arc::clone(&parse)));
+            }
+            parse
+        });
+        self.add_read_parse(read_parse_t);
+        parse
+    }
+
+    /// The parse of a directory's main doc, from the scan cache when `stamp`
+    /// and the summary headings still match. An unreadable main doc parses as
+    /// empty text and is not stored.
+    fn main_parse(
+        &self,
+        path: &Path,
+        stamp: Option<FileStamp>,
+        headings: &[String],
+    ) -> Arc<MainParse> {
+        let key = scan_cache::headings_key(headings);
+        if let Some(parse) = self
+            .scan
+            .as_ref()
+            .and_then(|scan| scan.cached_main(path, stamp, key))
+        {
+            self.bump_hit();
+            return parse;
+        }
+        self.bump_inline();
+        let read_parse_t = self.timer();
+        let (parse, read_ok) = read_main_parse(path, headings, key);
+        let parse = Arc::new(parse);
+        if let (Some(scan), true) = (&self.scan, read_ok) {
+            let after = scan_cache::restamp(path);
+            scan.store_parse(path, stamp, after, ScanParse::Main(Arc::clone(&parse)));
+        }
+        self.add_read_parse(read_parse_t);
+        parse
     }
 
     /// SW-FX-9: record one stale cache hit (entry older than disk → re-parsed).
@@ -1340,10 +1485,12 @@ fn walk_dir(
 
     let mut meta_dir_path: Option<PathBuf> = None;
     let mut sub_dirs: Vec<(String, PathBuf)> = Vec::new();
-    let mut story_entries: Vec<(String, PathBuf)> = Vec::new();
+    // Files carry the walk's `lstat`: its stamp keys the scan cache, so an
+    // unchanged file costs no further I/O.
+    let mut story_entries: Vec<(String, PathBuf, fs::Metadata)> = Vec::new();
     // Candidate main doc files (README.md, index.md, etc.) — collected
     // separately from story_entries because is_pipeline_document() rejects them.
-    let mut main_doc_candidates: Vec<(String, PathBuf)> = Vec::new();
+    let mut main_doc_candidates: Vec<(String, PathBuf, fs::Metadata)> = Vec::new();
     // Non-pipeline supporting docs (e.g. `.excalidraw`) — go straight to
     // `docs[]` as plain file rows, no frontmatter read.
     let mut supporting_doc_entries: Vec<(String, PathBuf)> = Vec::new();
@@ -1405,11 +1552,11 @@ fn walk_dir(
             sub_dirs.push((name, entry.path()));
         } else if symlink_meta.file_type().is_file() {
             if is_pipeline_document(&name) {
-                story_entries.push((name, entry.path()));
+                story_entries.push((name, entry.path(), symlink_meta));
             } else if has_pipeline_extension(&name) {
                 // Rejected by is_pipeline_document() — potential main doc
                 // (README/index or a configured name with any pipeline extension).
-                main_doc_candidates.push((name, entry.path()));
+                main_doc_candidates.push((name, entry.path(), symlink_meta));
             } else if is_supporting_doc(&name) {
                 // Non-pipeline supporting doc (e.g. `.excalidraw`) → docs[].
                 supporting_doc_entries.push((name, entry.path()));
@@ -1467,6 +1614,7 @@ fn walk_dir(
         configured_main_doc,
         summary_headings,
         meta_cfg,
+        stats,
     );
     if let Some(idx) = remove_story_idx {
         story_entries.remove(idx);
@@ -1481,7 +1629,7 @@ fn walk_dir(
     // or `docs` (no/non-pipeline type) via the `is_pipeline_story`
     // predicate. Single classification path, single rouster — no risk
     // of cache-hit and cache-miss disagreeing.
-    for (name, path) in &story_entries {
+    for (name, path, metadata) in &story_entries {
         if stats.expired() {
             break;
         }
@@ -1519,7 +1667,8 @@ fn walk_dir(
             // stale → fall through to the disk parse (same path as a miss).
         }
         // Cache miss (or no cache available, e.g. tests), or a stale entry
-        // that fell through the gate above. Inline-parse from disk.
+        // that fell through the gate above. Parse from disk, or from the scan
+        // cache when the walk's stamp still matches.
         //
         // SW-FX-39: `extract_story_meta` returns `None` for exactly one case —
         // the F.30 gate: `.html`/`.htm` with no `cs:*` meta tags. Such a file is
@@ -1532,32 +1681,30 @@ fn walk_dir(
         // `is_pipeline_story()`; the drop was over-reach. Seam 2 (the story
         // frontmatter cache) still keeps its F.30 `None`-return — docs aren't
         // cached, so `docs[]` visibility is a scanner-only concern.
-        // RF-perf-11 (AC-1): the cache-miss arm is the read+parse phase — this is
-        // the only arm that touches disk beyond the walk's `read_dir`. Its cost is
-        // what `cold − warm` isolates in the benchmark.
-        stats.bump_inline();
-        let read_parse_t = stats.timer();
-        // FIX 6 / AC-11: single read yields both the meta and whether the
-        // metadata block parses — the present-but-unparseable badge case, with
-        // NO second file read (was a latency regression on cache-miss scans).
-        // RF-perf-11 (AC-4): single read — meta + block_parse_ok + the raw chunk
-        // come from ONE `read_first_chunk` (was two: this call + a second
-        // `extract_open_tags` below). Halves the cold `read_parse` phase's file
-        // opens for stories, byte-identical.
-        let (meta_opt, _block_parse_ok, chunk) = read_meta_parse_ok_and_chunk(path);
-        if chunk.is_none() && stats.deadline.is_some() {
+        // RF-perf-11 (AC-1): a read here is the read+parse phase — the only arm
+        // that touches disk beyond the walk's `read_dir`. Its cost is what
+        // `cold − warm` isolates in the benchmark.
+        let parse = stats.entry_parse(path, scan_cache::stamp_of(metadata));
+        if parse.is_none() && stats.deadline.is_some() {
             stats
                 .read_failure
                 .borrow_mut()
                 .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
-            stats.add_read_parse(read_parse_t);
             break;
         }
-        let mut meta = meta_opt.unwrap_or_default();
-        let parse_error = meta.metadata_parse_error.take();
-        let fields = crate::install::frontmatter_cache::story_meta_to_fields(meta);
-        // Computed once — the miss-diagnostic guard and the open-tags keep both
-        // key off it (was two `is_pipeline_story()` calls).
+        // A legacy scan with no deadline still lists an unreadable file, as a
+        // doc with default fields.
+        let parse = parse.unwrap_or_else(|| {
+            Arc::new(EntryParse {
+                fields: Default::default(),
+                parse_error: None,
+                open_tags: Default::default(),
+                mtime: crate::install::frontmatter_cache::mtime_of(path),
+            })
+        });
+        let fields = &parse.fields;
+        // Computed once — the miss-diagnostic guard and the index-gap check
+        // both key off it.
         let is_story = fields.is_pipeline_story();
         // SF-3 AC-14: only count files that pass `extract_story_meta` as
         // misses. SW-FX-9: count a *miss* only for a genuine cache-index gap
@@ -1586,35 +1733,19 @@ fn walk_dir(
         {
             stats.note_index_gap(path);
         }
-        // SW-DX-2 (AC-13): open tags only for a story (a `docs[]` entry carries no
-        // queryable `StoryRef`). Off the warm path — the cache-hit arm above uses
-        // `entry.open_tags` and never reaches here. RF-perf-11: derived from the
-        // chunk `read_meta_parse_ok_and_chunk` already read — no second open.
-        let open_tags = match (is_story, &chunk) {
-            (true, Some((text, format))) => open_tags_map(
-                crate::commands::frontmatter_editor::open_tag_values(*format, text),
-            ),
-            _ => std::collections::BTreeMap::new(),
-        };
-        // Inline arm (a cache-less scan):
-        // stat the file for its mtime so freshness data reaches `DocSummary`
-        // even with no warm cache. A stat failure degrades to `None` (Freshness
-        // simply excludes the doc), never an error.
-        let mtime = crate::install::frontmatter_cache::mtime_of(path);
-        stats.add_read_parse(read_parse_t);
         // RF-perf-11: build phase — same `route_file_entry` → `build_story_ref`
         // clone the warm arm times, so cold/warm build cost is directly comparable.
         let build_t = stats.timer();
         route_file_entry(
             name.clone(),
             path,
-            &fields,
+            fields,
             &mut stories,
             &mut docs,
             meta_cfg,
-            parse_error.as_deref(),
-            open_tags,
-            mtime,
+            parse.parse_error.as_deref(),
+            parse.open_tags.clone(),
+            parse.mtime,
         );
         stats.add_build(build_t);
     }
@@ -1845,6 +1976,8 @@ fn scan_pipeline_tree_with_deadline(
         meta_cfg,
         deadline,
         &Default::default(),
+        None,
+        None,
     )
 }
 
@@ -1863,10 +1996,88 @@ pub(crate) fn scan_pipeline_tree_for(
         &MetadataValidityConfig::default(),
         None,
         caller,
+        None,
+        None,
     )
     .map(|(tree, _)| tree)
 }
 
+/// A scan parse cache the bench harness owns. It holds its own map, outside the
+/// per-root registry, so a new one is truly cold. Not in a default build.
+#[cfg(any(test, feature = "bench-support"))]
+pub struct BenchScanCache(scan_cache::SharedScanParseCache);
+
+#[cfg(any(test, feature = "bench-support"))]
+impl BenchScanCache {
+    pub fn new() -> Self {
+        Self(crate::content_engine::mtime_cache::shared(
+            scan_cache::ScanParseCache::new(),
+        ))
+    }
+}
+
+#[cfg(any(test, feature = "bench-support"))]
+impl Default for BenchScanCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// What one scan read: files served without a read (`hits`), files read and
+/// parsed (`inline`) and, of those, cached stories found stale (`stale`).
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ScanCounts {
+    pub hits: usize,
+    pub inline: usize,
+    pub stale: usize,
+}
+
+/// A whole-root scan of `root` for the bench harness and the scale tests: no
+/// deadline, `index` as the frontmatter cache and `cache` as the scan cache,
+/// with the scan's counts. Not in a default build.
+#[cfg(any(test, feature = "bench-support"))]
+pub fn scan_for_bench(
+    root: &Path,
+    index: &crate::install::frontmatter_cache::FrontmatterCache,
+    cache: &BenchScanCache,
+) -> Result<(DerivedPipelineTree, ScanCounts), String> {
+    scan_cache::last_counts::take();
+    let (tree, _) = scan_pipeline_tree_with_deadline_for(
+        root,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        Some(index),
+        &MetadataValidityConfig::default(),
+        None,
+        &crate::context_repo::caller_scope::CallerScope::Human,
+        Some(&cache.0),
+        None,
+    )?;
+    let (hits, inline, stale) =
+        scan_cache::last_counts::take().ok_or("the scan recorded no counts")?;
+    Ok((
+        tree,
+        ScanCounts {
+            hits,
+            inline,
+            stale,
+        },
+    ))
+}
+
+/// Work a scan runs on its tree once the walk has finished, under the walk's
+/// deadline, scan cache and counts: the inherited-team overlay.
+type ScanOverlay<'a> =
+    &'a mut dyn FnMut(&mut DerivedPipelineTree, &ScanStats) -> Result<(), String>;
+
+/// `scan_cache` is the root's parse cache: every file the frontmatter cache
+/// doesn't serve fresh is looked up there and stored there once read. A scan
+/// the deadline cuts short keeps what it stored; only a complete, unscoped
+/// walk prunes the paths it no longer sees.
+#[allow(clippy::too_many_arguments)]
 fn scan_pipeline_tree_with_deadline_for(
     team_content_path: &Path,
     pipeline_root: &str,
@@ -1877,6 +2088,8 @@ fn scan_pipeline_tree_with_deadline_for(
     meta_cfg: &MetadataValidityConfig,
     deadline: Option<std::time::Instant>,
     caller: &crate::context_repo::caller_scope::CallerScope,
+    scan_cache: Option<&scan_cache::SharedScanParseCache>,
+    overlay: Option<ScanOverlay<'_>>,
 ) -> Result<(DerivedPipelineTree, Vec<PathBuf>), String> {
     // PTS-2: if the team's content root itself is missing, the team has no
     // content yet (capture/migration hasn't populated it). Return an empty
@@ -1942,14 +2155,18 @@ fn scan_pipeline_tree_with_deadline_for(
     if !caller.visible(&target) {
         return Err("Scope path not found".into());
     }
+    // Only a walk of the whole root (no pipeline root, no scope) sees every
+    // file, so only it records what it sees for the prune.
+    let whole_root = target == team_content_path;
     let stats = ScanStats {
         view,
         caller: caller.clone(),
         deadline,
+        scan: scan_cache.map(|cache| scan_cache::ScanSession::new(Arc::clone(cache), whole_root)),
         ..ScanStats::new()
     };
     let dir_path_rel = normalized_scope.clone();
-    let tree = walk_dir(
+    let mut tree = walk_dir(
         &target,
         dir_path_rel,
         main_doc,
@@ -1969,6 +2186,9 @@ fn scan_pipeline_tree_with_deadline_for(
         if let Some(error) = directory_read_failure(&tree) {
             return Err(error.to_string());
         }
+    }
+    if let Some(overlay) = overlay {
+        overlay(&mut tree, &stats)?;
     }
 
     let misses = stats.misses();
@@ -2010,9 +2230,11 @@ fn scan_pipeline_tree_with_deadline_for(
     let hits = stats.hits();
     let inline = stats.inline();
     crate::install::frontmatter_perf::note_scan(hits, inline);
+    #[cfg(any(test, feature = "bench-support"))]
+    scan_cache::last_counts::record((hits, inline, stale));
     if let Some(phase) = stats.phase_totals() {
         let total = hits + inline;
-        // Vacuously 1.0 for an empty scan (0 stories) — the emit is a diagnostic,
+        // Vacuously 1.0 for an empty scan (0 files) — the emit is a diagnostic,
         // never a control-flow input. `inline_parses` folds genuine index-gap
         // misses AND disk-truth stale re-parses (`entry_is_fresh` fall-through), so
         // `stale` is emitted alongside: a depressed `hit_ratio` that is mostly
@@ -2028,12 +2250,20 @@ fn scan_pipeline_tree_with_deadline_for(
         debug!(
             target: crate::install::frontmatter_perf::SYNC_TIMING_TARGET,
             "scan_pipeline_tree phases: walk={}us read_parse={}us build={}us \
-             stories={total} cache_hits={hits} inline_parses={inline} stale={} \
+             files={total} cache_hits={hits} inline_parses={inline} stale={} \
              hit_ratio={hit_ratio:.3}",
             phase.walk_us, phase.read_parse_us, phase.build_us, stale,
         );
     }
+    // Prune only after a complete walk of the whole root: a scoped or partial
+    // walk doesn't see every file, so it would evict live entries.
+    let complete = stats.read_failure.borrow().is_none()
+        && directory_read_failure(&tree).is_none()
+        && whole_root;
     let index_gaps = stats.index_gaps.take();
+    if let (Some(scan), true) = (stats.scan, complete) {
+        scan.prune_unseen();
+    }
     Ok((tree, index_gaps))
 }
 
@@ -2246,9 +2476,34 @@ pub(crate) fn frontmatter_cache_snapshot<R: tauri::Runtime>(
 /// stale partial read of), so a story a mid-write read left out heals on the next scan
 /// without waiting for another write. `None` cache (tests / pre-setup): a cache-less
 /// scan, nothing to heal.
-#[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(crate) fn scan_pipeline_tree_and_heal_index(
     shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
+    team_content_path: &Path,
+    pipeline_root: &str,
+    scope_path: &str,
+    main_doc: &str,
+    summary_headings: &[String],
+    meta_cfg: &MetadataValidityConfig,
+) -> Result<DerivedPipelineTree, String> {
+    scan_and_heal_index(
+        shared,
+        None,
+        team_content_path,
+        pipeline_root,
+        scope_path,
+        main_doc,
+        summary_headings,
+        meta_cfg,
+    )
+}
+
+/// The scan command's body against the root's scan cache, which also serves
+/// the inherited files the overlay reads.
+#[allow(clippy::too_many_arguments)]
+fn scan_and_heal_index(
+    shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
+    scan_cache: Option<&scan_cache::SharedScanParseCache>,
     team_content_path: &Path,
     pipeline_root: &str,
     scope_path: &str,
@@ -2260,7 +2515,58 @@ pub(crate) fn scan_pipeline_tree_and_heal_index(
     // snapshot, so watcher commits don't queue behind the recursive walk.
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
     let snapshot = shared.map(crate::install::frontmatter_cache::FrontmatterCache::snapshot);
-    let (mut tree, mut index_gaps) = scan_pipeline_tree_with_deadline(
+    let mut overlay = |tree: &mut DerivedPipelineTree, stats: &ScanStats| {
+        inherited::overlay_inherited_teams(tree, team_content_path, pipeline_root, |path| {
+            if std::time::Instant::now() >= deadline {
+                return Err("Reading team context timed out during inherited resolution".into());
+            }
+            let name = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            if is_supporting_doc(&name) {
+                return Ok(DocRef {
+                    file_name: name,
+                    file_path: path.to_string_lossy().into_owned(),
+                    metadata_valid: true,
+                    metadata_invalid_reason: None,
+                    subject_id: None,
+                    source_team: None,
+                    overrides_team: None,
+                });
+            }
+            let stamp = fs::metadata(path)
+                .ok()
+                .as_ref()
+                .and_then(scan_cache::stamp_of);
+            let Some(parse) = stats.entry_parse(path, stamp) else {
+                return Err(format!("Failed to read content file: {}", path.display()));
+            };
+            let fields = &parse.fields;
+            if shared.is_some()
+                && fields.is_pipeline_story()
+                && fields.source_repo.is_some()
+                && snapshot
+                    .as_ref()
+                    .is_some_and(|s| !s.entries.contains_key(path))
+            {
+                stats.note_index_gap(path);
+            }
+            let (metadata_valid, metadata_invalid_reason) =
+                compute_metadata_validity(fields, meta_cfg, parse.parse_error.as_deref());
+            Ok(DocRef {
+                file_name: name,
+                file_path: path.to_string_lossy().into_owned(),
+                metadata_valid,
+                metadata_invalid_reason,
+                subject_id: fields.subject_id.clone(),
+                source_team: None,
+                overrides_team: None,
+            })
+        })
+    };
+    let (tree, index_gaps) = scan_pipeline_tree_with_deadline_for(
         team_content_path,
         pipeline_root,
         scope_path,
@@ -2269,59 +2575,10 @@ pub(crate) fn scan_pipeline_tree_and_heal_index(
         snapshot.as_deref(),
         meta_cfg,
         Some(deadline),
+        &Default::default(),
+        scan_cache,
+        Some(&mut overlay),
     )?;
-    inherited::overlay_inherited_teams(&mut tree, team_content_path, pipeline_root, |path| {
-        if std::time::Instant::now() >= deadline {
-            return Err("Reading team context timed out during inherited resolution".into());
-        }
-        let name = path
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
-        if is_supporting_doc(&name) {
-            return Ok(DocRef {
-                file_name: name,
-                file_path: path.to_string_lossy().into_owned(),
-                metadata_valid: true,
-                metadata_invalid_reason: None,
-                subject_id: None,
-                source_team: None,
-                overrides_team: None,
-            });
-        }
-        let (meta, _, chunk) = read_meta_parse_ok_and_chunk(path);
-        if chunk.is_none() {
-            return Err(format!("Failed to read content file: {}", path.display()));
-        }
-        let mut meta = meta.unwrap_or_default();
-        let parse_error = meta.metadata_parse_error.take();
-        let fields = crate::install::frontmatter_cache::story_meta_to_fields(meta);
-        if shared.is_some()
-            && fields.is_pipeline_story()
-            && fields.source_repo.is_some()
-            && snapshot
-                .as_ref()
-                .is_some_and(|s| !s.entries.contains_key(path))
-        {
-            index_gaps.push(path.to_path_buf());
-        }
-        let (metadata_valid, metadata_invalid_reason) =
-            compute_metadata_validity(&fields, meta_cfg, parse_error.as_deref());
-        Ok(DocRef {
-            file_name: path
-                .file_name()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .into_owned(),
-            file_path: path.to_string_lossy().into_owned(),
-            metadata_valid,
-            metadata_invalid_reason,
-            subject_id: fields.subject_id,
-            source_team: None,
-            overrides_team: None,
-        })
-    })?;
     drop(snapshot);
     if std::time::Instant::now() >= deadline {
         return Err("Reading team context timed out during inherited resolution".into());
@@ -2389,8 +2646,9 @@ pub async fn scan_pipeline_tree(
             // Keeps the once-per-process "cache not registered" warning.
             drop(frontmatter_cache_snapshot(&app));
         }
-        scan_pipeline_tree_and_heal_index(
+        scan_and_heal_index(
             shared.as_ref(),
+            Some(&scan_cache::scan_cache_for(&repo)),
             &repo,
             &pipeline_root,
             &scope_path,
@@ -3227,6 +3485,12 @@ mod tests {
 
         assert_eq!(tree_inline.stories, tree_cached.stories);
         assert_eq!(tree_inline.sub_epics, tree_cached.sub_epics);
+
+        // The scan's own parse cache: on a tree of every file kind, a cached
+        // scan, cold and warm, gives the uncached scan's output.
+        super::scan_cache::tests::assert_cached_scans_match_uncached(
+            &super::scan_cache::tests::mixed(),
+        );
     }
 
     /// PTS-2 follow-up: when the team's content root doesn't exist on disk

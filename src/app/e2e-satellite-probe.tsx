@@ -14,6 +14,11 @@
  * It also records `painted`, the epoch ms of the first animation frame after the viewer's frame
  * element appears, which the first-paint spec times a window's open against.
  *
+ * Two more signals tell a spec how far the frame's own handshake got, since `painted` fires for
+ * the src-less placeholder too: `frame`, when the viewer's iframe has a `src`, and `ready`, when
+ * the host accepts the frame's `codesense:ready`. Each is written once, and `probeStage`
+ * (`e2e-probe-stage.ts`) names the first stage still missing.
+ *
  * `main.tsx` starts the satellite's own registry client (`satellite-registry.ts`) before it
  * mounts the probe, so the window reports ready as any satellite does; the probe shows its own
  * slice, not the one the client pulls.
@@ -105,7 +110,38 @@ export function markFirstFrame(root: Element, results: Record<string, string>): 
   };
 }
 
-function renderProbe(content: SatelliteContent): ReactNode {
+/**
+ * Records in `results.frame` the epoch ms when an iframe under `root` first has a `src`: the
+ * viewer's placeholder frame has none until its document is minted. Returns the stop.
+ */
+export function markFrameLoaded(root: Element, results: Record<string, string>): () => void {
+  const observer = new MutationObserver(check);
+  function check() {
+    if (!root.querySelector("iframe[src]:not([src=''])")) return;
+    observer.disconnect();
+    results.frame ??= String(Date.now());
+  }
+  observer.observe(root, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["src"],
+  });
+  check();
+  return () => observer.disconnect();
+}
+
+/**
+ * The viewer's `onDocLoaded` callback: the host calls it when it accepts the frame's
+ * `codesense:ready`, and the first call writes `results.ready`. A later call keeps it.
+ */
+export function markReady(results: Record<string, string>): () => void {
+  return () => {
+    results.ready ??= String(Date.now());
+  };
+}
+
+export function renderProbe(content: SatelliteContent, onDocLoaded?: () => void): ReactNode {
   if (!("item" in content) || content.item.kind !== TAB_ITEM_KIND) return null;
   const { item } = content;
   return (
@@ -114,6 +150,7 @@ function renderProbe(content: SatelliteContent): ReactNode {
       hostTeamKey={item.team || undefined}
       refreshKey={0}
       visible
+      onDocLoaded={onDocLoaded}
     />
   );
 }
@@ -128,18 +165,26 @@ export function SatelliteProbe({ path }: { path: string }): ReactNode {
     ),
   );
   const root = useRef<HTMLDivElement>(null);
+  // The results map exists once the effect below has run; the host calls this only after a frame
+  // loads, so it reads the map then.
+  const [onDocLoaded] = useState(() => () => {
+    const results = window.__CODESENSE_PROBE_RESULTS__;
+    if (results) markReady(results)();
+  });
   useEffect(() => {
     const stopResults = collectProbeResults();
     const results = window.__CODESENSE_PROBE_RESULTS__;
     const stopPaint = root.current && results ? markFirstFrame(root.current, results) : () => {};
+    const stopFrame = root.current && results ? markFrameLoaded(root.current, results) : () => {};
     return () => {
+      stopFrame();
       stopPaint();
       stopResults();
     };
   }, []);
   return (
     <div ref={root} data-e2e-probe={PROBE_MARKER} className="contents">
-      <SatelliteRoot source={source} renderer={renderProbe} />
+      <SatelliteRoot source={source} renderer={(content) => renderProbe(content, onDocLoaded)} />
     </div>
   );
 }

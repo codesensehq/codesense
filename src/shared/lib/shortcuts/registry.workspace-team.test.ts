@@ -17,8 +17,12 @@ vi.mock("@/shared/hooks/use-active-workspace-context", async (importOriginal) =>
 
 import { SHORTCUT_ACTIONS } from "./registry";
 
-/** Acts on the tab the keyboard is on, which only the active team's CLI draws. */
-const READS_FOCUSED_ELEMENT = new Set(["viewer.rename-terminal-tab"]);
+/** Acts on the tab the keyboard is on, which only the active team's CLI draws, or on the active
+ *  team's focused tile. */
+const READS_FOCUSED_ELEMENT = new Set([
+  "viewer.rename-terminal-tab",
+  ...["left", "right", "up", "down", "earlier", "later"].map((way) => `viewer.move-tab-${way}`),
+]);
 
 /**
  * The shortcut gate lets a workspace action fire when the active team has a focused workspace, so

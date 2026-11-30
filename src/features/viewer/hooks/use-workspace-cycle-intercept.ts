@@ -74,6 +74,16 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.toggle-terminal-zoom",
   "viewer.focus-tile-question",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
+  // A tile's tab moves: with the tiles flag off they are unavailable, so xterm gets the chord.
+  "viewer.move-tab-left",
+  "viewer.move-tab-right",
+  "viewer.move-tab-up",
+  "viewer.move-tab-down",
+  "viewer.move-tab-earlier",
+  "viewer.move-tab-later",
+  // F6 and ⇧F6 leave the terminal for the next or previous region (tiles on only, as above).
+  "viewer.focus-landmark-next",
+  "viewer.focus-landmark-prev",
 ];
 
 export function useWorkspaceCycleIntercept(repoPath: string | null): void {

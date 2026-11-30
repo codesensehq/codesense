@@ -63,7 +63,8 @@ const CLI_NEEDS_WORDS = {
  * view shows), its pins as previews shaped by the pane, and a one-line composer. Every part
  * reads the pane's width and height through {@link overlayLayout}, so one markup serves a
  * 250 × 250 tile and a 900 × 250 strip. Shown, it covers its tab; flipped to the CLI, it stays
- * mounted out of sight (`visible` false).
+ * mounted out of sight (`visible` false). `slot` sits above the conversation, under the chat's
+ * chrome lines: a card that answers for the CLI goes there.
  */
 export function ChatOverlay({
   tabId,
@@ -73,6 +74,7 @@ export function ChatOverlay({
   size,
   visible = true,
   style,
+  slot,
 }: {
   tabId: string;
   sessionId: string;
@@ -82,6 +84,7 @@ export function ChatOverlay({
   size: { width: number; height: number };
   visible?: boolean;
   style?: React.CSSProperties;
+  slot?: React.ReactNode;
 }) {
   const roster = useAgentListProjectionStore((s) => s.sessions);
   const row = roster?.find((r) => r.sessionId === sessionId) ?? null;
@@ -551,6 +554,7 @@ export function ChatOverlay({
             </button>
           </div>
         )}
+        {slot}
         {error && data && (
           <StaleNotice error={error} onRetry={() => void reload()} what="the chat" />
         )}

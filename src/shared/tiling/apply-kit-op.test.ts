@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyKitOp, KIT_OP_FAILED, kitOpProblem } from "./apply-kit-op";
+import { applyClosed, applyKitOp, CLOSED_KEPT, KIT_OP_FAILED, kitOpProblem } from "./apply-kit-op";
 import type { KitOp } from "./kit-op";
 import { parseMosaicNode, serializeMosaicNode } from "./mosaic-tree";
+import type { ClosedEntry } from "./tile-keys";
 
 interface Table {
   shapes: { name: string; op: unknown; valid: boolean }[];
   apply: { name: string; before: unknown; op: KitOp; after?: unknown; fails?: true }[];
+  closed: { name: string; before: ClosedEntry[]; op: KitOp; after: ClosedEntry[] }[];
+  closedKept: number;
 }
 
 // The table `src-tauri/src/groups/ops_tests.rs` reads too.
@@ -29,6 +32,10 @@ describe("the kit ops' table", () => {
     expect(result).not.toBe(KIT_OP_FAILED);
     const after = result === null || result === KIT_OP_FAILED ? null : serializeMosaicNode(result);
     expect(after).toEqual(row.after ?? null);
+  });
+
+  it.each(table.closed.map((row) => [row.name, row]))("closed: %s", (_, row) => {
+    expect(applyClosed(row.before, row.op)).toEqual(row.after);
   });
 });
 
@@ -91,5 +98,34 @@ describe("a tabbed tile's ops in the window", () => {
       '"id":"ws-b"',
       '"id":"ws-c"',
     ]);
+  });
+});
+
+describe("the closed list", () => {
+  const tab = (n: number): ClosedEntry => ({
+    kind: "tab",
+    tileKey: "ws-a",
+    index: n,
+    tab: `doc:acme:core/${n}.md`,
+  });
+
+  it("keeps as many closes as the store", () => {
+    expect(CLOSED_KEPT).toBe(table.closedKept);
+  });
+
+  it("remembers the newest closes only", () => {
+    let closed: readonly ClosedEntry[] = [];
+    for (let n = 0; n < CLOSED_KEPT + 3; n++) {
+      closed = applyClosed(closed, { op: "remember", entry: tab(n) });
+    }
+    expect(closed).toHaveLength(CLOSED_KEPT);
+    expect(closed[0]).toEqual(tab(3));
+    expect(closed.at(-1)).toEqual(tab(CLOSED_KEPT + 2));
+  });
+
+  it("hands back the list it was given when nothing in it changes", () => {
+    const none = [tab(2)];
+    expect(applyClosed(none, { op: "forget", entry: tab(1) })).toBe(none);
+    expect(applyClosed(none, { op: "place", leafId: "ws-z" })).toBe(none);
   });
 });

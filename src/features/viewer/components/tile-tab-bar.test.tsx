@@ -1,15 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { tabBarFit } from "@/shared/tiling/size-class";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
-import { bodyCounts, FakeBody, leaf } from "@/shared/tiling/tile-host.test-util";
+import { bodyCounts, FakeBody, leaf, row } from "@/shared/tiling/tile-host.test-util";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+
+import { setTileDragView } from "@/features/viewer/lib/tile-drag-state";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
@@ -183,6 +187,84 @@ describe("TileTabBar", () => {
   });
 });
 
+describe("TileTabBar under the tiles' drag", () => {
+  const NOTES: TileTab = { key: "doc:acme:core/notes.md", kind: "file", name: "notes.md" };
+  const PLAN: TileTab = { key: "doc:acme:core/plan.md", kind: "file", name: "plan.md" };
+  const wrap = (key: string) =>
+    screen.getByTestId("tile-tab-bar").querySelector<HTMLElement>(`[data-tile-tab="${key}"]`)!;
+  const slid = () =>
+    [
+      ...screen.getByTestId("tile-tab-bar").querySelectorAll<HTMLElement>("[data-tile-tab-slid]"),
+    ].map((el) => el.dataset.tileTab);
+
+  it("hands a press on a tab or the bar's empty part to the drag, and none on its controls", () => {
+    const onDragPress = vi.fn();
+    bar({ tabs: [DOC, NOTES], onDragPress, onNewTab: vi.fn() });
+    fireEvent.pointerDown(screen.getByRole("tab", { name: "notes.md" }), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), NOTES.key);
+    expect(onDragPress).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), null);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0 });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Close team-handbook.md" }), {
+      button: 0,
+    });
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 2 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the drop gap before a tab, and after the last", () => {
+    const { rerender } = bar({ tabs: [DOC, NOTES], onDragPress: vi.fn(), dropGap: 0 });
+    expect(wrap(DOC.key).className).toContain("border-l-2");
+    expect(wrap(NOTES.key).className).not.toContain("border-l-2");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar
+          tabs={[DOC, NOTES]}
+          activeKey={DOC.key}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          dropGap={2}
+        />
+      </TooltipProvider>,
+    );
+    expect(wrap(NOTES.key).className).toContain("border-r-2");
+    expect(wrap(DOC.key).className).not.toMatch(/border-[lr]-2/);
+  });
+
+  it("slides the tabs from the gap on aside to open it, and lifts the dragged tab", () => {
+    const props = { tabs: [DOC, NOTES, PLAN], onDragPress: vi.fn(), dragKey: PLAN.key };
+    const { rerender } = bar({ ...props, dropGap: 1 });
+    expect(slid()).toEqual([NOTES.key]);
+    expect(wrap(NOTES.key).style.transform).toBe("translateX(24px)");
+    expect(wrap(PLAN.key).dataset.tileTabLifted).toBe("");
+    expect(wrap(PLAN.key).style.transform).toBe("");
+    const again = (dropGap: number | null) =>
+      rerender(
+        <TooltipProvider>
+          <TileTabBar
+            activeKey={DOC.key}
+            onSelect={vi.fn()}
+            onClose={vi.fn()}
+            {...props}
+            dropGap={dropGap}
+          />
+        </TooltipProvider>,
+      );
+    again(0);
+    expect(slid()).toEqual([DOC.key, NOTES.key]);
+    // Beside its own place the tab moves nowhere, so nothing slides.
+    again(2);
+    expect(slid()).toEqual([]);
+    again(3);
+    expect(slid()).toEqual([]);
+    // The drag over, everything is back.
+    again(null);
+    expect(slid()).toEqual([]);
+    expect(wrap(PLAN.key).dataset.tileTabLifted).toBeUndefined();
+  });
+});
+
 describe("TileTabBar in a narrow tile", () => {
   const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
     key: `doc:acme:core/tab-${n}.md`,
@@ -278,6 +360,18 @@ describe("TileTabBar in a narrow tile", () => {
   });
 });
 
+/** What `styles/tile-focus.css` declares for `prop` on `el`: the last rule that matches, its rules
+ *  being written in the order they override (jsdom's computed style drops `var()`). */
+function declared(el: Element, prop: string): string | undefined {
+  const css = readFileSync("src/styles/tile-focus.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  let value: string | undefined;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const at = body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`));
+    if (at && el.matches(selector.trim())) value = at[1].trim();
+  }
+  return value;
+}
+
 describe("TileTabFrame in the tile host", () => {
   const counts = bodyCounts();
   const renderBody = (key: string, context: TileBodyContext) => (
@@ -285,17 +379,26 @@ describe("TileTabFrame in the tile host", () => {
   );
   const SHELL = "tab_7F3e";
 
-  function Window({ cells }: { cells: CellTabsMap }) {
+  function Window({
+    cells,
+    node = leaf(DOC.key),
+    focused,
+  }: {
+    cells: CellTabsMap;
+    node?: MosaicNode;
+    focused?: string | null;
+  }) {
     const view: TileTabsView = {
       cells,
       describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
       onSelect: vi.fn(),
       onClose: vi.fn(),
+      focused,
     };
     return (
       <TileTabsContext.Provider value={view}>
         <TileHost
-          node={leaf(DOC.key)}
+          node={node}
           renderBody={renderBody}
           wrapBody={TileTabFrame}
           cellTabs={cells}
@@ -328,6 +431,52 @@ describe("TileTabFrame in the tile host", () => {
     expect(body.getAttribute("data-visible")).toBe("false");
   });
 
+  it("a tab dragged along the bar repaints the bar only: no body renders or remounts", () => {
+    const rendered = vi.fn();
+    const Body = ({ tileKey }: { tileKey: string }) => {
+      rendered(tileKey);
+      return <div data-testid={`counted-${tileKey}`} />;
+    };
+    const cells = openTab(new Map(), DOC.key, SHELL);
+    const view: TileTabsView = {
+      cells,
+      describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+    };
+    render(
+      <TileTabsContext.Provider value={view}>
+        <TileHost
+          node={leaf(DOC.key)}
+          renderBody={(key) => <Body tileKey={key} />}
+          wrapBody={TileTabFrame}
+          cellTabs={cells}
+          onSizesCommit={vi.fn()}
+        />
+      </TileTabsContext.Provider>,
+    );
+    const body = screen.getByTestId(`counted-${SHELL}`);
+    rendered.mockClear();
+    act(() =>
+      setTileDragView({
+        source: { kind: "tab", cell: DOC.key, key: SHELL },
+        name: SHELL,
+        point: { x: 0, y: 0 },
+        tiles: [],
+        zone: null,
+        gap: { cell: DOC.key, index: 0 },
+      }),
+    );
+    const frame = within(body.closest("[data-tile-frame]") as HTMLElement);
+    expect(
+      frame.getByRole("tab", { name: DOC.key }).closest<HTMLElement>("[data-tile-tab]")!.dataset
+        .tileTabSlid,
+    ).toBe("");
+    act(() => setTileDragView(null));
+    expect(rendered).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`counted-${SHELL}`)).toBe(body);
+  });
+
   it("makes each body its tab's panel, labelled by its tab in its own frame", () => {
     const one: CellTabsMap = new Map();
     const view = render(<Window cells={one} />);
@@ -345,5 +494,33 @@ describe("TileTabFrame in the tile host", () => {
     const all = [...document.querySelectorAll("[id]")].map((el) => el.id);
     expect(new Set(all).size).toBe(all.length);
     expect(ids.size).toBe(2);
+  });
+
+  it("marks the focused tile's frames only, and its selected tab alone takes the accent", () => {
+    const NOTES = "doc:acme:core/notes.md";
+    const cells = openTab(new Map(), DOC.key, SHELL);
+    const view = render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
+    const frameOf = (key: string) =>
+      screen.getByTestId(`body-${key}`).closest("[data-tile-frame]") as HTMLElement;
+    // Every frame of the focused cell says so; no frame of another cell does.
+    // The board's cell shows the shell, its first tab never drawn.
+    expect(frameOf(SHELL).dataset.tileFrame).toBe(DOC.key);
+    expect(frameOf(NOTES).hasAttribute("data-tile-focused")).toBe(true);
+    expect(frameOf(SHELL).hasAttribute("data-tile-focused")).toBe(false);
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={DOC.key} />));
+    expect(frameOf(SHELL).hasAttribute("data-tile-focused")).toBe(true);
+    expect(frameOf(NOTES).hasAttribute("data-tile-focused")).toBe(false);
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={null} />));
+    expect(document.querySelectorAll("[data-tile-focused]")).toHaveLength(0);
+
+    // The stylesheet: the focused tile's selected tab is underlined in the focus colour and its
+    // bar tinted with it; every other tile's selected tab is underlined in grey.
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
+    const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
+    const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
+    expect(declared(tab(NOTES), "box-shadow")).toBe("inset 0 -2px 0 var(--ring)");
+    expect(declared(tab(SHELL), "box-shadow")).toBe("inset 0 -2px 0 var(--muted-foreground)");
+    expect(declared(bar(NOTES), "background-color")).toContain("var(--ring)");
+    expect(declared(bar(SHELL), "background-color")).toBeUndefined();
   });
 });

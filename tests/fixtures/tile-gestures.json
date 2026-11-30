@@ -46,80 +46,70 @@
     "gesture": "Reopen a closed tile",
     "verb": "tile_open",
     "owner": "read-and-open",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.focusArrow",
     "gesture": "Move focus with an arrow key",
     "verb": "tile_focus",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.joinSplit",
     "gesture": "Join or split tiles from the keyboard",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tab.pick",
     "gesture": "Pick a tab",
     "verb": "tile_focus",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tab.reorder",
     "gesture": "Reorder tabs from the keyboard",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.closeKey",
     "gesture": "Close the focused tile with ⌘W",
     "verb": "tile_close",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.dragJoin",
     "gesture": "Drag a tile to join another",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragSplit",
     "gesture": "Pull a tab off into a split",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragReorder",
     "gesture": "Drag to reorder tiles",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "tile.dragSwap",
     "gesture": "Drag to swap two tiles",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-drags"
+    "pending": true
   },
   {
     "id": "agentTile.view",
@@ -629,8 +619,7 @@
     "gesture": "Undo a layout change",
     "verb": "layout_undo",
     "owner": "layout-undo",
-    "pending": true,
-    "gestureWork": "swap-and-sizes"
+    "pending": true
   },
   {
     "id": "layout.redo",

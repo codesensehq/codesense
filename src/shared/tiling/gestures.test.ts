@@ -16,8 +16,6 @@ const refusals: Record<string, { text: unknown; fix: unknown }> = JSON.parse(
 
 /** The least rows each gesture slug has, so a dropped row fails. */
 const MIN_ROWS: Record<string, number> = {
-  "tile-keys": 6,
-  "tile-drags": 4,
   "agent-tile": 4,
   "docs-tile": 3,
   "pins-overlays": 3,
@@ -43,6 +41,17 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.replaceFocused": { verb: "tile_open", owner: "read-and-open" },
   "tabGrid.resize": { verb: "tile_move", owner: "tile-verbs" },
   "layout.preset": { verb: "group_arrange", owner: "tile-verbs" },
+  "tile.reopen": { verb: "tile_open", owner: "read-and-open" },
+  "tile.focusArrow": { verb: "tile_focus", owner: "tile-verbs" },
+  "tile.joinSplit": { verb: "tile_move", owner: "tile-verbs" },
+  "tab.pick": { verb: "tile_focus", owner: "tile-verbs" },
+  "tab.reorder": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.closeKey": { verb: "tile_close", owner: "tile-verbs" },
+  "tile.dragJoin": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.dragSplit": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.dragReorder": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.dragSwap": { verb: "tile_move", owner: "tile-verbs" },
+  "layout.undo": { verb: "layout_undo", owner: "layout-undo" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);
@@ -140,9 +149,9 @@ describe("gestureTableProblems", () => {
 
   it("fails a row with no registered id and no gesture work", () => {
     const rows = copy();
-    delete row("tile.reopen", rows).gestureWork;
+    delete row("agentTile.view", rows).gestureWork;
     expect(gestureTableProblems(rows, GESTURE_IDS)).toEqual([
-      "tile.reopen: not registered and names no gesture work",
+      "agentTile.view: not registered and names no gesture work",
     ]);
   });
 

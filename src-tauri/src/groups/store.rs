@@ -41,8 +41,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 
 use super::leaf_id::{leaf_ref_problem, Layer};
-use super::ops::{apply, touched_keys, KitOp, OpFailed};
-use super::shape::{GroupFile, OwnerKind, SavedNode, Tombstone, VERSION};
+use super::ops::{apply, apply_closed, touched_keys, KitOp, OpFailed};
+use super::shape::{ClosedEntry, GroupFile, OwnerKind, SavedNode, Tombstone, CLOSED_KEPT, VERSION};
 use super::tile_key::tile_key;
 use crate::context_repo::scratch_space::{self, ScratchOrgSpace};
 use crate::domain::Principal;
@@ -179,6 +179,9 @@ pub struct StoreWrite {
     pub owner: OwnerKind,
     pub ops: Vec<KitOp>,
 }
+
+/// A group's head: its `rev`, its tree, and what closed in it, newest last.
+pub type GroupHeadOf = (u64, Option<SavedNode>, Vec<ClosedEntry>);
 
 /// A write the store placed: its `rev`, its writer and the tile keys its ops touched.
 #[derive(Debug, Clone, PartialEq)]
@@ -338,14 +341,18 @@ impl GroupStore {
     }
 
     /// The group `id`'s head for a client: `None` when it never existed, its `rev` and no tree
-    /// when it was deleted (a new file continues from that `rev`), else its `rev` and tree,
-    /// repaired in memory. Reads only.
-    pub fn group_head(&self, id: &str) -> Result<Option<(u64, Option<SavedNode>)>, StoreError> {
+    /// when it was deleted (a new file continues from that `rev`), else its `rev`, tree and
+    /// closed list, repaired in memory. Reads only.
+    pub fn group_head(&self, id: &str) -> Result<Option<GroupHeadOf>, StoreError> {
         let path = self.group_file(id)?;
         match read_head(&path) {
             Head::Absent => Ok(None),
-            Head::Deleted(rev) => Ok(Some((rev, None))),
-            Head::File(loaded) => Ok(Some((loaded.file.rev, loaded.file.root))),
+            Head::Deleted(rev) => Ok(Some((rev, None, vec![]))),
+            Head::File(loaded) => Ok(Some((
+                loaded.file.rev,
+                loaded.file.root,
+                loaded.file.closed,
+            ))),
             Head::Unreadable => Err(StoreError::Unreadable),
         }
     }
@@ -367,11 +374,11 @@ impl GroupStore {
             }
         }
         let planned = self.transact(path, |_, head| {
-            let (head_rev, live) = match head {
+            let (head_rev, live, closed) = match head {
                 Head::Unreadable => return Err(StoreError::Unreadable),
-                Head::Absent => (0, false),
-                Head::Deleted(rev) => (*rev, false),
-                Head::File(loaded) => (loaded.file.rev, true),
+                Head::Absent => (0, false, vec![]),
+                Head::Deleted(rev) => (*rev, false, vec![]),
+                Head::File(loaded) => (loaded.file.rev, true, loaded.file.closed.clone()),
             };
             if matches!(change, Change::Delete) && !live {
                 return Err(StoreError::NotFound);
@@ -388,6 +395,7 @@ impl GroupStore {
                     owner: *owner,
                     rev,
                     root: root.clone(),
+                    closed,
                 }),
                 Change::Delete => Body::Tombstone(Tombstone {
                     version: VERSION,
@@ -674,17 +682,24 @@ fn next_rev(head_rev: u64) -> Result<u64, StoreError> {
 
 /// The file `write` leaves on `head`, or why it leaves none.
 fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, StoreError> {
-    let (head_rev, root) = match head {
+    let (head_rev, root, closed) = match head {
         Head::Unreadable => return Err(StoreError::Unreadable),
-        Head::Absent => (0, None),
-        Head::Deleted(rev) => (*rev, None),
-        Head::File(loaded) => (loaded.file.rev, loaded.file.root.clone()),
+        Head::Absent => (0, None, vec![]),
+        Head::Deleted(rev) => (*rev, None, vec![]),
+        Head::File(loaded) => (
+            loaded.file.rev,
+            loaded.file.root.clone(),
+            loaded.file.closed.clone(),
+        ),
     };
+    if let Some(why) = write.ops.iter().find_map(closed_op_problem) {
+        return Err(StoreError::InvalidOp(why));
+    }
     let stale = StoreError::Conflict {
         current_revision: head_rev,
     };
-    let (root, keys) = if write.base_rev == head_rev {
-        run(root, &write.ops).map_err(|failed| {
+    let (root, closed, keys) = if write.base_rev == head_rev {
+        run(root, closed, &write.ops).map_err(|failed| {
             StoreError::InvalidOp(format!(
                 "an op can't run on the group: {}",
                 failed.keys.join(", ")
@@ -697,7 +712,7 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
         let Some(since) = placed_since(path, write.base_rev, head_rev) else {
             return Err(stale);
         };
-        match run(root, &write.ops) {
+        match run(root, closed, &write.ops) {
             Ok(done) => done,
             Err(failed) => {
                 let agent_keys: BTreeSet<&str> = since
@@ -741,6 +756,7 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             owner: write.owner,
             rev,
             root,
+            closed,
         }),
         placed: Some(Placed {
             rev,
@@ -750,11 +766,15 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
     })
 }
 
-/// `ops` run in turn on `root`, and every tile key they touched, in order.
+/// What a write's tree, closed list and tile keys are.
+type Ran = (Option<SavedNode>, Vec<ClosedEntry>, Vec<String>);
+
+/// `ops` run in turn on `root` and `closed`, and every tile key they touched, in order.
 fn run(
     mut root: Option<SavedNode>,
+    mut closed: Vec<ClosedEntry>,
     ops: &[KitOp],
-) -> Result<(Option<SavedNode>, Vec<String>), OpFailed> {
+) -> Result<Ran, OpFailed> {
     let mut keys: Vec<String> = vec![];
     for op in ops {
         for key in touched_keys(root.as_ref(), op) {
@@ -763,8 +783,9 @@ fn run(
             }
         }
         root = apply(root, op)?;
+        apply_closed(&mut closed, op);
     }
-    Ok((root, keys))
+    Ok((root, closed, keys))
 }
 
 /// Records the write just placed at `path`; `None` (a write with no record) forgets the file's
@@ -901,6 +922,58 @@ fn tree_problem(node: &SavedNode) -> Option<String> {
     }
 }
 
+/// Why the store refuses a closed entry: a ref the leaf rule refuses, a tile's tabs that aren't
+/// one to [`TABS_MAX`] refs listed once with the shown one among them, or a place whose index is
+/// not one of its sizes. A file's entry that fails is dropped on load; an op's is refused.
+fn closed_entry_problem(entry: &ClosedEntry) -> Option<String> {
+    match entry {
+        ClosedEntry::Tab { tile_key, tab, .. } => {
+            Option::or_else(leaf_ref_problem(tile_key, Layer::Private), || {
+                leaf_ref_problem(tab, Layer::Private)
+            })
+        }
+        ClosedEntry::Tile {
+            tile_key,
+            tabs,
+            active,
+            place,
+        } => {
+            if let Some(why) = leaf_ref_problem(tile_key, Layer::Private) {
+                return Some(why);
+            }
+            if <[String]>::is_empty(tabs) {
+                return Some("a closed tile holds one or more tabs".into());
+            }
+            // Its own ref may be one of its tabs or not: a tile renamed for its tab is not.
+            let own = if tabs.contains(active) {
+                active
+            } else {
+                &tabs[0]
+            };
+            if let Some(why) = tabs_problem(own, tabs, active) {
+                return Some(why);
+            }
+            place.as_ref().and_then(|place| {
+                (place.index as usize >= place.sizes.len()
+                    || split_problem(place.sizes.len(), &place.sizes).is_some())
+                .then(|| {
+                    "a closed tile's place has one size per child, its index one of them".into()
+                })
+            })
+        }
+    }
+}
+
+/// Why a closed-list op is refused: its entry is. A reopen's ref is checked as the op is read.
+fn closed_op_problem(op: &KitOp) -> Option<String> {
+    match op {
+        KitOp::Remember { entry } | KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
+            closed_entry_problem(entry)
+        }
+        _ => None,
+    }
+}
+
 /// Why the store refuses a tree: a node it refuses, or a tab two tiles both hold.
 fn root_problem(root: &SavedNode) -> Option<String> {
     Option::or_else(tree_problem(root), || {
@@ -1013,7 +1086,7 @@ fn parse_head(value: &serde_json::Value) -> Option<Head> {
     }
     if object
         .keys()
-        .any(|k| !matches!(&**k, "version" | "owner" | "rev" | "root"))
+        .any(|k| !matches!(&**k, "version" | "owner" | "rev" | "root" | "closed"))
     {
         return None;
     }
@@ -1027,15 +1100,31 @@ fn parse_head(value: &serde_json::Value) -> Option<Head> {
     if let Some(root) = &mut root {
         drop_repeated_tabs(root, &mut dropped);
     }
+    let closed = closed_of(object.get("closed"));
     Some(Head::File(Loaded {
         file: GroupFile {
             version: VERSION,
             owner,
             rev,
             root,
+            closed,
         },
         dropped,
     }))
+}
+
+/// A file's closes, the last [`CLOSED_KEPT`] of them. An entry that isn't the shape is dropped
+/// rather than making the file unreadable: losing a reopen is better than losing the layout.
+fn closed_of(value: Option<&serde_json::Value>) -> Vec<ClosedEntry> {
+    let entries: Vec<ClosedEntry> = value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Result::ok(serde_json::from_value(entry.clone())))
+        .filter(|entry| closed_entry_problem(entry).is_none())
+        .collect();
+    let over = entries.len().saturating_sub(CLOSED_KEPT);
+    entries.into_iter().skip(over).collect()
 }
 
 /// `node` with its structurally invalid leaves dropped, its splits collapsed as the kit's

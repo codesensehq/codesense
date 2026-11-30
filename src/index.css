@@ -8,6 +8,7 @@
 @import "./styles/status-tones.css";
 @import "./styles/scratch-note.css";
 @import "./styles/focus-indicator.css";
+@import "./styles/tile-focus.css";
 /* SW-IB1-A1: shared inbox tokens consumed by every v0.0.19 inbox surface
    (push pane, human inbox, shared cells, compose). Loaded before the
    agent-inbox + other feature stylesheets so downstream rules can read

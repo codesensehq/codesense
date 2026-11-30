@@ -97,6 +97,14 @@ mod panes;
 mod platform_caps;
 #[cfg(feature = "bench-support")]
 pub mod perf_support;
+// The shaped-tree builder also serves the scan's unit tests, and the scan
+// scale harness runs its own, both in builds without `bench-support`.
+#[cfg(all(test, not(feature = "bench-support")))]
+mod perf_support {
+    pub(crate) mod scan_scale;
+    pub(crate) mod shaped_tree;
+    pub(crate) use shaped_tree::ShapedTree;
+}
 mod principal_lifecycle;
 mod renderer_recovery;
 mod renderer_watchdog;
@@ -1916,6 +1924,12 @@ pub fn run() {
             windows::commands::window_set_layout,
             windows::commands::window_focus_owner,
             windows::commands::window_main_state_applied,
+            windows::commands::window_returning,
+            windows::commands::window_confirm_main_flush,
+            windows::commands::window_remap_item,
+            windows::commands::window_close_item,
+            windows::commands::window_rekey_team,
+            windows::commands::window_team_removed,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
             // The two-window e2e driver's commands, in webdriver builds only.

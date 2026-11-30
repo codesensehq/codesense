@@ -315,6 +315,62 @@
           "menu": "Go → Focus Pane Down"
         },
         {
+          "id": "viewer.move-tab-left",
+          "label": "Move Tab Left",
+          "mac": "⌘⌥⇧←",
+          "winLinux": "Ctrl+Alt+Shift+Left",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-right",
+          "label": "Move Tab Right",
+          "mac": "⌘⌥⇧→",
+          "winLinux": "Ctrl+Alt+Shift+Right",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-up",
+          "label": "Move Tab Up",
+          "mac": "⌘⌥⇧↑",
+          "winLinux": "Ctrl+Alt+Shift+Up",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-down",
+          "label": "Move Tab Down",
+          "mac": "⌘⌥⇧↓",
+          "winLinux": "Ctrl+Alt+Shift+Down",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-earlier",
+          "label": "Move Tab Earlier in Bar",
+          "mac": "⌘⌥⇧,",
+          "winLinux": "Ctrl+Alt+Shift+,",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-later",
+          "label": "Move Tab Later in Bar",
+          "mac": "⌘⌥⇧.",
+          "winLinux": "Ctrl+Alt+Shift+.",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.focus-landmark-next",
+          "label": "Focus Next Region",
+          "mac": "F6",
+          "winLinux": "F6",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.focus-landmark-prev",
+          "label": "Focus Previous Region",
+          "mac": "⇧F6",
+          "winLinux": "Shift+F6",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.jump-root-workspace",
           "label": "Jump to Root Workspace",
           "mac": "⌘0",

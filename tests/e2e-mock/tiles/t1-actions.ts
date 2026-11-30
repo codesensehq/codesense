@@ -111,6 +111,16 @@ export const T1_ACTIONS: TileAction[] = [
     },
   },
   {
+    // An agent tile's Chat | CLI flip there and back, with the platform's chord. Over the probes
+    // it must disturb no body; the agent tile spec runs it over an agent in the app.
+    name: "⌘I there and back",
+    adds: [],
+    run: async (host) => {
+      await host.flip();
+      await host.flip();
+    },
+  },
+  {
     name: "re-seed with equal keys",
     adds: [],
     run: (host) => host.call("reseed").then(() => {}),

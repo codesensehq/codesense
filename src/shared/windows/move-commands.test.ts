@@ -169,6 +169,7 @@ describe("aborts", () => {
     ["no_ack", "Couldn’t move mockups.html: the other window didn’t answer"],
     ["timeout", "Couldn’t move mockups.html: the new window didn’t open"],
     ["gone", "Couldn’t move mockups.html: the other window closed"],
+    ["persist_failed", "Couldn’t move mockups.html: windows couldn’t be saved"],
     ["quit", "Couldn’t move mockups.html"],
   ])("an abort for %s shows its reason", async (reason, text) => {
     await moveItemToNewWindow(tab);
