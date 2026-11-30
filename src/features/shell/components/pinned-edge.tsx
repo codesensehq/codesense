@@ -313,6 +313,32 @@ function UnpinChooser() {
   );
 }
 
+/** The Inbox's count in the title bar, while the Inbox is neither placed nor pinned, so it never
+ *  hides; a click opens the Inbox in the tiles. Main window only, with the tiles flag on. */
+export function InboxTitleCount() {
+  const shown = useEdgeShown();
+  const org = useOrgStore((s) => s.activeOrgSlug);
+  const teamKey = useActiveTeamKey();
+  const placed = usePlacedKeys(teamKey);
+  const inbox = org === null ? null : `inbox:${org}`;
+  const pinned = usePinnedEdge((s) => inbox !== null && s.pins.includes(inbox));
+  const away = shown && inbox !== null && !pinned && !placed.has(inbox);
+  const waiting = useInboxWaiting(away);
+  if (!away || !waiting) return null;
+  return (
+    <button
+      type="button"
+      aria-label={`Inbox, ${waiting} wait on you`}
+      title={`Inbox, ${waiting} wait on you`}
+      onClick={() => openKeyInTiles(teamKey, inbox)}
+      className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <KIND_ICONS.inbox className="h-3.5 w-3.5" aria-hidden="true" />
+      <Badge tone="needs">{waiting}</Badge>
+    </button>
+  );
+}
+
 /** The window's pinned edge, on the right of the window. */
 export function PinnedEdge() {
   const shown = useEdgeShown();

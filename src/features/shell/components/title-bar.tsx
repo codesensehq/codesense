@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { useEffect, useState } from "react";
+
 import { CliBottomChrome } from "@/features/viewer/components/cli-bottom-chrome";
 import { ViewerTabs } from "@/features/viewer/components/viewer-tabs";
 import { startDragging } from "@/shared/lib/titlebar";
@@ -13,6 +15,8 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { IdentityMenu } from "@/features/shell/components/identity-menu";
 import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
 import { StatusLine } from "@/features/shell/components/status-line";
+import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 
 /** Width (CSS px) of the macOS traffic-light zone (close/minimize/zoom). */
 export const TRAFFIC_LIGHT_WIDTH = 78;
@@ -92,6 +96,15 @@ export function TitleBar() {
   const trafficLights = isMac();
   // The window's first F6 stop.
   const landmarkRef = useLandmark("title-bar");
+  // With the tiles flag on, the Inbox's count is here while the Inbox is neither placed nor pinned.
+  const [tiles, setTiles] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((on) => live && setTiles(on));
+    return () => {
+      live = false;
+    };
+  }, []);
 
   return (
     <div
@@ -164,6 +177,7 @@ export function TitleBar() {
             traffic lights get on the left, instead of hugging the window edge. */}
         <div className="flex flex-shrink-0 h-10 items-center self-start gap-1.5 pl-1.5 pr-3">
           <StatusLine />
+          {tiles && <InboxTitleCount />}
           {/* SW-EW-34 v2: in console the CLI controls (layout · EXIT ·
               epic-repos) ride the right cluster behind a divider, so the
               full-screen EXIT toggle is always visible top-right. The divider rides
