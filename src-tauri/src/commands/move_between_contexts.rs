@@ -172,7 +172,32 @@ pub async fn move_content_between_contexts(
         })
         .await?
     };
+    if outcome == MoveBetweenContextsOutcome::Moved {
+        let ends = moved_ends(&home, Option::as_deref(&active_org), &params);
+        if let Some((from, to)) = ends {
+            crate::groups::rewrite_refs::follow_move(&app, from, to).await;
+        }
+    }
     Ok(outcome)
+}
+
+/// Where a move's item was and where it went, as absolute paths, or `None` when either context
+/// has no backing path.
+fn moved_ends(
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+) -> Option<(PathBuf, PathBuf)> {
+    let to_logical = Option::unwrap_or(
+        Option::as_deref(&params.to_logical_name),
+        &params.logical_name,
+    );
+    let from = resolve_endpoint_root(home, params.user_id, active_org, &params.from)?;
+    let to = resolve_endpoint_root(home, params.user_id, active_org, &params.to)?;
+    Some((
+        Path::join(&from, &params.logical_name),
+        Path::join(&to, to_logical),
+    ))
 }
 
 /// Who is sharing, and today's date: what a file that leaves the scratch space

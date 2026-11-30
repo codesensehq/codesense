@@ -67,5 +67,10 @@
   {
     "file": "src/features/shell/components/tile-drop-handler.ts",
     "what": "starts a tile drag from a tab or a tab bar and commits its drop: a join, a pull-off, a swap, a re-dock or a reorder, recorded once for layout undo"
+  },
+  {
+    "file": "src-tauri/src/groups/rewrite_refs.rs",
+    "fn": "GroupStore::rewrite_refs",
+    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
   }
 ]

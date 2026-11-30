@@ -1376,6 +1376,8 @@ pub async fn move_content_file<R: tauri::Runtime>(
     from_path: String,
     to_path: String,
 ) -> Result<(), String> {
+    let follow_app = tauri::AppHandle::clone(&app);
+    let moved = (PathBuf::from(&from_path), PathBuf::from(&to_path));
     run_structural_gesture(app, "move_content_file", move |app| {
         debug!(target: "files", "move_content_file: {} -> {}", from_path, to_path);
         let from = validate_context_write_path_owned(&from_path, app)?;
@@ -1391,7 +1393,9 @@ pub async fn move_content_file<R: tauri::Runtime>(
         let is_dir = from.is_dir();
         Ok(crate::install::story_linker::StructuralChange::Rename { from, to, is_dir })
     })
-    .await
+    .await?;
+    crate::groups::rewrite_refs::follow_move(&follow_app, moved.0, moved.1).await;
+    Ok(())
 }
 
 #[tauri::command]
