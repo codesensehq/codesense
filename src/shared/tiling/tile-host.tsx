@@ -121,8 +121,9 @@ export interface TileHostProps {
   renderSkeleton?: (key: string) => ReactNode;
   /** What goes over the skeleton of a tile another window owns. Keep it stable. */
   renderSurface?: (key: string) => ReactNode;
-  /** Mounted once inside each body's wrapper, around the body. Keep it stable. */
-  wrapBody?: ComponentType<{ tileKey: string; children: ReactNode }>;
+  /** Mounted once inside each body's wrapper, around the body; `overlay` while the body shows as
+   *  the open pin's overlay. Keep it stable. */
+  wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
   onSizesCommit: (path: number[], sizes: number[]) => void;
   /** The index trail to an Expanded leaf. */
@@ -708,7 +709,14 @@ const TileBody = memo(function TileBody({
           className="absolute inset-0"
           style={greyed ? { filter: "grayscale(1)", opacity: 0.5 } : undefined}
         >
-          {owned && (Wrap ? <Wrap tileKey={tileKey}>{body}</Wrap> : body)}
+          {owned &&
+            (Wrap ? (
+              <Wrap tileKey={tileKey} overlay={overlay}>
+                {body}
+              </Wrap>
+            ) : (
+              body
+            ))}
         </div>
         {owned ? (
           loading && <TileLoadingForm skeleton={wasReady ? null : skeleton} />

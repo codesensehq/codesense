@@ -264,8 +264,16 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
 
 /** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
  *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. */
-function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+ *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+function TabFrame({
+  tileKey,
+  overlay,
+  children,
+}: {
+  tileKey: string;
+  overlay: boolean;
+  children: ReactNode;
+}) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
   // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
@@ -273,7 +281,9 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
-        <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
+        <TileTabFrame tileKey={tileKey} overlay={overlay}>
+          {children}
+        </TileTabFrame>
       </DiffWorktreesProvider>
     </TileSizeProvider>
   );
