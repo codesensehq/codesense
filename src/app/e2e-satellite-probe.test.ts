@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: MIT
+import { isValidElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   collectProbeResults,
   markFirstFrame,
+  markFrameLoaded,
+  markReady,
   probeSlice,
+  probeStage,
   probeViewerProps,
+  renderProbe,
 } from "./e2e-satellite-probe";
 
 describe("the satellite probe route", () => {
@@ -107,6 +112,76 @@ describe("the satellite probe route", () => {
       const stop = markFirstFrame(root, results);
       await vi.waitFor(() => expect(results.painted).toBeDefined());
       stop();
+    });
+  });
+
+  describe("handshake signals", () => {
+    afterEach(() => {
+      document.body.innerHTML = "";
+    });
+
+    it("records frame once an iframe under the root has a src, and not for a src-less one", async () => {
+      const results: Record<string, string> = {};
+      const root = document.createElement("div");
+      document.body.append(root);
+      const stop = markFrameLoaded(root, results);
+      const placeholder = document.createElement("iframe");
+      root.append(placeholder);
+      await Promise.resolve();
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(results.frame).toBeUndefined();
+      const before = Date.now();
+      placeholder.setAttribute("src", "about:blank#one");
+      await vi.waitFor(() => expect(results.frame).toBeDefined());
+      const frame = Number(results.frame);
+      expect(frame).toBeGreaterThanOrEqual(before);
+      placeholder.setAttribute("src", "about:blank#two");
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      expect(Number(results.frame)).toBe(frame);
+      stop();
+    });
+
+    it("records frame for an iframe that already has a src when it starts", () => {
+      const results: Record<string, string> = {};
+      const root = document.createElement("div");
+      const frame = document.createElement("iframe");
+      frame.setAttribute("src", "about:blank");
+      root.append(frame);
+      document.body.append(root);
+      markFrameLoaded(root, results)();
+      expect(results.frame).toMatch(/^\d{13}$/);
+    });
+
+    it("names the first stage still missing", () => {
+      expect(probeStage({})).toBe("frame");
+      expect(probeStage({ painted: "1" })).toBe("frame");
+      expect(probeStage({ painted: "1", frame: "2" })).toBe("ready");
+      expect(probeStage({ painted: "1", frame: "2", ready: "3" })).toBe("visibility");
+      expect(probeStage({ frame: "2", ready: "3", visibility: "true,false" })).toBe("visibility");
+      expect(probeStage({ frame: "2", ready: "3", visibility: "false,true" })).toBe("read");
+      expect(probeStage({ frame: "2", ready: "3", visibility: "true", read: "x" })).toBe("done");
+    });
+
+    it("writes ready on the first call of its callback and keeps it on a later one", async () => {
+      const results: Record<string, string> = {};
+      const onDocLoaded = markReady(results);
+      expect(results.ready).toBeUndefined();
+      onDocLoaded();
+      expect(results.ready).toMatch(/^\d{13}$/);
+      const ready = results.ready;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      onDocLoaded();
+      expect(results.ready).toBe(ready);
+    });
+
+    it("passes the ready callback to the viewer as onDocLoaded", () => {
+      const onDocLoaded = vi.fn();
+      const element = renderProbe(
+        { item: { kind: "tab", team: "o:t", id: "/a/probe.html" } } as never,
+        onDocLoaded,
+      );
+      expect(isValidElement(element)).toBe(true);
+      expect((element as { props: { onDocLoaded?: unknown } }).props.onDocLoaded).toBe(onDocLoaded);
     });
   });
 });
