@@ -16,6 +16,8 @@
  * It adds no event and no live topic, and edits no viewer store: the flag-off view keeps its
  * team-keyed guard (`setEditingDirtyPaths`, `closeTab`). Its callers read the flag.
  */
+import { useSyncExternalStore } from "react";
+
 import { basename } from "@/shared/lib/path";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
@@ -30,9 +32,23 @@ const dirty = new Set<string>();
 const closing = new Set<string>();
 const listeners = new Set<() => void>();
 
+/** The unsaved files as one value, replaced on each change, for a render to read. */
+let snapshot: ReadonlySet<string> = new Set();
+
 const notify = () => {
+  snapshot = new Set(dirty);
   for (const listener of [...listeners]) listener();
 };
+
+const subscribeAll = (onChange: () => void) => {
+  listeners.add(onChange);
+  return () => listeners.delete(onChange);
+};
+
+/** The file tiles with unsaved edits, by key; a render reading it redraws when they change. */
+export function useDirtyTileFiles(): ReadonlySet<string> {
+  return useSyncExternalStore(subscribeAll, () => snapshot);
+}
 
 /** Marks the file tile `key` as having unsaved edits, or not. */
 export function setTileFileDirty(key: string, isDirty: boolean): void {

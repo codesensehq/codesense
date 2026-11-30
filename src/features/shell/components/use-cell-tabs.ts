@@ -16,6 +16,7 @@ import { useShallow } from "zustand/react/shallow";
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
+import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
 import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import {
   requestNewTabMenu,
@@ -36,6 +37,7 @@ import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
   activateTab,
   closeTab,
@@ -76,6 +78,7 @@ export function useCellTabs(teamKey: string | null): {
     [teamKey, update],
   );
   const [badges, setBadges] = useState(NO_BADGES);
+  const dirtyFiles = useDirtyTileFiles();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
   // sessions those tabs run, then their labels, so a change to any other session, or to the
@@ -118,15 +121,16 @@ export function useCellTabs(teamKey: string | null): {
           badge: badges.get(key) ?? null,
         });
         const label = labels[key];
-        if (!label || label === face.name) return face;
+        if (!label || label === face.name) return { ...face, dirty: dirtyFiles.has(key) };
         // A renamed agent keeps its own name in the tooltip.
         const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
         return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
       },
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
-      // A terminal's tab closes through the one tile close, which asks before it ends a shell.
+      // A terminal's or a file's tab closes through the one tile close, which asks before it
+      // ends a shell or drops unsaved edits.
       onClose: (cell, key) => {
-        if (teamKey && isTerminalTileKey(key)) {
+        if (teamKey && (isTerminalTileKey(key) || tileKindOf(key) === "file")) {
           closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
             logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
           );
@@ -160,7 +164,7 @@ export function useCellTabs(teamKey: string | null): {
         });
       },
     }),
-    [cells, setCells, badges, labels, orgSlug, teamName, teamKey, onNewTabRequest],
+    [cells, setCells, badges, dirtyFiles, labels, orgSlug, teamName, teamKey, onNewTabRequest],
   );
   return { view, reportBadge };
 }

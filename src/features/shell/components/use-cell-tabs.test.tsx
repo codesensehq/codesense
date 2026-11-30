@@ -17,12 +17,23 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
 }));
+const asker = vi.hoisted(() => ({ confirmEnd: vi.fn(async (_: unknown) => false) }));
+vi.mock("@/features/viewer/lib/terminal-close", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/terminal-close")>()),
+  confirmEnd: asker.confirmEnd,
+}));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import {
+  isTileFileDirty,
+  resetTileDirtyForTests,
+  setTileFileDirty,
+} from "@/features/viewer/lib/tile-dirty-guard";
+import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
@@ -35,6 +46,7 @@ const SHELL = "term-1";
 const AGENT_SESSION = "term-2";
 const AGENT = "agent:acme:default/dev";
 const BOARD = "doc:acme:default/board.html";
+const NOTES = "doc:acme:default/notes.md";
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
 const row = (handle: string, sessionId: string): SessionListRow =>
   ({
@@ -62,7 +74,9 @@ beforeEach(() => {
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs
     .getState()
-    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT], active: SHELL }]]));
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT, NOTES], active: SHELL }]]));
+  resetTileDirtyForTests();
+  asker.confirmEnd.mockReset().mockResolvedValue(false);
 });
 
 /** The hook mounted, and how many times it has drawn. */
@@ -100,5 +114,48 @@ describe("a tile tab's label in the cell tabs", () => {
     const { hook } = mount();
     act(() => useViewerStore.getState().renameTerminalTab(TEAM, AGENT_SESSION, "reviewer"));
     expect(hook.result.current.view.describe(AGENT).name).toBe("reviewer");
+  });
+});
+
+describe("a file tab's unsaved edits in the cell tabs", () => {
+  const keys = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys;
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+
+  it("marks the tab dirty while its editor reports unsaved edits, and clean after", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(false);
+    act(() => setTileFileDirty(NOTES, true));
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(true);
+    act(() => setTileFileDirty(NOTES, false));
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(false);
+  });
+
+  it("asks before closing a dirty file, and keeps it and its edits on a cancel", async () => {
+    const { hook } = mount();
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(asker.confirmEnd).toHaveBeenCalledOnce();
+    expect(asker.confirmEnd.mock.calls[0][0]).toMatchObject({ confirmLabel: "Discard" });
+    expect(keys()).toContain(NOTES);
+    expect(isTileFileDirty(NOTES)).toBe(true);
+  });
+
+  it("closes a dirty file once its edits are discarded", async () => {
+    asker.confirmEnd.mockResolvedValue(true);
+    const { hook } = mount();
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(keys()).not.toContain(NOTES);
+    expect(isTileFileDirty(NOTES)).toBe(false);
+  });
+
+  it("closes a clean file without asking", async () => {
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(asker.confirmEnd).not.toHaveBeenCalled();
+    expect(keys()).not.toContain(NOTES);
   });
 });
