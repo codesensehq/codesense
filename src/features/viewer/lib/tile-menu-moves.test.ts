@@ -69,6 +69,7 @@ import {
   readTileKeysFlag,
   resetTileKeysForTests,
   tileNameOf,
+  undoTileLayout,
 } from "./tile-key-actions";
 import { resetMoveHintForTests } from "./tile-move-hint";
 import {
@@ -403,6 +404,18 @@ describe("Open to the side", () => {
     expect(leaves()).toEqual(["w1", BOARD, FRESH, PLAN]);
     expect(tabsOf(cells(), BOARD).keys).not.toContain(FRESH);
     expect(focused()).toBe(FRESH);
+    expect(lastCause()).toEqual({ gesture: "tile.splitRight" });
+  });
+
+  it("is one layout undo step: one undo takes the new tile and its file away", () => {
+    seed();
+    const before = tree();
+    const tabsBefore = tabsOf(cells(), BOARD);
+    expect(openToTheSide(TEAM, FRESH)).toBe(true);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(before);
+    expect(tabsOf(cells(), BOARD)).toEqual(tabsBefore);
   });
 
   it("focuses a file already open where it is, adding no tile and recording nothing", () => {

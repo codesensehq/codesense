@@ -17,7 +17,7 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
 import type { TileDrop } from "@/shared/tiling/tile-drops";
 import { tileNeighbour, type TileDirection, type TileLayout } from "@/shared/tiling/tile-keys";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
@@ -120,20 +120,39 @@ export function splitTileTab(
   );
 }
 
+/** `key` joined to `cell` unshown, so `cell` still shows what it showed, then split off right of
+ *  it. Null when `cell` takes no more tabs. */
+function sideDropOf(
+  teamKey: string,
+  layout: TileLayout,
+  cell: string,
+  key: string,
+): TileDrop | null {
+  const cells = openTab(layout.cells, cell, key, { activate: false });
+  if (cells === layout.cells) return null;
+  const joined = { ...layout, cells };
+  const to: MoveTarget = { tileId: cell, side: "right" };
+  return menuDropOf(joined, workspaceLeavesOf(teamKey), cell, { kind: "tab", key }, to);
+}
+
 /**
  * Open to the side: `key` in a new tile right of the focused tile, focused there, by Split
- * Right's own split. A key already open in the tiles is focused where it is and never copied;
- * with no tile with tabs focused it opens as any key does (`openKeyInTiles`). False with the flag
- * off or no tile on screen, so today's open runs.
+ * Right's own split. The open and the split are one commit, so one layout undo step takes both
+ * back. A key already open in the tiles is focused where it is and never copied; with no tile
+ * with tabs focused, or a focused tile that takes no more tabs, it opens as any key does
+ * (`openKeyInTiles`). False with the flag off or no tile on screen, so today's open runs.
  */
 export function openToTheSide(teamKey: string, key: string): boolean {
-  const { tree, cells } = tileLayoutOf(teamKey);
-  const open = leafWorkspaceIds(tree).some((cell) => tabsOf(cells, cell).keys.includes(key));
+  const layout = tileLayoutOf(teamKey);
+  const open = leafWorkspaceIds(layout.tree).some((c) =>
+    tabsOf(layout.cells, c).keys.includes(key),
+  );
   const cell = open ? null : focusedTabTileOf(teamKey);
-  if (!openKeyInTiles(teamKey, key)) return false;
-  const tabs = cell ? tabsOf(tileLayoutOf(teamKey).cells, cell).keys : [];
-  if (!cell || tabs.length < 2 || !tabs.includes(key)) return true;
-  return splitTileTab(teamKey, cell, key, "right");
+  const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
+  if (!drop) return openKeyInTiles(teamKey, key);
+  if (!commitTileLayout(teamKey, drop.layout, { gesture: "tile.splitRight" })) return false;
+  focusTileCell(teamKey, drop.cell);
+  return true;
 }
 
 /**
