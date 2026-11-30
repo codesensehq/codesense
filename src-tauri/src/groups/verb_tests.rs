@@ -887,7 +887,7 @@ fn dispatch_conflict_rereduces_then_errs() {
                 n += 1;
                 let base = GroupStore::group_head(&racer, "main")
                     .unwrap()
-                    .map_or(0, |(rev, _)| rev);
+                    .map_or(0, |(rev, _, _)| rev);
                 let op = json!({ "op": "place", "leafId": format!("ws-person-{n}") });
                 GroupStore::write(&racer, "main", person("main", base, op)).unwrap();
             });
