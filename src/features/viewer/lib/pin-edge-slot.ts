@@ -6,7 +6,7 @@
  */
 
 /** The Pinned edge row's text for a tile, read before any click. */
-export interface PinEdgeRow {
+interface PinEdgeRow {
   /** What a pin does, shown while the edge has room. */
   explanation: string;
   /** What a click will ask, shown when the edge is full. */
