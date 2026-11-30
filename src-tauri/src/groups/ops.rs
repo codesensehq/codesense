@@ -221,7 +221,9 @@ fn object_of<'a>(
 ) -> Result<&'a serde_json::Map<String, Value>, String> {
     value
         .and_then(Value::as_object)
-        .filter(|o| o.len() == keys.len() && keys.iter().all(|k| o.contains_key(*k)))
+        .filter(|o| {
+            o.len() == keys.len() && Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+        })
         .ok_or_else(|| format!("{what} holds {}", keys.join(", ")))
 }
 
@@ -239,7 +241,7 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
             let tabs = o
                 .get("tabs")
                 .and_then(Value::as_array)
-                .filter(|tabs| !tabs.is_empty() && tabs.len() as f64 <= INDEX_MAX)
+                .filter(|tabs| !Vec::is_empty(tabs) && Vec::len(tabs) as f64 <= INDEX_MAX)
                 .ok_or("\"tabs\" is a list of one or more tile refs")?
                 .iter()
                 .map(|tab| ref_at(Some(tab), "tabs"))
@@ -467,7 +469,7 @@ pub fn apply_closed(closed: &mut Vec<ClosedEntry>, op: &KitOp) {
         KitOp::Remember { entry } => {
             closed.push(entry.clone());
             let over = closed.len().saturating_sub(CLOSED_KEPT);
-            closed.drain(..over);
+            Vec::drain(closed, ..over);
         }
         KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
             if let Some(at) = closed.iter().rposition(|e| e == entry) {
@@ -486,7 +488,7 @@ pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
     let SavedNode::Leaf { tabs, active, .. } = leaf_node(root, id)? else {
         return None;
     };
-    let (tabs, active) = if tabs.is_empty() {
+    let (tabs, active) = if Vec::is_empty(tabs) {
         (vec![id.to_string()], id.to_string())
     } else {
         let active = if tabs.contains(&active) {

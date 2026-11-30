@@ -400,6 +400,7 @@ describe("close and reopen", () => {
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
       { gesture: "tile.reopen" },
       { op: "reopen", entry, leafId: PLAN },
+      [],
     ]);
     expect(client.closed).toEqual([]);
     expect(status.post.mock.calls.at(-1)?.[0].text).toMatch(/where it was, right of /);
