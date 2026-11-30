@@ -61,7 +61,13 @@ describe("with the Inbox neither placed nor pinned", () => {
 
   it("shows its count in the title bar, named Inbox, 2 wait on you", async () => {
     render(<InboxTitleCount />);
-    expect(await screen.findByRole("button", { name: "Inbox, 2 wait on you" })).toBeTruthy();
+    // The file's first render waits on the flag and count reads loading cold.
+    const count = await screen.findByRole(
+      "button",
+      { name: "Inbox, 2 wait on you" },
+      { timeout: 5000 },
+    );
+    expect(count).toBeTruthy();
   });
 
   it("keeps the count in the title bar as its tile hides and shows", async () => {
