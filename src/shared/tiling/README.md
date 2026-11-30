@@ -176,15 +176,18 @@ those rects.
 `tile-drops.ts` holds what a drop does over a `TileLayout`. Each op is pure and
 returns null when it refuses or moves nothing.
 
-| Op                                               | Does                                                                                                                                                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge.                                              |
-| `dragZoneTiles(layout, source, rects, options?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, each side whose drop leaves a tile under the floor, and each side `options.blocked` names for a tile. |
+| Op                                               | Does                                                                                                                                                                                        |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge.                                               |
+| `dragZoneTiles(layout, source, rects, options?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, each side whose drop narrows a tile under the floor, and each side `options.blocked` names for a tile. |
 
-The floor is checked on the layout the drop leaves, with the width solver's
-`underFloor` at the tiles' width (`options.width`, default the width the rects
-span): a tile that leaves first lets its target grow before it splits. A join
-narrows no tile, so the floor never refuses one.
+The floor is checked on the layout the drop leaves against the one it starts
+from, with the width solver's `narrowsUnderFloor` at the tiles' width
+(`options.width`, default the width the rects span): a drop is refused when a
+tile ends under the floor narrower than it was, or new. A tile that leaves
+first lets its target grow before it splits, and a tile already under the floor
+refuses only the drops that narrow it further. A join narrows no tile, so the
+floor never refuses one.
 
 A tab can pull off its own tile's edge only while that tile holds another tab,
 and never joins its own tile; a tile offers nothing to itself. A one-tab

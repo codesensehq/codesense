@@ -12,7 +12,7 @@
 import { findLeafPath, leafWorkspaceIds, moveLeaf, swapLeaves } from "./mosaic-tree";
 import { joinTaken, splitTaken, takeTab, type TileLayout, type TileRename } from "./tile-keys";
 import { tabsOf } from "./tile-tabs";
-import { underFloor } from "./width-solver";
+import { narrowsUnderFloor } from "./width-solver";
 import {
   EDGE_SPLIT,
   TILE_EDGE_SIDES,
@@ -95,10 +95,12 @@ export interface DragZoneTilesOptions {
 
 /**
  * The tiles as the zone rule sees them during a drag of `source`: each leaf with a rect, its
- * disabled sides the drops `dropAt` refuses, the drops whose layout would put a tile under the
- * 250 px floor (`underFloor`, at the tiles' width and the stored shares the drop leaves), and the
- * sides `blocked` names. A join narrows no tile (a tile it closes gives its width to the one
- * beside), so the floor never refuses one. A leaf with no rect is left out.
+ * disabled sides the drops `dropAt` refuses, the drops that would narrow a tile under the 250 px
+ * floor (`narrowsUnderFloor`, at the tiles' width and the stored shares before and after the
+ * drop), and the sides `blocked` names. A tile already under the floor refuses only the drops
+ * that narrow it further, so one narrow tile never refuses a swap elsewhere. A join narrows no
+ * tile (a tile it closes gives its width to the one beside), so the floor never refuses one. A
+ * leaf with no rect is left out.
  */
 export function dragZoneTiles(
   layout: TileLayout,
@@ -110,8 +112,7 @@ export function dragZoneTiles(
   const offered = (tileId: string, side: TileDropSide) => {
     const drop = dropAt(layout, source, { tileId, side });
     if (!drop?.layout.tree) return false;
-    const join = source.kind === "tab" && side === "center";
-    return join || !underFloor(drop.layout.tree, width);
+    return !narrowsUnderFloor(layout.tree, drop.layout.tree, width);
   };
   const tiles: ZoneTile[] = [];
   for (const id of leafWorkspaceIds(layout.tree)) {

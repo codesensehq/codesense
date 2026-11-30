@@ -69,12 +69,38 @@ export function solveWidths(
 }
 
 /** Some leaf is under the floor at its stored share of `width`. */
-export function underFloor(node: MosaicNode, width: number): boolean {
+function underFloor(node: MosaicNode, width: number): boolean {
   if (node.kind === "leaf") return width < TILE_FLOOR_PX;
   const shares = shareOf(node);
   return node.children.some((child, i) =>
     underFloor(child, node.axis === "row" ? (shares[i] / 100) * width : width),
   );
+}
+
+/** Each leaf's width at its stored share of `width`, by leaf id. */
+function leafWidths(node: MosaicNode, width: number, into = new Map<string, number>()) {
+  if (node.kind === "leaf") return into.set(leafId(node), width);
+  const shares = shareOf(node);
+  node.children.forEach((child, i) =>
+    leafWidths(child, node.axis === "row" ? (shares[i] / 100) * width : width, into),
+  );
+  return into;
+}
+
+/**
+ * Whether going from `before` to `after` at `width` narrows a tile under the floor: a tile that
+ * ends under it and is narrower than it was, or is new. A tile already under the floor that the
+ * change leaves as wide, or widens, doesn't count, so one narrow tile refuses no other change.
+ */
+export function narrowsUnderFloor(
+  before: MosaicNode | null,
+  after: MosaicNode,
+  width: number,
+): boolean {
+  const was = before ? leafWidths(before, width) : new Map<string, number>();
+  for (const [id, now] of leafWidths(after, width))
+    if (now < TILE_FLOOR_PX && now < (was.get(id) ?? Infinity)) return true;
+  return false;
 }
 
 /** The narrowest the node can be drawn: the floor per open tile, a rail per folded one. */

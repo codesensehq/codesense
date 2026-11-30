@@ -231,7 +231,34 @@ describe("dragZoneTiles", () => {
       // Tile a leaves, the column fills 800 px, and b splits into two 400 px tiles; b is drawn
       // 400 px wide before the drop.
       expect(sides(tile("a"), 800, "b")).not.toContain("left");
-      expect(sides(tile("a"), 450, "b")).toContain("left");
+      // At 450 px every tile is 225 px before and after: the drop narrows none of them.
+      expect(sides(tile("a"), 450, "b")).not.toContain("left");
+    });
+
+    it("offers a narrow layout the drops that narrow nothing, and refuses the ones that do", () => {
+      // a | b | c at 10/45/45 of 1500 px: a is 150 px, under the floor already.
+      const NARROW: TileLayout = {
+        tree: {
+          kind: "split",
+          axis: "row",
+          children: [leaf("a"), leaf("b"), leaf("c")],
+          sizes: [10, 45, 45],
+        },
+        cells: new Map(),
+      };
+      const rects = new Map<string, ZoneRect>([
+        ["a", { left: 0, top: 0, width: 150, height: 400 }],
+        ["b", { left: 150, top: 0, width: 675, height: 400 }],
+        ["c", { left: 825, top: 0, width: 675, height: 400 }],
+      ]);
+      const sidesOf = (source: TileDragSource, id: string) =>
+        dragZoneTiles(NARROW, source, rects).find((t) => t.id === id)?.disabledSides;
+      // b and c swap at 675 px each; a stays 150.
+      expect(sidesOf(tile("b"), "c")).not.toContain("center");
+      // Swapping b into a's place narrows b to 150 px.
+      expect(sidesOf(tile("b"), "a")).toContain("center");
+      // Stacking b over c leaves a as it is and widens c.
+      expect(sidesOf(tile("b"), "c")).not.toContain("top");
     });
 
     it("offers no split that leaves a tile under the floor, and keeps top and bottom", () => {
