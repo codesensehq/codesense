@@ -36,18 +36,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
 
+use serde::{Deserialize, Serialize};
+
 use crate::commands::pipeline_format::FrontmatterFields;
 use crate::content_engine::mtime_cache::{
     lock_recover, shared, FileStamp, MtimeKeyedCache, SharedMtimeCache,
 };
 
+pub(super) mod persist;
 #[cfg(test)]
 pub(super) mod tests;
 
 /// The parse of a md/html file the frontmatter cache didn't serve fresh: a doc,
 /// a file with no frontmatter, an `.html` with or without `cs:*` tags, an
 /// orphan or stale story, or an inherited file.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct EntryParse {
     pub(super) fields: FrontmatterFields,
     pub(super) parse_error: Option<String>,
@@ -59,7 +62,7 @@ pub(super) struct EntryParse {
 
 /// The parse of a directory's main doc. `purpose_text` depends on the summary
 /// headings, so it is valid only for the headings `headings_key` names.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct MainParse {
     pub(super) headings_key: u64,
     pub(super) fields: FrontmatterFields,
