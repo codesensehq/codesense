@@ -161,6 +161,19 @@ describe("a team deletion in main @P1", () => {
     expect(tabs("acme:docs")).toEqual([]);
     expect(notices.mock.calls).toEqual([["Closed 2 items of docs: the team was removed"]]);
   });
+
+  it("deleting an org's last team confirms its removed_team seq", async () => {
+    useOrgStore.setState({ orgs: [org([{ name: "docs" }])], activeTeamName: "docs" });
+    const returned = itemKeyForTab("acme:docs", { path: DOC });
+    journal.mockResolvedValue([{ seq: 7, key: returned }]);
+    removedCall.mockImplementationOnce(async () => {
+      await receiveItemsReturned({ items: [returned], reason: "removed_team", seqs: [7] });
+      return [returned];
+    });
+    await deleteEvent([]);
+    expect(useOrgStore.getState().orgs[0]!.teams).toEqual([]);
+    expect(takeAppliedSeqs()).toEqual([7]);
+  });
 });
 
 describe("nothing else sends window_team_removed @P1", () => {

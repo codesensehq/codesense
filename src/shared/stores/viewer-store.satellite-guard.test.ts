@@ -437,6 +437,16 @@ describe("the dirty collision: open in two windows @P1", () => {
     expect(notices).toHaveBeenCalledTimes(1);
   });
 
+  it("the notice names both windows", async () => {
+    windowGetSliceMock.mockResolvedValueOnce({ ...mainSlice({}), label: "sat-1", number: 3 });
+    dirtyK();
+    own();
+    await vi.waitFor(() =>
+      expect(notices.mock.calls).toEqual([["k.md is open in windows 1 and 3: save or close one"]]),
+    );
+    expect(windowGetSliceMock).toHaveBeenCalledWith("sat-1");
+  });
+
   it("a saved copy is dropped", () => {
     dirtyK();
     own();

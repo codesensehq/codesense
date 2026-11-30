@@ -1613,7 +1613,6 @@ mod remap {
     use super::test_host::Recorder;
     use super::*;
     use crate::windows::moves;
-    use crate::windows::pending_timeout::PENDING_TIMEOUT_MS;
     use crate::windows::persist::bench::*;
     use crate::windows::persist::KillPoint;
 
@@ -1662,35 +1661,74 @@ mod remap {
     }
 
     #[test]
-    fn a_key_in_a_move_is_left_untouched_and_the_reply_says_moving() {
+    fn a_rename_during_a_move_into_main_rewrites_the_pending_key_and_persists_it() {
         let sink = Fake::new("A");
         let (a, a2) = (tab("a.md"), tab("a2.md"));
         let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
-        let moves::MoveStart::Started { .. } =
+        let moves::MoveStart::Started { move_id, .. } =
             moves::move_item(&rec, &reg, "pane-1", &a, MAIN_LABEL, true)
         else {
             panic!("the move starts");
         };
-        let host = Recorder::default();
-        let before = sink.file();
         assert_eq!(
-            reg.remap_item(&host, &a, &a2).unwrap(),
-            RemapOutcome::Moving {
-                retry_ms: PENDING_TIMEOUT_MS
-            }
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
         );
-        assert_eq!(reg.owner(&a), "pane-1");
-        assert_eq!(sink.file(), before);
-        assert!(host.effects.borrow().is_empty());
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2.clone()]);
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), MAIN_LABEL);
+        let returned = rec.returned();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(
+            returned[0]["items"],
+            serde_json::json!([a2]),
+            "main opens the new path"
+        );
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
     }
 
     #[test]
-    fn the_moving_reply_carries_retry_ms_in_camel_case() {
-        let json = serde_json::to_value(RemapOutcome::Moving { retry_ms: 5_000 }).unwrap();
+    fn a_rename_during_a_move_into_a_new_window_commits_the_new_key_there() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, target } =
+            moves::move_item(&rec, &reg, "pane-1", &a, moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
         assert_eq!(
-            json,
-            serde_json::json!({"status": "moving", "retryMs": 5_000})
+            reg.remap_item(&Recorder::default(), &a, &a2).unwrap(),
+            RemapOutcome::Remapped
         );
+        let incoming = reg.get_slice(MAIN_LABEL, &target).unwrap().incoming;
+        assert_eq!(incoming.map(|i| i.key), Some(a2.clone()));
+        moves::window_ready(&rec, &reg, &target).unwrap();
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&a2), target);
+        assert_eq!(held(&sink.file(), "A")[target.as_str()], vec![a2]);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn the_replies_are_camel_case() {
         let json = serde_json::to_value(RemapOutcome::Collision {
             label: "pane-2".into(),
         })
@@ -1818,6 +1856,7 @@ mod remap {
 mod close_item {
     use super::test_host::Recorder;
     use super::*;
+    use crate::windows::moves;
     use crate::windows::persist::bench::*;
 
     #[test]
@@ -1877,6 +1916,56 @@ mod close_item {
         assert!(reg.close_item(&host, MAIN_LABEL, &a).is_err());
         assert_eq!(reg.owner(&a), "pane-1");
         assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_close_during_a_move_into_main_drops_the_move_so_its_commit_adds_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &a, MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert!(rec.returned().is_empty(), "main gets nothing back");
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+    }
+
+    #[test]
+    fn a_close_during_a_move_into_a_new_window_drops_the_move_and_its_window() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { move_id, target } =
+            moves::move_item(&rec, &reg, "pane-1", &a, moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        assert!(reg.close_item(&rec, MAIN_LABEL, &a).unwrap());
+        assert!(!reg.locked().has_window(&target));
+        assert!(rec.fx.borrow().contains(&Fx::Destroyed(target.clone())));
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Ignored
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
     }
 
     #[test]
