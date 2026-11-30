@@ -86,6 +86,8 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     ("viewer.open-story-dashboard", "Dashboard", ""),
     ("nav.switch-org", "Switch Context Repo", "CmdOrCtrl+Shift+O"),
     ("nav.switch-team", "Switch Team", "CmdOrCtrl+Alt+Shift+T"),
+    // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
+    ("window.show-main", "Show Main Window", ""),
 ];
 
 /// Look up a MENU_ITEMS entry by id. Used by `build_item` to resolve
@@ -262,7 +264,10 @@ fn build_menu_internal<R: Runtime>(
     if let Some(ref sub) = panels_sub {
         view_builder = view_builder.separator().item(sub);
     }
-    let view_sub = view_builder.build()?;
+    let view_sub = view_builder
+        .separator()
+        .item(&build_item(app, "window.show-main", overrides)?)
+        .build()?;
 
     // Go submenu: the registry-driven nav representatives (pushed from the
     // frontend) grouped above the org/team switchers. The switchers stay
@@ -347,8 +352,8 @@ pub async fn rebuild_menu<R: Runtime>(
     Ok(())
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
+#[cfg(test)]
+mod items {
     use super::*;
 
     // MENU_ITEMS holds ONLY the statically-built items (app/view toggles + the
@@ -369,9 +374,20 @@ mod tests {
                 "viewer.open-story-dashboard",
                 "nav.switch-org",
                 "nav.switch-team",
+                "window.show-main",
             ],
         );
     }
+
+    #[test]
+    fn show_main_window_has_a_row_with_no_accelerator() {
+        assert!(MENU_ITEMS.contains(&("window.show-main", "Show Main Window", "")));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
 
     // Pins the frontend↔Rust contract for the pushed Go nav section: the
     // `{ id, label, accelerator }` shape `rebuild_menu` receives. A drift on

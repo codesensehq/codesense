@@ -8,6 +8,12 @@ const { invoke, save, load, reload, flushOrg, flushViewer } = vi.hoisted(() => (
   flushOrg: vi.fn(),
   flushViewer: vi.fn(),
 }));
+// The windows' part of the switch has its own rows (`local-profile-store.windows.test.ts`).
+vi.mock("@/shared/windows/profile-switch", () => ({
+  switchesHere: async () => true,
+  returnSatellitesForSwitch: async () => true,
+  unfreezeAfterFailedSwitch: async () => {},
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@/tauri/commands", () => ({
   saveAppState: save,

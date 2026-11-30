@@ -46,7 +46,7 @@ export interface HandOff {
 }
 
 /** Whether `key` has an unsaved edit in this window. */
-function isItemDirty(key: ItemKey): boolean {
+export function isItemDirty(key: ItemKey): boolean {
   return readTeamKeyed(useViewerStore.getState().editingDirtyPaths, key.team, []).includes(key.id);
 }
 

@@ -27,7 +27,7 @@
 //!   its item in `app-state.json` and confirms the seq ([`confirm_main_flush`]), so an item
 //!   not yet saved there is re-sent at the next launch, never lost.
 //! - **Quit.** [`quit_freeze`] freezes membership and aborts every move, [`quit_flush_step`]
-//!   asks the windows to flush under one 500 ms cap, and [`quit_write`] writes the satellites
+//!   asks every window to flush under one 500 ms cap, and [`quit_write`] writes the satellites
 //!   from the registry in the drain's last hook.
 //!
 //! Calls on this file's types and the sink are written as paths (`PersistSink::principal(..)`)
@@ -37,7 +37,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+#[cfg(test)]
+use std::sync::Arc;
+use std::sync::OnceLock;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -62,7 +64,7 @@ const WINDOWS_BAK: &str = "windows.json.bak";
 const WINDOWS_TMP_PREFIXES: [&str; 2] = ["windows.json.tmp.", "windows.json.bak.tmp."];
 const SATELLITE_KIND: &str = "satellite";
 
-/// To each window at quit: flush, then answer `app:quit-flush-ack`.
+/// To each window at quit: flush, then answer through `window_quit_flush_ack`.
 pub const QUIT_FLUSH_EVENT: &str = "app:quit-flush";
 
 /// Where a write may be cut short, for the kill-point tests.
@@ -837,13 +839,23 @@ pub fn rekey_items(
     })
 }
 
-/// `main` has saved `seqs`' items in its own state: their `returning` entries in the active
-/// section go, under the held lock. Writes only when one went, and nothing with no active
+/// `main` has saved `seqs`' items in its own state for `expected`: their `returning` entries
+/// in that section go, under the held lock. A seq names an entry only within its own section,
+/// so a confirm for a profile that is no longer active (main applied the seqs, then the
+/// profile switched) writes nothing. Writes only when one went, and nothing with no active
 /// profile. Returns whether it wrote.
-pub fn confirm_main_flush(locked: &mut Locked<'_>, seqs: &[u64]) -> io::Result<bool> {
+pub fn confirm_main_flush(
+    locked: &mut Locked<'_>,
+    expected: &Principal,
+    seqs: &[u64],
+) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
     };
+    if principal != *expected {
+        log::info!("windows: a main-flush confirm for a profile that is not active is ignored");
+        return Ok(false);
+    }
     if <[u64]>::is_empty(seqs) {
         return Ok(false);
     }
@@ -860,9 +872,13 @@ pub fn confirm_main_flush(locked: &mut Locked<'_>, seqs: &[u64]) -> io::Result<b
 
 /// `window_confirm_main_flush`: [`confirm_main_flush`] under the registry's lock, around its
 /// read and its write.
-pub fn main_flush_confirmed(registry: &WindowRegistry, seqs: &[u64]) -> io::Result<bool> {
+pub fn main_flush_confirmed(
+    registry: &WindowRegistry,
+    expected: &Principal,
+    seqs: &[u64],
+) -> io::Result<bool> {
     let mut locked = WindowRegistry::locked(registry);
-    confirm_main_flush(&mut locked, seqs)
+    confirm_main_flush(&mut locked, expected, seqs)
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────────────────
@@ -1124,8 +1140,8 @@ pub fn main_state_applied(host: &impl MoveHost, registry: &WindowRegistry) -> Ma
 
 /// The first step of the one quit order, before `app:quit-flush`: under one lock, freezes
 /// membership for the quit and aborts every move in flight (`quit`), then destroys the
-/// half-made windows once the lock is released. Returns the labels the flush step asks: in
-/// this release `main` only; the satellites join when they answer the flush.
+/// half-made windows once the lock is released. Returns the labels the flush step asks: every
+/// registered window, `main` included.
 pub fn quit_freeze(host: &impl MoveHost, registry: &WindowRegistry) -> Vec<String> {
     let mut locked = WindowRegistry::locked(registry);
     Locked::freeze_membership(&mut locked, Frozen::Quit);
@@ -1134,7 +1150,11 @@ pub fn quit_freeze(host: &impl MoveHost, registry: &WindowRegistry) -> Vec<Strin
     for label in destroy {
         MoveHost::destroy_window(host, &label);
     }
-    vec![MAIN_LABEL.to_owned()]
+    let mut labels = Locked::window_labels(&WindowRegistry::locked(registry));
+    if !labels.iter().any(|l| l == MAIN_LABEL) {
+        labels.insert(0, MAIN_LABEL.to_owned());
+    }
+    labels
 }
 
 /// Asks each of `labels` to flush, then waits for `answer` once, capped at 500 ms.
@@ -1382,6 +1402,21 @@ pub(crate) mod bench {
         }
 
         fn focus(&self, _: &str) {}
+    }
+
+    /// The watchdog's give-up reaches the lifecycle; nothing here hides or shows a window.
+    impl crate::windows::lifecycle::LifecycleHost for Rec {
+        fn main_hidden(&self) -> bool {
+            false
+        }
+
+        fn hide_main(&self) {}
+
+        fn show_main_window(&self) {}
+
+        fn set_app_visible(&self, _: bool) {}
+
+        fn exit(&self) {}
     }
 
     impl MoveHost for Rec {
@@ -2276,7 +2311,7 @@ mod writer {
             Locked::remove_empty_satellite(&mut locked, "pane-1").unwrap();
         }
         let seq = rec.returned()[0]["seqs"][0].as_u64().expect("journaled");
-        assert!(main_flush_confirmed(&reg, &[seq]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[seq]).unwrap());
         drop(reg);
         let file = sink.file();
         assert!(everywhere(&file, "A").is_empty(), "{file}");
@@ -2359,7 +2394,7 @@ mod writer {
         let (reg, rec) = reg(&sink, &[("pane-1", None, &[b.clone()])]);
         // `main` opened `a` and a flush captured seq 1; `b` returns before the flush confirms.
         returns::return_by_kind(&rec, &reg, &[b.clone()], ReturnReason::Close);
-        assert!(main_flush_confirmed(&reg, &[1]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[1]).unwrap());
         drop(reg);
         assert_eq!(returning(&sink.file(), "A"), vec![b.clone()]);
         let sink = sink.reboot("A");
@@ -2572,7 +2607,7 @@ mod writer {
         let (reg, rec) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
         commit(&rec, &reg, "pane-1", &a, MAIN_LABEL);
         assert_eq!(seqs(&sink.file(), "A"), vec![5, 6]);
-        assert!(main_flush_confirmed(&reg, &[6]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[6]).unwrap());
         assert_eq!(returning(&sink.file(), "A"), vec![b], "b's entry stays");
     }
 
@@ -2677,7 +2712,7 @@ mod writer {
             serde_json::json!([4, 5]),
             "A's duplicate only"
         );
-        assert!(main_flush_confirmed(&reg, &[4]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[4]).unwrap());
         let file = sink.file();
         assert_eq!(returning(&file, "A"), vec![b]);
         assert_eq!(seqs(&file, "A"), vec![5]);
@@ -2697,7 +2732,7 @@ mod writer {
         );
         let (reg, rec, _) = launch(&sink);
         assert_eq!(rec.returned()[0]["seqs"], serde_json::json!([3, 4]));
-        assert!(main_flush_confirmed(&reg, &[3]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[3]).unwrap());
         assert_eq!(
             returning(&sink.file(), "A"),
             vec![b],
@@ -2845,13 +2880,41 @@ mod writer {
             ),
         );
         let (reg, _) = reg(&sink, &[]);
-        assert!(main_flush_confirmed(&reg, &[4]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[4]).unwrap());
         let file = sink.file();
         assert_eq!(returning(&file, "A"), vec![b]);
         assert_eq!(
             file["profiles"]["B"], other,
             "another profile's section is untouched"
         );
+    }
+
+    #[test]
+    fn a_confirm_names_its_profile_and_is_refused_once_another_is_active() {
+        let sink = Fake::new("B");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                4,
+                serde_json::json!({
+                    "A": section(&[], &[(4, a.clone())]),
+                    "B": section(&[], &[(4, b.clone())]),
+                }),
+            ),
+        );
+        let (reg, _) = reg(&sink, &[]);
+        let n = sink.write_count();
+        assert!(
+            !main_flush_confirmed(&reg, &Principal::from("A"), &[4]).unwrap(),
+            "main applied seq 4 for A, and B is active now"
+        );
+        assert_eq!(sink.write_count(), n, "nothing written");
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![a]);
+        assert_eq!(returning(&file, "B"), vec![b], "B's seq 4 is not A's");
+        assert!(main_flush_confirmed(&reg, &Principal::from("B"), &[4]).unwrap());
+        assert!(returning(&sink.file(), "B").is_empty());
     }
 
     #[test]
@@ -2865,8 +2928,8 @@ mod writer {
             ),
         );
         let (reg, _) = reg(&sink, &[]);
-        assert!(!main_flush_confirmed(&reg, &[9]).unwrap());
-        assert!(!main_flush_confirmed(&reg, &[]).unwrap());
+        assert!(!main_flush_confirmed(&reg, &Principal::from("A"), &[9]).unwrap());
+        assert!(!main_flush_confirmed(&reg, &Principal::from("A"), &[]).unwrap());
         assert_eq!(sink.write_count(), 0);
     }
 
@@ -2882,7 +2945,7 @@ mod writer {
         );
         let (reg, _) = reg(&sink, &[]);
         *sink.principal.lock().unwrap() = None;
-        assert!(!main_flush_confirmed(&reg, &[4]).unwrap());
+        assert!(!main_flush_confirmed(&reg, &Principal::from("A"), &[4]).unwrap());
         assert_eq!(sink.write_count(), 0);
     }
 
@@ -2898,7 +2961,7 @@ mod writer {
             ),
         );
         let (reg, _, _) = launch(&sink);
-        assert!(main_flush_confirmed(&reg, &[8]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[8]).unwrap());
         drop(reg);
         let sink = sink.reboot("A");
         let (_, rec, _) = launch(&sink);
@@ -2917,7 +2980,7 @@ mod writer {
         );
         let (reg, rec, _) = launch(&sink);
         assert_eq!(rec.returned()[0]["seqs"], serde_json::json!([4]));
-        assert!(main_flush_confirmed(&reg, &[4]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[4]).unwrap());
         rec.clear();
         main_state_applied(&rec, &reg);
         assert!(rec.returned().is_empty());
@@ -2959,7 +3022,7 @@ mod writer {
                 (sink, (reg, seq))
             },
             |(reg, seq): &(WindowRegistry, u64)| {
-                let _ = main_flush_confirmed(reg, &[*seq]);
+                let _ = main_flush_confirmed(reg, &Principal::from("A"), &[*seq]);
             },
             |point, sink| {
                 let sink = sink.reboot("A");
@@ -2985,7 +3048,7 @@ mod writer {
         let _: fn(&mut Locked<'_>, &str) -> io::Result<bool> = drop_entry;
         let _: fn(&mut Locked<'_>, &ItemKey) -> io::Result<bool> = drop_item;
         let _: fn(&mut Locked<'_>, &BTreeMap<ItemKey, ItemKey>) -> io::Result<bool> = rekey_items;
-        let _: fn(&mut Locked<'_>, &[u64]) -> io::Result<bool> = confirm_main_flush;
+        let _: fn(&mut Locked<'_>, &Principal, &[u64]) -> io::Result<bool> = confirm_main_flush;
         let _: fn(&mut Locked<'_>, &ItemKey, &str) -> io::Result<MoveWrite> = move_write;
         let _: fn(
             &mut Locked<'_>,
@@ -3397,7 +3460,15 @@ mod quit_boot {
                 ("pane-2", None, &[tab("b.md")]),
             ],
         );
-        assert_eq!(quit_freeze(&rec, &reg), vec![MAIN_LABEL.to_owned()]);
+        assert_eq!(
+            quit_freeze(&rec, &reg),
+            vec![
+                MAIN_LABEL.to_owned(),
+                "pane-1".to_owned(),
+                "pane-2".to_owned()
+            ],
+            "the flush asks every window"
+        );
         quit_write(&reg);
         assert_eq!(
             held(&sink.file(), "A"),
@@ -3573,7 +3644,7 @@ mod quit_boot {
             .as_u64()
             .expect("the boot entry has a seq");
         // `main` opened it, saved and confirmed; then the user closed it.
-        assert!(main_flush_confirmed(&reg, &[seq]).unwrap());
+        assert!(main_flush_confirmed(&reg, &Principal::from("A"), &[seq]).unwrap());
         drop(reg);
         let sink = sink.reboot("A");
         let (_, rec, _) = launch(&sink);

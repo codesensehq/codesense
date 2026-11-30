@@ -57,6 +57,7 @@ import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { FileViewerToolbar } from "../components/file-viewer-toolbar";
 import type { TabDiff } from "@/shared/stores/viewer-store";
 import { useNavSolverFolded } from "@/shared/stores/nav-solver-fold";
+import { isWindowClosing } from "@/shared/windows/closing";
 import { useContextGit } from "@/features/git-sync/store/use-context-git-store";
 import { isVirtualTabPath } from "@/shared/lib/virtual-viewer-registry";
 import { fileViewKey } from "@/shared/lib/view-snapshot";
@@ -1239,7 +1240,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     return m;
   }, [editingPaths, scopeOfPath]);
   const enterEdit = useCallback(() => {
-    if (!activeTabPath) return;
+    // A window that answered a return check clean may be destroyed at any moment.
+    if (!activeTabPath || isWindowClosing()) return;
     setEditingPaths((prev) => (prev.includes(activeTabPath) ? prev : [...prev, activeTabPath]));
   }, [activeTabPath]);
   const exitEdit = useCallback(

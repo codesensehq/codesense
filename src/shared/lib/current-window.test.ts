@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+const invoke = vi.hoisted(() => vi.fn(async () => {}));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+
 type Internals = { metadata?: { currentWindow?: { label?: unknown } } };
 
 function plant(internals: Internals | undefined) {
@@ -37,5 +40,14 @@ describe("current-window", () => {
     expect(isMainWindow()).toBe(false);
     plant({ metadata: { currentWindow: { label: "main" } } });
     expect(isMainWindow()).toBe(false);
+  });
+});
+
+describe("closeCurrentWindow", () => {
+  it("closes through the self-only command, never the window API's close on a label", async () => {
+    const { closeCurrentWindow } = await fresh();
+    await closeCurrentWindow();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    expect(invoke).toHaveBeenCalledWith("window_close_self");
   });
 });

@@ -330,6 +330,21 @@ describe("returned items reach main through its load and its applied report", ()
     await flush();
     expect(confirm.mock.calls).toEqual([[[14]], [[15]]]);
   });
+
+  it("switch_returned_items_reloaded_before_the_confirm_open_once", async () => {
+    journal([]);
+    await reload(saved([]));
+    // The switch returned B into main, which saved it and reloaded before confirming it: the
+    // reloaded state holds B, and the registry re-sends B's outstanding entry.
+    applyReturnedItems({ items: [B], reason: "profile_switch", seqs: [16] });
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    journal([[B, 16]]);
+    await reload(saved([B_DOC]));
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    await flush();
+    expect(confirm.mock.calls).toEqual([[[16]]]);
+  });
+
   describe("an event's seqs are claims the journal checks", () => {
     const returning = vi.mocked(windowReturning);
     beforeEach(() => {

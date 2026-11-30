@@ -7,6 +7,12 @@ const { invoke, reload, flushProfileState } = vi.hoisted(() => ({
 }));
 vi.mock("@/shared/lib/flush-profile-state", () => ({ flushProfileState }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+// The windows' part of the switch has its own rows (`local-profile-store.windows.test.ts`).
+vi.mock("@/shared/windows/profile-switch", () => ({
+  switchesHere: async () => true,
+  returnSatellitesForSwitch: async () => true,
+  unfreezeAfterFailedSwitch: async () => {},
+}));
 vi.mock("@/shared/lib/private-terminal-authority", () => ({
   listenForPrivateAuthorityRetirement: () => Promise.resolve(),
   observePrivateAuthority: vi.fn(),
@@ -120,6 +126,7 @@ it("waits for durability before retiring the old profile", async () => {
   vi.stubGlobal("window", { location: { reload } });
   try {
     const switching = useLocalProfileStore.getState().select("84");
+    await vi.waitFor(() => expect(flushProfileState).toHaveBeenCalled());
     expect(invoke).not.toHaveBeenCalledWith("select_local_profile", expect.anything());
     saved();
     await switching;

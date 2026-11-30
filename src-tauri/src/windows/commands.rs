@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! The window registry's Tauri commands: thin wrappers that name the calling window.
 //! Every window may call them but `window_main_state_applied`, `window_returning`,
-//! `window_confirm_main_flush`, `window_remap_item`, `window_rekey_team` and
+//! `window_confirm_main_flush`, `window_main_close_action`, `window_return_all`,
+//! `window_unfreeze_membership`, `window_remap_item`, `window_rekey_team` and
 //! `window_team_removed`, which `command_acl.json` keeps to `main`; the registry checks what
 //! each window may change.
 
 use tauri::State;
 
+use crate::domain::Principal;
+
 use super::item_key::ItemKey;
+use super::lifecycle::{self, Lifecycle, MainClose, ReturnRefusal, ReturnedAll};
 use super::moves;
 use super::persist::{self, MainStateApplied};
 use super::registry::{RemapOutcome, SetLayoutOutcome, WindowRegistry, WindowSlice};
@@ -72,16 +76,74 @@ pub fn window_returning(registry: State<'_, WindowRegistry>) -> Vec<persist::Owe
     persist::returning_entries(&registry)
 }
 
-/// `main` has saved the items of `seqs` in its own state: their saved entries still returning
-/// go. Main-only (`command_acl.json`).
+/// `main` has saved the items of `seqs` in its own state for the profile it names: their
+/// saved entries still returning in that profile's section go, and nothing goes when another
+/// profile is active or none is named. Main-only (`command_acl.json`).
 #[tauri::command]
 pub fn window_confirm_main_flush(
     registry: State<'_, WindowRegistry>,
     seqs: Vec<u64>,
+    expected_principal: Option<String>,
 ) -> Result<(), String> {
-    persist::main_flush_confirmed(&registry, &seqs)
+    let Some(expected) = expected_principal else {
+        return Ok(());
+    };
+    persist::main_flush_confirmed(&registry, &Principal::from(expected), &seqs)
         .map(|_| ())
         .map_err(|e| e.to_string())
+}
+
+/// What closing `main` does now; `main`'s close handler destroys the window only on `quit`.
+/// Main-only.
+#[tauri::command]
+pub fn window_main_close_action(registry: State<'_, WindowRegistry>) -> MainClose {
+    lifecycle::main_close_decision(&registry, lifecycle::current_close_action())
+}
+
+/// Shows the app and `main` (View → Show Main Window).
+#[tauri::command]
+pub fn window_show_main(app: tauri::AppHandle) {
+    lifecycle::show_main(&app);
+}
+
+/// Closes the calling window through its close path. A satellite's `pane.json` grants no
+/// `close` on other windows.
+#[tauri::command]
+pub fn window_close_self(window: tauri::Window) -> Result<(), String> {
+    window.close().map_err(|e| e.to_string())
+}
+
+/// The calling window's answer to `window:return-check`: whether it holds an unsaved edit.
+#[tauri::command]
+pub fn window_return_check_ack(
+    window: tauri::Window,
+    life: State<'_, Lifecycle>,
+    dirty: bool,
+) -> bool {
+    lifecycle::return_check_ack(&life, window.label(), dirty)
+}
+
+/// The calling window flushed for the quit.
+#[tauri::command]
+pub fn window_quit_flush_ack(window: tauri::Window, life: State<'_, Lifecycle>) -> bool {
+    lifecycle::quit_flush_ack(&life, window.label())
+}
+
+/// The profile switch's return of every satellite's items to `main`. Main-only.
+#[tauri::command]
+pub async fn window_return_all(
+    app: tauri::AppHandle,
+    registry: State<'_, WindowRegistry>,
+    life: State<'_, Lifecycle>,
+) -> Result<ReturnedAll, ReturnRefusal> {
+    lifecycle::return_all(&app, &registry, &life, moves::HAND_OFF_MS).await
+}
+
+/// Clears the profile switch's freeze when the switch failed after `window_return_all`.
+/// Main-only.
+#[tauri::command]
+pub fn window_unfreeze_membership(registry: State<'_, WindowRegistry>) {
+    lifecycle::unfreeze_membership(&registry);
 }
 
 /// The file nav renamed or moved the tab `old_id` of `team` to `new_id` (`TabState.path`, exact):

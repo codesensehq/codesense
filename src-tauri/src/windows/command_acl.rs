@@ -151,6 +151,14 @@ mod list {
             ("pane-x", "load_app_state", true),
             ("pane-x", "patch_app_state_keys", true),
             ("pane-x", "not_a_registered_command", true),
+            ("pane-x", "select_local_profile", false),
+            ("pane-x", "window_return_all", false),
+            ("pane-x", "window_main_close_action", false),
+            ("pane-x", "window_unfreeze_membership", false),
+            ("pane-x", "window_show_main", true),
+            ("pane-x", "window_close_self", true),
+            ("pane-x", "window_return_check_ack", true),
+            ("pane-x", "window_quit_flush_ack", true),
         ] {
             assert_eq!(allowed(label, command), expected, "{label} {command}");
         }
@@ -218,7 +226,6 @@ mod capabilities {
             "core:window:allow-set-title",
             "core:window:allow-set-focus",
             "core:window:allow-unminimize",
-            "core:window:allow-close",
             "log:default",
             "opener:allow-open-url",
             "dialog:allow-open",

@@ -81,6 +81,7 @@ import {
 } from "@/features/viewer/lib/terminal-tab-keys";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
+import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 
 /**
  * Canonical action registry for every configurable keyboard shortcut +
@@ -1294,6 +1295,7 @@ const shortcutActions: readonly ShortcutAction[] = [
         .catch((err: unknown) => toast.error(`Couldn't launch agent: ${String(err)}`));
     },
   },
+  SHOW_MAIN_ACTION,
 ];
 
 // Every registry dispatch is an explicit keyboard/menu command, including

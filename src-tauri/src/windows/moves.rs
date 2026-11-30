@@ -73,6 +73,8 @@ pub mod reason {
     pub const WINDOW_FAILED: &str = "window_failed";
     /// Window membership is frozen for a quit or a profile switch.
     pub const FROZEN: &str = "frozen";
+    /// A profile switch returned every satellite's items.
+    pub const PROFILE_SWITCH: &str = "profile_switch";
     /// The move could not be saved (a write error or no active profile), so nothing moved.
     pub const PERSIST_FAILED: &str = "persist_failed";
 }

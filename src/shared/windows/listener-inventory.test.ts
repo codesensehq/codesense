@@ -252,7 +252,11 @@ describe("every global listener registers through listenScoped with an inventory
       scopeOf("shared/lib/context-query/subscribe-context.ts", "CONTEXT_INDEX_CHANGED_EVENT"),
     ).toBe("every-window");
     expect(scopeOf("app/App.tsx", "CONTEXT_FILE_CHANGE_EVENT")).toBe("main-only");
-    expect(scopeOf("app/App.tsx", "app:quit-flush")).toBe("main-only");
+    expect(scopeOf("shared/windows/quit-flush.ts", "QUIT_FLUSH_EVENT")).toBe("every-window");
+    expect(scopeOf("shared/windows/return-check.ts", "RETURN_CHECK_EVENT")).toBe("every-window");
+    expect(scopeOf("shared/windows/return-check.ts", "RETURN_CHECK_CANCEL_EVENT")).toBe(
+      "every-window",
+    );
     expect(scopeOf("features/dashboard/lib/live-hub.ts", "{event}")).toBe("every-window");
     expect(scopeOf("shared/hooks/use-mcp-actions.ts", "mcp:set-viewer-state")).toBe("main-only");
     expect(

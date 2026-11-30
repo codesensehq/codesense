@@ -36,6 +36,12 @@
 //! satellite gets [`SATELLITE_MAX_RELOADS`] reloads in a row, each followed by
 //! `renderer_recovery::RECOVERY_TIMEOUT` for a heartbeat; then its items return to `main` as
 //! `crash` and the window is destroyed ([`give_up_satellite`]).
+//!
+//! Render-stall reloads are capped: after [`STALL_RELOAD_CAP`] of them within
+//! [`STALL_RELOAD_WINDOW_MS`], a satellite's next stall gives up on it, and `main` stops
+//! reloading for a stall, keeps its window and logs one `warn`. Paint progress
+//! ([`RENDER_STALL_BEATS`] beats in a row with an advancing paint tick) resets the count.
+//! Heartbeat-loss reloads neither count nor stop.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -44,10 +50,10 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 use crate::runtime::now_ms;
-use crate::windows::item_key::ItemKey;
+use crate::windows::lifecycle::{self, LifecycleHost};
 use crate::windows::moves::MoveHost;
 use crate::windows::registry::{Locked, WindowRegistry};
-use crate::windows::returns::{return_by_kind_locked, ReturnReason};
+use crate::windows::returns::{return_and_remove_locked, ReturnReason};
 use crate::windows::{is_main, MAIN_LABEL};
 
 /// RF-perf-4 (AC-1): the per-resource FE instance tally pushed on the heartbeat —
@@ -121,6 +127,13 @@ pub const BLANK_ROOT_BEATS: u32 = 2;
 /// Reloads in a row a satellite gets before the watchdog gives up on it. Each is followed by
 /// `renderer_recovery::RECOVERY_TIMEOUT` for a heartbeat from that window.
 pub const SATELLITE_MAX_RELOADS: u32 = 2;
+
+/// Render-stall reloads within [`STALL_RELOAD_WINDOW_MS`] after which a window gets no more:
+/// a renderer that stalls again after each reload is not helped by another.
+pub const STALL_RELOAD_CAP: u32 = 3;
+
+/// How far back the render-stall reloads [`STALL_RELOAD_CAP`] counts reach: 10 minutes.
+pub const STALL_RELOAD_WINDOW_MS: u64 = 600_000;
 
 /// How long the Mac slept between two watchdog ticks. The wall clock keeps
 /// counting through sleep; the monotonic clock the ticks run on does not (on
@@ -640,6 +653,13 @@ pub struct WindowWatch {
     /// A satellite the watchdog gave up on whose removal the registry refused: every tick
     /// retries the give-up.
     giving_up: bool,
+    /// When each render-stall reload was posted, kept until paint progress clears them.
+    stall_reloads: Vec<u64>,
+    /// Consecutive visible beats whose paint tick advanced.
+    paint_beats: u32,
+    /// `main` reached [`STALL_RELOAD_CAP`] and stopped reloading for a stall until its paint
+    /// progresses.
+    stall_capped: bool,
 }
 
 /// What one tick reads of one window.
@@ -669,6 +689,11 @@ pub enum WatchStep {
     },
     /// Unhealthy, within `main`'s backoff or a satellite's heartbeat wait after a reload.
     Wait,
+    /// `main` only: render-stalled past [`STALL_RELOAD_CAP`], so not reloaded. `first` is the
+    /// episode's first such tick, the one that logs.
+    StallCapped {
+        first: bool,
+    },
     Reload(ReloadCause),
     /// A satellite whose reloads brought no heartbeat: return its items and destroy it.
     GiveUp,
@@ -698,6 +723,20 @@ pub fn fold_beat(watch: &mut WindowWatch, reading: &WatchReading) -> Option<u32>
         reading.render_tick,
         watch.prev_render_tick,
     );
+    // Paint progress: a visible beat whose real paint tick advanced. One beat is not enough,
+    // since a reloaded renderer paints once at boot whether or not it will stall again.
+    watch.paint_beats = if reading.visible
+        && reading.render_tick != 0
+        && reading.render_tick != watch.prev_render_tick
+    {
+        watch.paint_beats.saturating_add(1)
+    } else {
+        0
+    };
+    if watch.paint_beats >= RENDER_STALL_BEATS {
+        Vec::clear(&mut watch.stall_reloads);
+        watch.stall_capped = false;
+    }
     watch.prev_render_tick = reading.render_tick;
     watch.prev_ack = reading.last_ack;
     watch.blank_beats = if reading.visible && reading.root_empty {
@@ -719,8 +758,14 @@ pub fn note_sleep(watch: &mut WindowWatch) {
     watch.render_stall_beats = 0;
 }
 
-/// A reload of the window was posted at `now`.
-pub fn record_reload(watch: &mut WindowWatch, now: u64) {
+/// A reload of the window for `cause` was posted at `now`.
+pub fn record_reload(watch: &mut WindowWatch, now: u64, cause: ReloadCause) {
+    if cause == ReloadCause::RenderStall {
+        Vec::retain(&mut watch.stall_reloads, |at| {
+            now.saturating_sub(*at) < STALL_RELOAD_WINDOW_MS
+        });
+        Vec::push(&mut watch.stall_reloads, now);
+    }
     watch.last_reload_ms = Some(now);
     watch.consecutive_reloads = watch.consecutive_reloads.saturating_add(1);
     // A reload resets the renderer: the stall count is moot until it re-proves itself.
@@ -736,6 +781,21 @@ pub fn mark_giving_up(watch: &mut WindowWatch) {
     watch.giving_up = true;
 }
 
+/// The render-stall reloads posted within [`STALL_RELOAD_WINDOW_MS`] of `now`.
+pub fn stall_reloads_within(watch: &WindowWatch, now: u64) -> usize {
+    Iterator::count(
+        watch
+            .stall_reloads
+            .iter()
+            .filter(|at| now.saturating_sub(**at) < STALL_RELOAD_WINDOW_MS),
+    )
+}
+
+/// Whether the window has had its [`STALL_RELOAD_CAP`] render-stall reloads.
+fn stall_capped_at(watch: &WindowWatch, now: u64) -> bool {
+    stall_reloads_within(watch, now) >= STALL_RELOAD_CAP as usize
+}
+
 fn clear_ladder(watch: &mut WindowWatch) -> u32 {
     let cleared = watch.consecutive_reloads;
     watch.consecutive_reloads = 0;
@@ -747,7 +807,9 @@ fn clear_ladder(watch: &mut WindowWatch) -> u32 {
 /// reading; for a satellite, `decide` plus the satellite ladder. After a satellite reload
 /// (either cause) a heartbeat from that window ends the ladder; none within
 /// `RECOVERY_TIMEOUT` is a failed reload, answered by the next reload or, after
-/// [`SATELLITE_MAX_RELOADS`], by [`WatchStep::GiveUp`].
+/// [`SATELLITE_MAX_RELOADS`], by [`WatchStep::GiveUp`]. A render stall past
+/// [`STALL_RELOAD_CAP`] is a [`WatchStep::GiveUp`] for a satellite and a
+/// [`WatchStep::StallCapped`] for `main`.
 pub fn watch_step(label: &str, watch: &mut WindowWatch, reading: &WatchReading) -> WatchStep {
     let now = reading.now;
     let acked = reading
@@ -756,6 +818,12 @@ pub fn watch_step(label: &str, watch: &mut WindowWatch, reading: &WatchReading) 
         .max(watch.watched_since);
     let render_stalled = watch.render_stall_beats >= RENDER_STALL_BEATS;
     if is_main(label) {
+        let js_alive = now.saturating_sub(acked) <= RENDERER_STALE_AFTER_MS;
+        if js_alive && render_stalled && (watch.stall_capped || stall_capped_at(watch, now)) {
+            let first = !watch.stall_capped;
+            watch.stall_capped = true;
+            return WatchStep::StallCapped { first };
+        }
         let backoff = backoff_window_ms(watch.consecutive_reloads);
         let action = decide(
             now,
@@ -800,6 +868,8 @@ pub fn watch_step(label: &str, watch: &mut WindowWatch, reading: &WatchReading) 
             return WatchStep::GiveUp;
         } else if now.saturating_sub(acked) > RENDERER_STALE_AFTER_MS {
             return WatchStep::Reload(ReloadCause::ProcessDeath);
+        } else if stall_capped_at(watch, now) {
+            return WatchStep::GiveUp;
         } else {
             return WatchStep::Reload(ReloadCause::RenderStall);
         }
@@ -813,6 +883,9 @@ pub fn watch_step(label: &str, watch: &mut WindowWatch, reading: &WatchReading) 
         false,
         render_stalled,
     ) {
+        WatchdogAction::Reload(ReloadCause::RenderStall) if stall_capped_at(watch, now) => {
+            WatchStep::GiveUp
+        }
         WatchdogAction::Reload(cause) => WatchStep::Reload(cause),
         _ => WatchStep::Healthy { cleared },
     }
@@ -824,23 +897,23 @@ pub fn watch_step(label: &str, watch: &mut WindowWatch, reading: &WatchReading) 
 /// return. `main` is never given up on. `false` when the registry refuses the removal (the
 /// window is already gone); nothing is destroyed and nothing is returned, and the watch is
 /// dropped on the next tick with the window's registration.
-pub fn give_up_satellite(host: &impl MoveHost, registry: &WindowRegistry, label: &str) -> bool {
+pub fn give_up_satellite(
+    host: &impl LifecycleHost,
+    registry: &WindowRegistry,
+    label: &str,
+) -> bool {
     if is_main(label) {
         return false;
     }
     let removed = {
         let mut locked = WindowRegistry::locked(registry);
-        let items = Locked::items_held_by(&locked, label);
-        if !<[ItemKey]>::is_empty(&items) {
-            return_by_kind_locked(host, &mut locked, &items, ReturnReason::Crash);
-        }
-        Locked::remove_empty_satellite(&mut locked, label)
+        return_and_remove_locked(host, &mut locked, &[label.to_owned()], ReturnReason::Crash)
     };
-    if let Err(e) = removed {
-        log::warn!(target: "webview-watchdog", "satellite {label} not removed: {e}");
+    if !Vec::is_empty(&removed.not_removed) {
         return false;
     }
     MoveHost::destroy_window(host, label);
+    lifecycle::on_satellite_removed(host, registry);
     true
 }
 
@@ -1020,6 +1093,15 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                         );
                     }
                     WatchStep::Healthy { .. } | WatchStep::PressureObserved { .. } => {}
+                    WatchStep::StallCapped { first } => {
+                        if first {
+                            log::warn!(
+                                target: "webview-watchdog",
+                                "renderer {label} paint tick frozen again after {STALL_RELOAD_CAP} render-stall reloads within {}s — not reloading it for a stall until it paints",
+                                STALL_RELOAD_WINDOW_MS / 1_000
+                            );
+                        }
+                    }
                     WatchStep::Wait => {
                         // Keep the ack age in the line so a suppressed event is still
                         // reconstructable (ack age > stale window ⇒ process-death).
@@ -1056,7 +1138,7 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                         // backing off. A satellite whose reload cannot be posted is
                         // given up on.
                         if dispatched {
-                            record_reload(watch, now);
+                            record_reload(watch, now, cause);
                             // RF-perf-5 (AC-4): record the reload so the renderer's
                             // post-reload `init` breadcrumb attributes its cause to the
                             // watchdog rather than reading as an external re-init.
@@ -1087,8 +1169,10 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                     mark_giving_up(watch);
                     log::warn!(
                         target: "webview-watchdog",
-                        "renderer {label} did not recover after {} reload(s) — returning its items to main and closing it",
-                        watch.consecutive_reloads
+                        "renderer {label} did not recover ({} reload(s) in a row, {} render-stall reload(s) within {}s) — returning its items to main and closing it",
+                        watch.consecutive_reloads,
+                        stall_reloads_within(watch, now),
+                        STALL_RELOAD_WINDOW_MS / 1_000
                     );
                     let registry = app.state::<WindowRegistry>();
                     if give_up_satellite(&app, &registry, &label) {
@@ -1694,6 +1778,16 @@ mod per_label {
         fn schedule(&self, _: u64, _: MoveTimer) {}
     }
 
+    impl LifecycleHost for Host {
+        fn main_hidden(&self) -> bool {
+            false
+        }
+        fn hide_main(&self) {}
+        fn show_main_window(&self) {}
+        fn set_app_visible(&self, _: bool) {}
+        fn exit(&self) {}
+    }
+
     fn tab(id: &str) -> ItemKey {
         ItemKey {
             kind: "tab".into(),
@@ -1763,7 +1857,7 @@ mod per_label {
             watch_step("sat-1", &mut sat, &at(STALE_PLUS, 0)),
             WatchStep::Reload(ReloadCause::ProcessDeath)
         );
-        record_reload(&mut sat, STALE_PLUS);
+        record_reload(&mut sat, STALE_PLUS, ReloadCause::ProcessDeath);
         assert_eq!(
             watch_step("main", &mut main, &at(STALE_PLUS, STALE_PLUS)),
             WatchStep::Healthy { cleared: 0 }
@@ -1781,7 +1875,7 @@ mod per_label {
     #[test]
     fn a_heartbeat_after_a_satellite_reload_ends_its_ladder() {
         let mut sat = watch_from(0, 0, 0);
-        record_reload(&mut sat, STALE_PLUS);
+        record_reload(&mut sat, STALE_PLUS, ReloadCause::ProcessDeath);
         assert_eq!(
             watch_step("sat-1", &mut sat, &at(STALE_PLUS + 1_000, 0)),
             WatchStep::Wait
@@ -1812,7 +1906,7 @@ mod per_label {
             fold_beat(&mut watch, &reading);
             match watch_step("sat-1", &mut watch, &reading) {
                 WatchStep::GiveUp => return (now, last_ack),
-                WatchStep::Reload(_) => record_reload(&mut watch, now),
+                WatchStep::Reload(cause) => record_reload(&mut watch, now, cause),
                 WatchStep::Healthy { cleared } => assert_eq!(cleared, 0),
                 _ => {}
             }
@@ -1849,9 +1943,9 @@ mod per_label {
         let mut now = 0;
         loop {
             match watch_step("sat-1", &mut watch, &at(now, 0)) {
-                WatchStep::Reload(_) => {
+                WatchStep::Reload(cause) => {
                     reloads += 1;
-                    record_reload(&mut watch, now);
+                    record_reload(&mut watch, now, cause);
                 }
                 WatchStep::GiveUp => break,
                 _ => {}
@@ -1975,7 +2069,7 @@ mod per_label {
                 WatchStep::Reload(cause) => {
                     assert_eq!(cause, ReloadCause::ProcessDeath);
                     reload_times.push(now);
-                    record_reload(&mut main, now);
+                    record_reload(&mut main, now, cause);
                 }
                 WatchStep::GiveUp => panic!("main given up at {now}"),
                 _ => {}
@@ -2076,5 +2170,274 @@ mod per_label {
             .unwrap();
         Locked::remove_empty_satellite(&mut WindowRegistry::locked(&reg), "sat-1").unwrap();
         assert!(!records_heartbeat_from(&reg, "sat-1"));
+    }
+}
+
+#[cfg(test)]
+mod stall_cap {
+    use super::*;
+
+    /// A heartbeat every 30 s.
+    fn acking(now: u64) -> u64 {
+        now - now % RENDERER_ACK_INTERVAL_MS
+    }
+
+    /// Steps `label` on the 15 s tick over `from..=until`, with `ack` and `paint` giving the
+    /// last heartbeat and the paint tick at a time, posting every reload it asks for. Stops at a
+    /// give-up. Returns each step with its time.
+    fn drive(
+        label: &str,
+        watch: &mut WindowWatch,
+        from: u64,
+        until: u64,
+        ack: &dyn Fn(u64) -> u64,
+        paint: &dyn Fn(u64) -> u64,
+    ) -> Vec<(u64, WatchStep)> {
+        let mut steps = Vec::new();
+        let mut now = from;
+        while now <= until {
+            let reading = WatchReading {
+                now,
+                last_ack: ack(now),
+                render_tick: paint(now),
+                visible: true,
+                ..<WatchReading as Default>::default()
+            };
+            fold_beat(watch, &reading);
+            let step = watch_step(label, watch, &reading);
+            steps.push((now, step));
+            match step {
+                WatchStep::Reload(cause) => record_reload(watch, now, cause),
+                WatchStep::GiveUp => break,
+                _ => {}
+            }
+            now += WATCHDOG_TICK_MS;
+        }
+        steps
+    }
+
+    fn stall_reloads(steps: &[(u64, WatchStep)]) -> Vec<u64> {
+        Iterator::collect(steps.iter().filter_map(|(now, step)| {
+            (*step == WatchStep::Reload(ReloadCause::RenderStall)).then_some(*now)
+        }))
+    }
+
+    fn frozen(_: u64) -> u64 {
+        7
+    }
+
+    #[test]
+    fn a_satellite_acking_with_frozen_paint_is_given_up_on_after_three_stall_reloads() {
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive("sat-1", &mut watch, 0, 3_600_000, &acking, &frozen);
+        let reloads = stall_reloads(&steps);
+        assert_eq!(reloads.len(), STALL_RELOAD_CAP as usize, "{steps:?}");
+        let (gave_up, last) = *steps.last().unwrap();
+        assert_eq!(last, WatchStep::GiveUp, "{steps:?}");
+        assert!(
+            gave_up - reloads[0] < STALL_RELOAD_WINDOW_MS,
+            "within the cap's window: {gave_up}"
+        );
+        assert!(!Iterator::any(&mut steps.iter(), |(_, s)| *s
+            == WatchStep::Reload(ReloadCause::ProcessDeath)));
+    }
+
+    #[test]
+    fn a_satellite_whose_paint_recovers_after_one_reload_is_not_given_up_on() {
+        let mut watch = watch_from(0, 0, 0);
+        let recovers = |now: u64| if now < 100_000 { 7 } else { now / 1_000 };
+        let steps = drive("sat-1", &mut watch, 0, 3_600_000, &acking, &recovers);
+        assert_eq!(stall_reloads(&steps).len(), 1, "{steps:?}");
+        assert!(!Iterator::any(&mut steps.iter(), |(_, s)| *s == WatchStep::GiveUp));
+    }
+
+    #[test]
+    fn paint_progress_resets_the_stall_count() {
+        let mut watch = watch_from(0, 0, 0);
+        // Frozen, then painting for over three minutes, then frozen again.
+        let paint = |now: u64| match now {
+            0..200_000 => 7,
+            200_000..400_000 => now / 1_000,
+            _ => 9,
+        };
+        let steps = drive("sat-1", &mut watch, 0, 3_600_000, &acking, &paint);
+        let reloads = stall_reloads(&steps);
+        assert_eq!(
+            reloads.iter().filter(|t| **t < 200_000).count(),
+            2,
+            "{reloads:?}"
+        );
+        assert_eq!(
+            reloads.len(),
+            2 + STALL_RELOAD_CAP as usize,
+            "the count restarted when the paint advanced: {reloads:?}"
+        );
+        assert_eq!(steps.last().unwrap().1, WatchStep::GiveUp);
+    }
+
+    /// Like [`drive`], with the paint tick a real renderer reports: frozen at 7 before the first
+    /// reload, then after each reload restarting at 0, painting once at boot (1), and frozen.
+    fn drive_rebooting(label: &str, watch: &mut WindowWatch, until: u64) -> Vec<(u64, WatchStep)> {
+        let mut steps = Vec::new();
+        let mut booted: Option<u64> = None;
+        let mut now = 0;
+        while now <= until {
+            let render_tick = match booted {
+                None => 7,
+                Some(at) if now <= at + WATCHDOG_TICK_MS => 0,
+                Some(_) => 1,
+            };
+            let reading = WatchReading {
+                now,
+                last_ack: acking(now),
+                render_tick,
+                visible: true,
+                ..<WatchReading as Default>::default()
+            };
+            fold_beat(watch, &reading);
+            let step = watch_step(label, watch, &reading);
+            steps.push((now, step));
+            match step {
+                WatchStep::Reload(cause) => {
+                    record_reload(watch, now, cause);
+                    booted = Some(now);
+                }
+                WatchStep::GiveUp => break,
+                _ => {}
+            }
+            now += WATCHDOG_TICK_MS;
+        }
+        steps
+    }
+
+    #[test]
+    fn one_boot_paint_after_a_reload_does_not_re_arm_the_cap() {
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive_rebooting("sat-1", &mut watch, 3_600_000);
+        assert_eq!(
+            stall_reloads(&steps).len(),
+            STALL_RELOAD_CAP as usize,
+            "{steps:?}"
+        );
+        assert_eq!(steps.last().unwrap().1, WatchStep::GiveUp, "{steps:?}");
+
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive_rebooting(MAIN_LABEL, &mut watch, 3_600_000);
+        assert_eq!(
+            stall_reloads(&steps).len(),
+            STALL_RELOAD_CAP as usize,
+            "main's boot paint does not lift its cap: {steps:?}"
+        );
+        assert!(!capped(&steps).is_empty(), "{steps:?}");
+    }
+
+    /// A satellite past its ladder whose paint is stalled now, after stall reloads at `times`.
+    fn stalled_after(times: &[(u64, ReloadCause)]) -> WindowWatch {
+        let mut watch = watch_from(0, 0, 0);
+        for (at, cause) in times {
+            record_reload(&mut watch, *at, *cause);
+        }
+        clear_ladder(&mut watch);
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        watch
+    }
+
+    fn fresh(now: u64) -> WatchReading {
+        WatchReading {
+            now,
+            last_ack: now,
+            render_tick: 7,
+            visible: true,
+            ..<WatchReading as Default>::default()
+        }
+    }
+
+    #[test]
+    fn stall_reloads_older_than_the_window_do_not_count() {
+        let stalls = [
+            (0, ReloadCause::RenderStall),
+            (1_000, ReloadCause::RenderStall),
+            (2_000, ReloadCause::RenderStall),
+        ];
+        let inside = STALL_RELOAD_WINDOW_MS - 1;
+        assert_eq!(
+            watch_step("sat-1", &mut stalled_after(&stalls), &fresh(inside)),
+            WatchStep::GiveUp
+        );
+        let past = STALL_RELOAD_WINDOW_MS + 1;
+        assert_eq!(
+            watch_step("sat-1", &mut stalled_after(&stalls), &fresh(past)),
+            WatchStep::Reload(ReloadCause::RenderStall),
+            "the reload at 0 left the window"
+        );
+    }
+
+    #[test]
+    fn heartbeat_loss_reloads_do_not_count_toward_the_cap() {
+        let deaths = [
+            (0, ReloadCause::ProcessDeath),
+            (1_000, ReloadCause::ProcessDeath),
+            (2_000, ReloadCause::ProcessDeath),
+        ];
+        assert_eq!(
+            watch_step("sat-1", &mut stalled_after(&deaths), &fresh(3_000)),
+            WatchStep::Reload(ReloadCause::RenderStall)
+        );
+    }
+
+    fn capped(steps: &[(u64, WatchStep)]) -> Vec<bool> {
+        Iterator::collect(steps.iter().filter_map(|(_, step)| match step {
+            WatchStep::StallCapped { first } => Some(*first),
+            _ => None,
+        }))
+    }
+
+    #[test]
+    fn main_stops_stall_reloads_after_the_cap_keeps_its_window_and_warns_once() {
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive(MAIN_LABEL, &mut watch, 0, 3_600_000, &acking, &frozen);
+        assert_eq!(
+            stall_reloads(&steps).len(),
+            STALL_RELOAD_CAP as usize,
+            "{steps:?}"
+        );
+        let capped = capped(&steps);
+        assert!(!capped.is_empty(), "{steps:?}");
+        assert_eq!(
+            capped.iter().filter(|first| **first).count(),
+            1,
+            "one warn for the episode"
+        );
+        assert!(!Iterator::any(&mut steps.iter(), |(_, s)| *s == WatchStep::GiveUp));
+    }
+
+    #[test]
+    fn a_capped_main_still_reloads_when_its_heartbeat_stops() {
+        let mut watch = watch_from(0, 0, 0);
+        drive(MAIN_LABEL, &mut watch, 0, 900_000, &acking, &frozen);
+        let silent = |_: u64| 900_000;
+        let steps = drive(MAIN_LABEL, &mut watch, 915_000, 1_200_000, &silent, &frozen);
+        assert!(
+            Iterator::any(&mut steps.iter(), |(_, s)| *s
+                == WatchStep::Reload(ReloadCause::ProcessDeath)),
+            "{steps:?}"
+        );
+    }
+
+    #[test]
+    fn paint_progress_lifts_main_s_cap() {
+        let mut watch = watch_from(0, 0, 0);
+        drive(MAIN_LABEL, &mut watch, 0, 900_000, &acking, &frozen);
+        let painting = |now: u64| now / 1_000;
+        drive(
+            MAIN_LABEL, &mut watch, 915_000, 1_100_000, &acking, &painting,
+        );
+        let steps = drive(
+            MAIN_LABEL, &mut watch, 1_115_000, 1_400_000, &acking, &frozen,
+        );
+        assert!(
+            !stall_reloads(&steps).is_empty(),
+            "a new stall reloads again: {steps:?}"
+        );
     }
 }

@@ -127,11 +127,25 @@ export const useLocalProfileStore = create<LocalProfileState>((set, get) => ({
   },
   select: async (principal, displayName) => {
     if (get().busy) return;
-    ++generation;
+    // Busy before the first await, so a second select cannot start a second switch.
     set({ busy: true, error: null });
+    // Set once the return succeeded: a later failure lifts its freeze.
+    let unfreeze: (() => Promise<void>) | undefined;
     try {
+      // The windows' part of the switch, loaded only when one starts.
+      const windows = await import("@/shared/windows/profile-switch");
+      if (!(await windows.switchesHere())) {
+        set({ busy: false });
+        return;
+      }
+      ++generation;
       numericPrincipal(principal);
       if (get().status?.active) {
+        if (!(await windows.returnSatellitesForSwitch())) {
+          set({ busy: false });
+          return;
+        }
+        unfreeze = windows.unfreezeAfterFailedSwitch;
         await flushProfileState();
         // Finish identity edits already accepted for this principal before native selection.
         await enqueueIdentityWrite(async () => undefined);
@@ -144,6 +158,7 @@ export const useLocalProfileStore = create<LocalProfileState>((set, get) => ({
       // Reload drops every transient principal-scoped cache and captured UI session.
       window.location.reload();
     } catch (error) {
+      await unfreeze?.();
       set({ busy: false, error: String(error) });
     }
   },

@@ -757,6 +757,10 @@ pub async fn select_local_profile(
         // … and again after it, so no pass begun before the switch publishes
         // the previous profile's context (its private space included).
         crate::context_query::reset_footprint(&handle);
+        // The new profile's saved windows return to `main`, whose reload opens them.
+        if let Some(registry) = handle.try_state::<crate::windows::registry::WindowRegistry>() {
+            crate::windows::lifecycle::after_profile_selected(&registry);
+        }
         state.status()
     })
     .await

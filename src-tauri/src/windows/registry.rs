@@ -154,8 +154,8 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Frozen {
     Quit,
-    // The profile switch freezes with it.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// The profile switch, from its return of every satellite's items until `main` applies
+    /// the new profile's state.
     Switch,
 }
 
@@ -398,6 +398,11 @@ impl Locked<'_> {
             .entries
             .get(label)
             .is_some_and(|e| !BTreeSet::is_empty(&e.items))
+    }
+
+    /// `label`'s slice, as `get_slice` reads it.
+    pub fn slice_of(&self, label: &str) -> Result<WindowSlice, String> {
+        self.state.slice(label)
     }
 
     pub fn number_of(&self, label: &str) -> Option<u32> {
