@@ -180,11 +180,10 @@ fn a_symlinked_root_still_scopes_its_status() {
     assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
 }
 
+/// A tree with a dot folder, a secret, `.git`, a symlinked file and a
+/// symlinked folder that loops back to the root.
 #[cfg(unix)]
-#[test]
-fn walks_list_what_the_file_view_lists_and_end_on_a_link_loop() {
-    let tmp = tempfile::tempdir().unwrap();
-    let root = tmp.path().join("content");
+fn linked_tree(root: &Path) {
     for (path, body) in [
         ("a/one.md", "# One\n"),
         ("a/b/two.html", "<p>Two</p>"),
@@ -197,31 +196,76 @@ fn walks_list_what_the_file_view_lists_and_end_on_a_link_loop() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, body).unwrap();
     }
-    // A folder linking back to the root: listed, never walked into.
-    std::os::unix::fs::symlink(&root, root.join("a/loop")).unwrap();
+    std::os::unix::fs::symlink(root.join("a/one.md"), root.join("a/linked.md")).unwrap();
+    std::os::unix::fs::symlink(root, root.join("a/loop")).unwrap();
+}
 
-    let files: Vec<_> = pipeline_files(&root)
+fn relative_files(root: &Path, walk: Walk) -> Vec<String> {
+    pipeline_files(root, walk)
         .into_iter()
-        .map(|path| path.strip_prefix(&root).unwrap().to_path_buf())
-        .collect();
-    let expected: Vec<PathBuf> = [".claude/three.md", "a/b/two.html", "a/one.md"]
-        .iter()
-        .map(PathBuf::from)
-        .collect();
-    assert_eq!(files, expected);
+        .map(|path| {
+            path.strip_prefix(root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+#[cfg(unix)]
+#[test]
+fn the_listing_walk_lists_what_the_file_view_lists_and_ends_on_a_link_loop() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("content");
+    linked_tree(&root);
+
+    // Dot folders and symlinked files are listed; secrets and `.git` are not;
+    // the looping folder is listed but not walked into.
+    assert_eq!(
+        relative_files(&root, Walk::Listing),
+        [
+            ".claude/three.md",
+            "a/b/two.html",
+            "a/linked.md",
+            "a/one.md"
+        ]
+    );
     let mut sizes = folder_sizes(&root);
     sizes.sort();
     assert_eq!(
         sizes,
         [
             (String::from(".claude"), 1),
-            (String::from("a"), 1),
+            (String::from("a"), 2),
             (String::from("a/b"), 1)
         ]
     );
-    // Listing `a` reads its file, `b`'s file and, through the link, the root's
-    // listed files (none: its md files sit in folders or are secret).
-    assert_eq!(listing_reads(&root.join("a")), 2);
+    // Listing `a` reads its two files, `b`'s file and, through the link, the
+    // root's listed files (none: its only file is a secret).
+    assert_eq!(listing_reads(&root.join("a")), 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn the_scan_walk_reads_what_the_classic_scan_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("content");
+    linked_tree(&root);
+
+    // No dot names and no symlinks of any kind, as `pipeline_scanner` skips.
+    assert_eq!(
+        relative_files(&root, Walk::Scan),
+        ["a/b/two.html", "a/one.md"]
+    );
+    let (stories, docs) = classify(&root);
+    assert_eq!(stories.len() + docs.len(), 2);
+
+    // The copy the mutation scenarios run on holds the same files.
+    let copy = prepare_copy(&root.canonicalize().unwrap(), &tmp.path().join("copy")).unwrap();
+    assert_eq!(
+        relative_files(&copy, Walk::Listing),
+        ["a/b/two.html", "a/one.md"]
+    );
 }
 
 // ----- the entry ----------------------------------------------------------
@@ -399,8 +443,15 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 
-    for inside in ["new/copy", "docs"] {
-        let copy = tree.root().join(inside);
+    let out = tmp.path().join("out");
+    let through_parent = out.join("new/../../content/x");
+    for inside in [
+        tree.root().join("new/copy"),
+        tree.root().join("docs"),
+        through_parent,
+    ] {
+        let copy = inside;
+        let inside = copy.display();
         let refused = run(&args(&[
             "--root",
             root,
@@ -420,4 +471,5 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
             "{inside}: the root is unchanged"
         );
     }
+    assert!(!out.exists(), "nothing is created on the way");
 }

@@ -292,10 +292,7 @@ impl ContentAccess {
         for (content, team) in self.layers() {
             for name in content.list(&self.caller, logical).unwrap_or_default() {
                 let name = name.to_string_lossy();
-                if codesense_fs_core::filters::is_ignored(&name)
-                    || codesense_fs_core::filters::is_secret_path(&name)
-                    || codesense_fs_core::filters::is_vcs_metadata_dir(&name)
-                {
+                if codesense_fs_core::filters::is_hidden_from_listing(&name) {
                     continue;
                 }
                 let child = relative.join(name.as_ref());
