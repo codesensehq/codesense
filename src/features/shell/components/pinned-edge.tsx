@@ -8,7 +8,15 @@
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { Badge } from "@/components/ui/badge";
 import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
@@ -83,6 +91,53 @@ function pinName(key: string, waiting: number | null | undefined, open: boolean)
   return parts.join(", ");
 }
 
+/** The open overlay's body in the tile host. */
+const overlayBody = (key: string) =>
+  document.querySelector<HTMLElement>(`[data-tile-body="${CSS.escape(key)}"]`);
+
+/**
+ * While a pin's overlay is open: focus moves into it, Esc collapses it with focus going back, and
+ * a click or a focus outside the overlay and the edge collapses it where focus went. A frame
+ * takes the pointer from the page, so a click into one outside is seen as the window losing focus
+ * to it.
+ */
+function useOverlayFocus(open: string | null, edge: RefObject<HTMLElement | null>) {
+  useEffect(() => {
+    if (open === null) return;
+    const inside = (node: unknown) =>
+      node instanceof Node && !!(overlayBody(open)?.contains(node) || edge.current?.contains(node));
+    // The host shows the overlay in the same commit, so its body takes focus now.
+    overlayBody(open)?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      const active = document.activeElement;
+      if (active !== document.body && !inside(active)) return;
+      event.preventDefault();
+      closePinOverlay();
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      if (!inside(event.target)) closePinOverlay({ restoreFocus: false });
+    };
+    let check = 0;
+    const onBlur = () => {
+      check = window.setTimeout(() => {
+        const active = document.activeElement;
+        if (active instanceof HTMLIFrameElement && !inside(active))
+          closePinOverlay({ restoreFocus: false });
+      });
+    };
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("pointerdown", onPointerDown, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.clearTimeout(check);
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [open, edge]);
+}
+
 interface PinStripProps {
   /** The keys the window's tiles show: such a pin shows as open and focuses its tile. */
   placed: ReadonlySet<string>;
@@ -98,10 +153,19 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   const open = usePinnedEdge((s) => s.open);
   // An F6 stop between the tiles and the strip while the edge holds a pin.
   const landmarkRef = useLandmark("pinned-edge", pins.length > 0);
+  const edge = useRef<HTMLElement | null>(null);
+  const edgeRef = useCallback(
+    (el: HTMLElement | null) => {
+      edge.current = el;
+      landmarkRef(el);
+    },
+    [landmarkRef],
+  );
+  useOverlayFocus(open, edge);
   if (pins.length === 0) return null;
   return (
     <aside
-      ref={landmarkRef}
+      ref={edgeRef}
       role="complementary"
       aria-label="Pinned"
       data-testid="pinned-edge"
@@ -121,10 +185,11 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
             aria-label={pinName(key, waiting, shows)}
             aria-pressed={shows}
             title={face.fullName ?? face.name}
-            onClick={() => {
+            onClick={(event) => {
               if (isPlaced) onFocusPlaced(key);
               else if (open === key) closePinOverlay();
-              else openPinOverlay(key);
+              // Safari does not focus a clicked button: focus goes back to this pin.
+              else openPinOverlay(key, event.currentTarget);
             }}
             className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               shows ? "bg-muted text-foreground" : ""
@@ -185,7 +250,7 @@ function UnpinChooser() {
   }, [chooser]);
 
   if (!chooser) return null;
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
     const at = items.indexOf(document.activeElement as HTMLElement);
     const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];

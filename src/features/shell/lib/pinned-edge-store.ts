@@ -59,21 +59,22 @@ function keep(pins: string[]) {
   if (open !== null && !pins.includes(open)) closePinOverlay();
 }
 
-/** Opens `key`'s overlay, remembering what held focus. */
-export function openPinOverlay(key: string) {
+/** Opens `key`'s overlay, remembering where focus goes back to: `from`, else what holds focus. */
+export function openPinOverlay(key: string, from?: HTMLElement) {
   const { open, returnFocus } = usePinnedEdge.getState();
-  const active = document.activeElement;
+  const active = from ?? document.activeElement;
   // Switching from one pin's overlay to another's keeps the focus to go back to.
-  const from = open !== null ? returnFocus : active instanceof HTMLElement ? active : null;
-  usePinnedEdge.setState({ open: key, lastUsed: key, returnFocus: from });
+  const back = open !== null ? returnFocus : active instanceof HTMLElement ? active : null;
+  usePinnedEdge.setState({ open: key, lastUsed: key, returnFocus: back });
 }
 
-/** Closes the open overlay and puts focus back where it was. */
-export function closePinOverlay() {
+/** Closes the open overlay and puts focus back where it was; a click elsewhere passes
+ *  `restoreFocus: false`, as focus is already where the person put it. */
+export function closePinOverlay({ restoreFocus = true } = {}) {
   const { open, returnFocus } = usePinnedEdge.getState();
   if (open === null) return;
   usePinnedEdge.setState({ open: null, returnFocus: null });
-  if (returnFocus?.isConnected) returnFocus.focus();
+  if (restoreFocus && returnFocus?.isConnected) returnFocus.focus();
 }
 
 /** Asks which pin to unpin so `key` can be pinned: the pin chosen, or null when cancelled. A

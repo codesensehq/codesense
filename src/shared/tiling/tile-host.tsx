@@ -133,6 +133,8 @@ export interface TileHostProps {
   cellTabs?: ReadonlyMap<string, CellTabs>;
   /** The window's pinned tile keys, never evicted and mounted whatever the gate says. */
   pins?: ReadonlySet<string>;
+  /** The pin whose overlay is open: its body shows over the right of the tiles, in place. */
+  overlay?: string | null;
   /** Whether this window mounts each body. Default: every body. Keep it stable. */
   ownerGate?: TileOwnerGate;
   /** Whether the window is shown. Default: always. */
@@ -182,12 +184,21 @@ class TileHostStore implements TileHostHandle {
     shown: () => false,
   };
   pins: ReadonlySet<string> = NO_PINS;
+  overlay: string | null = null;
+  private overlaySlot: HTMLElement | null = null;
   windowShown: WindowShownSource = ALWAYS_SHOWN;
 
-  /** Takes the committed render's tree view, pins and window source for the reads. */
-  sync(view: TileHostStore["view"], pins: ReadonlySet<string>, windowShown: WindowShownSource) {
+  /** Takes the committed render's tree view, pins, open overlay and window source for the
+   *  reads. */
+  sync(
+    view: TileHostStore["view"],
+    pins: ReadonlySet<string>,
+    overlay: string | null,
+    windowShown: WindowShownSource,
+  ) {
     this.view = view;
     this.pins = pins;
+    this.overlay = overlay;
     this.windowShown = windowShown;
   }
 
@@ -199,6 +210,7 @@ class TileHostStore implements TileHostHandle {
     this.observer = new ResizeObserver(() => this.measure());
     this.observer.observe(root);
     for (const slot of this.slots.values()) this.observer.observe(slot);
+    if (this.overlaySlot) this.observer.observe(this.overlaySlot);
   }
 
   registerSlot(cell: string, element: HTMLElement | null) {
@@ -210,6 +222,13 @@ class TileHostStore implements TileHostHandle {
     if (!element) return;
     this.slots.set(cell, element);
     this.observer?.observe(element);
+  }
+
+  /** The overlay's place over the right of the tiles, measured as a cell is. */
+  registerOverlaySlot(element: HTMLElement | null) {
+    if (this.overlaySlot) this.observer?.unobserve(this.overlaySlot);
+    this.overlaySlot = element;
+    if (element) this.observer?.observe(element);
   }
 
   registerBody(key: string, element: HTMLElement | null) {
@@ -225,17 +244,22 @@ class TileHostStore implements TileHostHandle {
       this.width = origin.width;
       this.widthListeners.forEach((changed) => changed());
     }
-    for (const [cell, slot] of this.slots) {
+    const rectOf = (slot: HTMLElement): TileRect => {
       const box = slot.getBoundingClientRect();
-      for (const key of this.view.keysOf(cell)) {
-        this.setRect(key, {
-          x: box.left - origin.left,
-          y: box.top - origin.top,
-          width: box.width,
-          height: box.height,
-          folded: box.width === 0 || box.height === 0,
-        });
-      }
+      return {
+        x: box.left - origin.left,
+        y: box.top - origin.top,
+        width: box.width,
+        height: box.height,
+        folded: box.width === 0 || box.height === 0,
+      };
+    };
+    for (const [cell, slot] of this.slots) {
+      const rect = rectOf(slot);
+      for (const key of this.view.keysOf(cell)) this.setRect(key, rect);
+    }
+    if (this.overlay !== null && this.overlaySlot) {
+      this.setRect(this.overlay, rectOf(this.overlaySlot));
     }
   }
 
@@ -260,7 +284,8 @@ class TileHostStore implements TileHostHandle {
   getTileRect = (key: string) => this.rects.get(key) ?? null;
 
   isBodyVisible = (key: string) =>
-    !this.pins.has(key) && this.view.shown(key) && this.windowShown.get();
+    (key === this.overlay || (!this.pins.has(key) && this.view.shown(key))) &&
+    this.windowShown.get();
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
@@ -386,6 +411,7 @@ export function TileHost({
   resizeIdentity,
   cellTabs = NO_TABS,
   pins = NO_PINS,
+  overlay = null,
   ownerGate = OWN_EVERY_TILE,
   windowShown = ALWAYS_SHOWN,
   keepAliveCap,
@@ -398,10 +424,17 @@ export function TileHost({
   useImperativeHandle(handleRef, () => handle, [handle]);
 
   const view = useMemo(() => readView(node, zoomPath, cellTabs), [node, zoomPath, cellTabs]);
+  // Only a pin opens as the overlay.
+  const open = overlay !== null && pins.has(overlay) ? overlay : null;
   useLayoutEffect(
     () =>
-      store.sync({ keysOf: view.keysOf, shown: (key) => view.active.has(key) }, pins, windowShown),
-    [store, view, pins, windowShown],
+      store.sync(
+        { keysOf: view.keysOf, shown: (key) => view.active.has(key) },
+        pins,
+        open,
+        windowShown,
+      ),
+    [store, view, pins, open, windowShown],
   );
 
   // Bodies mount in the order first shown and keep their place, so React never moves one.
@@ -443,7 +476,11 @@ export function TileHost({
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
   const drawn = arrangement.drawn;
-  useLayoutEffect(() => store.measure(), [store, view, drawn]);
+  useLayoutEffect(() => store.measure(), [store, view, drawn, open]);
+  const overlaySlotRef = useCallback(
+    (slot: HTMLDivElement | null) => store.registerOverlaySlot(slot),
+    [store],
+  );
 
   return (
     <TileHostContext.Provider value={handle}>
@@ -461,12 +498,21 @@ export function TileHost({
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
           />
+          {open !== null && (
+            <div
+              ref={overlaySlotRef}
+              data-tile-overlay-slot=""
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-0 right-0 w-[min(380px,80%)]"
+            />
+          )}
           <div data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
             {mounted.map((key) => (
               <TileBody
                 key={key}
                 tileKey={key}
-                shown={view.displayed.has(key)}
+                shown={view.displayed.has(key) || key === open}
+                overlay={key === open}
                 pinned={pins.has(key)}
                 store={store}
                 ownerGate={ownerGate}
@@ -571,6 +617,8 @@ function useWidthFloor(
 interface TileBodyProps {
   tileKey: string;
   shown: boolean;
+  /** Shown as the open pin's overlay, over the tiles. */
+  overlay: boolean;
   pinned: boolean;
   store: TileHostStore;
   ownerGate: TileOwnerGate;
@@ -585,6 +633,7 @@ interface TileBodyProps {
 const TileBody = memo(function TileBody({
   tileKey,
   shown,
+  overlay,
   pinned,
   store,
   ownerGate,
@@ -653,7 +702,14 @@ const TileBody = memo(function TileBody({
       ref={ref}
       data-tile-body={tileKey}
       data-tile-shown={shown ? "true" : "false"}
-      className="absolute"
+      data-tile-overlay={overlay ? "" : undefined}
+      // The overlay takes focus as it opens, so Esc reaches the page.
+      tabIndex={overlay ? -1 : undefined}
+      className={
+        overlay
+          ? "absolute z-10 border-l border-border bg-background shadow-xl outline-none"
+          : "absolute"
+      }
       style={{
         visibility: shown ? "visible" : "hidden",
         pointerEvents: shown ? "auto" : "none",
