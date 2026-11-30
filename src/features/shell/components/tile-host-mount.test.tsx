@@ -42,6 +42,10 @@ const viewers = vi.hoisted(() => ({
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
 }));
+// A file tile's editor is its own file's to test; here it is a marker of the tile it edits.
+vi.mock("@/features/viewer/components/file-tile-editor", () => ({
+  FileTileEditor: ({ tileKey }: { tileKey: string }) => <div data-editor-of={tileKey} />,
+}));
 vi.mock("@/features/dashboard/components/html-viewer", async () => {
   const { useEffect } = await import("react");
   return {
@@ -161,6 +165,7 @@ import {
   openPinOverlay,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -582,6 +587,29 @@ describe("the tile host mount", () => {
     expect(
       body?.querySelectorAll('[data-markdown-of="/orgs/acme/core/content/notes/plan.md"]'),
     ).toHaveLength(1);
+  });
+
+  it("swaps a markdown doc's viewer for its editor while the tile edits, in the same body", async () => {
+    flag.on = true;
+    const key = "doc:acme:core/notes/plan.md";
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf(key)],
+      sizes: [50, 50],
+    };
+    const { container, unmount } = await mount();
+    const body = container.querySelector(`[data-tile-body="${key}"]`);
+    act(() => setTileFileEditing(key, true));
+    expect(body?.querySelector(`[data-editor-of="${key}"]`)).toBeTruthy();
+    expect(body?.querySelector("[data-markdown-of]")).toBeNull();
+    act(() => setTileFileEditing(key, false));
+    expect(body?.querySelector("[data-editor-of]")).toBeNull();
+    expect(body?.querySelector("[data-markdown-of]")).toBeTruthy();
+    // A body that leaves takes its edit mode with it: a reopened file shows read-only.
+    act(() => setTileFileEditing(key, true));
+    unmount();
+    expect(isTileFileEditing(key)).toBe(false);
   });
 
   it("draws an HTML doc's source in its bar, its team's chip off its team, and its badge", async () => {

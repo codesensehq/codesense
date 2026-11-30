@@ -47,6 +47,7 @@ import {
 import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
+import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
@@ -56,6 +57,7 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
   TileFocusFrame,
   TileTabFrame,
@@ -173,10 +175,15 @@ const DocFrame = memo(function DocFrame({
   );
 });
 
-/** A markdown file in its team's content, in the viewer an `.md` tab opens. */
+/** A markdown file in its team's content, in the viewer an `.md` tab opens, or in its editor
+ *  while the tile edits. A body that leaves takes its edit mode with it. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useDocFile(tileKey);
+  const editing = useTileFileEditing(tileKey);
+  useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
   if (!file) return null;
+  if (editing)
+    return <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />;
   return (
     <StoryAwareMarkdown
       hostTeamKey={file.teamKey}

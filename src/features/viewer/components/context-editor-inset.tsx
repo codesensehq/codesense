@@ -100,6 +100,9 @@ interface ContextEditorInsetProps {
    *  which the editor's cursor/scroll is snapshotted across an unmount→remount.
    *  Absent → no snapshotting. */
   viewStateKey?: string;
+  /** A count the caller raises to ask the inset to leave, as its Done does (a file tile's tab
+   *  Done); each new value asks once. */
+  exitAsk?: number;
 }
 
 /**
@@ -121,6 +124,7 @@ export function ContextEditorInset({
   onDirtyChange,
   active = true,
   viewStateKey,
+  exitAsk = 0,
 }: ContextEditorInsetProps) {
   // SW-VE-4: the per-file change nonce driving the reconcile — advances only when
   // an agent write implicates THIS file (per-path precision the raw per-repo
@@ -220,6 +224,14 @@ export function ContextEditorInset({
     }
     onExit();
   }, [dirty, onExit, reconciling, backOutOfReconcile]);
+
+  // Each new `exitAsk` leaves as Done does; the value it mounted with asks nothing.
+  const askedExit = useRef(exitAsk);
+  useEffect(() => {
+    if (exitAsk === askedExit.current) return;
+    askedExit.current = exitAsk;
+    requestExit();
+  }, [exitAsk, requestExit]);
 
   const editable = state.kind === "editable";
   const filename = basename(filePath);
