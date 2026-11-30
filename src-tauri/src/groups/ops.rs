@@ -12,8 +12,14 @@
 //! placed) is an [`OpFailed`] naming its tile keys, so a rebase onto a newer head can tell a
 //! failed op from one that applied. Closing a leaf that is gone and placing one already there
 //! do nothing and succeed, as two windows doing the same thing should.
+//!
+//! Three ops keep the file's closed list (`GroupFile::closed`) beside the tree: `remember` adds
+//! what closed, `forget` drops an entry the window skipped, and `reopen` drops the entry it puts
+//! back. The window decides each from its tiles and their tabs, which the file's tree doesn't
+//! hold; the store only keeps the list and runs the tree half. Each names its entry, so one
+//! rebased past another window's close still drops the right one.
 
-use super::shape::{Axis, SavedNode};
+use super::shape::{Axis, ClosedEntry, LeafPlace, SavedNode, CLOSED_KEPT};
 use serde_json::Value;
 
 /// The longest path an op names, and the largest index in it.
@@ -87,6 +93,20 @@ pub enum KitOp {
     Unpin {
         leaf_id: String,
     },
+    /// Adds `entry` to the closed list as the newest; the tree is unchanged.
+    Remember {
+        entry: ClosedEntry,
+    },
+    /// Drops the newest `entry` from the closed list; the tree is unchanged.
+    Forget {
+        entry: ClosedEntry,
+    },
+    /// Drops the newest `entry` from the closed list and puts it back as `leaf_id`: a tile at its
+    /// place (`restoreLeaf`), else beside the first leaf; a tab changes only an empty tree.
+    Reopen {
+        entry: ClosedEntry,
+        leaf_id: String,
+    },
 }
 
 /// An op that can't run on the tree it was given; nothing changed.
@@ -110,6 +130,8 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         "swap" => (&["a", "b"], &[]),
         "evenOut" => (&[], &["path"]),
         "replace" => (&["from", "to"], &[]),
+        "remember" | "forget" => (&["entry"], &[]),
+        "reopen" => (&["entry", "leafId"], &[]),
         other => return Err(format!("{other:?} is not a kit op")),
     };
     if let Some(key) = Iterator::find(&mut object.keys(), |k| {
@@ -158,10 +180,127 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         "evenOut" => KitOp::EvenOut {
             path: object.get("path").map(|p| path_at(Some(p))).transpose()?,
         },
+        "remember" => KitOp::Remember {
+            entry: entry_at(object.get("entry"))?,
+        },
+        "forget" => KitOp::Forget {
+            entry: entry_at(object.get("entry"))?,
+        },
+        "reopen" => {
+            let entry = entry_at(object.get("entry"))?;
+            let leaf_id = id("leafId")?;
+            if !reopens_as(&entry, &leaf_id) {
+                return Err(
+                    "a reopen's \"leafId\" is its tile's own ref or one of its tabs, or its tab's"
+                        .into(),
+                );
+            }
+            KitOp::Reopen { entry, leaf_id }
+        }
         _ => KitOp::Replace {
             from: id("from")?,
             to: id("to")?,
         },
+    })
+}
+
+/// A whole number from 0 to [`INDEX_MAX`].
+fn index_at(value: Option<&Value>, key: &str) -> Result<u32, String> {
+    value
+        .and_then(Value::as_f64)
+        .filter(|n| n.fract() == 0.0 && *n >= 0.0 && *n <= INDEX_MAX)
+        .map(|n| n as u32)
+        .ok_or_else(|| format!("{key:?} is a whole number from 0 to 4096"))
+}
+
+/// The object `value` holds when its keys are exactly `keys`.
+fn object_of<'a>(
+    value: Option<&'a Value>,
+    keys: &[&str],
+    what: &str,
+) -> Result<&'a serde_json::Map<String, Value>, String> {
+    value
+        .and_then(Value::as_object)
+        .filter(|o| {
+            o.len() == keys.len() && Iterator::all(&mut keys.iter(), |k| o.contains_key(*k))
+        })
+        .ok_or_else(|| format!("{what} holds {}", keys.join(", ")))
+}
+
+/// A closed entry: a tile with its tabs, the one it showed and its place (or `null`), or a tab
+/// with its tile and index. The twin of `isClosedEntry`.
+fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
+    let kind = value.and_then(|v| v.get("kind")).and_then(Value::as_str);
+    match kind {
+        Some("tile") => {
+            let o = object_of(
+                value,
+                &["kind", "tileKey", "tabs", "active", "place"],
+                "a closed tile",
+            )?;
+            let tabs = o
+                .get("tabs")
+                .and_then(Value::as_array)
+                .filter(|tabs| !Vec::is_empty(tabs) && Vec::len(tabs) as f64 <= INDEX_MAX)
+                .ok_or("\"tabs\" is a list of one or more tile refs")?
+                .iter()
+                .map(|tab| ref_at(Some(tab), "tabs"))
+                .collect::<Result<Vec<_>, _>>()?;
+            if (1..tabs.len()).any(|i| tabs[..i].contains(&tabs[i])) {
+                return Err("\"tabs\" lists each ref once".into());
+            }
+            let active = ref_at(o.get("active"), "active")?;
+            if !tabs.contains(&active) {
+                return Err("\"active\" is one of \"tabs\"".into());
+            }
+            let place = match o.get("place") {
+                Some(Value::Null) => None,
+                place => Some(place_at(place)?),
+            };
+            Ok(ClosedEntry::Tile {
+                tile_key: ref_at(o.get("tileKey"), "tileKey")?,
+                tabs,
+                active,
+                place,
+            })
+        }
+        Some("tab") => {
+            let o = object_of(value, &["kind", "tileKey", "index", "tab"], "a closed tab")?;
+            Ok(ClosedEntry::Tab {
+                tile_key: ref_at(o.get("tileKey"), "tileKey")?,
+                index: index_at(o.get("index"), "index")?,
+                tab: ref_at(o.get("tab"), "tab")?,
+            })
+        }
+        _ => Err("\"entry\" is a closed tile or tab".into()),
+    }
+}
+
+/// Whether a reopen of `entry` can put back `id`: a tile's own ref or one of its tabs (a tile
+/// whose own tab is open again comes back named for the next), or a tab's own ref.
+fn reopens_as(entry: &ClosedEntry, id: &str) -> bool {
+    match entry {
+        ClosedEntry::Tile { tile_key, tabs, .. } => tile_key == id || tabs.iter().any(|t| t == id),
+        ClosedEntry::Tab { tab, .. } => tab == id,
+    }
+}
+
+/// A closed tile's place: its split's path, its index there, and that split's axis and sizes.
+fn place_at(value: Option<&Value>) -> Result<LeafPlace, String> {
+    let o = object_of(value, &["parent", "index", "axis", "sizes"], "\"place\"")?;
+    let sizes = sizes_at(o.get("sizes"))?;
+    let index = index_at(o.get("index"), "index")?;
+    if index as usize >= sizes.len() {
+        return Err("a place's \"index\" is one of its sizes".into());
+    }
+    Ok(LeafPlace {
+        parent: path_at(o.get("parent"))?
+            .into_iter()
+            .map(|i| i as u32)
+            .collect(),
+        index,
+        axis: axis_at(o.get("axis"))?,
+        sizes,
     })
 }
 
@@ -265,6 +404,8 @@ pub fn touched_keys(root: Option<&SavedNode>, op: &KitOp) -> Vec<String> {
         KitOp::Replace { from, to } => vec![from.clone(), to.clone()],
         KitOp::Resize { path, .. } => under(path),
         KitOp::EvenOut { path } => under(path.as_deref().unwrap_or(&[])),
+        KitOp::Remember { .. } | KitOp::Forget { .. } => vec![],
+        KitOp::Reopen { leaf_id, .. } => vec![leaf_id.clone()],
     }
 }
 
@@ -295,6 +436,73 @@ pub fn apply(root: Option<SavedNode>, op: &KitOp) -> Result<Option<SavedNode>, O
         KitOp::Replace { from, to } if from == to => root,
         KitOp::Replace { from, to } => root.and_then(|r| replace_leaf(r, from, to)),
         KitOp::Pin { .. } | KitOp::Unpin { .. } => root,
+        KitOp::Remember { .. } | KitOp::Forget { .. } => root,
+        KitOp::Reopen { entry, leaf_id } => Some(reopen(root, entry, leaf_id)),
+    })
+}
+
+/// The tree half of a reopen, as the keys' `reopenClosed` places it: with no tree, the one leaf;
+/// a tab, into a tile the tree holds, so the tree is unchanged; a tile at its place while it
+/// fits, else beside the first leaf.
+fn reopen(root: Option<SavedNode>, entry: &ClosedEntry, id: &str) -> SavedNode {
+    let Some(root) = root else {
+        return leaf(id);
+    };
+    let place = match entry {
+        ClosedEntry::Tab { .. } => return root,
+        ClosedEntry::Tile { place, .. } => place,
+    };
+    if let Some((tree, _)) = place
+        .as_ref()
+        .and_then(|place| restore_leaf(root.clone(), place, leaf(id)))
+    {
+        return tree;
+    }
+    let first = leaf_ids(&root).swap_remove(0);
+    split_at(root, &first, Axis::Row, Side::After, leaf(id))
+}
+
+/// `closed` after `op`: the newest entry it remembers added (the oldest past [`CLOSED_KEPT`]
+/// dropped), or the newest copy of the one it forgets or reopens dropped. Any other op leaves it.
+pub fn apply_closed(closed: &mut Vec<ClosedEntry>, op: &KitOp) {
+    match op {
+        KitOp::Remember { entry } => {
+            closed.push(entry.clone());
+            let over = closed.len().saturating_sub(CLOSED_KEPT);
+            Vec::drain(closed, ..over);
+        }
+        KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
+            if let Some(at) = closed.iter().rposition(|e| e == entry) {
+                closed.remove(at);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What closing leaf `id` of `root` leaves to reopen: its tabs (its own ref when it holds none),
+/// the one it shows, and its place. `None` when `root` doesn't hold it. Only a window's keys
+/// record closes today, from their own tree; this is for a close the store makes itself (an
+/// agent's, a later verb), and nothing outside tests calls it yet.
+pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
+    let SavedNode::Leaf { tabs, active, .. } = leaf_node(root, id)? else {
+        return None;
+    };
+    let (tabs, active) = if Vec::is_empty(&tabs) {
+        (vec![id.to_string()], id.to_string())
+    } else {
+        let active = if tabs.contains(&active) {
+            active
+        } else {
+            tabs[0].clone()
+        };
+        (tabs, active)
+    };
+    Some(ClosedEntry::Tile {
+        tile_key: id.to_string(),
+        tabs,
+        active,
+        place: leaf_place(root, id),
     })
 }
 
@@ -306,6 +514,12 @@ fn can_apply(root: Option<&SavedNode>, op: &KitOp) -> bool {
     match op {
         KitOp::Pin { .. } | KitOp::Unpin { .. } => false,
         KitOp::Place { .. } | KitOp::Close { .. } | KitOp::CloseToNeighbour { .. } => true,
+        KitOp::Remember { .. } | KitOp::Forget { .. } => true,
+        KitOp::Reopen {
+            entry: ClosedEntry::Tab { .. },
+            ..
+        } => true,
+        KitOp::Reopen { leaf_id, .. } => !has(leaf_id),
         KitOp::SplitAt {
             target_leaf_id,
             leaf_id,
@@ -536,6 +750,104 @@ fn prune_leaf_to_neighbour(root: SavedNode, id: &str) -> Option<SavedNode> {
         Some(next) => Some(with_node_at(root, parent, next)),
         None => prune_leaf(root, id),
     }
+}
+
+/// The kit's `leafPlace`: where `id` sits in `root`, or `None` for a root leaf or an id not in it.
+pub fn leaf_place(root: &SavedNode, id: &str) -> Option<LeafPlace> {
+    let path = find_leaf_path(root, id)?;
+    let (&index, parent) = path.split_last()?;
+    let SavedNode::Split {
+        axis,
+        children,
+        sizes,
+    } = node_at(root, parent)?
+    else {
+        return None;
+    };
+    let count = children.len();
+    Some(LeafPlace {
+        parent: parent.iter().map(|&i| i as u32).collect(),
+        index: index as u32,
+        axis: *axis,
+        sizes: (0..count)
+            .map(|i| sizes.get(i).copied().unwrap_or(100.0 / count as f64))
+            .collect(),
+    })
+}
+
+/// The kit's `restoreLeaf`: puts `placed` back at `place`, the inverse of
+/// [`prune_leaf_to_neighbour`]. Its share comes back from the sibling now beside it. Exact when
+/// that split is as the prune left it. `None` when the place no longer fits: nothing at its parent
+/// path, or a split there on the other axis.
+pub fn restore_leaf(
+    root: SavedNode,
+    place: &LeafPlace,
+    placed: SavedNode,
+) -> Option<(SavedNode, bool)> {
+    let parent: Vec<usize> = place.parent.iter().map(|&i| i as usize).collect();
+    let at = node_at(&root, &parent)?.clone();
+    let wanted = place.index as usize;
+    let size = place.sizes.get(wanted).copied().unwrap_or(0.0);
+    if place.sizes.len() == 2 {
+        // A split of two left as the one sibling, which now sits at its path: wrap that again.
+        let exact = matches!(at, SavedNode::Leaf { .. });
+        let children = if wanted == 0 {
+            vec![placed, at]
+        } else {
+            vec![at, placed]
+        };
+        let split = SavedNode::Split {
+            axis: place.axis,
+            children,
+            sizes: place.sizes.clone(),
+        };
+        return Some((with_node_at(root, &parent, split), exact));
+    }
+    let SavedNode::Split {
+        axis,
+        mut children,
+        sizes,
+    } = at
+    else {
+        return None;
+    };
+    if axis != place.axis {
+        return None;
+    }
+    let count = children.len();
+    let index = wanted.min(count);
+    let current: Vec<f64> = (0..count)
+        .map(|i| sizes.get(i).copied().unwrap_or(100.0 / count as f64))
+        .collect();
+    let taker = if wanted > 0 { index - 1 } else { 0 };
+    let giver = if wanted > 0 { wanted - 1 } else { 1 };
+    let left: Vec<f64> = Iterator::enumerate(place.sizes.iter())
+        .filter(|&(i, _)| i != wanted)
+        .map(|(i, &s)| if i == giver { s + size } else { s })
+        .collect();
+    let exact = count + 1 == place.sizes.len() && same_sizes(&normalize_sizes(&left), &current);
+    let next_sizes = if exact {
+        place.sizes.clone()
+    } else {
+        let mut next: Vec<f64> = if current.get(taker).is_some_and(|&s| s > size) {
+            // The sibling beside it gives the share back; the others keep their sizes.
+            Iterator::enumerate(current.iter())
+                .map(|(i, &s)| if i == taker { s - size } else { s })
+                .collect()
+        } else {
+            // Too small to give it all: every sibling gives its part.
+            current.iter().map(|s| s / 100.0 * (100.0 - size)).collect()
+        };
+        next.insert(index, size);
+        next
+    };
+    children.insert(index, placed);
+    let split = SavedNode::Split {
+        axis,
+        children,
+        sizes: normalize_sizes(&next_sizes),
+    };
+    Some((with_node_at(root, &parent, split), exact))
 }
 
 /// The kit's `splitAt`, placing `placed`: a new leaf, or a moved one with its tabs.

@@ -34,22 +34,9 @@ pub struct GroupFile {
     pub closed: Vec<ClosedEntry>,
 }
 
-/// How many closes a file remembers; [`GroupFile::remember_closed`] drops the oldest past it.
+/// How many closes a file remembers; a `remember` op (`ops::apply_closed`) drops the oldest past
+/// it.
 pub const CLOSED_KEPT: usize = 20;
-
-impl GroupFile {
-    /// Remembers `entry` as the newest close, dropping the oldest past [`CLOSED_KEPT`].
-    pub fn remember_closed(&mut self, entry: ClosedEntry) {
-        self.closed.push(entry);
-        let over = self.closed.len().saturating_sub(CLOSED_KEPT);
-        self.closed.drain(..over);
-    }
-
-    /// Takes the newest close, if any, for a reopen.
-    pub fn take_closed(&mut self) -> Option<ClosedEntry> {
-        self.closed.pop()
-    }
-}
 
 /// What closed: a whole tile, or one tab of a tile. The tiling kit's `ClosedEntry`
 /// (`src/shared/tiling/tile-keys.ts`) is the same shape. A key it doesn't hold, in it or in its
@@ -401,24 +388,6 @@ mod tests {
             .contains(r#""place":{"parent":[1],"index":0,"axis":"column","sizes":[30.0,70.0]}"#));
         assert!(json.contains(r#"{"kind":"tab","tileKey":"doc:acme:core/README.md","index":2"#));
         assert_eq!(serde_json::from_str::<GroupFile>(&json).unwrap(), file);
-    }
-
-    #[test]
-    fn a_file_remembers_the_last_closes_only() {
-        let mut file = GroupFile {
-            version: VERSION,
-            owner: OwnerKind::Group,
-            rev: 1,
-            root: None,
-            closed: vec![],
-        };
-        for n in 0..(CLOSED_KEPT as u32 + 3) {
-            file.remember_closed(tab(n));
-        }
-        assert_eq!(file.closed.len(), CLOSED_KEPT);
-        assert_eq!(file.closed.first(), Some(&tab(3)));
-        assert_eq!(file.take_closed(), Some(tab(CLOSED_KEPT as u32 + 2)));
-        assert_eq!(file.closed.len(), CLOSED_KEPT - 1);
     }
 
     #[test]

@@ -374,6 +374,12 @@ describe("reopen where it was", () => {
     expect(elsewhere).toMatchObject({ cell: "c", exact: false });
     expect(elsewhere?.layout.cells.get("c")).toEqual({ keys: ["c", "p"], active: "p" });
     expect(reopenClosed({ tree, cells: cells() }, gone)?.cell).toBe("a");
+    // A workspace's tabs are not a tile's: the first tile past it, and with none, no reopen.
+    expect(reopenClosed({ tree, cells: cells() }, gone, null, new Set(["a"]))?.cell).toBe("b");
+    expect(reopenClosed({ tree, cells: cells() }, gone, "a", new Set(["a"]))?.cell).toBe("b");
+    expect(
+      reopenClosed({ tree: leaf("a"), cells: cells() }, gone, null, new Set(["a"])),
+    ).toBeNull();
     expect(reopenClosed(back!.layout, closed.entry)).toBeNull();
   });
 });

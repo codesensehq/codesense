@@ -4,7 +4,11 @@
  * and unpin. A window saves a gesture as ops rather than as a tree, so the store can rebase it
  * onto a newer head (`src-tauri/src/groups/ops.rs` holds the Rust twins). Every tile ref is the
  * kit's opaque leaf id. Types only: `apply-kit-op.ts` checks and runs them.
+ *
+ * `remember`, `forget` and `reopen` keep the file's closed list beside the tree. The window
+ * decides each from its tiles and their tabs; the store keeps the list and runs the tree half.
  */
+import type { ClosedEntry } from "./tile-keys";
 
 /** `appendLeaf`: place a leaf opened without a drop. */
 interface PlaceOp {
@@ -79,6 +83,26 @@ interface UnpinOp {
   leafId: string;
 }
 
+/** Remember `entry` as the newest close; the tree is unchanged. */
+interface RememberOp {
+  op: "remember";
+  entry: ClosedEntry;
+}
+
+/** Drop the newest copy of `entry` from the closed list; the tree is unchanged. */
+interface ForgetOp {
+  op: "forget";
+  entry: ClosedEntry;
+}
+
+/** Drop the newest copy of `entry` and put it back as `leafId`: a tile at its place
+ *  (`restoreLeaf`), else beside the first leaf; a tab changes only an empty tree. */
+interface ReopenOp {
+  op: "reopen";
+  entry: ClosedEntry;
+  leafId: string;
+}
+
 export type KitOp =
   | PlaceOp
   | SplitAtOp
@@ -90,4 +114,7 @@ export type KitOp =
   | EvenOutOp
   | ReplaceOp
   | PinOp
-  | UnpinOp;
+  | UnpinOp
+  | RememberOp
+  | ForgetOp
+  | ReopenOp;

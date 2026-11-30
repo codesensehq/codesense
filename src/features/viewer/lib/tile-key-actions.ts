@@ -4,7 +4,8 @@
  * into the tile beside or off into its own, pick, step and reorder tabs, close the shown tab
  * (⌘W) and reopen what closed last (⇧⌘T) where it was. Each runs one of the kit's pure ops
  * (`tile-keys.ts`) on the tree the tile host shows and the window's cell tabs, commits the result
- * in one place, and records the change once for layout undo.
+ * in one place, and records the change once for layout undo. What closed is kept in the layout's
+ * group file (`closedOf`), saved in the same commit as the close and its reopen.
  *
  * Each action returns whether it handled the key. False means the key is not a tile key here:
  * the flag is off, or the active team shows no tile, or focus is on a workspace's own tabs. Its
@@ -14,11 +15,13 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
+import { closedOf, saveLayout } from "@/shared/stores/layout-store-client";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeRailKey,
+  foregroundTarget,
   selectForegroundTileRoot,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
@@ -74,11 +77,10 @@ export function tileKeysOn(): boolean {
   return flag;
 }
 
-/** Forgets the read flag and what closed, so each test starts from off and empty. */
+/** Forgets the read flag, so each test starts from off. */
 export function resetTileKeysForTests(): void {
   flag = false;
   read = null;
-  closedTiles.clear();
 }
 
 type Cells = TileLayout["cells"];
@@ -102,15 +104,17 @@ export function layoutUndoKeyOf(teamKey: string): string {
   return rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`;
 }
 
-function scopeOf(teamKey = getActiveTeamKey()): TileScope | null {
+/** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
+ *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
+ *  the last tile closed into either. */
+function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileScope | null {
   if (!tileKeysOn() || !teamKey) return null;
   const s = useViewerStore.getState();
   const tree = selectForegroundTileRoot(s, teamKey);
-  if (!tree) return null;
+  if (!tree && !anyTree) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
-  // Only a tree that holds a tile: a tree of workspaces alone keeps today's keys.
-  if (leaves.every((leaf) => workspaces.has(leaf))) return null;
+  if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
   // becomes the one source of truth once it is.
@@ -157,20 +161,24 @@ function snapshot(scope: TileScope, layout: TileLayout): LayoutSnapshot {
   return { key: scope.layoutKey, tree: layout.tree, tabs };
 }
 
-/** Commits `next` over `scope`'s layout and, unless `record` is false, records it once for
- *  undo. False when nothing changed. */
+/** Commits `next` over `scope`'s layout, with `closes` (closed-list ops) in the same commit,
+ *  and unless `record` is false records it once for undo. False when the layout didn't change. */
 function commit(
   scope: TileScope,
   next: TileLayout,
   cause: LayoutCause,
   gesture?: KitOp,
-  record = true,
+  { record = true, closes = [] }: { record?: boolean; closes?: readonly KitOp[] } = {},
 ): boolean {
   const { layout, teamKey } = scope;
+  const store = useViewerStore.getState();
+  if (next.tree !== layout.tree) {
+    store.commitForegroundTileTree(teamKey, next.tree, cause, gesture, closes);
+  } else if (closes.length > 0) {
+    saveLayout(foregroundTarget(store, teamKey), layout.tree, cause, undefined, closes);
+  }
   if (next.tree === layout.tree && next.cells === layout.cells) return false;
   if (next.cells !== layout.cells) useTileCellTabs.getState().update(teamKey, () => next.cells);
-  if (next.tree !== layout.tree)
-    useViewerStore.getState().commitForegroundTileTree(teamKey, next.tree, cause, gesture);
   if (record)
     recordLayoutChange(snapshot(scope, layout), snapshot(scope, next), { kind: "person" });
   return true;
@@ -282,19 +290,6 @@ export function shiftFocusedTab(by: -1 | 1): boolean {
   return true;
 }
 
-/** How many closes each workspace or group remembers. */
-export const CLOSED_TILES_KEPT = 20;
-
-/** Where closes are remembered, by layout key, newest last. */
-const closedTiles = new Map<string, ClosedEntry[]>();
-
-function remember(layoutKey: string, entry: ClosedEntry): void {
-  const list = closedTiles.get(layoutKey) ?? [];
-  list.push(entry);
-  if (list.length > CLOSED_TILES_KEPT) list.shift();
-  closedTiles.set(layoutKey, list);
-}
-
 /** A shell's tab ends its terminal when it closes, so it has nothing to come back to. */
 const reopenable = (key: string) => tileKindOf(key) !== "shell";
 
@@ -323,7 +318,8 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
     if (!now || !closed) return false;
     const gesture: KitOp | undefined =
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
-    commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, record);
+    const closes: KitOp[] = reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
+    commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, { record, closes });
     left = { scope: now, closed };
     return true;
   };
@@ -344,7 +340,6 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
   if (next) focusCell({ ...now, layout: closed.layout }, next);
-  if (reopenable(key)) remember(now.layoutKey, closed.entry);
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
@@ -359,21 +354,35 @@ function nameOf(scope: TileScope, key: string): string {
  * ⇧⌘T with tiles: reopens what closed last in this workspace or group where it was, a tab in its
  * tile at its place, a tile at its place and size in the split it left, and focuses it. A tab whose
  * tile is gone opens in the focused tile; a tile whose place no longer fits opens beside the first.
- * An agent's comes back on its live session. Pressed again it walks back through what closed.
- * False when nothing here is remembered, so today's reopen runs.
+ * An agent's comes back on its live session. Pressed again it walks back through what closed,
+ * with no tile left on screen too. False when nothing here is remembered, so today's reopen runs.
  */
 export function reopenLastClosed(): boolean {
-  const scope = scopeOf();
+  const scope = scopeOf(undefined, { anyTree: true });
   if (!scope) return false;
-  const list = closedTiles.get(scope.layoutKey);
-  for (let entry = list?.pop(); entry; entry = list?.pop()) {
-    const reopened = reopenClosed(scope.layout, entry, focusedTile(scope));
-    if (!reopened) continue;
-    commit(scope, reopened.layout, { gesture: "tile.reopen" });
+  const cause: LayoutCause = { gesture: "tile.reopen" };
+  const list = closedOf(foregroundTarget(useViewerStore.getState(), scope.teamKey));
+  // What can't reopen (all of it open again, or no room) is skipped and forgotten.
+  const skipped: KitOp[] = [];
+  for (const entry of [...list].reverse()) {
+    const reopened = reopenClosed(scope.layout, entry, focusedTile(scope), scope.workspaces);
+    if (!reopened) {
+      skipped.push({ op: "forget", entry });
+      continue;
+    }
+    // The ref it puts back: a tab's own, or the tile's it comes back named for.
+    const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
+    const op: KitOp = { op: "reopen", entry, leafId };
+    // A tab back in a tile changes no tree, so its reopen rides with the forgets.
+    const moves = reopened.layout.tree !== scope.layout.tree;
+    commit(scope, reopened.layout, cause, moves ? op : undefined, {
+      closes: moves ? skipped : [...skipped, op],
+    });
     focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
     postStatusLine({ kind: "announcement", text: reopenedText(scope, entry, reopened) });
     return true;
   }
+  if (skipped.length > 0) commit(scope, scope.layout, cause, undefined, { closes: skipped });
   return false;
 }
 

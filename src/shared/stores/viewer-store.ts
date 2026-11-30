@@ -261,6 +261,7 @@ import {
   hydrateLayouts,
   savedRoot,
   saveLayout,
+  type LayoutTarget,
 } from "@/shared/stores/layout-store-client";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -2233,16 +2234,20 @@ function saveActiveForeground(
   cause: LayoutCause,
   gesture?: KitOp,
   root?: MosaicNode | null,
+  closes?: readonly KitOp[],
 ) {
   const slot = activeForegroundSlot(state, teamKey);
-  saveLayout(
-    { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) },
+  const target = foregroundTarget(state, teamKey);
+  const tree =
     root !== undefined
       ? root
-      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
-    cause,
-    gesture,
-  );
+      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
+  saveLayout(target, tree, cause, gesture, closes);
+}
+
+/** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */
+export function foregroundTarget(state: ViewerState, teamKey: string): LayoutTarget {
+  return { kind: "foreground", teamKey, railKey: activeRailKey(state, teamKey) };
 }
 
 /** Saves each foreground slot `teamKey` holds, flat and per rail, to its group file. */
@@ -3184,13 +3189,14 @@ export interface ViewerState {
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
   /** Commits `tree` as the tree `teamKey`'s active foreground shows (`selectForegroundTileRoot`),
    *  made by a tile key: it becomes the person's own arrangement, leaves Expanded and is saved for
-   *  `cause`, by `gesture` when one op makes it. The tree already shown changes nothing. Returns
-   *  whether it changed. */
+   *  `cause`, by `gesture` when one op makes it, with `closes` (closed-list ops) in the same
+   *  commit. The tree already shown changes nothing. Returns whether it changed. */
   commitForegroundTileTree: (
     teamKey: string,
     tree: MosaicNode | null,
     cause: LayoutCause,
     gesture?: KitOp,
+    closes?: readonly KitOp[],
   ) => boolean;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
@@ -8517,7 +8523,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     saveActiveForeground(get(), teamKey, { gesture: "layout.preset" });
   },
 
-  commitForegroundTileTree: (teamKey, tree, cause, gesture) => {
+  commitForegroundTileTree: (teamKey, tree, cause, gesture, closes) => {
     let changed = false;
     set((s) => {
       if (selectForegroundTileRoot(s, teamKey) === tree) return {};
@@ -8531,7 +8537,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
     if (!changed) return false;
     get().persistState();
-    saveActiveForeground(get(), teamKey, cause, gesture, tree);
+    saveActiveForeground(get(), teamKey, cause, gesture, tree, closes);
     return true;
   },
 
