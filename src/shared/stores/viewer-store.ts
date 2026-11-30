@@ -2242,8 +2242,7 @@ function saveActiveForeground(
     root !== undefined
       ? root
       : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
-  if (closes?.length) saveLayout(target, tree, cause, gesture, closes);
-  else saveLayout(target, tree, cause, gesture);
+  saveLayout(target, tree, cause, gesture, closes);
 }
 
 /** The group file `teamKey`'s active foreground is saved to: its rail's when a rail is active. */

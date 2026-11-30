@@ -40,6 +40,25 @@ fn a_commit_replies_with_its_rev_and_a_read_returns_the_tree() {
     );
 }
 
+/// A read carries the file's closed list as the window reads it, so a relaunch can reopen.
+#[test]
+fn a_read_returns_what_closed_in_the_file() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    let entry = json!({"kind": "tile", "tileKey": "ws-b", "tabs": ["ws-b"], "active": "ws-b", "place": null});
+    let close = [place("ws-a"), json!({"op": "remember", "entry": entry})];
+    commit(&s, "main", &main_file(), 0, &close).unwrap();
+    let head = serde_json::to_value(read(&s, &main_file()).unwrap()).unwrap();
+    assert_eq!(
+        head,
+        json!({
+            "rev": 1,
+            "tree": {"kind": "leaf", "id": "ws-a", "workspaceId": "ws-a"},
+            "closed": [entry]
+        })
+    );
+}
+
 /// A deleted file reads as its tombstone's rev with no tree, so a new file continues from it.
 #[test]
 fn a_deleted_file_reads_as_its_rev_with_no_tree() {

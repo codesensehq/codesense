@@ -186,10 +186,17 @@ pub fn parse_op(value: &Value) -> Result<KitOp, String> {
         "forget" => KitOp::Forget {
             entry: entry_at(object.get("entry"))?,
         },
-        "reopen" => KitOp::Reopen {
-            entry: entry_at(object.get("entry"))?,
-            leaf_id: id("leafId")?,
-        },
+        "reopen" => {
+            let entry = entry_at(object.get("entry"))?;
+            let leaf_id = id("leafId")?;
+            if !reopens_as(&entry, &leaf_id) {
+                return Err(
+                    "a reopen's \"leafId\" is its tile's own ref or one of its tabs, or its tab's"
+                        .into(),
+                );
+            }
+            KitOp::Reopen { entry, leaf_id }
+        }
         _ => KitOp::Replace {
             from: id("from")?,
             to: id("to")?,
@@ -237,6 +244,9 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
                 .iter()
                 .map(|tab| ref_at(Some(tab), "tabs"))
                 .collect::<Result<Vec<_>, _>>()?;
+            if (1..tabs.len()).any(|i| tabs[..i].contains(&tabs[i])) {
+                return Err("\"tabs\" lists each ref once".into());
+            }
             let active = ref_at(o.get("active"), "active")?;
             if !tabs.contains(&active) {
                 return Err("\"active\" is one of \"tabs\"".into());
@@ -261,6 +271,15 @@ fn entry_at(value: Option<&Value>) -> Result<ClosedEntry, String> {
             })
         }
         _ => Err("\"entry\" is a closed tile or tab".into()),
+    }
+}
+
+/// Whether a reopen of `entry` can put back `id`: a tile's own ref or one of its tabs (a tile
+/// whose own tab is open again comes back named for the next), or a tab's own ref.
+fn reopens_as(entry: &ClosedEntry, id: &str) -> bool {
+    match entry {
+        ClosedEntry::Tile { tile_key, tabs, .. } => tile_key == id || tabs.iter().any(|t| t == id),
+        ClosedEntry::Tab { tab, .. } => tab == id,
     }
 }
 
@@ -460,8 +479,9 @@ pub fn apply_closed(closed: &mut Vec<ClosedEntry>, op: &KitOp) {
 }
 
 /// What closing leaf `id` of `root` leaves to reopen: its tabs (its own ref when it holds none),
-/// the one it shows, and its place. `None` when `root` doesn't hold it. An agent's close records
-/// this, as a window's records what its keys closed.
+/// the one it shows, and its place. `None` when `root` doesn't hold it. Only a window's keys
+/// record closes today, from their own tree; this is for a close the store makes itself (an
+/// agent's, a later verb), and nothing outside tests calls it yet.
 pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
     let SavedNode::Leaf { tabs, active, .. } = leaf_node(root, id)? else {
         return None;

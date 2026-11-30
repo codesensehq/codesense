@@ -288,6 +288,18 @@ describe("the closed list", () => {
   it("is empty for a file not read yet", () => {
     expect(closedOf(GRID)).toEqual([]);
   });
+
+  it("drops a close it shows once the flag turns tiles off and nothing is sent", async () => {
+    save(FG, TREE);
+    await flushGroupCommits();
+    flag.on = false;
+    const remember: KitOp = { op: "remember", entry: entry("ws-a") };
+    saveLayout(FG, TREE, { gesture: "tile.closeKey" }, undefined, [remember]);
+    expect(closedOf(FG)).toEqual([entry("ws-a")]);
+    await flushGroupCommits();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
+    expect(closedOf(FG)).toEqual([]);
+  });
 });
 
 describe("a drag of resize steps", () => {
@@ -633,6 +645,20 @@ describe("a group delta", () => {
     await flushGroupCommits();
     expect(commands.groupCommit.mock.calls[0][2]).toBe(4);
     expect(commands.groupRead).toHaveBeenCalledTimes(2);
+  });
+
+  it("from another writer brings what closed there", async () => {
+    const { fg } = await hydrated();
+    const closed: ClosedEntry = {
+      kind: "tile",
+      tileKey: "ws-b",
+      tabs: ["ws-b"],
+      active: "ws-b",
+      place: null,
+    };
+    const row = groupRow(fg, 4, NEXT);
+    await deliver("group", `acme:${fg}`, [{ ...row, file: { ...row.file, closed: [closed] } }]);
+    expect(closedOf(FG)).toEqual([closed]);
   });
 
   it("at or below the rev the window holds changes nothing", async () => {

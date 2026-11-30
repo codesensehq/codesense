@@ -422,7 +422,7 @@ async function sendPending(f: LayoutFile): Promise<void> {
  * gesture or the app's own save (`gestures.ts`). A resize waits up to 100 ms for the steps after
  * it; any other gesture sends at once. When `gesture` doesn't make `next` from what the file
  * holds (no file yet, or no gesture), the ops close what it holds and build `next`. `closes` are
- * closed-list ops (`remember`, `forget`) sent in the same commit, after the tree's; with the tree
+ * closed-list ops (`remember`, `forget`, `reopen`) sent in the same commit, after the tree's; with the tree
  * unchanged they are sent alone. A missing or unregistered cause throws in dev and tests; in
  * release it is logged and the layout still saved.
  */
@@ -440,14 +440,14 @@ export function saveLayout(
   }
   // Shown by `closedOf` at once; settled into the head's list when the commit is placed.
   const unsent = [...(gesture ? [gesture] : []), ...closes].filter((op) => CLOSED_OPS.has(op.op));
-  files.get(targetKey(target))?.unsent.push(...unsent);
+  const held = files.get(targetKey(target));
+  held?.unsent.push(...unsent);
   void inLane(async () => {
-    if (!(await tilesEnabled())) return;
-    const f = await fileFor(target);
     try {
-      await save(f, next, gesture, [...closes]);
+      if (!(await tilesEnabled())) return;
+      await save(await fileFor(target), next, gesture, [...closes]);
     } finally {
-      f.unsent = f.unsent.filter((op) => !unsent.includes(op));
+      if (held) held.unsent = held.unsent.filter((op) => !unsent.includes(op));
     }
   });
 }

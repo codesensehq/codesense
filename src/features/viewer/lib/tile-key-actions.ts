@@ -104,15 +104,17 @@ export function layoutUndoKeyOf(teamKey: string): string {
   return rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`;
 }
 
-function scopeOf(teamKey = getActiveTeamKey()): TileScope | null {
+/** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
+ *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
+ *  the last tile closed into either. */
+function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileScope | null {
   if (!tileKeysOn() || !teamKey) return null;
   const s = useViewerStore.getState();
   const tree = selectForegroundTileRoot(s, teamKey);
-  if (!tree) return null;
+  if (!tree && !anyTree) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
-  // Only a tree that holds a tile: a tree of workspaces alone keeps today's keys.
-  if (leaves.every((leaf) => workspaces.has(leaf))) return null;
+  if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
   // becomes the one source of truth once it is.
@@ -352,23 +354,25 @@ function nameOf(scope: TileScope, key: string): string {
  * ⇧⌘T with tiles: reopens what closed last in this workspace or group where it was, a tab in its
  * tile at its place, a tile at its place and size in the split it left, and focuses it. A tab whose
  * tile is gone opens in the focused tile; a tile whose place no longer fits opens beside the first.
- * An agent's comes back on its live session. Pressed again it walks back through what closed.
- * False when nothing here is remembered, so today's reopen runs.
+ * An agent's comes back on its live session. Pressed again it walks back through what closed,
+ * with no tile left on screen too. False when nothing here is remembered, so today's reopen runs.
  */
 export function reopenLastClosed(): boolean {
-  const scope = scopeOf();
+  const scope = scopeOf(undefined, { anyTree: true });
   if (!scope) return false;
   const cause: LayoutCause = { gesture: "tile.reopen" };
   const list = closedOf(foregroundTarget(useViewerStore.getState(), scope.teamKey));
   // What can't reopen (all of it open again, or no room) is skipped and forgotten.
   const skipped: KitOp[] = [];
   for (const entry of [...list].reverse()) {
-    const reopened = reopenClosed(scope.layout, entry, focusedTile(scope));
+    const reopened = reopenClosed(scope.layout, entry, focusedTile(scope), scope.workspaces);
     if (!reopened) {
       skipped.push({ op: "forget", entry });
       continue;
     }
-    const op: KitOp = { op: "reopen", entry, leafId: reopened.cell };
+    // The ref it puts back: a tab's own, or the tile's it comes back named for.
+    const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
+    const op: KitOp = { op: "reopen", entry, leafId };
     // A tab back in a tile changes no tree, so its reopen rides with the forgets.
     const moves = reopened.layout.tree !== scope.layout.tree;
     commit(scope, reopened.layout, cause, moves ? op : undefined, {

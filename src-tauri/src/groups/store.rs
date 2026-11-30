@@ -964,24 +964,14 @@ fn closed_entry_problem(entry: &ClosedEntry) -> Option<String> {
     }
 }
 
-/// Why a closed-list op is refused: its entry is, or a reopen puts back a ref the entry doesn't
-/// hold (a tile's own ref or one of its tabs; a tab's own ref).
+/// Why a closed-list op is refused: its entry is. A reopen's ref is checked as the op is read.
 fn closed_op_problem(op: &KitOp) -> Option<String> {
-    let (entry, reopened) = match op {
-        KitOp::Remember { entry } | KitOp::Forget { entry } => (entry, None),
-        KitOp::Reopen { entry, leaf_id } => (entry, Some(leaf_id)),
-        _ => return None,
-    };
-    if let Some(why) = closed_entry_problem(entry) {
-        return Some(why);
-    }
-    let held = match entry {
-        ClosedEntry::Tile { tile_key, tabs, .. } => {
-            reopened.is_none_or(|id| id == tile_key || tabs.contains(id))
+    match op {
+        KitOp::Remember { entry } | KitOp::Forget { entry } | KitOp::Reopen { entry, .. } => {
+            closed_entry_problem(entry)
         }
-        ClosedEntry::Tab { tab, .. } => reopened.is_none_or(|id| id == tab),
-    };
-    (!held).then(|| "a reopen puts back one of its entry's refs".into())
+        _ => None,
+    }
 }
 
 /// Why the store refuses a tree: a node it refuses, or a tab two tiles both hold.

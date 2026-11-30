@@ -1779,8 +1779,34 @@ fn leaf_ids_of(node: &SavedNode) -> Vec<String> {
     }
 }
 
-/// An entry the leaf rule refuses, or a reopen of a ref its entry doesn't hold, writes nothing;
-/// a file's entry the rule refuses is dropped when it loads.
+/// A tab goes back into a tile with no tree change: the window sends the tab's own ref, and the
+/// write that drops its entry is placed.
+#[test]
+fn a_tab_reopen_as_the_window_sends_it_drops_its_entry() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    s.write("main", by(window("main"), 0, vec![place("ws-1")]))
+        .unwrap();
+    let tab = serde_json::json!({"kind": "tab", "tileKey": "ws-1", "index": 1, "tab": "ws-t"});
+    let remember = op(serde_json::json!({"op": "remember", "entry": tab}));
+    s.write("main", by(window("main"), 1, vec![remember]))
+        .unwrap();
+    assert_eq!(s.load("main").unwrap().file.closed, vec![entry(&tab)]);
+
+    let reopen = op(serde_json::json!({"op": "reopen", "entry": tab, "leafId": "ws-t"}));
+    assert_eq!(
+        s.write("main", by(window("main"), 2, vec![reopen]))
+            .map(|p| p.rev),
+        Ok(3)
+    );
+    let head = s.load("main").unwrap().file;
+    assert_eq!(head.closed, vec![]);
+    assert_eq!(head.root, Some(leaf("ws-1")));
+}
+
+/// An entry the store can't hold: a ref the leaf rule refuses is refused in an op and dropped from
+/// a file; tabs listed twice, a place past its sizes or a reopen of a ref the entry doesn't hold
+/// are refused as the op is read, and dropped from a file too.
 #[test]
 fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
     let tmp = tempdir().unwrap();
@@ -1788,35 +1814,29 @@ fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
     s.write("main", by(window("main"), 0, vec![place("ws-1")]))
         .unwrap();
     let bad_ref = closed_tile("not a ref", 0);
-    let mut not_shown = closed_tile("ws-2", 0);
-    not_shown["tabs"] = serde_json::json!(["ws-2", "ws-2"]);
-    let mut past_sizes = closed_tile("ws-2", 0);
-    past_sizes["place"]["index"] = serde_json::json!(2);
-    // A place past its sizes is refused as the op is read, before the store sees it.
-    let past = serde_json::json!({"op": "remember", "entry": past_sizes.clone()});
-    assert!(crate::groups::ops::parse_op(&past).is_err());
-    for bad in [&bad_ref, &not_shown] {
-        let remember = op(serde_json::json!({"op": "remember", "entry": bad}));
-        assert!(
-            matches!(
-                s.write("main", by(window("main"), 1, vec![remember])),
-                Err(StoreError::InvalidOp(_))
-            ),
-            "{bad}"
-        );
-    }
-    let other =
-        op(serde_json::json!({"op": "reopen", "entry": closed_tile("ws-2", 0), "leafId": "ws-9"}));
+    let remember = op(serde_json::json!({"op": "remember", "entry": bad_ref}));
     assert!(matches!(
-        s.write("main", by(window("main"), 1, vec![other])),
+        s.write("main", by(window("main"), 1, vec![remember])),
         Err(StoreError::InvalidOp(_))
     ));
     assert_eq!(s.load("main").unwrap().file.rev, 1, "nothing was written");
 
+    let mut duplicate_tabs = closed_tile("ws-2", 0);
+    duplicate_tabs["tabs"] = serde_json::json!(["ws-2", "ws-2"]);
+    let mut past_sizes = closed_tile("ws-2", 0);
+    past_sizes["place"]["index"] = serde_json::json!(2);
+    for bad in [&duplicate_tabs, &past_sizes] {
+        let remember = serde_json::json!({"op": "remember", "entry": bad});
+        assert!(crate::groups::ops::parse_op(&remember).is_err(), "{bad}");
+    }
+    let other =
+        serde_json::json!({"op": "reopen", "entry": closed_tile("ws-2", 0), "leafId": "ws-9"});
+    assert!(crate::groups::ops::parse_op(&other).is_err());
+
     let stored = serde_json::json!({
         "version": 2, "owner": "group", "rev": 1,
         "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
-        "closed": [bad_ref, past_sizes, closed_tile("ws-2", 0)]
+        "closed": [bad_ref, duplicate_tabs, past_sizes, closed_tile("ws-2", 0)]
     });
     std::fs::write(
         file_of(tmp.path(), "main"),

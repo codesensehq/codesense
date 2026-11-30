@@ -1,5 +1,5 @@
 {
-  "about": "The kit ops' table: each op's shape, valid or not, and what each op does to a tree (or that it fails there), and how many closes a file keeps. Read by the Vitest of apply-kit-op.ts and the cargo test of groups/ops.rs, so a window and the group store agree.",
+  "about": "The kit ops' table: each op's shape, valid or not, what each op does to a tree (or that it fails there), what each does to a file's closed list, and how many closes a file keeps. Read by the Vitest of apply-kit-op.ts and the cargo test of groups/ops.rs, so a window and the group store agree.",
   "closedKept": 20,
   "shapes": [
     {
@@ -752,6 +752,55 @@
       "valid": false
     },
     {
+      "name": "reopen a tile under the name of a tab it holds",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            "doc:acme:core/a.md"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "doc:acme:core/a.md"
+      },
+      "valid": true
+    },
+    {
+      "name": "reopen a tile under a ref it doesn't hold",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "ws-x"
+      },
+      "valid": false
+    },
+    {
+      "name": "reopen a tab under its tile's ref",
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-a"
+      },
+      "valid": false
+    },
+    {
       "name": "an entry of another kind",
       "op": {
         "op": "remember",
@@ -840,6 +889,23 @@
               50
             ]
           }
+        }
+      },
+      "valid": false
+    },
+    {
+      "name": "a tile entry listing a tab twice",
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b",
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
         }
       },
       "valid": false
@@ -4131,7 +4197,7 @@
           "index": 1,
           "tab": "ws-t"
         },
-        "leafId": "ws-a"
+        "leafId": "ws-t"
       },
       "after": {
         "kind": "split",
@@ -4172,6 +4238,374 @@
         "id": "ws-t",
         "workspaceId": "ws-t"
       }
+    }
+  ],
+  "closed": [
+    {
+      "name": "remember adds the entry newest",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "remember a tab",
+      "before": [],
+      "op": {
+        "op": "remember",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      },
+      "after": [
+        {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        }
+      ]
+    },
+    {
+      "name": "forget drops the newest copy of its entry only",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "reopen drops the newest copy of its entry, the newer closes kept",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        },
+        "leafId": "ws-b"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "reopen a tab drops its entry",
+      "before": [
+        {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "reopen",
+        "entry": {
+          "kind": "tab",
+          "tileKey": "ws-a",
+          "index": 1,
+          "tab": "ws-t"
+        },
+        "leafId": "ws-t"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "forget an entry the list doesn't hold leaves it",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "kind": "tile",
+          "tileKey": "ws-b",
+          "tabs": [
+            "ws-b"
+          ],
+          "active": "ws-b",
+          "place": null
+        }
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        },
+        {
+          "kind": "tile",
+          "tileKey": "ws-c",
+          "tabs": [
+            "ws-c"
+          ],
+          "active": "ws-c",
+          "place": null
+        }
+      ]
+    },
+    {
+      "name": "an entry is the same whatever its key order",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "forget",
+        "entry": {
+          "place": null,
+          "active": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "tileKey": "ws-a",
+          "kind": "tile"
+        }
+      },
+      "after": []
+    },
+    {
+      "name": "a tree op leaves the list",
+      "before": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ],
+      "op": {
+        "op": "place",
+        "leafId": "ws-z"
+      },
+      "after": [
+        {
+          "kind": "tile",
+          "tileKey": "ws-a",
+          "tabs": [
+            "ws-a"
+          ],
+          "active": "ws-a",
+          "place": null
+        }
+      ]
     }
   ]
 }

@@ -334,15 +334,17 @@ function heldKeys(layout: TileLayout): Set<string> {
 
 /**
  * Reopens what closed. A tab goes back into its tile at its index, or, with that tile gone, into
- * the focused tile (else the first). A tile goes back into the split it left, at its index and
+ * the focused tile (else the first that is not one of `workspaces`, a workspace's tabs not being a
+ * tile's). A tile goes back into the split it left, at its index and
  * size, while that split still fits; else beside the first tile. A key open since the close is
  * not reopened again (it is open once), and a tile none of whose tabs is left is not reopened.
- * Null when nothing reopens: every key already open, or a full tile.
+ * Null when nothing reopens: every key already open, a full tile, or no tile for a tab.
  */
 export function reopenClosed(
   layout: TileLayout,
   entry: ClosedEntry,
   focused: string | null = null,
+  workspaces: ReadonlySet<string> = new Set(),
 ): TileReopen | null {
   const held = heldKeys(layout);
   const leaves = leafWorkspaceIds(layout.tree);
@@ -353,7 +355,9 @@ export function reopenClosed(
       return { layout: { ...layout, tree }, cell: entry.tab, exact: false, beside: [], side: null };
     }
     const exact = leaves.includes(entry.tileKey);
-    const into = exact ? entry.tileKey : focused && leaves.includes(focused) ? focused : leaves[0];
+    const tiles = leaves.filter((cell) => !workspaces.has(cell));
+    const into = exact ? entry.tileKey : focused && tiles.includes(focused) ? focused : tiles[0];
+    if (!into) return null;
     const opened = openTab(layout.cells, into, entry.tab, exact ? { index: entry.index } : {});
     if (opened === layout.cells) return null;
     const cells = setCell(opened, into, opened.get(into));

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! The kit ops' table (`tests/fixtures/kit-ops.json`), read here and by the Vitest of
-//! `apply-kit-op.ts`: every op's shape and what every op does to a tree.
+//! `apply-kit-op.ts`: every op's shape, what every op does to a tree and to a file's closed list.
 
 use super::*;
 use serde::Deserialize;
@@ -24,10 +24,19 @@ struct ApplyRow {
 }
 
 #[derive(Deserialize)]
+struct ClosedRow {
+    name: String,
+    before: Vec<ClosedEntry>,
+    op: Value,
+    after: Vec<ClosedEntry>,
+}
+
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Fixture {
     shapes: Vec<ShapeRow>,
     apply: Vec<ApplyRow>,
+    closed: Vec<ClosedRow>,
     closed_kept: usize,
 }
 
@@ -309,30 +318,17 @@ fn remember_keeps_the_newest_closes_only() {
 /// A forget or a reopen drops the newest copy of the entry it names, wherever it sits, so one
 /// rebased past another window's close leaves that close. One it doesn't find changes nothing.
 #[test]
-fn forget_and_reopen_drop_the_newest_copy_of_their_entry() {
-    let (a, b) = (closed_tab(1), closed_tab(2));
-    let mut closed = vec![a.clone(), b.clone(), a.clone()];
-    apply_closed(
-        &mut closed,
-        &KitOp::Reopen {
-            entry: a.clone(),
-            leaf_id: "ws-a".into(),
-        },
-    );
-    assert_eq!(closed, vec![a.clone(), b.clone()]);
-    apply_closed(&mut closed, &KitOp::Forget { entry: a.clone() });
-    assert_eq!(closed, vec![b.clone()]);
-    apply_closed(&mut closed, &KitOp::Forget { entry: a });
-    assert_eq!(closed, vec![b.clone()]);
-    apply_closed(&mut closed, &place_op("ws-z"));
-    assert_eq!(closed, vec![b], "a tree op leaves the list");
+fn every_closed_row_leaves_the_list_the_kit_leaves() {
+    let rows = fixture().closed;
+    assert!(rows.len() >= 6);
+    for row in rows {
+        let mut closed = row.before;
+        apply_closed(&mut closed, &op(row.op));
+        assert_eq!(closed, row.after, "{}", row.name);
+    }
 }
 
-fn place_op(id: &str) -> KitOp {
-    op(serde_json::json!({"op": "place", "leafId": id}))
-}
-
-/// What an agent's close records: the leaf's tabs and shown tab (its own ref when it holds
+/// What a close of a leaf would record: the leaf's tabs and shown tab (its own ref when it holds
 /// none) and its place, which a reopen of that entry puts back exactly.
 #[test]
 fn a_closed_entry_of_a_leaf_reopens_it_where_it_was() {

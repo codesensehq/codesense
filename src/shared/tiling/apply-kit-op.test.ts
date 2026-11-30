@@ -9,6 +9,7 @@ import type { ClosedEntry } from "./tile-keys";
 interface Table {
   shapes: { name: string; op: unknown; valid: boolean }[];
   apply: { name: string; before: unknown; op: KitOp; after?: unknown; fails?: true }[];
+  closed: { name: string; before: ClosedEntry[]; op: KitOp; after: ClosedEntry[] }[];
   closedKept: number;
 }
 
@@ -31,6 +32,10 @@ describe("the kit ops' table", () => {
     expect(result).not.toBe(KIT_OP_FAILED);
     const after = result === null || result === KIT_OP_FAILED ? null : serializeMosaicNode(result);
     expect(after).toEqual(row.after ?? null);
+  });
+
+  it.each(table.closed.map((row) => [row.name, row]))("closed: %s", (_, row) => {
+    expect(applyClosed(row.before, row.op)).toEqual(row.after);
   });
 });
 
@@ -118,23 +123,7 @@ describe("the closed list", () => {
     expect(closed.at(-1)).toEqual(tab(CLOSED_KEPT + 2));
   });
 
-  it("drops the newest copy of the entry a forget or reopen names, whatever its key order", () => {
-    const tile: ClosedEntry = {
-      kind: "tile",
-      tileKey: "ws-b",
-      tabs: ["ws-b"],
-      active: "ws-b",
-      place: { parent: [], index: 1, axis: "row", sizes: [20, 30, 50] },
-    };
-    const reordered = JSON.parse(
-      '{"place":{"sizes":[20,30,50],"axis":"row","index":1,"parent":[]},"active":"ws-b","tabs":["ws-b"],"tileKey":"ws-b","kind":"tile"}',
-    ) as ClosedEntry;
-    const closed = [tile, tab(1), tile];
-    expect(applyClosed(closed, { op: "reopen", entry: reordered, leafId: "ws-b" })).toEqual([
-      tile,
-      tab(1),
-    ]);
-    expect(applyClosed([tab(1), tab(2)], { op: "forget", entry: tab(1) })).toEqual([tab(2)]);
+  it("hands back the list it was given when nothing in it changes", () => {
     const none = [tab(2)];
     expect(applyClosed(none, { op: "forget", entry: tab(1) })).toBe(none);
     expect(applyClosed(none, { op: "place", leafId: "ws-z" })).toBe(none);

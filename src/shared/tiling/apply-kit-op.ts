@@ -76,7 +76,7 @@ function placeProblem(place: unknown): string | null {
   if (!hasKeys(place, ["parent", "index", "axis", "sizes"])) {
     return '"place" holds parent, index, axis, sizes';
   }
-  if (!isPath(place.parent)) return '"path" is a list of at most 64 indexes';
+  if (!isPath(place.parent)) return '"parent" is a list of at most 64 indexes';
   if (!isAxis(place.axis)) return '"axis" is "row" or "column"';
   if (!isSizes(place.sizes)) return '"sizes" is a list of two or more sizes';
   if (!isIndex(place.index) || (place.index as number) >= (place.sizes as number[]).length) {
@@ -103,6 +103,7 @@ function entryProblem(entry: unknown): string | null {
   if (!Array.isArray(tabs) || tabs.length === 0 || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
     return '"tabs" is a list of one or more tile refs';
   }
+  if (new Set(tabs).size !== tabs.length) return '"tabs" lists each ref once';
   if (!isRef(entry.tileKey) || !isRef(entry.active)) return "a closed tile's refs are non-empty";
   if (!tabs.includes(entry.active)) return '"active" is one of "tabs"';
   return entry.place === null ? null : placeProblem(entry.place);
@@ -143,8 +144,21 @@ export function kitOpProblem(value: unknown): string | null {
   if (Object.hasOwn(value, "sizes") && !isSizes(value.sizes)) {
     return '"sizes" is a list of two or more sizes';
   }
-  if (Object.hasOwn(value, "entry")) return entryProblem(value.entry);
+  if (Object.hasOwn(value, "entry")) {
+    const problem = entryProblem(value.entry);
+    if (problem !== null || kind !== "reopen") return problem;
+    if (!reopensAs(value.entry as ClosedEntry, value.leafId as string)) {
+      return "a reopen's \"leafId\" is its tile's own ref or one of its tabs, or its tab's";
+    }
+  }
   return null;
+}
+
+/** Whether a reopen of `entry` can put back `id`: a tile's own ref or one of its tabs (a tile
+ *  whose own tab is open again comes back named for the next), or a tab's own ref; the twin of
+ *  `reopens_as`. */
+function reopensAs(entry: ClosedEntry, id: string): boolean {
+  return entry.kind === "tab" ? entry.tab === id : entry.tileKey === id || entry.tabs.includes(id);
 }
 
 function nodeAt(root: MosaicNode | null, path: number[]): MosaicNode | null {
