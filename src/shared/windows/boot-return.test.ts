@@ -259,8 +259,9 @@ describe("returned items reach main through its load and its applied report", ()
     useOrgStore.setState({
       orgs: ORGS,
       discoveryComplete: true,
-      activeOrgSlug: "acme",
-      activeTeamName: "general",
+      // No active org: the load has no workspace repos to wait for.
+      activeOrgSlug: null,
+      activeTeamName: null,
     });
     await boot();
     await flush();
