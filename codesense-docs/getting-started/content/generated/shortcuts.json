@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-20T21:13:12.449Z",
+  "generatedAt": "2026-11-30T01:29:50.884Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 72,
+  "totalCount": 78,
   "groups": [
     {
       "slug": "global",
@@ -315,6 +315,48 @@
           "mac": "⌘⌥↓",
           "winLinux": "Ctrl+Alt+Down",
           "menu": "Go → Focus Pane Down"
+        },
+        {
+          "id": "viewer.move-tab-left",
+          "label": "Move Tab Left",
+          "mac": "⌘⌥⇧←",
+          "winLinux": "Ctrl+Alt+Shift+Left",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-right",
+          "label": "Move Tab Right",
+          "mac": "⌘⌥⇧→",
+          "winLinux": "Ctrl+Alt+Shift+Right",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-up",
+          "label": "Move Tab Up",
+          "mac": "⌘⌥⇧↑",
+          "winLinux": "Ctrl+Alt+Shift+Up",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-down",
+          "label": "Move Tab Down",
+          "mac": "⌘⌥⇧↓",
+          "winLinux": "Ctrl+Alt+Shift+Down",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-earlier",
+          "label": "Move Tab Earlier in Bar",
+          "mac": "⌘⌥⇧,",
+          "winLinux": "Ctrl+Alt+Shift+,",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.move-tab-later",
+          "label": "Move Tab Later in Bar",
+          "mac": "⌘⌥⇧.",
+          "winLinux": "Ctrl+Alt+Shift+.",
+          "menu": "(not in menu)"
         },
         {
           "id": "viewer.jump-root-workspace",

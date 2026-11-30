@@ -31,7 +31,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(action.scope).toBe("global");
   });
 
-  it("contains exactly 74 configurable actions", () => {
+  it("contains exactly 80 configurable actions", () => {
     // SW-EW-33: 17 − 1 (viewer.toggle-workspace-panel) + 9 (viewer.jump-workspace-1..9)
     // + 1 (viewer.flip-last-workspace) + 1 (viewer.hard-close-workspace)
     // − 1 (nav.switch-workspace retired) + 1 (nav.open-workspace)
@@ -75,7 +75,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // SV-3: + 2 (nav.context-back / nav.context-forward — ⌘[ / ⌘] over teams and workspaces).
     // SV-PLG-13: + 1 (nav.quick-open — ⌘P file quick-open, so dashboards conflict with it).
     // View → Dashboard: + 1 (viewer.open-story-dashboard — the focused story's dashboard, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(74);
+    // Tile keys: + 6 (viewer.move-tab-left/right/up/down — a tab into the tile beside — and
+    // viewer.move-tab-earlier/later — a tab along its bar).
+    expect(SHORTCUT_ACTIONS).toHaveLength(80);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
@@ -147,6 +149,25 @@ describe("SHORTCUT_ACTIONS", () => {
     // No collision with the existing bindings (esp. workspace-cycle Cmd+Alt+[ / ]).
     expect(findConflict("CmdOrCtrl+Alt+Shift+]", {}, "viewer.cycle-epic-next")).toBeNull();
     expect(findConflict("CmdOrCtrl+Alt+Shift+[", {}, "viewer.cycle-epic-prev")).toBeNull();
+  });
+
+  it("includes the tile tab moves (Cmd+Alt+Shift+arrows, , and ., tiles on only, conflict-free)", () => {
+    const moves: ReadonlyArray<[string, string]> = [
+      ["viewer.move-tab-left", "CmdOrCtrl+Alt+Shift+ArrowLeft"],
+      ["viewer.move-tab-right", "CmdOrCtrl+Alt+Shift+ArrowRight"],
+      ["viewer.move-tab-up", "CmdOrCtrl+Alt+Shift+ArrowUp"],
+      ["viewer.move-tab-down", "CmdOrCtrl+Alt+Shift+ArrowDown"],
+      ["viewer.move-tab-earlier", "CmdOrCtrl+Alt+Shift+,"],
+      ["viewer.move-tab-later", "CmdOrCtrl+Alt+Shift+."],
+    ];
+    for (const [id, chord] of moves) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(chord);
+      expect(action?.scope, id).toBe("workspace");
+      // With the flag off the chord fires nothing, so the key does what it did before.
+      expect(action?.available, id).toBeDefined();
+      expect(findConflict(chord, {}, id), id).toBeNull();
+    }
   });
 
   it("includes the SW-CW-7 viewer.cycle-foreground-layout action (CmdOrCtrl+Shift+L, team-scoped, no conflict)", () => {
@@ -532,6 +553,8 @@ describe("NAV_AXES", () => {
       "Terminal Tab",
       "Epic Group",
       "Pane Focus",
+      // Tiles on: the focused tile's shown tab into the tile beside, or along its bar.
+      "Tile Tab",
       "Workspace Position",
       "Recent Workspace",
       "Terminal Tab Actions",

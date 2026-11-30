@@ -12,6 +12,12 @@ import {
 } from "./is-dispatchable";
 import { SHORTCUT_ACTIONS, resolveBindings, type ShortcutAction } from "./registry";
 
+// With tiles on, so the tile-only keys dispatch too (their flag-off gate is in the tile keys test).
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  tileKeysOn: () => true,
+}));
+
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({
   id: `test.${scope}`,
   label: scope,
@@ -79,6 +85,12 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",
   "viewer.clear-terminal",
+  "viewer.move-tab-left",
+  "viewer.move-tab-right",
+  "viewer.move-tab-up",
+  "viewer.move-tab-down",
+  "viewer.move-tab-earlier",
+  "viewer.move-tab-later",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
 /** Workspace actions on the active viewer document, which Settings is not. */
