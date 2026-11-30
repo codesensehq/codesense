@@ -1,13 +1,27 @@
 // SPDX-License-Identifier: MIT
 import { Workflow } from "lucide-react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { buildNavMenuEntries, buildPanelMenuEntries, handlePanelMenuAction } from "./panel-menu";
+import { resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
+import { rebuildMenu } from "@/tauri/commands";
+
+import {
+  buildMenuLabels,
+  buildNavMenuEntries,
+  buildPanelMenuEntries,
+  handlePanelMenuAction,
+  useRightPaneMenuSync,
+} from "./panel-menu";
 import { usePanelRegistry } from "./panel-registry";
 import { findPanelLocation, type RightPaneLayout } from "./right-pane-layout";
+
+/** The tiles flag, as the app read it at boot. */
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => tiles.on }));
 
 vi.mock("@/tauri/commands", () => ({
   rebuildMenu: vi.fn().mockResolvedValue(undefined),
@@ -112,6 +126,33 @@ describe("buildNavMenuEntries", () => {
     });
     const entry = buildNavMenuEntries().find((e) => e.id === "viewer.cycle-workspace-next");
     expect(entry?.accelerator).toBe("CmdOrCtrl+Shift+G");
+  });
+});
+
+describe("the native menu's names", () => {
+  beforeEach(() => {
+    tiles.on = false;
+    resetTileKeysForTests();
+    vi.mocked(rebuildMenu).mockClear();
+  });
+
+  it("names Cmd+J Toggle Right Pane with the tiles flag off", async () => {
+    renderHook(() => useRightPaneMenuSync());
+    expect(vi.mocked(rebuildMenu).mock.calls[0][3]).toEqual({
+      "viewer.toggle-right-pane": "Toggle Right Pane",
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(rebuildMenu).toHaveBeenCalledTimes(1);
+  });
+
+  it("names Cmd+J Last-Used Pin's Overlay once the flag reads on, rebuilding the menu", async () => {
+    tiles.on = true;
+    renderHook(() => useRightPaneMenuSync());
+    await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(rebuildMenu).mock.calls[1][3]).toEqual({
+      "viewer.toggle-right-pane": "Last-Used Pin's Overlay",
+    });
+    expect(buildMenuLabels()).toEqual({ "viewer.toggle-right-pane": "Last-Used Pin's Overlay" });
   });
 });
 
