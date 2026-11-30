@@ -84,6 +84,8 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   // F6 and ⇧F6 leave the terminal for the next or previous region (tiles on only, as above).
   "viewer.focus-landmark-next",
   "viewer.focus-landmark-prev",
+  // ⌥⇧⌘N opens the focused tile's + New tab menu (tiles on only, as above).
+  "viewer.new-tile-tab",
 ];
 
 export function useWorkspaceCycleIntercept(repoPath: string | null): void {

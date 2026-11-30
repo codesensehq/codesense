@@ -948,3 +948,30 @@ describe("TerminalTabBar — a session typed by hand or on an unsupported releas
     });
   });
 });
+
+describe("TerminalTabBar — the workspace + with the tiles flag off", () => {
+  beforeEach(() => vi.clearAllMocks());
+
+  it("is today's +: a click opens a shell, never a tile's + New tab menu", () => {
+    const onNewShell = vi.fn();
+    const onNewShellOn = vi.fn();
+    render(<TerminalTabBar {...baseProps} onNewShell={onNewShell} onNewShellOn={onNewShellOn} />);
+    const plus = screen.getByRole("button", { name: "New terminal" });
+    expect(plus).not.toHaveAttribute("aria-expanded");
+    fireEvent.click(plus);
+    expect(onNewShell).toHaveBeenCalledTimes(1);
+    expect(onNewShellOn).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("⌥-click and right-click open the chooser, as before", () => {
+    const onNewShell = vi.fn();
+    const onNewShellOn = vi.fn();
+    render(<TerminalTabBar {...baseProps} onNewShell={onNewShell} onNewShellOn={onNewShellOn} />);
+    const plus = screen.getByRole("button", { name: "New terminal" });
+    fireEvent.click(plus, { altKey: true });
+    fireEvent.contextMenu(plus);
+    expect(onNewShellOn).toHaveBeenCalledTimes(2);
+    expect(onNewShell).not.toHaveBeenCalled();
+  });
+});

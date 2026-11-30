@@ -171,6 +171,48 @@ export const T1_ACTIONS: TileAction[] = [
     run: (host) =>
       host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-b", "left").then(() => {}),
   },
+  // The tab and tile menus' moves, and the palette's, each the op the menus commit
+  // (`menuDropOf`). ws-a is a tile of one tab since the drag rows.
+  {
+    name: "a tab's Move to another tile",
+    adds: [],
+    run: (host) =>
+      host
+        .call("menuMove", "ws-a", { kind: "tab", key: "ws-a" }, { tileId: "ws-b", side: "center" })
+        .then(() => {}),
+  },
+  {
+    name: "a tab's Split Right",
+    adds: [],
+    run: (host) =>
+      host
+        .call("menuMove", "ws-b", { kind: "tab", key: "ws-a" }, { tileId: "ws-b", side: "right" })
+        .then(() => {}),
+  },
+  {
+    name: "a tile's Move to another tile",
+    adds: [],
+    run: (host) =>
+      host
+        .call("menuMove", "ws-a", { kind: "tile" }, { tileId: "ws-b", side: "center" })
+        .then(() => {}),
+  },
+  {
+    name: "a tab's Split Down",
+    adds: [],
+    run: (host) =>
+      host
+        .call("menuMove", "ws-b", { kind: "tab", key: "ws-a" }, { tileId: "ws-b", side: "bottom" })
+        .then(() => {}),
+  },
+  {
+    name: "a tile's Move to beside another",
+    adds: [],
+    run: (host) =>
+      host
+        .call("menuMove", "ws-a", { kind: "tile" }, { tileId: "ws-d", side: "left" })
+        .then(() => {}),
+  },
   {
     // The pinned edge's overlay is the host's own rect over the right of the tiles: opening and
     // collapsing it moves no body, the pin's included.

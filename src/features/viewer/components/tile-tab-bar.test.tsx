@@ -14,6 +14,10 @@ import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { setTileDragView } from "@/features/viewer/lib/tile-drag-state";
+import {
+  requestTileTabMenu,
+  useTileTabMenuRequest,
+} from "@/features/viewer/lib/tile-tab-menu-request";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
@@ -134,6 +138,17 @@ describe("TileTabBar", () => {
     const more = screen.getByRole("button", { name: "More for team-handbook.md" });
     fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
     expect(await screen.findByRole("menuitem", { name: `Menu of ${DOC.key}` })).toBeTruthy();
+  });
+
+  it("opens a tab's menu on a request for one of its tabs, once", async () => {
+    const shell: TileTab = { key: "tab_7F3e", kind: "shell", name: "zsh" };
+    const menuOf = (key: string) => <DropdownMenuItem>Menu of {key}</DropdownMenuItem>;
+    bar({ tabs: [DOC, shell], activeKey: DOC.key, menuOf });
+    act(() => requestTileTabMenu("tab_other"));
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    act(() => requestTileTabMenu(shell.key));
+    expect(await screen.findByRole("menuitem", { name: "Menu of tab_7F3e" })).toBeTruthy();
+    expect(useTileTabMenuRequest.getState().request).toBeNull();
   });
 
   it("closes a tab's menu when its tab leaves the bar", async () => {

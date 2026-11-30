@@ -6,22 +6,51 @@
  *
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
  * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
- * come from `cell-tab-parts.tsx`.
+ * come from `cell-tab-parts.tsx`. A shell's or an agent's tab shows its label and renames it in
+ * place (`tile-tab-rename.ts`). + New tab asks for its tile's menu (`tile-new-tab-request.ts`), the
+ * same request ⌥⇧⌘N makes, and the tile's bar opens it.
  */
 import { createContext, useCallback, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
+import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import {
+  requestNewTabMenu,
+  takeNewTabMenuRequest,
+  useTileNewTabRequest,
+} from "@/features/viewer/lib/tile-new-tab-request";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
+import {
+  canRenameTileTab,
+  renameTileTab,
+  tileTabLabelsOf,
+  tileTabSessionsOf,
+} from "@/features/viewer/lib/tile-tab-rename";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { activateTab, closeTab, replaceTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  activateTab,
+  closeTab,
+  replaceTab,
+  tabsOf,
+  type CellTabsMap,
+} from "@/shared/tiling/tile-tabs";
 
-import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
+import {
+  controlsOfTab,
+  identityOfTab,
+  newTabMenuOf,
+  tabMenuOf,
+  tileMenuOf,
+} from "./cell-tab-parts";
 import { startTileDrag } from "./tile-drop-handler";
 
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
@@ -48,6 +77,17 @@ export function useCellTabs(teamKey: string | null): {
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
+  // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
+  // sessions those tabs run, then their labels, so a change to any other session, or to the
+  // layout of terminals none of these tabs runs, redraws nothing here.
+  const renamable = useMemo(
+    () => [...cells.values()].flatMap(({ keys }) => keys.filter(canRenameTileTab)),
+    [cells],
+  );
+  const sessions = useInboxSessionsStore(
+    useShallow((s) => tileTabSessionsOf(renamable, s.sessions)),
+  );
+  const labels = useViewerStore(useShallow((s) => tileTabLabelsOf(s, renamable, sessions)));
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
     setBadges((current) => {
       if (badge === null ? !current.has(key) : sameBadge(current.get(key), badge)) return current;
@@ -57,14 +97,32 @@ export function useCellTabs(teamKey: string | null): {
       return next;
     });
   }, []);
+  // A request for a cell's + New tab menu is taken once, by the bar that shows it.
+  const onNewTabRequest = useCallback(
+    (cell: string, open: () => void) => {
+      if (!teamKey) return () => {};
+      const take = () => {
+        if (takeNewTabMenuRequest(teamKey, cell)) open();
+      };
+      take();
+      return useTileNewTabRequest.subscribe(take);
+    },
+    [teamKey],
+  );
   const view = useMemo<TileTabsView>(
     () => ({
       cells,
-      describe: (key) =>
-        tabFaceOfKey(key, {
+      describe: (key) => {
+        const face = tabFaceOfKey(key, {
           onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
           badge: badges.get(key) ?? null,
-        }),
+        });
+        const label = labels[key];
+        if (!label || label === face.name) return face;
+        // A renamed agent keeps its own name in the tooltip.
+        const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
+        return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
+      },
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
       // A terminal's tab closes through the one tile close, which asks before it ends a shell.
       onClose: (cell, key) => {
@@ -77,7 +135,18 @@ export function useCellTabs(teamKey: string | null): {
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
-      menuOf: (key) => menuOfTab(key, teamKey ?? ""),
+      // The tile host mounts only with the flag on; + New tab still asks it.
+      onNewTab: (cell) => {
+        if (teamKey && tileKeysOn()) requestNewTabMenu(teamKey, cell);
+      },
+      newTabMenuOf: (cell, close) => newTabMenuOf(teamKey, cell, close),
+      onNewTabRequest,
+      menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
+      tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
+      canRename: canRenameTileTab,
+      onRename: (_cell, key, name) => {
+        if (teamKey) renameTileTab(teamKey, key, name, useInboxSessionsStore.getState().sessions);
+      },
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {
         if (!teamKey) return;
@@ -91,7 +160,7 @@ export function useCellTabs(teamKey: string | null): {
         });
       },
     }),
-    [cells, setCells, badges, orgSlug, teamName, teamKey],
+    [cells, setCells, badges, labels, orgSlug, teamName, teamKey, onNewTabRequest],
   );
   return { view, reportBadge };
 }

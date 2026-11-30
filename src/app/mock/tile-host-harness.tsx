@@ -40,6 +40,7 @@ import {
   TileTabsContext,
   type TileTabsView,
 } from "@/features/viewer/components/tile-tab-frame";
+import { menuDropOf, type MoveTarget, type MoveWhat } from "@/features/viewer/lib/tile-menu-drop";
 import {
   appendLeaf,
   dropAt,
@@ -145,6 +146,14 @@ const api = {
     const dropped = dropAt({ tree: tree(), cells: state.tabs }, source, { tileId, side });
     if (!dropped) throw new Error(`the drop of ${source.cell} on ${tileId} moved nothing`);
     set({ root: dropped.layout.tree, tabs: dropped.layout.cells });
+  },
+  /** A menu's move of `what` out of `cell` to `to`, through the op the menus commit
+   *  (`menuDropOf`): a tab's Split Right, Split Down or Move to ▸, or a whole tile's Move to ▸.
+   *  The harness has no workspace leaves. */
+  menuMove: (cell: string, what: MoveWhat, to: MoveTarget) => {
+    const moved = menuDropOf({ tree: tree(), cells: state.tabs }, new Set(), cell, what, to);
+    if (!moved) throw new Error(`the menu move out of ${cell} to ${to.tileId} moved nothing`);
+    set({ root: moved.layout.tree, tabs: moved.layout.cells });
   },
   /** A tab dragged along its bar to `index`, as the drag's reorder does (`moveTab`). */
   reorder: (cell: string, key: string, index: number) => {

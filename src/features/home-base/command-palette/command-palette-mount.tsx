@@ -41,6 +41,7 @@ import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import {
   findShortcutAction,
   resolveBindings,
+  SHORTCUT_ACTIONS,
   useDynamicShortcutActions,
 } from "@/shared/lib/shortcuts/registry";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -120,19 +121,30 @@ export function CommandPaletteMount() {
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
   // The capabilities load can free a chord (an action whose capability is off holds none).
   const platformCaps = useConfigStore((s) => s.platformCaps);
+  // Then the app's own actions the palette lists, read as it opens: whether each may run now.
   const commands = useMemo<PaletteCommand[]>(() => {
     const bindings = resolveBindings(shortcuts);
-    return dashboardActions
+    const chord = (id: string) => formatKeystrokeDisplay(bindings.get(id)?.keystroke ?? "");
+    const dashboard = dashboardActions
       .filter((a) => a.command?.active)
       .map((a) => ({
         actionId: a.id,
         label: a.label,
         dashboardTitle: a.command!.dashboardTitle,
         icon: paneIcon(a.command!.icon),
-        chord: formatKeystrokeDisplay(bindings.get(a.id)?.keystroke ?? ""),
+        chord: chord(a.id),
       }));
+    const own = !open
+      ? []
+      : SHORTCUT_ACTIONS.filter((a) => a.palette && a.available?.() !== false).map((a) => ({
+          actionId: a.id,
+          label: a.label,
+          dashboardTitle: a.palette!,
+          chord: chord(a.id),
+        }));
+    return [...dashboard, ...own];
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the capabilities change the bindings
-  }, [dashboardActions, shortcuts, platformCaps]);
+  }, [dashboardActions, shortcuts, platformCaps, open]);
   // The Story dashboard row's chord. `resolveBindings` reads the full action list, so this is
   // keyed like `commands` above, not on `shortcuts` alone.
   const storyDashboardChord = useMemo(

@@ -53,10 +53,22 @@ vi.mock("@/features/settings/lib/open-settings", () => ({ openAppSettings: vi.fn
 vi.mock("@/features/shell/manage-teams-virtual-tab", () => ({ openManageTeams: vi.fn() }));
 vi.mock("@/features/shell/machines-virtual-tab", () => ({ openMachines: vi.fn() }));
 // The tiles' open: it takes the file when tiles are on, else today's open runs.
-const tiles = vi.hoisted(() => ({ openFileInTiles: vi.fn((..._: unknown[]) => false) }));
+const tiles = vi.hoisted(() => ({
+  openFileInTiles: vi.fn((..._: unknown[]) => false),
+  on: false,
+  split: vi.fn((..._: unknown[]) => true),
+  menu: vi.fn((..._: unknown[]) => true),
+}));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openFileInTiles: tiles.openFileInTiles,
+  tileKeysOn: () => tiles.on,
+  actingTabTileOf: () => (tiles.on ? "tile" : null),
+}));
+// The tab menu's moves the palette lists with tiles on.
+vi.mock("@/features/viewer/lib/tile-tab-palette", () => ({
+  splitActingTileTab: tiles.split,
+  openActingTileTabMenu: tiles.menu,
 }));
 
 import { openAppSettings } from "@/features/settings/lib/open-settings";
@@ -133,6 +145,9 @@ beforeEach(() => {
   mockOpenAppSettings.mockReset();
   toastInfo.mockReset();
   tiles.openFileInTiles.mockReset().mockReturnValue(false);
+  tiles.on = false;
+  tiles.split.mockClear();
+  tiles.menu.mockClear();
   useShortcutsStore.setState({ shortcuts: {} });
   seed();
 });
@@ -439,5 +454,32 @@ describe("dashboard commands", () => {
     } finally {
       setDynamicShortcutActions([]);
     }
+  });
+});
+
+describe("the tab menu's moves", () => {
+  const search = (text: string) =>
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: text } });
+
+  it("are listed under Tiles with tiles on, and run on the acting tile's shown tab", () => {
+    tiles.on = true;
+    render(<CommandPaletteMount />);
+    search("split tab");
+    expect(screen.getByText("Split Tab Right")).toBeInTheDocument();
+    expect(screen.getByText("Split Tab Down")).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Split Tab Down"));
+    expect(tiles.split).toHaveBeenCalledWith("down", expect.anything());
+    act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    search("move tab to");
+    fireEvent.click(screen.getByText("Move Tab to…"));
+    expect(tiles.menu).toHaveBeenCalledTimes(1);
+  });
+
+  it("are not listed with tiles off", () => {
+    render(<CommandPaletteMount />);
+    search("tab");
+    expect(screen.queryByText("Split Tab Right")).toBeNull();
+    expect(screen.queryByText("Split Tab Down")).toBeNull();
+    expect(screen.queryByText("Move Tab to…")).toBeNull();
   });
 });
