@@ -2002,3 +2002,129 @@ mod rekey {
         assert!(host.effects.borrow().is_empty());
     }
 }
+
+#[cfg(test)]
+mod team_removed {
+    use super::*;
+    use crate::windows::persist::bench::*;
+
+    fn of(kind: &str, team: &str, id: &str) -> ItemKey {
+        ItemKey {
+            kind: kind.into(),
+            team: team.into(),
+            id: id.into(),
+        }
+    }
+
+    fn docs_tab() -> ItemKey {
+        of("tab", "acme:docs", "/r/acme/docs/content/a.md")
+    }
+
+    fn docs_tile() -> ItemKey {
+        of("tile", "acme:docs", "agent:docs/lead")
+    }
+
+    fn general_tab() -> ItemKey {
+        of("tab", "acme:general", "/r/acme/general/content/a.md")
+    }
+
+    #[test]
+    fn the_team_s_tab_and_tile_return_as_removed_team_and_another_team_s_key_stays() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(
+            &sink,
+            &[("pane-1", None, &[docs_tab(), docs_tile(), general_tab()])],
+        );
+        let returned = reg.team_removed(&rec, &["acme:docs".to_owned()]);
+        let mut expected = vec![docs_tab(), docs_tile()];
+        expected.sort();
+        assert_eq!(returned, expected);
+        assert_eq!(reg.owner(&docs_tab()), MAIN_LABEL);
+        assert_eq!(reg.owner(&docs_tile()), MAIN_LABEL);
+        assert_eq!(reg.owner(&general_tab()), "pane-1");
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the satellite stays open"
+        );
+        let events = rec.returned();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["reason"], "removed_team");
+        assert_eq!(events[0]["items"], serde_json::json!(expected));
+    }
+
+    #[test]
+    fn keys_in_two_satellites_return_in_one_event() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[docs_tab()]),
+                ("pane-2", None, &[docs_tile()]),
+            ],
+        );
+        assert_eq!(reg.team_removed(&rec, &["acme:docs".to_owned()]).len(), 2);
+        assert_eq!(rec.returned().len(), 1);
+    }
+
+    #[test]
+    fn a_team_no_satellite_holds_sends_nothing() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[general_tab()])]);
+        assert!(reg.team_removed(&rec, &["acme:docs".to_owned()]).is_empty());
+        assert!(rec.returned().is_empty());
+        assert_eq!(reg.owner(&general_tab()), "pane-1");
+    }
+
+    #[test]
+    fn a_detached_org_returns_every_team_s_keys_once_and_no_other_org_s() {
+        let sink = Fake::new("A");
+        let other_org = of("tab", "acme2:docs", "/r/acme2/docs/content/a.md");
+        let (reg, rec) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[docs_tab(), general_tab()]),
+                ("pane-2", None, &[other_org.clone()]),
+            ],
+        );
+        let mut expected = vec![docs_tab(), general_tab()];
+        expected.sort();
+        assert_eq!(reg.team_removed_in_org(&rec, "acme"), expected);
+        assert_eq!(reg.owner(&other_org), "pane-2");
+        assert!(reg.team_removed_in_org(&rec, "acme").is_empty(), "once");
+        let events = rec.returned();
+        assert_eq!(events.len(), 1, "{events:?}");
+        assert_eq!(events[0]["reason"], "removed_team");
+    }
+
+    #[test]
+    fn a_returned_key_is_journaled_for_main_to_confirm() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[docs_tab()])]);
+        reg.team_removed(&rec, &["acme:docs".to_owned()]);
+        assert_eq!(returning(&sink.file(), "A"), vec![docs_tab()]);
+        assert!(rec.returned()[0]["seqs"][0].is_u64());
+    }
+
+    /// The command and the MCP tool share one detach, which returns the org's keys after the
+    /// detach succeeds and before the attachments-changed event.
+    #[test]
+    fn the_shared_detach_returns_the_org_s_keys_for_the_command_and_the_mcp_tool() {
+        let detach = include_str!("../commands/context_attachments.rs");
+        let body = &detach[detach
+            .find("pub async fn detach_context_repository")
+            .expect("the shared detach")..];
+        let body = &body[..body.find("\n}\n").expect("its end")];
+        let after_detach = body
+            .find("context_attachments::detach(")
+            .expect("the detach");
+        let returns = body
+            .find("team_removed_in_org(")
+            .expect("the return of the org's keys");
+        let changed = body
+            .find("CONTEXT_ATTACHMENTS_CHANGED_EVENT")
+            .expect("the attachments-changed event");
+        assert!(after_detach < returns && returns < changed);
+        let mcp = include_str!("../mcp/handler.rs");
+        assert!(mcp.contains("commands::context_attachments::detach_context_repository("));
+    }
+}
