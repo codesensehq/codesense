@@ -30,6 +30,7 @@ use crate::content_engine::atomic_io;
 use crate::content_engine::mtime_cache::FileStamp;
 use tauri::Manager;
 
+mod build;
 mod inherited;
 mod scan_cache;
 mod walk;
