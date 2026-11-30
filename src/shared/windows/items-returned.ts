@@ -16,8 +16,10 @@
  *
  * An item's journal seq (`boot-return.ts`) is marked applied once the item is open in
  * `main` (its open returned, now or from the queue) or can never open again (its team was
- * removed, and `main` sees it gone). Every other item stays outstanding: the registry re-sends
- * it on each `window_main_state_applied`, and its notice shows once per launch.
+ * removed, and `main` sees it gone: deleted from its listed org, or its org detached). A
+ * `removed_team` seq that comes before `main`'s own org refresh is held and applied when the
+ * refresh shows the team gone. Every other item stays outstanding: the registry re-sends it
+ * on each `window_main_state_applied`, and its notice shows once per launch.
  *
  * Any window can send `main` that event, so an event's seqs are claims: `main` keeps a seq
  * only when the registry's journal (`windowReturning`) holds it for that same item.
@@ -129,6 +131,9 @@ export function resetWaitingItemsForTests(): void {
   waiting.length = 0;
   stopWatching?.();
   stopWatching = null;
+  removedPending = [];
+  stopWatchingRemoved?.();
+  stopWatchingRemoved = null;
 }
 
 function plural(n: number): string {
@@ -162,6 +167,44 @@ function teamIsGone(key: ItemKey): boolean {
   return kind === "unavailable" || kind === "no-teams";
 }
 
+/** Whether `main` sees `key`'s team removed: once discovery is done, its org is not listed
+ *  (detached) or lists other teams but not it (deleted). An archived team, an org with no
+ *  root and an org with no teams or only archived ones are not removed. */
+function teamWasRemoved(key: ItemKey): boolean {
+  const { orgs, discoveryComplete } = useOrgStore.getState();
+  if (!discoveryComplete) return false;
+  const { orgSlug, teamName } = parseTeamKey(key.team);
+  if (teamName === null) return false;
+  const org = orgs.find((o) => o.slug === orgSlug);
+  if (!org) return true;
+  return org.teams.length > 0 && !org.teams.some((t) => t.name === teamName);
+}
+
+// `removed_team` seqs whose team `main` still lists, applied once it sees the team removed.
+let removedPending: { key: ItemKey; seq: number }[] = [];
+let stopWatchingRemoved: (() => void) | null = null;
+
+function applyRemovedPending(): void {
+  const still = removedPending.filter((item) => !teamWasRemoved(item.key));
+  for (const item of removedPending) if (!still.includes(item)) applySeq(item.seq);
+  removedPending = still;
+  if (removedPending.length === 0) {
+    stopWatchingRemoved?.();
+    stopWatchingRemoved = null;
+  }
+}
+
+/** Applies a `removed_team` seq now if `main` sees the team removed, or once it does. */
+function applyWhenRemoved(key: ItemKey, seq: number | null): void {
+  if (teamWasRemoved(key)) {
+    applySeq(seq);
+    return;
+  }
+  if (seq === null || removedPending.some((item) => item.seq === seq)) return;
+  removedPending.push({ key, seq });
+  stopWatchingRemoved ??= useOrgStore.subscribe(applyRemovedPending);
+}
+
 /** The one applier of returned items: opens, closes or lists each by its kind and its
  *  team, and marks the seqs it may confirm (see above). */
 export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void {
@@ -173,7 +216,7 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
     if (reason === "removed_team") {
       removed.push(key);
       // The reason is the event's word: the seq goes only once `main` sees the team gone too.
-      if (teamIsGone(key)) applySeq(seq);
+      applyWhenRemoved(key, seq);
     } else if (!KNOWN_KINDS.has(key.kind)) {
       // A move shows no notice, so it leaves the notice for the next time the item is sent.
       if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
