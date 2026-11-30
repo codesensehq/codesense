@@ -64,6 +64,7 @@ import { selectRenderableLayout } from "../right-pane/right-pane-layout";
 import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 
 import { NoTeamTabHost } from "./no-team-tab-host";
+import { PinnedEdge } from "./pinned-edge";
 import { TileHostMount } from "./tile-host-mount";
 import { TeamCrashFallback } from "./root-crash-fallback";
 import { tileZonePriorityCollision } from "./tile-zone-collision";
@@ -415,6 +416,8 @@ export function Workbench() {
               <RightPaneHost key={tk} teamKey={tk} shown={tk === activeTeamKey} />
             ))}
           </div>
+          {/* The window's pins, on its right edge: main window only, with the tiles flag on. */}
+          <PinnedEdge />
         </div>
         {/* SW-EW-17: a ghost of the dragged workspace, so edge targeting has a clear payload. */}
         <DragOverlay dropAnimation={null}>
