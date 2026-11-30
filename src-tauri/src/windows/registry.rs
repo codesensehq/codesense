@@ -117,7 +117,7 @@ pub struct SetLayoutOutcome {
 pub enum RemapOutcome {
     /// The satellite's item now has the new key, saved.
     Remapped,
-    /// No satellite holds the old key: `main`'s own remap covers it.
+    /// No satellite holds the old key and no move carries it: `main`'s own remap covers it.
     NotHeld,
     /// The satellite `label` already holds the new key: the remapped item was closed and
     /// `label` focused.
@@ -478,9 +478,10 @@ impl Locked<'_> {
 
     /// Rekeys the satellite item `old` to `new` and saves it in the same transaction
     /// (`persist::rekey_items`), then bumps `main`'s slice and the owner's. A move holding
-    /// `old` holds `new` instead, as does its pending target's incoming item, so the item lands
-    /// at `new` wherever the move ends. A failed write changes nothing. When another satellite
-    /// holds `new`, the remapped item is closed instead ([`Locked::close_item`]'s drop) and the
+    /// `old`, out of a satellite or out of `main`, holds `new` instead, as does its pending
+    /// target's incoming item, so the item lands at `new` wherever the move ends. A failed
+    /// write changes nothing. When another satellite holds `new`, the remapped item is closed
+    /// instead ([`Locked::close_item`]'s drop; out of `main`, only its move ends) and the
     /// outcome names the holder, for the caller to focus once the lock is released. Also
     /// returns the windows to destroy then.
     pub fn remap_item(
@@ -493,12 +494,18 @@ impl Locked<'_> {
             return Ok((RemapOutcome::Remapped, vec![]));
         }
         let owner = Locked::item_owner(self, old);
-        if owner == MAIN_LABEL {
+        let moving = Iterator::any(&mut MoveBook::keys(&self.state.moves), |k| k == old);
+        if owner == MAIN_LABEL && !moving {
             return Ok((RemapOutcome::NotHeld, vec![]));
         }
         let holder = Locked::item_owner(self, new);
         if holder != MAIN_LABEL {
-            let destroy = Locked::drop_held_item(self, host, &owner, old)?;
+            // Out of `main`, the item is `main`'s tab: only its move ends here.
+            let destroy = if owner == MAIN_LABEL {
+                moves::drop_move_locked(self, old)
+            } else {
+                Locked::drop_held_item(self, host, &owner, old)?
+            };
             return Ok((RemapOutcome::Collision { label: holder }, destroy));
         }
         let rekey: BTreeMap<ItemKey, ItemKey> =
@@ -506,14 +513,19 @@ impl Locked<'_> {
         if let Err(e) = super::persist::rekey_items(self, &rekey) {
             return Err(format!("remap of {} not saved: {e}", old.id));
         }
-        if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, &*owner) {
-            BTreeSet::remove(&mut e.items, old);
-            BTreeSet::insert(&mut e.items, new.clone());
+        // `main` holds no items in its entry: out of `main`, only the move is rekeyed.
+        if owner != MAIN_LABEL {
+            if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, &*owner) {
+                BTreeSet::remove(&mut e.items, old);
+                BTreeSet::insert(&mut e.items, new.clone());
+            }
         }
         let targets = Locked::rekey_incoming(self, &rekey);
         MoveBook::rekey(&mut self.state.moves, &rekey);
         State::bump_slice(&mut self.state, host, MAIN_LABEL);
-        State::bump_slice(&mut self.state, host, &owner);
+        if owner != MAIN_LABEL {
+            State::bump_slice(&mut self.state, host, &owner);
+        }
         for label in &targets {
             State::bump_slice(&mut self.state, host, label);
         }
@@ -550,7 +562,7 @@ impl Locked<'_> {
         new_name: &str,
     ) -> Result<WindowSlice, String> {
         let rekey = |key: &ItemKey| ItemKey::rekeyed_team(key, new_team, old_name, new_name);
-        let mut pairs: BTreeMap<ItemKey, ItemKey> = Default::default();
+        let mut pairs: BTreeMap<ItemKey, ItemKey> = BTreeMap::new();
         let mut changed: Vec<String> = vec![];
         let add = |pairs: &mut BTreeMap<ItemKey, ItemKey>, key: &ItemKey| {
             if key.team == old_team {
@@ -614,9 +626,10 @@ impl Locked<'_> {
 
     /// Closes the satellite item `key`: it leaves its entry and the saved file
     /// (`persist::drop_item`) in one transaction, and the satellite stays open, empty. A move
-    /// holding `key` ends with it ([`moves::drop_move_locked`]), so its commit puts nothing
-    /// back. `main` or the owner may close it; any other window is refused. Returns whether a
-    /// satellite held it, and the windows to destroy once the lock is released.
+    /// holding `key`, out of a satellite or out of `main`, ends with it
+    /// ([`moves::drop_move_locked`]), so its commit puts nothing back. `main` or the owner may
+    /// close it; any other window is refused. Returns whether a satellite held it, and the
+    /// windows to destroy once the lock is released.
     pub fn close_item(
         &mut self,
         host: &impl WindowHost,
@@ -628,7 +641,7 @@ impl Locked<'_> {
             return Err(format!("{caller} cannot close an item of {owner}"));
         }
         if owner == MAIN_LABEL {
-            return Ok((false, vec![]));
+            return Ok((false, moves::drop_move_locked(self, key)));
         }
         let destroy = Locked::drop_held_item(self, host, &owner, key)?;
         Ok((true, destroy))
