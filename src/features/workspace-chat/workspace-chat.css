@@ -13,19 +13,20 @@
  */
 
 .wc {
-  --wc-bg: hsl(var(--background));
-  --wc-surface: hsl(var(--card));
-  --wc-surface-raised: color-mix(in oklab, hsl(var(--card)) 90%, hsl(var(--background)));
-  --wc-inset: color-mix(in oklab, hsl(var(--background)) 85%, hsl(var(--card)));
-  --wc-fg: hsl(var(--foreground));
-  --wc-muted-fg: hsl(var(--muted-foreground));
-  --wc-faint-fg: color-mix(in oklab, hsl(var(--muted-foreground)) 85%, hsl(var(--border)));
-  --wc-border: hsl(var(--border));
-  --wc-hover: color-mix(in oklab, hsl(var(--foreground)) 5%, transparent);
-  --wc-accent: hsl(var(--accent));
-  --wc-accent-fg: hsl(var(--accent-foreground));
-  --wc-accent-soft: color-mix(in oklab, hsl(var(--accent)) 16%, transparent);
-  --wc-warning: #d29922;
+  /* The app's colour tokens are full colours (hex), so they're read as they are. */
+  --wc-bg: var(--background);
+  --wc-surface: var(--card);
+  --wc-surface-raised: color-mix(in oklab, var(--card) 90%, var(--background));
+  --wc-inset: color-mix(in oklab, var(--background) 85%, var(--card));
+  --wc-fg: var(--foreground);
+  --wc-muted-fg: var(--muted-foreground);
+  --wc-faint-fg: color-mix(in oklab, var(--muted-foreground) 85%, var(--border));
+  --wc-border: var(--border);
+  --wc-hover: color-mix(in oklab, var(--foreground) 5%, transparent);
+  --wc-accent: var(--accent);
+  --wc-accent-fg: var(--accent-foreground);
+  --wc-accent-soft: color-mix(in oklab, var(--accent) 16%, transparent);
+  --wc-warning: var(--cs-warning-text);
 
   --wc-radius-xs: 4px;
   --wc-radius-sm: 6px;
@@ -256,6 +257,30 @@
 
 /* ───────── Compose ───────── */
 .wc-compose {
+  /* The kit's GIF picker and stage (chat.css, mounted with styles:false) read --cs-* colours.
+     The app defines its spacing, radius, text, shadow, hover and inset tokens. The colours map
+     onto the app's tokens as the approved mockup does, not .wc's (their hsl() over hex tokens
+     doesn't resolve). The accent, link and highlight read --accent and --accent-foreground, and
+     the warning --cs-warning-text, where doc-theme.ts TOKEN_SOURCES reads the viewer accent,
+     --primary and --cs-status-modified. */
+  --cs-bg: var(--background);
+  --cs-fg: var(--foreground);
+  --cs-muted-fg: var(--muted-foreground);
+  --cs-border: var(--border);
+  --cs-surface: var(--card);
+  --cs-accent: var(--accent);
+  --cs-accent-fg: var(--accent-foreground);
+  --cs-highlight: var(--accent);
+  --cs-link: var(--accent);
+  --cs-danger: var(--destructive);
+  --cs-deleted: var(--cs-status-deleted);
+  --cs-success: var(--cs-status-added);
+  --cs-warning: var(--cs-warning-text);
+  --cs-font-sans: var(--wc-sans);
+  --cs-sidebar-fg: var(--cs-sidebar-text);
+  --cs-focus-ring: var(--ring);
+  --cs-border-control: var(--input);
+  position: relative;
   flex: 0 0 auto;
   border-top: 1px solid var(--wc-border);
   background: var(--wc-inset);
@@ -281,10 +306,10 @@
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 14%, transparent);
 }
 .wc-compose__who {
-  font-size: 10.5px;
+  font-size: 11px;
   font-family: var(--wc-mono);
   letter-spacing: 0.08em;
-  color: var(--wc-faint-fg);
+  color: var(--wc-muted-fg);
 }
 .wc-compose__who b {
   color: var(--wc-accent);
@@ -316,15 +341,20 @@
   gap: 10px;
 }
 .wc-compose__hint {
-  font-size: 10.5px;
+  font-size: 11px;
   font-family: var(--wc-mono);
-  color: var(--wc-faint-fg);
+  color: var(--wc-muted-fg);
   display: inline-flex;
   gap: 10px;
+  white-space: nowrap;
 }
-.wc-compose__hint kbd {
+.wc-compose[data-narrow] .wc-compose__hint {
+  display: none;
+}
+/* Under .wc, so the Inbox's own kbd rule (.ibx kbd, loaded later) doesn't shrink it. */
+.wc .wc-compose__hint kbd {
   font-family: var(--wc-mono);
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 4px;
   border: 1px solid var(--wc-border);
   border-bottom-width: 2px;
@@ -332,12 +362,26 @@
   background: var(--wc-surface);
   color: var(--wc-muted-fg);
 }
+/* A failed send's reason: its own full-width row above the foot, with an alert glyph. */
 .wc-compose__error {
   color: var(--wc-warning);
   font-size: 11.5px;
+  line-height: 1.4;
   font-family: var(--wc-mono);
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.wc-compose__send {
+.wc-compose__error svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+}
+/* Under .wc, so the .wc button reset (transparent, no border, inherited ink) doesn't win. */
+.wc .wc-compose__send {
   margin-left: auto;
   display: inline-flex;
   align-items: center;
@@ -353,13 +397,108 @@
     transform 120ms,
     box-shadow 120ms;
 }
-.wc-compose__send:disabled {
+.wc .wc-compose__send:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
-.wc-compose__send:not(:disabled):hover {
+.wc .wc-compose__send:not(:disabled):hover {
   transform: translateY(-1px);
   box-shadow: 0 8px 22px -14px color-mix(in oklab, var(--wc-accent) 90%, black);
+}
+@media (prefers-reduced-motion: reduce) {
+  .wc-compose__field,
+  .wc .wc-compose__send {
+    transition: none;
+  }
+  .wc .wc-compose__send:not(:disabled):hover {
+    transform: none;
+  }
+}
+
+/* ───────── GIF button, picker and stage ───────── */
+.wc .wc-gif-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: -4px;
+  padding: 0;
+  border-radius: var(--wc-radius-sm);
+  color: var(--wc-muted-fg);
+}
+.wc-gif-btn:not(:disabled):hover {
+  background: var(--wc-hover);
+  color: var(--wc-fg);
+}
+/* Pressed while the picker is open, hovered or not. */
+.wc .wc-gif-btn[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--wc-accent) 16%, transparent);
+  color: var(--wc-accent);
+}
+.wc-gif-btn:focus-visible {
+  outline: 2px solid var(--wc-accent);
+  outline-offset: 2px;
+}
+.wc-gif-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.wc-gif-btn svg {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.wc-gif-btn svg text {
+  fill: currentColor;
+  stroke: none;
+  font: 800 10px var(--wc-sans);
+  letter-spacing: 0.01em;
+}
+/* The popover's box: the composer's full height from the field's left edge, at most 400 px
+   wide, so the kit's picker sits just above the composer's top border. */
+.wc-gif-anchor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: min(400px, calc(100% - 24px));
+  pointer-events: none;
+}
+.wc-gif-anchor .cs-gif.gp {
+  left: 0;
+  right: 0;
+  pointer-events: auto;
+}
+/* The picker's footer: a long GIF title takes the ellipsis, so its key hint stays whole. */
+.wc-gif-anchor .cs-gif .gp-now:has(b) {
+  display: flex;
+}
+.wc-gif-anchor .cs-gif .gp-now b {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wc-gif-stage .gs {
+  margin-bottom: 2px;
+}
+/* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
+   data-gif-sheet) shows the picker over the whole chat, so no host clips it. */
+.wc[data-gif-sheet] {
+  position: relative;
+}
+.wc[data-gif-sheet] .wc-compose,
+.wc[data-gif-sheet] .wc-gif-anchor {
+  position: static;
+}
+.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border-radius: 0;
 }
 
 /* ───────── Archive banner ───────── */

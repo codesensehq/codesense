@@ -160,7 +160,7 @@
 .cs-gif .gp-input{flex:1;min-width:0;padding:0;border:0;outline:0;background:none;color:var(--cs-fg);font:inherit;font-size:var(--cs-text-base)}
 .cs-gif .gp-input::placeholder{color:var(--cs-muted-fg)}
 .cs-gif .gp-input::-webkit-search-cancel-button{display:none}
-.cs-gif .gp-clear{display:grid;place-items:center;width:22px;height:22px;border-radius:var(--cs-radius-sm);color:var(--cs-muted-fg)}
+.cs-gif .gp-clear{display:grid;place-items:center;width:24px;height:24px;border-radius:var(--cs-radius-sm);color:var(--cs-muted-fg)}
 .cs-gif .gp-clear[hidden]{display:none}
 .cs-gif .gp-clear .gp-i{width:12px;height:12px}
 .cs-gif .gp-clear:hover,.cs-gif .gp-close:hover{background:var(--cs-hover);color:var(--cs-fg)}
