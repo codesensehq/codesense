@@ -59,6 +59,7 @@ import {
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 import {
@@ -107,7 +108,10 @@ function seed(focus: string = BOARD) {
   useTileFocus.getState().focusTile(TEAM, focus);
   client.saveLayout.mockReset();
   undo.record.mockClear();
+  resetStatusLineForTests();
 }
+
+const statusText = () => getStatusLineState().line?.text ?? null;
 
 beforeEach(async () => {
   backend.tiles = true;
@@ -135,6 +139,20 @@ describe("⌘D with tiles on", () => {
     expect(focused()).toBe(shell);
     await settle();
     expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so on the status line when the shell fails to start", async () => {
+    seed();
+    const add = s().addTerminalTab;
+    useViewerStore.setState({ addTerminalTab: vi.fn().mockRejectedValue(new Error("no pty")) });
+    try {
+      expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+      await vi.waitFor(() => expect(statusText()).toBe("Couldn't open a shell in this tile"));
+    } finally {
+      useViewerStore.setState({ addTerminalTab: add });
+    }
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(undo.record).not.toHaveBeenCalled();
   });
 
   it("is not a tile key with focus on a workspace: today's split runs instead", async () => {
@@ -238,7 +256,7 @@ describe("a new agent into a tile", () => {
     expect(undo.record).toHaveBeenCalledTimes(1);
   });
 
-  it("opens nothing when the launch fails", async () => {
+  it("opens nothing when the launch fails, and says so", async () => {
     seed();
     launch.agent.mockRejectedValue(new Error("no CLI"));
     await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
@@ -246,6 +264,7 @@ describe("a new agent into a tile", () => {
     );
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(undo.record).not.toHaveBeenCalled();
+    expect(statusText()).toBe("Couldn't open the agent in this tile");
   });
 
   it("launches nothing with the flag off", async () => {

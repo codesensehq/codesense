@@ -47,7 +47,7 @@ const STARTED_WITHIN_MS = 10_000;
  * status line says why a move was).
  */
 export function openNewShellInTile(teamKey: string, target: TileTarget): Promise<boolean> {
-  return openStartedInTile(teamKey, target, async (workspaceId) => {
+  return openStartedInTile(teamKey, target, "a shell", async (workspaceId) => {
     const tab = createTerminalTab();
     await useViewerStore.getState().addTerminalTab(teamKey, tab, workspaceId);
     return tab.sessionId;
@@ -65,7 +65,7 @@ export function openNewAgentInTile(
   target: TileTarget,
   agentKey: string,
 ): Promise<boolean> {
-  return openStartedInTile(teamKey, target, async (workspaceKey) => {
+  return openStartedInTile(teamKey, target, "the agent", async (workspaceKey) => {
     const result = await launchAgentInWorkspace({ teamKey, workspaceKey, agent: agentKey });
     for (const warning of result.warnings ?? [])
       postStatusLine({ kind: "info", text: warning.message });
@@ -74,29 +74,36 @@ export function openNewAgentInTile(
 }
 
 /** Starts a terminal with `start` in `teamKey`'s active workspace (it resolves the terminal's
- *  session), then opens it in the tiles at `target`, recorded once and focused once shown. */
+ *  session), then opens it in the tiles at `target`, recorded once and focused once shown. Once
+ *  started, a failure says so on the status line ("Couldn't open `what` in this tile"), so a
+ *  press never does nothing visible. */
 async function openStartedInTile(
   teamKey: string,
   target: TileTarget,
+  what: string,
   start: (workspaceId: string) => Promise<string>,
 ): Promise<boolean> {
   if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey)) return false;
   const s = useViewerStore.getState();
   const workspaceId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
   if (!s.workspaces[teamKey]?.some((w) => w.id === workspaceId)) return false;
+  const failed = () => {
+    postStatusLine({ kind: "info", text: `Couldn't open ${what} in this tile` });
+    return false;
+  };
   let session: string;
   try {
     session = await start(workspaceId);
   } catch (e) {
     logger.warn("tiles", `starting a terminal for a tile failed: ${getErrorMessage(e)}`);
-    return false;
+    return failed();
   }
   const homed = await new Promise<boolean>((done) =>
     onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
       within: STARTED_WITHIN_MS,
     }),
   );
-  if (!homed) return false;
+  if (!homed) return failed();
   const before = tileLayoutOf(teamKey);
   // An agent's terminal is held by its agent's key when the session list names it, as a drag's is.
   const rows = useInboxSessionsStore.getState().sessions;
@@ -110,7 +117,7 @@ async function openStartedInTile(
   const shown = await new Promise<boolean>((done) =>
     onceTerminalShown(teamKey, opened.key, into, done),
   );
-  if (!shown) return false;
+  if (!shown) return failed();
   const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
   focusTileCell(teamKey, cell);
