@@ -1660,6 +1660,7 @@ fn a_file_with_no_closes_writes_no_closed_key() {
 fn a_closed_entry_keeps_with_a_key_it_does_not_hold_in_it_or_its_place() {
     let tmp = tempdir().unwrap();
     let s = store(tmp.path(), true);
+    scratch_space::open_group_space(tmp.path(), &me(), ORG, true).unwrap();
     let place = serde_json::json!({"parent": [], "index": 0, "axis": "row", "sizes": [50, 50]});
     let tile = serde_json::json!({"kind": "tile", "tileKey": "ws-2", "tabs": ["ws-2"], "active": "ws-2", "place": place});
     let mut extra = tile.clone();
