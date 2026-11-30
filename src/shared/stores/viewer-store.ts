@@ -160,6 +160,11 @@ import type { AgentContextSelection } from "@/features/agent-context/lib/agent-c
 import type { RepoState } from "./config-store";
 import { useConfigStore } from "./config-store";
 import { useOrgStore } from "./org-store";
+import {
+  confirmMainFlush,
+  restoreAppliedSeqs,
+  takeAppliedSeqs,
+} from "@/shared/windows/boot-return";
 import { itemKeyForTab, type ItemKey } from "@/shared/windows/item-key";
 import {
   onOwnerMapChange,
@@ -6415,6 +6420,8 @@ const debouncedPersist = createDebouncedAction(
   () =>
     serializeAppStateWrite(async () => {
       if (!isMainWindow()) return;
+      // The returned items applied so far; they are confirmed once this state is on disk.
+      let seqs: number[] | null = takeAppliedSeqs();
       try {
         const existing: { viewer: Record<string, unknown> } = { viewer: {} };
         const settingsPatch = { ...pendingSettings };
@@ -6440,10 +6447,15 @@ const debouncedPersist = createDebouncedAction(
         for (const key of Object.keys(settingsPatch) as Array<keyof ViewerSettings>) {
           if (pendingSettings[key] === settingsPatch[key]) delete pendingSettings[key];
         }
+        // Saved: confirm before the mirror. A failed confirm keeps its seqs, never this save.
+        const saved = seqs;
+        seqs = null;
+        await confirmMainFlush(saved);
         // Flush also awaits the native mirror of the latest visible state.
         await syncLiveViewerMirror();
         logger.info("viewer", "persistState: success");
       } catch (e) {
+        if (seqs) restoreAppliedSeqs(seqs);
         logger.error("viewer", `persistState: failed — ${e}`);
         throw e;
       }
