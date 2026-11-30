@@ -82,6 +82,7 @@ import {
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
+import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 
 /**
  * Canonical action registry for every configurable keyboard shortcut +
@@ -216,7 +217,7 @@ export interface ShortcutAction {
    *  (`src/shared/windows/menu-listener.ts`). */
   windowScope?: "focused" | "main";
   /** How a satellite runs this action itself: `done` when it handled it, `forward` to send it
-   *  to `main`. Not called yet. */
+   *  to `main`. Not called by the satellite keyboard yet. */
   satellite?: (ctx: SatelliteRunContext) => "done" | "forward";
   run: () => void;
 }
@@ -1296,6 +1297,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   SHOW_MAIN_ACTION,
+  NEXT_WINDOW_ACTION,
 ];
 
 // Every registry dispatch is an explicit keyboard/menu command, including

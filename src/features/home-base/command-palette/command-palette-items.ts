@@ -18,6 +18,13 @@ import type { QuickPickerItem } from "@/features/viewer/components/quick-open-di
 import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
 import { basename } from "@/shared/lib/path";
 import type { Team } from "@/shared/types/domain";
+import type { WindowRow } from "@/tauri/commands";
+
+/** The Next Window action (`src/shared/windows/next-window-action.ts`). */
+const NEXT_WINDOW_ACTION_ID = "window.next";
+
+/** What a window with an empty native title reads as. */
+const UNTITLED_WINDOW = "Window";
 
 // NUL — never appears in ids/paths; a safe field separator (mirrors
 // `workspace-picker-items.ts`). Written as an explicit escape so it stays
@@ -50,7 +57,8 @@ export type CommandPaletteSelection =
   | { kind: "open-agents" }
   | { kind: "open-setup" }
   | { kind: "open-scratch-space" }
-  | { kind: "add-machine" };
+  | { kind: "add-machine" }
+  | { kind: "window"; label: string };
 
 export function encodeSelection(sel: CommandPaletteSelection): string {
   switch (sel.kind) {
@@ -84,6 +92,8 @@ export function encodeSelection(sel: CommandPaletteSelection): string {
       return "open-scratch-space";
     case "add-machine":
       return "add-machine";
+    case "window":
+      return `window:${sel.label}`;
   }
 }
 
@@ -97,6 +107,10 @@ export function decodeSelection(id: string): CommandPaletteSelection | null {
   if (id === "open-setup") return { kind: "open-setup" };
   if (id === "open-scratch-space") return { kind: "open-scratch-space" };
   if (id === "add-machine") return { kind: "add-machine" };
+  if (id.startsWith("window:")) {
+    const label = id.slice("window:".length);
+    return label === "" ? null : { kind: "window", label };
+  }
   const p = id.split(SEP);
   if (p[0] === "team" && p[1] != null) return { kind: "team", teamName: p[1] };
   if (p[0] === "repo" && p[1] != null && p[2] != null) {
@@ -177,6 +191,10 @@ export interface StaticIndexInputs {
   commands?: PaletteCommand[];
   /** The story dashboard action's current chord for display; empty when it has none. */
   storyDashboardChord?: string;
+  /** `window_list`, read as the palette opens: `main` first, then satellites by number. */
+  windows?: WindowRow[];
+  /** Next Window's current chord for display; empty when it has none. */
+  nextWindowChord?: string;
 }
 
 /** An active slot-dashboard command the palette can run. */
@@ -318,6 +336,7 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
       chord: command.chord || undefined,
     });
   }
+  items.push(...windowItems(inputs.windows ?? [], inputs.nextWindowChord ?? ""));
   if (inputs.canAddMachine) {
     items.push({
       id: encodeSelection({ kind: "add-machine" }),
@@ -356,6 +375,35 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
     }
   }
 
+  return items;
+}
+
+/** Go to Window ▸ ‹title› for each window other than `main`, then Next Window; none while only
+ *  `main` is open. A repeated title gains " · 2", " · 3"… in number (list) order. */
+function windowItems(windows: readonly WindowRow[], nextWindowChord: string): QuickPickerItem[] {
+  const others = windows.filter((w) => w.kind !== "main");
+  if (others.length === 0) return [];
+  const seen = new Map<string, number>();
+  const items: QuickPickerItem[] = others.map((w) => {
+    const title = w.title.trim() || UNTITLED_WINDOW;
+    const n = (seen.get(title) ?? 0) + 1;
+    seen.set(title, n);
+    return {
+      id: encodeSelection({ kind: "window", label: w.label }),
+      label: `Go to Window ▸ ${n === 1 ? title : `${title} · ${n}`}`,
+      sublabel: `window · bring window ${w.number} forward`,
+      tier: CP_TIER.action,
+    };
+  });
+  items.push({
+    id: encodeSelection({ kind: "command", actionId: NEXT_WINDOW_ACTION_ID }),
+    label: "Next Window",
+    sublabel: nextWindowChord
+      ? "action · bring the next window forward"
+      : "action · bring the next window forward · Set in Shortcuts",
+    tier: CP_TIER.action,
+    chord: nextWindowChord || undefined,
+  });
   return items;
 }
 
@@ -405,6 +453,8 @@ export interface CommandPaletteHandlers {
   openScratchSpace: () => void;
   openForeman: () => void;
   addMachine: () => void;
+  /** Brings a window forward (`window_focus`). */
+  focusWindow: (label: string) => void;
 }
 
 /**
@@ -467,6 +517,9 @@ export function dispatchSelection(
       return true;
     case "add-machine":
       handlers.addMachine();
+      return true;
+    case "window":
+      handlers.focusWindow(sel.label);
       return true;
   }
 }

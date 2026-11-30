@@ -427,8 +427,14 @@ export interface ReservedKeyReason {
   readonly message: string;
 }
 
+/** The backquote key as a keystroke names it: `` ` ``, its shifted `~`, or its code. */
+function isBackquote(key: string): boolean {
+  return key === "`" || key === "~" || key === "Backquote";
+}
+
 /**
- * Blocked only without additional modifiers (`⌘⇧Q` is NOT blocked).
+ * Blocked only without additional modifiers (`⌘⇧Q` is NOT blocked), except macOS's ⌘` and
+ * ⌘⇧` (window cycling), which Shift doesn't free.
  *
  * Platform-specific (macOS only): Q / M / H / Tab / Space — reserved by the OS.
  * Universal (all platforms): W (app-bound tab/Settings close), and
@@ -445,6 +451,10 @@ export function isReservedKeystroke(str: string): ReservedKeyReason | null {
     parts = parseKeystroke(str);
   } catch {
     return null;
+  }
+  // macOS cycles an app's windows with ⌘` and back with ⌘⇧`, so Shift doesn't free it.
+  if (isMac() && parts.cmdOrCtrl && !parts.ctrl && !parts.alt && isBackquote(parts.key)) {
+    return { message: "macOS reserves ⌘` for cycling windows" };
   }
   if (!parts.cmdOrCtrl || parts.ctrl || parts.shift || parts.alt) return null;
 

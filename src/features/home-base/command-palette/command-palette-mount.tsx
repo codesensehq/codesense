@@ -59,6 +59,7 @@ import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashbo
 import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
+import { windowFocus, windowList, type WindowRow } from "@/tauri/commands";
 
 import { useEnterTeam } from "../lib/enter-team";
 import {
@@ -142,6 +143,31 @@ export function CommandPaletteMount() {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new action list can take the chord
     [dashboardActions, shortcuts, platformCaps],
   );
+  // Next Window's chord, keyed the same way.
+  const nextWindowChord = useMemo(
+    () => formatKeystrokeDisplay(resolveBindings(shortcuts).get("window.next")?.keystroke ?? ""),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a new action list can take the chord
+    [dashboardActions, shortcuts, platformCaps],
+  );
+
+  // The open windows, read from `window_list` each time the palette opens: Go to Window and
+  // Next Window list only while a satellite is open.
+  const [windows, setWindows] = useState<WindowRow[]>([]);
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    windowList()
+      .then((rows) => {
+        if (!cancelled) setWindows(rows);
+      })
+      .catch((err: unknown) => {
+        logger.warn("home-base", `command-palette window_list failed: ${String(err)}`);
+        if (!cancelled) setWindows([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open]);
 
   // The Routines row carries the waiting-runs count the title-bar entry keeps live.
   const routineRunsWaiting = useRoutinesStore((s) => s.runsAwaitingCount);
@@ -198,6 +224,8 @@ export function CommandPaletteMount() {
         panes,
         commands,
         storyDashboardChord,
+        windows,
+        nextWindowChord,
       }),
     [
       teams,
@@ -209,6 +237,8 @@ export function CommandPaletteMount() {
       panes,
       commands,
       storyDashboardChord,
+      windows,
+      nextWindowChord,
     ],
   );
 
@@ -357,6 +387,10 @@ export function CommandPaletteMount() {
       openScratchSpace: () => openScratchSpace(),
       openForeman: () => openForeman(),
       addMachine: () => openMachinesPanel({ mode: "add" }),
+      focusWindow: (label) =>
+        void windowFocus(label).catch((err: unknown) =>
+          logger.warn("home-base", `command-palette window_focus ${label} failed: ${String(err)}`),
+        ),
     };
   }, [activeOrg, enterTeam]);
 
