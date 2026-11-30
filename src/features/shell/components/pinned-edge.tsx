@@ -29,6 +29,7 @@ import {
   loadPins,
   openPinOverlay,
   PIN_LIMIT,
+  placedKeysIn,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
@@ -36,10 +37,9 @@ import { currentWindowLabel, isMainWindow } from "@/shared/lib/current-window";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
 /** The defaults a window's first flag-on launch pins: its org's Inbox and the scratch Notes. */
@@ -76,10 +76,7 @@ function useEdgeShown(): boolean {
 function usePlacedKeys(teamKey: string): ReadonlySet<string> {
   const root = useViewerStore((s) => selectForegroundTileRoot(s, teamKey));
   const cells = useTileCellTabs((s) => cellsOfTeam(s.byTeam, teamKey));
-  return useMemo(() => {
-    const leaves = new Set(leafWorkspaceIds(root));
-    return new Set([...leaves, ...heldCellTabKeys(cells, (cell) => leaves.has(cell))]);
-  }, [root, cells]);
+  return useMemo(() => placedKeysIn(root, cells), [root, cells]);
 }
 
 /** A pin's accessible name: its name, the Inbox's count, and whether it shows. */

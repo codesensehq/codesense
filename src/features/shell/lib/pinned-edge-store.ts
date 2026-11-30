@@ -11,6 +11,12 @@
 import { create } from "zustand";
 
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
 
 /** The most pins a window holds. */
@@ -104,4 +110,39 @@ export function pinEdgeRow(
     hint: full ? `Pinned holds ${PIN_LIMIT}: choose one to unpin` : null,
     full,
   };
+}
+
+/** The keys a team's tiles show: each tile of `root`, and each tab of one of its tiles. */
+export function placedKeysIn(root: MosaicNode | null, cells: CellTabsMap): Set<string> {
+  const leaves = new Set(leafWorkspaceIds(root));
+  return new Set([...leaves, ...heldCellTabKeys(cells, (cell) => leaves.has(cell))]);
+}
+
+function placedKeysOf(teamKey: string): Set<string> {
+  const root = selectForegroundTileRoot(useViewerStore.getState(), teamKey);
+  return placedKeysIn(root, cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
+}
+
+/** ⌘J with the tiles flag on: opens the last-used pin's overlay (the first pin before any is
+ *  used), or closes the one open. A pin that is also placed focuses its tile instead. */
+export function openLastPinOverlay() {
+  const { pins, open, lastUsed } = usePinnedEdge.getState();
+  if (open !== null) return closePinOverlay();
+  const key = lastUsed !== null && pins.includes(lastUsed) ? lastUsed : pins[0];
+  if (key === undefined) return;
+  const teamKey = getActiveTeamKey();
+  if (placedKeysOf(teamKey).has(key)) openKeyInTiles(teamKey, key);
+  else openPinOverlay(key);
+}
+
+/** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,
+ *  a pinned one opens its overlay, and one in neither place (its count is in the title bar)
+ *  opens in the tiles. */
+export function openInboxWherever(teamKey: string) {
+  const { orgSlug } = parseTeamKey(teamKey);
+  if (!orgSlug) return;
+  const inbox = `inbox:${orgSlug}`;
+  if (placedKeysOf(teamKey).has(inbox)) openKeyInTiles(teamKey, inbox);
+  else if (usePinnedEdge.getState().pins.includes(inbox)) openPinOverlay(inbox);
+  else openKeyInTiles(teamKey, inbox);
 }
