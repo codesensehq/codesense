@@ -215,9 +215,9 @@ pub(crate) async fn follow_places<R: tauri::Runtime>(
     from: DocPlace,
     to: DocPlace,
 ) {
-    let mut orgs = vec![String::clone(&from.org)];
+    let mut orgs = vec![Clone::clone(&from.org)];
     if to.org != from.org {
-        Vec::push(&mut orgs, String::clone(&to.org));
+        Vec::push(&mut orgs, Clone::clone(&to.org));
     }
     follow(app, orgs, RefRewrite::Path { from, to }).await;
 }
@@ -230,7 +230,7 @@ pub(crate) async fn follow_team_rename<R: tauri::Runtime>(
     old: String,
     new: String,
 ) {
-    let orgs = vec![String::clone(&org)];
+    let orgs = vec![Clone::clone(&org)];
     follow(
         app,
         orgs,

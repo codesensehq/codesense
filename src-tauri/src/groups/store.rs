@@ -952,7 +952,7 @@ fn map_ref(leaf: &mut String, map: &dyn Fn(&str) -> Option<String>, keys: &mut V
         return;
     }
     if !<[String]>::contains(keys, &to) {
-        Vec::push(keys, String::clone(&to));
+        Vec::push(keys, Clone::clone(&to));
     }
     *leaf = to;
 }

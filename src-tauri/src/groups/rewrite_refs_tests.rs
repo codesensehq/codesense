@@ -232,8 +232,7 @@ fn a_rename_rewrites_each_group_that_names_it_once() {
         put(row(&["doc:acme:core/notes/plan.md", "agent:acme:core/dev"])),
     )
     .unwrap();
-    s.commit("other", 0, put(leaf("notes:scratch")))
-        .unwrap();
+    s.commit("other", 0, put(leaf("notes:scratch"))).unwrap();
     let other = std::fs::read(snapshot_path(home.path(), "other")).unwrap();
 
     let done = s.rewrite_refs(&moved("notes/plan.md", "plan.md")).unwrap();
@@ -327,10 +326,7 @@ fn a_rename_rewrites_a_tiles_tabs_and_its_closed_entries() {
 fn a_rename_rewrites_a_windows_pins_and_keeps_the_rest() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
-    let pins = vec![
-        "agent:acme:old/lead".to_string(),
-        "tab_7F3e".to_string(),
-    ];
+    let pins = vec!["agent:acme:old/lead".to_string(), "tab_7F3e".to_string()];
     s.set_window_pins("main", pins).unwrap();
     s.set_window_pins("second", vec!["agent:acme:core/dev".into()])
         .unwrap();
