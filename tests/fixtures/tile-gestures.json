@@ -359,19 +359,17 @@
   },
   {
     "id": "otherWindow.openMatch",
-    "gesture": "Open the matching tile from another window",
+    "gesture": "Open a moved file's match in its tile",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "other-window"
+    "pending": true
   },
   {
     "id": "otherWindow.remove",
-    "gesture": "Remove a tile shown in another window",
+    "gesture": "Remove a tile whose file is gone",
     "verb": "tile_close",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "other-window"
+    "pending": true
   },
   {
     "id": "otherWindow.goTo",

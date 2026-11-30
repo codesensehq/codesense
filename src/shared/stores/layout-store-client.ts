@@ -46,6 +46,7 @@ import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import { groupCommit, groupRead, type GroupFileRef } from "@/tauri/commands";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
+import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-found-store";
 
 /** The layout a group file holds: a team's foreground (`railKey` null when flat, else the
  *  rail's key) or the tab grid of the workspace with that store key. */
@@ -244,12 +245,18 @@ function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
 const targetKey = (t: LayoutTarget) =>
   t.kind === "foreground" ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}` : `ws\n${t.workspaceKey}`;
 
+/** The key `f`'s not-found rows are kept by. */
+function fileKey(f: LayoutFile): string {
+  return `${f.org}:${f.file.id}`;
+}
+
 async function readHead(f: LayoutFile): Promise<void> {
   const head = await groupRead(f.org, f.file);
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
+  setNotFound(fileKey(f), head?.notFound);
 }
 
 async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
@@ -307,6 +314,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   if (row && "unreadable" in row) return;
   const before = f.shown;
   const file = row?.file as { rev: number; root: unknown; closed?: unknown } | undefined;
+  if (file) setNotFound(fileKey(f), row?.notFound as NotFoundRow[] | undefined);
   if (!file) {
     if (f.rev === 0) return;
     await readHead(f);
@@ -574,4 +582,5 @@ export function resetLayoutClientForTests(): void {
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;
+  resetNotFoundForTests();
 }

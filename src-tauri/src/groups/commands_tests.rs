@@ -28,12 +28,12 @@ fn reply(value: Result<CommitReply, String>) -> serde_json::Value {
 fn a_commit_replies_with_its_rev_and_a_read_returns_the_tree() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
-    assert_eq!(read(&s, &main_file()), Ok(None));
+    assert_eq!(read(&s, &main_file(), None), Ok(None));
     assert_eq!(
         reply(commit(&s, "main", &main_file(), 0, &[place("ws-a")])),
         json!({"rev": 1})
     );
-    let head = serde_json::to_value(read(&s, &main_file()).unwrap()).unwrap();
+    let head = serde_json::to_value(read(&s, &main_file(), None).unwrap()).unwrap();
     assert_eq!(
         head,
         json!({"rev": 1, "tree": {"kind": "leaf", "id": "ws-a", "workspaceId": "ws-a"}})
@@ -48,7 +48,7 @@ fn a_read_returns_what_closed_in_the_file() {
     let entry = json!({"kind": "tile", "tileKey": "ws-b", "tabs": ["ws-b"], "active": "ws-b", "place": null});
     let close = [place("ws-a"), json!({"op": "remember", "entry": entry})];
     commit(&s, "main", &main_file(), 0, &close).unwrap();
-    let head = serde_json::to_value(read(&s, &main_file()).unwrap()).unwrap();
+    let head = serde_json::to_value(read(&s, &main_file(), None).unwrap()).unwrap();
     assert_eq!(
         head,
         json!({
@@ -67,11 +67,12 @@ fn a_deleted_file_reads_as_its_rev_with_no_tree() {
     commit(&s, "main", &main_file(), 0, &[place("ws-a")]).unwrap();
     s.commit("main", 1, Change::Delete).unwrap();
     assert_eq!(
-        read(&s, &main_file()),
+        read(&s, &main_file(), None),
         Ok(Some(GroupHead {
             rev: 2,
             tree: None,
-            closed: vec![]
+            closed: vec![],
+            not_found: vec![]
         }))
     );
     assert_eq!(
@@ -121,7 +122,7 @@ fn a_conflict_names_collided_keys_only_for_an_agent_collision() {
 fn with_tiles_off_both_commands_are_refused() {
     let home = tempdir().unwrap();
     let s = store(home.path(), false);
-    assert!(read(&s, &main_file()).is_err());
+    assert!(read(&s, &main_file(), None).is_err());
     assert!(commit(&s, "main", &main_file(), 0, &[place("ws-a")]).is_err());
     assert_eq!(std::fs::read_dir(home.path()).unwrap().count(), 0);
 }
@@ -133,7 +134,7 @@ fn a_malformed_op_or_file_ref_is_refused() {
     let s = store(home.path(), true);
     let refused = commit(&s, "main", &main_file(), 0, &[json!({"op": "teleport"})]);
     assert!(refused.unwrap_err().contains("refused"));
-    assert_eq!(read(&s, &main_file()), Ok(None));
+    assert_eq!(read(&s, &main_file(), None), Ok(None));
     assert!(serde_json::from_value::<GroupFileRef>(
         json!({"owner": "group", "id": "main", "x": 1})
     )

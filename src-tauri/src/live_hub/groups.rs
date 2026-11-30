@@ -13,6 +13,9 @@
 use serde_json::{json, Value};
 
 use super::projection::{Delta, TopicRegistry};
+use crate::context_query::index::Snapshot;
+use crate::context_query::service::ContextIndexService;
+use crate::groups::not_found::NotFound;
 use crate::groups::store::{GroupStore, Listed, Loaded, StoreError, UNREADABLE};
 
 pub const GROUP: &str = "group";
@@ -24,14 +27,21 @@ pub fn group_view_key(org: &str, id: &str) -> String {
     format!("{org}:{id}")
 }
 
-/// The `group` view's rows: the file, or nothing once the group is gone.
+/// The `group` view's rows: the file with its refs that no longer resolve, or nothing once the
+/// group is gone.
 fn group_rows(
     key: &str,
     id: &str,
     loaded: Result<Loaded, StoreError>,
+    not_found: Vec<NotFound>,
 ) -> Result<Vec<(Option<String>, Value)>, String> {
     let row = match loaded {
-        Ok(loaded) => json!({ "id": id, "file": loaded.file, "dropped": loaded.dropped }),
+        Ok(loaded) => json!({
+            "id": id,
+            "file": loaded.file,
+            "dropped": loaded.dropped,
+            "notFound": not_found,
+        }),
         Err(StoreError::Unreadable) => json!({ "id": id, "unreadable": UNREADABLE }),
         Err(StoreError::NotFound) => return Ok(vec![]),
         Err(e) => return Err(e.to_string()),
@@ -60,26 +70,38 @@ pub fn project(
     tiles: bool,
     store: &GroupStore,
     id: &str,
+    files: Option<&Snapshot>,
 ) -> Result<Vec<Delta>, String> {
     if !tiles {
         return Ok(vec![]);
     }
     let loaded = GroupStore::load(store, id);
+    let not_found = match &loaded {
+        Ok(loaded) => GroupStore::not_found(store, Option::as_ref(&loaded.file.root), files),
+        Err(_) => vec![],
+    };
     let listed = GroupStore::list(store);
-    replace_views(registry, GroupStore::org(store), id, loaded, listed)
+    replace_views(
+        registry,
+        GroupStore::org(store),
+        id,
+        (loaded, not_found),
+        listed,
+    )
 }
 
-/// Both views of the group `id` of the context repo `org`, from the file and the list as read.
+/// Both views of the group `id` of the context repo `org`, from the file with its refs that no
+/// longer resolve and the list, as read.
 /// Each is built before either view changes, so a failed read leaves both as they were.
 fn replace_views(
     registry: &mut TopicRegistry,
     org: &str,
     id: &str,
-    loaded: Result<Loaded, StoreError>,
+    (loaded, not_found): (Result<Loaded, StoreError>, Vec<NotFound>),
     listed: Result<Vec<Listed>, StoreError>,
 ) -> Result<Vec<Delta>, String> {
     let key = group_view_key(org, id);
-    let group = group_rows(&key, id, loaded)?;
+    let group = group_rows(&key, id, loaded, not_found)?;
     let groups = groups_rows(org, listed.map_err(|e| e.to_string())?);
     let mut deltas = TopicRegistry::replace_view(registry, GROUP, &key, group)?;
     deltas.extend(TopicRegistry::replace_view(registry, GROUPS, org, groups)?);
@@ -95,10 +117,20 @@ pub(crate) fn publish_change<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let tiles = tauri::Manager::try_state::<crate::flags::TilesFlag>(app)
         .is_some_and(|flag| crate::flags::TilesFlag::is_on(&flag));
+    let files = Option::map(
+        tauri::Manager::try_state::<ContextIndexService>(app),
+        |index| ContextIndexService::snapshot(&index),
+    );
     let hub = tauri::Manager::state::<super::LiveHub>(app);
     let deltas = {
         let mut model = hub.model.lock().map_err(|e| e.to_string())?;
-        project(&mut model.projections, tiles, store, id)?
+        project(
+            &mut model.projections,
+            tiles,
+            store,
+            id,
+            Option::as_deref(&files),
+        )?
     };
     super::publish(app, deltas);
     Ok(())
@@ -159,7 +191,7 @@ mod tests {
         let rev = store
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
-        let deltas = project(&mut registry, true, &store, "focus").unwrap();
+        let deltas = project(&mut registry, true, &store, "focus", None).unwrap();
         let sent = registry.deliver(&deltas);
         let to = |id: &str| {
             sent.iter()
@@ -187,7 +219,7 @@ mod tests {
 
         // A delete removes the group from both views.
         store.commit("focus", rev, Change::Delete).unwrap();
-        let deltas = project(&mut registry, true, &store, "focus").unwrap();
+        let deltas = project(&mut registry, true, &store, "focus", None).unwrap();
         let sent = registry.deliver(&deltas);
         for id in ["host-group", "host-groups"] {
             let (_, delta) = sent.iter().find(|(sub, _)| sub == id).unwrap();
@@ -204,7 +236,7 @@ mod tests {
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
         let mut registry = TopicRegistry::default();
-        project(&mut registry, true, &store, "focus").unwrap();
+        project(&mut registry, true, &store, "focus", None).unwrap();
         let key = group_view_key(ORG, "focus");
         let before = (
             serde_json::to_value(TopicRegistry::snapshot(&mut registry, GROUP, &key).unwrap())
@@ -220,7 +252,7 @@ mod tests {
             &mut registry,
             ORG,
             "focus",
-            GroupStore::load(&store, "focus"),
+            (GroupStore::load(&store, "focus"), vec![]),
             Err(StoreError::Io("the folder can't be listed".into())),
         );
         assert!(failed.is_err());
@@ -247,7 +279,7 @@ mod tests {
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
         let mut registry = TopicRegistry::default();
-        project(&mut registry, true, &other, "focus").unwrap();
+        project(&mut registry, true, &other, "focus", None).unwrap();
         assert!(registry.has_view(GROUP, &group_view_key("other/repo", "focus")));
         assert!(registry.has_view(GROUPS, "other/repo"));
         assert!(!registry.has_view(GROUP, &group_view_key(ORG, "focus")));
@@ -263,7 +295,7 @@ mod tests {
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
         let mut registry = TopicRegistry::default();
-        let deltas = project(&mut registry, false, &store, "focus").unwrap();
+        let deltas = project(&mut registry, false, &store, "focus", None).unwrap();
         assert!(deltas.is_empty());
         assert!(!registry.has_view(GROUP, &group_view_key(ORG, "focus")));
         assert!(!registry.has_view(GROUPS, ORG));

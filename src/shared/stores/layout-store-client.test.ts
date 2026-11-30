@@ -64,6 +64,7 @@ import {
   type LayoutSlices,
   type LayoutTarget,
 } from "./layout-store-client";
+import { notFoundOf } from "./not-found-store";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 /** Saves for a registered gesture; the cause's own checks are the cases under "a layout save's cause". */
@@ -698,6 +699,18 @@ describe("a group delta", () => {
     const row = groupRow(fg, 4, NEXT);
     await deliver("group", `acme:${fg}`, [{ ...row, file: { ...row.file, closed: [closed] } }]);
     expect(closedOf(FG)).toEqual([closed]);
+  });
+
+  it("names a gone file from the head, and drops it once a row no longer does", async () => {
+    const gone = { ref: "doc:acme:app/old.md", path: "app/old.md", match: "new/old.md" };
+    // The foreground's file is read first; the tab grid's names nothing.
+    commands.groupRead.mockResolvedValueOnce({ rev: 3, tree: wire(TREE), notFound: [gone] });
+    const { fg } = await hydrated();
+    expect(notFoundOf(gone.ref)).toEqual(gone);
+    await deliver("group", `acme:${fg}`, [groupRow(fg, 4, NEXT)]);
+    expect(notFoundOf(gone.ref)).toBeUndefined();
+    await deliver("group", `acme:${fg}`, [{ ...groupRow(fg, 5, NEXT), notFound: [gone] }]);
+    expect(notFoundOf(gone.ref)).toEqual(gone);
   });
 
   it("at or below the rev the window holds changes nothing", async () => {

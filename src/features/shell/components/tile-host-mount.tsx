@@ -48,6 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { NotFoundOr } from "@/features/viewer/components/not-found-tile";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
@@ -511,7 +512,9 @@ function LeafBody({ tileKey, context }: { tileKey: string; context: TileBodyCont
   if (!kind) return null;
   return (
     <div data-tile-kind="" className="h-full w-full">
-      <kind.Body tileKey={tileKey} context={context} />
+      <NotFoundOr tileKey={tileKey}>
+        <kind.Body tileKey={tileKey} context={context} />
+      </NotFoundOr>
     </div>
   );
 }
