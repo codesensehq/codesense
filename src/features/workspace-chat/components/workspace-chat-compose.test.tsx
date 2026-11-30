@@ -10,6 +10,7 @@ import type { HumanMedia } from "@/tauri/commands";
 import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 import type { GifAdapter } from "../lib/gif-act";
 import {
+  ARCHIVED_ERROR,
   GIF_POPOVER_MIN_PX,
   WorkspaceChatCompose,
   type WorkspaceChatComposeProps,
@@ -203,6 +204,20 @@ describe("the GIF button and picker", () => {
     render(<Harness gifAdapter={w.factory} />);
     await openAndPick(w);
     expect(document.head.querySelector("link[data-codesense-chat]")).toBeNull();
+  });
+});
+
+describe("the send error", () => {
+  it("shows a failed send's reason as an alert", () => {
+    render(<Harness error="send failed: offline" />);
+    const error = document.querySelector(".wc-compose__error");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(error).toHaveTextContent("send failed: offline");
+  });
+
+  it("shows no error for the archive refusal: the pane swaps in its banner", () => {
+    render(<Harness error={ARCHIVED_ERROR} />);
+    expect(document.querySelector(".wc-compose__error")).toBeNull();
   });
 });
 

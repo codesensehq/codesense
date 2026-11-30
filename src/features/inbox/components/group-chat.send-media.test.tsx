@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@/test-utils";
 import type { InboxTeam } from "@/tauri/commands";
 
-const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+const { invoke, chatState } = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  chatState: { archived: false },
+}));
 vi.mock("@tauri-apps/api/core", () => ({ invoke }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
@@ -16,7 +19,7 @@ vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
     headId: 0,
     loading: false,
     error: null,
-    archived: false,
+    archived: chatState.archived,
     reload: async () => {},
   }),
 }));
@@ -98,6 +101,7 @@ async function stageThroughPane(text: string, media: DraftGif) {
 }
 
 beforeEach(() => {
+  chatState.archived = false;
   clearInboxDrafts();
   invoke.mockReset();
   invoke.mockResolvedValue({ messageId: 2, createdAtMs: 1, headId: 2 });
@@ -151,6 +155,9 @@ describe("a story chat draft with a GIF", () => {
     });
     await send();
     expect(sends()).toHaveLength(1);
+    const error = document.querySelector(".wc-compose__error");
+    expect(error).toHaveAttribute("role", "alert");
+    expect(error).toHaveTextContent("offline");
     expect(textarea().value).toBe("look");
     expect(altInput()?.value).toBe("A ship sails");
     expect(drafts().get(key())?.media?.alt).toBe("A ship sails");
@@ -174,6 +181,17 @@ describe("a story chat draft with a GIF", () => {
     expect(altInput()?.value).toBe("Ship it");
     expect(drafts().get(key())?.media?.team).toEqual(A);
     expect(screen.queryByText("This GIF was picked for another team. Pick it again.")).toBeNull();
+  });
+
+  it("an archived workspace shows the banner, with no composer, GIF button, picker or stage", async () => {
+    (await stageThroughPane("look", gif())).unmount();
+    chatState.archived = true;
+    pane(A);
+    expect(screen.getByText("Chat archived — read-only")).toBeInTheDocument();
+    expect(screen.queryByTestId("workspace-chat-compose")).toBeNull();
+    expect(screen.queryByTestId("workspace-chat-gif")).toBeNull();
+    expect(document.querySelector(".cs-gif.gp")).toBeNull();
+    expect(altInput()).toBeNull();
   });
 
   it("keeps a GIF-only draft", async () => {

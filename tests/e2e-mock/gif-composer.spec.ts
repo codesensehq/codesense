@@ -183,6 +183,7 @@ for (const theme of ["light", "dark"] as const) {
       await page.getByLabel("Compose message").fill("Look at this");
       await page.getByTestId("workspace-chat-send").click();
       await expect(page.locator(".wc-compose__error")).toBeVisible();
+      await expect(page.locator(".wc-compose__error")).toHaveAttribute("role", "alert");
       await expect(page.locator(".wc-gif-stage .gs")).toBeVisible();
       await expect(page.getByLabel("Compose message")).toHaveValue("Look at this");
       const sends = await page.evaluate(
@@ -250,32 +251,37 @@ for (const theme of ["light", "dark"] as const) {
         await search(page);
         expect(await chat(page).getAttribute("data-gif-sheet")).toBeNull();
         const pop = await box(picker(page));
-        within(pop, await box(chat(page)));
+        const wc = await box(chat(page));
+        within(pop, wc);
+        // min(400px, 100% − 24px) of the chat.
+        expect(pop.width).toBeCloseTo(Math.min(400, wc.width - 24), 0);
         await shot(page, `${host}-${POPOVER[0]}x${POPOVER[1]}-popover-${theme}`);
       });
     }
 
-    test(`250 × 250 with an error: no overflow, and the GIF button, error and Send all show (${theme})`, async ({
-      page,
-    }) => {
-      await open(page, { w: 250, h: 250, theme, fail: true });
-      await page.getByLabel("Compose message").fill("hi");
-      await page.getByTestId("workspace-chat-send").click();
-      const error = page.locator(".wc-compose__error");
-      await expect(error).toBeVisible();
-      await expect(page.locator(".wc-compose__hint")).toBeHidden();
-      const compose = page.getByTestId("workspace-chat-compose");
-      expect(await compose.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
-      const c = await box(compose);
-      for (const l of [
-        page.getByTestId("workspace-chat-gif"),
-        error,
-        page.getByTestId("workspace-chat-send"),
-      ]) {
-        await expect(l).toBeVisible();
-        within(await box(l), c);
-      }
-      await shot(page, `inbox-250x250-error-${theme}`);
-    });
+    for (const host of ["inbox", "tile"] as const) {
+      test(`${host} 250 × 250 with an error: no overflow, and the GIF button, error and Send all show (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: 250, h: 250, theme, fail: true });
+        await page.getByLabel("Compose message").fill("hi");
+        await page.getByTestId("workspace-chat-send").click();
+        const error = page.locator(".wc-compose__error");
+        await expect(error).toBeVisible();
+        await expect(page.locator(".wc-compose__hint")).toBeHidden();
+        const compose = page.getByTestId("workspace-chat-compose");
+        expect(await compose.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        const c = await box(compose);
+        for (const l of [
+          page.getByTestId("workspace-chat-gif"),
+          error,
+          page.getByTestId("workspace-chat-send"),
+        ]) {
+          await expect(l).toBeVisible();
+          within(await box(l), c);
+        }
+        await shot(page, `${host}-250x250-error-${theme}`);
+      });
+    }
   });
 }
