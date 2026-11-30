@@ -14,13 +14,37 @@
 // shows for that place. A surface that shows only a count returns ids anyway, from the
 // rows it counts, so the parity is on the items and not only their number. A surface on
 // the Rust side gets its row in `needs_you_tests.rs` instead.
-import { describe, expect, it } from "vitest";
+//
+// The Inbox count (the Inbox pin's badge and the title-bar count) counts Inbox cards only: an
+// agent's own item counts on its tab, not here. It returns no ids, so its rows compare its number
+// with the set's cards in the place, a window there holding the place's teams.
+import { render, screen } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { createMockBackend } from "./mock-backend";
 import { resolveScenario } from "./scenario";
 import { SAMPLE_DAY } from "./sample-day";
 import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
+import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
+import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
+
+// The app's count read goes to this file's mock backend, as it does in `dev:mock`.
+vi.mock("@/tauri/commands", async (original) => {
+  const { createMockBackend } = await import("./mock-backend");
+  const { resolveScenario } = await import("./scenario");
+  const backend = createMockBackend(resolveScenario(""), "");
+  return {
+    ...(await original<typeof import("@/tauri/commands")>()),
+    agentReadNeedsYouCount: (team: unknown) =>
+      backend("agent_read_needs_you_count", { team }) as Promise<{ count: number }>,
+  };
+});
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
 /** A place a surface is narrowed to: every team, or one team's view. */
 type Place = "all" | `team:${string}/${string}`;
@@ -63,6 +87,21 @@ const SURFACES: { name: string; read: (place: Place) => Promise<string[]> }[] = 
   { name: "the needsYou topic", read: topicIds },
 ];
 
+/** The teams a window at `place` holds: every team, or the place's own. */
+const teamsAt = (place: Place) =>
+  SAMPLE_DAY.teams
+    .filter((t) => place === "all" || place === `team:${t.org}/${t.team}`)
+    .map((t) => ({ org: t.org, team: t.team }));
+
+/** The set's Inbox cards in `place`: what the Inbox count counts. */
+const inboxCards = (place: Place) => expected(place).filter((id) => id.startsWith("inbox:"));
+
+/** Each count surface's number in `place`. */
+const COUNT_SURFACES: { name: string; read: (place: Place) => Promise<number> }[] = [
+  { name: "the Inbox pin's badge", read: (place) => readInboxWaiting(teamsAt(place)) },
+  { name: "the title-bar Inbox count", read: (place) => readInboxWaiting(teamsAt(place)) },
+];
+
 describe("needs-you parity on the 14:02 sample day", () => {
   it("holds four items in all, four in Delivery and none in Steward or Quick fix", () => {
     expect(PLACES.map((place) => [place, expected(place).length])).toEqual([
@@ -78,6 +117,32 @@ describe("needs-you parity on the 14:02 sample day", () => {
       it(`${surface.name} equals the set in ${place}`, async () => {
         expect(await surface.read(place)).toEqual(expected(place));
       });
+
+  for (const surface of COUNT_SURFACES)
+    for (const place of PLACES)
+      it(`${surface.name} counts the set's Inbox cards in ${place}`, async () => {
+        expect(await surface.read(place)).toBe(inboxCards(place).length);
+      });
+
+  it("the Inbox count reads 2 in Delivery: the merge card and the question, no FYI", async () => {
+    expect(inboxCards("team:acme/delivery")).toEqual([
+      "inbox:acme/delivery/9101",
+      "inbox:acme/delivery/9102",
+    ]);
+    expect(await readInboxWaiting(teamsAt("team:acme/delivery"))).toBe(2);
+    // Steward's update is unread mail to the person, and is not counted.
+    expect(await readInboxWaiting(teamsAt("team:acme/steward"))).toBe(0);
+  });
+
+  it("the title-bar count is named Inbox, 2 wait on you", async () => {
+    const teams = SAMPLE_DAY.teams.filter((t) => t.org === "acme").map((t) => ({ name: t.team }));
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", display_name: "Acme", org_root: "/acme", teams } as unknown as Org],
+      activeOrgSlug: "acme",
+    });
+    render(createElement(InboxTitleCount));
+    expect(await screen.findByRole("button", { name: "Inbox, 2 wait on you" })).toBeTruthy();
+  });
 
   it("places each topic row by its session's team and work item", async () => {
     const view = (await invoke("live_hub_subscribe", {
