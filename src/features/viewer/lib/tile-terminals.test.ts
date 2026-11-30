@@ -10,6 +10,7 @@ import {
   type Workspace,
 } from "@/shared/stores/viewer-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { TILE_TAG, USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { LIVE_ELSEWHERE_REASON } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
@@ -525,31 +526,23 @@ describe("openTerminalInTile", () => {
     expect(tray("w1")).toEqual([]);
   });
 
-  it("a move refused after its tile is placed takes the tile back out", () => {
+  it("a move refused after its tile is placed puts the layout back, preset and all", () => {
     seed({ w1: ["a", "b"], w2: ["c"] });
+    // A preset's arrangement, expanded: placing a tile makes it custom and leaves expanded.
+    const layout = { preset: "rows", direction: "column", sizes: [], root: null };
     useViewerStore.setState({
-      foregroundLayout: {
-        [TEAM]: {
-          preset: "custom",
-          root: {
-            kind: "split",
-            axis: "row",
-            children: [
-              { kind: "leaf", id: "w1" },
-              { kind: "leaf", id: "w2" },
-            ],
-            sizes: [50, 50],
-          },
-        },
-      } as never,
+      foregroundLayout: { [TEAM]: layout } as never,
+      cliExpanded: true,
     });
+    useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
     vi.spyOn(s(), "moveTerminalTabToTile").mockReturnValueOnce(false);
     const beside = { beside: "w2", axis: "row", side: "after" } as const;
     expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, [])).toEqual({
       status: "refused",
       reason: "This terminal can't move into a tile.",
     });
-    expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2"]);
+    expect(s().foregroundLayout[TEAM]).toEqual(layout);
+    expect(s().cliExpanded).toBe(true);
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
       { system: "rollback.tileMove" },
       { op: "close", leafId: "a" },

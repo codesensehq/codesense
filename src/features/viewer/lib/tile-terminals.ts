@@ -279,7 +279,8 @@ export function openTerminalInTile(
   }
   // A new tile: its leaf is the key, which holds itself as its one tab. It is placed before the
   // move, as moving a workspace's only tab minimizes that workspace, which may be the leaf it
-  // goes beside.
+  // goes beside. A refused move puts the layout back as it was.
+  const before = { layout: activeForegroundLayout(s, teamKey), cliExpanded: s.cliExpanded };
   s.placeWorkspaceTile(teamKey, check.key, {
     targetWorkspaceId: target.beside,
     axis: target.axis,
@@ -287,7 +288,7 @@ export function openTerminalInTile(
   });
   const moved = getViewerState().moveTerminalTabToTile(teamKey, session, check.key, check.key);
   if (!moved) {
-    getViewerState().closeForegroundTile(teamKey, check.key, { system: "rollback.tileMove" });
+    getViewerState().rollbackForegroundTile(teamKey, check.key, before);
     return { status: "refused", reason: "This terminal can't move into a tile." };
   }
   return { status: "opened", key: check.key };

@@ -3190,6 +3190,14 @@ export interface ViewerState {
    *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
    *  close is `closeWorkspace`'s, so this leaves it. */
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
+  /** Takes back the tile leaf `leafId` its caller has just placed in `teamKey`'s active
+   *  foreground: the layout goes back to `before`, preset and all, `cliExpanded` too, and the
+   *  close is saved as a rollback. Nothing happens when the leaf is not there. */
+  rollbackForegroundTile: (
+    teamKey: string,
+    leafId: string,
+    before: { layout: ForegroundLayout | undefined; cliExpanded: boolean },
+  ) => void;
   /** Commits `tree` as the tree `teamKey`'s active foreground shows (`selectForegroundTileRoot`),
    *  made by a tile key: it becomes the person's own arrangement, leaves Expanded and is saved for
    *  `cause`, by `gesture` when one op makes it, with `closes` (closed-list ops) in the same
@@ -8593,6 +8601,22 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     if (!closed) return;
     get().persistState();
     saveActiveForeground(get(), teamKey, cause, { op: "close", leafId });
+  },
+
+  rollbackForegroundTile: (teamKey, leafId, before) => {
+    let closed = false;
+    set((s) => {
+      const slot = activeForegroundSlot(s, teamKey);
+      if (!leafWorkspaceIds(defaultForegroundLayout(slot.layout).root).includes(leafId)) return {};
+      closed = true;
+      return {
+        ...slot.write(defaultForegroundLayout(before.layout)),
+        cliExpanded: before.cliExpanded,
+      };
+    });
+    if (!closed) return;
+    get().persistState();
+    saveActiveForeground(get(), teamKey, { system: "rollback.tileMove" }, { op: "close", leafId });
   },
 
   setEpicReposOpen: (workspaceId, open) => {
