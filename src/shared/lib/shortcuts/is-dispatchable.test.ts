@@ -83,6 +83,7 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.hard-close-workspace",
   "viewer.new-terminal-tab",
   "viewer.new-terminal-on-machine",
+  "viewer.new-tile-tab",
   "viewer.split-terminal",
   "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",

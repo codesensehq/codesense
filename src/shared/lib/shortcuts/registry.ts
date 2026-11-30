@@ -80,6 +80,7 @@ import {
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
 import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
+import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
@@ -1194,6 +1195,24 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
+    // ⌥⇧⌘N with tiles on: the focused tile's + New tab menu, as a click on its +.
+    // Main window only: it has no `satellite` runner, so a satellite hands it to `main`; a shell
+    // window has no tile host yet.
+    id: "viewer.new-tile-tab",
+    macCmdOnly: true,
+    label: "New Tab in Tile",
+    menuPath: ["File", "New Tab in Tile"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+N",
+    scope: "workspace",
+    available: tileKeysOn,
+    windowScope: "focused",
+    run: () => {
+      // A text field or code editor keeps its own key.
+      if (isFocusInOtherEditor()) return;
+      openFocusedTileNewTab(getActiveWorkspaceContext().teamKey);
+    },
+  },
+  {
     // A new terminal beside the focused one, side by side, with the cursor in it.
     // ⌘D as in iTerm2 and Terminal: ⌃D stays the shell's EOF on macOS.
     id: "viewer.split-terminal",
@@ -1202,6 +1221,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Split Terminal"],
     defaultKeystroke: "CmdOrCtrl+D",
     scope: "workspace",
+    // The terminals of the window it is pressed in.
+    windowScope: "focused",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
@@ -1237,6 +1258,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Rename Terminal Tab"],
     defaultKeystroke: "F2",
     scope: "workspace",
+    // The tab focused in the window it is pressed in.
+    windowScope: "focused",
     run: () => {
       // With tiles on, a shell's or an agent's tile tab edits its name in place.
       if (renameFocusedTileTab()) return;
@@ -1388,6 +1411,7 @@ export const NAV_AXES: readonly NavAxis[] = [
     actionIds: [
       "viewer.new-terminal-tab",
       "viewer.new-terminal-on-machine",
+      "viewer.new-tile-tab",
       "viewer.split-terminal",
       "viewer.reopen-closed-tab",
       "viewer.rename-terminal-tab",
