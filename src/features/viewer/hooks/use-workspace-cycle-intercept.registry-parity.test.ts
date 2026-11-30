@@ -27,6 +27,10 @@ describe("useWorkspaceCycleIntercept — registry parity (OC-7)", () => {
     expect(moves.filter((id) => !PTY_INTERCEPTED_ACTION_IDS.includes(id))).toEqual([]);
   });
 
+  it("⌥⇧⌘N, a tile's + New tab menu, is caught before xterm too", () => {
+    expect(PTY_INTERCEPTED_ACTION_IDS).toContain("viewer.new-tile-tab");
+  });
+
   it("every intercepted action id is unique in the list", () => {
     expect(new Set(PTY_INTERCEPTED_ACTION_IDS).size).toBe(PTY_INTERCEPTED_ACTION_IDS.length);
   });

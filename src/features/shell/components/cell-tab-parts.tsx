@@ -3,7 +3,7 @@
  * The parts of a tile's tab bar each kind adds beyond its tab: a diff's worktree picker, ‹ › and
  * ⋯ items, an agent's Chat | CLI switch and ⋯ items, and an HTML file's source. The window's cell
  * tabs hand them to the bar by key. In an XS tile a diff's ‹ › fold into its ⋯, first; the picker
- * keeps its place.
+ * keeps its place. A tile's + New tab menu comes from here too.
  */
 import type { ReactNode } from "react";
 
@@ -17,7 +17,14 @@ import {
   HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
-import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { TileNewTabMenu } from "@/features/viewer/components/tile-new-tab-menu";
+import {
+  TabMoveItems,
+  TileMoveItems,
+  TileTabRenameItem,
+} from "@/features/viewer/components/tile-move-menu";
+import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
+import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 
@@ -89,4 +96,51 @@ export function menuOfTab(key: string, teamKey: string): ReactNode {
     default:
       return undefined;
   }
+}
+
+/** A tab's right-click menu in `teamKey`'s tiles: its moves (Split Right, Split Down, Move to ▸),
+ *  Rename… for a shell or an agent, then its kind's own items. */
+export function tabMenuOf(teamKey: string | null, cell: string, key: string): ReactNode {
+  const own = menuOfTab(key, teamKey ?? "");
+  if (!teamKey) return own;
+  return (
+    <>
+      <TabMoveItems teamKey={teamKey} cell={cell} tabKey={key} />
+      {canRenameTileTab(key) && (
+        <>
+          <DropdownMenuSeparator />
+          <TileTabRenameItem tabKey={key} />
+        </>
+      )}
+      {own && (
+        <>
+          <DropdownMenuSeparator />
+          {own}
+        </>
+      )}
+    </>
+  );
+}
+
+/** A tile's ⋯ menu in `teamKey`'s tiles: its shown tab's kind items (`active`), then Move to ▸
+ *  for the whole tile and the Pinned edge row. A tab's moves are on its right-click menu. */
+export function tileMenuOf(teamKey: string | null, cell: string, active: string): ReactNode {
+  const own = menuOfTab(active, teamKey ?? "");
+  if (!teamKey) return own;
+  return (
+    <>
+      {own && (
+        <>
+          {own}
+          <DropdownMenuSeparator />
+        </>
+      )}
+      <TileMoveItems teamKey={teamKey} cell={cell} />
+    </>
+  );
+}
+
+/** A tile's + New tab menu: what opens as a tab there; a pick calls `close`. None with no team. */
+export function newTabMenuOf(teamKey: string | null, cell: string, close: () => void): ReactNode {
+  return teamKey ? <TileNewTabMenu teamKey={teamKey} cell={cell} onDone={close} /> : null;
 }

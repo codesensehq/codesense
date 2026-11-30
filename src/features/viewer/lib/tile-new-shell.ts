@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A new shell or agent in a tile, with the tiles flag on: ⌘D opens a shell in a new tile right of
+ * the focused tile, and + New tab's Terminal and Agent… rows open one as a tile's front tab. It
+ * starts as a tab of the team's active workspace, as ⌘T's shell or the new terminal chooser's
+ * agent does, then moves into the tile through the one open of a terminal into a tile
+ * (`openTerminalInTile`), the same session. Once the tile shows it, the
+ * change is recorded once for layout undo and keyboard focus goes to it.
+ *
+ * With the flag off, no tile on screen, or focus on a workspace's own terminals, nothing opens
+ * here and its caller runs today's action (⌘D's split of the CLI workspace grid).
+ */
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { launchAgentInWorkspace } from "@/features/story-launch/story-agent-launch";
+import { getErrorMessage } from "@/shared/lib/error-message";
+import { logger } from "@/shared/lib/logger";
+import { activeWorkspaceIdForTeam, getActiveTeamKey } from "@/shared/lib/team-key";
+import { postStatusLine } from "@/shared/stores/status-line-store";
+import {
+  createTerminalTab,
+  selectForegroundTileRoot,
+  selectSessionHome,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+
+import {
+  focusTileCell,
+  focusedTabTileOf,
+  recordTileLayoutChange,
+  tileKeysOn,
+  tileLayoutOf,
+} from "./tile-key-actions";
+import { terminalTileKeyOf } from "./session-of-agent-key";
+import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
+import { openTerminalInTile, type TileTarget } from "./tile-terminals";
+
+/** How long a new terminal may take to start and get a home before it is given up; its tile then
+ *  has the wait of any terminal opened into one (`onceTerminalShown`). */
+const STARTED_WITHIN_MS = 10_000;
+
+/**
+ * Opens a new shell in `teamKey`'s tiles at `target`: a tab of `{cell}`, shown in front, or a new
+ * tile `{beside, axis, side}` of one. Once the tile shows it, the change is one layout undo step
+ * and keyboard focus goes to it (its tile). Resolves true then; false with the flag off, no tile
+ * on screen, no active workspace to start the shell in, or a start or move that was refused (the
+ * status line says why a move was).
+ */
+export function openNewShellInTile(teamKey: string, target: TileTarget): Promise<boolean> {
+  return openStartedInTile(teamKey, target, "a shell", async (workspaceId) => {
+    const tab = createTerminalTab();
+    await useViewerStore.getState().addTerminalTab(teamKey, tab, workspaceId);
+    return tab.sessionId;
+  });
+}
+
+/**
+ * Launches the saved agent `agentKey` in `teamKey`'s active workspace, as the new terminal
+ * chooser's agent pick does, and opens its terminal in the tiles at `target` the same way as
+ * `openNewShellInTile`. False, launching nothing, with the flag off or no tile on screen; false
+ * too when the launch fails.
+ */
+export function openNewAgentInTile(
+  teamKey: string,
+  target: TileTarget,
+  agentKey: string,
+): Promise<boolean> {
+  return openStartedInTile(teamKey, target, "the agent", async (workspaceKey) => {
+    const result = await launchAgentInWorkspace({ teamKey, workspaceKey, agent: agentKey });
+    for (const warning of result.warnings ?? [])
+      postStatusLine({ kind: "info", text: warning.message });
+    return result.sessionId;
+  });
+}
+
+/** Starts a terminal with `start` in `teamKey`'s active workspace (it resolves the terminal's
+ *  session), then opens it in the tiles at `target`, recorded once and focused once shown. Once
+ *  started, a failure says so on the status line ("Couldn't open `what` in this tile"), so a
+ *  press never does nothing visible. */
+async function openStartedInTile(
+  teamKey: string,
+  target: TileTarget,
+  what: string,
+  start: (workspaceId: string) => Promise<string>,
+): Promise<boolean> {
+  if (!tileKeysOn() || !selectForegroundTileRoot(useViewerStore.getState(), teamKey)) return false;
+  const s = useViewerStore.getState();
+  const workspaceId = activeWorkspaceIdForTeam(teamKey, s.activeWorkspace, s.workspaces);
+  if (!s.workspaces[teamKey]?.some((w) => w.id === workspaceId)) return false;
+  const failed = () => {
+    postStatusLine({ kind: "info", text: `Couldn't open ${what} in this tile` });
+    return false;
+  };
+  let session: string;
+  try {
+    session = await start(workspaceId);
+  } catch (e) {
+    logger.warn("tiles", `starting a terminal for a tile failed: ${getErrorMessage(e)}`);
+    return failed();
+  }
+  const homed = await new Promise<boolean>((done) =>
+    onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
+      within: STARTED_WITHIN_MS,
+    }),
+  );
+  if (!homed) return failed();
+  const before = tileLayoutOf(teamKey);
+  // An agent's terminal is held by its agent's key when the session list names it, as a drag's is.
+  const rows = useInboxSessionsStore.getState().sessions;
+  const ref = tileRefOfKey(terminalTileKeyOf(session, rows)) ?? { kind: "shell", tabId: session };
+  const opened = openTerminalInTile(teamKey, ref, target, rows);
+  if (opened.status === "refused") {
+    postStatusLine({ kind: "info", text: opened.reason });
+    return false;
+  }
+  const into = "cell" in target ? target.cell : null;
+  const shown = await new Promise<boolean>((done) =>
+    onceTerminalShown(teamKey, opened.key, into, done),
+  );
+  if (!shown) return failed();
+  const cell = into ?? opened.key;
+  recordTileLayoutChange(teamKey, before);
+  focusTileCell(teamKey, cell);
+  return true;
+}
+
+/**
+ * ⌘D with tiles on: a new shell in a new tile right of the focused tile, focused, recorded once.
+ * False, opening nothing, when the flag is off or no tile with tabs of its own is focused, so
+ * today's split runs.
+ */
+export function splitFocusedTileWithShell(teamKey = getActiveTeamKey()): boolean {
+  const cell = teamKey ? focusedTabTileOf(teamKey) : null;
+  if (!teamKey || !cell) return false;
+  void openNewShellInTile(teamKey, { beside: cell, axis: "row", side: "after" });
+  return true;
+}

@@ -5,7 +5,7 @@
  * switch, with no remount. Only the frame host, the markdown viewer and the pane listing are
  * stand-ins.
  */
-import { act, render } from "@testing-library/react";
+import { act, render } from "@/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useOrgStore } from "@/shared/stores/org-store";

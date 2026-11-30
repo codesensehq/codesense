@@ -46,7 +46,7 @@ beforeEach(() => {
   setDynamicShortcutActions([
     command("archive", "Archive thread", "CmdOrCtrl+B"),
     command("hide", "Hide thread", "CmdOrCtrl+H"),
-    command("next", "Next thread", "CmdOrCtrl+Alt+Shift+N"),
+    command("next", "Next thread", "CmdOrCtrl+Alt+Shift+K"),
   ]);
 });
 afterEach(() => {
@@ -68,7 +68,7 @@ describe("dashboard commands in Settings → Shortcuts", () => {
     expect(screen.getByTestId(`shortcut-row-${INBOX}/hide-note`)).toHaveTextContent(
       "Inbox asked for ⌘H. macOS uses ⌘H for Hide, so pick another with Edit.",
     );
-    expect(screen.getByTestId(`shortcut-row-${INBOX}/next-current`)).toHaveTextContent("⌘⇧⌥N");
+    expect(screen.getByTestId(`shortcut-row-${INBOX}/next-current`)).toHaveTextContent("⌘⇧⌥K");
     const order = [...document.querySelectorAll("[data-testid]")].map((e) =>
       e.getAttribute("data-testid"),
     );

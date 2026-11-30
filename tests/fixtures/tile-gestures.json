@@ -665,32 +665,28 @@
     "gesture": "Split right",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "split-and-move"
+    "pending": true
   },
   {
     "id": "tile.splitDown",
     "gesture": "Split down",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "split-and-move"
+    "pending": true
   },
   {
     "id": "tile.moveTo",
-    "gesture": "Move a tile to another place",
+    "gesture": "Move a tab or tile from its menu",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "split-and-move"
+    "pending": true
   },
   {
     "id": "tile.pinnedEdge",
     "gesture": "Pin a tile to an edge",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "split-and-move"
+    "pending": true
   },
   {
     "id": "tab.rename",

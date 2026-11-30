@@ -14,12 +14,24 @@
  *
  * Each tab has its own menu, `menuOf(key)`: a right-click on a tab (or the menu key, Shift+F10,
  * on a focused tab) opens that tab's menu where it was asked for, and never changes the active
- * tab. ⋯ opens the active tab's. A menu whose tab leaves the bar closes with it.
+ * tab. ⋯ opens the tile's menu (`tileMenu`), else the active tab's. A menu whose tab leaves the
+ * bar closes with it.
  *
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
+ *
+ * With `newTabMenu`, + New tab opens that menu in a dialog anchored to it, its `aria-expanded`
+ * saying whether it is open: a click, Enter or Space asks for it (`onNewTab`, else it opens at
+ * once), and a second click closes it. Esc closes it and hands focus back to +; a pick leaves focus
+ * where the pick sends it.
+ *
+ * With `onRename`, a tab `canRename` allows edits its name in place: a double-click on its name, or
+ * a rename request for it (F2, its menu's Rename…; `requestTabRename`), opens the edit with the
+ * text selected. Return keeps the new name and Esc the old one, focus back on the tab; clicking
+ * away keeps it too.
  */
 import {
+  useEffect,
   useRef,
   useState,
   type KeyboardEvent,
@@ -46,7 +58,14 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { InfoTip } from "@/components/ui/tooltip";
+import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
+import {
+  takeTileTabMenuRequest,
+  useTileTabMenuRequest,
+} from "@/features/viewer/lib/tile-tab-menu-request";
+import { InlineRename } from "@/shared/components/inline-rename";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
@@ -74,8 +93,13 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
-  /** + New tab. Unset, the button is not drawn. */
+  /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
+   *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
+  /** + New tab's menu, drawn in a dialog anchored to the button while `newTabOpen`. */
+  newTabMenu?: ReactNode;
+  newTabOpen?: boolean;
+  onNewTabOpenChange?: (open: boolean) => void;
   /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
   identity?: ReactNode;
   /** The active tab's own controls, at the right before ⋯. */
@@ -83,6 +107,8 @@ export interface TileTabBarProps {
   /** A tab's menu items, for ⋯ (the active tab) and a right-click on any tab. Unset or
    *  empty for a key, that tab has no menu. */
   menuOf?: (key: string) => ReactNode;
+  /** The tile's own menu items, for ⋯ in place of the active tab's. */
+  tileMenu?: ReactNode;
   /** A tab's own id and its body's panel id. Unset, tabs name no panel. */
   idsOf?: (key: string) => { tab: string; panel: string };
   /** The tiles' drag: a press on a tab (its key) or on the bar's empty part (null, the tile).
@@ -93,6 +119,10 @@ export interface TileTabBarProps {
   dropGap?: number | null;
   /** The tab dragged along this bar, drawn lifted while it has a gap. */
   dragKey?: string | null;
+  /** Renames a tab's label. Unset, no tab renames, and the bar takes no rename request. */
+  onRename?: (key: string, name: string) => void;
+  /** Whether the tab `key` renames. Default every tab, with `onRename`. */
+  canRename?: (key: string) => boolean;
 }
 
 /** How far the tabs past a drop gap slide to open it. */
@@ -110,6 +140,9 @@ const KIND_ICONS: Record<TileKind, typeof FileText> = {
 };
 
 const ICON_SIZE = 12;
+
+const PLUS =
+  "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
@@ -135,15 +168,24 @@ export function TileTabBar({
   onSelect,
   onClose,
   onNewTab,
+  newTabMenu,
+  newTabOpen = false,
+  onNewTabOpenChange,
   identity,
   controls,
   menuOf,
+  tileMenu,
   idsOf,
   onDragPress,
   dropGap = null,
   dragKey = null,
+  onRename,
+  canRename = () => true,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
+  const plusRef = useRef<HTMLButtonElement>(null);
+  // Esc hands focus back to +; a pick or a click away leaves it where it went.
+  const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // A gap beside the dragged tab's own place moves nothing, so nothing slides.
@@ -158,7 +200,7 @@ export function TileTabBar({
     : (tabs[activeIdx]?.key ?? tabs[0]?.key);
   const active = tabs[activeIdx];
   const activeName = active ? (active.fullName ?? active.name) : "";
-  const menu = active && menuOf?.(active.key);
+  const menu = tileMenu ?? (active && menuOf?.(active.key));
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // A menu whose tab has left the bar is forgotten, so it does not come back with the tab.
@@ -167,6 +209,74 @@ export function TileTabBar({
     tabMenu && allTabs.some((t) => t.key === tabMenu.key) && menuOf?.(tabMenu.key);
   const openTabMenu = (key: string, x: number, y: number) => {
     if (menuOf?.(key)) setTabMenu({ key, x, y });
+  };
+
+  // The tab whose name is being edited; the edit hands focus back to its tab after Return or Esc.
+  const [editingKey, setEditingKey] = useState<string | null>(null);
+  const editingRef = useRef<string | null>(null);
+  editingRef.current = editingKey;
+  const [refocusKey, setRefocusKey] = useState<string | null>(null);
+  const renames = (key: string) => !!onRename && canRename(key);
+  const startRename = (key: string) => {
+    if (renames(key)) setEditingKey(key);
+  };
+  const endRename = (key: string, refocus: boolean) => {
+    setEditingKey((current) => (current === key ? null : current));
+    if (refocus) setRefocusKey(key);
+  };
+  useEffect(() => {
+    if (refocusKey === null) return;
+    setRefocusKey(null);
+    pillRefs.current[tabs.findIndex((t) => t.key === refocusKey)]?.focus();
+  }, [refocusKey, tabs]);
+  // A rename request (F2, a menu's Rename…) for a tab of this bar opens its edit, once.
+  const tabKeys = allTabs.map((t) => t.key).join("\n");
+  const takesRenames = !!onRename;
+  useEffect(() => {
+    if (!takesRenames) return;
+    const keys = new Set(tabKeys.split("\n"));
+    const take = ({ request }: ReturnType<typeof useTabRenameRequestStore.getState>) => {
+      if (!request || !keys.has(request.tabId)) return;
+      useTabRenameRequestStore.setState({ request: null });
+      // From a menu row: the edit opens once the menu has closed, or the menu's focus trap
+      // would take focus straight back out of it.
+      if (menuOpenRef.current) pendingRenameRef.current = request.tabId;
+      else startRename(request.tabId);
+    };
+    take(useTabRenameRequestStore.getState());
+    return useTabRenameRequestStore.subscribe(take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `startRename` reads this render's props
+  }, [tabKeys, takesRenames]);
+  // A tab menu request (the palette's Move Tab to…) for a tab of this bar opens that tab's menu
+  // under it, once.
+  const takesMenus = !!menuOf;
+  useEffect(() => {
+    if (!takesMenus) return;
+    const keys = new Set(tabKeys.split("\n"));
+    const take = () => {
+      const key = takeTileTabMenuRequest(keys);
+      if (key === null) return;
+      const pill = pillRefs.current[tabs.findIndex((t) => t.key === key)];
+      const rect = pill?.getBoundingClientRect();
+      openTabMenu(key, rect?.left ?? 0, rect?.bottom ?? 0);
+    };
+    take();
+    return useTileTabMenuRequest.subscribe(take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `openTabMenu` reads this render's props
+  }, [tabKeys, takesMenus]);
+  // A menu closing hands focus back to what opened it, unless one of its rows asked for a rename:
+  // that edit opens now and takes focus.
+  const menuOpenRef = useRef(false);
+  const [moreOpen, setMoreOpen] = useState(false);
+  menuOpenRef.current = !!tabMenuItems || moreOpen;
+  const pendingRenameRef = useRef<string | null>(null);
+  const keepRenameFocus = (e: Event) => {
+    const pending = pendingRenameRef.current;
+    pendingRenameRef.current = null;
+    if (pending !== null && renames(pending)) {
+      e.preventDefault();
+      startRename(pending);
+    } else if (editingRef.current !== null) e.preventDefault();
   };
 
   const onPillKeyDown = (e: KeyboardEvent<HTMLButtonElement>, tab: TileTab, idx: number) => {
@@ -210,6 +320,8 @@ export function TileTabBar({
       // tile from its empty part), never the drag of a tile around it.
       onPointerDown={(e) => {
         e.stopPropagation();
+        // A press in a menu drawn from the bar (out of it, in a portal) is the menu's.
+        if (!e.currentTarget.contains(e.target as Node)) return;
         const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
@@ -240,12 +352,20 @@ export function TileTabBar({
                 dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""
               }`}
             >
+              {editingKey === tab.key && (
+                <RenameField
+                  name={tab.name}
+                  onRename={(name) => onRename?.(tab.key, name)}
+                  onEnd={(refocus) => endRename(tab.key, refocus)}
+                />
+              )}
               <button
                 ref={(el) => {
                   pillRefs.current[idx] = el;
                 }}
                 type="button"
                 role="tab"
+                hidden={editingKey === tab.key}
                 id={ids?.tab}
                 aria-controls={ids?.panel}
                 aria-selected={isActive}
@@ -282,6 +402,14 @@ export function TileTabBar({
                   data-tile-tab-name=""
                   text={fit.folders ? tab.name : leafName(tab.name)}
                   className="min-w-0"
+                  onDoubleClick={
+                    renames(tab.key)
+                      ? (e) => {
+                          e.stopPropagation();
+                          startRename(tab.key);
+                        }
+                      : undefined
+                  }
                 />
                 {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
                 {tab.chip && (
@@ -338,23 +466,70 @@ export function TileTabBar({
               style={{ left: tabMenu.x, top: tabMenu.y }}
             />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" data-tile-tab-menu={tabMenu.key}>
+          <DropdownMenuContent
+            align="start"
+            data-tile-tab-menu={tabMenu.key}
+            onCloseAutoFocus={keepRenameFocus}
+          >
             {tabMenuItems}
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {onNewTab && (
-        <InfoTip label="New tab" side="top">
-          <button
-            type="button"
-            aria-label="New tab"
-            aria-haspopup="dialog"
-            onClick={onNewTab}
-            className="mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+      {newTabMenu ? (
+        <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
+          <InfoTip label="New tab" side="top">
+            <PopoverAnchor asChild>
+              <button
+                ref={plusRef}
+                type="button"
+                aria-label="New tab"
+                aria-haspopup="dialog"
+                aria-expanded={newTabOpen}
+                onClick={() => {
+                  if (newTabOpen) onNewTabOpenChange?.(false);
+                  else if (onNewTab) onNewTab();
+                  else onNewTabOpenChange?.(true);
+                }}
+                className={PLUS}
+              >
+                <Plus size={ICON_SIZE} />
+              </button>
+            </PopoverAnchor>
+          </InfoTip>
+          <PopoverContent
+            align="start"
+            aria-label="New tab in this tile"
+            className="w-60 gap-0 p-1"
+            // A press on + itself toggles the menu shut through its click.
+            onInteractOutside={(e) => {
+              if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
+            }}
+            onEscapeKeyDown={() => {
+              newTabEscRef.current = true;
+            }}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (newTabEscRef.current) plusRef.current?.focus();
+              newTabEscRef.current = false;
+            }}
           >
-            <Plus size={ICON_SIZE} />
-          </button>
-        </InfoTip>
+            {newTabMenu}
+          </PopoverContent>
+        </Popover>
+      ) : (
+        onNewTab && (
+          <InfoTip label="New tab" side="top">
+            <button
+              type="button"
+              aria-label="New tab"
+              aria-haspopup="dialog"
+              onClick={onNewTab}
+              className={PLUS}
+            >
+              <Plus size={ICON_SIZE} />
+            </button>
+          </InfoTip>
+        )
       )}
       {identity && (
         <span
@@ -370,7 +545,7 @@ export function TileTabBar({
       >
         {controls}
         {menu && (
-          <DropdownMenu>
+          <DropdownMenu open={moreOpen} onOpenChange={setMoreOpen}>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
@@ -380,7 +555,9 @@ export function TileTabBar({
                 <MoreHorizontal size={ICON_SIZE} />
               </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">{menu}</DropdownMenuContent>
+            <DropdownMenuContent align="end" onCloseAutoFocus={keepRenameFocus}>
+              {menu}
+            </DropdownMenuContent>
           </DropdownMenu>
         )}
         {active && (
@@ -395,6 +572,40 @@ export function TileTabBar({
         )}
       </div>
     </div>
+  );
+}
+
+/** A tab's name being edited, in the tab's place: Return keeps it and Esc the old one, each handing
+ *  focus back to the tab (`onEnd(true)`); clicking away keeps it and leaves focus where it went. */
+function RenameField({
+  name,
+  onRename,
+  onEnd,
+}: {
+  name: string;
+  onRename(name: string): void;
+  onEnd(refocus: boolean): void;
+}) {
+  const byKey = useRef(false);
+  return (
+    <span
+      className="mx-0.5 mb-0.5 flex h-6 min-w-0 items-center pl-2.5 pr-2 text-xs"
+      onKeyDownCapture={(e) => {
+        if (e.key === "Enter" || e.key === "Escape") byKey.current = true;
+      }}
+      onPointerDown={(e) => e.stopPropagation()}
+    >
+      <InlineRename
+        value={name}
+        ariaLabel="Tab name"
+        className="w-full min-w-[40px] bg-transparent text-xs text-inherit outline-none"
+        onSubmit={(next) => {
+          onRename(next);
+          onEnd(byKey.current);
+        }}
+        onCancel={() => onEnd(byKey.current)}
+      />
+    </span>
   );
 }
 

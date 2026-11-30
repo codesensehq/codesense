@@ -76,6 +76,7 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import {
+  actingTabTileOf,
   closeFocusedTab,
   commitTileLayout,
   focusedTileOf,
@@ -338,6 +339,29 @@ describe("the surface other tile ops build on", () => {
     useViewerStore.setState({ foregroundLayout: {} as never });
     refetchTestLayout();
     expect(focusedTileOf(TEAM)).toBeNull();
+  });
+
+  it("names the tile a palette action acts on: the focused one, else the last focused tile", () => {
+    seed(TREE, PLAN);
+    useTileFocus.getState().focusTile(TEAM, BOARD);
+    expect(actingTabTileOf(TEAM)).toBe(BOARD);
+    // Focus goes to the palette: the tile focused last, past a workspace focused since.
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    useTileFocus.getState().blurTiles(TEAM);
+    expect(actingTabTileOf(TEAM)).toBe(BOARD);
+    // A tile that has left the tree is not it.
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: { kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf(PLAN)] },
+        },
+      } as never,
+    });
+    refetchTestLayout();
+    expect(actingTabTileOf(TEAM)).toBe(PLAN);
+    useTileFocus.setState({ byTeam: {} });
+    expect(actingTabTileOf(TEAM)).toBeNull();
   });
 
   it("commits a layout once and records it under the layout undo key", () => {
