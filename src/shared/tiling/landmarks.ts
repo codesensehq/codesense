@@ -85,10 +85,11 @@ function isShown(el: HTMLElement): boolean {
   );
 }
 
-/** Focuses where focus last was in `region`, else `region` itself; false if neither took it. */
+/** Focuses where focus last was in `region`, else `region` itself; false if neither took it.
+ *  A last focus that a stop registered since inside `region` holds is that stop's, not this. */
 function enter(region: HTMLElement): boolean {
   const last = lastFocus.get(region);
-  if (last instanceof HTMLElement && region.contains(last) && !last.closest("[inert]")) {
+  if (last instanceof HTMLElement && innermostOf(last) === region && !last.closest("[inert]")) {
     last.focus();
     if (document.activeElement === last) return true;
   }

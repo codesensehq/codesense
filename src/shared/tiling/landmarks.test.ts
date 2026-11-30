@@ -95,6 +95,19 @@ describe("the F6 landmarks", () => {
     expect(document.activeElement).toBe(buttonOf(tiles));
   });
 
+  it("never enters a stop at a focus that a stop registered since inside it holds", () => {
+    region("title-bar");
+    const cli = region("cli");
+    // Focus lands in the tiles before they register as a stop of their own.
+    const tiles = cli.appendChild(document.createElement("div"));
+    tiles.dataset.stop = "tiles";
+    tiles.appendChild(document.createElement("button")).textContent = "tiles";
+    buttonOf(tiles).focus();
+    unregisters.push(registerLandmark("tiles", tiles));
+    focusLandmark(1);
+    expect(document.activeElement).toBe(cli);
+  });
+
   it("does nothing with no stop registered", () => {
     expect(focusLandmark(1)).toBe(false);
   });
