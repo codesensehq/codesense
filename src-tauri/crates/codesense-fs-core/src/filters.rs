@@ -163,7 +163,7 @@ pub fn is_secret_path(logical_name: &str) -> bool {
 /// entry name, so the decision is uniform at every level — the frontend expands
 /// the tree by re-listing per directory (a listing covers a single level; it
 /// does not recurse).
-pub(crate) fn is_hidden_from_listing(name: &str) -> bool {
+pub fn is_hidden_from_listing(name: &str) -> bool {
     is_ignored(name)            // .DS_Store, *.swp, .gitkeep
         || is_secret_path(name) // .env*, .npmrc, id_rsa, *.pem, credentials
         || is_vcs_metadata_dir(name) // .git, .hg, .svn

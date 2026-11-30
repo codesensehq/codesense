@@ -188,6 +188,12 @@ world boots unchanged:
   folders (`area-NN/group-N/file-NNNNN.md`). The case times the nav's first
   paint of a file row from the tree scan's answer, then opens every folder and
   wheels from the first file to the last, timing each step.
+- `?perf=nav100k`: a team whose content tree is exactly 100,000 files in the
+  scan scale harness's measured mix (flat `reviews/findings`, `reviews/rounds`
+  and `reviews/notes` folders of 42,000, 32,000 and 9,000 files, 4,000 stories
+  in epics of 20, a `docs/area-big` folder of 1,000 and docs folders of 50).
+  The case times the nav's first paint with only the largest folder open, then
+  times a fixed 100 wheel steps down that folder.
 
 | Key                             | Unit | What it measures                                              |
 | ------------------------------- | ---- | ------------------------------------------------------------- |
@@ -197,6 +203,8 @@ world boots unchanged:
 | `footprint_12_tiles_webcontent` | MiB  | `footprint` of the same process (macOS only)                  |
 | `nav_first_paint`               | ms   | Tree scan answered to the first frame that shows a file row   |
 | `nav_scroll`                    | ms   | Wheel event to the first frame the list has moved, per step   |
+| `nav_100k_first_paint`          | ms   | The same first paint in the 100,000-file nav                  |
+| `nav_100k_scroll`               | ms   | The same per-step scroll, p95 over 100 steps in the 100k nav  |
 
 Each sample's end state records what the run saw: frame count, worst frame and
 idle frame rate for the fps keys, the WebContent process count for memory, rows
