@@ -1044,6 +1044,43 @@ fn boot_locked(locked: &mut Locked<'_>) {
 
 // ── Main's state applied: the re-send ────────────────────────────────────────────────────
 
+/// An entry still returning to `main`, as `window_returning` answers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Owed {
+    pub seq: u64,
+    pub key: ItemKey,
+}
+
+/// The active section's `returning` entries, under the registry's lock: the only seqs `main`
+/// may confirm, each for its own key, whatever a `window:items-returned` event claims. Empty
+/// with no data dir or profile, or when the file does not read. Writes nothing.
+pub fn returning_entries(registry: &WindowRegistry) -> Vec<Owed> {
+    let locked = WindowRegistry::locked(registry);
+    let sink = Locked::sink(&locked);
+    let sink = &*sink;
+    let (Some(dir), Some(principal)) = (PersistSink::state_dir(sink), PersistSink::principal(sink))
+    else {
+        return Vec::new();
+    };
+    let (file, _) = read_windows_file(&dir);
+    let mut owed = Vec::new();
+    if let Some(Slot::Read(section)) = BTreeMap::get(&file.profiles, Principal::as_str(&principal))
+    {
+        for entry in &section.returning {
+            if let Slot::Read(entry) = entry {
+                Vec::push(
+                    &mut owed,
+                    Owed {
+                        seq: entry.seq,
+                        key: entry.key.clone(),
+                    },
+                );
+            }
+        }
+    }
+    owed
+}
+
 /// The answer to `window_main_state_applied`: notices for `main` to show, each once.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct MainStateApplied {
@@ -2593,6 +2630,32 @@ mod writer {
         let (reg, rec) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
         commit(&rec, &reg, "pane-1", &a, MAIN_LABEL);
         assert_eq!(seqs(&sink.file(), "A"), vec![7, 8]);
+    }
+
+    #[test]
+    fn returning_entries_names_each_seq_with_its_key_and_writes_nothing() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let mut file = file_of(
+            6,
+            serde_json::json!({
+                "A": section(&[], &[(5, a.clone()), (6, b.clone())]),
+                "B": section(&[], &[(4, tab("c.md"))]),
+            }),
+        );
+        let returning = file["profiles"]["A"]["returning"].as_array_mut().unwrap();
+        Vec::push(returning, serde_json::json!({ "seq": 2, "key": 42 }));
+        sink.put(WINDOWS_FILE, &file);
+        let (reg, _) = reg(&sink, &[]);
+        let n = sink.write_count();
+        assert_eq!(
+            returning_entries(&reg),
+            vec![Owed { seq: 5, key: a }, Owed { seq: 6, key: b }],
+            "the active section's parsed entries only"
+        );
+        assert_eq!(sink.write_count(), n);
+        *sink.principal.lock().unwrap() = None;
+        assert!(Vec::is_empty(&returning_entries(&reg)));
     }
 
     #[test]

@@ -13,6 +13,7 @@ vi.mock("@/tauri/commands", () => ({
   windowMainStateApplied: vi.fn(),
   windowReady: vi.fn().mockResolvedValue(undefined),
   windowConfirmMainFlush: vi.fn().mockResolvedValue(undefined),
+  windowReturning: vi.fn().mockResolvedValue([]),
 }));
 
 import { logger } from "@/shared/lib/logger";
@@ -25,6 +26,7 @@ import {
   windowGetSlice,
   windowMainStateApplied,
   windowReady,
+  windowReturning,
 } from "@/tauri/commands";
 
 import {
@@ -34,7 +36,11 @@ import {
   takeAppliedSeqs,
 } from "./boot-return";
 import { itemKeyForTab, type ItemKey } from "./item-key";
-import { applyReturnedItems, resetWaitingItemsForTests } from "./items-returned";
+import {
+  applyReturnedItems,
+  receiveItemsReturned,
+  resetWaitingItemsForTests,
+} from "./items-returned";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 
 const applied = vi.mocked(windowMainStateApplied);
@@ -323,5 +329,54 @@ describe("returned items reach main through its load and its applied report", ()
     expect(tabs(DOCS)).toEqual([C_DOC]);
     await flush();
     expect(confirm.mock.calls).toEqual([[[14]], [[15]]]);
+  });
+  describe("an event's seqs are claims the journal checks", () => {
+    const returning = vi.mocked(windowReturning);
+    beforeEach(() => {
+      returning.mockReset().mockResolvedValue([]);
+      useViewerStore.setState({ openTabs: {}, activeTab: {} });
+    });
+
+    it("a journal seq named for another item is not confirmed, and the real entry still reopens", async () => {
+      returning.mockResolvedValue([{ seq: 9, key: B }]);
+      // Any window can send this: seq 9 is B's, the event names A.
+      await receiveItemsReturned({ items: [A], reason: "close", seqs: [9] });
+      expect(tabs(GENERAL)).toEqual([A_DOC]);
+      await flush();
+      expect(confirm).not.toHaveBeenCalled();
+      await receiveItemsReturned({ items: [B], reason: "boot", seqs: [9] });
+      expect(tabs(DOCS)).toEqual([B_DOC]);
+      await flush();
+      expect(confirm.mock.calls).toEqual([[[9]]]);
+    });
+
+    it("a removed_team naming a real entry whose team main still lists is not confirmed", async () => {
+      returning.mockResolvedValue([{ seq: 9, key: B }]);
+      await receiveItemsReturned({ items: [B], reason: "removed_team", seqs: [9] });
+      expect(tabs(DOCS)).toEqual([]);
+      await flush();
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("a seq the journal does not hold is not confirmed, and the item still opens", async () => {
+      await receiveItemsReturned({ items: [B], reason: "move", seqs: [12] });
+      expect(tabs(DOCS)).toEqual([B_DOC]);
+      await flush();
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("a failed journal read keeps no seq", async () => {
+      returning.mockRejectedValue(new Error("registry gone"));
+      await receiveItemsReturned({ items: [B], reason: "move", seqs: [12] });
+      expect(tabs(DOCS)).toEqual([B_DOC]);
+      await flush();
+      expect(confirm).not.toHaveBeenCalled();
+    });
+
+    it("an event with no seqs reads nothing", async () => {
+      await receiveItemsReturned({ items: [B], reason: "move", seqs: [null] });
+      expect(returning).not.toHaveBeenCalled();
+      expect(tabs(DOCS)).toEqual([B_DOC]);
+    });
   });
 });

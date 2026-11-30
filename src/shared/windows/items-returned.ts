@@ -16,8 +16,11 @@
  *
  * An item's journal seq (`boot-return.ts`) is marked applied once the item is open in
  * `main` (its open returned, now or from the queue) or can never open again (its team was
- * removed). Every other item stays outstanding: the registry re-sends it on each
- * `window_main_state_applied`, and its notice shows once per launch.
+ * removed, and `main` sees it gone). Every other item stays outstanding: the registry re-sends
+ * it on each `window_main_state_applied`, and its notice shows once per launch.
+ *
+ * Any window can send `main` that event, so an event's seqs are claims: `main` keeps a seq
+ * only when the registry's journal (`windowReturning`) holds it for that same item.
  */
 import { toast } from "sonner";
 
@@ -26,6 +29,7 @@ import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { windowReturning } from "@/tauri/commands";
 
 import { firstNoticeOf, markSeqApplied } from "./boot-return";
 import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
@@ -168,7 +172,8 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
     const seq = seqs[i] ?? null;
     if (reason === "removed_team") {
       removed.push(key);
-      applySeq(seq);
+      // The reason is the event's word: the seq goes only once `main` sees the team gone too.
+      if (teamIsGone(key)) applySeq(seq);
     } else if (!KNOWN_KINDS.has(key.kind)) {
       // A move shows no notice, so it leaves the notice for the next time the item is sent.
       if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
@@ -184,4 +189,35 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
   }
   noticeRemoved(removed);
   noticeUnavailable(unavailable);
+}
+
+/** Each seq of `event` the journal holds for that same item; any other is dropped, its item
+ *  applied with no seq. A failed read keeps none. */
+async function withJournalSeqs(event: ItemsReturned): Promise<ItemsReturned> {
+  if (event.seqs.every((seq) => seq === null)) return event;
+  let journal = new Map<number, string>();
+  try {
+    journal = new Map(
+      (await windowReturning()).map(({ seq, key }) => [seq, canonicalItemKey(key)]),
+    );
+  } catch (e) {
+    logger.warn("windows", `returned items' seqs not checked: ${String(e)}`);
+  }
+  const seqs = event.items.map((key, i) => {
+    const seq = event.seqs[i] ?? null;
+    return seq !== null && journal.get(seq) === canonicalItemKey(key) ? seq : null;
+  });
+  return { ...event, seqs };
+}
+
+// Each event applies after the one before it.
+let received: Promise<void> = Promise.resolve();
+
+/** `window:items-returned` as `main` hears it: its seqs checked against the journal, then
+ *  applied, in the order the events came. */
+export function receiveItemsReturned(event: ItemsReturned): Promise<void> {
+  received = received
+    .then(async () => applyReturnedItems(await withJournalSeqs(event)))
+    .catch((e: unknown) => logger.warn("windows", `returned items not applied: ${String(e)}`));
+  return received;
 }

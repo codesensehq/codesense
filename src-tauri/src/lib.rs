@@ -1916,6 +1916,7 @@ pub fn run() {
             windows::commands::window_set_layout,
             windows::commands::window_focus_owner,
             windows::commands::window_main_state_applied,
+            windows::commands::window_returning,
             windows::commands::window_confirm_main_flush,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,

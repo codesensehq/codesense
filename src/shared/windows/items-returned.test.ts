@@ -37,6 +37,12 @@ const tabs = (teamKey: string) =>
 const apply = ({ items, reason }: Omit<ItemsReturned, "seqs">) =>
   applyReturnedItems({ items, reason, seqs: items.map(() => null) });
 
+/** The docs team as main sees it once it was removed: gone from its org. */
+const removeDocs = () =>
+  useOrgStore.setState({
+    orgs: useOrgStore.getState().orgs.map((org) => ({ ...org, teams: [team("general")] })),
+  });
+
 const notices = vi.spyOn(toast, "info").mockImplementation(() => "");
 const warns = vi.spyOn(logger, "warn").mockImplementation(() => {});
 
@@ -245,10 +251,17 @@ describe("outcomes: what an item's seq does", () => {
   const notReady = () => useOrgStore.setState({ orgs: [], discoveryComplete: false });
 
   it("outcome_removed_team_confirms", () => {
+    removeDocs();
     applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices.mock.calls).toEqual([["Closed 1 item of docs: the team was removed"]]);
     expect(takeAppliedSeqs()).toEqual([3]);
+  });
+
+  it("a removed_team for a team main still lists leaves its seq outstanding", () => {
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
+    expect(tabs(ORIGIN)).toEqual([]);
+    expect(takeAppliedSeqs()).toEqual([]);
   });
 
   it.todo("outcome_removed_workspace_confirms: once main hears a workspace was removed");
@@ -355,6 +368,7 @@ describe("a confirming outcome schedules the save that confirms it", () => {
   });
 
   it("an item closed with its removed team, which changes no state, schedules a save", () => {
+    removeDocs();
     applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [13] });
     expect(takeAppliedSeqs()).toEqual([13]);
     expect(persistState).toHaveBeenCalledTimes(1);
