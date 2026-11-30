@@ -66,10 +66,7 @@ export function usePinnedEdgeShown(): boolean | null {
   useEffect(() => {
     if (!isMainWindow()) return;
     let live = true;
-    void Promise.resolve()
-      .then(tilesEnabled)
-      .catch(() => false)
-      .then((on) => live && setShown(on));
+    void tilesEnabled().then((on) => live && setShown(on));
     return () => {
       live = false;
     };
@@ -91,6 +88,7 @@ function usePlacedAmong(teamKey: string, keys: readonly string[]): ReadonlySet<s
     return lines.join("\n");
   });
   const placed = useViewerStore((s) => {
+    if (keys.length === 0) return "";
     const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
     const tabs = held === "" ? [] : held.split("\n").map((line) => line.split("\t"));
     return keys
@@ -349,7 +347,8 @@ export function InboxTitleCount() {
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
   const inbox = org === null ? null : `inbox:${org}`;
-  const inboxKeys = useMemo(() => (inbox === null ? [] : [inbox]), [inbox]);
+  // Nothing is read while the edge does not show.
+  const inboxKeys = useMemo(() => (inbox === null || !shown ? [] : [inbox]), [inbox, shown]);
   const placed = usePlacedAmong(teamKey, inboxKeys);
   const pinned = usePinnedEdge((s) => inbox !== null && s.pins.includes(inbox));
   const away = shown && inbox !== null && !pinned && !placed.has(inbox);
