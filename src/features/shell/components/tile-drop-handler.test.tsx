@@ -18,9 +18,16 @@ import { leafWorkspaceIds, splitAt, type MosaicNode } from "@/shared/tiling/mosa
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import type { TileTarget } from "@/features/viewer/lib/tile-terminals";
+import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
-import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import { TILE_TAG } from "@/shared/lib/terminal-layout-projection";
+import {
+  installTerminalLayoutHarness,
+  refetchTestLayout,
+  seedTerminalTabs,
+  terminalHost,
+} from "@/test/terminal-layout-harness";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -71,6 +78,9 @@ import {
 } from "@/shared/stores/status-line-store";
 import {
   selectForegroundTileRoot,
+  selectHiddenTerminalTabs,
+  selectWorkspaceTabs,
+  selectWorkspaceKey,
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
@@ -576,6 +586,119 @@ describe("a terminal pressed in a workspace's panes", () => {
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, AGENT]);
     expect(terminals.toTray).not.toHaveBeenCalled();
     expect(lines().line?.text).toBe("Nothing to undo");
+  });
+
+  it("a shell's edge drop is recorded once its host has tagged it tiled, not before", async () => {
+    const SHELL = "sh-1";
+    seedTerminalTabs(TEAM, "w1", [SHELL, "sh-2"]);
+    refetchTestLayout();
+    // The open as the store makes it: the leaf is stored at once, and the shell's tile shows
+    // only once the host's tag lands, later.
+    terminals.open.mockImplementation((teamKey: string, _ref: unknown, to: TileTarget) => {
+      if (!("beside" in to)) throw new Error("an edge");
+      const stored = s().foregroundLayout[teamKey]!.root!;
+      s().commitForegroundTileTree(teamKey, splitAt(stored, to.beside, to.axis, to.side, SHELL), {
+        gesture: "tile.dragSplit",
+      });
+      setTimeout(() => {
+        terminalHost().setTags(SHELL, { [TILE_TAG]: "w1" });
+        terminalHost().placeTab(SHELL, selectWorkspaceKey(s(), TEAM, "w1"), "background");
+        refetchTestLayout();
+      });
+      return { status: "opened", key: SHELL };
+    });
+    await startTileDrag({
+      teamKey: TEAM,
+      source: { kind: "terminal", cell: "w1", key: SHELL },
+      pointerId: 1,
+      x: CAPTION[0],
+      y: CAPTION[1],
+      bar: null,
+      name: "zsh",
+    });
+    pointer("pointermove", ...PLAN_RIGHT);
+    drop(...PLAN_RIGHT);
+    // Not shown yet: nothing is recorded or posted.
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+    await vi.waitFor(() => expect(undoPosts()).toHaveLength(1));
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, SHELL]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lines().line?.text).toBe(`Moved zsh to ${name(PLAN)}, right`);
+    // Its Undo applies: the layout goes back, the shell to its tray.
+    runStatusLineAction(lines().line!.id);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(terminals.toTray).toHaveBeenCalledWith({ teamKey: TEAM, tabId: SHELL });
+  });
+
+  it("is cancelled by the dragged terminal ending: nothing opens or is recorded", async () => {
+    const SHELL = "sh-1";
+    seedTerminalTabs(TEAM, "w1", [SHELL, "sh-2"]);
+    refetchTestLayout();
+    await startTileDrag({
+      teamKey: TEAM,
+      source: { kind: "terminal", cell: "w1", key: SHELL },
+      pointerId: 1,
+      x: CAPTION[0],
+      y: CAPTION[1],
+      bar: null,
+      name: "zsh",
+    });
+    pointer("pointermove", ...PLAN_RIGHT);
+    expect(getTileDragView()?.zone).toMatchObject({ tileId: PLAN, side: "right" });
+    terminalHost().closeTab(SHELL, "kill");
+    refetchTestLayout();
+    expect(getTileDragView()).toBeNull();
+    expect(lines().held).toBe(false);
+    drop(...PLAN_RIGHT);
+    expect(terminals.open).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+  });
+
+  it("a workspace's only terminal, on that workspace's edge: Undo reopens it, the terminal Hidden", async () => {
+    const SHELL = "sh-1";
+    const W1_RIGHT: [number, number] = [1190, 300];
+    seedTerminalTabs(TEAM, "w1", [SHELL]);
+    refetchTestLayout();
+    // The real open and return, over the test terminal host.
+    const real = await vi.importActual<typeof import("@/features/viewer/lib/tile-terminals")>(
+      "@/features/viewer/lib/tile-terminals",
+    );
+    terminals.open.mockImplementation(real.openTerminalInTile);
+    terminals.toTray.mockImplementation(real.returnToTray);
+    __setHostDrawsWorkspaceLeavesForTest(true);
+    try {
+      await startTileDrag({
+        teamKey: TEAM,
+        source: { kind: "terminal", cell: "w1", key: SHELL },
+        pointerId: 1,
+        x: CAPTION[0],
+        y: CAPTION[1],
+        bar: null,
+        name: "zsh",
+      });
+      pointer("pointermove", ...W1_RIGHT);
+      expect(getTileDragView()?.zone).toMatchObject({ tileId: "w1", side: "right" });
+      drop(...W1_RIGHT);
+      // Its workspace is minimized, and its tile is where it was dropped.
+      await vi.waitFor(() => expect(undoPosts()).toHaveLength(1));
+      expect(s().softClosedWorkspaces[TEAM]?.w1).toBeTruthy();
+      expect(leafWorkspaceIds(tree())).toEqual([SHELL, BOARD, PLAN]);
+      expect(lines().line?.text).toBe("Moved zsh to w1, right");
+      // Undo: the layout goes back, the workspace opens again, the shell is in its Hidden tabs.
+      runStatusLineAction(lines().line!.id);
+      await vi.waitFor(() =>
+        expect(selectHiddenTerminalTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual([SHELL]),
+      );
+      expect(s().softClosedWorkspaces[TEAM]?.w1).toBeFalsy();
+      expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+      expect(selectWorkspaceTabs(s(), TEAM, "w1")).toEqual([]);
+      expect(terminalHost().contains(SHELL)).toBe(true);
+    } finally {
+      __setHostDrawsWorkspaceLeavesForTest(false);
+    }
   });
 
   it("offers no workspace's centre: a workspace's terminals are its own", async () => {
