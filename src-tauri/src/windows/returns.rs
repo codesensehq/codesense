@@ -46,12 +46,7 @@ pub fn return_by_kind_locked(
     items: &[ItemKey],
     reason: ReturnReason,
 ) {
-    // Until the registry carries a shell flag, a shell window's keys return like any other.
-    for key in items {
-        if let Err(e) = Locked::reassign_item(locked, host, key, MAIN_LABEL) {
-            log::warn!(target: "windows", "{} not returned: {e}", ItemKey::canonical(key));
-        }
-    }
+    transfer_to_main(host, locked, items);
     let seqs: Vec<Option<u64>> = if reason == ReturnReason::Boot {
         persist::returning_seqs(locked, items)
     } else {
@@ -69,6 +64,33 @@ pub fn return_by_kind_locked(
         ITEMS_RETURNED_EVENT,
         serde_json::json!({ "items": items, "reason": reason, "seqs": seqs }),
     );
+}
+
+/// The re-send of the entries still returning, under the held lock: `items` with the seqs the
+/// caller read with them, one each, as one `window:items-returned {reason: boot}`. Nothing is
+/// journaled or read.
+pub fn resend_locked(
+    host: &impl MoveHost,
+    locked: &mut Locked<'_>,
+    items: &[ItemKey],
+    seqs: &[u64],
+) {
+    transfer_to_main(host, locked, items);
+    MoveHost::send_event(
+        host,
+        MAIN_LABEL,
+        ITEMS_RETURNED_EVENT,
+        serde_json::json!({ "items": items, "reason": ReturnReason::Boot, "seqs": seqs }),
+    );
+}
+
+fn transfer_to_main(host: &impl MoveHost, locked: &mut Locked<'_>, items: &[ItemKey]) {
+    // Until the registry carries a shell flag, a shell window's keys return like any other.
+    for key in items {
+        if let Err(e) = Locked::reassign_item(locked, host, key, MAIN_LABEL) {
+            log::warn!(target: "windows", "{} not returned: {e}", ItemKey::canonical(key));
+        }
+    }
 }
 
 /// [`return_by_kind_locked`] under the registry's lock, for a caller that removes no window.
