@@ -265,7 +265,7 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
-  // A workspace draws its own bar and tabs; its frame draws only the focus chrome.
+  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
   if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
   return (
     <TileSizeProvider tileKey={tileKey}>

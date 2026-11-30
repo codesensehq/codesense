@@ -45,8 +45,8 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
-/** A tile that draws its own bar (a workspace's strip, marked `data-tile-bar`) in the frame that
- *  draws the focus edge, tint and underline while it is the focused tile. */
+/** A workspace tile in the frame that draws its focus edge while it is the focused tile: the
+ *  edge only (a workspace tile has no tab bar). */
 export function TileFocusFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
