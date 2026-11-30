@@ -115,8 +115,11 @@ describe("rename in place on a tile tab", () => {
     expect(screen.queryByRole("menu")).toBeNull();
     fireEvent.contextMenu(screen.getByRole("tab", { name: "Terminal 2" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /Rename…/ }));
-    expect(field().value).toBe("Terminal 2");
+    // The edit opens once the menu has closed, with focus in it.
+    const input = (await screen.findByRole("textbox", { name: "Tab name" })) as HTMLInputElement;
+    expect(input.value).toBe("Terminal 2");
     await act(async () => new Promise((r) => setTimeout(r, 0)));
     expect(document.activeElement).toBe(field());
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 });

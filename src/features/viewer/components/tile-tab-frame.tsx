@@ -32,6 +32,9 @@ export interface TileTabsView {
   menuOf?(key: string, cell: string): ReactNode;
   /** A tile's ⋯ menu items, by its cell. */
   tileMenuOf?(cell: string): ReactNode;
+  /** Renames a tab's label in place (a shell's or an agent's, as `canRename` says). */
+  onRename?(cell: string, key: string, name: string): void;
+  canRename?(key: string): boolean;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
@@ -90,7 +93,10 @@ function CellFrame({
   const tabs = tabsOf(view.cells, cell);
   const dropGap = useTileDropGap(cell);
   const dragKey = useTileDragKey(cell);
-  const { onNewTab, onDragPress } = view;
+  const { onNewTab, onDragPress, onRename } = view;
+  // Each tab's body has a frame of its own; only the shown one's bar edits a name, so a rename
+  // request opens one edit.
+  const shown = tabs.active === tileKey;
   return (
     <div
       data-tile-frame={cell}
@@ -111,6 +117,8 @@ function CellFrame({
         onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
         dropGap={dropGap}
         dragKey={dragKey}
+        onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
+        canRename={view.canRename}
       />
       <div
         role="tabpanel"

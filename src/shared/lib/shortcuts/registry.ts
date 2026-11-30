@@ -80,6 +80,7 @@ import {
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
 import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
+import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
@@ -1237,6 +1238,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "F2",
     scope: "workspace",
     run: () => {
+      // With tiles on, a shell's or an agent's tile tab edits its name in place.
+      if (renameFocusedTileTab()) return;
       renameFocusedTab();
     },
   },

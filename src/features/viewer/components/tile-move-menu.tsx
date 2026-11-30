@@ -5,7 +5,8 @@
  * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
  * tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also do
  * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
- * move through `tile-menu-moves.ts`.
+ * move through `tile-menu-moves.ts`. A shell's or an agent's tab menu also has Rename…, which edits
+ * its name in place (`tile-tab-rename.ts`).
  */
 import { useId } from "react";
 
@@ -18,6 +19,8 @@ import {
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
+import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
+import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import {
   moveRowsOf,
   moveTileTab,
@@ -152,5 +155,23 @@ export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
         </>
       )}
     </>
+  );
+}
+
+/** A shell's or an agent's tab menu row Rename…, with its key (F2): the tab's name edits in place
+ *  in its bar. Nothing for any other kind. */
+export function TileTabRenameItem({ tabKey }: { tabKey: string }) {
+  const key = useEffectiveShortcut("viewer.rename-terminal-tab");
+  if (!canRenameTileTab(tabKey)) return null;
+  return (
+    <DropdownMenuItem
+      aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
+      onSelect={() => requestTabRename(tabKey)}
+    >
+      Rename…
+      {key && (
+        <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(key)}</DropdownMenuShortcut>
+      )}
+    </DropdownMenuItem>
   );
 }

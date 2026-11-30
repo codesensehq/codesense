@@ -17,7 +17,12 @@ import {
   HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
-import { TabMoveItems, TileMoveItems } from "@/features/viewer/components/tile-move-menu";
+import {
+  TabMoveItems,
+  TileMoveItems,
+  TileTabRenameItem,
+} from "@/features/viewer/components/tile-move-menu";
+import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
@@ -93,13 +98,19 @@ export function menuOfTab(key: string, teamKey: string): ReactNode {
 }
 
 /** A tab's right-click menu in `teamKey`'s tiles: its moves (Split Right, Split Down, Move to ▸),
- *  then its kind's own items. */
+ *  Rename… for a shell or an agent, then its kind's own items. */
 export function tabMenuOf(teamKey: string | null, cell: string, key: string): ReactNode {
   const own = menuOfTab(key, teamKey ?? "");
   if (!teamKey) return own;
   return (
     <>
       <TabMoveItems teamKey={teamKey} cell={cell} tabKey={key} />
+      {canRenameTileTab(key) && (
+        <>
+          <DropdownMenuSeparator />
+          <TileTabRenameItem tabKey={key} />
+        </>
+      )}
       {own && (
         <>
           <DropdownMenuSeparator />

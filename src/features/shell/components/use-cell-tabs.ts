@@ -6,19 +6,28 @@
  *
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
  * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
- * come from `cell-tab-parts.tsx`.
+ * come from `cell-tab-parts.tsx`. A shell's or an agent's tab shows its label and renames it in
+ * place (`tile-tab-rename.ts`).
  */
 import { createContext, useCallback, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
+import {
+  canRenameTileTab,
+  renameTileTab,
+  tileTabLabelOf,
+} from "@/features/viewer/lib/tile-tab-rename";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { TileTabsView } from "@/features/viewer/components/tile-tab-frame";
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   activateTab,
   closeTab,
@@ -54,6 +63,19 @@ export function useCellTabs(teamKey: string | null): {
   );
   const [badges, setBadges] = useState(NO_BADGES);
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
+  // A shell's or an agent's label, by key, for the tabs of every cell.
+  const rows = useInboxSessionsStore((s) => s.sessions);
+  const labels = useViewerStore(
+    useShallow((s) => {
+      const out: Record<string, string> = {};
+      for (const { keys } of cells.values())
+        for (const key of keys) {
+          const label = canRenameTileTab(key) ? tileTabLabelOf(s, key, rows) : null;
+          if (label) out[key] = label;
+        }
+      return out;
+    }),
+  );
   const reportBadge = useCallback((key: string, badge: DocBadge | null) => {
     setBadges((current) => {
       if (badge === null ? !current.has(key) : sameBadge(current.get(key), badge)) return current;
@@ -66,11 +88,17 @@ export function useCellTabs(teamKey: string | null): {
   const view = useMemo<TileTabsView>(
     () => ({
       cells,
-      describe: (key) =>
-        tabFaceOfKey(key, {
+      describe: (key) => {
+        const face = tabFaceOfKey(key, {
           onScreen: orgSlug && teamName ? { org: orgSlug, team: teamName } : null,
           badge: badges.get(key) ?? null,
-        }),
+        });
+        const label = labels[key];
+        if (!label || label === face.name) return face;
+        // A renamed agent keeps its own name in the tooltip.
+        const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
+        return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
+      },
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
       // A terminal's tab closes through the one tile close, which asks before it ends a shell.
       onClose: (cell, key) => {
@@ -85,6 +113,10 @@ export function useCellTabs(teamKey: string | null): {
       identityOf: identityOfTab,
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
+      canRename: canRenameTileTab,
+      onRename: (_cell, key, name) => {
+        if (teamKey) renameTileTab(teamKey, key, name, useInboxSessionsStore.getState().sessions);
+      },
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {
         if (!teamKey) return;
@@ -98,7 +130,7 @@ export function useCellTabs(teamKey: string | null): {
         });
       },
     }),
-    [cells, setCells, badges, orgSlug, teamName, teamKey],
+    [cells, setCells, badges, labels, orgSlug, teamName, teamKey],
   );
   return { view, reportBadge };
 }
