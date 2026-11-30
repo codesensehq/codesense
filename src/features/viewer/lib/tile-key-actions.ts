@@ -148,6 +148,13 @@ export function focusedTileOf(teamKey = getActiveTeamKey()): string | null {
   return scopeOf(teamKey)?.focused ?? null;
 }
 
+/** The focused tile of `teamKey` (the active team by default) when it is a tile with tabs of its
+ *  own, not a workspace: where ⌘D splits and ⌥⇧⌘N opens + New tab. Null with the flag off, no
+ *  tile on screen, or focus on a workspace. */
+export function focusedTabTileOf(teamKey = getActiveTeamKey()): string | null {
+  return focusedTile(scopeOf(teamKey));
+}
+
 /** The cell of the tile frame or body that holds keyboard focus, or null. */
 function focusedCellInDom(cells: TileLayout["cells"]): string | null {
   const active = typeof document === "undefined" ? null : document.activeElement;

@@ -79,6 +79,7 @@ import {
   stepExpand,
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
+import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
@@ -1204,6 +1205,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
       if (!workspace || isFocusInOtherEditor()) return;
+      // With tiles on and a tile focused, a new shell in a new tile right of it.
+      if (splitFocusedTileWithShell(teamKey)) return;
       if (!splitTerminal(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
     },
   },

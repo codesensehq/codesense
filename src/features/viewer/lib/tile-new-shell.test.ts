@@ -157,7 +157,8 @@ describe("a new shell into a tile", () => {
     const open = openNewShellInTile(TEAM, { cell: BOARD });
     await expect(open).resolves.toBe(true);
     const shell = opened()[0];
-    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, shell], active: shell });
+    // After the tab it was shown beside, as any tab a tile opens.
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, shell, NOTES], active: shell });
     expect(tree()).toBe(before);
     expect(focused()).toBe(BOARD);
     expect(undo.record).toHaveBeenCalledTimes(1);
