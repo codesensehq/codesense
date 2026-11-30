@@ -288,10 +288,12 @@ fn list_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
         listing.dirs.push(ListedDir::new(path, rel));
     }
 
+    let files = index(first_file)..index(listing.files.len());
+    let subdirs = index(first_dir)..index(listing.dirs.len());
     let listed = &mut listing.dirs[at];
-    listed.files = index(first_file)..index(listing.files.len());
+    listed.files = files;
     listed.main = main.map(|main| index(first_file + main));
-    listed.subdirs = index(first_dir)..index(listing.dirs.len());
+    listed.subdirs = subdirs;
     listed.pipeline_json = pipeline_json;
     true
 }
