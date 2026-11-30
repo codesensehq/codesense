@@ -52,7 +52,7 @@ describe("a satellite under the command ACL", () => {
     await waitForProbeRead();
     // The registry entry is ready by now, since the frame's document ran. Asserted, not waited on.
     const own = await invoke("window_get_slice", { label });
-    expect(own.ok && (own.value as { pending: boolean }).pending).toBe(false);
+    expect(own).toEqual({ ok: true, value: expect.objectContaining({ pending: false }) });
     expect((await probeResults()).read).toBe(readFileSync(readFile, "utf8"));
 
     // A rewrite from outside the app reaches the dashboard as a files push, and its re-read

@@ -115,9 +115,10 @@ export async function waitForProbeRead(): Promise<Record<string, string>> {
     try {
       await browser.waitUntil(async () => probeReached(stage, await probeResults()), { timeout });
     } catch (cause) {
-      if (!(cause instanceof Error) || !/waitUntil|timed out|timeout/i.test(cause.message))
+      if (!(cause instanceof Error) || !/^waitUntil condition timed out/.test(cause.message))
         throw cause;
-      const results = await probeResults();
+      // A failed read here must not replace the stall error.
+      const results = await probeResults().catch(() => ({ unread: "results unavailable" }));
       throw new Error(`probe stalled at ${stage}: ${JSON.stringify(results)}`, { cause });
     }
   }
