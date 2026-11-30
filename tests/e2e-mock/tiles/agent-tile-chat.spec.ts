@@ -1,0 +1,335 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { flipKey } from "./fixtures/flip-key";
+import type { SavedNode, TileHostPage } from "./fixtures/tile-host";
+import { T1_ACTIONS } from "./t1-actions";
+
+/**
+ * An agent moved into a tile in the app, with tiles on: its chat covers its parked terminal, the
+ * tab bar's icon-only Chat | CLI switch and ⌘I flip between them, and neither the flip nor the
+ * tile gestures around it re-create the xterm, drop a byte its PTY writes, or move a sibling
+ * tile's body. A permission prompt the CLI raises shows "Input needed" in the chat, and is
+ * answered in the CLI.
+ */
+
+// The agents world's team, with `?worker=1`'s team worker: its handle is a team worker's, so a
+// tile names it by an agent key.
+const TEAM_KEY = "acme/widgets:default";
+const ORG = "acme/widgets";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SESSION = "sess-team-scout";
+const KEY = `agent:${ORG}:default/scout`;
+const WORLD = "/?agents=team&tiles=on&worker=1";
+
+const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const TREE = "/src/shared/tiling/mosaic-tree.ts";
+const STORE = "/src/shared/stores/viewer-store.ts";
+const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
+const ROSTER = "/src/features/viewer/lib/agent-list-projection.ts";
+const MANAGER = "/src/shared/terminal/terminal-manager.ts";
+const HELD = "/src/features/viewer/stores/held-output-store.ts";
+const NOTES = "notes:scratch";
+const INBOX = "inbox:acme/widgets";
+
+type OpenResult = { status: string; key?: string; reason?: string };
+
+/** `openTerminalInTile` for the worker, as a Move to ▸ or a drop will call it. */
+const openAgent = (page: Page, target: Record<string, unknown>) =>
+  page.evaluate(
+    async ([tiles, sessions, teamKey, org, target]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+      const ref = { kind: "agent", org, team: "default", name: "scout" };
+      const rows = useInboxSessionsStore.getState().sessions;
+      return openTerminalInTile(teamKey, ref, target, rows) as OpenResult;
+    },
+    [TILES, SESSIONS, TEAM_KEY, ORG, target] as const,
+  );
+
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+
+/** The worker's tile body, and every `.xterm` showing its session. */
+const tile = (page: Page) => page.locator(`[data-tile-body="${KEY}"]`);
+const agentDisplays = (page: Page) => page.locator(`[data-focus-pane="${SESSION}"] .xterm`);
+const radio = (page: Page, view: "chat" | "cli") =>
+  page.getByTestId(`chat-cli-switch-${SESSION}-${view}`);
+
+/** Marks the element `selector` matches as `name`, to tell later whether it is the same one. */
+const mark = (page: Page, selector: string, name: string) =>
+  page.locator(selector).evaluate((el, name) => {
+    ((window as unknown as { marked?: Record<string, Element> }).marked ??= {})[name] = el;
+  }, name);
+const same = (page: Page, selector: string, name: string) =>
+  page
+    .locator(selector)
+    .evaluate(
+      (el, name) => (window as unknown as { marked: Record<string, Element> }).marked[name] === el,
+      name,
+    );
+const XTERM = `[data-tile-body="${KEY}"] [data-focus-pane="${SESSION}"] .xterm`;
+const SIBLING = `[data-tile-body="${CONTENT_WS}"]`;
+
+const write = (page: Page, text: string) =>
+  page.evaluate(
+    ([session, text]) =>
+      (
+        window as unknown as { __mockTerminalWrite(session: string, text: string): void }
+      ).__mockTerminalWrite(session, text),
+    [SESSION, text] as const,
+  );
+
+/** The worker display's buffer as text and the last output seq it applied. */
+const displayOf = (page: Page) =>
+  page.evaluate(
+    async ([module, session]) => {
+      const { terminalManager } = await import(/* @vite-ignore */ module);
+      const buffer = terminalManager.terminal(session)?.buffer.active;
+      const lines: string[] = [];
+      for (let i = 0; i < (buffer?.length ?? 0); i++) {
+        const line = buffer!.getLine(i);
+        const row = line?.translateToString() ?? "";
+        if (line?.isWrapped && lines.length) lines[lines.length - 1] += row;
+        else lines.push(row);
+      }
+      return {
+        text: lines.map((line) => line.trimEnd()).join("\n"),
+        seq: terminalManager.appliedSeq(session) as number | null,
+      };
+    },
+    [MANAGER, SESSION] as const,
+  );
+const textOf = async (page: Page) => (await displayOf(page)).text;
+
+/** The team's tree after `change` (`append` or `prune` of `key`), as another writer saves it. */
+const treeWith = (page: Page, change: "append" | "prune" | "same", key = "") =>
+  page.evaluate(
+    async ([store, tree, teamKey, change, key]) => {
+      const { useViewerStore } = await import(/* @vite-ignore */ store);
+      const { appendLeaf, pruneLeaf } = await import(/* @vite-ignore */ tree);
+      const root = useViewerStore.getState().foregroundLayout[teamKey]?.root ?? null;
+      if (change === "append") return appendLeaf(root, key) as SavedNode;
+      if (change === "prune") return pruneLeaf(root, key) as SavedNode;
+      return root as SavedNode;
+    },
+    [STORE, TREE, TEAM_KEY, change, key] as const,
+  );
+
+const setSizes = (page: Page, sizes: number[]) =>
+  page.evaluate(
+    ([module, teamKey, sizes]) =>
+      import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+        useViewerStore.getState().setForegroundNodeSizes(teamKey, [], sizes),
+      ),
+    [STORE, TEAM_KEY, sizes] as const,
+  );
+
+/** The layout's move op: the agent's tile placed on the other side of `beside`. */
+const placeBeside = (page: Page, side: "before" | "after") =>
+  page.evaluate(
+    ([module, teamKey, key, beside, side]) =>
+      import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+        useViewerStore
+          .getState()
+          .placeWorkspaceTile(teamKey, key, { targetWorkspaceId: beside, axis: "row", side }),
+      ),
+    [STORE, TEAM_KEY, KEY, CONTENT_WS, side] as const,
+  );
+
+const setTerminalVisible = (page: Page, visible: boolean) =>
+  page.evaluate((v) => window.__stores!.useViewerStore.getState().setTerminalVisible(v), visible);
+
+/** Lines the worker's parked display holds, as its switch counts them. */
+const heldLines = (page: Page) =>
+  page.evaluate(
+    async ([module, session]) => {
+      const { useHeldOutputStore } = await import(/* @vite-ignore */ module);
+      return (useHeldOutputStore.getState().bySession[session] ?? 0) as number;
+    },
+    [HELD, SESSION] as const,
+  );
+
+/** What the CLI needs of the person, as the agents list reads it from the hooks. */
+const setNeeds = (page: Page, kind: "permission" | null) =>
+  page.evaluate(
+    async ([module, session, kind]) => {
+      const { useAgentListProjectionStore } = await import(/* @vite-ignore */ module);
+      const { sessions } = useAgentListProjectionStore.getState();
+      useAgentListProjectionStore.setState({
+        sessions: sessions?.map((row: { sessionId: string }) =>
+          row.sessionId === session ? { ...row, needsYouKind: kind } : row,
+        ),
+      });
+    },
+    [ROSTER, SESSION, kind] as const,
+  );
+
+/** The tile shows `view`: its switch says so, and its chat covers the terminal or not. */
+async function expectView(page: Page, view: "chat" | "cli") {
+  await expect(radio(page, view)).toHaveAttribute("aria-checked", "true");
+  await expect(radio(page, view === "chat" ? "cli" : "chat")).toHaveAttribute(
+    "aria-checked",
+    "false",
+  );
+  const composer = tile(page).getByPlaceholder("Message Scout");
+  if (view === "chat") await expect(composer).toBeVisible();
+  else await expect(composer).toBeHidden();
+}
+
+test("an agent in a tile flips Chat and CLI over one display, through the tile gestures @p0", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto(WORLD);
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await holdLayout(page, TEAM_KEY);
+
+  expect(await openAgent(page, { beside: CONTENT_WS, axis: "row", side: "after" })).toEqual({
+    status: "opened",
+    key: KEY,
+  });
+  await expect(tile(page)).toHaveCount(1);
+  await expect(page.locator(XTERM)).toHaveCount(1);
+  await expect(agentDisplays(page)).toHaveCount(1);
+  await mark(page, XTERM, "xterm");
+  await mark(page, SIBLING, "sibling");
+
+  // The switch sits in the tab bar as icons, the body draws no caption, and the chat holds the
+  // whole thread.
+  const group = page.getByTestId(`chat-cli-switch-${SESSION}`);
+  await expect(group).toHaveAttribute("role", "radiogroup");
+  await expect(group).toHaveText("");
+  await expect(page.locator(`[data-testid="terminal-grid-caption-${SESSION}"]`)).toHaveCount(0);
+  await expectView(page, "chat");
+  await expect(tile(page)).toContainText("Map every caller of the token refresh");
+  await expect(tile(page)).toContainText("only the session keeper retries");
+
+  // Bytes written while the chat covers the CLI are held for the parked display and counted.
+  await expect.poll(async () => (await displayOf(page)).seq).not.toBeNull();
+  const before = (await displayOf(page)).seq!;
+  const chunks = ["under ", "the ", "chat\r\n"];
+  for (const chunk of chunks) await write(page, chunk);
+  await expect.poll(() => heldLines(page)).toBeGreaterThan(0);
+
+  // ⌘I on the focused tile: Chat → CLI → Chat, the same display throughout. The CLI applies
+  // every held byte, with no gap: a seq is the session's output length.
+  await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();
+  await flipKey(page);
+  await expectView(page, "cli");
+  await expect.poll(() => textOf(page)).toContain("under the chat");
+  await expect.poll(async () => (await displayOf(page)).seq).toBe(before + chunks.join("").length);
+  expect(await same(page, XTERM, "xterm")).toBe(true);
+  // Focus followed the view into the CLI: the tile says it is focused, as the agent-open timing
+  // reads it.
+  await expect(page.locator(`[data-session-id="${SESSION}"][data-focused="true"]`)).toHaveCount(1);
+  await flipKey(page);
+  await expectView(page, "chat");
+  expect(await same(page, XTERM, "xterm")).toBe(true);
+
+  // The tile gestures keep the display, its held stream and count, and the sibling tile's body.
+  // They are the T1 table's gestures done in the app, where the table's own ops drive the kit
+  // harness; its ⌘I row runs here as it is, over the agent's tile.
+  const flipRow = T1_ACTIONS.find((action) => action.name === "⌘I there and back")!;
+  const appHost = { flip: () => flipKey(page) } as Pick<TileHostPage, "flip"> as TileHostPage;
+  const start = (await displayOf(page)).seq!;
+  const written: string[] = [];
+  for (const [name, run, holds] of [
+    ["resize", () => setSizes(page, [30, 70]), []],
+    [
+      flipRow.name,
+      async () => {
+        await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();
+        await flipRow.run(appHost);
+      },
+      [],
+    ],
+    ["move", () => placeBeside(page, "before"), []],
+    [
+      "split",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", NOTES)),
+      [NOTES],
+    ],
+    [
+      "sibling close",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "prune", NOTES)),
+      [],
+    ],
+    [
+      "hide and show",
+      async () => {
+        await setTerminalVisible(page, false);
+        await setTerminalVisible(page, true);
+      },
+      [],
+    ],
+    [
+      "re-seed with equal keys",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "same")),
+      [],
+    ],
+    [
+      "another writer's rev adds a leaf",
+      async () => writeLayout(page, TEAM_KEY, await treeWith(page, "append", INBOX)),
+      [INBOX],
+    ],
+    ["resize back", () => setSizes(page, [50, 50]), [INBOX]],
+  ] as const) {
+    await test.step(name, async () => {
+      const held = await heldLines(page);
+      await run();
+      // The CLI shown on the way applied every held line.
+      if (name === flipRow.name) await expect.poll(() => heldLines(page), name).toBe(0);
+      await expect
+        .poll(async () => {
+          const ids = JSON.stringify(await treeWith(page, "same"));
+          return [KEY, NOTES, INBOX].filter((key) => ids.includes(`"${key}"`));
+        }, name)
+        .toEqual([KEY, ...holds]);
+      await expect(page.locator(XTERM)).toHaveCount(1);
+      expect(await same(page, XTERM, "xterm"), name).toBe(true);
+      // Hiding the section moves the one tile host over the content area: a workspace body is
+      // drawn again there, so only the agent's parked display is held to its node.
+      if (name !== "hide and show") expect(await same(page, SIBLING, "sibling"), name).toBe(true);
+      else await mark(page, SIBLING, "sibling");
+      await expectView(page, "chat");
+      const line = `after ${name}\r\n`;
+      written.push(line);
+      await write(page, line);
+      await expect
+        .poll(() => heldLines(page), name)
+        .toBeGreaterThan(name === flipRow.name ? 0 : held);
+    });
+  }
+  await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();
+  await flipKey(page);
+  await expectView(page, "cli");
+  await expect.poll(async () => (await displayOf(page)).seq).toBe(start + written.join("").length);
+  for (const line of written) expect(await textOf(page)).toContain(line.trimEnd());
+  await expect.poll(() => heldLines(page)).toBe(0);
+  await radio(page, "chat").click();
+  await expectView(page, "chat");
+
+  // A permission prompt: the chat says the CLI needs input, Show CLI flips to it, and once the
+  // prompt is answered there the chat shows no line.
+  await setNeeds(page, "permission");
+  const needs = tile(page).getByTestId("chat-overlay-needs");
+  await expect(needs).toContainText("Input needed");
+  await needs.getByRole("button", { name: "Show CLI" }).click();
+  await expectView(page, "cli");
+  await page.locator(XTERM).click();
+  await page.keyboard.type("1");
+  await setNeeds(page, null);
+  await radio(page, "chat").click();
+  await expectView(page, "chat");
+  await expect(needs).toHaveCount(0);
+  expect(await same(page, XTERM, "xterm")).toBe(true);
+  await expect(agentDisplays(page)).toHaveCount(1);
+});

@@ -77,7 +77,7 @@ export function useCellTabs(teamKey: string | null): {
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
-      menuOf: menuOfTab,
+      menuOf: (key) => menuOfTab(key, teamKey ?? ""),
       // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
       onDragPress: (cell, key, e) => {
         if (!teamKey) return;

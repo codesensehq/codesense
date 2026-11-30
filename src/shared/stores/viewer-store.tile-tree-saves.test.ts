@@ -111,7 +111,7 @@ describe("a foreground gesture saves the tiles its tree holds", () => {
     s().closeForegroundTile(TEAM, DOC, { gesture: "tab.close" });
     expect(storedLeaves()).toEqual(["w1", "w2", "t"]);
     expect(savedLeaves()).toEqual(["w1", "w2", "t"]);
-    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
       { gesture: "tab.close" },
       { op: "close", leafId: DOC },
     ]);
