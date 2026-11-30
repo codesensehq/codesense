@@ -103,6 +103,8 @@ describe("shortcuts manifest", () => {
     const native = nativeMenu();
     expect(native["settings.open"]).toBe("CodeSense → Settings…");
     expect(native["viewer.toggle-console"]).toBe("View → Toggle Console");
+    expect(native["window.show-main"]).toBe("View → Show Main Window");
+    expect(SHORTCUT_ACTIONS.find((a) => a.id === "window.show-main")?.windowScope).toBe("focused");
     const goMenu = new Map(NAV_MENU_ITEMS.map((n) => [n.id, `Go → ${n.label}`]));
     for (const e of entries) {
       const path = native[e.id] ?? PANELS[e.id] ?? goMenu.get(e.id);

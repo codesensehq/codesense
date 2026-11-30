@@ -347,8 +347,8 @@ pub async fn rebuild_menu<R: Runtime>(
     Ok(())
 }
 
-#[cfg(all(test, target_os = "macos"))]
-mod tests {
+#[cfg(test)]
+mod items {
     use super::*;
 
     // MENU_ITEMS holds ONLY the statically-built items (app/view toggles + the
@@ -369,9 +369,20 @@ mod tests {
                 "viewer.open-story-dashboard",
                 "nav.switch-org",
                 "nav.switch-team",
+                "window.show-main",
             ],
         );
     }
+
+    #[test]
+    fn show_main_window_has_a_row_with_no_accelerator() {
+        assert!(MENU_ITEMS.contains(&("window.show-main", "Show Main Window", "")));
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    use super::*;
 
     // Pins the frontend↔Rust contract for the pushed Go nav section: the
     // `{ id, label, accelerator }` shape `rebuild_menu` receives. A drift on

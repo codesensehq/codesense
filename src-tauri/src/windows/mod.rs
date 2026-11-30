@@ -20,6 +20,7 @@ pub mod focus;
 pub mod human;
 pub mod item_key;
 pub mod label;
+pub mod lifecycle;
 pub mod moves;
 pub mod pending_timeout;
 pub mod persist;
