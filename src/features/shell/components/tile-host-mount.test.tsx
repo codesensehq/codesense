@@ -10,7 +10,7 @@
 import { act, render } from "@/test-utils";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
@@ -45,6 +45,12 @@ vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
 // A file tile's editor is its own file's to test; here it is a marker of the tile it edits.
 vi.mock("@/features/viewer/components/file-tile-editor", () => ({
   FileTileEditor: ({ tileKey }: { tileKey: string }) => <div data-editor-of={tileKey} />,
+}));
+// A file tile's panels are their own file's to test; here they mark the tile they wrap.
+vi.mock("@/features/viewer/components/file-tile-panels", () => ({
+  FileTilePanels: ({ tileKey, children }: { tileKey: string; children: ReactNode }) => (
+    <div data-panels-of={tileKey}>{children}</div>
+  ),
 }));
 vi.mock("@/features/dashboard/components/html-viewer", async () => {
   const { useEffect } = await import("react");
@@ -587,6 +593,25 @@ describe("the tile host mount", () => {
     expect(
       body?.querySelectorAll('[data-markdown-of="/orgs/acme/core/content/notes/plan.md"]'),
     ).toHaveLength(1);
+  });
+
+  it("draws a markdown doc's and an HTML doc's body inside its tile's panels", async () => {
+    flag.on = true;
+    const md = "doc:acme:core/notes/plan.md";
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf(md), leaf(html)],
+      sizes: [50, 50],
+    };
+    const { container } = await mount();
+    const mdPanels = container.querySelector(`[data-tile-body="${md}"] [data-panels-of="${md}"]`);
+    expect(mdPanels?.querySelector("[data-markdown-of]")).toBeTruthy();
+    const htmlPanels = container.querySelector(
+      `[data-tile-body="${html}"] [data-panels-of="${html}"]`,
+    );
+    expect(htmlPanels?.querySelector("iframe")).toBeTruthy();
   });
 
   it("swaps a markdown doc's viewer for its editor while the tile edits, in the same body", async () => {

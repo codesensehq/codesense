@@ -33,6 +33,13 @@ vi.mock("../lib/tile-doc-file", () => ({
   },
 }));
 
+vi.mock("./file-related-menu", async () => {
+  const { DropdownMenuItem } = await import("@/components/ui/dropdown-menu");
+  return { FileRelatedMenu: () => <DropdownMenuItem>Related</DropdownMenuItem> };
+});
+
+import { resetTileFileEditForTests, setTileFileEditing } from "../lib/tile-file-edit";
+import { resetTileFilePanelsForTests, useTileFilePanel } from "../lib/tile-file-panels";
 import { FileTabMenu } from "./file-tab-menu";
 
 const NOTES = "doc:acme:core/notes/plan.md";
@@ -41,39 +48,79 @@ beforeEach(() => {
   copy.handleCopy.mockReset();
   pdf.exportViewerToPdf.mockClear();
   cap.on = true;
+  resetTileFileEditForTests();
+  resetTileFilePanelsForTests();
 });
+
+function MetadataPanel({ tileKey }: { tileKey: string }) {
+  return <output data-testid="metadata">{String(useTileFilePanel(tileKey, "metadata"))}</output>;
+}
 
 async function openMenu(key: string) {
   render(
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button">More</button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent>
-        <FileTabMenu tileKey={key} />
-      </DropdownMenuContent>
-    </DropdownMenu>,
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button type="button">More</button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <FileTabMenu tileKey={key} />
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <MetadataPanel tileKey={key} />
+    </>,
   );
   fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
     button: 0,
     ctrlKey: false,
   });
-  return screen.findAllByRole("menuitem");
+  await screen.findAllByRole("menuitem");
+  return [...screen.getByRole("menu").querySelectorAll<HTMLElement>('[role^="menuitem"]')];
 }
 
 describe("a file tab's ⋯ items", () => {
-  it("are Copy path then Export to PDF", async () => {
+  it("are Related, Metadata, Copy path then Export to PDF", async () => {
     const items = await openMenu(NOTES);
-    expect(items.map((item) => item.textContent)).toEqual(["Copy path", "Export to PDF"]);
+    expect(items.map((item) => item.textContent)).toEqual([
+      "Related",
+      "Metadata",
+      "Copy path",
+      "Export to PDF",
+    ]);
+  });
+
+  it("toggle the tile's Metadata band, which outlives the menu", async () => {
+    const metadata = (await openMenu(NOTES)).find((item) => item.textContent === "Metadata")!;
+    expect(metadata.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(metadata);
+    expect(screen.getByTestId("metadata").textContent).toBe("true");
+  });
+
+  it("show Metadata checked while the band is open", async () => {
+    const items = await openMenu(NOTES);
+    fireEvent.click(items.find((item) => item.textContent === "Metadata")!);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "More" }), {
+      button: 0,
+      ctrlKey: false,
+    });
+    const again = await screen.findByRole("menuitemcheckbox", { name: "Metadata" });
+    expect(again.getAttribute("aria-checked")).toBe("true");
+  });
+
+  it("have no Metadata while the tile edits", async () => {
+    setTileFileEditing(NOTES, true);
+    const items = await openMenu(NOTES);
+    expect(items.map((item) => item.textContent)).not.toContain("Metadata");
   });
 
   it("copy the file's path", async () => {
-    fireEvent.click((await openMenu(NOTES))[0]);
+    fireEvent.click((await openMenu(NOTES)).find((item) => item.textContent === "Copy path")!);
     expect(copy.handleCopy).toHaveBeenCalledWith("/orgs/acme/core/content/notes/plan.md");
   });
 
   it("export the file from its team's content", async () => {
-    fireEvent.click((await openMenu(NOTES))[1]);
+    const items = await openMenu(NOTES);
+    fireEvent.click(items.find((item) => item.textContent === "Export to PDF")!);
     expect(pdf.exportViewerToPdf).toHaveBeenCalledWith(
       "/orgs/acme/core/content/notes/plan.md",
       "/orgs/acme/core/content",

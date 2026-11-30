@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A file tile's own panels, by tile key, with the tiles flag on: whether its Metadata band is
+ * open, and whether its "Relate a file…" picker is open. The tab's ⋯ items set them and the
+ * tile's body draws them, so a panel outlives the menu that opened it. Window-local state: it
+ * is not in the group file and is not a kit op.
+ */
+import { useSyncExternalStore } from "react";
+
+type Panel = "metadata" | "relate";
+
+const open: Record<Panel, Set<string>> = { metadata: new Set(), relate: new Set() };
+const listeners = new Set<() => void>();
+
+const subscribe = (onChange: () => void) => {
+  listeners.add(onChange);
+  return () => listeners.delete(onChange);
+};
+
+/** Opens or closes the file tile `key`'s `panel`. */
+export function setTileFilePanel(key: string, panel: Panel, on: boolean): void {
+  if (open[panel].has(key) === on) return;
+  if (on) open[panel].add(key);
+  else open[panel].delete(key);
+  for (const listener of [...listeners]) listener();
+}
+
+/** Whether the file tile `key`'s `panel` is open; a render reading it redraws when that changes. */
+export function useTileFilePanel(key: string, panel: Panel): boolean {
+  return useSyncExternalStore(subscribe, () => open[panel].has(key));
+}
+
+/** Closes every tile's panels, so a test starts clean. */
+export function resetTileFilePanelsForTests(): void {
+  open.metadata.clear();
+  open.relate.clear();
+  for (const listener of [...listeners]) listener();
+}

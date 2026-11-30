@@ -48,6 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
+import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
@@ -126,12 +127,14 @@ function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyConte
   );
   if (!file) return null;
   return (
-    <DocFrame
-      filePath={file.filePath}
-      teamContentPath={file.teamContentPath}
-      context={context}
-      onBadge={onBadge}
-    />
+    <FileTilePanels tileKey={tileKey} file={file}>
+      <DocFrame
+        filePath={file.filePath}
+        teamContentPath={file.teamContentPath}
+        context={context}
+        onBadge={onBadge}
+      />
+    </FileTilePanels>
   );
 }
 
@@ -161,20 +164,25 @@ const DocFrame = memo(function DocFrame({
 });
 
 /** A markdown file in its team's content, in the viewer an `.md` tab opens, or in its editor
- *  while the tile edits. A body that leaves takes its edit mode with it. */
+ *  while the tile edits. A body that leaves takes its edit mode with it. Either doc body sits in
+ *  its tile's panels: the Metadata band and the relate picker its tab's ⋯ opens. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useTileDocFile(tileKey);
   const editing = useTileFileEditing(tileKey);
   useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
   if (!file) return null;
-  if (editing)
-    return <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />;
   return (
-    <StoryAwareMarkdown
-      hostTeamKey={file.teamKey}
-      filePath={file.filePath}
-      teamContentPath={file.teamContentPath}
-    />
+    <FileTilePanels tileKey={tileKey} file={file}>
+      {editing ? (
+        <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
+      ) : (
+        <StoryAwareMarkdown
+          hostTeamKey={file.teamKey}
+          filePath={file.filePath}
+          teamContentPath={file.teamContentPath}
+        />
+      )}
+    </FileTilePanels>
   );
 }
 
