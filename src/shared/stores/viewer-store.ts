@@ -3177,6 +3177,16 @@ export interface ViewerState {
    *  `teamKey`'s active foreground and saves the close. A workspace's leaf is not a tile: its
    *  close is `closeWorkspace`'s, so this leaves it. */
   closeForegroundTile: (teamKey: string, leafId: string, cause: LayoutCause) => void;
+  /** Commits `tree` as the tree `teamKey`'s active foreground shows (`selectForegroundTileRoot`),
+   *  made by a tile key: it becomes the person's own arrangement, leaves Expanded and is saved for
+   *  `cause`, by `gesture` when one op makes it. The tree already shown changes nothing. Returns
+   *  whether it changed. */
+  commitForegroundTileTree: (
+    teamKey: string,
+    tree: MosaicNode | null,
+    cause: LayoutCause,
+    gesture?: KitOp,
+  ) => boolean;
   /** SW-CW-7: advance the active foreground slot one step around the preset ring
    *  (columns → rows → grid → columns). Thin alias over `setForegroundPreset` — the
    *  direction-sync / custom-root reset / zoom-clear / persist logic stays in one
@@ -8493,6 +8503,24 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     });
     get().persistState();
     saveActiveForeground(get(), teamKey, { gesture: "layout.preset" });
+  },
+
+  commitForegroundTileTree: (teamKey, tree, cause, gesture) => {
+    let changed = false;
+    set((s) => {
+      if (selectForegroundTileRoot(s, teamKey) === tree) return {};
+      const slot = activeForegroundSlot(s, teamKey);
+      const base = defaultForegroundLayout(slot.layout);
+      changed = true;
+      return {
+        ...slot.write({ ...base, root: tree, preset: "custom" }),
+        ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
+      };
+    });
+    if (!changed) return false;
+    get().persistState();
+    saveActiveForeground(get(), teamKey, cause, gesture, tree);
+    return true;
   },
 
   closeForegroundTile: (teamKey, leafId, cause) => {
