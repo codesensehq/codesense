@@ -354,8 +354,9 @@ pub(crate) fn no_file_mark(source_repos: &[String]) -> String {
     }
 }
 
-/// A declaration from its YAML text, or why it can't be read. The version is checked
-/// before the shape, so a newer schema is refused by its version, not by a field.
+/// A declaration from its YAML text, or why it can't be read, naming the field that
+/// failed. The version is checked before the shape, so a newer schema is refused by its
+/// version, not by a field.
 pub fn parse(text: &str) -> Result<TeamDeclaration, String> {
     let text = text.trim_start_matches('\u{feff}');
     let value: Value =
@@ -371,7 +372,14 @@ pub fn parse(text: &str) -> Result<TeamDeclaration, String> {
             _ => return Err(format!("schema version {version} is not a version")),
         }
     }
-    serde_json::from_value(value).map_err(|e| format!("team.yaml can't be read: {e}"))
+    serde_path_to_error::deserialize(value).map_err(|e| {
+        let path = ToString::to_string(serde_path_to_error::Error::path(&e));
+        let inner = serde_path_to_error::Error::inner(&e);
+        match &path[..] {
+            "" | "." => format!("team.yaml can't be read: {inner}"),
+            path => format!("team.yaml can't be read at `{path}`: {inner}"),
+        }
+    })
 }
 
 /// Why a readable declaration is invalid, or `None`.

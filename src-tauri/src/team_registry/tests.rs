@@ -189,6 +189,35 @@ fn an_unreadable_declaration_is_invalid_with_why() {
     }
 }
 
+#[test]
+fn a_team_error_names_the_field_path() {
+    let reason = |yaml: &str| parse(yaml).unwrap_err();
+    assert!(
+        reason("title: x\nhandles: [a]\nlead: 7\n")
+            .starts_with("team.yaml can't be read at `lead`: invalid type: integer `7`, expected "),
+        "{}",
+        reason("title: x\nhandles: [a]\nlead: 7\n")
+    );
+    // Through a struct that keeps unknown keys, the path goes on to the nested field.
+    assert!(
+        reason("title: x\nhandles: [a]\nlead:\n  agent: [reader]\n")
+            .starts_with("team.yaml can't be read at `lead.agent`: invalid type: sequence"),
+        "{}",
+        reason("title: x\nhandles: [a]\nlead:\n  agent: [reader]\n")
+    );
+    assert!(
+        reason("title: x\nhandles: [a, 3]\nlead: {agent: reader}\n")
+            .starts_with("team.yaml can't be read at `handles[1]`: invalid type: integer `3`"),
+        "{}",
+        reason("title: x\nhandles: [a, 3]\nlead: {agent: reader}\n")
+    );
+    // A missing field has no field to name below the root.
+    assert_eq!(
+        reason("handles: [a]\nlead: {agent: reader}\n"),
+        "team.yaml can't be read: missing field `title`"
+    );
+}
+
 /// A team.yaml that is a link is read only where it stays inside the team folder.
 #[cfg(unix)]
 #[test]
