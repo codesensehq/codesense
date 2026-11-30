@@ -24,7 +24,9 @@ import { pinEdgeSlot } from "./pin-edge-slot";
 import { menuDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
 import {
   commitTileLayout,
+  focusedTabTileOf,
   focusTileCell,
+  openKeyInTiles,
   tileLayoutOf,
   tileNameOf,
   workspaceLeavesOf,
@@ -116,6 +118,22 @@ export function splitTileTab(
     { tileId: cell, side: right ? "right" : "bottom" },
     { gesture: right ? "tile.splitRight" : "tile.splitDown" },
   );
+}
+
+/**
+ * Open to the side: `key` in a new tile right of the focused tile, focused there, by Split
+ * Right's own split. A key already open in the tiles is focused where it is and never copied;
+ * with no tile with tabs focused it opens as any key does (`openKeyInTiles`). False with the flag
+ * off or no tile on screen, so today's open runs.
+ */
+export function openToTheSide(teamKey: string, key: string): boolean {
+  const { tree, cells } = tileLayoutOf(teamKey);
+  const open = leafWorkspaceIds(tree).some((cell) => tabsOf(cells, cell).keys.includes(key));
+  const cell = open ? null : focusedTabTileOf(teamKey);
+  if (!openKeyInTiles(teamKey, key)) return false;
+  const tabs = cell ? tabsOf(tileLayoutOf(teamKey).cells, cell).keys : [];
+  if (!cell || tabs.length < 2 || !tabs.includes(key)) return true;
+  return splitTileTab(teamKey, cell, key, "right");
 }
 
 /**
