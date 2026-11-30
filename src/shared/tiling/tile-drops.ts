@@ -97,22 +97,23 @@ export function dropAt(
 
 /**
  * The tiles as the zone rule sees them during a drag of `source`: each leaf with a rect, its
- * disabled sides the drops `dropAt` refuses, every side of a tile `refused` names (one the drag
- * can't reach, say a workspace's own terminals). A leaf with no rect is left out.
+ * disabled sides the drops `dropAt` refuses and the sides `blocked` names for it (say a
+ * workspace leaf's centre, whose tabs are the workspace's own). A leaf with no rect is left out.
  */
 export function dragZoneTiles(
   layout: TileLayout,
   source: TileDragSource,
   rects: ReadonlyMap<string, ZoneRect>,
-  refused?: (tileId: string) => boolean,
+  blocked?: (tileId: string) => readonly TileDropSide[],
 ): ZoneTile[] {
   const tiles: ZoneTile[] = [];
   for (const id of leafWorkspaceIds(layout.tree)) {
     const rect = rects.get(id);
     if (!rect) continue;
-    const disabledSides = refused?.(id)
-      ? ALL_SIDES
-      : ALL_SIDES.filter((side) => !dropAt(layout, source, { tileId: id, side }));
+    const off = blocked?.(id) ?? [];
+    const disabledSides = ALL_SIDES.filter(
+      (side) => off.includes(side) || !dropAt(layout, source, { tileId: id, side }),
+    );
     tiles.push({ id, rect, disabledSides });
   }
   return tiles;

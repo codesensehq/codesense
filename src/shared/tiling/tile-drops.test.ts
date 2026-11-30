@@ -5,7 +5,7 @@ import { leafWorkspaceIds, seedTreeFromFlat, type MosaicNode } from "./mosaic-tr
 import { dragZoneTiles, dropAt, type TileDragSource } from "./tile-drops";
 import type { TileLayout } from "./tile-keys";
 import { TABS_MAX, tabsOf, type CellTabsMap } from "./tile-tabs";
-import type { ZoneRect } from "./zones";
+import type { TileDropSide, ZoneRect } from "./zones";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const cells = (entries: Record<string, { keys: string[]; active?: string }>): CellTabsMap =>
@@ -148,9 +148,9 @@ describe("dragZoneTiles", () => {
     ["b", { left: 600, top: 0, width: 600, height: 200 }],
     ["c", { left: 600, top: 200, width: 600, height: 200 }],
   ]);
-  const sidesOf = (source: TileDragSource, refused?: (tileId: string) => boolean) =>
+  const sidesOf = (source: TileDragSource, blocked?: (tileId: string) => TileDropSide[]) =>
     Object.fromEntries(
-      dragZoneTiles(LAYOUT, source, RECTS, refused).map((t) => [t.id, t.disabledSides ?? []]),
+      dragZoneTiles(LAYOUT, source, RECTS, blocked).map((t) => [t.id, t.disabledSides ?? []]),
     );
 
   it("disables every side of the dragged tile, and the edge a tile already holds", () => {
@@ -169,14 +169,13 @@ describe("dragZoneTiles", () => {
     expect(sidesOf(tab("b", "b")).b).toEqual(["left", "right", "top", "bottom", "center"]);
   });
 
-  it("offers nothing on a tile the caller refuses, and leaves out a tile with no rect", () => {
-    expect(sidesOf(tab("a", "doc"), (id) => id === "b").b).toEqual([
-      "left",
-      "right",
-      "top",
-      "bottom",
-      "center",
-    ]);
+  it("offers no side the caller blocks, and leaves out a tile with no rect", () => {
+    const blocked = (id: string): TileDropSide[] => (id === "b" ? ["center", "top"] : []);
+    expect(sidesOf(tab("a", "doc"), blocked)).toEqual({
+      a: ["center"],
+      b: ["top", "center"],
+      c: [],
+    });
     const rects = new Map(RECTS);
     rects.delete("c");
     expect(dragZoneTiles(LAYOUT, tile("a"), rects).map((t) => t.id)).toEqual(["a", "b"]);

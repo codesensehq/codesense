@@ -179,7 +179,7 @@ returns null when it refuses or moves nothing.
 | Op                                               | Does                                                                                                                                          |
 | ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
 | `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge. |
-| `dragZoneTiles(layout, source, rects, refused?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, and every side of a tile `refused` names.                |
+| `dragZoneTiles(layout, source, rects, blocked?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, and each side `blocked` names for a tile.                |
 
 A tab can pull off its own tile's edge only while that tile holds another tab,
 and never joins its own tile; a tile offers nothing to itself. A tab takes the
