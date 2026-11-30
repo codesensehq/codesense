@@ -154,6 +154,17 @@ describe("the native menu's names", () => {
     });
     expect(buildMenuLabels()).toEqual({ "viewer.toggle-right-pane": "Last-Used Pin's Overlay" });
   });
+
+  it("drops the Panels submenu once the flag reads on: the pinned edge takes the pane's place", async () => {
+    usePanelRegistry.setState({
+      panels: { p1: { id: "p1", title: "Panel One", icon: Workflow, render: () => null } },
+    });
+    tiles.on = true;
+    renderHook(() => useRightPaneMenuSync());
+    await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
+    expect(vi.mocked(rebuildMenu).mock.calls[1][1]).toEqual([]);
+    expect(buildPanelMenuEntries()).toEqual([]);
+  });
 });
 
 describe("handlePanelMenuAction", () => {

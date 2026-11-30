@@ -9,7 +9,7 @@
 import { useEffect } from "react";
 
 import { logger } from "@/shared/lib/logger";
-import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -43,8 +43,10 @@ function listedPanels(): PanelDefinition[] {
 }
 
 /** Build the checkable Panels entries from the registry + the layout, so the
- *  check marks reflect the pane the user is looking at. */
+ *  check marks reflect the pane the user is looking at. None with the tiles flag on: the pinned
+ *  edge takes the right pane's place, so the menu has no Panels submenu. */
 export function buildPanelMenuEntries(): PanelMenuEntry[] {
+  if (tileKeysOn()) return [];
   const layout = useViewerStore.getState().rightPaneLayout;
   return listedPanels().map((p) => ({
     id: p.id,
@@ -138,7 +140,8 @@ export function useRightPaneMenuSync(): void {
     }
     let sig = menuMembershipSignature();
     rebuildNativeMenu();
-    // ⌘J's name follows the tiles flag, read once at boot: rebuild once it is read as on.
+    // ⌘J's name and the Panels submenu follow the tiles flag, read once at boot: rebuild once
+    // it is read as on.
     let live = true;
     void readTileKeysFlag().then((on) => {
       if (on && live) rebuildNativeMenu();
