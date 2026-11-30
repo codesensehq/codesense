@@ -5,11 +5,10 @@
  * ‹team/path›", with the one file of the same name in the team as a likely match. Open match puts
  * the match in its place, Find focuses the nav's search, and Remove closes it with Undo.
  *
- * `NotFoundOr` stands in front of a tile's own body and draws this one only while the group file's
- * head names the tile's ref as not found, so a gone file replaces only its own tile's body.
+ * A tile draws `NotFoundBody` in place of its own body only while the group file's head names its
+ * ref as not found, so a gone file replaces only its own tile's body.
  */
 import { TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
 
 import { AppButton } from "@/shared/components/app-button";
 import { useNotFound, type NotFoundRow } from "@/shared/stores/not-found-store";
@@ -31,10 +30,10 @@ const SEAMS: NotFoundSeams = {
   remove: (ref) => void removeNotFound(ref),
 };
 
-/** `children`, or the "Not found" body while the head names `tileKey` as not found. */
-export function NotFoundOr({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+/** The "Not found" body of the tile `tileKey` while the head names it as not found. */
+export function NotFoundBody({ tileKey }: { tileKey: string }) {
   const row = useNotFound(tileKey);
-  return row ? <NotFoundTile row={row} /> : children;
+  return row ? <NotFoundTile row={row} /> : null;
 }
 
 export function NotFoundTile({ row, seams = SEAMS }: { row: NotFoundRow; seams?: NotFoundSeams }) {

@@ -48,7 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
-import { NotFoundOr } from "@/features/viewer/components/not-found-tile";
+import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
@@ -72,6 +72,7 @@ import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
+import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
@@ -509,12 +510,11 @@ function renderBody(key: string, context: TileBodyContext) {
 
 function LeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
+  if (useNotFound(tileKey)) return <NotFoundBody tileKey={tileKey} />;
   if (!kind) return null;
   return (
     <div data-tile-kind="" className="h-full w-full">
-      <NotFoundOr tileKey={tileKey}>
-        <kind.Body tileKey={tileKey} context={context} />
-      </NotFoundOr>
+      <kind.Body tileKey={tileKey} context={context} />
     </div>
   );
 }

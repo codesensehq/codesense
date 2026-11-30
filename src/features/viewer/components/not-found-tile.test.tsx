@@ -2,9 +2,9 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { resetNotFoundForTests, setNotFound } from "@/shared/stores/not-found-store";
+import { resetNotFoundForTests, setNotFound, useNotFound } from "@/shared/stores/not-found-store";
 
-import { NotFoundOr, NotFoundTile, type NotFoundSeams } from "./not-found-tile";
+import { NotFoundBody, NotFoundTile, type NotFoundSeams } from "./not-found-tile";
 
 const GONE = "doc:acme:core/dashboards/pipeline-old.html";
 
@@ -49,7 +49,7 @@ describe("NotFoundTile", () => {
   });
 });
 
-describe("NotFoundOr", () => {
+describe("NotFoundBody", () => {
   it("replaces only its own tile's body, and only while the head names its ref", () => {
     const rendered = vi.fn<(name: string) => void>();
     const renders = (name: string) => rendered.mock.calls.filter(([n]) => n === name).length;
@@ -57,14 +57,15 @@ describe("NotFoundOr", () => {
       rendered(name);
       return <p>{name} body</p>;
     }
+    // The tile host's dispatch: the "Not found" body in place of the tile's own.
+    function Leaf({ tileKey, name }: { tileKey: string; name: string }) {
+      if (useNotFound(tileKey)) return <NotFoundBody tileKey={tileKey} />;
+      return <Body name={name} />;
+    }
     render(
       <>
-        <NotFoundOr tileKey={GONE}>
-          <Body name="gone" />
-        </NotFoundOr>
-        <NotFoundOr tileKey="doc:acme:core/kept.md">
-          <Body name="kept" />
-        </NotFoundOr>
+        <Leaf tileKey={GONE} name="gone" />
+        <Leaf tileKey="doc:acme:core/kept.md" name="kept" />
       </>,
     );
     expect(screen.getByText("gone body")).toBeInTheDocument();
