@@ -9,8 +9,9 @@
  * The body is its tab's panel. Each body has a frame and a bar of its own, so a tab's id names
  * the frame it is drawn in; a panel's id is its key's, since a key has one body.
  */
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, type PointerEvent, type ReactNode } from "react";
 
+import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -29,6 +30,8 @@ export interface TileTabsView {
   identityOf?(key: string): ReactNode;
   /** A tab's menu items, by its key: ⋯ shows the active tab's, a right-click any tab's. */
   menuOf?(key: string): ReactNode;
+  /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
+  onDragPress?(cell: string, key: string | null, e: PointerEvent<HTMLElement>): void;
 }
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
@@ -46,9 +49,26 @@ const tabIdOf = (frame: string, key: string) =>
 export function TileTabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
+  return (
+    <CellFrame view={view} tileKey={tileKey}>
+      {children}
+    </CellFrame>
+  );
+}
+
+function CellFrame({
+  view,
+  tileKey,
+  children,
+}: {
+  view: TileTabsView;
+  tileKey: string;
+  children: ReactNode;
+}) {
   const cell = cellOf(view.cells, tileKey);
   const tabs = tabsOf(view.cells, cell);
-  const { onReorder, onNewTab } = view;
+  const dropGap = useTileDropGap(cell);
+  const { onReorder, onNewTab, onDragPress } = view;
   return (
     <div data-tile-frame={cell} className="flex h-full w-full flex-col">
       <TileTabBar
@@ -62,6 +82,8 @@ export function TileTabFrame({ tileKey, children }: { tileKey: string; children:
         identity={view.identityOf?.(tabs.active)}
         menuOf={view.menuOf && ((key) => view.menuOf?.(key))}
         idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
+        onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
+        dropGap={dropGap}
       />
       <div
         role="tabpanel"

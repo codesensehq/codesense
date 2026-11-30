@@ -183,6 +183,53 @@ describe("TileTabBar", () => {
   });
 });
 
+describe("TileTabBar under the tiles' drag", () => {
+  const NOTES: TileTab = { key: "doc:acme:core/notes.md", kind: "file", name: "notes.md" };
+
+  it("hands a press on a tab or the bar's empty part to the drag, and none on its controls", () => {
+    const onDragPress = vi.fn();
+    const onReorder = vi.fn();
+    bar({ tabs: [DOC, NOTES], onDragPress, onReorder, onNewTab: vi.fn() });
+    fireEvent.pointerDown(screen.getByRole("tab", { name: "notes.md" }), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), NOTES.key);
+    expect(onDragPress).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), null);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0 });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Close team-handbook.md" }), {
+      button: 0,
+    });
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 2 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+    // The drag replaces the bar's own reorder.
+    const tab = screen.getByRole("tab", { name: "notes.md" });
+    fireEvent.pointerMove(tab, { clientX: 0 });
+    fireEvent.pointerUp(tab);
+    expect(onReorder).not.toHaveBeenCalled();
+  });
+
+  it("marks the drop gap before a tab, and after the last", () => {
+    const { rerender } = bar({ tabs: [DOC, NOTES], onDragPress: vi.fn(), dropGap: 0 });
+    const wrap = (key: string) =>
+      screen.getByTestId("tile-tab-bar").querySelector(`[data-tile-tab="${key}"]`)!;
+    expect(wrap(DOC.key).className).toContain("border-l-2");
+    expect(wrap(NOTES.key).className).not.toContain("border-l-2");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar
+          tabs={[DOC, NOTES]}
+          activeKey={DOC.key}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          dropGap={2}
+        />
+      </TooltipProvider>,
+    );
+    expect(wrap(NOTES.key).className).toContain("border-r-2");
+    expect(wrap(DOC.key).className).not.toMatch(/border-[lr]-2/);
+  });
+});
+
 describe("TileTabBar in a narrow tile", () => {
   const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
     key: `doc:acme:core/tab-${n}.md`,

@@ -19,7 +19,13 @@
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
  */
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   Bot,
   BookOpen,
@@ -80,6 +86,12 @@ export interface TileTabBarProps {
   menuOf?: (key: string) => ReactNode;
   /** A tab's own id and its body's panel id. Unset, tabs name no panel. */
   idsOf?: (key: string) => { tab: string; panel: string };
+  /** The tiles' drag: a press on a tab (its key) or on the bar's empty part (null, the tile).
+   *  Set, it replaces the bar's own reorder: a tab moved along its bar is the same drag. */
+  onDragPress?: (e: ReactPointerEvent<HTMLElement>, key: string | null) => void;
+  /** Where a tab dragged along this bar would drop: the gap before the drawn tab at this
+   *  place, or after the last. */
+  dropGap?: number | null;
 }
 
 const KIND_ICONS: Record<TileKind, typeof FileText> = {
@@ -124,6 +136,8 @@ export function TileTabBar({
   controls,
   menuOf,
   idsOf,
+  onDragPress,
+  dropGap = null,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
@@ -191,8 +205,13 @@ export function TileTabBar({
     <div
       data-testid="tile-tab-bar"
       className="flex h-8 min-w-0 flex-shrink-0 items-end gap-1 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
-      // A press anywhere on the bar belongs to the bar (reorder, its buttons), never a tile drag.
-      onPointerDown={(e) => e.stopPropagation()}
+      // A press anywhere on the bar belongs to the bar (reorder, its buttons, the tiles' drag of
+      // this tile from its empty part), never the drag of a tile around it.
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
+        if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
+      }}
       onPointerMove={(e) => {
         const state = drag.current;
         if (!state || Math.abs(e.clientX - state.startX) < 5) return;
@@ -223,7 +242,11 @@ export function TileTabBar({
               key={tab.key}
               role="presentation"
               data-tile-tab={tab.key}
-              className={`group relative flex min-w-0 items-end ${dragOver === idx && dragFrom !== idx ? "border-l-2 border-accent" : ""}`}
+              className={`group relative flex min-w-0 items-end ${
+                (dragOver === idx && dragFrom !== idx) || dropGap === idx
+                  ? "border-l-2 border-accent"
+                  : ""
+              } ${dropGap === tabs.length && idx === tabs.length - 1 ? "border-r-2 border-accent" : ""}`}
             >
               <button
                 ref={(el) => {
@@ -253,7 +276,8 @@ export function TileTabBar({
                   openTabMenu(tab.key, e.clientX, e.clientY);
                 }}
                 onPointerDown={(e) => {
-                  if (e.button === 0 && onReorder) {
+                  if (e.button === 0 && onDragPress) onDragPress(e, tab.key);
+                  else if (e.button === 0 && onReorder) {
                     drag.current = {
                       from: idx,
                       startX: e.clientX,

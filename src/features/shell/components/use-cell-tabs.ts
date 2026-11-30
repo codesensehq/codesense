@@ -19,16 +19,10 @@ import { getErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import {
-  activateTab,
-  closeTab,
-  moveTab,
-  replaceTab,
-  tabsOf,
-  type CellTabsMap,
-} from "@/shared/tiling/tile-tabs";
+import { activateTab, closeTab, replaceTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { controlsOfTab, identityOfTab, menuOfTab } from "./cell-tab-parts";
+import { startTileDrag } from "./tile-drop-handler";
 
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
 
@@ -80,15 +74,22 @@ export function useCellTabs(teamKey: string | null): {
           );
         } else setCells((c) => closeTab(c, cell, key).cells);
       },
-      onReorder: (cell, from, to) =>
-        setCells((c) => {
-          const key = tabsOf(c, cell).keys[from];
-          return key === undefined ? c : moveTab(c, cell, key, to);
-        }),
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
       menuOf: menuOfTab,
+      // A tab, or the tile by its bar's empty part; a tab moved along its bar reorders.
+      onDragPress: (cell, key, e) => {
+        if (!teamKey) return;
+        void startTileDrag({
+          teamKey,
+          source: key === null ? { kind: "tile", cell } : { kind: "tab", cell, key },
+          pointerId: e.pointerId,
+          x: e.clientX,
+          y: e.clientY,
+          bar: e.currentTarget.closest<HTMLElement>("[data-testid='tile-tab-bar']"),
+        });
+      },
     }),
     [cells, setCells, badges, orgSlug, teamName, teamKey],
   );
