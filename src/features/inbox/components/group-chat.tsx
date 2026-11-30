@@ -19,7 +19,7 @@ import { useRoomGifTeam } from "@/features/workspace-chat/hooks/use-room-gif-tea
 import type { GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
 import { useInboxSessions } from "../hooks/use-inbox-sessions";
 import { roomName } from "../lib/room-label";
-import { initials, middleTruncate, participant } from "../model";
+import { initials, middleTruncate, participant, sameTeam } from "../model";
 import { mediaKind } from "./message-media";
 import {
   inboxDrafts,
@@ -34,8 +34,6 @@ import "@/features/workspace-chat/workspace-chat.css";
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
 /** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
 const GIF_OTHER_TEAM_ERROR = "This GIF was picked for another team. Pick it again.";
-const sameTeam = (a: InboxTeam | null, b: InboxTeam | null) =>
-  Boolean(a && b && a.org === b.org && a.team === b.team);
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
@@ -247,7 +245,15 @@ export function GroupChatPane({
     [updateDraft],
   );
   const [gifLocked, setGifLocked] = useState(false);
-  const gifTeam = useRoomGifTeam(room.workspaceId, team, label.teamKey, gifLocked);
+  // An in-flight send and a kept GIF hold the team too, so a failed send's GIF comes back
+  // under the team it was sent with. A remount starts from the room's team, so a restored
+  // draft from another team is still dropped.
+  const gifTeam = useRoomGifTeam(
+    room.workspaceId,
+    team,
+    label.teamKey,
+    gifLocked || pending || draftMedia !== null,
+  );
   const [stageError, setStageError] = useState<string | null>(null);
   // A GIF is sent only under the team its search used: one restored into a room that now
   // resolves to another team is dropped.
@@ -273,7 +279,7 @@ export function GroupChatPane({
       ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
       text,
     };
-    if (media && !(sent.media && sameTeam(gifTeam, sent.media.team))) {
+    if (media && !(gifTeam && sent.media && sameTeam(gifTeam, sent.media.team))) {
       setDraftMedia(null);
       setStageError(GIF_OTHER_TEAM_ERROR);
       throw new Error(GIF_OTHER_TEAM_ERROR);

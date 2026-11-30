@@ -257,8 +257,11 @@
 /* ───────── Compose ───────── */
 .wc-compose {
   /* The kit's GIF picker and stage (chat.css, mounted with styles:false) read --cs-* colours.
-     The app defines its spacing, radius, text, shadow, hover and inset tokens; the colours map
-     here from the app tokens doc-theme.ts TOKEN_SOURCES falls back to. */
+     The app defines its spacing, radius, text, shadow, hover and inset tokens. The colours map
+     onto the app's tokens as the approved mockup does, not .wc's (their hsl() over hex tokens
+     doesn't resolve). The accent, link and highlight read --accent and --accent-foreground, and
+     the warning --cs-warning-text, where doc-theme.ts TOKEN_SOURCES reads the viewer accent,
+     --primary and --cs-status-modified. */
   --cs-bg: var(--background);
   --cs-fg: var(--foreground);
   --cs-muted-fg: var(--muted-foreground);

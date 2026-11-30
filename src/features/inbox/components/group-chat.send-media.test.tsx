@@ -70,17 +70,16 @@ const view = {
   goTo: () => {},
 } as unknown as InboxView;
 
-function pane(team: InboxTeam) {
-  return render(
-    <InboxViewProvider value={view}>
-      <GroupChatPane
-        room={{ workspaceId: ROOM, sessions: [] }}
-        team={team}
-        gifAdapter={() => adapter}
-      />
-    </InboxViewProvider>,
-  );
-}
+const paneTree = (team: InboxTeam) => (
+  <InboxViewProvider value={view}>
+    <GroupChatPane
+      room={{ workspaceId: ROOM, sessions: [] }}
+      team={team}
+      gifAdapter={() => adapter}
+    />
+  </InboxViewProvider>
+);
+const pane = (team: InboxTeam) => render(paneTree(team));
 const drafts = () => inboxDrafts(NS);
 const key = () => [...drafts().drafts.keys()][0];
 const sends = () => invoke.mock.calls.filter(([cmd]) => cmd === "workspace_chat_send");
@@ -155,6 +154,26 @@ describe("a story chat draft with a GIF", () => {
     expect(textarea().value).toBe("look");
     expect(altInput()?.value).toBe("A ship sails");
     expect(drafts().get(key())?.media?.alt).toBe("A ship sails");
+  });
+
+  it("keeps the GIF when the room's team changes while a send is in flight and the send fails", async () => {
+    let fail: (e: Error) => void = () => {};
+    invoke.mockImplementation((cmd: string) =>
+      cmd === "workspace_chat_send"
+        ? new Promise((_, reject) => (fail = reject))
+        : Promise.resolve(null),
+    );
+    const view = await stageThroughPane("look", gif(A));
+    const sending = send();
+    await act(async () => {});
+    expect(sends()).toHaveLength(1);
+    view.rerender(paneTree(B));
+    await act(async () => fail(new Error("offline")));
+    await sending;
+    expect(textarea().value).toBe("look");
+    expect(altInput()?.value).toBe("Ship it");
+    expect(drafts().get(key())?.media?.team).toEqual(A);
+    expect(screen.queryByText("This GIF was picked for another team. Pick it again.")).toBeNull();
   });
 
   it("keeps a GIF-only draft", async () => {
