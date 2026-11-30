@@ -9,14 +9,14 @@
  * While the drag is live it holds the status line and posts the zone under the pointer as the
  * hint ("Join as tab: board.html"). Nothing is written until the drop. Esc, a lost pointer, the
  * window losing focus or any change to the layout under the drag (a tile closed, a tab moved by
- * an agent, a dragged terminal ending) cancels it: the hint goes, the status line comes back,
- * nothing moves.
+ * an agent, a dragged terminal ending, exiting or hidden) cancels it: the hint goes, the status
+ * line comes back, nothing moves.
  *
  * A drop commits once through `commitTileLayout`, which records one layout undo step, focuses
  * what moved and posts one status line saying where it went, with Undo for 10 s. A terminal moves
  * through the one open of a terminal into a tile (`openTerminalInTile`), the same session, and
- * records its step once its tile shows it; its Undo puts the layout back and the terminal in its
- * home's tray.
+ * records its step once its host has tagged it tiled and its tile shows it; a move its host
+ * rejects records nothing. Its Undo puts the layout back and the terminal in its home's tray.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
@@ -44,6 +44,7 @@ import {
 } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
+  activeForegroundLayout,
   selectForegroundTileRoot,
   selectTerminalPlace,
   useViewerStore,
@@ -135,11 +136,27 @@ const SIDE_WORD: Record<Exclude<TileDropSide, "center">, string> = {
   bottom: "below",
 };
 
-/** Where a dragged terminal is live, so its ending cancels the drag; null for a tab or tile. */
-function placeOfSource(s: ViewerState, source: TileDragSource) {
+/** The session a terminal key names: a shell's own, an agent's running one. */
+function sessionOfKey(key: string): string | null {
+  const ref = tileRefOfKey(key);
+  if (ref?.kind === "shell") return ref.tabId;
+  if (ref?.kind !== "agent") return null;
+  return runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
+}
+
+/** Where a terminal key is listed and whether it exited, so any change to it (an end, an exit
+ *  in place, a Hide) cancels a drag of it; null for a tab or a tile. */
+function stateOfSource(s: ViewerState, source: TileDragSource): string | null {
   if (source.kind !== "terminal") return null;
-  const rows = useInboxSessionsStore.getState().sessions;
-  return selectTerminalPlace(s, source.key, (key) => runningSessionOfAgentKey(key, rows));
+  const session = sessionOfKey(source.key);
+  for (const layout of Object.values(s.terminalLayout.byKey)) {
+    const lists = { strip: layout.tabs, hidden: layout.hiddenTabs, tile: layout.tiledTabs };
+    for (const [where, tabs] of Object.entries(lists)) {
+      const tab = tabs?.find((t) => t.sessionId === session);
+      if (tab) return tab.exit ? `${where}, exited` : where;
+    }
+  }
+  return "gone";
 }
 
 /** What the drag holds, by name. */
@@ -228,11 +245,12 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         holdStatusLine();
         tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
         // Any change to the layout under the drag ends it: what it shows is no longer there. A
-        // save that rebuilds the same tree is no change. So does a dragged terminal ending.
-        const place = placeOfSource(useViewerStore.getState(), source);
+        // save that rebuilds the same tree is no change. So does a dragged terminal ending,
+        // exiting or hidden.
+        const state = stateOfSource(useViewerStore.getState(), source);
         const offViewer = useViewerStore.subscribe((s) => {
           if (!sameTree(selectForegroundTileRoot(s, teamKey), start.tree)) handle.cancel();
-          else if (placeOfSource(s, source) !== place) handle.cancel();
+          else if (stateOfSource(s, source) !== state) handle.cancel();
         });
         const offCells = useTileCellTabs.subscribe((s) => {
           if (cellsOfTeam(s.byTeam, teamKey) !== start.cells) handle.cancel();
@@ -314,17 +332,24 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
 /** How long a moved terminal's tile may take to show it before its drop records nothing. */
 const SHOWN_WITHIN_MS = 5000;
 
-/** Runs `run` once `teamKey`'s tiles show `key`: a tab of `cell`, or its own tile when `cell` is
- *  null. At once when they do already; a shell's own tile shows only once its host has tagged
- *  it tiled, which comes later. Given up on after `SHOWN_WITHIN_MS`, as when the move failed. */
+/** Runs `run` once the terminal `key` is moved: its host has tagged it tiled, which comes after
+ *  the open, and `teamKey`'s tiles show it, a tab of `cell` or its own tile when `cell` is null.
+ *  At once when it is already. A move its host rejects takes the key back out of the tile, and
+ *  is given up on then, or after `SHOWN_WITHIN_MS`. */
 function onceShown(teamKey: string, key: string, cell: string | null, run: () => void): void {
-  const shown = () => {
-    const { tree, cells } = layoutOf(teamKey);
-    return cell === null
-      ? leafWorkspaceIds(tree).includes(key)
-      : tabsOf(cells, cell).keys.includes(key);
+  const placed = () => {
+    if (cell !== null) return tabsOf(layoutOf(teamKey).cells, cell).keys.includes(key);
+    const stored = activeForegroundLayout(useViewerStore.getState(), teamKey)?.root ?? null;
+    return leafWorkspaceIds(stored).includes(key);
   };
-  if (shown()) return run();
+  const shown = () => {
+    const s = useViewerStore.getState();
+    const rows = useInboxSessionsStore.getState().sessions;
+    if (selectTerminalPlace(s, key, (k) => runningSessionOfAgentKey(k, rows)) !== "tile")
+      return false;
+    return cell !== null || leafWorkspaceIds(layoutOf(teamKey).tree).includes(key);
+  };
+  if (shown() && placed()) return run();
   const off = () => {
     clearTimeout(timer);
     offViewer();
@@ -332,6 +357,7 @@ function onceShown(teamKey: string, key: string, cell: string | null, run: () =>
   };
   const timer = setTimeout(off, SHOWN_WITHIN_MS);
   const check = () => {
+    if (!placed()) return off();
     if (!shown()) return;
     off();
     run();
@@ -370,7 +396,7 @@ function dropTerminal(
     focusTileCell(teamKey, opened.cell);
     return;
   }
-  const session = ref.kind === "shell" ? ref.tabId : runningSessionOfAgentKey(source.key, rows);
+  const session = sessionOfKey(source.key);
   const cell = at.side === "center" ? at.tileId : null;
   onceShown(teamKey, opened.key, cell, () => {
     if (!recordTileLayoutChange(teamKey, before)) return;

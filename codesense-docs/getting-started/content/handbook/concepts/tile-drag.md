@@ -39,6 +39,7 @@ A drag cancels without moving or saving anything when:
 - the window loses focus or is hidden
 - the pointer is lost, for example when the system takes it
 - a tile closes or the layout changes under the drag, for example when an agent writes the team's layout
+- the terminal you are dragging ends, exits or is hidden
 - you switch teams
 
 Nothing is saved until you drop.

@@ -496,8 +496,17 @@ describe("a terminal pressed in a workspace's panes", () => {
   const SESSION = "session-dev";
   const CAPTION: [number, number] = [600, 10];
 
-  /** The one open of a terminal into a tile, as the layout change it makes. */
-  function opens() {
+  /** Tags `session` tiled and moves it off its strip, as its host does once the open's tag
+   *  call lands. */
+  function tagTiled(session: string) {
+    terminalHost().setTags(session, { [TILE_TAG]: "w1" });
+    terminalHost().placeTab(session, selectWorkspaceKey(s(), TEAM, "w1"), "background");
+    refetchTestLayout();
+  }
+
+  /** The one open of a terminal into a tile, as the layout change it makes, its host's tag
+   *  landing at once unless `tag` says when. */
+  function opens(tag: (land: () => void) => void = (land) => land()) {
     terminals.open.mockImplementation((teamKey: string, _ref: unknown, to: TileTarget) => {
       const key = AGENT;
       if ("cell" in to) useTileCellTabs.getState().update(teamKey, (c) => openTab(c, to.cell, key));
@@ -505,6 +514,7 @@ describe("a terminal pressed in a workspace's panes", () => {
         s().commitForegroundTileTree(teamKey, splitAt(tree()!, to.beside, to.axis, to.side, key), {
           gesture: "tile.dragSplit",
         });
+      tag(() => tagTiled(SESSION));
       return { status: "opened", key };
     });
   }
@@ -530,6 +540,8 @@ describe("a terminal pressed in a workspace's panes", () => {
         { handle: "_worker/acme/default/dev", sessionId: SESSION, state: "running" },
       ] as SessionListRow[],
     });
+    seedTerminalTabs(TEAM, "w1", [SESSION]);
+    refetchTestLayout();
     opens();
   });
 
@@ -600,11 +612,7 @@ describe("a terminal pressed in a workspace's panes", () => {
       s().commitForegroundTileTree(teamKey, splitAt(stored, to.beside, to.axis, to.side, SHELL), {
         gesture: "tile.dragSplit",
       });
-      setTimeout(() => {
-        terminalHost().setTags(SHELL, { [TILE_TAG]: "w1" });
-        terminalHost().placeTab(SHELL, selectWorkspaceKey(s(), TEAM, "w1"), "background");
-        refetchTestLayout();
-      });
+      setTimeout(() => tagTiled(SHELL));
       return { status: "opened", key: SHELL };
     });
     await startTileDrag({
@@ -630,6 +638,54 @@ describe("a terminal pressed in a workspace's panes", () => {
     runStatusLineAction(lines().line!.id);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
     expect(terminals.toTray).toHaveBeenCalledWith({ teamKey: TEAM, tabId: SHELL });
+  });
+
+  it("a centre drop is recorded once its host's tag lands, not before", async () => {
+    opens((land) => setTimeout(land));
+    await dragShell(PLAN_CENTRE);
+    drop(...PLAN_CENTRE);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN, AGENT]);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+    await vi.waitFor(() => expect(undoPosts()).toHaveLength(1));
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lines().line?.text).toBe(`Moved dev to ${name(PLAN)}`);
+  });
+
+  it("a centre drop its host rejects records nothing and posts no Undo", async () => {
+    // The tag call fails: the open takes the tab back out of the tile, as its rollback does.
+    opens((_land) =>
+      setTimeout(() =>
+        useTileCellTabs
+          .getState()
+          .update(TEAM, (c) => new Map(c).set(PLAN, { keys: [PLAN], active: PLAN })),
+      ),
+    );
+    await dragShell(PLAN_CENTRE);
+    drop(...PLAN_CENTRE);
+    await vi.waitFor(() => expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]));
+    // A tag landing after the rollback records nothing either: the wait was given up.
+    tagTiled(SESSION);
+    await new Promise((r) => setTimeout(r));
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+  });
+
+  it.each([
+    ["exits in place", () => terminalHost().exit(SESSION, 0)],
+    ["is hidden", () => s().hideTerminalTab(TEAM, SESSION, "w1")],
+  ] as const)("is cancelled when the dragged terminal %s", async (_name, change) => {
+    seedTerminalTabs(TEAM, "w1", ["sh-2"]);
+    refetchTestLayout();
+    await dragShell(PLAN_RIGHT);
+    expect(getTileDragView()?.zone).toMatchObject({ tileId: PLAN, side: "right" });
+    change();
+    refetchTestLayout();
+    await vi.waitFor(() => expect(getTileDragView()).toBeNull());
+    expect(lines().held).toBe(false);
+    drop(...PLAN_RIGHT);
+    expect(terminals.open).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
   });
 
   it("is cancelled by the dragged terminal ending: nothing opens or is recorded", async () => {
@@ -660,6 +716,8 @@ describe("a terminal pressed in a workspace's panes", () => {
   it("a workspace's only terminal, on that workspace's edge: Undo reopens it, the terminal Hidden", async () => {
     const SHELL = "sh-1";
     const W1_RIGHT: [number, number] = [1190, 300];
+    // The shell is the workspace's only tab.
+    terminalHost().closeTab(SESSION, "kill");
     seedTerminalTabs(TEAM, "w1", [SHELL]);
     refetchTestLayout();
     // The real open and return, over the test terminal host.
