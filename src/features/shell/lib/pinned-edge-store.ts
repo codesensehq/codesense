@@ -1,0 +1,73 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The pinned edge's state: this window's pins (at most three tile keys, kept by the group store
+ * behind `window-pins.ts`), the one pin whose overlay is open, the pin used last (⌘J opens it
+ * again) and where focus goes back when the overlay closes.
+ *
+ * Every pin change is one write of the whole list, and the edge shows a change only once the
+ * store has kept it. Nothing here reads the tiles flag: the edge (`pinned-edge.tsx`) does, and
+ * draws nothing with it off.
+ */
+import { create } from "zustand";
+
+import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
+
+/** The most pins a window holds. */
+export const PIN_LIMIT = 3;
+
+interface PinnedEdgeState {
+  /** This window's pins, in order, as the store last kept them. */
+  pins: string[];
+  /** The pin whose overlay is open, or null. */
+  open: string | null;
+  /** The pin whose overlay opened last. */
+  lastUsed: string | null;
+  /** What held focus when the overlay opened. */
+  returnFocus: HTMLElement | null;
+}
+
+export const usePinnedEdge = create<PinnedEdgeState>(() => ({
+  pins: [],
+  open: null,
+  lastUsed: null,
+  returnFocus: null,
+}));
+
+/** Reads this window's pins into the edge. */
+export async function loadPins(): Promise<string[]> {
+  const pins = await readWindowPins();
+  keep(pins);
+  return pins;
+}
+
+/** Replaces this window's pins with `keys` in one write; false when the store refuses it. */
+export async function replacePins(keys: string[]): Promise<boolean> {
+  const result = await writeWindowPins(keys);
+  if (!("ok" in result)) return false;
+  keep(keys);
+  return true;
+}
+
+function keep(pins: string[]) {
+  const { open } = usePinnedEdge.getState();
+  usePinnedEdge.setState({ pins });
+  // An unpinned key's overlay closes with it.
+  if (open !== null && !pins.includes(open)) closePinOverlay();
+}
+
+/** Opens `key`'s overlay, remembering what held focus. */
+export function openPinOverlay(key: string) {
+  const { open, returnFocus } = usePinnedEdge.getState();
+  const active = document.activeElement;
+  // Switching from one pin's overlay to another's keeps the focus to go back to.
+  const from = open !== null ? returnFocus : active instanceof HTMLElement ? active : null;
+  usePinnedEdge.setState({ open: key, lastUsed: key, returnFocus: from });
+}
+
+/** Closes the open overlay and puts focus back where it was. */
+export function closePinOverlay() {
+  const { open, returnFocus } = usePinnedEdge.getState();
+  if (open === null) return;
+  usePinnedEdge.setState({ open: null, returnFocus: null });
+  if (returnFocus?.isConnected) returnFocus.focus();
+}
