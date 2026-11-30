@@ -32,6 +32,8 @@ use tauri::Manager;
 
 mod inherited;
 mod scan_cache;
+#[cfg(test)]
+mod walk_oracle;
 
 use scan_cache::{EntryParse, MainParse, ScanParse};
 
@@ -2073,6 +2075,26 @@ pub fn scan_for_bench(
 type ScanOverlay<'a> =
     &'a mut dyn FnMut(&mut DerivedPipelineTree, &ScanStats) -> Result<(), String>;
 
+/// What a walk gives its caller: the tree, or an error when the deadline cut
+/// it short or, on a deadline scan, when a file or directory couldn't be read.
+fn scan_outcome(
+    tree: DerivedPipelineTree,
+    stats: &ScanStats,
+) -> Result<DerivedPipelineTree, String> {
+    if stats.expired() {
+        return Err("Reading team context timed out; the incomplete scan was discarded".into());
+    }
+    if stats.deadline.is_some() {
+        if let Some(error) = stats.read_failure.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        if let Some(error) = directory_read_failure(&tree) {
+            return Err(error.to_string());
+        }
+    }
+    Ok(tree)
+}
+
 /// `scan_cache` is the root's parse cache: every file the frontmatter cache
 /// doesn't serve fresh is looked up there and stored there once read. A scan
 /// the deadline cuts short keeps what it stored; only a complete, unscoped
@@ -2166,7 +2188,7 @@ fn scan_pipeline_tree_with_deadline_for(
         ..ScanStats::new()
     };
     let dir_path_rel = normalized_scope.clone();
-    let mut tree = walk_dir(
+    let tree = walk_dir(
         &target,
         dir_path_rel,
         main_doc,
@@ -2175,18 +2197,7 @@ fn scan_pipeline_tree_with_deadline_for(
         &stats,
         meta_cfg,
     );
-
-    if stats.expired() {
-        return Err("Reading team context timed out; the incomplete scan was discarded".into());
-    }
-    if deadline.is_some() {
-        if let Some(error) = stats.read_failure.borrow().as_ref() {
-            return Err(error.clone());
-        }
-        if let Some(error) = directory_read_failure(&tree) {
-            return Err(error.to_string());
-        }
-    }
+    let mut tree = scan_outcome(tree, &stats)?;
     if let Some(overlay) = overlay {
         overlay(&mut tree, &stats)?;
     }
