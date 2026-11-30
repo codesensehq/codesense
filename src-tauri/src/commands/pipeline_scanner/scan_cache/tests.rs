@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use super::super::{
-    default_summary_headings, scan_and_heal_index, DerivedPipelineTree, MetadataValidityConfig,
+    default_summary_headings, scan_and_heal_index, scan_pipeline_tree_with_deadline_for,
+    DerivedPipelineTree, MetadataValidityConfig,
 };
 use super::seams::{self, Counts};
 use super::{
@@ -173,6 +174,32 @@ fn scan(
 ) -> (DerivedPipelineTree, Counts) {
     let tree = scan_full(fc, Some(cache), content, "", &default_summary_headings()).unwrap();
     (tree, seams::take_counts().unwrap())
+}
+
+/// A scan with no wall-clock deadline, for trees large enough that an
+/// unoptimized cold scan could outlast the command's.
+fn scan_without_deadline(
+    fc: &SharedFrontmatterCache,
+    cache: &SharedScanParseCache,
+    content: &Path,
+) -> Counts {
+    let snapshot = FrontmatterCache::snapshot(fc);
+    seams::take_counts();
+    scan_pipeline_tree_with_deadline_for(
+        content,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        Some(&*snapshot),
+        &MetadataValidityConfig::default(),
+        None,
+        &Default::default(),
+        Some(cache),
+        None,
+    )
+    .unwrap();
+    seams::take_counts().unwrap()
 }
 
 fn json(tree: &DerivedPipelineTree) -> String {
@@ -548,9 +575,9 @@ fn a_shaped_10k_tree_rescans_with_no_reads_and_rereads_only_edits() {
     let fc = FrontmatterCache::shared(index);
     let cache = fresh_cache();
 
-    let (_, (hits, inline, _)) = scan(Some(&fc), &cache, tree.root());
+    let (hits, inline, _) = scan_without_deadline(&fc, &cache, tree.root());
     assert_eq!((hits, inline), (tree.stories().len(), tree.docs().len()));
-    let (_, (hits, inline, _)) = scan(Some(&fc), &cache, tree.root());
+    let (hits, inline, _) = scan_without_deadline(&fc, &cache, tree.root());
     assert_eq!((hits, inline), (10_000, 0), "warm: no reads");
 
     let docs = tree.docs();
@@ -558,7 +585,7 @@ fn a_shaped_10k_tree_rescans_with_no_reads_and_rereads_only_edits() {
         for j in 0..m {
             append(&docs[(j * 97 + m) % docs.len()], "\nEdited.\n");
         }
-        let (_, (hits, inline, _)) = scan(Some(&fc), &cache, tree.root());
+        let (hits, inline, _) = scan_without_deadline(&fc, &cache, tree.root());
         assert_eq!((hits, inline), (10_000 - m, m), "{m} edits");
     }
 

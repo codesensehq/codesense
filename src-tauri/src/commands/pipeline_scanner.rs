@@ -1692,26 +1692,17 @@ fn walk_dir(
                 .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
             break;
         }
-        let unreadable: pipeline_format::FrontmatterFields;
-        let (fields, parse_error, open_tags, mtime) = match &parse {
-            Some(parse) => (
-                &parse.fields,
-                parse.parse_error.as_deref(),
-                parse.open_tags.clone(),
-                parse.mtime,
-            ),
-            // A legacy scan with no deadline still lists an unreadable file,
-            // as a doc with default fields.
-            None => {
-                unreadable = Default::default();
-                (
-                    &unreadable,
-                    None,
-                    Default::default(),
-                    crate::install::frontmatter_cache::mtime_of(path),
-                )
-            }
-        };
+        // A legacy scan with no deadline still lists an unreadable file, as a
+        // doc with default fields.
+        let parse = parse.unwrap_or_else(|| {
+            Arc::new(EntryParse {
+                fields: Default::default(),
+                parse_error: None,
+                open_tags: Default::default(),
+                mtime: crate::install::frontmatter_cache::mtime_of(path),
+            })
+        });
+        let fields = &parse.fields;
         // Computed once — the miss-diagnostic guard and the index-gap check
         // both key off it.
         let is_story = fields.is_pipeline_story();
@@ -1752,9 +1743,9 @@ fn walk_dir(
             &mut stories,
             &mut docs,
             meta_cfg,
-            parse_error,
-            open_tags,
-            mtime,
+            parse.parse_error.as_deref(),
+            parse.open_tags.clone(),
+            parse.mtime,
         );
         stats.add_build(build_t);
     }
@@ -2098,11 +2089,14 @@ fn scan_pipeline_tree_with_deadline_for(
     if !caller.visible(&target) {
         return Err("Scope path not found".into());
     }
+    // Only a walk of the whole root (no pipeline root, no scope) sees every
+    // file, so only it records what it sees for the prune.
+    let whole_root = target == team_content_path;
     let stats = ScanStats {
         view,
         caller: caller.clone(),
         deadline,
-        scan: scan_cache.map(|cache| scan_cache::ScanSession::new(Arc::clone(cache))),
+        scan: scan_cache.map(|cache| scan_cache::ScanSession::new(Arc::clone(cache), whole_root)),
         ..ScanStats::new()
     };
     let dir_path_rel = normalized_scope.clone();
@@ -2174,7 +2168,7 @@ fn scan_pipeline_tree_with_deadline_for(
     scan_cache::seams::record_counts((hits, inline, stale));
     if let Some(phase) = stats.phase_totals() {
         let total = hits + inline;
-        // Vacuously 1.0 for an empty scan (0 stories) — the emit is a diagnostic,
+        // Vacuously 1.0 for an empty scan (0 files) — the emit is a diagnostic,
         // never a control-flow input. `inline_parses` folds genuine index-gap
         // misses AND disk-truth stale re-parses (`entry_is_fresh` fall-through), so
         // `stale` is emitted alongside: a depressed `hit_ratio` that is mostly
@@ -2190,17 +2184,16 @@ fn scan_pipeline_tree_with_deadline_for(
         debug!(
             target: crate::install::frontmatter_perf::SYNC_TIMING_TARGET,
             "scan_pipeline_tree phases: walk={}us read_parse={}us build={}us \
-             stories={total} cache_hits={hits} inline_parses={inline} stale={} \
+             files={total} cache_hits={hits} inline_parses={inline} stale={} \
              hit_ratio={hit_ratio:.3}",
             phase.walk_us, phase.read_parse_us, phase.build_us, stale,
         );
     }
-    // Prune only after a complete walk of the whole root (no pipeline root, no
-    // scope): a scoped or partial walk doesn't see every file, so it would
-    // evict live entries.
+    // Prune only after a complete walk of the whole root: a scoped or partial
+    // walk doesn't see every file, so it would evict live entries.
     let complete = stats.read_failure.borrow().is_none()
         && directory_read_failure(&tree).is_none()
-        && target == team_content_path;
+        && whole_root;
     let index_gaps = stats.index_gaps.take();
     if let (Some(scan), true) = (stats.scan, complete) {
         scan.prune_unseen();

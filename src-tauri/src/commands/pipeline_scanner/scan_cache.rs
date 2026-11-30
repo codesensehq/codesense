@@ -125,23 +125,27 @@ pub(super) fn headings_key(headings: &[String]) -> u64 {
     hasher.finish()
 }
 
-/// One scan's use of its root's cache. It records every path it looks up, so
-/// a complete walk can prune the paths it no longer sees.
+/// One scan's use of its root's cache. A scan that walks the whole root
+/// records every path it looks up, so once complete it can prune the paths it
+/// no longer sees; a scoped scan records nothing and never prunes.
 pub(super) struct ScanSession {
     cache: SharedScanParseCache,
-    live: RefCell<HashSet<PathBuf>>,
+    /// `None` on a scan that can't prune.
+    live: Option<RefCell<HashSet<PathBuf>>>,
 }
 
 impl ScanSession {
-    pub(super) fn new(cache: SharedScanParseCache) -> Self {
+    pub(super) fn new(cache: SharedScanParseCache, can_prune: bool) -> Self {
         Self {
             cache,
-            live: RefCell::new(HashSet::new()),
+            live: can_prune.then(|| RefCell::new(HashSet::new())),
         }
     }
 
     fn cached(&self, path: &Path, stamp: Option<FileStamp>) -> Option<ScanParse> {
-        self.live.borrow_mut().insert(path.to_path_buf());
+        if let Some(live) = &self.live {
+            live.borrow_mut().insert(path.to_path_buf());
+        }
         let stamp = stamp?;
         lock_recover(&self.cache).get(path, stamp).cloned()
     }
@@ -190,9 +194,12 @@ impl ScanSession {
     }
 
     /// Drop every entry this scan didn't look up. Only after a complete,
-    /// unscoped walk of the root, its inherited overlay included.
+    /// unscoped walk of the root, its inherited overlay included; a no-op on
+    /// a scan made unable to prune.
     pub(super) fn prune_unseen(self) {
-        let live = self.live.into_inner();
+        let Some(live) = self.live.map(RefCell::into_inner) else {
+            return;
+        };
         let mut cache = lock_recover(&self.cache);
         cache.retain_live(|path| live.contains(path));
     }
