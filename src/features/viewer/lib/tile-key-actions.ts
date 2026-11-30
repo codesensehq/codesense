@@ -328,7 +328,7 @@ export function openFileInTiles(teamKey: string, filePath: string): boolean {
 }
 
 /** The tile key of an HTML or Markdown file in `teamKey`'s content; null for any other file. */
-function fileTileKeyOf(teamKey: string, filePath: string): string | null {
+export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
   if (!team || !orgRoot || !TILE_FILE.test(filePath)) return null;

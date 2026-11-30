@@ -86,6 +86,7 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.new-terminal-tab",
   "viewer.new-terminal-on-machine",
   "viewer.new-tile-tab",
+  "viewer.open-to-the-side",
   "viewer.split-terminal",
   "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",

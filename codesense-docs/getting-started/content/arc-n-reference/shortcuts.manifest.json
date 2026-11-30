@@ -497,6 +497,13 @@
           "menu": "Tile tab bar → New tab (+)"
         },
         {
+          "id": "viewer.open-to-the-side",
+          "label": "Open to the Side",
+          "mac": "⌘⌥\\",
+          "winLinux": "Ctrl+Alt+\\",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.split-terminal",
           "label": "Split Terminal",
           "mac": "⌘D",

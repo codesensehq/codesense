@@ -43,6 +43,8 @@ vi.mock("@/shared/hooks/use-active-workspace-context", async (actual) => ({
     repoPath: null,
   }),
 }));
+const side = vi.hoisted(() => ({ openNavFileToTheSide: vi.fn(() => true) }));
+vi.mock("@/features/viewer/lib/nav-open-to-the-side", () => side);
 const cue = vi.hoisted(() => ({ flashBlockedNavForWorkspace: vi.fn() }));
 vi.mock("@/features/viewer/lib/blocked-nav-cue", () => cue);
 
@@ -141,6 +143,29 @@ describe("⌥⇧⌘N", () => {
     today.isFocusInOtherEditor.mockReturnValueOnce(true);
     action(ID).run();
     expect(newTab.openFocusedTileNewTab).not.toHaveBeenCalled();
+  });
+});
+
+describe("⌥⌘\\", () => {
+  const ID = "viewer.open-to-the-side";
+  const CHORD = "CmdOrCtrl+Alt+\\";
+
+  it("is Open to the Side on ⌥⌘\\, tiles on only, conflict-free and apart from ⌘\\", () => {
+    const open = action(ID);
+    expect(open.label).toBe("Open to the Side");
+    expect(open.menuPath).toEqual(["File", "Open to the Side"]);
+    expect(open.defaultKeystroke).toBe(CHORD);
+    expect(open.macCmdOnly).toBe(true);
+    expect(open.available).toBeDefined();
+    // Main window only: no satellite runner, so a satellite hands it to main.
+    expect(open.satellite).toBeUndefined();
+    expect(isReservedKeystroke(CHORD)).toBeNull();
+    expect(findConflict(CHORD, {}, ID)).toBeNull();
+  });
+
+  it("opens the nav's selected file to the side, in the active team", () => {
+    action(ID).run();
+    expect(side.openNavFileToTheSide).toHaveBeenCalledWith("acme:default");
   });
 });
 

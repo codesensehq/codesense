@@ -61,6 +61,7 @@ import {
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
+import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
@@ -1273,6 +1274,20 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
+  },
+  {
+    // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or
+    // focused where it is when it is open already. With no file selected it does nothing.
+    // Main window only: it has no `satellite` runner, so a satellite hands it to `main`.
+    id: "viewer.open-to-the-side",
+    macCmdOnly: true,
+    label: "Open to the Side",
+    menuPath: ["File", "Open to the Side"],
+    defaultKeystroke: "CmdOrCtrl+Alt+\\",
+    scope: "workspace",
+    available: tileKeysOn,
+    windowScope: "focused",
+    run: () => void openNavFileToTheSide(getActiveWorkspaceContext().teamKey),
   },
   {
     // A new terminal beside the focused one, side by side, with the cursor in it.
