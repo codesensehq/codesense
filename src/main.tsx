@@ -220,6 +220,21 @@ function renderApp(): void {
     });
     return;
   }
+  // `dev:mock` only: `?harness=gif-composer` mounts a story chat with the GIF picker on a fake
+  // adapter, in the overlay's box or a tile, at a chosen size.
+  if (
+    import.meta.env.MODE === "mock" &&
+    new URLSearchParams(window.location.search).get("harness") === "gif-composer"
+  ) {
+    void import("./app/mock/gif-composer-harness").then(({ GifComposerHarness }) => {
+      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <GifComposerHarness />
+        </ThemeProvider>,
+      );
+    });
+    return;
+  }
   // `dev:mock` only: `?harness=chat-media` mounts a workspace chat with one image post per
   // media state.
   if (

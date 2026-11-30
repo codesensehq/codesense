@@ -27,6 +27,7 @@ import { agentContextHandlers, isAgentContextWorld } from "./handlers/agent-cont
 import { isLeftNavDemo, leftNavDemoHandlers } from "./handlers/left-nav-demo";
 import { isPerfWorld, navPerfHandlers } from "./handlers/perf-worlds";
 import { isChatMediaWorld, workspaceChatMediaHandlers } from "./handlers/workspace-chat-media";
+import { gifComposerHandlers, isGifComposerWorld } from "./handlers/gif-composer";
 import { navGitHandlers } from "./handlers/nav-git";
 import { teamEditsHandlers } from "./handlers/team-edits";
 import { paneHandlers } from "./handlers/panes";
@@ -121,6 +122,7 @@ export function createMockBackend(
   // The perf baseline's 5,000-file nav (`?perf=nav5k`).
   if (isPerfWorld(search, "nav5k")) Object.assign(handlers, navPerfHandlers(handlers));
   if (isChatMediaWorld(search)) Object.assign(handlers, workspaceChatMediaHandlers(events));
+  if (isGifComposerWorld(search)) Object.assign(handlers, gifComposerHandlers(events, search));
   Object.assign(handlers, navGitHandlers(search));
   // SW-XS-27: the unsaved team edits world, opt-in (`?edits=demo`).
   Object.assign(handlers, teamEditsHandlers(search, { ...handlers }));

@@ -347,7 +347,8 @@
 .wc-compose[data-narrow] .wc-compose__hint {
   display: none;
 }
-.wc-compose__hint kbd {
+/* Under .wc, so the Inbox's own kbd rule (.ibx kbd, loaded later) doesn't shrink it. */
+.wc .wc-compose__hint kbd {
   font-family: var(--wc-mono);
   font-size: 11px;
   padding: 1px 4px;
