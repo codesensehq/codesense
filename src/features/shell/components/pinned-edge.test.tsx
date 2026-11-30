@@ -16,12 +16,12 @@ import {
 } from "./pinned-edge.test-util";
 
 vi.mock("@/shared/lib/tiles-enabled", async () => {
-  const { backend } = await import("./pinned-edge.test-util");
+  const { backend } = await import("./pinned-edge.test-backend");
   return { tilesEnabled: async () => backend.flag };
 });
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<typeof import("@/tauri/commands")>()),
-  ...(await import("./pinned-edge.test-util")).commandsMock,
+  ...(await import("./pinned-edge.test-backend")).commandsMock,
 }));
 vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
