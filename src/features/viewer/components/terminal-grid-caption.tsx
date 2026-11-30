@@ -1,7 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
 import { useHandStartedCli } from "@/features/viewer/hooks/use-hand-started-cli";
-import { useCallback, useEffect, useId, useRef, type KeyboardEvent, type MouseEvent } from "react";
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useRef,
+  type KeyboardEvent,
+  type MouseEvent,
+  type PointerEvent,
+} from "react";
 import { AlarmClock, Code, GitCompareArrows, PanelTopOpen, X } from "lucide-react";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { InfoTip } from "@/components/ui/tooltip";
@@ -81,6 +89,9 @@ export interface TerminalGridCaptionProps {
    *  chrome row drops it — only the active-tab caption in a focused tile
    *  shows the signal. */
   tileFocusIndicator?: "on" | "dim";
+  /** A left press on the caption, off its controls (its name excepted): in a workspace tile, the
+   *  start of the terminal's drag into a tile. Unset, a press only focuses the cell. */
+  onDragPress?: (e: PointerEvent<HTMLDivElement>) => void;
 }
 
 /** Focus the caption of the cell showing `tabId`, else its terminal. */
@@ -129,6 +140,7 @@ export function TerminalGridCaption({
   workspace: ws,
   teamKey,
   tileFocusIndicator,
+  onDragPress,
 }: TerminalGridCaptionProps) {
   // SW-VE-12: Editor renders on every folder-rooted kind (`sourceCapable`,
   // TRUE on all 5 live kinds). The Diff icon still gates on `diffCapable`
@@ -272,6 +284,14 @@ export function TerminalGridCaption({
       ref={setCaption}
       style={{ backgroundColor: background, color: foreground }}
       onClick={focus}
+      onPointerDown={(e) => {
+        if (!onDragPress || e.button !== 0) return;
+        const control = (e.target as Element).closest<HTMLElement>(
+          "button, a, input, [role='menuitem']",
+        );
+        if (control && control.dataset.testid !== `terminal-grid-caption-focus-${tab.id}`) return;
+        onDragPress(e);
+      }}
       onDoubleClick={(e) => {
         onZoomCell();
         focusCellTerminal(e.currentTarget);

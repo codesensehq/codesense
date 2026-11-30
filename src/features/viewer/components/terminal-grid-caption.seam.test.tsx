@@ -55,6 +55,8 @@ vi.mock("@/features/dashboard/components/markdown-viewer", () => ({ MarkdownView
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "" }, loading: false })),
 }));
+const drag = vi.hoisted(() => ({ start: vi.fn() }));
+vi.mock("@/features/shell/components/tile-drop-handler", () => ({ startTileDrag: drag.start }));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 
 import {
@@ -73,7 +75,9 @@ import {
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
-import { WorkspaceTerminalPanels } from "./workspace-terminal-panels";
+import { WorkspaceLeafBody, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import type { SessionListRow } from "@/tauri/commands";
 import { GRID_CAPTION_HEIGHT_PX, MIN_CELL_HEIGHT_PX, gridFitsCells } from "../lib/tab-grid-layout";
 import {
   SPLIT_NOT_PLACED,
@@ -334,6 +338,69 @@ describe("caption gestures", () => {
 
 const runSplit = () =>
   act(() => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.split-terminal")!.run());
+
+describe("a caption in a workspace tile", () => {
+  const renderTile = () =>
+    render(
+      <div data-xterm-host data-repo-path="/repo">
+        <WorkspaceLeafBody
+          teamKey={TEAM}
+          workspaceId={WS}
+          context={{ visible: true, reportLoading: () => {} }}
+        />
+      </div>,
+    );
+  const press = (el: Element, init: { button?: number } = {}) =>
+    fireEvent.pointerDown(el, { button: 0, pointerId: 7, clientX: 40, clientY: 8, ...init });
+
+  it("a left press on it, its name included, drags its terminal: a shell by its session", () => {
+    renderTile();
+    press(captionFocus("t3"));
+    expect(drag.start).toHaveBeenCalledTimes(1);
+    expect(drag.start).toHaveBeenCalledWith({
+      teamKey: TEAM,
+      source: { kind: "terminal", cell: WS, key: "t3" },
+      pointerId: 7,
+      x: 40,
+      y: 8,
+      bar: null,
+      name: NAMES.t3,
+    });
+  });
+
+  it("an agent's terminal drags by its agent's key", () => {
+    useInboxSessionsStore.setState({
+      sessions: [
+        { handle: "_worker/acme/default/dev", sessionId: "t1", state: "running" },
+      ] as SessionListRow[],
+    });
+    renderTile();
+    press(caption("t1")!);
+    expect(drag.start.mock.calls[0][0].source).toEqual({
+      kind: "terminal",
+      cell: WS,
+      key: "agent:acme:default/dev",
+    });
+    useInboxSessionsStore.setState({ sessions: null });
+  });
+
+  it("a press on its controls, or with another button, drags nothing", () => {
+    renderTile();
+    const controls = within(caption("t3")!)
+      .getAllByRole("button", { hidden: true })
+      .filter((b) => b !== captionFocus("t3"));
+    expect(controls.length).toBeGreaterThan(0);
+    for (const control of controls) press(control);
+    press(captionFocus("t3"), { button: 2 });
+    expect(drag.start).not.toHaveBeenCalled();
+  });
+
+  it("drags nothing outside a tile: the team view's captions keep their press", () => {
+    renderApp();
+    press(captionFocus("t3"));
+    expect(drag.start).not.toHaveBeenCalled();
+  });
+});
 
 describe("Split", () => {
   it("⌘D opens a new terminal beside the focused cell, as a cell, with the keyboard in it", async () => {

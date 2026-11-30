@@ -3,15 +3,16 @@
  * The drag's ops over a layout: what a drop on a zone does. A tab dropped on a tile's centre
  * joins that tile, shown there; on an edge it splits off into a tile of its own on that side,
  * its own tile's edge included when that tile has another tab. A tile dragged by its tab bar
- * swaps places with the tile whose centre it is dropped on, and re-docks on an edge. The keys'
+ * swaps places with the tile whose centre it is dropped on, and re-docks on an edge. A terminal
+ * pressed in a workspace tile's panes joins or splits off as a tab does. The keys'
  * ops (`tile-keys.ts`) take and place the tab, so a drag and its keyboard twin are one change.
  *
  * Every op is pure and returns null when it refuses or changes nothing, so the zones offered
  * (`dragZoneTiles`) are only the drops that move something and keep the 250 px floor.
  */
-import { findLeafPath, leafWorkspaceIds, moveLeaf, swapLeaves } from "./mosaic-tree";
+import { findLeafPath, leafWorkspaceIds, moveLeaf, splitAt, swapLeaves } from "./mosaic-tree";
 import { joinTaken, splitTaken, takeTab, type TileLayout, type TileRename } from "./tile-keys";
-import { tabsOf } from "./tile-tabs";
+import { openTab, tabsOf } from "./tile-tabs";
 import { narrowsUnderFloor } from "./width-solver";
 import {
   EDGE_SPLIT,
@@ -22,10 +23,12 @@ import {
   type ZoneTile,
 } from "./zones";
 
-/** What a drag holds: a tile's tab, or the tile itself. */
+/** What a drag holds: a tile's tab, the tile itself, or a terminal pressed by its caption in a
+ *  workspace tile's panes (`cell`, the workspace; `key`, the terminal's tile key). */
 export type TileDragSource =
   | { kind: Extract<TileDragKind, "tab">; cell: string; key: string }
-  | { kind: Extract<TileDragKind, "tile">; cell: string };
+  | { kind: Extract<TileDragKind, "tile">; cell: string }
+  | { kind: "terminal"; cell: string; key: string };
 
 /** Where a drag is dropped: a tile and one of its zones. */
 export interface TileDropZone {
@@ -49,7 +52,8 @@ const ALL_SIDES: readonly TileDropSide[] = [...TILE_EDGE_SIDES, "center"];
 /** Drops `source` on `zone`. Null when the drop is refused or moves nothing: a tile onto itself,
  *  a tab onto its own tile's centre, a one-tab tile's tab onto its own edge, a full tile, a tile
  *  re-docked on the edge it holds, or a tile not in the tree. A one-tab tile's tab on an edge is
- *  its tile: it moves as the tile does, sizes and all. */
+ *  its tile: it moves as the tile does, sizes and all. A terminal joins or splits as a tab does,
+ *  its workspace keeping its tile; one the layout already holds is refused. */
 export function dropAt(
   layout: TileLayout,
   source: TileDragSource,
@@ -58,6 +62,7 @@ export function dropAt(
   const { tree } = layout;
   const { tileId, side } = zone;
   if (!tree || !findLeafPath(tree, source.cell) || !findLeafPath(tree, tileId)) return null;
+  if (source.kind === "terminal") return dropTerminal(layout, source.key, source.cell, zone);
   if (source.kind === "tile") {
     if (tileId === source.cell) return null;
     const next =
@@ -82,6 +87,27 @@ export function dropAt(
   if (side === "center") return joinTaken(taken, source.key, tileId);
   const { axis, side: at } = EDGE_SPLIT[side];
   return splitTaken(taken, source.key, own ? taken.source : tileId, axis, at);
+}
+
+/** A terminal out of workspace `from`'s panes, dropped as a new tab. */
+function dropTerminal(
+  layout: TileLayout,
+  key: string,
+  from: string,
+  { tileId, side }: TileDropZone,
+): TileDrop | null {
+  const { tree, cells } = layout;
+  if (!tree || findLeafPath(tree, key) || [...cells.values()].some((t) => t.keys.includes(key)))
+    return null;
+  if (side === "center") {
+    if (tileId === from) return null;
+    const opened = openTab(cells, tileId, key);
+    if (opened === cells) return null;
+    return { layout: { tree, cells: opened }, cell: tileId, closed: null, renamed: null };
+  }
+  const { axis, side: at } = EDGE_SPLIT[side];
+  const next = splitAt(tree, tileId, axis, at, key);
+  return { layout: { tree: next, cells }, cell: key, closed: null, renamed: null };
 }
 
 /** What `dragZoneTiles` needs besides the layout and the rects. */

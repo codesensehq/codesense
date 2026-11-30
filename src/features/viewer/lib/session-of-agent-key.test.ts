@@ -3,7 +3,12 @@ import { describe, expect, it } from "vitest";
 
 import type { SessionListRow } from "@/tauri/commands";
 
-import { handleOfAgentKey, sessionOfAgentKey } from "./session-of-agent-key";
+import {
+  agentKeyOfHandle,
+  handleOfAgentKey,
+  sessionOfAgentKey,
+  terminalTileKeyOf,
+} from "./session-of-agent-key";
 
 const KEY = "agent:acme:core/dev";
 const HANDLE = "_worker/acme/core/dev";
@@ -67,5 +72,29 @@ describe("sessionOfAgentKey", () => {
     expect(sessionOfAgentKey("notes:scratch", [row({ sessionId: "s-1" })])).toEqual({
       state: "unknown",
     });
+  });
+});
+
+describe("the key of a terminal's session", () => {
+  it("is its agent's key, the handle's org keeping its slashes", () => {
+    expect(agentKeyOfHandle(HANDLE)).toBe(KEY);
+    expect(agentKeyOfHandle("_worker/acme/sub/core/dev")).toBe("agent:acme/sub:core/dev");
+    expect(handleOfAgentKey(agentKeyOfHandle("_worker/acme/sub/core/dev")!)).toBe(
+      "_worker/acme/sub/core/dev",
+    );
+  });
+
+  it("is no agent's for a handle no agent has", () => {
+    expect(agentKeyOfHandle("dev")).toBeNull();
+    expect(agentKeyOfHandle("_worker/acme/dev")).toBeNull();
+    expect(agentKeyOfHandle("_lead/acme/core/dev")).toBeNull();
+  });
+
+  it("is the session id for a shell, or a session the list doesn't name", () => {
+    const rows = [row({ sessionId: "s-1" }), row({ sessionId: "s-2", handle: "zsh" })];
+    expect(terminalTileKeyOf("s-1", rows)).toBe(KEY);
+    expect(terminalTileKeyOf("s-2", rows)).toBe("s-2");
+    expect(terminalTileKeyOf("s-3", rows)).toBe("s-3");
+    expect(terminalTileKeyOf("s-1", null)).toBe("s-1");
   });
 });

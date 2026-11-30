@@ -4,17 +4,20 @@
  * focuses what moved and posts one status line with Undo; the drag holds the status line with
  * its hint while live; Esc, blur, a lost pointer and a layout change under the drag cancel it and
  * nothing moves; with the flag off nothing starts. Only the group-file write and the flag read
- * are faked, and the tiles are drawn as boxes the way the host lays them out. The last cases
- * press the real tab bar, through the window's tab actions, rather than start the drag directly.
+ * are faked, and the tiles are drawn as boxes the way the host lays them out. A terminal pressed
+ * in a workspace's panes moves through the one open of a terminal into a tile, faked here as the
+ * layout change it makes. The last cases press the real tab bar, through the window's tab
+ * actions, rather than start the drag directly.
  */
 import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { leafWorkspaceIds, splitAt, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import type { TileTarget } from "@/features/viewer/lib/tile-terminals";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
@@ -50,6 +53,13 @@ vi.mock("@/shared/tiling/layout-undo", async (actual) => {
   return { ...real, recordLayoutChange: undo.record };
 });
 
+const terminals = vi.hoisted(() => ({ open: vi.fn(), toTray: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-terminals", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-terminals")>()),
+  openTerminalInTile: terminals.open,
+  returnToTray: terminals.toTray,
+}));
+
 import { getTileDragView } from "@/features/viewer/lib/tile-drag-state";
 import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
@@ -74,6 +84,8 @@ import {
 import { defaultRightPaneLayout } from "@/features/shell/right-pane/right-pane-layout";
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import type { SessionListRow } from "@/tauri/commands";
 
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 
@@ -464,6 +476,124 @@ describe("a drop", () => {
     runStatusLineAction(line.id);
     expect(cells()).toBe(before);
     expect(lines().line?.text).toBe("Nothing to undo");
+  });
+});
+
+describe("a terminal pressed in a workspace's panes", () => {
+  // An agent's terminal: a shell's tile shows only once its session is tiled, which the fake
+  // open doesn't do.
+  const AGENT = "agent:acme:default/dev";
+  const SESSION = "session-dev";
+  const CAPTION: [number, number] = [600, 10];
+
+  /** The one open of a terminal into a tile, as the layout change it makes. */
+  function opens() {
+    terminals.open.mockImplementation((teamKey: string, _ref: unknown, to: TileTarget) => {
+      const key = AGENT;
+      if ("cell" in to) useTileCellTabs.getState().update(teamKey, (c) => openTab(c, to.cell, key));
+      else
+        s().commitForegroundTileTree(teamKey, splitAt(tree()!, to.beside, to.axis, to.side, key), {
+          gesture: "tile.dragSplit",
+        });
+      return { status: "opened", key };
+    });
+  }
+
+  async function dragShell(to: [number, number]) {
+    await startTileDrag({
+      teamKey: TEAM,
+      source: { kind: "terminal", cell: "w1", key: AGENT },
+      pointerId: 1,
+      x: CAPTION[0],
+      y: CAPTION[1],
+      bar: null,
+      name: "dev",
+    });
+    pointer("pointermove", ...to);
+  }
+
+  beforeEach(() => {
+    terminals.open.mockReset();
+    terminals.toTray.mockReset().mockResolvedValue(undefined);
+    useInboxSessionsStore.setState({
+      sessions: [
+        { handle: "_worker/acme/default/dev", sessionId: SESSION, state: "running" },
+      ] as SessionListRow[],
+    });
+    opens();
+  });
+
+  it("moves to a tile's edge through the one open: one step, and a line saying where", async () => {
+    await dragShell(PLAN_RIGHT);
+    expect(lines().line?.text).toBe(`Split right: ${name(PLAN)}`);
+    drop(...PLAN_RIGHT);
+    expect(terminals.open).toHaveBeenCalledTimes(1);
+    expect(terminals.open.mock.calls[0].slice(0, 3)).toEqual([
+      TEAM,
+      { kind: "agent", org: "acme", team: "default", name: "dev" },
+      { beside: PLAN, axis: "row", side: "after" },
+    ]);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, AGENT]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoPosts()).toHaveLength(1);
+    expect(lines().line).toMatchObject({
+      kind: "undo",
+      text: `Moved dev to ${name(PLAN)}, right`,
+      action: { label: "Undo" },
+    });
+  });
+
+  it("joins a tile's centre as its shown tab", async () => {
+    await dragShell(PLAN_CENTRE);
+    expect(lines().line?.text).toBe(`Join as tab: ${name(PLAN)}`);
+    drop(...PLAN_CENTRE);
+    expect(terminals.open.mock.calls[0][2]).toEqual({ cell: PLAN });
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, AGENT], active: AGENT });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lines().line?.text).toBe(`Moved dev to ${name(PLAN)}`);
+  });
+
+  it("is undone by its line's Undo: the layout goes back and the terminal to its tray", async () => {
+    await dragShell(PLAN_RIGHT);
+    drop(...PLAN_RIGHT);
+    runStatusLineAction(lines().line!.id);
+    expect(tree()).toEqual(TREE);
+    expect(terminals.toTray).toHaveBeenCalledWith({ teamKey: TEAM, tabId: SESSION });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("is not undone over a layout changed since: the terminal stays in its tile", async () => {
+    await dragShell(PLAN_RIGHT);
+    drop(...PLAN_RIGHT);
+    const line = lines().line!;
+    // A tab opened in a tile, which no step records.
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) =>
+        new Map(c).set(PLAN, { keys: [PLAN, "doc:acme:default/x.md"], active: PLAN }),
+      );
+    runStatusLineAction(line.id);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, AGENT]);
+    expect(terminals.toTray).not.toHaveBeenCalled();
+    expect(lines().line?.text).toBe("Nothing to undo");
+  });
+
+  it("offers no workspace's centre: a workspace's terminals are its own", async () => {
+    await dragShell(W1_CENTRE);
+    expect(getTileDragView()?.zone).toBeNull();
+    drop(...W1_CENTRE);
+    expect(terminals.open).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("refused by the open, says why and records nothing", async () => {
+    terminals.open.mockReturnValue({ status: "refused", reason: "This terminal is not running." });
+    await dragShell(PLAN_RIGHT);
+    drop(...PLAN_RIGHT);
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
+    expect(lines().line).toMatchObject({ kind: "info", text: "This terminal is not running." });
   });
 });
 

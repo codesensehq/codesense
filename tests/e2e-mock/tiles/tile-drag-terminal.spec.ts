@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { leaf, split, type SavedNode } from "./fixtures/tile-host";
+
+/**
+ * A terminal dragged into a tile in the app, with tiles on (`?tiles=on`): pressed by its caption
+ * in its workspace's tile and dropped on another tile's edge, it leaves the strip for a tile of
+ * its own with the same display and session, and the drop's Undo puts it in its workspace's
+ * Hidden tabs. Dragged on from that tile by its tab, onto another tile, it keeps that display.
+ */
+
+const TEAM_KEY = "acme/widgets:default";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const SHELL = "demo-shell";
+const NOTES = "notes:scratch";
+const INBOX = "inbox:acme/widgets";
+const STORE = "/src/shared/stores/viewer-store.ts";
+const TREE: SavedNode = split("row", [leaf(CONTENT_WS), leaf(NOTES), leaf(INBOX)]);
+
+/** The team's tree as the window holds it, serialized. */
+const shownTree = (page: Page) =>
+  page.evaluate(
+    async ([store, teamKey]) => {
+      const { useViewerStore } = await import(/* @vite-ignore */ store);
+      return JSON.stringify(useViewerStore.getState().foregroundLayout[teamKey]?.root ?? null);
+    },
+    [STORE, TEAM_KEY] as const,
+  );
+/** The tree's leaves this spec names, in order. */
+const leavesOf = (tree: string) =>
+  [...tree.matchAll(/"id":"([^"]+)"/g)]
+    .map(([, id]) => id)
+    .filter((id) => [CONTENT_WS, NOTES, SHELL, INBOX].includes(id));
+
+/** Where the layout lists the shell: its workspace's strip, its Hidden tabs, or a tile. */
+const listedIn = (page: Page) =>
+  page.evaluate(
+    async ([module, teamKey, ws, tabId]) => {
+      const { selectWorkspaceKey, useViewerStore } = await import(/* @vite-ignore */ module);
+      const s = useViewerStore.getState();
+      const layout = s.terminalLayout.byKey[selectWorkspaceKey(s, teamKey, ws)] ?? {};
+      const has = (tabs?: Array<{ id: string }>) => (tabs ?? []).some((t) => t.id === tabId);
+      return { strip: has(layout.tabs), tray: has(layout.hiddenTabs), tile: has(layout.tiledTabs) };
+    },
+    [STORE, TEAM_KEY, CONTENT_WS, SHELL] as const,
+  );
+
+/** Every `.xterm` showing the shell's session. */
+const shellDisplays = (page: Page) => page.locator(`[data-focus-pane="${SHELL}"] .xterm`);
+const markDisplay = (page: Page) =>
+  shellDisplays(page).evaluate((el) => {
+    (window as unknown as { shellDisplay: Element }).shellDisplay = el;
+  });
+const sameDisplay = (page: Page) =>
+  shellDisplays(page).evaluate(
+    (el) => (window as unknown as { shellDisplay: Element }).shellDisplay === el,
+  );
+
+const boxOf = async (page: Page, selector: string) =>
+  (await page.locator(selector).first().boundingBox())!;
+
+/** Presses at `from` and moves to `to` in steps, as a hand drags. */
+async function drag(page: Page, from: { x: number; y: number }, to: { x: number; y: number }) {
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 10 });
+}
+
+/** The app on the team's three tiles, the window holding its layout, the shell's display
+ *  marked. */
+async function open(page: Page) {
+  await page.setViewportSize({ width: 2400, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const s = window.__stores?.useViewerStore.getState();
+        return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+      }),
+    )
+    .toBe(true);
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await holdLayout(page, TEAM_KEY);
+  await writeLayout(page, TEAM_KEY, TREE);
+  await expect
+    .poll(async () => leavesOf(await shownTree(page)))
+    .toEqual([CONTENT_WS, NOTES, INBOX]);
+  await expect(shellDisplays(page)).toHaveCount(1);
+  await markDisplay(page);
+  expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
+}
+
+/** Drags the shell by its caption onto the notes tile's bottom edge and drops it there: a split
+ *  below, as the tiles are too narrow to halve across. */
+async function dragShellBelowNotes(page: Page) {
+  const caption = await boxOf(page, `[data-testid="terminal-grid-caption-focus-${SHELL}"]`);
+  const notes = await boxOf(page, `[data-tile-body="${NOTES}"]`);
+  const to = { x: notes.x + notes.width / 2, y: notes.y + notes.height - 8 };
+  await drag(page, { x: caption.x + 20, y: caption.y + caption.height / 2 }, to);
+  await expect(page.locator('[data-tile-drag-layer] [data-drop-zone="bottom"]')).toHaveAttribute(
+    "data-live",
+    "true",
+  );
+  await page.mouse.up();
+}
+
+test("a terminal dragged by its caption onto a tile's edge keeps its display and session @p1", async ({
+  page,
+}) => {
+  await open(page);
+  await dragShellBelowNotes(page);
+
+  await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: false, tile: true });
+  await expect
+    .poll(async () => leavesOf(await shownTree(page)))
+    .toEqual([CONTENT_WS, NOTES, SHELL, INBOX]);
+  await expect(
+    page.locator(`[data-tile-body="${SHELL}"] [data-focus-pane="${SHELL}"] .xterm`),
+  ).toHaveCount(1);
+  await expect(shellDisplays(page)).toHaveCount(1);
+  expect(await sameDisplay(page)).toBe(true);
+  await expect(page.getByTestId("status-line")).toContainText("Moved zsh to Notes, below");
+
+  // Undo puts the layout back and the shell in its workspace's Hidden tabs, still running.
+  await page.getByTestId("status-line").getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: true, tile: false });
+  await expect
+    .poll(async () => leavesOf(await shownTree(page)))
+    .toEqual([CONTENT_WS, NOTES, INBOX]);
+});
+
+test("a terminal in a tile, dragged by its tab onto another tile, keeps its display @p1", async ({
+  page,
+}) => {
+  await open(page);
+  await dragShellBelowNotes(page);
+  await expect.poll(() => listedIn(page)).toEqual({ strip: false, tray: false, tile: true });
+  expect(await sameDisplay(page)).toBe(true);
+
+  const tab = await boxOf(
+    page,
+    `[data-tile-body="${SHELL}"] [data-tile-tab="${SHELL}"] [role="tab"]`,
+  );
+  const inbox = await boxOf(page, `[data-tile-body="${INBOX}"]`);
+  const centre = { x: inbox.x + inbox.width / 2, y: inbox.y + inbox.height / 2 };
+  await drag(page, { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }, centre);
+  await expect(page.locator('[data-tile-drag-layer] [data-drop-zone="center"]')).toHaveAttribute(
+    "data-live",
+    "true",
+  );
+  await page.mouse.up();
+
+  // It joins the inbox's tile as its shown tab: its own tile closes, the display is the same.
+  await expect
+    .poll(async () => leavesOf(await shownTree(page)))
+    .toEqual([CONTENT_WS, NOTES, INBOX]);
+  await expect(
+    page.locator(`[data-tile-body="${SHELL}"] [data-tile-frame="${INBOX}"]`),
+  ).toHaveCount(1);
+  await expect(shellDisplays(page)).toHaveCount(1);
+  expect(await sameDisplay(page)).toBe(true);
+  expect(await listedIn(page)).toEqual({ strip: false, tray: false, tile: true });
+});

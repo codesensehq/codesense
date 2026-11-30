@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import {
@@ -74,10 +75,13 @@ import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
 import { StoryHud } from "./story-hud";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
 import { foregroundTilesFor, isSplitActive, epicForegroundTiles } from "../lib/foreground-tiles";
 import { registerTileGrid, useTileArrangement } from "../lib/tile-arrangement";
+import { terminalTileKeyOf } from "../lib/session-of-agent-key";
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import {
@@ -1325,6 +1329,8 @@ interface WorkspaceTerminalBodyProps {
   isFocused: boolean;
   terminalFontPx: number;
   themeConfig: TerminalThemeConfig;
+  /** The body is a workspace tile's: its captions drag their terminals into tiles. */
+  inTile?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1524,6 +1530,8 @@ interface PaneView {
   /** What an agent tile shows (its chat covering the terminal, or not), in place of the
    *  session's chat state. Unset, the chat state decides. */
   chatShown?: boolean;
+  /** Its workspace is a tile: a press on its caption drags the terminal into a tile. */
+  inTile?: boolean;
 }
 
 /** The values every pane of a body shares. */
@@ -1626,6 +1634,8 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
             // active tab's caption. Non-active cell captions in a split stay neutral
             // so the one-line-per-tile rule holds.
             tileFocusIndicator={view.tileFocusIndicator}
+            // Only this Mac's terminals move into its tiles.
+            onDragPress={view.inTile && !tab.origin ? (e) => dragIntoTile(view, e) : undefined}
           />
         </ProbedTree>
       )}
@@ -1670,6 +1680,24 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
   );
 });
 
+/** A press on a pane's caption in a workspace tile: the terminal's drag into a tile, by the key
+ *  its tile would have. */
+function dragIntoTile({ teamKey, workspaceId, tab }: PaneView, e: ReactPointerEvent) {
+  void startTileDrag({
+    teamKey,
+    source: {
+      kind: "terminal",
+      cell: workspaceId,
+      key: terminalTileKeyOf(tab.id, useInboxSessionsStore.getState().sessions),
+    },
+    pointerId: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    bar: null,
+    name: tab.name,
+  });
+}
+
 const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   workspace: ws,
   teamKey,
@@ -1678,6 +1706,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   isFocused,
   terminalFontPx,
   themeConfig,
+  inTile = false,
 }: WorkspaceTerminalBodyProps) {
   const { tabs, activeTabId } = useWorkspaceTabs(teamKey, ws.id);
   const [selection, setSelection] = useState<{ current: string | undefined; previous?: string }>({
@@ -1815,6 +1844,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
           autoFocus: isFocused && isActiveTab,
           neighbourTabId: isCell ? cellNeighbour.get(tab.id) : undefined,
+          inTile,
         },
         shared,
       ),
@@ -2007,6 +2037,7 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
       isFocused={isFocused}
       terminalFontPx={terminalFontPx}
       themeConfig={themeConfig}
+      inTile
     />
   );
 });

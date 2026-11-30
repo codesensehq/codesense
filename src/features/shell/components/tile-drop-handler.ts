@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The tiles' one drag, from a press on a tab, on a tab bar's empty part (the tile) or along a
- * tab's own bar, to its drop. With the tiles flag off nothing starts. The kit's controller
+ * The tiles' one drag, from a press on a tab, on a tab bar's empty part (the tile), along a
+ * tab's own bar or on a terminal's caption in a workspace tile's panes, to its drop. With the tiles flag off nothing starts. The kit's controller
  * (`tile-drag.ts`) follows the pointer; the zones come from the kit's rule over the tiles as
  * drawn (`dragZoneTiles`, `resolveZoneAt`), and the drop runs the kit's op (`dropAt`, `moveTab`)
  * on the layout as it is at the drop.
@@ -12,15 +12,25 @@
  * an agent) cancels it: the hint goes, the status line comes back, nothing moves.
  *
  * A drop commits once through `commitTileLayout`, which records one layout undo step, focuses
- * what moved and posts one status line saying where it went, with Undo for 10 s.
+ * what moved and posts one status line saying where it went, with Undo for 10 s. A terminal moves
+ * through the one open of a terminal into a tile (`openTerminalInTile`), the same session, and
+ * records its step after; its Undo puts the layout back and the terminal in its home's tray.
  */
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { getTileDragView, setTileDragView } from "@/features/viewer/lib/tile-drag-state";
 import {
   commitTileLayout,
   focusTileCell,
+  recordTileLayoutChange,
   tileNameOf,
   undoTileLayout,
 } from "@/features/viewer/lib/tile-key-actions";
+import {
+  openTerminalInTile,
+  returnToTray,
+  type TileTarget,
+} from "@/features/viewer/lib/tile-terminals";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import {
@@ -50,6 +60,7 @@ import {
   type TileDropZone,
 } from "@/shared/tiling/tile-drops";
 import type { TileLayout } from "@/shared/tiling/tile-keys";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import {
   EDGE_SPLIT,
@@ -70,6 +81,8 @@ export interface TileDragPress {
   y: number;
   /** The tab bar pressed in: a tab moved along it reorders. */
   bar: HTMLElement | null;
+  /** What the drag holds, by name, when its key alone doesn't say (a terminal's tab name). */
+  name?: string;
 }
 
 /** The drag now live, so a second press ends the first. */
@@ -99,13 +112,13 @@ function tileRects(layout: TileLayout): Map<string, ZoneRect> {
   return rects;
 }
 
-/** A workspace leaf's tabs are the workspace's own: a tab joins no workspace. */
+/** A workspace leaf's tabs are the workspace's own: a tab or a terminal joins no workspace. */
 function blockedOf(teamKey: string, source: TileDragSource) {
   const workspaces = new Set(
     (useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id),
   );
   return (tileId: string): readonly TileDropSide[] =>
-    source.kind === "tab" && workspaces.has(tileId) ? ["center"] : [];
+    source.kind !== "tile" && workspaces.has(tileId) ? ["center"] : [];
 }
 
 const SIDE_WORD: Record<Exclude<TileDropSide, "center">, string> = {
@@ -117,7 +130,7 @@ const SIDE_WORD: Record<Exclude<TileDropSide, "center">, string> = {
 
 /** What the drag holds, by name. */
 function nameOfSource(teamKey: string, layout: TileLayout, source: TileDragSource): string {
-  const key = source.kind === "tab" ? source.key : tabsOf(layout.cells, source.cell).active;
+  const key = source.kind === "tile" ? tabsOf(layout.cells, source.cell).active : source.key;
   return tileNameOf(teamKey, key);
 }
 
@@ -150,7 +163,9 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const start = layoutOf(teamKey);
   const blocked = blockedOf(teamKey, source);
   const bar = source.kind === "tab" && press.bar ? barTabs(press.bar) : null;
-  const name = nameOfSource(teamKey, start, source);
+  const name = press.name ?? nameOfSource(teamKey, start, source);
+  // A terminal's zones are a tab's: it joins a centre and splits off on an edge.
+  const drag = source.kind === "tile" ? "tile" : "tab";
   let hint = "";
   let unsubscribe = () => {};
   // The tiles as drawn when the drag starts: any layout change under it cancels it.
@@ -166,7 +181,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const targetAt = (point: DragPoint) => {
     if (bar && source.kind === "tab" && inside(bar.rect, point))
       return { gap: reorderGap(point.x, bar.tabs), zone: null, tiles: [] };
-    return { gap: null, zone: resolveZoneAt(point, tiles, { drag: source.kind }), tiles };
+    return { gap: null, zone: resolveZoneAt(point, tiles, { drag }), tiles };
   };
 
   const show = (point: DragPoint) => {
@@ -217,6 +232,7 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
         const { gap, zone } = targetAt(point);
         end();
         if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
+        else if (zone && source.kind === "terminal") dropTerminal(teamKey, source, zone, name);
         else if (zone) drop(teamKey, source, zone, name);
       },
       onCancel: end,
@@ -231,13 +247,9 @@ export function cancelTileDrag(): void {
   current?.cancel();
 }
 
-/** Posts what a drop did, with Undo for 10 s. */
-function announce(teamKey: string, text: string): void {
-  postStatusLine({
-    kind: "undo",
-    text,
-    action: { label: "Undo", run: () => void undoTileLayout(teamKey) },
-  });
+/** Posts what a drop did, with Undo for 10 s: `undo`, by default the layout's last step. */
+function announce(teamKey: string, text: string, undo = () => void undoTileLayout(teamKey)): void {
+  postStatusLine({ kind: "undo", text, action: { label: "Undo", run: undo } });
 }
 
 /** A tab dropped in a gap of its own bar. */
@@ -281,6 +293,51 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
       source.kind === "tab" ? `Moved ${name} to ${target}` : `Swapped ${name} with ${target}`,
     );
   else announce(teamKey, `Moved ${name} to ${target}, ${SIDE_WORD[at.side]}`);
+}
+
+/** A terminal from a workspace's panes, dropped on a zone: it moves through the one open of a
+ *  terminal into a tile, the same session, and that move is the drop's one undo step. */
+function dropTerminal(
+  teamKey: string,
+  source: Extract<TileDragSource, { kind: "terminal" }>,
+  zone: DragZoneHit,
+  name: string,
+) {
+  const before = layoutOf(teamKey);
+  const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
+  const ref = tileRefOfKey(source.key);
+  if (
+    !ref ||
+    !dropAt(before, source, at) ||
+    blockedOf(teamKey, source)(at.tileId).includes(at.side)
+  )
+    return;
+  const target: TileTarget =
+    at.side === "center" ? { cell: at.tileId } : { beside: at.tileId, ...EDGE_SPLIT[at.side] };
+  const rows = useInboxSessionsStore.getState().sessions;
+  const opened = openTerminalInTile(teamKey, ref, target, rows);
+  if (opened.status === "refused") {
+    postStatusLine({ kind: "info", text: opened.reason });
+    return;
+  }
+  if (opened.status === "focused") {
+    focusTileCell(teamKey, opened.cell);
+    return;
+  }
+  if (!recordTileLayoutChange(teamKey, before)) return;
+  focusTileCell(teamKey, at.side === "center" ? at.tileId : opened.key);
+  const session = ref.kind === "shell" ? ref.tabId : runningSessionOfAgentKey(source.key, rows);
+  const where = tileNameOf(teamKey, at.tileId);
+  // The layout goes back first; the terminal, out of every tile then, goes to its tray.
+  announce(
+    teamKey,
+    at.side === "center"
+      ? `Moved ${name} to ${where}`
+      : `Moved ${name} to ${where}, ${SIDE_WORD[at.side]}`,
+    () => {
+      if (undoTileLayout(teamKey) && session) void returnToTray({ teamKey, tabId: session });
+    },
+  );
 }
 
 /** The gesture a drop is, and the one kit op it is when it is one. */
