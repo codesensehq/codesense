@@ -22,6 +22,7 @@ import { canonicalItemKey, itemKeyForTab } from "./item-key";
 import { resetBootReturnForTests, takeAppliedSeqs } from "./boot-return";
 import { applyReturnedItems, repoPathForItem, resetWaitingItemsForTests } from "./items-returned";
 import { applyOwnerMap, resetOwnerMapForTests } from "./owner-map";
+import type { Org } from "@/shared/types/domain";
 import type { ItemsReturned } from "./window-slice";
 
 const ACTIVE = "acme:general";
@@ -259,6 +260,58 @@ describe("outcomes: what an item's seq does", () => {
   });
 
   it("a removed_team for a team main still lists leaves its seq outstanding", () => {
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
+    expect(tabs(ORIGIN)).toEqual([]);
+    expect(takeAppliedSeqs()).toEqual([]);
+  });
+
+  it("a removed_team arriving before main's org refresh confirms once the refresh drops the team", () => {
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
+    expect(takeAppliedSeqs()).toEqual([]);
+    removeDocs();
+    expect(takeAppliedSeqs()).toEqual([3]);
+    removeDocs();
+    expect(takeAppliedSeqs()).toEqual([]);
+  });
+
+  it("a removed_team arriving before main's org list confirms once the org is listed without the team", () => {
+    const [org] = useOrgStore.getState().orgs;
+    notReady();
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
+    expect(takeAppliedSeqs()).toEqual([]);
+    useOrgStore.setState({
+      orgs: [{ ...org!, teams: [team("general")] }],
+      discoveryComplete: true,
+    });
+    expect(takeAppliedSeqs()).toEqual([3]);
+  });
+
+  it("a detached org (no longer listed) confirms a removed_team", () => {
+    useOrgStore.setState({ orgs: [] });
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
+    expect(takeAppliedSeqs()).toEqual([3]);
+  });
+
+  it.each([
+    [
+      "the team is archived",
+      (org: Org) => ({ ...org, teams: [{ ...team("docs"), archived: true }, team("general")] }),
+    ],
+    ["the org has no root", (org: Org) => ({ ...org, org_root: "" })],
+    ["the org lists no teams", (org: Org) => ({ ...org, teams: [] })],
+    [
+      "every team of the org is archived",
+      (org: Org) => ({
+        ...org,
+        teams: [
+          { ...team("docs"), archived: true },
+          { ...team("general"), archived: true },
+        ],
+      }),
+    ],
+  ])("a removed_team is not confirmed while %s", (_, change) => {
+    const [org] = useOrgStore.getState().orgs;
+    useOrgStore.setState({ orgs: [change(org!)] });
     applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [3] });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(takeAppliedSeqs()).toEqual([]);

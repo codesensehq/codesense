@@ -178,6 +178,14 @@ pub async fn detach_context_repository(app: AppHandle, org_slug: String) -> Resu
         Ok(())
     })
     .await?;
+    // Every window's items of the org's teams come back to `main`, which opens none of them.
+    if let Some(registry) = app.try_state::<crate::windows::registry::WindowRegistry>() {
+        crate::windows::registry::WindowRegistry::team_removed_in_org(
+            &registry,
+            &app,
+            &detached_slug,
+        );
+    }
     // SW-OC-26: stop serving the detached org's files at once, then re-index.
     crate::context_query::reset_footprint(&app);
     if let Some(state) = app.try_state::<crate::mcp::state::ActiveTeamState>() {
