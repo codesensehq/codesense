@@ -42,7 +42,9 @@ vi.mock("@/tauri/commands", async (original) => {
       if (!backend) {
         const { createMockBackend } = await import("./mock-backend");
         const { resolveScenario } = await import("./scenario");
-        backend = createMockBackend(resolveScenario(""), "") as typeof backend;
+        backend = createMockBackend(resolveScenario(""), "") as unknown as NonNullable<
+          typeof backend
+        >;
       }
       return backend!("agent_read_needs_you_count", { team }) as Promise<{ count: number }>;
     },

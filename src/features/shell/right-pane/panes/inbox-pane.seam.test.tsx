@@ -4985,8 +4985,9 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
     );
     resetTilesEnabledForTests();
     try {
-      const run = async (verb: string, args: Record<string, any>) =>
-        verb === "sessions"
+      const run = async (verb: string, raw: unknown) => {
+        const args = raw as { conversation?: string };
+        return verb === "sessions"
           ? sessions
           : verb === "inbox"
             ? {
@@ -4996,9 +4997,10 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
                 hasMore: false,
               }
             : {};
+      };
       const menu = await buildInboxMenu({
         type: "inbox",
-        row: menus()[0].row,
+        row: menus()[0].row as Record<string, unknown>,
         team: { org: ORG, team: TEAM },
         teamKey: `${ORG}:${TEAM}`,
         frame: screen.getByTestId("pane-body").querySelector("iframe")!,

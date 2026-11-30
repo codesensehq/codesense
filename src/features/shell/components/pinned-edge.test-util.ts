@@ -10,10 +10,10 @@ import type { Org } from "@/shared/types/domain";
 
 import { backend, commandsMock, ORG } from "./pinned-edge.test-backend";
 
-export { backend, commandsMock, INBOX, NOTES, ORG, waitingOn } from "./pinned-edge.test-backend";
+export { backend, commandsMock, INBOX, NOTES } from "./pinned-edge.test-backend";
 
 /** The org store holding the sample day's org and its teams, active. */
-export function seedOrg() {
+function seedOrg() {
   const teams = SAMPLE_DAY.teams.filter((t) => t.org === ORG).map((t) => ({ name: t.team }));
   useOrgStore.setState({
     orgs: [{ slug: ORG, display_name: "Acme", org_root: "/orgs/acme", teams } as unknown as Org],
