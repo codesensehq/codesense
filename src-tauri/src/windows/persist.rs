@@ -18,8 +18,8 @@
 //!   not-found), is left as it is: nothing is written by that boot, and a later write, which
 //!   reads the file again, fails while that read does.
 //! - **Boot.** The active profile's satellite items move under its `returning` in one write
-//!   (each entry stays, emptied); `window_main_state_applied` sends `returning` to `main`
-//!   through `return_by_kind(.., Boot)`, on every call. Other profiles' sections are left as
+//!   (each entry stays, emptied); `window_main_state_applied` re-sends `returning` to `main`
+//!   with its seqs through `returns::resend_locked`, on every call. Other profiles' sections are left as
 //!   they are, and a section whose profile is gone is dropped with a notice.
 //! - **Journal.** A move writes the section before ownership changes ([`move_write`]); a
 //!   return puts its keys under `returning`, each with the next seq ([`journal_return`]), and
@@ -317,15 +317,52 @@ fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
             }
         },
     };
-    // The counter never falls behind a seq in the file, so a lost or low `journalSeq` can't
-    // hand out a seq an entry already has (one confirm would clear both).
-    let mut highest = file.journal_seq;
+    // The counter never falls behind a seq in the file, an unparsed entry's included, so a
+    // lost or low `journalSeq` can't hand out a seq an entry already has (one confirm would
+    // clear both). A seq past `MAX_SEQ` doesn't count.
+    let in_range = |seq: u64| seq <= MAX_SEQ;
+    let mut highest = if in_range(file.journal_seq) {
+        file.journal_seq
+    } else {
+        0
+    };
     for section in file.profiles.values_mut() {
         if let Slot::Read(section) = section {
             dedupe_layout_refs(section);
             for entry in &section.returning {
-                if let Slot::Read(entry) = entry {
-                    highest = u64::max(highest, entry.seq);
+                let seq = match entry {
+                    Slot::Read(entry) => Some(entry.seq),
+                    Slot::Raw(raw) => Option::and_then(Value::get(raw, "seq"), Value::as_u64),
+                };
+                if let Some(seq) = Option::filter(seq, |seq| in_range(*seq)) {
+                    highest = u64::max(highest, seq);
+                }
+            }
+        }
+    }
+    // A seq past `MAX_SEQ`, or one an earlier entry has, is renumbered past the highest, the
+    // same way at every read until a write keeps it. With no seq left, the entry is kept
+    // unparsed.
+    let mut seen = BTreeSet::new();
+    for section in file.profiles.values_mut() {
+        if let Slot::Read(section) = section {
+            for entry in &mut section.returning {
+                let Slot::Read(read) = &mut *entry else {
+                    continue;
+                };
+                if in_range(read.seq) && BTreeSet::insert(&mut seen, read.seq) {
+                    continue;
+                }
+                match next_seq(highest) {
+                    Some(next) => {
+                        highest = next;
+                        read.seq = next;
+                        BTreeSet::insert(&mut seen, next);
+                    }
+                    None => {
+                        let raw = serde_json::to_value(&*read).unwrap_or(Value::Null);
+                        *entry = Slot::Raw(raw);
+                    }
                 }
             }
         }
@@ -498,25 +535,44 @@ fn forget_key(section: &mut ProfileSection, key: &ItemKey) -> bool {
     changed | (section.returning.len() != before)
 }
 
-/// Adds `key` under `returning` with the next seq. Returns the seq.
-fn push_returning(section: &mut ProfileSection, seq: &mut u64, key: ItemKey) -> u64 {
-    *seq += 1;
+/// The highest seq handed out: `main` reads a seq past it as an inexact number
+/// (JavaScript's `Number.MAX_SAFE_INTEGER`).
+const MAX_SEQ: u64 = (1 << 53) - 1;
+
+/// The seq after `seq`, or `None` once the counter has reached [`MAX_SEQ`].
+fn next_seq(seq: u64) -> Option<u64> {
+    Option::filter(u64::checked_add(seq, 1), |next| *next <= MAX_SEQ)
+}
+
+fn seqs_run_out() -> io::Error {
+    io::Error::other("the journal has no seq left")
+}
+
+/// Adds `key` to `returning` with the next seq. Returns the seq, or `None`, adding nothing,
+/// when no seq is left.
+fn push_returning(
+    returning: &mut Vec<Slot<ReturningEntry>>,
+    seq: &mut u64,
+    key: ItemKey,
+) -> Option<u64> {
+    let next = next_seq(*seq)?;
+    *seq = next;
     Vec::push(
-        &mut section.returning,
+        returning,
         Slot::Read(ReturningEntry {
-            seq: *seq,
+            seq: next,
             key,
             extras: Map::new(),
         }),
     );
-    *seq
+    Some(next)
 }
 
 /// Puts `key` under `returning` with the next seq, in place of any entry it had. Returns the
-/// seq.
-fn journal_key(section: &mut ProfileSection, seq: &mut u64, key: &ItemKey) -> u64 {
+/// seq, or `None` when no seq is left.
+fn journal_key(section: &mut ProfileSection, seq: &mut u64, key: &ItemKey) -> Option<u64> {
     forget_key(section, key);
-    push_returning(section, seq, key.clone())
+    push_returning(&mut section.returning, seq, key.clone())
 }
 
 /// Adds `key` to `label`'s window entry, made with `layout_ref` when there is none.
@@ -584,11 +640,16 @@ pub fn move_write(locked: &mut Locked<'_>, key: &ItemKey, target: &str) -> io::R
     let layout_ref = Locked::layout_ref_of(locked, target);
     let mut before = None;
     let mut seq = None;
+    let mut run_out = false;
     update_section(sink, &principal, |section, journal_seq| {
         let old = section.clone();
         forget_key(section, key);
         if target == MAIN_LABEL {
-            seq = Some(journal_key(section, journal_seq, key));
+            seq = journal_key(section, journal_seq, key);
+            if Option::is_none(&seq) {
+                run_out = true;
+                return false;
+            }
         } else {
             hold_key(section, target, layout_ref, key);
         }
@@ -596,6 +657,9 @@ pub fn move_write(locked: &mut Locked<'_>, key: &ItemKey, target: &str) -> io::R
         before = Some(old);
         changed
     })?;
+    if run_out {
+        return Err(seqs_run_out());
+    }
     write.principal = Some(principal);
     write.before = before;
     write.seq = seq;
@@ -627,12 +691,20 @@ pub fn journal_return(locked: &mut Locked<'_>, items: &[ItemKey]) -> io::Result<
         return Ok(seqs);
     }
     let principal = PersistSink::principal(sink).ok_or_else(no_principal)?;
+    let mut run_out = false;
     update_section(sink, &principal, |section, journal_seq| {
         for (key, seq) in items.iter().zip(seqs.iter_mut()) {
-            *seq = Some(journal_key(section, journal_seq, key));
+            *seq = journal_key(section, journal_seq, key);
+            if Option::is_none(seq) {
+                run_out = true;
+                return false;
+            }
         }
         true
     })?;
+    if run_out {
+        return Err(seqs_run_out());
+    }
     Ok(seqs)
 }
 
@@ -803,7 +875,8 @@ pub fn main_flush_confirmed(registry: &WindowRegistry, seqs: &[u64]) -> io::Resu
 
 /// Moves every item of `section`'s window entries under its `returning`, each with the next
 /// seq, keeping each entry with `items: []` (a key already returning is not added twice). A
-/// key that did not parse stays in its entry. Returns how many keys moved.
+/// key that did not parse stays in its entry, as does a key when no seq is left. Returns how
+/// many keys moved.
 fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
     let mut returning: BTreeSet<ItemKey> =
         Iterator::collect(section.returning.iter().filter_map(|r| match r {
@@ -822,10 +895,15 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
         window.items = raw;
         for key in keys {
             let Slot::Read(key) = key else { continue };
-            moved += 1;
-            if BTreeSet::insert(&mut returning, key.clone()) {
-                push_returning(section, seq, key);
+            if !BTreeSet::contains(&returning, &key) {
+                if Option::is_none(&push_returning(&mut section.returning, seq, key.clone())) {
+                    log::warn!(target: "windows", "{} not returned: the journal has no seq left", ItemKey::canonical(&key));
+                    Vec::push(&mut window.items, Slot::Read(key));
+                    continue;
+                }
+                BTreeSet::insert(&mut returning, key);
             }
+            moved += 1;
         }
     }
     moved
@@ -2461,6 +2539,82 @@ mod writer {
         assert_eq!(seqs(&sink.file(), "A"), vec![5, 6]);
         assert!(main_flush_confirmed(&reg, &[6]).unwrap());
         assert_eq!(returning(&sink.file(), "A"), vec![b], "b's entry stays");
+    }
+
+    #[test]
+    fn a_journal_with_no_seq_left_aborts_a_move_into_main_and_writes_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                MAX_SEQ,
+                serde_json::json!({ "A": section(&[("pane-1", None, &[a.clone()])], &[]) }),
+            ),
+        );
+        let (reg, rec) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
+        let n = sink.write_count();
+        assert_eq!(
+            commit(&rec, &reg, "pane-1", &a, MAIN_LABEL),
+            moves::AckOutcome::Aborted
+        );
+        assert_eq!(aborts(&rec), vec![moves::reason::PERSIST_FAILED.to_owned()]);
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(sink.write_count(), n);
+    }
+
+    #[test]
+    fn a_seq_main_cant_read_exactly_is_renumbered_when_read() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                2,
+                serde_json::json!({ "A": section(&[], &[(u64::MAX, a.clone()), (MAX_SEQ + 1, b.clone())]) }),
+            ),
+        );
+        let (_, rec, _) = launch(&sink);
+        assert_eq!(boot_sent(&rec), vec![a, b]);
+        assert_eq!(rec.returned()[0]["seqs"], serde_json::json!([3, 4]));
+    }
+
+    #[test]
+    fn an_unparsed_entrys_seq_counts_toward_the_next_seq() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let mut file = file_of(
+            0,
+            serde_json::json!({ "A": section(&[("pane-1", None, &[a.clone()])], &[]) }),
+        );
+        let returning = file["profiles"]["A"]["returning"].as_array_mut().unwrap();
+        Vec::push(returning, serde_json::json!({ "seq": 7, "key": 42 }));
+        sink.put(WINDOWS_FILE, &file);
+        let (reg, rec) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
+        commit(&rec, &reg, "pane-1", &a, MAIN_LABEL);
+        assert_eq!(seqs(&sink.file(), "A"), vec![7, 8]);
+    }
+
+    #[test]
+    fn duplicate_seqs_are_renumbered_when_read() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                3,
+                serde_json::json!({ "A": section(&[], &[(3, a.clone()), (3, b.clone())]) }),
+            ),
+        );
+        let (reg, rec, _) = launch(&sink);
+        assert_eq!(rec.returned()[0]["seqs"], serde_json::json!([3, 4]));
+        assert!(main_flush_confirmed(&reg, &[3]).unwrap());
+        assert_eq!(
+            returning(&sink.file(), "A"),
+            vec![b],
+            "the second entry stays"
+        );
+        assert_eq!(seqs(&sink.file(), "A"), vec![4]);
     }
 
     #[test]
