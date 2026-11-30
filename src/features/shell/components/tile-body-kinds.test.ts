@@ -29,11 +29,12 @@ describe("tileBodyKinds", () => {
     ["diff:context:ctx-demo", "diff"],
     ["notes:scratch", "notes"],
     ["inbox:acme", "inbox"],
+    ["agent:acme:alpha/dev", "agent"],
   ])("renders %s as one %s body", (key, kind) => {
     expect(bodyOf(key)).toEqual([kind]);
   });
 
-  it.each(["doc:acme:core/a.html", "doc:acme:core/a.md", "agent:acme:alpha/dev", "tab-1"])(
+  it.each(["doc:acme:core/a.html", "doc:acme:core/a.md", "tab-1"])(
     "leaves %s to the host's own bodies",
     (key) => {
       expect(bodyOf(key)).toEqual([]);

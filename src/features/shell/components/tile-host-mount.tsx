@@ -8,11 +8,12 @@
  *
  * Bodies come from the kinds below: the doc bodies (an HTML file's frame, a markdown file's
  * viewer) and the content kinds of `tileBodyKinds` (a dashboard, a story page, a diff, Notes, the
- * Inbox), and a terminal's. A terminal moved into a tile (a bare tab id or an `agent:` key) is its
- * one pane, `TerminalTabBody`, attached to the same PTY. A workspace leaf's id is a bare id too,
- * so it is matched first, by the workspaces the window has: it never reads as a tab id. A
- * workspace leaf stays in today's team view unless the mount is told to host workspace leaves
- * (`workspaceLeaves`); then its body is the workspace's terminal body, in the host.
+ * Inbox, an agent), and a shell's. A terminal moved into a tile (a bare tab id, or an `agent:` key
+ * through its agent body) is its one pane, `TerminalTabBody`, attached to the same PTY. A
+ * workspace leaf's id is a bare id too, so it is matched first, by the workspaces the window has:
+ * it never reads as a tab id. A workspace leaf stays in today's team view unless the mount is
+ * told to host workspace leaves (`workspaceLeaves`); then its body is the workspace's terminal
+ * body, in the host.
  *
  * A doc key names its org, so a doc body resolves its file against that org's root, and two
  * orgs' trees that each hold a team of one name show two docs. A content body keeps the place it
@@ -45,8 +46,8 @@ import {
 
 import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
+import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
-import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -54,7 +55,6 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
@@ -194,16 +194,14 @@ const terminalSkeleton = (
   <div data-tile-skeleton="terminal" className="h-full w-full bg-muted/40" />
 );
 
-/** A terminal moved into a tile: a shell key is its tab id; an agent key names its handle, whose
- *  running session the session list gives. It shows only a session of the team whose tree its
- *  tile was in when it first mounted (a team switch keeps it, hidden): a key in one team's tile
- *  never shows another team's terminal. Nothing renders until the session's tab is known. */
+/** A shell moved into a tile: its key is its tab id. It shows only a session of the team whose
+ *  tree its tile was in when it first mounted (a team switch keeps it, hidden): a key in one
+ *  team's tile never shows another team's terminal. Nothing renders until the session's tab is
+ *  known. An agent's body is its kind's (`tile-body-kinds.tsx`). */
 function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const onScreen = useContext(LeavesContext).teamKey;
   const [tileTeam] = useState(onScreen);
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const tabId =
-    tileKindOf(tileKey) === "agent" ? (runningSessionOfAgentKey(tileKey, rows) ?? "") : tileKey;
+  const tabId = tileKey;
   const teamKey = useSessionTeamKey(tabId);
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return <TerminalTabBody teamKey={teamKey} tabId={tabId} context={context} />;
@@ -217,10 +215,7 @@ const KINDS: readonly BodyKind[] = [
     skeleton: docSkeleton,
   },
   {
-    matches: (key) => {
-      const kind = tileKindOf(key);
-      return kind === "shell" || kind === "agent";
-    },
+    matches: (key) => tileKindOf(key) === "shell",
     Body: TerminalLeafBody,
     skeleton: terminalSkeleton,
   },
@@ -454,6 +449,8 @@ function ActiveTeamHost({
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <TiledTerminalReconcile />
+      {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
+      <AgentTileStopHost />
       <PlaceContext.Provider value={place}>
         <LeavesContext.Provider value={leaves}>
           <DocBadgeContext.Provider value={reportBadge}>

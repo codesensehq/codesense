@@ -31,7 +31,7 @@ function controls(width: number) {
         <DropdownMenuTrigger asChild>
           <button type="button">More</button>
         </DropdownMenuTrigger>
-        <DropdownMenuContent>{menuOfTab(KEY)}</DropdownMenuContent>
+        <DropdownMenuContent>{menuOfTab(KEY, "acme:core")}</DropdownMenuContent>
       </DropdownMenu>
     </TileSizeClassContext.Provider>,
   );

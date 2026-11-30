@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+/**
+ * ⌘I with tiles on, over the real stores: it flips the focused agent tile only, stays inert in a
+ * focused file tile (a file being edited) and under a view override, and leaves a focused
+ * workspace, a file tile the keyboard has left, or tiles off, to today's flip. Only the flag
+ * read and the layout writes are faked.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import type { SessionListRow } from "@/tauri/commands";
+
+const backend = vi.hoisted(() => ({ tiles: true }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+  getTilesEnabled: vi.fn(async () => backend.tiles),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: vi.fn(),
+}));
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useTileFocus } from "@/shared/stores/tile-focus";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+
+import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import {
+  resetAgentTileViewsForTests,
+  setAgentTileViewOverride,
+  storedAgentTileView,
+} from "../stores/agent-tile-view";
+import { flipFocusedAgentTile } from "./agent-tile-keys";
+import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const DEV = "agent:acme:default/dev";
+const QA = "agent:acme:default/qa";
+const PLAN = "doc:acme:default/plan.md";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+const row = (name: string, sessionId: string) =>
+  ({ handle: `_worker/acme/default/${name}`, sessionId, state: "running" }) as SessionListRow;
+/** Puts keyboard focus in an input inside a new element carrying `attr`. */
+function focusInto(attr: string, value = "") {
+  const host = document.createElement("div");
+  host.setAttribute(attr, value);
+  const input = document.createElement("input");
+  host.append(input);
+  document.body.append(host);
+  input.focus();
+}
+const shown = (sid: string) => useAgentInboxRailStore.getState().bySession[sid]?.shown === true;
+
+function seed(focus: string) {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [ws("w1")] },
+    activeWorkspace: { [TEAM]: "w1" },
+    foregroundLayout: {
+      [TEAM]: {
+        preset: "custom",
+        root: {
+          kind: "split",
+          axis: "row",
+          sizes: [25, 25, 25, 25],
+          children: [leaf("w1"), leaf(DEV), leaf(QA), leaf(PLAN)],
+        },
+      },
+    } as never,
+    foregroundLayoutByRail: {},
+  });
+  useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  refetchTestLayout();
+  useTileCellTabs.setState({ byTeam: {} });
+  useTileFocus.setState({ byTeam: {} });
+  useTileFocus.getState().focusTile(TEAM, focus);
+}
+
+beforeEach(async () => {
+  backend.tiles = true;
+  resetTilesEnabledForTests();
+  resetTileKeysForTests();
+  resetAgentTileViewsForTests();
+  useViewerStore.getState().applyLayout({ kind: "tiles", on: true });
+  await readTileKeysFlag();
+  useInboxSessionsStore.setState({ sessions: [row("dev", "sid-dev"), row("qa", "sid-qa")] });
+  useAgentStateStore.setState({
+    bySession: {},
+    activityBySession: {},
+    exitBySession: {},
+    processAgentBySession: { "sid-dev": "claude", "sid-qa": "claude" },
+  });
+  useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+});
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe("⌘I with tiles on", () => {
+  it("flips the focused agent tile Chat → CLI → Chat, and no other tile", () => {
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(shown("sid-dev")).toBe(true);
+    expect(storedAgentTileView(DEV)).toBe("chat");
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(shown("sid-dev")).toBe(false);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(shown("sid-dev")).toBe(true);
+    expect(shown("sid-qa")).toBe(false);
+    expect(storedAgentTileView(QA)).toBeNull();
+  });
+
+  it("is inert in a focused file tile, a file being edited: no agent flips", () => {
+    seed(PLAN);
+    focusInto("data-tile-body", PLAN);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("a file tile named only by the last focus, the keyboard elsewhere, is today's flip's", () => {
+    seed(PLAN);
+    focusInto("data-sidebar");
+    expect(flipFocusedAgentTile()).toBe(false);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("under a view override ⌘I changes nothing", () => {
+    seed(DEV);
+    setAgentTileViewOverride(DEV, "cli");
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+    expect(storedAgentTileView(DEV)).toBeNull();
+  });
+
+  it("an agent tile whose agent exited stays as it is", () => {
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: "_worker/acme/default/dev", sessionId: null, state: "exited" } as never],
+    });
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("a focused workspace is today's flip's", () => {
+    seed("w1");
+    expect(flipFocusedAgentTile()).toBe(false);
+  });
+});
+
+describe("with tiles off", () => {
+  it("⌘I is today's flip, unchanged", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed(DEV);
+    expect(flipFocusedAgentTile()).toBe(false);
+    expect(shown("sid-dev")).toBe(false);
+  });
+});

@@ -17,6 +17,7 @@ vi.mock("./chat-overlay", () => ({
     sessionId: string;
     style: React.CSSProperties;
     size: { width: number; height: number };
+    slot?: React.ReactNode;
   }) => {
     const [selected, setSelected] = useState(false);
     return (
@@ -26,6 +27,7 @@ vi.mock("./chat-overlay", () => ({
         data-size={`${p.size.width}x${p.size.height}`}
         style={p.style}
       >
+        {p.slot}
         <button onClick={() => setSelected(true)}>
           {selected ? "Selected conversation" : "Select conversation"}
         </button>
@@ -58,6 +60,35 @@ beforeEach(() => {
 });
 
 describe("InboxSplit", () => {
+  it("in a tile, shows the chat the tile's view says, its session's chat state aside", async () => {
+    const { rerender } = render(
+      <InboxSplit tab={TAB} teamKey="o:t" shown>
+        <Terminal />
+      </InboxSplit>,
+    );
+    const rail = await screen.findByTestId("chat-overlay");
+    expect(rail).toBeVisible();
+    expect(useAgentInboxRailStore.getState().bySession[TAB.sessionId]).toBeUndefined();
+    rerender(
+      <InboxSplit tab={TAB} teamKey="o:t" shown={false}>
+        <Terminal />
+      </InboxSplit>,
+    );
+    expect(rail).not.toBeVisible();
+    // The terminal under it was never re-created.
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("draws a card's slot in the chat body", async () => {
+    render(
+      <InboxSplit tab={TAB} teamKey="o:t" shown chatSlot={<div data-testid="card" />}>
+        <Terminal />
+      </InboxSplit>,
+    );
+    const rail = await screen.findByTestId("chat-overlay");
+    expect(rail).toContainElement(screen.getByTestId("card"));
+  });
+
   it("hides during recovery without remounting the selected conversation", async () => {
     render(
       <div data-surface="terminal">

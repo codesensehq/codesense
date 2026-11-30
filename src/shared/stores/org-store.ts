@@ -1008,19 +1008,29 @@ export const useOrgStore = create<OrgState>((set, get) => ({
     await get().applyTeamRename(orgSlug, oldName, trimmedNew);
   },
 
-  applyTeamRename: async (orgSlug, oldName, newName) => {
-    if (oldName === newName) return;
-    const { useViewerStore } = await import("@/shared/stores/viewer-store");
-    // Checked after the await: the registry-change reload and the UI's own
-    // rename both land here for one rename, and only the first may move state.
-    const org = get().orgs.find((o) => o.slug === orgSlug);
-    if (!org?.teams.some((t) => t.name === oldName)) return;
-    // The scope owner moves first, so what is keyed to the team has moved before anything that
-    // watches the viewer's open teams sees the old key leave, and before the active name flips.
-    warmScopes.rekey(buildTeamKey(orgSlug, oldName), buildTeamKey(orgSlug, newName));
-    useViewerStore.getState().rekeyTeam(orgSlug, oldName, newName);
-    set((state) => rekeyOrgStateForRename(state, orgSlug, oldName, newName));
-    get().persistState();
+  applyTeamRename: (orgSlug, oldName, newName) => {
+    if (oldName === newName) return Promise.resolve();
+    // The registry-change reload and the UI's own rename both land here for one rename: the
+    // second joins the first's run, set before its first await, so the registry rekeys once.
+    const id = buildTeamKey(orgSlug, oldName);
+    const inFlight = renamesInFlight.get(id);
+    if (inFlight) return inFlight;
+    const run = (async () => {
+      const { rekeyTeamEverywhere } = await import("@/shared/windows/rekey-team");
+      // Checked after the await: only the first run of a rename may move state.
+      const org = get().orgs.find((o) => o.slug === orgSlug);
+      if (!org?.teams.some((t) => t.name === oldName)) return;
+      // The registry rekeys first, then the scope owner moves, so what is keyed to the team has
+      // moved before anything that watches the viewer's open teams sees the old key leave, and
+      // before the active name flips.
+      await rekeyTeamEverywhere(orgSlug, oldName, newName, () =>
+        warmScopes.rekey(id, buildTeamKey(orgSlug, newName)),
+      );
+      set((state) => rekeyOrgStateForRename(state, orgSlug, oldName, newName));
+      get().persistState();
+    })().finally(() => renamesInFlight.delete(id));
+    renamesInFlight.set(id, run);
+    return run;
   },
 
   applyOrgRegistryChange: async (org, change) => {
@@ -1409,16 +1419,38 @@ function showTeam(orgSlug: string, teamName: string): void {
  *  fallback) and its maximized panel, so a future same-named team (same
  *  teamKey) can't resurface already-maximized. A no-op once the team is gone,
  *  so the UI's own delete and the registry-change reload can both run it. */
-async function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
-  const org = useOrgStore.getState().orgs.find((o) => o.slug === orgSlug);
-  if (!org?.teams.some((t) => t.name === teamName)) return;
-  // Dynamic import avoids the org↔viewer static import cycle.
-  const { useViewerStore } = await import("@/shared/stores/viewer-store");
-  // A team may have been age-evicted already, leaving only its retained
-  // workspace and terminal state. Deletion is destructive, so use closeTeam's
-  // default cleanup before removing the team from the org store.
-  useViewerStore.getState().closeTeam(buildTeamKey(orgSlug, teamName));
-  warmScopes.forget(buildTeamKey(orgSlug, teamName));
-  useOrgStore.getState().removeTeamFromStore(orgSlug, teamName);
-  useViewerStore.getState().setMaximized(buildTeamKey(orgSlug, teamName), null);
+/** The team renames running now, by the old team key. */
+const renamesInFlight = new Map<string, Promise<void>>();
+
+/** The team deletions running now, by team key. */
+const deletionsInFlight = new Map<string, Promise<void>>();
+
+function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
+  // The UI's own delete and the registry-change event both land here for one deletion: the
+  // second joins the first's run, set before its first await, so the registry is told once.
+  const id = buildTeamKey(orgSlug, teamName);
+  const inFlight = deletionsInFlight.get(id);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const org = useOrgStore.getState().orgs.find((o) => o.slug === orgSlug);
+    if (!org?.teams.some((t) => t.name === teamName)) return;
+    // Dynamic imports avoid the org↔viewer static import cycle.
+    const [{ useViewerStore }, { recordTeamDeleted, teamRemovedEverywhere }] = await Promise.all([
+      import("@/shared/stores/viewer-store"),
+      import("@/shared/windows/team-removal"),
+    ]);
+    // The team's satellite items come back to `main` first, so closeTeam ends them too.
+    await teamRemovedEverywhere([id]);
+    // A team may have been age-evicted already, leaving only its retained
+    // workspace and terminal state. Deletion is destructive, so use closeTeam's
+    // default cleanup before removing the team from the org store.
+    useViewerStore.getState().closeTeam(id);
+    warmScopes.forget(id);
+    // Recorded first, so a `removed_team` seq waiting on the store change sees the team gone.
+    recordTeamDeleted(id);
+    useOrgStore.getState().removeTeamFromStore(orgSlug, teamName);
+    useViewerStore.getState().setMaximized(id, null);
+  })().finally(() => deletionsInFlight.delete(id));
+  deletionsInFlight.set(id, run);
+  return run;
 }

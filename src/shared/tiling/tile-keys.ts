@@ -33,6 +33,7 @@ import {
   withCell,
   type CellTabsMap,
 } from "./tile-tabs";
+import { EDGE_SPLIT, type TileEdgeSide } from "./zones";
 
 /** A workspace's or a group's tiles: the tree and each cell's tabs. */
 export interface TileLayout {
@@ -125,11 +126,12 @@ export function tileNeighbour(
   return best?.id ?? null;
 }
 
-const SPLIT_OF: Record<TileDirection, { axis: Axis; side: SplitSide }> = {
-  left: { axis: "row", side: "before" },
-  right: { axis: "row", side: "after" },
-  up: { axis: "column", side: "before" },
-  down: { axis: "column", side: "after" },
+/** The edge a direction splits toward. */
+const EDGE_OF: Record<TileDirection, TileEdgeSide> = {
+  left: "left",
+  right: "right",
+  up: "top",
+  down: "bottom",
 };
 
 /** `cells` with `cell` holding `tabs`. A cell holding only its own key keeps no entry. */
@@ -177,40 +179,76 @@ export function moveTabToward(
 ): TabMove | null {
   const { tree } = layout;
   if (!tree || !findLeafPath(tree, cell)) return null;
+  const neighbour = tileNeighbour(tree, cell, direction);
+  const taken = takeTab(layout, cell, key);
+  if (!taken || (!neighbour && taken.closed)) return null;
+  if (neighbour) return joinTaken(taken, key, neighbour);
+  const { axis, side } = EDGE_SPLIT[EDGE_OF[direction]];
+  return splitTaken(taken, key, taken.source, axis, side);
+}
+
+/** A tab taken out of its tile: the layout without it, and what that did to the tile. */
+interface TakenTab {
+  rest: TileLayout;
+  /** The tile the tab left, by its name after: renamed when the tab was its namesake. */
+  source: string;
+  closed: string | null;
+  renamed: TileRename | null;
+}
+
+/**
+ * Takes the tab `key` out of `cell`. A tile its last tab leaves closes and the tile beside it
+ * takes the space; a tile its namesake tab leaves takes the name of the tab it shows next. Null
+ * for a tab the cell does not hold, a tab whose key is another tile's id, or a namesake tab whose
+ * next tab is another tile's id.
+ */
+export function takeTab(layout: TileLayout, cell: string, key: string): TakenTab | null {
+  const { tree } = layout;
+  if (!tree || !findLeafPath(tree, cell)) return null;
   if (!tabsOf(layout.cells, cell).keys.includes(key)) return null;
   const leaves = leafWorkspaceIds(tree);
   if (key !== cell && leaves.includes(key)) return null;
-  const neighbour = tileNeighbour(tree, cell, direction);
   const left = closeTab(layout.cells, cell, key);
-  if (!neighbour && left.emptied) return null;
-  let rest: TileLayout;
-  let source = cell;
-  let closed: string | null = null;
-  let renamed: TileRename | null = null;
   if (left.emptied) {
-    rest = { tree: pruneLeafToNeighbour(tree, cell), cells: withCell(left.cells, cell, null) };
-    closed = cell;
-  } else if (key === cell) {
-    source = tabsOf(left.cells, cell).active;
+    const rest = {
+      tree: pruneLeafToNeighbour(tree, cell),
+      cells: withCell(left.cells, cell, null),
+    };
+    return { rest, source: cell, closed: cell, renamed: null };
+  }
+  if (key === cell) {
+    const source = tabsOf(left.cells, cell).active;
     if (leaves.includes(source)) return null;
-    rest = renameCell({ tree, cells: left.cells }, cell, source);
-    renamed = { from: cell, to: source };
-  } else {
-    rest = { tree, cells: setCell(left.cells, cell, left.cells.get(cell)) };
+    const rest = renameCell({ tree, cells: left.cells }, cell, source);
+    return { rest, source, closed: null, renamed: { from: cell, to: source } };
   }
-  if (neighbour) {
-    const opened = openTab(rest.cells, neighbour, key);
-    if (opened === rest.cells) return null;
-    const cells = setCell(opened, neighbour, opened.get(neighbour));
-    return { layout: { tree: rest.tree, cells }, cell: neighbour, closed, renamed };
-  }
-  const { axis, side } = SPLIT_OF[direction];
-  return {
-    layout: { tree: splitAt(rest.tree!, source, axis, side, key), cells: rest.cells },
-    cell: key,
-    closed,
-    renamed,
-  };
+  const rest = { tree, cells: setCell(left.cells, cell, left.cells.get(cell)) };
+  return { rest, source: cell, closed: null, renamed: null };
+}
+
+/** A taken tab joins `into`, shown there. Null when that tile is full or gone. */
+export function joinTaken(taken: TakenTab, key: string, into: string): TabMove | null {
+  const { rest, closed, renamed } = taken;
+  if (!findLeafPath(rest.tree, into)) return null;
+  const opened = openTab(rest.cells, into, key);
+  if (opened === rest.cells) return null;
+  const cells = setCell(opened, into, opened.get(into));
+  return { layout: { tree: rest.tree, cells }, cell: into, closed, renamed };
+}
+
+/** A taken tab splits off into a tile of its own on `side` of `beside`, along `axis`. Null when
+ *  that tile is gone. */
+export function splitTaken(
+  taken: TakenTab,
+  key: string,
+  beside: string,
+  axis: Axis,
+  side: SplitSide,
+): TabMove | null {
+  const { rest, closed, renamed } = taken;
+  if (!rest.tree || !findLeafPath(rest.tree, beside)) return null;
+  const tree = splitAt(rest.tree, beside, axis, side, key);
+  return { layout: { tree, cells: rest.cells }, cell: key, closed, renamed };
 }
 
 /** Shows tab `n` (from 1) of `cell`; 9 or more shows the last. A tab the bar has not got, or the
