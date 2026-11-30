@@ -340,12 +340,13 @@ fn read_windows_file(dir: &Path) -> (WindowsFile, ReadSource) {
             }
         }
     }
-    // A seq past `MAX_SEQ`, or one an earlier entry has, is renumbered past the highest, the
-    // same way at every read until a write keeps it. With no seq left, the entry is kept
-    // unparsed.
-    let mut seen = BTreeSet::new();
+    // A seq past `MAX_SEQ`, or one an earlier entry of the same section has, is renumbered
+    // past the highest in the file, the same way at every read until a write keeps it. With no
+    // seq left, the entry is kept unparsed. Only a section's own seqs are confirmed together,
+    // so a seq another profile's section also has stays, and that section is never changed.
     for section in file.profiles.values_mut() {
         if let Slot::Read(section) = section {
+            let mut seen = BTreeSet::new();
             for entry in &mut section.returning {
                 let Slot::Read(read) = &mut *entry else {
                     continue;
@@ -2656,6 +2657,34 @@ mod writer {
         assert_eq!(sink.write_count(), n);
         *sink.principal.lock().unwrap() = None;
         assert!(Vec::is_empty(&returning_entries(&reg)));
+    }
+
+    #[test]
+    fn a_seq_two_profiles_share_is_kept_in_both_and_a_write_leaves_the_other_unchanged() {
+        let sink = Fake::new("A");
+        let (a, b, c) = (tab("a.md"), tab("b.md"), tab("c.md"));
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                4,
+                serde_json::json!({
+                    "A": section(&[], &[(4, a.clone()), (4, b.clone())]),
+                    "B": section(&[], &[(4, c.clone())]),
+                }),
+            ),
+        );
+        let other = sink.file()["profiles"]["B"].clone();
+        let (reg, rec, _) = launch(&sink);
+        assert_eq!(
+            rec.returned()[0]["seqs"],
+            serde_json::json!([4, 5]),
+            "A's duplicate only"
+        );
+        assert!(main_flush_confirmed(&reg, &[4]).unwrap());
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![b]);
+        assert_eq!(seqs(&file, "A"), vec![5]);
+        assert_eq!(file["profiles"]["B"], other, "B's section is unchanged");
     }
 
     #[test]
