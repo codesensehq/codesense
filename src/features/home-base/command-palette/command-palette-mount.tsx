@@ -60,6 +60,7 @@ import { useForemanMailWaiting } from "@/features/foreman/use-foreman-mail";
 import { useRoutinesStore } from "@/features/routines/stores/routines-store";
 import { useTeamMachines } from "@/features/machines/stores/machines-store";
 import { openFileInTiles } from "@/features/viewer/lib/tile-key-actions";
+import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import { windowFocus, windowList, type WindowRow } from "@/tauri/commands";
 
 import { useEnterTeam } from "../lib/enter-team";
@@ -146,7 +147,10 @@ export function CommandPaletteMount() {
   );
   // Next Window's chord, keyed the same way.
   const nextWindowChord = useMemo(
-    () => formatKeystrokeDisplay(resolveBindings(shortcuts).get("window.next")?.keystroke ?? ""),
+    () =>
+      formatKeystrokeDisplay(
+        resolveBindings(shortcuts).get(NEXT_WINDOW_ACTION.id)?.keystroke ?? "",
+      ),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a new action list can take the chord
     [dashboardActions, shortcuts, platformCaps],
   );
@@ -167,6 +171,8 @@ export function CommandPaletteMount() {
       });
     return () => {
       cancelled = true;
+      // A reopened palette lists no window that closed while it was shut.
+      setWindows([]);
     };
   }, [open]);
 
