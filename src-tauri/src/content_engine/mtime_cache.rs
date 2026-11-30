@@ -65,12 +65,16 @@ pub struct MtimeKeyedCache<V> {
     /// path → (stamp, value). Keyed by path (NOT `(path, stamp)`), so a changed
     /// file replaces its own slot instead of accreting a new one.
     entries: HashMap<PathBuf, Entry<V>>,
+    /// Goes up on every change to the map, so a reader can tell whether the
+    /// map changed since it last looked.
+    generation: u64,
 }
 
 impl<V: Clone> MtimeKeyedCache<V> {
     pub fn new() -> Self {
         Self {
             entries: HashMap::new(),
+            generation: 0,
         }
     }
 
@@ -97,6 +101,7 @@ impl<V: Clone> MtimeKeyedCache<V> {
     /// replaces any prior entry for the same file (keeping the cache bounded).
     pub fn insert(&mut self, path: PathBuf, stamp: FileStamp, value: V) {
         self.entries.insert(path, Entry { stamp, value });
+        self.generation += 1;
     }
 
     /// Drop every entry whose path fails `is_live` — the deleted/renamed sweep
@@ -105,12 +110,34 @@ impl<V: Clone> MtimeKeyedCache<V> {
     /// on the hot path). Run on a full walk only — a narrowed/targeted set would
     /// wrongly evict siblings.
     pub fn retain_live(&mut self, is_live: impl Fn(&Path) -> bool) {
+        let before = self.entries.len();
         self.entries.retain(|p, _| is_live(p));
+        if self.entries.len() != before {
+            self.generation += 1;
+        }
     }
 
     /// Drop a single path's entry. Returns the removed value if present.
     pub fn remove(&mut self, path: &Path) -> Option<V> {
-        self.entries.remove(path).map(|e| e.value)
+        let removed = self.entries.remove(path).map(|e| e.value);
+        if removed.is_some() {
+            self.generation += 1;
+        }
+        removed
+    }
+
+    /// Every entry: its path, the stamp it was stored under and its value.
+    pub fn iter(&self) -> impl Iterator<Item = (&Path, FileStamp, &V)> {
+        self.entries
+            .iter()
+            .map(|(path, e)| (path.as_path(), e.stamp, &e.value))
+    }
+
+    /// How many changes the map has seen: an insert, a remove that removed
+    /// something or a [`retain_live`](Self::retain_live) that dropped an
+    /// entry. Equal generations mean an unchanged map.
+    pub fn generation(&self) -> u64 {
+        self.generation
     }
 }
 
@@ -252,6 +279,45 @@ mod tests {
         assert!(cache.lock().is_err(), "mutex is poisoned");
         // lock_recover still yields the map (prior value intact) instead of panicking.
         assert_eq!(lock_recover(&cache).get(&p("/x"), stamp(1, 1)), Some(&7));
+    }
+
+    #[test]
+    fn iter_yields_each_entry_with_its_stamp() {
+        let mut c: MtimeKeyedCache<u64> = MtimeKeyedCache::new();
+        c.insert(p("/a"), stamp(1, 2), 10);
+        c.insert(p("/b"), stamp(3, 4), 20);
+        c.insert(p("/a"), stamp(5, 6), 30);
+        let mut seen: Vec<_> = c
+            .iter()
+            .map(|(path, s, v)| (path.to_path_buf(), s, *v))
+            .collect();
+        seen.sort_by(|x, y| x.0.cmp(&y.0));
+        assert_eq!(
+            seen,
+            vec![(p("/a"), stamp(5, 6), 30), (p("/b"), stamp(3, 4), 20)]
+        );
+    }
+
+    #[test]
+    fn generation_moves_only_when_the_map_changes() {
+        let mut c: MtimeKeyedCache<u64> = MtimeKeyedCache::new();
+        assert_eq!(c.generation(), 0);
+        c.insert(p("/a"), stamp(1, 1), 1);
+        c.insert(p("/b"), stamp(1, 1), 2);
+        assert_eq!(c.generation(), 2, "each insert");
+        c.insert(p("/a"), stamp(1, 1), 1);
+        assert_eq!(c.generation(), 3, "an overwrite too");
+
+        assert_eq!(c.remove(&p("/missing")), None);
+        c.retain_live(|_| true);
+        let _ = c.get(&p("/a"), stamp(1, 1));
+        assert_eq!(c.generation(), 3, "no change, no move");
+
+        c.remove(&p("/b"));
+        assert_eq!(c.generation(), 4, "a remove that removed");
+        c.retain_live(|path| path != Path::new("/a"));
+        assert_eq!(c.generation(), 5, "a prune that dropped an entry");
+        assert!(c.is_empty());
     }
 
     #[test]
