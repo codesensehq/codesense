@@ -19,9 +19,10 @@ import {
   closePinOverlay,
   loadPins,
   openPinOverlay,
+  replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
-import { isMainWindow } from "@/shared/lib/current-window";
+import { currentWindowLabel, isMainWindow } from "@/shared/lib/current-window";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -29,6 +30,22 @@ import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/t
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
+
+/** The defaults a window's first flag-on launch pins: its org's Inbox and the scratch Notes. */
+const defaultPins = (org: string) => [`inbox:${org}`, "notes:scratch"];
+
+/** Where a window records that its org's defaults were seeded. The store reads an absent entry
+ *  and an empty one alike, so the record is what keeps an emptied edge empty. */
+const seededKey = (org: string) => `codesense.pinned-edge.seeded:${org}:${currentWindowLabel()}`;
+
+/** Seeds the defaults once, at the first flag-on launch: an existing entry is kept, even an
+ *  empty one. */
+async function seedDefaults(org: string, pins: string[]) {
+  const key = seededKey(org);
+  if (localStorage.getItem(key) !== null) return;
+  if (pins.length === 0 && !(await replacePins(defaultPins(org)))) return;
+  localStorage.setItem(key, "1");
+}
 
 /** Whether this window draws the edge: the main window, with the tiles flag on. */
 function useEdgeShown(): boolean {
@@ -136,7 +153,9 @@ export function PinnedEdge() {
 
   useEffect(() => {
     if (!shown || org === null) return;
-    void loadPins().catch(() => {});
+    void loadPins()
+      .then((pins) => seedDefaults(org, pins))
+      .catch(() => {});
   }, [shown, org]);
 
   if (!shown) return null;
