@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: MIT
 import { isValidElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { probeReached, probeStage } from "./e2e-probe-stage";
 import {
   collectProbeResults,
   markFirstFrame,
   markFrameLoaded,
   markReady,
   probeSlice,
-  probeStage,
   probeViewerProps,
   renderProbe,
 } from "./e2e-satellite-probe";
@@ -160,6 +160,20 @@ describe("the satellite probe route", () => {
       expect(probeStage({ frame: "2", ready: "3", visibility: "true,false" })).toBe("visibility");
       expect(probeStage({ frame: "2", ready: "3", visibility: "false,true" })).toBe("read");
       expect(probeStage({ frame: "2", ready: "3", visibility: "true", read: "x" })).toBe("done");
+    });
+
+    it("counts a stage as reached once the probe is past it, whatever visibility does after", () => {
+      const heard = { frame: "2", ready: "3", visibility: "true,false" };
+      expect(probeReached("visibility", heard)).toBe(true);
+      expect(probeReached("read", heard)).toBe(false);
+      expect(probeReached("visibility", { frame: "2", ready: "3", visibility: "false" })).toBe(
+        false,
+      );
+      // A finished probe whose visibility ends false is not stalled.
+      expect(probeReached("visibility", { ...heard, visibility: "false", read: "x" })).toBe(true);
+      expect(probeReached("read", { ...heard, read: "x" })).toBe(true);
+      expect(probeReached("frame", {})).toBe(false);
+      expect(probeReached("ready", { frame: "2", ready: "3" })).toBe(true);
     });
 
     it("writes ready on the first call of its callback and keeps it on a later one", async () => {

@@ -13,3 +13,24 @@ export function probeStage(results: Record<string, string>): ProbeStage {
   if (!("read" in results)) return "read";
   return "done";
 }
+
+/**
+ * Whether a probe has got past `stage`: what a wait for that stage ends on. Unlike comparing
+ * `probeStage` it holds when `visibility` ends true and then goes false before `read`, and for
+ * a finished probe whose visibility ends false.
+ */
+export function probeReached(
+  stage: Exclude<ProbeStage, "done">,
+  results: Record<string, string>,
+): boolean {
+  switch (stage) {
+    case "frame":
+      return Boolean(results.frame);
+    case "ready":
+      return Boolean(results.ready);
+    case "visibility":
+      return "read" in results || results.visibility?.split(",").includes("true") === true;
+    case "read":
+      return "read" in results;
+  }
+}

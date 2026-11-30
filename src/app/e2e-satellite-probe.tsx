@@ -16,8 +16,8 @@
  *
  * Two more signals tell a spec how far the frame's own handshake got, since `painted` fires for
  * the src-less placeholder too: `frame`, when the viewer's iframe has a `src`, and `ready`, when
- * the host accepts the frame's `codesense:ready`. Each is written once, and `probeStage` names
- * the first stage still missing.
+ * the host accepts the frame's `codesense:ready`. Each is written once, and `probeStage`
+ * (`e2e-probe-stage.ts`) names the first stage still missing.
  *
  * `main.tsx` starts the satellite's own registry client (`satellite-registry.ts`) before it
  * mounts the probe, so the window reports ready as any satellite does; the probe shows its own
@@ -28,7 +28,6 @@
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { probeStage } from "./e2e-probe-stage";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
 import { currentWindowLabel } from "@/shared/lib/current-window";
 import { basename, dirname, join } from "@/shared/lib/path";
@@ -44,8 +43,6 @@ declare global {
     __CODESENSE_PROBE_RESULTS__?: Record<string, string>;
   }
 }
-
-export { probeStage };
 
 /** A slice of one tab item, `path`, in team `team`, that never changes. */
 export function probeSlice(label: string, team: string, path: string): SliceSource {

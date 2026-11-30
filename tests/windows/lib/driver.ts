@@ -4,7 +4,7 @@
 // handles are the window labels), and a plain `invoke` in whichever window is current.
 import { randomUUID } from "node:crypto";
 import { browser } from "@wdio/globals";
-import { probeStage } from "../../../src/app/e2e-probe-stage";
+import { probeReached } from "../../../src/app/e2e-probe-stage";
 
 export const MAIN = "main";
 
@@ -91,22 +91,35 @@ export async function probeResults(): Promise<Record<string, string>> {
   return await browser.execute(() => ({ ...(window as DriverWindow).__CODESENSE_PROBE_RESULTS__ }));
 }
 
-/** How long each handshake stage may take, in ms. They total 70 s, inside the 120 s mocha timeout. */
-const PROBE_STAGE_TIMEOUTS = { frame: 30_000, ready: 15_000, visibility: 10_000, read: 15_000 };
+/**
+ * How long each handshake stage may take, in ms. They total 70 s. A spec that waits on them also
+ * spends up to 50 s in `open` and 30 s on the rewrite wait, so it sets its own mocha timeout.
+ */
+const PROBE_STAGE_TIMEOUTS = {
+  frame: 30_000,
+  ready: 15_000,
+  visibility: 10_000,
+  read: 15_000,
+} as const;
 
 /**
- * Waits for the probe's handshake in stages: `frame`, `ready`, `visibility` ending `true`, then
- * `read`. A stage that times out throws `probe stalled at <stage>: <results JSON>`, so a red run
- * names where the bridge stopped.
+ * Waits for the probe's handshake in stages: `frame`, `ready`, `visibility` heard `true`, then
+ * `read`. The stage that times out throws `probe stalled at <stage>: <results JSON>`, so a red
+ * run names where the bridge stopped. Any other error is rethrown as it is.
  */
 export async function waitForProbeRead(): Promise<Record<string, string>> {
-  for (const [stage, timeout] of Object.entries(PROBE_STAGE_TIMEOUTS)) {
-    await browser
-      .waitUntil(async () => probeStage(await probeResults()) !== stage, { timeout })
-      .catch(async () => {
-        const results = await probeResults();
-        throw new Error(`probe stalled at ${probeStage(results)}: ${JSON.stringify(results)}`);
-      });
+  for (const [stage, timeout] of Object.entries(PROBE_STAGE_TIMEOUTS) as [
+    keyof typeof PROBE_STAGE_TIMEOUTS,
+    number,
+  ][]) {
+    try {
+      await browser.waitUntil(async () => probeReached(stage, await probeResults()), { timeout });
+    } catch (cause) {
+      if (!(cause instanceof Error) || !/waitUntil|timed out|timeout/i.test(cause.message))
+        throw cause;
+      const results = await probeResults();
+      throw new Error(`probe stalled at ${stage}: ${JSON.stringify(results)}`, { cause });
+    }
   }
   return probeResults();
 }

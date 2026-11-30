@@ -41,13 +41,18 @@ describe("a satellite under the command ACL", () => {
     expect(await invoke("save_app_state", args)).toEqual({ ok: true, value: null });
   });
 
-  it("reads a team file through a satellite dashboard's bridge, then hears it change", async () => {
+  // `open` takes up to 50 s, the probe stages 70 s and the rewrite wait 30 s.
+  it("reads a team file through a satellite dashboard's bridge, then hears it change", async function () {
+    this.timeout(180_000);
     const readFile = path.join(path.dirname(probeHtml), "probe-read.txt");
-    await open({ id: freshId("probe"), probe: probeHtml });
+    const label = await open({ id: freshId("probe"), probe: probeHtml });
 
     // Wait on the frame's own handshake, not the paint or the registry's `pending`: both pass
     // before the frame's document runs. A stall names its stage.
     await waitForProbeRead();
+    // The registry entry is ready by now, since the frame's document ran. Asserted, not waited on.
+    const own = await invoke("window_get_slice", { label });
+    expect(own.ok && (own.value as { pending: boolean }).pending).toBe(false);
     expect((await probeResults()).read).toBe(readFileSync(readFile, "utf8"));
 
     // A rewrite from outside the app reaches the dashboard as a files push, and its re-read
