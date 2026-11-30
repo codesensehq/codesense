@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import type { MosaicNode } from "./mosaic-tree";
+import { leafWorkspaceIds, type MosaicNode } from "./mosaic-tree";
 import type { CellTabs } from "./tile-host";
 import {
+  closeKey,
   closeTile,
   leafRects,
   moveTabToward,
   pickTab,
   placeKey,
-  reopenTile,
+  reopenClosed,
   shiftTab,
   stepTab,
   tileNeighbour,
+  type ClosedEntry,
   type TileLayout,
 } from "./tile-keys";
-import type { CellTabsMap } from "./tile-tabs";
+import { TABS_MAX, type CellTabsMap } from "./tile-tabs";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const row = (children: MosaicNode[], sizes?: number[]): MosaicNode => ({
@@ -68,10 +70,19 @@ describe("tile neighbour", () => {
     expect(tileNeighbour(leaf("a"), "a", "right")).toBeNull();
   });
 
-  it("prefers the neighbour sharing the most edge", () => {
+  it("prefers the neighbour sharing the most edge among the nearest", () => {
     // a spans the top; b and c sit under it, c wider.
     const t = column([leaf("a"), row([leaf("b"), leaf("c")], [30, 70])]);
     expect(tileNeighbour(t, "a", "down")).toBe("c");
+  });
+
+  it("takes the nearest before the one sharing more edge", () => {
+    // b and d stack between a and c; c, further, shares all of a's edge.
+    const t = row([leaf("a"), column([leaf("b"), leaf("d")], [40, 60]), leaf("c")]);
+    expect(tileNeighbour(t, "a", "right")).toBe("d");
+    expect(
+      tileNeighbour(row([leaf("a"), column([leaf("b"), leaf("d")]), leaf("c")]), "a", "right"),
+    ).not.toBe("c");
   });
 
   it("knows no neighbour of a tile not in the tree", () => {
@@ -87,9 +98,10 @@ describe("move a tab toward a side", () => {
 
   it("joins the nearest tile that way and shows it there", () => {
     const moved = moveTabToward(start, "a", "x", "right");
-    expect(moved?.cell).toBe("b");
+    expect(moved).toMatchObject({ cell: "b", closed: null, renamed: null });
     expect(moved?.layout.tree).toBe(tree);
-    expect(moved?.layout.cells.get("a")).toEqual({ keys: ["a"], active: "a" });
+    // a holds only its own tab again, so it keeps no entry.
+    expect(moved?.layout.cells.has("a")).toBe(false);
     expect(moved?.layout.cells.get("b")).toEqual({ keys: ["b", "x"], active: "x" });
   });
 
@@ -99,16 +111,24 @@ describe("move a tab toward a side", () => {
     expect(moved?.layout.tree).toEqual(
       row([leaf("x"), leaf("a"), column([leaf("b"), leaf("c")])], [20, 20, 60]),
     );
-    expect(moved?.layout.cells.get("a")).toEqual({ keys: ["a"], active: "a" });
-    expect(moved?.layout.cells.has("x")).toBe(false);
+    expect(moved?.layout.cells.size).toBe(0);
   });
 
   it("closes the source tile when its last tab leaves, its neighbour taking the space", () => {
     const one: TileLayout = { tree, cells: cells() };
     const moved = moveTabToward(one, "a", "a", "right");
-    expect(moved?.cell).toBe("b");
+    expect(moved).toMatchObject({ cell: "b", closed: "a", renamed: null });
     expect(moved?.layout.tree).toEqual(column([leaf("b"), leaf("c")]));
     expect(moved?.layout.cells.get("b")).toEqual({ keys: ["b", "a"], active: "a" });
+  });
+
+  it("gives the closed tile's space to the tile beside it, not to every sibling", () => {
+    const three: TileLayout = {
+      tree: row([leaf("a"), leaf("b"), leaf("c")], [34, 33, 33]),
+      cells: cells(),
+    };
+    const moved = moveTabToward(three, "a", "a", "right");
+    expect(moved?.layout.tree).toEqual(row([leaf("b"), leaf("c")], [67, 33]));
   });
 
   it("refuses to split off a tile's only tab: it is already alone that way", () => {
@@ -118,17 +138,36 @@ describe("move a tab toward a side", () => {
   it("renames the source when its namesake tab splits off", () => {
     const named: TileLayout = { tree, cells: cells({ a: { keys: ["a", "x"], active: "a" } }) };
     const moved = moveTabToward(named, "a", "a", "up");
-    expect(moved?.cell).toBe("a");
+    expect(moved).toMatchObject({ cell: "a", closed: null, renamed: { from: "a", to: "x" } });
     expect(moved?.layout.tree).toEqual(
       row([column([leaf("a"), leaf("x")]), column([leaf("b"), leaf("c")])], [40, 60]),
     );
-    expect(moved?.layout.cells.get("x")).toBeUndefined();
-    expect(moved?.layout.cells.get("a")).toBeUndefined();
+    expect(moved?.layout.cells.size).toBe(0);
+  });
+
+  it("renames the source when its namesake tab joins a neighbour, so it can split off again", () => {
+    const named: TileLayout = {
+      tree: row([leaf("a"), leaf("b")]),
+      cells: cells({ a: { keys: ["a", "x"], active: "a" } }),
+    };
+    const joined = moveTabToward(named, "a", "a", "right")!;
+    expect(joined).toMatchObject({ cell: "b", renamed: { from: "a", to: "x" } });
+    expect(joined.layout.tree).toEqual(row([leaf("x"), leaf("b")]));
+    const off = moveTabToward(joined.layout, "b", "a", "down");
+    expect(off?.cell).toBe("a");
+    expect(off?.layout.tree).toEqual(row([leaf("x"), column([leaf("b"), leaf("a")])]));
+  });
+
+  it("refuses a tab named for another tile, and a namesake whose next tab is another tile", () => {
+    const twice: TileLayout = { tree, cells: cells({ a: { keys: ["a", "b"], active: "b" } }) };
+    expect(moveTabToward(twice, "a", "b", "left")).toBeNull();
+    const next: TileLayout = { tree, cells: cells({ a: { keys: ["a", "b"], active: "a" } }) };
+    expect(moveTabToward(next, "a", "a", "left")).toBeNull();
   });
 
   it("refuses a tab the cell does not hold, and a full neighbour", () => {
     expect(moveTabToward(start, "a", "nope", "right")).toBeNull();
-    const full = Array.from({ length: 64 }, (_, i) => `t${i}`);
+    const full = Array.from({ length: TABS_MAX }, (_, i) => `t${i}`);
     const crowded: TileLayout = {
       tree,
       cells: cells({ a: { keys: ["a", "x"], active: "x" }, b: { keys: full, active: "t0" } }),
@@ -140,7 +179,7 @@ describe("move a tab toward a side", () => {
 describe("tab keys in a bar", () => {
   const bar = cells({ a: { keys: ["p", "q", "r", "s"], active: "q" } });
 
-  it("picks tab N, and 9 picks the last", () => {
+  it("picks tab N, and 9 or more picks the last", () => {
     expect(pickTab(bar, "a", 1).get("a")?.active).toBe("p");
     expect(pickTab(bar, "a", 3).get("a")?.active).toBe("r");
     expect(pickTab(bar, "a", 9).get("a")?.active).toBe("s");
@@ -175,65 +214,156 @@ describe("tab keys in a bar", () => {
   });
 });
 
-describe("close and reopen a tile at its place", () => {
+describe("close a tile or a tab", () => {
   const layout: TileLayout = {
     tree,
     cells: cells({ c: { keys: ["c", "k"], active: "k" } }),
   };
 
-  it("remembers what closed: its tabs, and the layout before and after", () => {
+  it("remembers a tile's tabs and its place in the split it left", () => {
     const closed = closeTile(layout, "c");
     expect(closed?.layout.tree).toEqual(row([leaf("a"), leaf("b")], [40, 60]));
     expect(closed?.layout.cells.has("c")).toBe(false);
-    expect(closed?.memory).toMatchObject({
-      cell: "c",
-      tabs: { keys: ["c", "k"], active: "k" },
-      beside: { targetWorkspaceId: "b", axis: "column", side: "after" },
+    expect(closed?.entry).toEqual({
+      kind: "tile",
+      tileKey: "c",
+      tabs: ["c", "k"],
+      active: "k",
+      place: { parent: [1], index: 1, axis: "column", sizes: [50, 50] },
     });
+    expect(closed?.focus).toBe("b");
   });
 
-  it("reopens at the same place, side and size when nothing moved since", () => {
+  it("passes focus to the tile after a first tile, which takes its space", () => {
+    const closed = closeTile({ tree, cells: cells() }, "a");
+    expect(closed?.focus).toBe("b");
+    expect(closed?.entry).toMatchObject({ place: { parent: [], index: 0, axis: "row" } });
+    expect(closeTile({ tree: leaf("a"), cells: cells() }, "a")?.focus).toBeNull();
+  });
+
+  it("closes a tab that is not the last and remembers its index", () => {
+    const closed = closeKey(layout, "c", "k");
+    expect(closed?.layout.tree).toBe(tree);
+    expect(closed?.layout.cells.has("c")).toBe(false);
+    expect(closed?.entry).toEqual({ kind: "tab", tileKey: "c", index: 1, tab: "k" });
+    expect(closed?.focus).toBe("c");
+  });
+
+  it("closes the tile with its last tab, and renames it when its namesake tab closes", () => {
+    expect(closeKey({ tree, cells: cells() }, "a", "a")?.entry.kind).toBe("tile");
+    const named = closeKey(layout, "c", "c");
+    expect(named?.layout.tree).toEqual(row([leaf("a"), column([leaf("b"), leaf("k")])], [40, 60]));
+    expect(named?.entry).toEqual({ kind: "tab", tileKey: "k", index: 0, tab: "c" });
+  });
+
+  it("refuses a cell not in the tree, and a tab the cell does not hold", () => {
+    expect(closeTile(layout, "nope")).toBeNull();
+    expect(closeKey(layout, "c", "nope")).toBeNull();
+  });
+});
+
+describe("reopen where it was", () => {
+  const layout: TileLayout = {
+    tree,
+    cells: cells({ c: { keys: ["c", "k"], active: "k" } }),
+  };
+
+  it("puts a tile back at the same place, side and size when nothing moved since", () => {
     const closed = closeTile(layout, "c")!;
-    const reopened = reopenTile(closed.layout, closed.memory);
+    const reopened = reopenClosed(closed.layout, closed.entry);
     expect(reopened?.layout.tree).toEqual(tree);
     expect(reopened?.layout.cells.get("c")).toEqual({ keys: ["c", "k"], active: "k" });
-    expect(reopened?.beside).toBe("b");
-    expect(reopened?.side).toBe("below");
+    expect(reopened).toMatchObject({ cell: "c", exact: true, beside: ["b"], side: "below" });
   });
 
-  it("reopens beside its old neighbour at its old size when the layout changed", () => {
-    const sized = row(
-      [leaf("a"), column([leaf("b"), leaf("c"), leaf("d")], [25, 25, 50])],
-      [40, 60],
-    );
-    const closed = closeTile({ tree: sized, cells: cells() }, "c")!;
-    // a closes too, so the layout is no longer the one c left.
-    const changed = closeTile(closed.layout, "a")!.layout;
-    const reopened = reopenTile(changed, closed.memory);
+  it("gives a tile in a split of three its share back from the tile that took it", () => {
+    const three = row([leaf("a"), leaf("b"), leaf("c")], [20, 30, 50]);
+    const closed = closeTile({ tree: three, cells: cells() }, "b")!;
+    expect(closed.layout.tree).toEqual(row([leaf("a"), leaf("c")], [50, 50]));
+    const reopened = reopenClosed(closed.layout, closed.entry);
+    expect(reopened?.exact).toBe(true);
+    expect(reopened?.layout.tree).toEqual(three);
+  });
+
+  it("keeps a resize made since: the share comes back from the tile beside it only", () => {
+    const three = row([leaf("a"), leaf("b"), leaf("c")], [20, 30, 50]);
+    const closed = closeTile({ tree: three, cells: cells() }, "b")!;
+    const resized = row([leaf("a"), leaf("c")], [60, 40]);
+    const reopened = reopenClosed({ tree: resized, cells: cells() }, closed.entry);
+    expect(reopened?.exact).toBe(false);
     const next = reopened?.layout.tree;
-    expect(next?.kind === "split" && next.axis).toBe("column");
+    expect(next?.kind === "split" && next.children).toEqual([leaf("a"), leaf("b"), leaf("c")]);
     if (next?.kind !== "split") return;
-    expect(next.children).toEqual([leaf("b"), leaf("c"), leaf("d")]);
-    [25, 25, 50].forEach((size, i) => expect(next.sizes[i]).toBeCloseTo(size));
-    expect(reopened?.beside).toBe("b");
+    [30, 30, 40].forEach((size, i) => expect(next.sizes[i]).toBeCloseTo(size));
   });
 
-  it("reopens as the only tile when the tree is empty, and refuses one already open", () => {
+  it("puts a first tile back before the tile that took its space", () => {
+    const closed = closeTile({ tree, cells: cells() }, "a")!;
+    const reopened = reopenClosed(closed.layout, closed.entry);
+    expect(reopened?.layout.tree).toEqual(tree);
+    expect(reopened).toMatchObject({ beside: ["b", "c"], side: "left of" });
+  });
+
+  it("puts a tile beside a split back beside the whole region, at its share of the outer split", () => {
+    const nested = row([column([leaf("b"), leaf("c")]), leaf("a")], [70, 30]);
+    const closed = closeTile({ tree: nested, cells: cells() }, "a")!;
+    const reopened = reopenClosed(closed.layout, closed.entry);
+    expect(reopened?.layout.tree).toEqual(nested);
+    expect(reopened).toMatchObject({ beside: ["b", "c"], side: "right of" });
+  });
+
+  it("falls back beside the first tile, at an even share, when its place no longer fits", () => {
     const closed = closeTile({ tree: leaf("c"), cells: cells() }, "c")!;
     expect(closed.layout.tree).toBeNull();
-    expect(reopenTile(closed.layout, closed.memory)?.layout.tree).toEqual(leaf("c"));
-    expect(reopenTile({ tree, cells: cells() }, closed.memory)).toBeNull();
-  });
-
-  it("reopens next to any tile when its neighbour is gone", () => {
-    const closed = closeTile(layout, "c")!;
-    const reopened = reopenTile({ tree: leaf("z"), cells: cells() }, closed.memory);
+    const reopened = reopenClosed({ tree: leaf("z"), cells: cells() }, closed.entry);
     expect(reopened?.layout.tree).toEqual(row([leaf("z"), leaf("c")], [50, 50]));
-    expect(reopened?.beside).toBe("z");
+    expect(reopened).toMatchObject({ exact: false, beside: ["z"], side: "right of" });
   });
 
-  it("refuses a cell not in the tree", () => {
-    expect(closeTile(layout, "nope")).toBeNull();
+  it("reopens as the only tile when the tree is empty", () => {
+    const closed = closeTile({ tree: leaf("c"), cells: cells() }, "c")!;
+    expect(reopenClosed(closed.layout, closed.entry)?.layout.tree).toEqual(leaf("c"));
+  });
+
+  it("never opens a key twice: tabs open since stay where they are", () => {
+    const closed = closeTile(layout, "c")!;
+    // k opened in a since the close.
+    const since: TileLayout = {
+      tree: closed.layout.tree,
+      cells: cells({ a: { keys: ["a", "k"], active: "k" } }),
+    };
+    const reopened = reopenClosed(since, closed.entry);
+    expect(reopened?.layout.cells.has("c")).toBe(false);
+    expect(reopened?.layout.cells.get("a")).toEqual({ keys: ["a", "k"], active: "k" });
+    // Its own key open since: it comes back named for the tab left.
+    const own: TileLayout = {
+      tree: closed.layout.tree,
+      cells: cells({ a: { keys: ["a", "c"], active: "c" } }),
+    };
+    const rekeyed = reopenClosed(own, closed.entry);
+    expect(rekeyed?.cell).toBe("k");
+    expect(leafWorkspaceIds(rekeyed?.layout.tree ?? null)).toEqual(["a", "b", "k"]);
+    // Every key open: nothing reopens.
+    const all: TileLayout = {
+      tree: closed.layout.tree,
+      cells: cells({ a: { keys: ["a", "c", "k"], active: "c" } }),
+    };
+    expect(reopenClosed(all, closed.entry)).toBeNull();
+    expect(reopenClosed(layout, closed.entry)).toBeNull();
+  });
+
+  it("puts a tab back in its tile at its index, else in the focused tile", () => {
+    const bar: TileLayout = { tree, cells: cells({ b: { keys: ["b", "p", "q"], active: "q" } }) };
+    const closed = closeKey(bar, "b", "p")!;
+    const back = reopenClosed(closed.layout, closed.entry);
+    expect(back).toMatchObject({ cell: "b", exact: true });
+    expect(back?.layout.cells.get("b")).toEqual({ keys: ["b", "p", "q"], active: "p" });
+    const gone: ClosedEntry = { kind: "tab", tileKey: "zz", index: 3, tab: "p" };
+    const elsewhere = reopenClosed({ tree, cells: cells() }, gone, "c");
+    expect(elsewhere).toMatchObject({ cell: "c", exact: false });
+    expect(elsewhere?.layout.cells.get("c")).toEqual({ keys: ["c", "p"], active: "p" });
+    expect(reopenClosed({ tree, cells: cells() }, gone)?.cell).toBe("a");
+    expect(reopenClosed(back!.layout, closed.entry)).toBeNull();
   });
 });
 
@@ -245,32 +375,46 @@ describe("place a key", () => {
 
   it("focuses a thing already open where it is and never copies it", () => {
     const placed = placeKey(layout, "doc:o:t/x.md", { focused: "a" });
-    expect(placed.cell).toBe("b");
-    expect(placed.layout.cells.get("b")).toEqual({
+    expect(placed?.cell).toBe("b");
+    expect(placed?.layout.cells.get("b")).toEqual({
       keys: ["b", "doc:o:t/x.md"],
       active: "doc:o:t/x.md",
     });
-    expect(placed.layout.cells.get("a")).toBeUndefined();
+    expect(placed?.layout.cells.get("a")).toBeUndefined();
     expect(placeKey(layout, "c", { focused: "a" })).toMatchObject({ cell: "c", layout });
   });
 
   it("treats another view of the same file as a different thing", () => {
     const other = "doc:o:t/x.md?session=s1";
     const placed = placeKey(layout, other, { focused: "a" });
-    expect(placed.cell).toBe("a");
-    expect(placed.layout.cells.get("a")).toEqual({ keys: ["a", other], active: other });
+    expect(placed?.cell).toBe("a");
+    expect(placed?.layout.cells.get("a")).toEqual({ keys: ["a", other], active: other });
   });
 
   it("lands as a tab of the focused tile, or the last-focused one", () => {
-    expect(placeKey(layout, "n", { focused: "c" }).cell).toBe("c");
-    expect(placeKey(layout, "n", { focused: null, lastFocused: "a" }).cell).toBe("a");
-    expect(placeKey(layout, "n", { focused: "gone", lastFocused: "a" }).cell).toBe("a");
+    expect(placeKey(layout, "n", { focused: "c" })?.cell).toBe("c");
+    expect(placeKey(layout, "n", { focused: null, lastFocused: "a" })?.cell).toBe("a");
+    expect(placeKey(layout, "n", { focused: "gone", lastFocused: "a" })?.cell).toBe("a");
   });
 
   it("falls back to the first tile, and to a new tree when there is none", () => {
-    expect(placeKey(layout, "n", { focused: null }).cell).toBe("a");
+    expect(placeKey(layout, "n", { focused: null })?.cell).toBe("a");
     const empty = placeKey({ tree: null, cells: cells() }, "n", { focused: null });
-    expect(empty.cell).toBe("n");
-    expect(empty.layout.tree).toEqual(leaf("n"));
+    expect(empty?.cell).toBe("n");
+    expect(empty?.layout.tree).toEqual(leaf("n"));
+  });
+
+  it("passes over a full tile to the next with room, and places nowhere when all are full", () => {
+    const full = (id: string) => ({
+      keys: Array.from({ length: TABS_MAX }, (_, i) => `${id}${i}`),
+      active: `${id}0`,
+    });
+    const crowded: TileLayout = { tree, cells: cells({ c: full("c") }) };
+    expect(placeKey(crowded, "n", { focused: "c" })?.cell).toBe("a");
+    const allFull: TileLayout = {
+      tree,
+      cells: cells({ a: full("a"), b: full("b"), c: full("c") }),
+    };
+    expect(placeKey(allFull, "n", { focused: "c" })).toBeNull();
   });
 });

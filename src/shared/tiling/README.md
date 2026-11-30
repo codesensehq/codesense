@@ -113,16 +113,21 @@ committed.
 `tile-keys.ts` holds the keyboard's ops over a `TileLayout` (the tree and each
 cell's tabs). Each is pure and returns its input when it changes nothing:
 
-| Op                                      | Does                                                                                          |
-| --------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `tileNeighbour(tree, from, direction)`  | The tile beside that way, sharing the most edge; null at an edge (no wrap-around).            |
-| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own; a tile its last tab leaves closes. |
-| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 shows the last.                                                              |
-| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                         |
-| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                       |
-| `closeTile(layout, cell)`               | Closes a tile and returns what `reopenTile` needs to put it back.                             |
-| `reopenTile(layout, memory)`            | Puts a closed tile back where it was, beside the tile it sat beside, at its old size.         |
-| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused tile, else the last-focused one.       |
+| Op                                      | Does                                                                                              |
+| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`  | The nearest tile that way, sharing the most edge; null at an edge (no wrap-around).               |
+| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed. |
+| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 or more shows the last.                                                          |
+| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                             |
+| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                           |
+| `closeTile(layout, cell)`               | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                |
+| `closeKey(layout, cell, key)`           | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                       |
+| `reopenClosed(layout, entry, focused)`  | Puts a closed tile or tab back where it was, exactly if its place still fits.                     |
+| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused, last-focused or a tile with room.         |
+
+A `ClosedEntry` is `{kind: "tile"}` with the tile's tabs and its `LeafPlace` (parent path, index,
+axis and the parent's sizes), or `{kind: "tab"}` with its tile and index. Reopening never opens a
+key twice: keys open since stay where they are.
 
 `leafRects(tree)` lays the leaves out in the unit square, which is what
 `tileNeighbour` measures.

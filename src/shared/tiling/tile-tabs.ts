@@ -24,7 +24,8 @@ export function tabsOf(cells: CellTabsMap, cell: string): CellTabs {
   return keys.length === tabs.keys.length && active === tabs.active ? tabs : { keys, active };
 }
 
-function withCell(cells: CellTabsMap, cell: string, tabs: CellTabs | null): CellTabsMap {
+/** `cells` with `cell` holding `tabs`, or with no entry for null. */
+export function withCell(cells: CellTabsMap, cell: string, tabs: CellTabs | null): CellTabsMap {
   const next = new Map(cells);
   if (tabs) next.set(cell, tabs);
   else next.delete(cell);
