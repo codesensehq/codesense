@@ -3,7 +3,7 @@
  * An agent tile's view: its Chat or its CLI. A tile keeps the view the person last chose in it
  * (its stored view, remembered on this Mac by tile key), so an agent whose tile mounts again
  * (moved, reattached after a restart) opens where it was left, not on the CLI. A strip tab keeps
- * #281's rule: with no chat state, a reattached tab opens on its CLI.
+ * today's rule: with no chat state, a reattached tab opens on its CLI.
  *
  * A caller can set a view override on a tile (the CLI group shows its agents' CLIs). While it is
  * set the tile shows that view; the stored view is never written by it, so clearing the override
@@ -116,7 +116,7 @@ export function flipAgentTile(tileKey: string, sessionId: string): void {
 
 /**
  * The tile's stored view, applied to its session as the tile mounts: in a tile it takes the place
- * of #281's "a reattached tab opens on its CLI". A session whose chat state already says the
+ * of today's "a reattached tab opens on its CLI". A session whose chat state already says the
  * stored view, or a tile with none stored, is left as it is.
  */
 export function applyStoredAgentTileView(tileKey: string, sessionId: string): void {
