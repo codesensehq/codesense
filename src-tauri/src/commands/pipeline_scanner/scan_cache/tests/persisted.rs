@@ -196,3 +196,294 @@ fn a_shaped_10k_tree_relaunches_with_no_reads_and_rereads_only_edits() {
         assert_eq!((hits, inline), (10_000 - m, m), "{m} edits while closed");
     }
 }
+
+// ----- AC 2: a bad file is an empty cache, never an error -----------------
+
+/// A valid file for the mixed tree, as JSON, so a test can tamper with it.
+fn saved_value(m: &Mixed, persist: &Persist) -> serde_json::Value {
+    let cache = fresh_cache();
+    scan(None, &cache, &m.own);
+    persist::save(&cache, &m.own, persist).unwrap();
+    serde_json::from_slice(&fs::read(persist::file_for(persist.dir(), &m.own)).unwrap()).unwrap()
+}
+
+/// Loading `bytes` as `root`'s file gives an empty cache, and a scan on it is
+/// a correct cold scan.
+fn assert_empty_load(case: &str, m: &Mixed, persist: &Persist, bytes: Option<&[u8]>) {
+    let file = persist::file_for(persist.dir(), &m.own);
+    match bytes {
+        Some(bytes) => write_bytes(&file, bytes),
+        None => {
+            let _ = fs::remove_file(&file);
+        }
+    }
+    let loaded = persist::load(&m.own, persist);
+    assert!(loaded.is_empty(), "{case}: an empty cache");
+    let cache = shared(loaded);
+    let tree = scan_full(None, Some(&cache), &m.own, "", &default_summary_headings())
+        .unwrap_or_else(|e| panic!("{case}: the scan failed: {e}"));
+    let (_, inline, _) = seams::take_counts().unwrap();
+    assert_eq!(inline, 21, "{case}: a cold scan");
+    assert_eq!(json(&tree), uncached(None, &m.own), "{case}");
+}
+
+fn write_bytes(path: &Path, bytes: &[u8]) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, bytes).unwrap();
+}
+
+fn tampered(value: &serde_json::Value, key: &str, to: serde_json::Value) -> Vec<u8> {
+    let mut value = value.clone();
+    value[key] = to;
+    serde_json::to_vec(&value).unwrap()
+}
+
+#[test]
+fn a_missing_corrupt_truncated_or_wrong_version_file_is_an_empty_cache() {
+    let m = mixed();
+    let sandbox = sandbox();
+    let persist = &sandbox.persist;
+    let good = saved_value(&m, persist);
+    let bytes = serde_json::to_vec(&good).unwrap();
+    assert!(
+        !persist::load(&m.own, persist).is_empty(),
+        "the good file loads"
+    );
+
+    assert_empty_load("missing", &m, persist, None);
+    assert_empty_load("corrupt", &m, persist, Some(b"{\"version\": 1, \"entr"));
+    assert_empty_load("truncated", &m, persist, Some(&bytes[..bytes.len() / 2]));
+    assert_empty_load("empty", &m, persist, Some(b""));
+    assert_empty_load("not UTF-8", &m, persist, Some(&[0xff, 0xfe, 0x7b, 0x80]));
+    assert_empty_load(
+        "the wrong shape",
+        &m,
+        persist,
+        Some(br#"{"version": 1, "entries": "none"}"#),
+    );
+    assert_empty_load(
+        "an older version",
+        &m,
+        persist,
+        Some(&tampered(
+            &good,
+            "version",
+            (persist::SCAN_CACHE_VERSION - 1).into(),
+        )),
+    );
+    assert_empty_load(
+        "another app version",
+        &m,
+        persist,
+        Some(&tampered(&good, "app", "0.0.0-another".into())),
+    );
+    let limit = bytes.len() as u64 - 1;
+    assert_empty_load(
+        "over the byte limit",
+        &m,
+        &persist.clone().with_byte_limit(limit),
+        Some(&bytes),
+    );
+    assert_empty_load(
+        "over the entry cap",
+        &m,
+        &persist.clone().with_cap(5),
+        Some(&bytes),
+    );
+}
+
+#[test]
+fn the_stored_root_must_match_the_requested_root() {
+    let m = mixed();
+    let sandbox = sandbox();
+    let good = saved_value(&m, &sandbox.persist);
+    let elsewhere = m.parent.to_str().unwrap();
+    assert_empty_load(
+        "another root",
+        &m,
+        &sandbox.persist,
+        Some(&tampered(&good, "root", elsewhere.into())),
+    );
+}
+
+/// Parses that fill every field of the disk format, made by the scan's own
+/// parse functions: a story with an open tag, a story whose frontmatter
+/// doesn't parse, an `.html` with `cs:*` tags, a README with every
+/// frontmatter key under two heading lists, and a README whose frontmatter
+/// doesn't parse.
+fn fixtures() -> Vec<(&'static str, ScanParse)> {
+    use crate::commands::pipeline_scanner::{read_entry_parse, read_main_parse};
+
+    const MTIME: u64 = 1_764_460_800_000_000_000;
+    let tmp = tempfile::tempdir().unwrap();
+    let file = |name: &str, body: &str| {
+        let path = tmp.path().join(name);
+        write(&path, body);
+        path
+    };
+    let entry = |path: PathBuf| {
+        let (fields, parse_error, open_tags) = read_entry_parse(&path).unwrap();
+        ScanParse::Entry(Arc::new(EntryParse {
+            fields,
+            parse_error,
+            open_tags,
+            mtime: Some(MTIME),
+        }))
+    };
+    let main = |path: &Path, headings: &[String]| {
+        let (parse, read_ok) =
+            read_main_parse(path, headings, super::super::headings_key(headings));
+        assert!(read_ok);
+        ScanParse::Main(Arc::new(parse))
+    };
+
+    let story = file(
+        "1-story.md",
+        "---\ntype: story\nstatus: todo\nstory_id: F-1\nsource_repo: org/repo\n\
+         flavour: plain\n---\n# F-1\n",
+    );
+    let broken = file(
+        "2-broken.md",
+        "---\ntype: story\nstatus: [todo\nstory_id: F-2\n---\n# F-2\n",
+    );
+    let page = file(
+        "page.html",
+        "<html><head><meta name=\"cs:type\" content=\"story\">\
+         <meta name=\"cs:status\" content=\"review\">\
+         <meta name=\"cs:story-id\" content=\"F-3\"><title>Page</title></head></html>",
+    );
+    let readme = file(
+        "README.md",
+        "---\n\
+         depends_on: [F-1]\n\
+         tags: [infra]\n\
+         status: in-progress\n\
+         type: epic\n\
+         supporting_docs: [notes.md]\n\
+         story_id: F-4\n\
+         source_repo: org/repo\n\
+         work_repo: org/work\n\
+         dev_branch: dev/f-4\n\
+         branch_name: feat/f-4\n\
+         team: default\n\
+         repos: [org/repo]\n\
+         branch: integration/f-4\n\
+         scope_context: [ctx]\n\
+         scope_install: [install]\n\
+         points: 3\n\
+         sprint: 2026-08-A\n\
+         assigned_to: octocat-dev\n\
+         rank: a0\n\
+         subject_id: S-1\n\
+         title: The epic\n\
+         ---\n\
+         # Epic\n\n## Purpose\n\nWhy it exists.\n\n## Story\n\nWhat it does.\n",
+    );
+    let broken_readme = file("broken/README.md", "---\nstatus: [open\n---\n# Broken\n");
+    vec![
+        ("story with an open tag", entry(story)),
+        ("story that doesn't parse", entry(broken)),
+        ("html with cs tags", entry(page)),
+        (
+            "readme, default headings",
+            main(&readme, &default_summary_headings()),
+        ),
+        (
+            "readme, story heading",
+            main(&readme, &["Story".to_string()]),
+        ),
+        (
+            "readme that doesn't parse",
+            main(&broken_readme, &default_summary_headings()),
+        ),
+    ]
+}
+
+fn disk_value(parse: &ScanParse) -> serde_json::Value {
+    serde_json::to_value(persist::DiskParseRef::of(parse)).unwrap()
+}
+
+#[test]
+fn the_parse_fixture_matches_the_golden_for_this_scan_cache_version() {
+    let mut hasher = blake3::Hasher::new();
+    for (name, parse) in fixtures() {
+        hasher.update(name.as_bytes());
+        hasher.update(
+            serde_json::to_string(&disk_value(&parse))
+                .unwrap()
+                .as_bytes(),
+        );
+    }
+    let digest = hasher.finalize().to_hex().to_string();
+    let (version, golden) = persist::SCAN_CACHE_GOLDEN;
+    assert_eq!(
+        version,
+        persist::SCAN_CACHE_VERSION,
+        "pin the golden for the new SCAN_CACHE_VERSION: {digest}"
+    );
+    assert_eq!(
+        digest, golden,
+        "the disk format or a parse changed: bump SCAN_CACHE_VERSION and pin this digest"
+    );
+}
+
+#[test]
+fn the_fixtures_fill_every_field() {
+    use std::collections::BTreeSet;
+
+    fn filled(value: &serde_json::Value) -> bool {
+        use serde_json::Value;
+        match value {
+            Value::Null => false,
+            Value::Bool(b) => *b,
+            Value::Number(n) => n.as_f64() != Some(0.0),
+            Value::String(s) => !s.is_empty(),
+            Value::Array(items) => !items.is_empty(),
+            Value::Object(fields) => !fields.is_empty(),
+        }
+    }
+    let mut keys = BTreeSet::new();
+    let mut set = BTreeSet::new();
+    for (_, parse) in fixtures() {
+        let value = disk_value(&parse);
+        let (variant, body) = value.as_object().unwrap().iter().next().unwrap();
+        for (key, field) in body.as_object().unwrap() {
+            let fields = match (key.as_str(), field.as_object()) {
+                ("fields", Some(fields)) => fields
+                    .iter()
+                    .map(|(name, v)| (format!("fields.{name}"), v))
+                    .collect(),
+                _ => vec![(format!("{variant}.{key}"), field)],
+            };
+            for (name, v) in fields {
+                if filled(v) {
+                    set.insert(name.clone());
+                }
+                keys.insert(name);
+            }
+        }
+    }
+    let unset: Vec<_> = keys.difference(&set).collect();
+    assert!(unset.is_empty(), "no fixture fills {unset:?}");
+    assert!(keys.contains("fields.subject_id") && keys.contains("Main.purpose_text"));
+}
+
+#[test]
+fn headings_key_is_a_pinned_length_prefixed_blake3() {
+    use super::super::headings_key;
+
+    let list = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    let key = headings_key(&list(&["Purpose", "Story"]));
+    assert_eq!(key, HEADINGS_KEY_PIN, "pinned across toolchains: {key}");
+    assert_ne!(
+        headings_key(&list(&["a b"])),
+        headings_key(&list(&["a", "b"]))
+    );
+    assert_ne!(
+        headings_key(&list(&["ab"])),
+        headings_key(&list(&["a", "b"]))
+    );
+    assert_ne!(headings_key(&list(&[])), headings_key(&list(&[""])));
+}
+
+const HEADINGS_KEY_PIN: u64 = 0;
