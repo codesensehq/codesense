@@ -32,6 +32,7 @@ use tauri::Manager;
 
 mod inherited;
 mod scan_cache;
+mod walk;
 #[cfg(test)]
 mod walk_oracle;
 
@@ -1275,7 +1276,9 @@ impl ScanStats {
     }
     fn expired(&self) -> bool {
         #[cfg(test)]
-        if scan_cache::seams::read_budget_spent(self.inline()) {
+        if scan_cache::seams::read_budget_spent(self.inline())
+            || scan_cache::seams::list_budget_spent()
+        {
             return true;
         }
         self.deadline
