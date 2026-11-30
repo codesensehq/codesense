@@ -2441,3 +2441,128 @@ mod stall_cap {
         );
     }
 }
+
+#[cfg(test)]
+mod pressure_edges {
+    use super::*;
+
+    /// `main` acking and painting at `now`, with the app-wide pressure reading `over`.
+    fn alive(now: u64, over: bool) -> WatchReading {
+        WatchReading {
+            now,
+            last_ack: now,
+            visible: true,
+            render_tick: now / 1_000,
+            pressure_over: over,
+            ..<WatchReading as Default>::default()
+        }
+    }
+
+    /// Steps `main` and folds its step into the pressure emit, as the loop does. Returns the
+    /// step and the event emitted, if any.
+    fn tick(
+        watch: &mut WindowWatch,
+        emitted: &mut bool,
+        reading: &WatchReading,
+    ) -> (WatchStep, Option<bool>) {
+        let step = watch_step(MAIN_LABEL, watch, reading);
+        let edge = pressure_edge(
+            *emitted,
+            pressure_seen(*emitted, reading.pressure_over, &step),
+        );
+        if let Some(over) = edge {
+            *emitted = over;
+        }
+        (step, edge)
+    }
+
+    #[test]
+    fn one_emit_per_rising_edge_and_one_per_falling_edge() {
+        assert_eq!(pressure_edge(false, true), Some(true));
+        assert_eq!(pressure_edge(true, true), None);
+        assert_eq!(pressure_edge(true, false), Some(false));
+        assert_eq!(pressure_edge(false, false), None);
+    }
+
+    #[test]
+    fn an_episode_emits_over_once_then_clear_once() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        let mut edges = Vec::new();
+        for (i, over) in [false, true, true, true, false, false].into_iter().enumerate() {
+            let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000 * (i as u64 + 1), over));
+            Vec::extend(&mut edges, edge);
+        }
+        assert_eq!(edges, vec![true, false]);
+    }
+
+    #[test]
+    fn a_stall_reload_at_episode_start_defers_the_rising_emit() {
+        let mut watch = watch_from(0, 0, 0);
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let mut emitted = false;
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(step, WatchStep::Reload(ReloadCause::RenderStall));
+        assert_eq!(edge, None);
+        record_reload(&mut watch, 15_000, ReloadCause::RenderStall);
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(30_000, true));
+        assert!(matches!(step, WatchStep::PressureObserved { .. }), "{step:?}");
+        assert_eq!(edge, Some(true));
+    }
+
+    #[test]
+    fn a_backoff_wait_at_episode_start_defers_the_rising_emit() {
+        let mut watch = watch_from(0, 0, 0);
+        record_reload(&mut watch, 100_000, ReloadCause::ProcessDeath);
+        let mut emitted = false;
+        let silent = WatchReading {
+            now: 100_000 + 1_000,
+            last_ack: 0,
+            pressure_over: true,
+            ..<WatchReading as Default>::default()
+        };
+        let (step, edge) = tick(&mut watch, &mut emitted, &silent);
+        assert_eq!(step, WatchStep::Wait);
+        assert_eq!(edge, None);
+        assert!(!emitted);
+    }
+
+    #[test]
+    fn no_falling_emit_without_a_rising_one() {
+        let mut watch = watch_from(0, 0, 0);
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let mut emitted = false;
+        // Pressure starts on a stall reload and ends before `main` is seen over it.
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(edge, None);
+        record_reload(&mut watch, 15_000, ReloadCause::RenderStall);
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(30_000, false));
+        assert_eq!(edge, None);
+    }
+
+    #[test]
+    fn a_reload_mid_episode_keeps_the_emitted_state_until_pressure_ends() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(edge, Some(true));
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(30_000, true));
+        assert_eq!(step, WatchStep::Reload(ReloadCause::RenderStall));
+        assert_eq!(edge, None);
+        assert!(emitted);
+        record_reload(&mut watch, 30_000, ReloadCause::RenderStall);
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(45_000, false));
+        assert_eq!(edge, Some(false));
+    }
+
+    #[test]
+    fn pressure_never_reloads_main() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        for i in 1..=40u64 {
+            let (step, _) = tick(&mut watch, &mut emitted, &alive(15_000 * i, true));
+            assert!(matches!(step, WatchStep::PressureObserved { .. }), "{step:?}");
+        }
+    }
+}
