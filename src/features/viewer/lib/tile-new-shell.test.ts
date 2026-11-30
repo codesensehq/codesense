@@ -31,6 +31,10 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
+const launch = vi.hoisted(() => ({ agent: vi.fn() }));
+vi.mock("@/features/story-launch/story-agent-launch", () => ({
+  launchAgentInWorkspace: launch.agent,
+}));
 vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
 const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
@@ -46,6 +50,7 @@ vi.mock("@/shared/tiling/layout-undo", async (actual) => {
 });
 
 import {
+  createTerminalTab,
   selectForegroundTileRoot,
   selectWorkspaceTabs,
   useViewerStore,
@@ -56,7 +61,11 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
-import { openNewShellInTile, splitFocusedTileWithShell } from "./tile-new-shell";
+import {
+  openNewAgentInTile,
+  openNewShellInTile,
+  splitFocusedTileWithShell,
+} from "./tile-new-shell";
 
 installTerminalLayoutHarness();
 
@@ -189,5 +198,65 @@ describe("a new shell into a tile", () => {
     await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(false);
     expect(opened()).toEqual([]);
     expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new agent into a tile", () => {
+  beforeEach(() => {
+    launch.agent.mockReset();
+  });
+
+  /** The launch starts the agent's terminal as a tab of the workspace it is given. */
+  function launches() {
+    launch.agent.mockImplementation(
+      async ({ teamKey, workspaceKey }: { teamKey: string; workspaceKey: string }) => {
+        const tab = createTerminalTab();
+        await s().addTerminalTab(teamKey, tab, workspaceKey);
+        return { sessionId: tab.sessionId };
+      },
+    );
+  }
+
+  it("launches the agent picked and lands it as the tile's front, focused tab, recorded once", async () => {
+    seed();
+    launches();
+    const before = tree();
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      true,
+    );
+    expect(launch.agent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        teamKey: TEAM,
+        workspaceKey: "w1",
+        agent: "acme/default/reviewer",
+      }),
+    );
+    const agent = opened()[0];
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, agent, NOTES], active: agent });
+    expect(tree()).toBe(before);
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing when the launch fails", async () => {
+    seed();
+    launch.agent.mockRejectedValue(new Error("no CLI"));
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      false,
+    );
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("launches nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      false,
+    );
+    expect(launch.agent).not.toHaveBeenCalled();
   });
 });
