@@ -16,6 +16,7 @@ import {
   findLeafPath,
   moveLeaf,
   pruneLeaf,
+  pruneLeafToNeighbour,
   replaceLeafWorkspaceId,
   setNodeSizes,
   splitAt,
@@ -33,6 +34,7 @@ const INDEX_MAX = 4096;
 const KEYS: Record<KitOp["op"], [string[], string[]]> = {
   place: [["leafId"], []],
   close: [["leafId"], []],
+  closeToNeighbour: [["leafId"], []],
   pin: [["leafId"], []],
   unpin: [["leafId"], []],
   splitAt: [["targetLeafId", "axis", "side", "leafId"], []],
@@ -117,6 +119,7 @@ function canApply(root: MosaicNode | null, op: KitOp): boolean {
       return false;
     case "place":
     case "close":
+    case "closeToNeighbour":
       return true;
     case "splitAt":
       return has(op.targetLeafId) && !has(op.leafId);
@@ -144,6 +147,8 @@ export function applyKitOp(
       return appendLeaf(root, op.leafId);
     case "close":
       return pruneLeaf(root, op.leafId);
+    case "closeToNeighbour":
+      return pruneLeafToNeighbour(root, op.leafId);
     case "pin":
     case "unpin":
       return root;

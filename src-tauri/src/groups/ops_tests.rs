@@ -69,7 +69,17 @@ fn same_tree(a: &Option<SavedNode>, b: &Option<SavedNode>) -> bool {
 fn every_shape_row_is_accepted_or_refused_as_listed() {
     let rows = fixture().shapes;
     let kinds = [
-        "place", "splitAt", "move", "close", "resize", "swap", "evenOut", "replace", "pin", "unpin",
+        "place",
+        "splitAt",
+        "move",
+        "close",
+        "closeToNeighbour",
+        "resize",
+        "swap",
+        "evenOut",
+        "replace",
+        "pin",
+        "unpin",
     ];
     for kind in kinds {
         assert!(

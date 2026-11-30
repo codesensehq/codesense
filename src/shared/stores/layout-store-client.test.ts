@@ -180,6 +180,17 @@ describe("saving a layout", () => {
     expect(ops).toEqual([{ op: "swap", a: "ws-a", b: "ws-c" }]);
   });
 
+  it("sends a close to the neighbour in a split of three as its one op, not a rebuild", async () => {
+    const three = split("row", [leaf("ws-a"), leaf("ws-b"), leaf("ws-c")], [20, 30, 50]);
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(three) });
+    const close: KitOp = { op: "closeToNeighbour", leafId: "ws-b" };
+    const next = split("row", [leaf("ws-a"), leaf("ws-c")], [50, 50]);
+    save(FG, next, close);
+    await flushGroupCommits();
+    expect(commands.groupCommit).toHaveBeenCalledTimes(1);
+    expect(commitOps(0)).toEqual([close]);
+  });
+
   it("builds a layout with no group file yet from nothing", async () => {
     commands.groupRead.mockResolvedValue(null);
     commands.groupCommit.mockResolvedValue({ rev: 1 });

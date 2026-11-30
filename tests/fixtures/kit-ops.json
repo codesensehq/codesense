@@ -286,6 +286,21 @@
       "valid": false
     },
     {
+      "name": "closeToNeighbour",
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "valid": true
+    },
+    {
+      "name": "closeToNeighbour without its leaf",
+      "op": {
+        "op": "closeToNeighbour"
+      },
+      "valid": false
+    },
+    {
       "name": "an empty swap ref",
       "op": {
         "op": "swap",
@@ -1483,6 +1498,352 @@
       "before": null,
       "op": {
         "op": "close",
+        "leafId": "ws-a"
+      },
+      "after": null
+    },
+    {
+      "name": "close to neighbour: the one before takes the share",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour: a first leaf's share goes to the one after",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          50,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour: a last leaf's share goes to the one before",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-c"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          20,
+          80
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour in a nested split keeps the outer sizes",
+      "before": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-b",
+                "workspaceId": "ws-b"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              20,
+              30,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-b"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          {
+            "kind": "split",
+            "axis": "row",
+            "children": [
+              {
+                "kind": "leaf",
+                "id": "ws-a",
+                "workspaceId": "ws-a"
+              },
+              {
+                "kind": "leaf",
+                "id": "ws-c",
+                "workspaceId": "ws-c"
+              }
+            ],
+            "sizes": [
+              50,
+              50
+            ]
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-d",
+            "workspaceId": "ws-d"
+          }
+        ],
+        "sizes": [
+          60,
+          40
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour in a split of two collapses as close does",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          }
+        ],
+        "sizes": [
+          30,
+          70
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-a"
+      },
+      "after": {
+        "kind": "leaf",
+        "id": "ws-b",
+        "workspaceId": "ws-b"
+      }
+    },
+    {
+      "name": "close to neighbour of a gone leaf",
+      "before": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      },
+      "op": {
+        "op": "closeToNeighbour",
+        "leafId": "ws-x"
+      },
+      "after": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          {
+            "kind": "leaf",
+            "id": "ws-a",
+            "workspaceId": "ws-a"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-b",
+            "workspaceId": "ws-b"
+          },
+          {
+            "kind": "leaf",
+            "id": "ws-c",
+            "workspaceId": "ws-c"
+          }
+        ],
+        "sizes": [
+          20,
+          30,
+          50
+        ]
+      }
+    },
+    {
+      "name": "close to neighbour of the last leaf",
+      "before": {
+        "kind": "leaf",
+        "id": "ws-a",
+        "workspaceId": "ws-a"
+      },
+      "op": {
+        "op": "closeToNeighbour",
         "leafId": "ws-a"
       },
       "after": null
