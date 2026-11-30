@@ -30,6 +30,7 @@ import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
@@ -95,9 +96,12 @@ interface PinStripProps {
 export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   const pins = usePinnedEdge((s) => s.pins);
   const open = usePinnedEdge((s) => s.open);
+  // An F6 stop between the tiles and the strip while the edge holds a pin.
+  const landmarkRef = useLandmark("pinned-edge", pins.length > 0);
   if (pins.length === 0) return null;
   return (
     <aside
+      ref={landmarkRef}
       role="complementary"
       aria-label="Pinned"
       data-testid="pinned-edge"
