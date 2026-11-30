@@ -19,7 +19,7 @@ import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { tileLayoutOf } from "./tile-key-actions";
 
 /** How long a terminal's tile may take to show it before the wait is given up. */
-export const TERMINAL_SHOWN_WITHIN_MS = 5000;
+const TERMINAL_SHOWN_WITHIN_MS = 5000;
 
 /**
  * Calls `done(true)` once `holds()` is true of the viewer store and the tile tabs, at once when it
