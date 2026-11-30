@@ -800,18 +800,17 @@ pub fn drop_item(locked: &mut Locked<'_>, key: &ItemKey) -> io::Result<bool> {
     write_section(locked, &principal, |section| forget_key(section, key))
 }
 
-/// Rewrites each `(old, new)` key in the window entries and in `returning`, in one write,
-/// under the held lock. It changes only the file: on an error the caller leaves the registry
-/// as it is. With no active profile nothing is written. Returns whether it wrote.
-pub fn rekey_items(locked: &mut Locked<'_>, rekeys: &[(ItemKey, ItemKey)]) -> io::Result<bool> {
+/// Rewrites each old key of `rekeys` to its new one in the window entries and in `returning`,
+/// in one write, under the held lock. It changes only the file: on an error the caller leaves
+/// the registry as it is. With no active profile nothing is written. Returns whether it wrote.
+pub fn rekey_items(
+    locked: &mut Locked<'_>,
+    rekeys: &BTreeMap<ItemKey, ItemKey>,
+) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
     };
-    let new_of = |key: &ItemKey| {
-        rekeys
-            .iter()
-            .find_map(|(old, new)| (old == key).then(|| new.clone()))
-    };
+    let new_of = |key: &ItemKey| rekeys.get(key).cloned();
     write_section(locked, &principal, |section| {
         let mut changed = false;
         for window in &mut section.windows {
@@ -2749,6 +2748,10 @@ mod writer {
         assert!(everywhere(&sink.file(), "A").is_empty());
     }
 
+    fn pairs(rekeys: &[(ItemKey, ItemKey)]) -> BTreeMap<ItemKey, ItemKey> {
+        rekeys.iter().cloned().collect()
+    }
+
     #[test]
     fn rekey_items_rewrites_window_entries_and_returning_in_one_write() {
         let sink = Fake::new("A");
@@ -2763,7 +2766,11 @@ mod writer {
         );
         let (reg, _) = reg(&sink, &[]);
         let n = sink.write_count();
-        assert!(rekey_items(&mut reg.locked(), &[(a, a2.clone()), (b, b2.clone())]).unwrap());
+        assert!(rekey_items(
+            &mut reg.locked(),
+            &pairs(&[(a, a2.clone()), (b, b2.clone())])
+        )
+        .unwrap());
         let file = sink.file();
         assert_eq!(held(&file, "A")["pane-1"], vec![a2]);
         assert_eq!(returning(&file, "A"), vec![b2]);
@@ -2785,7 +2792,7 @@ mod writer {
                 (sink, made)
             },
             |(reg, _): &(WindowRegistry, Rec)| {
-                let _ = rekey_items(&mut reg.locked(), &[(a.clone(), a2.clone())]);
+                let _ = rekey_items(&mut reg.locked(), &pairs(&[(a.clone(), a2.clone())]));
             },
             |point, sink| {
                 let sink = sink.reboot("A");
@@ -2806,7 +2813,7 @@ mod writer {
         let a = tab("a.md");
         let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
         *sink.fail_writes.lock().unwrap() = true;
-        assert!(rekey_items(&mut reg.locked(), &[(a.clone(), tab("a2.md"))]).is_err());
+        assert!(rekey_items(&mut reg.locked(), &pairs(&[(a.clone(), tab("a2.md"))])).is_err());
         assert_eq!(reg.owner(&a), "pane-1");
     }
 
@@ -2818,7 +2825,7 @@ mod writer {
         *sink.principal.lock().unwrap() = None;
         let n = sink.write_count();
         assert!(!drop_item(&mut reg.locked(), &a).unwrap());
-        assert!(!rekey_items(&mut reg.locked(), &[(a, tab("a2.md"))]).unwrap());
+        assert!(!rekey_items(&mut reg.locked(), &pairs(&[(a, tab("a2.md"))])).unwrap());
         assert_eq!(sink.write_count(), n);
     }
 
@@ -2977,7 +2984,7 @@ mod writer {
         let _: fn(&mut Locked<'_>, &[ItemKey]) -> io::Result<Vec<Option<u64>>> = journal_return;
         let _: fn(&mut Locked<'_>, &str) -> io::Result<bool> = drop_entry;
         let _: fn(&mut Locked<'_>, &ItemKey) -> io::Result<bool> = drop_item;
-        let _: fn(&mut Locked<'_>, &[(ItemKey, ItemKey)]) -> io::Result<bool> = rekey_items;
+        let _: fn(&mut Locked<'_>, &BTreeMap<ItemKey, ItemKey>) -> io::Result<bool> = rekey_items;
         let _: fn(&mut Locked<'_>, &[u64]) -> io::Result<bool> = confirm_main_flush;
         let _: fn(&mut Locked<'_>, &ItemKey, &str) -> io::Result<MoveWrite> = move_write;
         let _: fn(

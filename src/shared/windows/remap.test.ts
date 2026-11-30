@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /** The file nav's renames, moves and deletes follow an item a satellite holds. */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const remapTabPath = vi.fn();
 const closeTab = vi.fn();
@@ -20,7 +20,7 @@ import { logger } from "@/shared/lib/logger";
 
 import { canonicalItemKey, itemKeyForTab } from "./item-key";
 import { applyOwnerMap, resetOwnerMapForTests } from "./owner-map";
-import { closeItem, remapItem, resetRemapsForTests } from "./remap";
+import { closeItem, remapItem } from "./remap";
 
 const remapCall = commands.windowRemapItem as ReturnType<typeof vi.fn>;
 const closeCall = commands.windowCloseItem as ReturnType<typeof vi.fn>;
@@ -36,15 +36,12 @@ const own = (label = "pane-1") => applyOwnerMap({ [canonicalItemKey(OLD_KEY)]: l
 
 beforeEach(() => {
   resetOwnerMapForTests();
-  resetRemapsForTests();
   remapTabPath.mockReset();
   closeTab.mockReset();
   remapCall.mockReset().mockResolvedValue({ status: "remapped" });
   closeCall.mockReset().mockResolvedValue(true);
   warns.mockClear();
 });
-
-afterEach(() => vi.useRealTimers());
 
 describe("remapItem @P1", () => {
   it("a main-owned key remaps main's tab and makes no registry call", async () => {
@@ -69,56 +66,6 @@ describe("remapItem @P1", () => {
     remapCall.mockRejectedValueOnce(new Error("write failed"));
     await remapItem(TEAM, OLD, NEW);
     expect(warns).toHaveBeenCalledWith("windows", expect.stringContaining("write failed"));
-  });
-
-  it("{moving}: once the owner map says main owns the key, main remaps it", async () => {
-    own();
-    remapCall.mockResolvedValueOnce({ status: "moving", retryMs: 10_000 });
-    await remapItem(TEAM, OLD, NEW);
-    expect(remapTabPath).toHaveBeenCalledTimes(1);
-    applyOwnerMap({});
-    await vi.waitFor(() => expect(remapTabPath).toHaveBeenCalledTimes(2));
-    expect(remapCall).toHaveBeenCalledTimes(1);
-    applyOwnerMap({});
-    await Promise.resolve();
-    expect(remapTabPath).toHaveBeenCalledTimes(2);
-  });
-
-  it("{moving}: once the key lands in a satellite, the registry is called again", async () => {
-    own();
-    remapCall.mockResolvedValueOnce({ status: "moving", retryMs: 10_000 });
-    await remapItem(TEAM, OLD, NEW);
-    own("pane-2");
-    await vi.waitFor(() => expect(remapCall).toHaveBeenCalledTimes(2));
-    expect(remapCall).toHaveBeenLastCalledWith(TEAM, OLD, NEW);
-    expect(remapTabPath).toHaveBeenCalledTimes(1);
-  });
-
-  it("{moving}: a second {moving} keeps the pair until the owner map changes again", async () => {
-    own();
-    remapCall
-      .mockResolvedValueOnce({ status: "moving", retryMs: 10_000 })
-      .mockResolvedValueOnce({ status: "moving", retryMs: 10_000 });
-    await remapItem(TEAM, OLD, NEW);
-    own("pane-1");
-    await vi.waitFor(() => expect(remapCall).toHaveBeenCalledTimes(2));
-    applyOwnerMap({});
-    await vi.waitFor(() => expect(remapTabPath).toHaveBeenCalledTimes(2));
-  });
-
-  it("{moving}: with no owner-map change the retry stops at retryMs and logs", async () => {
-    vi.useFakeTimers();
-    own();
-    remapCall.mockResolvedValueOnce({ status: "moving", retryMs: 7_000 });
-    await remapItem(TEAM, OLD, NEW);
-    vi.advanceTimersByTime(6_999);
-    expect(warns).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1);
-    expect(warns).toHaveBeenCalledWith("windows", expect.stringContaining(OLD));
-    applyOwnerMap({});
-    await Promise.resolve();
-    expect(remapTabPath).toHaveBeenCalledTimes(1);
-    expect(remapCall).toHaveBeenCalledTimes(1);
   });
 });
 

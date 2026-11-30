@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 //! The window registry's Tauri commands: thin wrappers that name the calling window.
 //! Every window may call them but `window_main_state_applied`, `window_returning`,
-//! `window_confirm_main_flush` and `window_remap_item`, which `command_acl.json` keeps to `main`;
-//! the registry checks what each window may change.
+//! `window_confirm_main_flush`, `window_remap_item`, `window_rekey_team` and
+//! `window_team_removed`, which `command_acl.json` keeps to `main`; the registry checks what
+//! each window may change.
 
 use tauri::State;
 
@@ -84,7 +85,8 @@ pub fn window_confirm_main_flush(
 }
 
 /// The file nav renamed or moved the tab `old_id` of `team` to `new_id` (`TabState.path`, exact):
-/// the satellite holding it follows. Main-only (`command_acl.json`).
+/// the satellite holding it follows, and so does a move carrying it. Main-only
+/// (`command_acl.json`).
 #[tauri::command]
 pub fn window_remap_item(
     app: tauri::AppHandle,
@@ -129,7 +131,8 @@ pub fn window_team_removed(
 }
 
 /// The file nav deleted `key`'s file or moved it out of view: the satellite holding it closes
-/// it and stays open. `main` or the key's owner may call it; the registry refuses any other.
+/// it and stays open, and a move carrying it ends without putting it back. `main` or the key's
+/// owner may call it; the registry refuses any other.
 #[tauri::command]
 pub fn window_close_item(
     app: tauri::AppHandle,
