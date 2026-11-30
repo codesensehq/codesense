@@ -5,37 +5,26 @@
  * the menu under the tab itself, as the menu key would. A request no bar takes by the next task
  * is dropped, so it never opens a menu later, unasked.
  */
-import { create } from "zustand";
+import { oneShotRequest } from "./one-shot-request";
 
 /** A request for the right-click menu of the tab `key`. */
-export interface TileTabMenuRequest {
+interface TileTabMenuRequest {
   key: string;
   /** Rises with each request, so a repeat on the same tab is a new one. */
   nonce: number;
 }
 
-export const useTileTabMenuRequest = create<{ request: TileTabMenuRequest | null }>(() => ({
-  request: null,
-}));
+const requests = oneShotRequest<Omit<TileTabMenuRequest, "nonce">>();
 
-let nonce = 0;
+export const useTileTabMenuRequest = requests.store;
 
 /** Asks the bar that shows the tab `key` to open its menu under it. A bar drawn now takes it at
  *  once; one that isn't by the next task, the request is dropped. */
 export function requestTileTabMenu(key: string): void {
-  nonce += 1;
-  const request = { key, nonce };
-  useTileTabMenuRequest.setState({ request });
-  setTimeout(() => {
-    if (useTileTabMenuRequest.getState().request === request)
-      useTileTabMenuRequest.setState({ request: null });
-  }, 0);
+  requests.ask({ key });
 }
 
 /** Takes the pending request when it is for one of `keys`, clearing it; its tab's key then. */
 export function takeTileTabMenuRequest(keys: ReadonlySet<string>): string | null {
-  const { request } = useTileTabMenuRequest.getState();
-  if (!request || !keys.has(request.key)) return null;
-  useTileTabMenuRequest.setState({ request: null });
-  return request.key;
+  return requests.take((r) => keys.has(r.key))?.key ?? null;
 }

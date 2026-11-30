@@ -8,44 +8,32 @@
  *
  * With the flag off, or focus on a workspace's own terminals, nothing is asked.
  */
-import { create } from "zustand";
-
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 
+import { oneShotRequest } from "./one-shot-request";
 import { focusedTabTileOf, tileKeysOn } from "./tile-key-actions";
 
 /** A request for the + New tab menu of tile `cell` in `teamKey`'s tiles. */
-export interface NewTabMenuRequest {
+interface NewTabMenuRequest {
   teamKey: string;
   cell: string;
   /** Rises with each request, so a repeat on the same tile is a new one. */
   nonce: number;
 }
 
-export const useTileNewTabRequest = create<{ request: NewTabMenuRequest | null }>(() => ({
-  request: null,
-}));
+const requests = oneShotRequest<Omit<NewTabMenuRequest, "nonce">>();
 
-let nonce = 0;
+export const useTileNewTabRequest = requests.store;
 
 /** Asks the bar of tile `cell` in `teamKey`'s tiles to open its + New tab menu. A bar drawn now
  *  takes it at once; one that isn't by the next task, the request is dropped. */
 export function requestNewTabMenu(teamKey: string, cell: string): void {
-  nonce += 1;
-  const request = { teamKey, cell, nonce };
-  useTileNewTabRequest.setState({ request });
-  setTimeout(() => {
-    if (useTileNewTabRequest.getState().request === request)
-      useTileNewTabRequest.setState({ request: null });
-  }, 0);
+  requests.ask({ teamKey, cell });
 }
 
 /** Takes the pending request when it is for tile `cell` of `teamKey`, clearing it; true then. */
 export function takeNewTabMenuRequest(teamKey: string, cell: string): boolean {
-  const { request } = useTileNewTabRequest.getState();
-  if (!request || request.teamKey !== teamKey || request.cell !== cell) return false;
-  useTileNewTabRequest.setState({ request: null });
-  return true;
+  return requests.take((r) => r.teamKey === teamKey && r.cell === cell) !== null;
 }
 
 /**

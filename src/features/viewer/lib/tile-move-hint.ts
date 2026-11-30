@@ -3,10 +3,9 @@
  * What a move says on the status line, by drag or by menu: "Moved notes.md to board.html" into a
  * tile, "Moved notes.md to board.html, right" to a new tile on a side of one (`movedText`).
  *
- * A menu move's hint: "Moved notes.md to board.html, right". It is posted as
- * the line keyed `hint`, which shows only under a hold, so the line is held while the hint is
- * live and released after `STATUS_LINE_MS`; the status line announces it once in its polite
- * region. A drag holds the line and posts its own hints the same way: a hold this did not take,
+ * A menu move's hint is posted as the line keyed `hint`, which shows only under a hold, so the
+ * line is held while the hint is live and released after `STATUS_LINE_MS`; the status line
+ * announces it once in its polite region. A drag holds the line and posts its own hints the same way: a hold this did not take,
  * or a hint posted after this one, is left to whoever owns it.
  */
 import {
