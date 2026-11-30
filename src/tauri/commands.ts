@@ -26,6 +26,7 @@ import type {
   ContextQueryResult,
 } from "@/shared/lib/context-query/types";
 import type { RunEvidence } from "@/shared/lib/run-evidence";
+import type { ItemKey } from "@/shared/windows/item-key";
 import type { SessionTranscript } from "@/shared/lib/session-transcript";
 
 // === SW-FX-64: renderer liveness ack (webview watchdog) ===
@@ -10894,12 +10895,12 @@ export const windowReady = () => invoke<void>("window_ready");
 export const windowMainStateApplied = () =>
   invoke<{ notices: string[] }>("window_main_state_applied");
 
+/** A saved item still returning to `main`, with its journal seq. */
+export type ReturningEntry = { seq: number; key: ItemKey };
+
 /** The saved items still returning to `main`, each with its journal seq: the only seqs `main`
  *  may confirm, each for its own item. Main-only. */
-export const windowReturning = () =>
-  invoke<Array<{ seq: number; key: import("@/shared/windows/item-key").ItemKey }>>(
-    "window_returning",
-  );
+export const windowReturning = () => invoke<ReturningEntry[]>("window_returning");
 
 /** Tells the registry `main` has saved the returned items of `seqs` in its own state, so
  *  their journal entries go. Main-only. */
