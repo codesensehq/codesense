@@ -1,6 +1,6 @@
 # The pinned edge
 
-_With the tiles preview on, the main window keeps up to three tiles on a thin strip at its right edge, one click away whatever the layout shows. A window starts with the Inbox and Notes pinned. This is a preview: what works today is below._
+_With the tiles preview on, the main window keeps up to three tiles on a thin strip at its right edge, one click away whatever the layout shows. The strip takes the right pane's place: the main window has no right pane while the preview is on. A window starts with the Inbox and Notes pinned. This is a preview: what works today is below._
 
 ## Pins
 

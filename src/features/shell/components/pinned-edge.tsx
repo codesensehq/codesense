@@ -58,19 +58,26 @@ async function seedDefaults(org: string, pins: string[]) {
   localStorage.setItem(key, "1");
 }
 
-/** Whether this window draws the edge: the main window, with the tiles flag on. */
-function useEdgeShown(): boolean {
-  const [shown, setShown] = useState(false);
+/** Whether this window draws the edge: the main window, with the tiles flag on. Null in the
+ *  main window until the flag is read. The edge takes the right pane's place: the workbench
+ *  draws the right pane only once this reads false. */
+export function usePinnedEdgeShown(): boolean | null {
+  const [shown, setShown] = useState<boolean | null>(() => (isMainWindow() ? null : false));
   useEffect(() => {
     if (!isMainWindow()) return;
     let live = true;
-    void tilesEnabled().then((on) => live && setShown(on));
+    void Promise.resolve()
+      .then(tilesEnabled)
+      .catch(() => false)
+      .then((on) => live && setShown(on));
     return () => {
       live = false;
     };
   }, []);
   return shown;
 }
+
+const useEdgeShown = () => usePinnedEdgeShown() === true;
 
 /** Which of `keys` `teamKey`'s tiles show, as a tile or as a tab of one. Each store's selector
  *  returns a string, so a tree, tab or focus change that places or unplaces none of `keys`

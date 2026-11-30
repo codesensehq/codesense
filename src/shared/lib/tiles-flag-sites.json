@@ -70,7 +70,7 @@
   },
   {
     "file": "src/features/shell/components/pinned-edge.tsx",
-    "what": "draws the window's pinned edge, a pin's overlay, the fourth-pin chooser and the title-bar Inbox count, and pins and unpins through the window's pins"
+    "what": "draws the window's pinned edge in the right pane's place, a pin's overlay, the fourth-pin chooser and the title-bar Inbox count, and pins and unpins through the window's pins"
   },
   {
     "file": "src/features/shell/components/title-bar.tsx",

@@ -64,7 +64,7 @@ import { selectRenderableLayout } from "../right-pane/right-pane-layout";
 import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 
 import { NoTeamTabHost } from "./no-team-tab-host";
-import { PinnedEdge } from "./pinned-edge";
+import { PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
 import { TileHostMount } from "./tile-host-mount";
 import { TeamCrashFallback } from "./root-crash-fallback";
 import { tileZonePriorityCollision } from "./tile-zone-collision";
@@ -174,6 +174,9 @@ export function Workbench() {
   // F-6 AC-10: the right pane's open state and width are global.
   const rightPaneOpen = useViewerStore((s) => s.rightPaneOpen);
   const rightPaneRatio = useViewerStore((s) => s.rightPaneRatio);
+  // With the tiles flag on, the pinned edge takes the right pane's place in the main window: no
+  // divider, no column and no team's right pane. Neither draws until the flag is read.
+  const rightPaneKept = usePinnedEdgeShown() === false;
   const rightColumnShown = shownTeam !== null && rightPaneOpen;
   const panels = usePanelRegistry((s) => s.panels);
   const rightColumnDocked = useViewerStore((s) => {
@@ -390,7 +393,7 @@ export function Workbench() {
           {/* The right-pane divider: always drawn with a team on screen, open or closed, so the
             pane's left border stays as the click-to-open target. Its drag writes
             RIGHT_PANE_RATIO_VAR on this row. */}
-          {shownTeam !== null && (
+          {rightPaneKept && shownTeam !== null && (
             <ScratchNoteWidthDivider
               containerRef={mainRowRef}
               collapsed={!rightPaneOpen}
@@ -400,22 +403,24 @@ export function Workbench() {
 
           {/* The right column: one host per opened team, the active team's shown. Each team view
             portals its right pane (Inbox, notes and custom panes) into its own host. */}
-          <div
-            data-testid="right-pane-column"
-            data-surface="viewer"
-            className="flex-shrink-0 overflow-hidden"
-            style={{
-              // Keep the fixed overlay visible while its empty docked slot takes no width.
-              flex: rightColumnDocked
-                ? `0 0 calc(var(${RIGHT_PANE_RATIO_VAR}, ${rightPaneRatio}) * 100%)`
-                : "0 0 0px",
-              display: rightColumnShown ? undefined : "none",
-            }}
-          >
-            {openedTeams.map((tk) => (
-              <RightPaneHost key={tk} teamKey={tk} shown={tk === activeTeamKey} />
-            ))}
-          </div>
+          {rightPaneKept && (
+            <div
+              data-testid="right-pane-column"
+              data-surface="viewer"
+              className="flex-shrink-0 overflow-hidden"
+              style={{
+                // Keep the fixed overlay visible while its empty docked slot takes no width.
+                flex: rightColumnDocked
+                  ? `0 0 calc(var(${RIGHT_PANE_RATIO_VAR}, ${rightPaneRatio}) * 100%)`
+                  : "0 0 0px",
+                display: rightColumnShown ? undefined : "none",
+              }}
+            >
+              {openedTeams.map((tk) => (
+                <RightPaneHost key={tk} teamKey={tk} shown={tk === activeTeamKey} />
+              ))}
+            </div>
+          )}
           {/* The window's pins, on its right edge: main window only, with the tiles flag on. */}
           <PinnedEdge />
         </div>
