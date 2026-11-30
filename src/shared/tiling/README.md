@@ -139,7 +139,7 @@ key twice: keys open since stay where they are.
 
 `landmarks.ts` holds the window's F6 stops, in `LANDMARK_ORDER`: title bar, nav, workspace
 header, tiles, dividers, pinned edge, strip and CLI workspace. A region registers its element while
-it shows (`useLandmark(stop, ref, present)`) and draws its own role and name. `focusLandmark(1)`
+it shows (`useLandmark(stop, present)` returns the ref to set on it) and draws its own role and name. `focusLandmark(1)`
 (F6) moves focus to the next shown stop after the one holding focus, and `focusLandmark(-1)` (⇧F6)
 to the one before, wrapping at the ends; a stop nobody registered, or one inert or hidden, is
 skipped. Entering a stop focuses where focus last was inside it, else the region itself. Stops may

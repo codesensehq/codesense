@@ -309,6 +309,19 @@ describe("the closed list", () => {
     expect(commitOps(0).at(-1)).toEqual({ op: "forget", entry: entry("ws-b") });
     expect(saved(applyAll(TREE, commitOps(0).slice(0, -1)))).toBe(saved(next));
     expect(closedOf(FG)).toEqual([]);
+    // The rebuilt tree is the one shown, placed as sent.
+    expect(await whenPlaced(reopen)).toBe("placed");
+  });
+
+  it("a reopen whose commit throws is dropped, and its entry stays on the head's list", async () => {
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE), closed: [entry("ws-d")] });
+    save(FG, TREE);
+    await flushGroupCommits();
+    commands.groupCommit.mockRejectedValueOnce(new Error("disk full"));
+    const reopen: KitOp = { op: "reopen", entry: entry("ws-d"), leafId: "ws-d" };
+    saveLayout(FG, TREE, { gesture: "tile.reopen" }, undefined, [reopen]);
+    expect(await whenPlaced(reopen)).toBe("dropped");
+    expect(closedOf(FG)).toEqual([entry("ws-d")]);
   });
 
   it("is empty for a file not read yet", () => {
