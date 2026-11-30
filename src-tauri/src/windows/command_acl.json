@@ -46,5 +46,9 @@
   {
     "name": "window_confirm_main_flush",
     "reason": "Clears the saved items main has confirmed from the saved windows file; a satellite calling it could drop items main never opened."
+  },
+  {
+    "name": "window_remap_item",
+    "reason": "Follows main's file-nav rename in the satellite that holds the tab; a satellite calling it could rekey another window's item."
   }
 ]

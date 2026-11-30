@@ -105,3 +105,12 @@ export type MoveStart =
   | { status: "refused"; reason: MoveRefusal };
 
 export type AckOutcome = "committed" | "aborted" | "ignored";
+
+/** `window_remap_item`'s answer. `moving`: a move holds the key, so ask again on an owner-map
+ *  change for at most `retryMs`. `collision`: the satellite `label` already holds the new key;
+ *  the remapped item was closed and `label` focused. */
+export type RemapOutcome =
+  | { status: "remapped" }
+  | { status: "notHeld" }
+  | { status: "moving"; retryMs: number }
+  | { status: "collision"; label: string };

@@ -134,6 +134,11 @@ impl MoveBook {
         Iterator::find(&mut self.moves.values(), |m| m.key == *key)
     }
 
+    /// Whether a move in flight holds `key`: the item remap waits for it to end.
+    pub(super) fn moving(&self, key: &ItemKey) -> bool {
+        MoveBook::find_key(self, key).is_some()
+    }
+
     fn open(
         &mut self,
         key: &ItemKey,

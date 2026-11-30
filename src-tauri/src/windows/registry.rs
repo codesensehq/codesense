@@ -34,6 +34,7 @@ use tauri::{Emitter, Manager, Runtime};
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::MoveBook;
+use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist::PersistSink;
 
 /// The event a window's new slice is sent on, to that window only.
@@ -108,6 +109,24 @@ pub struct WindowSlice {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetLayoutOutcome {
     pub focused: Option<String>,
+}
+
+/// The result of `window_remap_item`, as `{status, ...}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum RemapOutcome {
+    /// The satellite's item now has the new key, saved.
+    Remapped,
+    /// No satellite holds the old key: `main`'s own remap covers it.
+    NotHeld,
+    /// A move holds the key; ask again on an owner-map change, for at most `retryMs`.
+    Moving {
+        #[serde(rename = "retryMs")]
+        retry_ms: u64,
+    },
+    /// The satellite `label` already holds the new key: the remapped item was closed and
+    /// `label` focused.
+    Collision { label: String },
 }
 
 /// Where the registry's effects land: a slice sent to one window, a window focused.
@@ -462,6 +481,86 @@ impl Locked<'_> {
         Ok(())
     }
 
+    /// Rekeys the satellite item `old` to `new` and saves it in the same transaction
+    /// (`persist::rekey_items`), then bumps `main`'s slice and the owner's. A failed write
+    /// changes nothing. When another satellite holds `new`, the remapped item is closed
+    /// instead and the outcome names the holder, for the caller to focus once the lock is
+    /// released.
+    pub fn remap_item(
+        &mut self,
+        host: &impl WindowHost,
+        old: &ItemKey,
+        new: &ItemKey,
+    ) -> Result<RemapOutcome, String> {
+        if old == new {
+            return Ok(RemapOutcome::Remapped);
+        }
+        let owner = Locked::item_owner(self, old);
+        if owner == MAIN_LABEL {
+            return Ok(RemapOutcome::NotHeld);
+        }
+        if MoveBook::moving(Locked::book_ref(self), old) {
+            return Ok(RemapOutcome::Moving {
+                retry_ms: PENDING_TIMEOUT_MS,
+            });
+        }
+        let holder = Locked::item_owner(self, new);
+        if holder != MAIN_LABEL {
+            Locked::drop_held_item(self, host, &owner, old)?;
+            return Ok(RemapOutcome::Collision { label: holder });
+        }
+        let rekey = [(ItemKey::clone(old), ItemKey::clone(new))];
+        if let Err(e) = super::persist::rekey_items(self, &rekey) {
+            return Err(format!("remap of {} not saved: {e}", old.id));
+        }
+        if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, &*owner) {
+            BTreeSet::remove(&mut e.items, old);
+            BTreeSet::insert(&mut e.items, ItemKey::clone(new));
+        }
+        State::bump_slice(&mut self.state, host, MAIN_LABEL);
+        State::bump_slice(&mut self.state, host, &owner);
+        Ok(RemapOutcome::Remapped)
+    }
+
+    /// Closes the satellite item `key`: it leaves its entry and the saved file
+    /// (`persist::drop_item`) in one transaction, and the satellite stays open, empty. `main`
+    /// or the owner may close it; any other window is refused. Returns whether a satellite
+    /// held it.
+    pub fn close_item(
+        &mut self,
+        host: &impl WindowHost,
+        caller: &str,
+        key: &ItemKey,
+    ) -> Result<bool, String> {
+        let owner = Locked::item_owner(self, key);
+        if caller != MAIN_LABEL && caller != owner {
+            return Err(format!("{caller} cannot close an item of {owner}"));
+        }
+        if owner == MAIN_LABEL {
+            return Ok(false);
+        }
+        Locked::drop_held_item(self, host, &owner, key)?;
+        Ok(true)
+    }
+
+    /// Drops `key` from the file, then from `owner`'s entry, and bumps `main` and `owner`.
+    fn drop_held_item(
+        &mut self,
+        host: &impl WindowHost,
+        owner: &str,
+        key: &ItemKey,
+    ) -> Result<(), String> {
+        if let Err(e) = super::persist::drop_item(self, key) {
+            return Err(format!("close of {} not saved: {e}", key.id));
+        }
+        if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, owner) {
+            BTreeSet::remove(&mut e.items, key);
+        }
+        State::bump_slice(&mut self.state, host, MAIN_LABEL);
+        State::bump_slice(&mut self.state, host, owner);
+        Ok(())
+    }
+
     /// Makes the next `reassign_item` fail.
     #[cfg(test)]
     pub fn fail_next_reassign(&mut self) {
@@ -676,6 +775,32 @@ impl WindowRegistry {
     #[cfg(test)]
     pub fn return_to_main(&self, host: &impl WindowHost, key: &ItemKey) -> Result<bool, String> {
         self.reassign_item(host, key, MAIN_LABEL)
+    }
+
+    /// [`Locked::remap_item`], then the holder's focus on a collision, outside the lock.
+    pub fn remap_item(
+        &self,
+        host: &impl WindowHost,
+        old: &ItemKey,
+        new: &ItemKey,
+    ) -> Result<RemapOutcome, String> {
+        let mut locked = self.locked();
+        let outcome = Locked::remap_item(&mut locked, host, old, new)?;
+        drop(locked);
+        if let RemapOutcome::Collision { label } = &outcome {
+            WindowHost::focus(host, label);
+        }
+        Ok(outcome)
+    }
+
+    /// [`Locked::close_item`].
+    pub fn close_item(
+        &self,
+        host: &impl WindowHost,
+        caller: &str,
+        key: &ItemKey,
+    ) -> Result<bool, String> {
+        Locked::close_item(&mut WindowRegistry::locked(self), host, caller, key)
     }
 
     /// Focuses the satellite that owns `key`; a no-op for a key `main` owns. Returns the

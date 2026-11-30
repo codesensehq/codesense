@@ -501,8 +501,6 @@ fn update_section(
 /// One section write keyed by an explicit principal, under the held lock: `f` changes the
 /// section and says whether it changed it, and the file is written only when it did. Every
 /// other section and the journal seq are copied through. Returns whether it wrote.
-// `drop_item` and `rekey_items` call it, and the item close and the team rename call them.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn write_section(
     locked: &mut Locked<'_>,
     principal: &Principal,
@@ -795,8 +793,6 @@ pub fn drop_entry(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
 
 /// Removes `key` from its window entry and from `returning`, under the held lock. With no
 /// active profile nothing is written. Returns whether it wrote.
-// The item close calls it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn drop_item(locked: &mut Locked<'_>, key: &ItemKey) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
@@ -807,8 +803,6 @@ pub fn drop_item(locked: &mut Locked<'_>, key: &ItemKey) -> io::Result<bool> {
 /// Rewrites each `(old, new)` key in the window entries and in `returning`, in one write,
 /// under the held lock. It changes only the file: on an error the caller leaves the registry
 /// as it is. With no active profile nothing is written. Returns whether it wrote.
-// The team rename and the item remap call it.
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn rekey_items(locked: &mut Locked<'_>, rekeys: &[(ItemKey, ItemKey)]) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);

@@ -10920,6 +10920,20 @@ export const windowSetLayout = (label: string, layoutRef: string | null) =>
 export const windowFocusOwner = (key: import("@/shared/windows/item-key").ItemKey) =>
   invoke<string | null>("window_focus_owner", { key });
 
+/** Follows `main`'s file-nav rename of the tab `oldId` of `team` to `newId` in the satellite
+ *  that holds it. Main-only. */
+export const windowRemapItem = (team: string, oldId: string, newId: string) =>
+  invoke<import("@/shared/windows/window-slice").RemapOutcome>("window_remap_item", {
+    team,
+    oldId,
+    newId,
+  });
+
+/** Closes `key` in the satellite that holds it, which stays open. `main` or the owner may
+ *  call it. Resolves to whether a satellite held it. */
+export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<boolean>("window_close_item", { key });
+
 /** Moves `key` from this window to `to`: `"new"`, `"main"` or a window's label. */
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
