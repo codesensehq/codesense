@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 /**
  * The parts of a tile's tab bar each kind adds beyond its tab: a diff's worktree picker, ‹ › and
- * ⋯ items, and an HTML file's source. The window's cell tabs hand them to the bar by key. In an
- * XS tile a diff's ‹ › fold into its ⋯, first; the picker keeps its place.
+ * ⋯ items, an agent's Chat | CLI switch and ⋯ items, and an HTML file's source. The window's cell
+ * tabs hand them to the bar by key. In an XS tile a diff's ‹ › fold into its ⋯, first; the picker
+ * keeps its place.
  */
 import type { ReactNode } from "react";
 
+import { AgentTileMenu, AgentTileSwitch } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
 import {
   diffKeyOfRow,
@@ -59,9 +61,14 @@ function DiffTabMenuOf({ tileKey }: { tileKey: string }) {
 
 /** The active tab's controls; `replace` puts another key in its place. */
 export function controlsOfTab(key: string, replace: (to: string) => void): ReactNode {
-  return tileRefOfKey(key)?.kind === "diff" ? (
-    <DiffTabControls tileKey={key} onPick={replace} />
-  ) : undefined;
+  switch (tileRefOfKey(key)?.kind) {
+    case "diff":
+      return <DiffTabControls tileKey={key} onPick={replace} />;
+    case "agent":
+      return <AgentTileSwitch tileKey={key} />;
+    default:
+      return undefined;
+  }
 }
 
 /** The active tab's identity in the bar: an HTML file's source. */
@@ -71,7 +78,15 @@ export function identityOfTab(key: string): ReactNode {
   return <HtmlSourceIdentity source={`${ref.team} · ${ref.org}`} />;
 }
 
-/** A tab's ⋯ and right-click items: a diff's, for its worktree. */
-export function menuOfTab(key: string): ReactNode {
-  return tileRefOfKey(key)?.kind === "diff" ? <DiffTabMenuOf tileKey={key} /> : undefined;
+/** A tab's ⋯ and right-click items: a diff's, for its worktree; an agent's, in `teamKey`'s
+ *  tiles. */
+export function menuOfTab(key: string, teamKey: string): ReactNode {
+  switch (tileRefOfKey(key)?.kind) {
+    case "diff":
+      return <DiffTabMenuOf tileKey={key} />;
+    case "agent":
+      return <AgentTileMenu tileKey={key} teamKey={teamKey} />;
+    default:
+      return undefined;
+  }
 }
