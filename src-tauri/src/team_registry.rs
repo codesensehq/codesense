@@ -16,9 +16,9 @@ use serde_json::Value;
 use crate::agents::{discover::discover_agents_for, keys::AgentKey, roots, Agent, DiscoveredAgent};
 use crate::context_repo::caller_scope::CallerScope;
 use crate::context_repo::inheritance::{team_view, TeamView};
+use crate::context_repo::path_to_team_config_dir;
 use crate::context_repo::scratch_space::is_scratch_team;
-use crate::context_repo::{path_to_registry_file, path_to_team_config_dir};
-use crate::domain::{is_content_relative, parse_teams_yml, Principal, RawTeamEntry, RegistryFile};
+use crate::domain::{is_content_relative, Principal, RawTeamEntry};
 use crate::mcp::session_list::SessionState;
 
 #[cfg(test)]
@@ -197,7 +197,6 @@ pub(crate) fn read(
     scope: &CallerScope,
 ) -> Result<Vec<TeamEntry>, String> {
     let agents = discover_agents_for(home, principal, true, scope).map_err(|e| e.to_string())?;
-    let mut rows_by_org: BTreeMap<String, Vec<RawTeamEntry>> = BTreeMap::new();
     let mut out = Vec::new();
     for (root, _) in roots::team_roots(home, principal).map_err(|e| e.to_string())? {
         if is_scratch_team(&root.team) {
@@ -209,40 +208,22 @@ pub(crate) fn read(
         if !CallerScope::allows(scope, &config) {
             continue;
         }
-        let rows = rows_by_org
-            .entry(root.org.clone())
-            .or_insert_with(|| teams_yml_rows(&org_root));
-        let row = Iterator::find(&mut rows.iter(), |row| row.name == root.team);
-        out.push(entry(&root.org, &root.team, &org_root, row, &agents));
+        out.push(entry(&root.org, &root.team, &org_root, &agents));
     }
     Ok(out)
 }
 
-/// The org's `teams.yml` rows; none when it can't be read, so one bad registry never
-/// hides the other orgs' teams.
-fn teams_yml_rows(org_root: &Path) -> Vec<RawTeamEntry> {
-    let path = path_to_registry_file(org_root, RegistryFile::TeamsYml);
-    match std::fs::read(&path).map(|bytes| parse_teams_yml(&bytes)) {
-        Ok(Ok(raw)) => raw.teams,
-        Ok(Err(e)) => {
-            log::warn!(target: "team_registry", "{}: {e}", Path::display(&path));
-            Vec::new()
-        }
-        Err(e) => {
-            log::debug!(target: "team_registry", "{}: {e}", Path::display(&path));
-            Vec::new()
-        }
-    }
-}
-
 /// One team's entry from its folder, its `teams.yml` row and the agents found on disk.
+/// The row is the one the team's view holds, from the org load's parse of `teams.yml`, so
+/// `teams.yml` isn't read again here.
 pub(crate) fn entry(
     org: &str,
     team: &str,
     org_root: &Path,
-    row: Option<&RawTeamEntry>,
     agents: &[DiscoveredAgent],
 ) -> TeamEntry {
+    let view = team_view(org_root, org, team);
+    let row = TeamView::teams_yml_row(&view);
     let source_repos: Vec<String> = row
         .map(|row| {
             row.source_repos
@@ -258,7 +239,6 @@ pub(crate) fn entry(
             .map(|a| a.agent.id.clone())
             .collect::<Vec<_>>()
     };
-    let view = team_view(org_root, org, team);
     let file = path_to_team_config_dir(org_root, team).join(TEAM_FILE);
     let text = read_declaration(&view, &file);
     let declared = text.is_some();

@@ -151,7 +151,7 @@ fn invalid_declarations_keep_their_reason() {
     let agents = agents(&f);
     for (yaml, reason) in table {
         declare(&f, "child", &yaml);
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert_eq!(entry.reason, reason, "{yaml}");
         assert_eq!(entry.valid, reason.is_none(), "{yaml}");
         assert!(entry.declared);
@@ -197,7 +197,7 @@ fn an_unreadable_declaration_is_invalid_with_why() {
         "origin: elsewhere\ntitle: x\nhandles: [a]\nlead: {agent: reader}\n",
     ] {
         declare(&f, "child", yaml);
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert!(!entry.valid, "{yaml:?}");
         assert!(
             entry
@@ -266,7 +266,7 @@ fn a_linked_declaration_is_read_only_inside_the_team_folder() {
     ] {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert!(entry.declared, "{}", target.display());
         assert_eq!(entry.reason, reason, "{}", target.display());
         assert_eq!(entry.declaration.is_some(), reason.is_none());
@@ -337,6 +337,43 @@ fn a_team_with_only_its_teams_yml_row_is_derived_and_marked() {
     let mut names: Vec<_> = entries.iter().map(|e| e.team.as_str()).collect();
     names.sort();
     assert_eq!(names, ["child", "grand", "parent", "sibling"]);
+}
+
+/// The rows come from the org load's tolerant parse of `teams.yml`, so an org that doesn't
+/// load as a whole (no `people.yml`, a parent that names no team) keeps them.
+#[test]
+fn an_org_without_people_yml_keeps_its_team_rows() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    declare(&f, "child", VALID);
+    std::fs::remove_file(f.root.join("people.yml")).unwrap();
+    std::fs::write(
+        f.root.join("teams.yml"),
+        "teams:\n  - name: child\n    parent_team: parent\n    source_repos:\n      - owner: acme\n        repo: app\n  - name: parent\n    parent_team: nowhere\n  - name: grand\n  - name: sibling\n    parent_team: grand\n    landing_page: README.md\n    source_repos:\n      - owner: codesensehq\n        repo: docs\n",
+    )
+    .unwrap();
+    assert!(crate::domain::load_org("acme/ctx", &f.root, None)
+        .org
+        .is_none());
+    let entries = read_all(&f);
+    let sibling = team(&entries, "sibling");
+    assert_eq!(sibling.source_repos, vec!["codesensehq/docs".to_string()]);
+    assert_eq!(sibling.parent.as_deref(), Some("grand"));
+    assert_eq!(
+        sibling.mark.as_deref(),
+        Some("No team file yet; gets work for codesensehq/docs")
+    );
+    assert_eq!(sibling.views_base, ViewsBase::ContentRoot);
+    assert_eq!(sibling.views.landing_page.as_deref(), Some("README.md"));
+    let parent = team(&entries, "parent");
+    assert_eq!(parent.parent.as_deref(), Some("nowhere"));
+    assert_eq!(parent.mark.as_deref(), Some("No team file yet"));
+    // A declared team keeps its teams.yml fields beside its declaration.
+    let child = team(&entries, "child");
+    assert!(child.declared);
+    assert_eq!(child.source_repos, vec!["acme/app".to_string()]);
+    assert_eq!(child.parent.as_deref(), Some("parent"));
+    assert_eq!(child.mark, None);
 }
 
 #[test]
