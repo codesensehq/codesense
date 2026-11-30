@@ -2,7 +2,8 @@
 /**
  * The tab menu's and the tile menu's move rows: a tab's has Split Right, Split Down and Move to
  * and never the Pinned edge row; a tile's Move to rows show their keys only on a one-tab tile,
- * and its Pinned edge row is drawn only while a pin slot is registered, with the slot's text.
+ * and its Pinned edge row is drawn only while a pin slot is registered and the tile has one tab,
+ * with the slot's text for that tab.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
@@ -22,10 +23,13 @@ const moves = vi.hoisted(() => ({
   move: vi.fn(),
   split: vi.fn(),
   moveTile: vi.fn(),
+  /** The tile's one tab, as `pinKeyOf` reads it; null for a tile of more tabs. */
+  pinKey: (cell: string): string | null => cell,
 }));
 vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-menu-moves")>()),
   moveRowsOf: () => moves.rows,
+  pinKeyOf: (_team: string, cell: string) => moves.pinKey(cell),
   pinTileToEdge: moves.pin,
   moveTileTab: moves.move,
   splitTileTab: moves.split,
@@ -57,6 +61,7 @@ function menu(items: ReactNode) {
 
 afterEach(() => {
   resetPinEdgeForTests();
+  moves.pinKey = (cell) => cell;
   vi.clearAllMocks();
 });
 
@@ -127,6 +132,26 @@ describe("the tile menu", () => {
     );
     fireEvent.click(pinned);
     expect(moves.pin).toHaveBeenCalledWith(TEAM, PLAN);
+  });
+
+  it("draws no Pinned edge row for a tile of more tabs", () => {
+    moves.rows = [];
+    moves.pinKey = () => null;
+    const row = vi.fn(() => ({ explanation: "Keeps it", hint: null, full: false }));
+    registerPinEdge({ row, pin: async () => "pinned" });
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(screen.queryByText(/Pinned edge/)).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
+    expect(row).not.toHaveBeenCalled();
+  });
+
+  it("reads the row for the tile's one tab when that tab is not the cell's id", () => {
+    moves.pinKey = () => "term-1";
+    const row = vi.fn(() => ({ explanation: "Keeps term-1", hint: null, full: false }));
+    registerPinEdge({ row, pin: async () => "pinned" });
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(row).toHaveBeenCalledWith("term-1");
+    expect(row).not.toHaveBeenCalledWith(PLAN);
   });
 
   it("with the edge full, shows the slot's hint and opens its chooser", () => {

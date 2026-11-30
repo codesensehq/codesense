@@ -156,6 +156,11 @@ vi.mock(
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
+import {
+  closePinOverlay,
+  openPinOverlay,
+  usePinnedEdge,
+} from "@/features/shell/lib/pinned-edge-store";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -458,6 +463,31 @@ describe("the tile host mount", () => {
     rerender(<TileHostMount teamKey="acme:core" />);
     expect(shownOf(container, "doc:acme:core/board.html")).toBe("true");
     expect(viewers.mounts).toEqual([BOARD]);
+  });
+
+  it("mounts a pin's body for its overlay only, out of the tiles, shown while it is open", async () => {
+    flag.on = true;
+    const PINNED = "doc:acme:core/pinned.html";
+    usePinnedEdge.setState({ pins: [PINNED] });
+    const { container } = await mount();
+    expect(frames(container)).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
+    expect(shownOf(container, PINNED)).toBe("false");
+    act(() => openPinOverlay(PINNED));
+    expect(shownOf(container, PINNED)).toBe("true");
+    expect(container.querySelector("[data-tile-overlay-slot]")).toBeTruthy();
+    act(() => closePinOverlay());
+    expect(shownOf(container, PINNED)).toBe("false");
+    expect(viewers.mounts).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
+    usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+  });
+
+  it("mounts no pin before its org root is known", async () => {
+    flag.on = true;
+    store.roots["initech:core"] = treeOf("ws-1");
+    usePinnedEdge.setState({ pins: ["doc:acme:core/pinned.html"] });
+    const { container } = await mount("initech:core");
+    expect(container.querySelector('[data-tile-body="doc:acme:core/pinned.html"]')).toBeNull();
+    usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
   });
 
   it("mounts no viewer for a doc ref the group store would refuse", async () => {

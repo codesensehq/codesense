@@ -11,6 +11,13 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 /** Which team's pane should throw on its next render (a crash in one team's portaled pane). */
 const crash = vi.hoisted(() => ({ team: null as string | null }));
+/** The tiles flag, as the app read it at boot. */
+const tiles = vi.hoisted(() => ({ on: false }));
+
+vi.mock("@/shared/lib/tiles-enabled", async (original) => ({
+  ...(await original<typeof import("@/shared/lib/tiles-enabled")>()),
+  tilesEnabled: async () => tiles.on,
+}));
 
 // Each team's "Launch agent" context, tagged with its team so a pane can say whose it reads.
 vi.mock("@/features/story-launch/use-story-agent-launch", async (importOriginal) => {
@@ -76,6 +83,7 @@ const hostOf = (teamKey: string) =>
 describe("Workbench: one right column, one host per team", () => {
   beforeEach(() => {
     crash.team = null;
+    tiles.on = false;
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__;
     installMockBackend();
     useOrgStore.setState({ activeOrgSlug: MOCK_ORG_SLUG, activeTeamName: "default" });
@@ -201,5 +209,18 @@ describe("Workbench: one right column, one host per team", () => {
     expect(screen.getByTestId("scratch-note-width-divider")).toBeInTheDocument();
     // Closing hides the pane; it does not unmount it.
     expect(screen.getByTestId(`pane-${A}`)).toBeInTheDocument();
+  });
+
+  it("with the tiles flag on, the pinned edge takes the right pane's place: no divider, column or pane", async () => {
+    tiles.on = true;
+    // The tiles world's backend keeps the window's pins, so the edge seeds Inbox and Notes.
+    window.history.replaceState(null, "", "/?tiles=on");
+    installMockBackend();
+    await mount();
+    window.history.replaceState(null, "", "/");
+    expect(await screen.findByRole("complementary", { name: "Pinned" })).toBeInTheDocument();
+    expect(screen.queryByTestId("right-pane-column")).toBeNull();
+    expect(screen.queryByTestId("scratch-note-width-divider")).toBeNull();
+    expect(screen.queryByTestId(`pane-${A}`)).toBeNull();
   });
 });

@@ -83,11 +83,20 @@ export function TileFocusFrame({ tileKey, children }: { tileKey: string; childre
   );
 }
 
-export function TileTabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+export function TileTabFrame({
+  tileKey,
+  overlay = false,
+  children,
+}: {
+  tileKey: string;
+  /** Shown as a pin's overlay: no tab bar, whose close, drag and menu act on the tree. */
+  overlay?: boolean;
+  children: ReactNode;
+}) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
   return (
-    <CellFrame view={view} tileKey={tileKey}>
+    <CellFrame view={view} tileKey={tileKey} overlay={overlay}>
       {children}
     </CellFrame>
   );
@@ -96,10 +105,12 @@ export function TileTabFrame({ tileKey, children }: { tileKey: string; children:
 function CellFrame({
   view,
   tileKey,
+  overlay,
   children,
 }: {
   view: TileTabsView;
   tileKey: string;
+  overlay: boolean;
   children: ReactNode;
 }) {
   const cell = cellOf(view.cells, tileKey);
@@ -107,9 +118,10 @@ function CellFrame({
   const dropGap = useTileDropGap(cell);
   const dragKey = useTileDragKey(cell);
   const { onNewTab, onDragPress, onRename, onNewTabRequest } = view;
+  const shownAs = overlay ? view.describe(tileKey) : null;
   // Each tab's body has a frame of its own; only the shown one's bar edits a name or opens + New
-  // tab, so a rename or + New tab request opens once.
-  const shown = tabs.active === tileKey;
+  // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
+  const shown = !overlay && tabs.active === tileKey;
   const [newTabOpen, setNewTabOpen] = useState(false);
   useEffect(
     () => (shown && onNewTabRequest ? onNewTabRequest(cell, () => setNewTabOpen(true)) : undefined),
@@ -121,30 +133,37 @@ function CellFrame({
       data-tile-focused={view.focused === cell ? "" : undefined}
       className="cs-tile-frame flex h-full w-full flex-col"
     >
-      <TileTabBar
-        tabs={tabs.keys.map((key) => view.describe(key))}
-        activeKey={tabs.active}
-        onSelect={(key) => view.onSelect(cell, key)}
-        onClose={(key) => view.onClose(cell, key)}
-        onNewTab={onNewTab && (() => onNewTab(cell))}
-        newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
-        newTabOpen={newTabOpen}
-        onNewTabOpenChange={setNewTabOpen}
-        controls={view.controlsOf?.(tabs.active, cell)}
-        identity={view.identityOf?.(tabs.active)}
-        menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
-        tileMenu={view.tileMenuOf?.(cell)}
-        idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
-        onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
-        dropGap={dropGap}
-        dragKey={dragKey}
-        onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
-        canRename={view.canRename}
-      />
+      {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
+      {shownAs ? null : (
+        <TileTabBar
+          tabs={tabs.keys.map((key) => view.describe(key))}
+          activeKey={tabs.active}
+          onSelect={(key) => view.onSelect(cell, key)}
+          onClose={(key) => view.onClose(cell, key)}
+          onNewTab={onNewTab && (() => onNewTab(cell))}
+          newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}
+          newTabOpen={newTabOpen}
+          onNewTabOpenChange={setNewTabOpen}
+          controls={view.controlsOf?.(tabs.active, cell)}
+          identity={view.identityOf?.(tabs.active)}
+          menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
+          tileMenu={view.tileMenuOf?.(cell)}
+          idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
+          onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
+          dropGap={dropGap}
+          dragKey={dragKey}
+          onRename={shown && onRename ? (key, name) => onRename(cell, key, name) : undefined}
+          canRename={view.canRename}
+        />
+      )}
       <div
-        role="tabpanel"
-        id={panelIdOf(tileKey)}
-        aria-labelledby={tabIdOf(tileKey, tileKey)}
+        {...(shownAs
+          ? { role: "region", "aria-label": shownAs.fullName ?? shownAs.name }
+          : {
+              role: "tabpanel",
+              id: panelIdOf(tileKey),
+              "aria-labelledby": tabIdOf(tileKey, tileKey),
+            })}
         className="relative min-h-0 flex-1"
       >
         {children}

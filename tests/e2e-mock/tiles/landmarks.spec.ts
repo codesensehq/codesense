@@ -8,9 +8,10 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 /**
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
  * banner, the team nav a named navigation, the tiles the window's main, named for what they show,
- * and the CLI workspace that holds them a named group. F6 visits the regions that show, in order,
- * wrapping at the end, and ⇧F6 goes back; another writer's change to the layout never moves
- * focus. Two tiles pass axe.
+ * the CLI workspace that holds them a named group, and the pinned edge (the window's default pins,
+ * Inbox and Notes) a named complementary region. F6 visits the regions that show, in order, the
+ * pinned edge after the tiles, wrapping at the end, and ⇧F6 goes back; another writer's change to
+ * the layout never moves focus. Two tiles pass axe.
  */
 
 // The agents world's team.
@@ -46,6 +47,7 @@ const focusedRegion = (page: Page) =>
   page.evaluate(() => {
     const active = document.activeElement;
     if (!active || active === document.body) return "none";
+    if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
     if (active.closest('[role="main"]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
     if (active.closest('[role="navigation"][aria-label="Team"]')) return "navigation";
@@ -79,6 +81,10 @@ async function openTwoTiles(page: Page) {
   await expect(
     page.locator('[data-tile-host-mount] [data-tile-body][data-tile-shown="true"]'),
   ).toHaveCount(2);
+  // The window's default pins are on screen.
+  await expect(page.getByRole("complementary", { name: "Pinned" }).getByRole("button")).toHaveCount(
+    2,
+  );
 }
 
 test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", async ({ page }) => {
@@ -87,6 +93,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   await expect(page.getByRole("navigation", { name: "Team" })).toBeVisible();
   await expect(page.getByRole("main", { name: /^(Workspace|Group): \S/ })).toHaveCount(1);
   await expect(page.getByRole("group", { name: "CLI workspace" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, times: number) => {
@@ -97,9 +104,10 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     }
     return seen;
   };
-  // From outside every region, F6 starts at the first and wraps after the last.
-  expect(await walk("F6", 5)).toEqual(["banner", "navigation", "main", "cli", "banner"]);
-  expect(await walk("Shift+F6", 4)).toEqual(["cli", "main", "navigation", "banner"]);
+  // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
+  // comes after the tiles.
+  expect(await walk("F6", 6)).toEqual(["banner", "navigation", "main", "pinned", "cli", "banner"]);
+  expect(await walk("Shift+F6", 5)).toEqual(["cli", "pinned", "main", "navigation", "banner"]);
 });
 
 test("another writer's change to the layout never moves focus @p1", async ({ page }) => {

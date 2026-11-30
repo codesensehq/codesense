@@ -14,13 +14,57 @@
 // shows for that place. A surface that shows only a count returns ids anyway, from the
 // rows it counts, so the parity is on the items and not only their number. A surface on
 // the Rust side gets its row in `needs_you_tests.rs` instead.
-import { describe, expect, it } from "vitest";
+//
+// The Inbox count (the Inbox pin's badge and the title-bar count) counts Inbox cards only: an
+// agent's own item counts on its tab, not here. It shows no ids, so its rows render each surface
+// in a window holding the place's teams and compare the number it shows with the set's cards
+// there.
+import { act, render, screen, waitFor } from "@testing-library/react";
+import { createElement } from "react";
+import { describe, expect, it, vi } from "vitest";
 import { createMockBackend } from "./mock-backend";
 import { resolveScenario } from "./scenario";
 import { SAMPLE_DAY } from "./sample-day";
 import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
+import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
+import { InboxTitleCount, PinnedEdge } from "@/features/shell/components/pinned-edge";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useOrgStore } from "@/shared/stores/org-store";
+import type { Org } from "@/shared/types/domain";
+
+/** Each count read the app has had answered. */
+const counted = vi.hoisted(() => ({ reads: 0 }));
+
+// The app's count and pin reads go to this file's mock backend in the tiles world, as they do in
+// `dev:mock?tiles=on`. The backend loads on the first read: it imports the commands module this
+// factory stands in for.
+vi.mock("@/tauri/commands", async (original) => {
+  let backend: Promise<(cmd: string, args: unknown) => Promise<unknown>> | null = null;
+  const call = async (cmd: string, args: unknown) => {
+    backend ??= Promise.all([import("./mock-backend"), import("./scenario")]).then(
+      ([{ createMockBackend }, { resolveScenario }]) =>
+        createMockBackend(resolveScenario(""), "?tiles=on") as unknown as (
+          cmd: string,
+          args: unknown,
+        ) => Promise<unknown>,
+    );
+    return (await backend)(cmd, args);
+  };
+  return {
+    ...(await original<typeof import("@/tauri/commands")>()),
+    agentReadNeedsYouCount: async (team: unknown) => {
+      const count = (await call("agent_read_needs_you_count", { team })) as { count: number };
+      counted.reads += 1;
+      return count;
+    },
+    windowPinsRead: () => call("window_pins_read", {}),
+    windowPinsWrite: (keys: string[]) => call("window_pins_write", { keys }),
+  };
+});
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
 /** A place a surface is narrowed to: every team, or one team's view. */
 type Place = "all" | `team:${string}/${string}`;
@@ -63,6 +107,68 @@ const SURFACES: { name: string; read: (place: Place) => Promise<string[]> }[] = 
   { name: "the needsYou topic", read: topicIds },
 ];
 
+/** The teams a window at `place` holds: every team, or the place's own. */
+const teamsAt = (place: Place) =>
+  SAMPLE_DAY.teams
+    .filter((t) => place === "all" || place === `team:${t.org}/${t.team}`)
+    .map((t) => ({ org: t.org, team: t.team }));
+
+/** The set's Inbox cards in `place`: what the Inbox count counts. */
+const inboxCards = (place: Place) => expected(place).filter((id) => id.startsWith("inbox:"));
+
+/** A window at `place`: the org store holds the place's teams, and the edge holds no pins yet. */
+function windowAt(place: Place) {
+  const teams = teamsAt(place).map((t) => ({ name: t.team }));
+  useOrgStore.setState({
+    orgs: [{ slug: "acme", display_name: "Acme", org_root: "/acme", teams } as unknown as Org],
+    activeOrgSlug: "acme",
+  });
+  usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+}
+
+/** Renders `surface` in a window at `place` and returns the number it shows once its count is
+ *  read (0 when it shows none). */
+async function shown(
+  place: Place,
+  surface: () => ReturnType<typeof createElement>,
+  number: () => string | null | undefined,
+): Promise<number> {
+  windowAt(place);
+  const reads = counted.reads;
+  const view = render(surface());
+  await waitFor(() => expect(counted.reads - reads).toBe(teamsAt(place).length));
+  await act(async () => {});
+  const text = number();
+  view.unmount();
+  return text ? Number(text) : 0;
+}
+
+/** Each count surface's number in `place`, read from what it renders. */
+const COUNT_SURFACES: { name: string; read: (place: Place) => Promise<number> }[] = [
+  {
+    name: "the Inbox pin's badge",
+    read: (place) =>
+      shown(
+        place,
+        () => createElement(PinnedEdge),
+        () => document.querySelector('[data-pin="inbox:acme"] [data-pin-badge]')?.textContent,
+      ),
+  },
+  {
+    name: "the title-bar Inbox count",
+    read: (place) =>
+      shown(
+        place,
+        () => createElement(InboxTitleCount),
+        () =>
+          screen
+            .queryByRole("button", { name: /^Inbox, \d+ wait on you$/ })
+            ?.getAttribute("aria-label")
+            ?.match(/\d+/)?.[0],
+      ),
+  },
+];
+
 describe("needs-you parity on the 14:02 sample day", () => {
   it("holds four items in all, four in Delivery and none in Steward or Quick fix", () => {
     expect(PLACES.map((place) => [place, expected(place).length])).toEqual([
@@ -78,6 +184,32 @@ describe("needs-you parity on the 14:02 sample day", () => {
       it(`${surface.name} equals the set in ${place}`, async () => {
         expect(await surface.read(place)).toEqual(expected(place));
       });
+
+  for (const surface of COUNT_SURFACES)
+    for (const place of PLACES)
+      it(`${surface.name} counts the set's Inbox cards in ${place}`, async () => {
+        expect(await surface.read(place)).toBe(inboxCards(place).length);
+      });
+
+  it("the Inbox count reads 2 in Delivery: the merge card and the question, no FYI", async () => {
+    expect(inboxCards("team:acme/delivery")).toEqual([
+      "inbox:acme/delivery/9101",
+      "inbox:acme/delivery/9102",
+    ]);
+    expect(await readInboxWaiting(teamsAt("team:acme/delivery"))).toBe(2);
+    // Steward's update is unread mail to the person, and is not counted.
+    expect(await readInboxWaiting(teamsAt("team:acme/steward"))).toBe(0);
+  });
+
+  it("the title-bar count is named Inbox, 2 wait on you", async () => {
+    const teams = SAMPLE_DAY.teams.filter((t) => t.org === "acme").map((t) => ({ name: t.team }));
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", display_name: "Acme", org_root: "/acme", teams } as unknown as Org],
+      activeOrgSlug: "acme",
+    });
+    render(createElement(InboxTitleCount));
+    expect(await screen.findByRole("button", { name: "Inbox, 2 wait on you" })).toBeTruthy();
+  });
 
   it("places each topic row by its session's team and work item", async () => {
     const view = (await invoke("live_hub_subscribe", {

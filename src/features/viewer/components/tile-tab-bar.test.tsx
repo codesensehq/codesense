@@ -492,6 +492,47 @@ describe("TileTabFrame in the tile host", () => {
     expect(screen.getByTestId(`counted-${SHELL}`)).toBe(body);
   });
 
+  it("draws a pin's overlay with no tab bar, as a region named for it, and keeps its body", () => {
+    const PIN = "doc:acme:core/pinned.md";
+    const pins = new Set([PIN]);
+    const one: CellTabsMap = new Map();
+    const view: TileTabsView = {
+      cells: one,
+      describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+      menuOf: () => <DropdownMenuItem>Split right</DropdownMenuItem>,
+    };
+    const Pinned = ({ node, overlay }: { node: MosaicNode; overlay: string | null }) => (
+      <TileTabsContext.Provider value={view}>
+        <TileHost
+          node={node}
+          renderBody={renderBody}
+          wrapBody={TileTabFrame}
+          cellTabs={one}
+          pins={pins}
+          overlay={overlay}
+          onSizesCommit={vi.fn()}
+        />
+      </TileTabsContext.Provider>
+    );
+    const page = render(<Pinned node={leaf(DOC.key)} overlay={PIN} />);
+    const body = screen.getByTestId(`body-${PIN}`);
+    const overlay = body.closest("[data-tile-overlay]") as HTMLElement;
+    // No tab, close, drag or tile menu: those act on a tile the tree holds.
+    expect(within(overlay).queryByTestId("tile-tab-bar")).toBeNull();
+    expect(within(overlay).queryByRole("tab")).toBeNull();
+    expect(within(overlay).queryByRole("button")).toBeNull();
+    expect(within(overlay).getByRole("region", { name: PIN })).toBeTruthy();
+    // Placed in the tree, the same body takes its tab bar.
+    counts.reset();
+    act(() => page.rerender(<Pinned node={row(DOC.key, PIN)} overlay={null} />));
+    expect(screen.getByTestId(`body-${PIN}`)).toBe(body);
+    expect(counts.mounts[PIN]).toBeUndefined();
+    const frame = body.closest("[data-tile-frame]") as HTMLElement;
+    expect(within(frame).getByRole("tab", { name: PIN })).toBeTruthy();
+  });
+
   it("makes each body its tab's panel, labelled by its tab in its own frame", () => {
     const one: CellTabsMap = new Map();
     const view = render(<Window cells={one} />);
