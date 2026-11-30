@@ -20,7 +20,7 @@ import {
   type ReturnRefusal,
 } from "@/tauri/commands";
 
-import { FINISH_OR_DISCARD_EDIT } from "./closing";
+import { FINISH_OR_DISCARD_EDIT, WINDOW_CLOSING_NOTICE } from "./closing";
 import { applyReturnedItems } from "./items-returned";
 import { applyOwnerMap } from "./owner-map";
 
@@ -41,25 +41,34 @@ function refusalNotice({ reason }: ReturnRefusal): string {
       return FINISH_OR_DISCARD_EDIT;
     case "unresponsive":
       return "A window is not responding; try again";
+    case "busy":
+      return WINDOW_CLOSING_NOTICE;
     default:
       return "Windows are changing; try again";
   }
 }
 
 /** Takes every satellite's items back into `main` for the switch. `false` when a window
- *  refused, with its notice shown and nothing closed. Throws on any other failure. */
+ *  refused, with its notice shown and nothing closed. Throws on any other failure. A `gone`
+ *  refusal, or a throw applying what came back, comes after the return: it lifts the freeze. */
 export async function returnSatellitesForSwitch(): Promise<boolean> {
   let returned;
   try {
     returned = await windowReturnAll();
   } catch (e) {
     if (!isRefusal(e)) throw e;
+    if (e.reason === "gone") await unfreezeAfterFailedSwitch();
     toast.info(refusalNotice(e));
     return false;
   }
-  applyOwnerMap(returned.mainSlice.owners ?? {});
-  if (returned.items.length > 0) {
-    applyReturnedItems({ items: returned.items, seqs: returned.seqs, reason: "profile_switch" });
+  try {
+    applyOwnerMap(returned.mainSlice.owners ?? {});
+    if (returned.items.length > 0) {
+      applyReturnedItems({ items: returned.items, seqs: returned.seqs, reason: "profile_switch" });
+    }
+  } catch (e) {
+    await unfreezeAfterFailedSwitch();
+    throw e;
   }
   return true;
 }

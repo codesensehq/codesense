@@ -10937,7 +10937,7 @@ export type ReturnedAll = {
 /** Why the profile switch's return refused: a satellite holds an edit or did not answer, or
  *  the app is quitting. */
 export type ReturnRefusal = {
-  reason: "dirty" | "unresponsive" | "frozen" | "gone";
+  reason: "dirty" | "unresponsive" | "busy" | "frozen" | "gone";
   label: string | null;
 };
 /** Returns every satellite's items to `main` and closes the satellites, for the profile
