@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it } from "vitest";
 
-import { EDGE_BANDS, bandRect, resolveZoneAt, type ZoneTile } from "./zones";
+import {
+  CENTRE_BAND,
+  EDGE_BANDS,
+  bandRect,
+  resolveZoneAt,
+  zoneLabel,
+  type ZoneTile,
+} from "./zones";
 
 // Two tiles side by side, 400×200 each, the second one offset so no coordinate is shared.
 const A: ZoneTile = { id: "a", rect: { left: 0, top: 0, width: 400, height: 200 } };
@@ -104,5 +111,104 @@ describe("EDGE_BANDS parity", () => {
     expect(byside.right).toEqual({ left: 75, top: 0, width: 25, height: 100 });
     expect(byside.top).toEqual({ left: 25, top: 0, width: 50, height: 25 });
     expect(byside.bottom).toEqual({ left: 25, top: 75, width: 50, height: 25 });
+  });
+});
+
+describe("resolveZoneAt for a drag", () => {
+  // A 600×300 tile and a 400×300 one, so every band of either is offered at the 250 px floor
+  // except where a test narrows a tile.
+  const WIDE: ZoneTile = { id: "w", rect: { left: 0, top: 0, width: 600, height: 300 } };
+  const NEXT: ZoneTile = { id: "n", rect: { left: 600, top: 0, width: 600, height: 300 } };
+  const DRAG_TILES = [WIDE, NEXT];
+  const at = (x: number, y: number) => ({ x, y });
+
+  it.each([
+    ["left", at(50, 150)],
+    ["right", at(550, 150)],
+    ["top", at(300, 20)],
+    ["bottom", at(300, 280)],
+  ] as const)("gives a tab drag and a tile drag the same %s band, a split", (side, point) => {
+    for (const drag of ["tab", "tile"] as const) {
+      expect(resolveZoneAt(point, DRAG_TILES, { drag })).toEqual({
+        tileId: "w",
+        side,
+        action: "split",
+      });
+    }
+  });
+
+  it("makes the centre Join as tab for a tab drag and Swap for a tile drag", () => {
+    expect(resolveZoneAt(at(300, 150), DRAG_TILES, { drag: "tab" })).toEqual({
+      tileId: "w",
+      side: "center",
+      action: "join",
+    });
+    expect(resolveZoneAt(at(300, 150), DRAG_TILES, { drag: "tile" })).toEqual({
+      tileId: "w",
+      side: "center",
+      action: "swap",
+    });
+  });
+
+  it("agrees with the no-drag rule on every edge band, at every sampled point, for both drags", () => {
+    for (let x = 0; x < 1200; x += 15) {
+      for (let y = 0; y < 300; y += 10) {
+        const edge = resolveZoneAt(at(x, y), DRAG_TILES);
+        for (const drag of ["tab", "tile"] as const) {
+          const hit = resolveZoneAt(at(x, y), DRAG_TILES, { drag });
+          if (edge) expect(hit, `${drag} ${x},${y}`).toEqual({ ...edge, action: "split" });
+          else expect(hit?.side, `${drag} ${x},${y}`).toBe("center");
+        }
+      }
+    }
+  });
+
+  it("puts the centre exactly where no edge band is", () => {
+    const rect = { left: 0, top: 0, width: 100, height: 100 };
+    expect(bandRect(rect, CENTRE_BAND)).toEqual({ left: 25, top: 25, width: 50, height: 50 });
+    const tiles = [{ id: "a", rect }];
+    // A 100 px tile is under any floor; the floor is tested below.
+    const DRAG = { drag: "tab", minTilePx: 0 } as const;
+    expect(resolveZoneAt(at(25, 25), tiles, DRAG)?.side).toBe("center");
+    expect(resolveZoneAt(at(74.99, 74.99), tiles, DRAG)?.side).toBe("center");
+    expect(resolveZoneAt(at(24.99, 50), tiles, DRAG)?.side).toBe("left");
+    expect(resolveZoneAt(at(75, 50), tiles, DRAG)?.side).toBe("right");
+  });
+
+  it("offers no disabled side, the centre included, and never falls through", () => {
+    const tiles = [{ ...WIDE, disabledSides: ["center", "left"] as const }, NEXT];
+    for (const drag of ["tab", "tile"] as const) {
+      expect(resolveZoneAt(at(300, 150), tiles, { drag })).toBeNull();
+      expect(resolveZoneAt(at(50, 150), tiles, { drag })).toBeNull();
+      expect(resolveZoneAt(at(550, 150), tiles, { drag })?.side).toBe("right");
+    }
+  });
+
+  it("offers no left or right split that would put a tile under the 250 px floor", () => {
+    // 480 px wide: a split leaves two 240 px tiles.
+    const narrow = { id: "x", rect: { left: 0, top: 0, width: 480, height: 300 } };
+    for (const drag of ["tab", "tile"] as const) {
+      expect(resolveZoneAt(at(20, 150), [narrow], { drag })).toBeNull();
+      expect(resolveZoneAt(at(460, 150), [narrow], { drag })).toBeNull();
+      // Top and bottom keep the width, and the centre changes no width.
+      expect(resolveZoneAt(at(240, 20), [narrow], { drag })?.side).toBe("top");
+      expect(resolveZoneAt(at(240, 280), [narrow], { drag })?.side).toBe("bottom");
+      expect(resolveZoneAt(at(240, 150), [narrow], { drag })?.side).toBe("center");
+    }
+    // Exactly 500 px splits into two tiles at the floor.
+    const atFloor = { id: "f", rect: { left: 0, top: 0, width: 500, height: 300 } };
+    expect(resolveZoneAt(at(20, 150), [atFloor], { drag: "tab" })?.side).toBe("left");
+    expect(resolveZoneAt(at(20, 150), [narrow], { drag: "tab", minTilePx: 200 })?.side).toBe(
+      "left",
+    );
+  });
+
+  it("reads each zone as the overlay labels it", () => {
+    expect(zoneLabel({ side: "left", action: "split" })).toBe("Split left");
+    expect(zoneLabel({ side: "right", action: "split" })).toBe("Split right");
+    expect(zoneLabel({ side: "top", action: "split" })).toBe("Split up");
+    expect(zoneLabel({ side: "bottom", action: "split" })).toBe("Split down");
+    expect(zoneLabel({ side: "center", action: "join" })).toBe("Join as tab");
+    expect(zoneLabel({ side: "center", action: "swap" })).toBe("Swap");
   });
 });

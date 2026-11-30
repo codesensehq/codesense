@@ -30,7 +30,7 @@ describe("tiling kit guard", () => {
     expect(kitFiles).toContain("shared/tiling/index.ts");
   });
 
-  it.each(["MosaicNode", "EDGE_BANDS", "resolveZoneAt", "TileDropSide"])(
+  it.each(["MosaicNode", "EDGE_BANDS", "CENTRE_BAND", "resolveZoneAt", "TileDropSide", "dropAt"])(
     "defines %s only in the kit",
     (name) => {
       // A declaration, not a name in an import or export list.
@@ -53,6 +53,13 @@ describe("tiling kit guard", () => {
         text.includes("data-drop-side") && /\b[whxy]-1\/4\b|\b0?\.(25|75)\b|\b(25|75)%/.test(text)
       );
     });
+    expect(offenders).toEqual([]);
+  });
+
+  it("has no cell rule's drop hints: any tab joins any tile", () => {
+    const offenders = files.filter(
+      (f) => !isTest(f) && /can't join an agent cell|Drop on an edge to split/.test(read(f)),
+    );
     expect(offenders).toEqual([]);
   });
 

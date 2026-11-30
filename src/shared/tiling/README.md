@@ -146,18 +146,45 @@ key twice: keys open since stay where they are.
 | top    | the outer quarter of the height, across the middle half of the width |
 | bottom | the outer quarter of the height, across the middle half of the width |
 
-The sides win the corners and the centre is inert. Each band holds its left
-and top edges but not its right and bottom ones. `bandRect(rect, band)` turns
-a band into a box.
+The sides win the corners. Each band holds its left and top edges but not its right and
+bottom ones. `bandRect(rect, band)` turns a band into a box.
 
 `resolveZoneAt(point, tiles)` picks the band under a point. The first tile
 containing the point decides; a point on its centre, or on a side it disables,
 is `null` and never falls through to a neighbour.
 
-Draw the bands from `EDGE_BANDS` and resolve the drop with `resolveZoneAt`, so
-the highlighted band and the drop always agree. The workspace grid does this:
-each tile registers one frame droppable carrying its disabled sides, and the
-drag's collision detection rebuilds the tiles from those rects.
+A drag passes its kind, `resolveZoneAt(point, tiles, { drag })`, and gets a
+`DragZoneHit` with the zone's `action`:
+
+| Zone                                    | Tab drag (`"tab"`)   | Tile drag (`"tile"`, by its tab bar) |
+| --------------------------------------- | -------------------- | ------------------------------------ |
+| an edge band                            | `split` that way     | `split` that way                     |
+| the centre, `CENTRE_BAND` (middle half) | `join` (Join as tab) | `swap` (Swap)                        |
+
+A left or right split that would leave a tile under the 250 px floor
+(`minTilePx`, default `TILE_FLOOR_PX`) is not offered. `zoneLabel(zone)` is
+the zone's label: "Split left", "Split up", "Join as tab", "Swap".
+
+Draw the bands from `EDGE_BANDS` and `CENTRE_BAND`, and resolve the drop with
+`resolveZoneAt`, so the highlighted zone and the drop always agree. The
+workspace grid does this: each tile registers one frame droppable carrying its
+disabled sides, and the drag's collision detection rebuilds the tiles from
+those rects.
+
+## Drops
+
+`tile-drops.ts` holds what a drop does over a `TileLayout`. Each op is pure and
+returns null when it refuses or moves nothing.
+
+| Op                                               | Does                                                                                                                                          |
+| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge. |
+| `dragZoneTiles(layout, source, rects, refused?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, and every side of a tile `refused` names.                |
+
+A tab can pull off its own tile's edge only while that tile holds another tab,
+and never joins its own tile; a tile offers nothing to itself. A tab takes the
+same path as the keys' `moveTabToward`: its tile closes when it was the last
+tab, and takes the next tab's name when it was the namesake.
 
 ## Agent verbs: dispatcher and gesture table
 

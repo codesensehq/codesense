@@ -38,6 +38,13 @@ export {
   type TileSpace,
 } from "./width-solver";
 export {
+  dragZoneTiles,
+  dropAt,
+  type TileDragSource,
+  type TileDrop,
+  type TileDropZone,
+} from "./tile-drops";
+export {
   closeKey,
   closeTile,
   leafRects,
