@@ -1324,18 +1324,24 @@ const shortcutActions: readonly ShortcutAction[] = [
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
 export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
+  // A name that reads the tiles flag (⌘J's) stays a getter, and is not read here: a read at
+  // import would ask for the flag before the app can answer.
+  const named = ["label", "menuPath"] as const;
+  const getters = named.filter((key) => Object.getOwnPropertyDescriptor(action, key)?.get);
+  const values = Object.fromEntries(
+    Object.keys(action)
+      .filter((key) => !(getters as readonly string[]).includes(key))
+      .map((key) => [key, action[key as keyof ShortcutAction]]),
+  );
   const wrapped = {
-    ...action,
+    ...values,
     run: () => {
       beginContextNavigation();
       action.run();
     },
-  };
-  // A name that reads the tiles flag stays a getter (⌘J's).
-  for (const key of ["label", "menuPath"] as const) {
-    const read = Object.getOwnPropertyDescriptor(action, key);
-    if (read?.get) Object.defineProperty(wrapped, key, read);
-  }
+  } as ShortcutAction;
+  for (const key of getters)
+    Object.defineProperty(wrapped, key, Object.getOwnPropertyDescriptor(action, key)!);
   return wrapped;
 });
 
