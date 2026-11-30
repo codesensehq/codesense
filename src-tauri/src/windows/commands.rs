@@ -95,10 +95,25 @@ pub fn window_remap_item(
 ) -> Result<RemapOutcome, String> {
     let tab = |id: String| ItemKey {
         kind: "tab".to_owned(),
-        team: String::clone(&team),
+        team: team.clone(),
         id,
     };
     registry.remap_item(&app, &tab(old_id), &tab(new_id))
+}
+
+/// `main` renamed `old_team` (folder `old_name`) to `new_team` (folder `new_name`): every
+/// satellite item of the team takes its new key, before `main` rekeys its own state. Returns
+/// `main`'s new slice. Main-only (`command_acl.json`).
+#[tauri::command]
+pub fn window_rekey_team(
+    app: tauri::AppHandle,
+    registry: State<'_, WindowRegistry>,
+    old_team: String,
+    new_team: String,
+    old_name: String,
+    new_name: String,
+) -> Result<WindowSlice, String> {
+    WindowRegistry::rekey_team(&registry, &app, &old_team, &new_team, &old_name, &new_name)
 }
 
 /// The file nav deleted `key`'s file or moved it out of view: the satellite holding it closes

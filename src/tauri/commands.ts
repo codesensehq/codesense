@@ -10929,6 +10929,21 @@ export const windowRemapItem = (team: string, oldId: string, newId: string) =>
     newId,
   });
 
+/** Rekeys every satellite item of the team `oldTeam` to `newTeam` (team keys; the names
+ *  rewrite the team folder in each id) and resolves to `main`'s new slice. Main-only. */
+export const windowRekeyTeam = (
+  oldTeam: string,
+  newTeam: string,
+  oldName: string,
+  newName: string,
+) =>
+  invoke<import("@/shared/windows/window-slice").WindowSlice>("window_rekey_team", {
+    oldTeam,
+    newTeam,
+    oldName,
+    newName,
+  });
+
 /** Closes `key` in the satellite that holds it, which stays open. `main` or the owner may
  *  call it. Resolves to whether a satellite held it. */
 export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey) =>

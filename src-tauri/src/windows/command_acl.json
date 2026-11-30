@@ -50,5 +50,9 @@
   {
     "name": "window_remap_item",
     "reason": "Follows main's file-nav rename in the satellite that holds the tab; a satellite calling it could rekey another window's item."
+  },
+  {
+    "name": "window_rekey_team",
+    "reason": "Moves every saved item of a renamed team to its new key in every window; a satellite calling it could rekey items it does not hold."
   }
 ]

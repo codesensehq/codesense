@@ -94,6 +94,7 @@ describe("a team rename in main @P1", () => {
   });
 
   it("opening the renamed file in main focuses the satellite that holds it", async () => {
+    useViewerStore.setState({ stateLoaded: true });
     await useOrgStore.getState().applyTeamRename("acme", "old", "new");
     useViewerStore.getState().openFile("acme:new", `${ROOT}/new`, NEW_PATH);
     expect(focusCall).toHaveBeenCalledWith(NEW_KEY);

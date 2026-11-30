@@ -329,7 +329,7 @@ impl State {
         if (Vec::is_empty(&holders) && to_main) || (holders.len() == 1 && holders[0] == to) {
             return Ok(false);
         }
-        let mut changed: Vec<String> = Vec::new();
+        let mut changed: Vec<String> = vec![];
         for label in &holders {
             if label != to {
                 if let Some(e) = self.entries.get_mut(label) {
@@ -509,17 +509,94 @@ impl Locked<'_> {
             Locked::drop_held_item(self, host, &owner, old)?;
             return Ok(RemapOutcome::Collision { label: holder });
         }
-        let rekey = [(ItemKey::clone(old), ItemKey::clone(new))];
+        let rekey = [(old.clone(), new.clone())];
         if let Err(e) = super::persist::rekey_items(self, &rekey) {
             return Err(format!("remap of {} not saved: {e}", old.id));
         }
         if let Some(e) = BTreeMap::get_mut(&mut self.state.entries, &*owner) {
             BTreeSet::remove(&mut e.items, old);
-            BTreeSet::insert(&mut e.items, ItemKey::clone(new));
+            BTreeSet::insert(&mut e.items, new.clone());
         }
         State::bump_slice(&mut self.state, host, MAIN_LABEL);
         State::bump_slice(&mut self.state, host, &owner);
         Ok(RemapOutcome::Remapped)
+    }
+
+    /// A rename of `old_team` (folder `old_name`) to `new_team` (folder `new_name`): every
+    /// satellite item, pending target's incoming item, move and `returning` entry of the team
+    /// takes its rekeyed key ([`ItemKey::rekeyed_team`]), saved in one transaction
+    /// (`persist::rekey_items`) before anything changes in memory. Then `main`'s slice is sent,
+    /// then each changed satellite's. A failed write changes nothing. Returns `main`'s slice,
+    /// for `main` to apply before it rekeys its own state.
+    pub fn rekey_team(
+        &mut self,
+        host: &impl WindowHost,
+        old_team: &str,
+        new_team: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<WindowSlice, String> {
+        let rekey = |key: &ItemKey| ItemKey::rekeyed_team(key, new_team, old_name, new_name);
+        let mut pairs: Vec<(ItemKey, ItemKey)> = vec![];
+        let mut changed: Vec<String> = vec![];
+        let add = |pairs: &mut Vec<(ItemKey, ItemKey)>, key: &ItemKey| {
+            if key.team == old_team
+                && !Iterator::any(
+                    &mut <[(ItemKey, ItemKey)]>::iter(Vec::as_slice(pairs)),
+                    |(o, _)| o == key,
+                )
+            {
+                pairs.push((key.clone(), rekey(key)));
+            }
+        };
+        for (_, e) in &self.state.entries {
+            let incoming = Option::map(Option::as_ref(&e.incoming), |i| &i.key);
+            let held = Iterator::any(&mut BTreeSet::iter(&e.items), |k| k.team == old_team);
+            if held || Option::is_some_and(incoming, |k| k.team == old_team) {
+                changed.push(e.label.clone());
+            }
+            for key in BTreeSet::iter(&e.items) {
+                add(&mut pairs, key);
+            }
+            if let Some(key) = incoming {
+                add(&mut pairs, key);
+            }
+        }
+        for key in MoveBook::keys(&self.state.moves) {
+            add(&mut pairs, key);
+        }
+        for owed in super::persist::returning_owed(self) {
+            add(&mut pairs, &owed.key);
+        }
+        if <[(ItemKey, ItemKey)]>::is_empty(&pairs) {
+            return State::slice(&self.state, MAIN_LABEL);
+        }
+        if let Err(e) = super::persist::rekey_items(self, &pairs) {
+            return Err(format!("team rename of {old_team} not saved: {e}"));
+        }
+        let new_of = |key: &ItemKey| {
+            let found =
+                Iterator::find(&mut <[(ItemKey, ItemKey)]>::iter(&pairs), |(o, _)| o == key);
+            Option::map(found, |(_, n)| n.clone())
+        };
+        for (_, e) in &mut self.state.entries {
+            e.items = Iterator::collect(Iterator::map(BTreeSet::iter(&e.items), |k| {
+                Option::unwrap_or_else(new_of(k), || k.clone())
+            }));
+            if let Some(incoming) = Option::as_mut(&mut e.incoming) {
+                if let Some(new) = new_of(&incoming.key) {
+                    incoming.key = new;
+                }
+            }
+        }
+        MoveBook::rekey(&mut self.state.moves, &pairs);
+        if !<[String]>::is_empty(&changed) {
+            State::bump_slice(&mut self.state, host, MAIN_LABEL);
+            for label in &changed {
+                State::bump_slice(&mut self.state, host, label);
+            }
+        }
+        State::slice(&self.state, MAIN_LABEL)
     }
 
     /// Closes the satellite item `key`: it leaves its entry and the saved file
@@ -791,6 +868,25 @@ impl WindowRegistry {
             WindowHost::focus(host, label);
         }
         Ok(outcome)
+    }
+
+    /// [`Locked::rekey_team`].
+    pub fn rekey_team(
+        &self,
+        host: &impl WindowHost,
+        old_team: &str,
+        new_team: &str,
+        old_name: &str,
+        new_name: &str,
+    ) -> Result<WindowSlice, String> {
+        Locked::rekey_team(
+            &mut WindowRegistry::locked(self),
+            host,
+            old_team,
+            new_team,
+            old_name,
+            new_name,
+        )
     }
 
     /// [`Locked::close_item`].

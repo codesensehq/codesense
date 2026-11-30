@@ -1920,6 +1920,7 @@ pub fn run() {
             windows::commands::window_confirm_main_flush,
             windows::commands::window_remap_item,
             windows::commands::window_close_item,
+            windows::commands::window_rekey_team,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
             // The two-window e2e driver's commands, in webdriver builds only.

@@ -1050,8 +1050,12 @@ pub struct Owed {
 /// may confirm, each for its own key, whatever a `window:items-returned` event claims. Empty
 /// with no data dir or profile, or when the file does not read. Writes nothing.
 pub fn returning_entries(registry: &WindowRegistry) -> Vec<Owed> {
-    let locked = WindowRegistry::locked(registry);
-    let sink = Locked::sink(&locked);
+    returning_owed(&WindowRegistry::locked(registry))
+}
+
+/// [`returning_entries`] under a lock the caller holds.
+pub fn returning_owed(locked: &Locked<'_>) -> Vec<Owed> {
+    let sink = Locked::sink(locked);
     let sink = &*sink;
     let (Some(dir), Some(principal)) = (PersistSink::state_dir(sink), PersistSink::principal(sink))
     else {

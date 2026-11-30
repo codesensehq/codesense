@@ -172,6 +172,7 @@ import {
   pullMainSlice,
   satelliteOwnedTabs,
 } from "@/shared/windows/owner-map";
+import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
   DEFAULT_TERMINAL_SPLIT_RATIO,
   applyCliChromePatch,
@@ -4148,11 +4149,8 @@ export function rewriteTeamContentPaths(
   oldName: string,
   newName: string,
 ): Partial<ViewerState> {
-  // Either separator, written back as matched, so a `C:\` path keeps its backslashes.
-  const fromRe = new RegExp(
-    `([\\\\/])${oldName}([\\\\/])(content|install|repos|libraries)([\\\\/]|$)`,
-  );
-  const fix = (p: string): string => p.replace(fromRe, `$1${newName}$2$3$4`);
+  // The one team-folder rule, shared with the window registry (`team-rekey.ts`).
+  const fix = (p: string): string => rewriteTeamSegment(p, oldName, newName);
   const fixTab = (t: TabState): TabState => {
     const path = fix(t.path);
     return path === t.path ? t : { ...t, path };

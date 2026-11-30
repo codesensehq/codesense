@@ -139,6 +139,25 @@ impl MoveBook {
         MoveBook::find_key(self, key).is_some()
     }
 
+    /// The key each move in flight holds.
+    pub(super) fn keys(&self) -> impl Iterator<Item = &ItemKey> {
+        Iterator::map(self.moves.iter(), |(_, m)| &m.key)
+    }
+
+    /// Each move holding a key of `rekeys`' olds holds its new key instead: a team rename
+    /// commits the move under the new key.
+    pub(super) fn rekey(&mut self, rekeys: &[(ItemKey, ItemKey)]) {
+        for (_, m) in &mut self.moves {
+            if let Some((_, new)) =
+                Iterator::find(&mut <[(ItemKey, ItemKey)]>::iter(rekeys), |(old, _)| {
+                    *old == m.key
+                })
+            {
+                m.key = new.clone();
+            }
+        }
+    }
+
     fn open(
         &mut self,
         key: &ItemKey,
