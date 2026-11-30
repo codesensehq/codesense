@@ -7,13 +7,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import {
-  backend,
-  commandsMock,
-  INBOX,
-  NOTES,
-  resetWorld,
-} from "./pinned-edge.test-util";
+import { backend, commandsMock, INBOX, NOTES, resetWorld } from "./pinned-edge.test-util";
 
 vi.mock("@/shared/lib/tiles-enabled", async () => {
   const { backend } = await import("./pinned-edge.test-backend");
@@ -105,7 +99,11 @@ describe("a fourth pin", () => {
   it("asks which to unpin: its rows are menu items named Unpin ‹pin›", async () => {
     const { menu } = await chooser();
     expect(within(menu).getByText("Unpin one to pin SV-1:")).toBeTruthy();
-    expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
+    expect(
+      within(menu)
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent),
+    ).toEqual([
       expect.stringContaining("Unpin"),
       expect.stringContaining("Unpin"),
       expect.stringContaining("Unpin"),
@@ -171,16 +169,18 @@ describe("pinTile", () => {
 });
 
 describe("pinEdgeRow", () => {
-  it("explains the row with room, and gives the full edge's hint", () => {
+  it("explains the row with room, gives the full edge's hint and the status line's after a pin", () => {
     expect(pinEdgeRow(DASHBOARD, [INBOX, NOTES])).toEqual({
-      explanation: "Keeps usage one click away on the right edge; up to 3 pins",
+      explanation: "Moves usage to the right edge, one click away; up to 3 pins",
       hint: null,
       full: false,
+      pinned: "Pinned usage to the right edge",
     });
     expect(pinEdgeRow(STORY, [INBOX, NOTES, DASHBOARD])).toEqual({
-      explanation: "Keeps SV-1 one click away on the right edge; up to 3 pins",
+      explanation: "Moves SV-1 to the right edge, one click away; up to 3 pins",
       hint: "Pinned holds 3: choose one to unpin",
       full: true,
+      pinned: "Pinned SV-1 to the right edge",
     });
   });
 
