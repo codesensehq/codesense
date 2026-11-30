@@ -48,6 +48,12 @@ const loadAppStateMock = commands.loadAppState as ReturnType<typeof vi.fn>;
 const windowGetSliceMock = commands.windowGetSlice as ReturnType<typeof vi.fn>;
 const windowFocusOwnerMock = commands.windowFocusOwner as ReturnType<typeof vi.fn>;
 const notices = vi.spyOn(toast, "info").mockImplementation(() => "");
+/** The two-window notice waits on the owner's slice for its number. */
+const posted = async (n: number) => {
+  await vi.waitFor(() => expect(notices).toHaveBeenCalledTimes(n));
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(notices).toHaveBeenCalledTimes(n);
+};
 
 const TEAM = "acme:default";
 const TEAM_B = "acme:other";
@@ -373,7 +379,7 @@ describe("guard scope and exceptions @P1", () => {
     expect(active(TEAM_B)).toBe(K);
   });
 
-  it("a K that is unsaved in main stays open and posts the two-window notice", () => {
+  it("a K that is unsaved in main stays open and posts the two-window notice", async () => {
     useViewerStore.setState({
       openTabs: { [TEAM]: [tab(A), tab(K)] },
       activeTab: { [TEAM]: K },
@@ -382,7 +388,7 @@ describe("guard scope and exceptions @P1", () => {
     own();
     expect(paths()).toEqual([A, K]);
     expect(active()).toBe(K);
-    expect(notices).toHaveBeenCalledTimes(1);
+    await posted(1);
     expect(notices).toHaveBeenCalledWith(expect.stringContaining("k.md"));
   });
 
@@ -424,7 +430,7 @@ describe("the dirty collision: open in two windows @P1", () => {
     expect(notices).not.toHaveBeenCalled();
   });
 
-  it("a dirty copy is kept and posts one notice across ten writes", () => {
+  it("a dirty copy is kept and posts one notice across ten writes", async () => {
     dirtyK();
     own();
     for (let i = 0; i < 10; i++) {
@@ -434,7 +440,7 @@ describe("the dirty collision: open in two windows @P1", () => {
       });
     }
     expect(paths()).toContain(K);
-    expect(notices).toHaveBeenCalledTimes(1);
+    await posted(1);
   });
 
   it("the notice names both windows", async () => {
@@ -447,38 +453,38 @@ describe("the dirty collision: open in two windows @P1", () => {
     expect(windowGetSliceMock).toHaveBeenCalledWith("sat-1");
   });
 
-  it("a saved copy is dropped", () => {
+  it("a saved copy is dropped", async () => {
     dirtyK();
     own();
     useViewerStore.getState().setEditingDirtyPaths(TEAM, []);
     expect(paths()).toEqual([A]);
-    expect(notices).toHaveBeenCalledTimes(1);
+    await posted(1);
   });
 
-  it("collision, save, collision again posts twice", () => {
+  it("collision, save, collision again posts twice", async () => {
     dirtyK();
     own();
     useViewerStore.getState().setEditingDirtyPaths(TEAM, []);
     expect(paths()).toEqual([A]);
     dirtyK();
     expect(paths()).toEqual([A, K]);
-    expect(notices).toHaveBeenCalledTimes(2);
+    await posted(2);
   });
 
-  it("a dirty copy closed in main ends the collision, so a new one posts again", () => {
+  it("a dirty copy closed in main ends the collision, so a new one posts again", async () => {
     dirtyK();
     own();
     useViewerStore.setState({ openTabs: { [TEAM]: [tab(A)] }, editingDirtyPaths: {} });
     dirtyK();
-    expect(notices).toHaveBeenCalledTimes(2);
+    await posted(2);
   });
 
-  it("the satellite letting go ends the collision, so a new one posts again", () => {
+  it("the satellite letting go ends the collision, so a new one posts again", async () => {
     dirtyK();
     own();
     applyOwnerMap({});
     own();
-    expect(notices).toHaveBeenCalledTimes(2);
+    await posted(2);
   });
 });
 

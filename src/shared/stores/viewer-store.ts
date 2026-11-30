@@ -169,8 +169,10 @@ import { itemKeyForTab, type ItemKey } from "@/shared/windows/item-key";
 import {
   onOwnerMapChange,
   ownerMapSize,
+  ownerOfItem,
   pullMainSlice,
   satelliteOwnedTabs,
+  windowNumberOf,
 } from "@/shared/windows/owner-map";
 import { rewriteTeamSegment } from "@/shared/windows/team-rekey";
 import {
@@ -7178,7 +7180,7 @@ let paneLayoutRevision = 0;
  *   `openFile` and `openFilePreview` leave the history alone for a key a satellite
  *   holds, `openFilePreview` changes nothing at all, and Back and Forward step past it.
  * - A path that is dirty in `main` is kept: the one case where an item is open in two
- *   windows. `main` posts one notice per collision (`noticeTwoWindows`), however many writes
+ *   windows. `main` posts one notice per collision naming both windows (`noticeTwoWindows`), however many writes
  *   follow; the collision ends when the copy is dropped, saved or closed, or the satellite
  *   lets the key go, so a later one posts again. Once it is saved, the guard drops it.
  */
@@ -7189,7 +7191,15 @@ function noticeTwoWindows(tk: string, path: string): void {
   const id = `${tk}\0${path}`;
   if (twoWindowCopies.has(id)) return;
   twoWindowCopies.add(id);
-  toast.info(`${basename(path) || path} is open in two windows: save or close one`);
+  // `main` is window 1; the owner's number comes from its slice.
+  const name = basename(path) || path;
+  void windowNumberOf(ownerOfItem(itemKeyForTab(tk, { path }))).then((n) =>
+    toast.info(
+      n === null
+        ? `${name} is open in two windows: save or close one`
+        : `${name} is open in windows 1 and ${n}: save or close one`,
+    ),
+  );
 }
 
 /** Ends the collisions of `tk` other than `kept`, or of every bucket a satellite no longer

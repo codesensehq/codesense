@@ -56,6 +56,15 @@ export function ownerOfItem(key: ItemKey): string {
   return owners.get(canonicalItemKey(key)) ?? MAIN_WINDOW_LABEL;
 }
 
+/** The number of the window `label` (its slice's `number`), or `null` when it can't be read. */
+export async function windowNumberOf(label: string): Promise<number | null> {
+  try {
+    return (await windowGetSlice(label)).number ?? null;
+  } catch {
+    return null;
+  }
+}
+
 /** Calls `listener` after every map update; returns the unsubscribe. */
 export function onOwnerMapChange(listener: () => void): () => void {
   listeners.add(listener);
