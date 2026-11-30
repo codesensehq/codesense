@@ -1792,7 +1792,10 @@ fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
     not_shown["tabs"] = serde_json::json!(["ws-2", "ws-2"]);
     let mut past_sizes = closed_tile("ws-2", 0);
     past_sizes["place"]["index"] = serde_json::json!(2);
-    for bad in [&bad_ref, &not_shown, &past_sizes] {
+    // A place past its sizes is refused as the op is read, before the store sees it.
+    let past = serde_json::json!({"op": "remember", "entry": past_sizes.clone()});
+    assert!(crate::groups::ops::parse_op(&past).is_err());
+    for bad in [&bad_ref, &not_shown] {
         let remember = op(serde_json::json!({"op": "remember", "entry": bad}));
         assert!(
             matches!(
@@ -1813,7 +1816,7 @@ fn a_closed_entry_with_a_refused_ref_is_refused_or_dropped() {
     let stored = serde_json::json!({
         "version": 2, "owner": "group", "rev": 1,
         "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
-        "closed": [bad_ref, closed_tile("ws-2", 0)]
+        "closed": [bad_ref, past_sizes, closed_tile("ws-2", 0)]
     });
     std::fs::write(
         file_of(tmp.path(), "main"),
