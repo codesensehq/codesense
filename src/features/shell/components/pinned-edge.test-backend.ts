@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * The pinned edge's fake backend: the window's pins, each write the edge makes, and the Inbox
- * count on the 14:02 sample day. It imports no app module, so a `vi.mock` factory can load it
- * while the modules it stands in for are still loading.
+ * count on the 14:02 sample day, from the mock backend's handler. It imports no app module at
+ * load, so a `vi.mock` factory can load it while the modules it stands in for are still loading.
  */
 import { vi } from "vitest";
-
-import { SAMPLE_DAY } from "@/app/mock/sample-day";
 
 export const ORG = "acme";
 export const INBOX = `inbox:${ORG}`;
@@ -20,19 +18,20 @@ export const backend = {
   flag: true,
 };
 
-/** Unread mail to the person on the 14:02 day that is not an update (what waits on them), by
- *  team. */
-export function waitingOn(team: { org: string; team: string }): { count: number } {
-  return {
-    count: SAMPLE_DAY.inbox.filter(
-      (card) =>
-        card.org === team.org &&
-        card.team === team.team &&
-        card.to === "human" &&
-        card.kind !== "update" &&
-        !card.read,
-    ).length,
-  };
+let mock: Promise<(cmd: string, args: unknown) => Promise<unknown>> | null = null;
+
+/** What waits on the person in `team` on the 14:02 day, as the mock backend answers it. */
+async function waitingOn(team: { org: string; team: string }) {
+  mock ??= Promise.all([import("@/app/mock/mock-backend"), import("@/app/mock/scenario")]).then(
+    ([{ createMockBackend }, { resolveScenario }]) =>
+      createMockBackend(resolveScenario(""), "") as unknown as (
+        cmd: string,
+        args: unknown,
+      ) => Promise<unknown>,
+  );
+  return (await (
+    await mock
+  )("agent_read_needs_you_count", { team })) as { count: number };
 }
 
 export const commandsMock = {
@@ -43,5 +42,5 @@ export const commandsMock = {
     backend.pins = keys;
     return { ok: true as const };
   }),
-  agentReadNeedsYouCount: vi.fn(async (team: { org: string; team: string }) => waitingOn(team)),
+  agentReadNeedsYouCount: vi.fn((team: { org: string; team: string }) => waitingOn(team)),
 };

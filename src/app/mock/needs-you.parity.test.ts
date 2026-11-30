@@ -16,9 +16,10 @@
 // the Rust side gets its row in `needs_you_tests.rs` instead.
 //
 // The Inbox count (the Inbox pin's badge and the title-bar count) counts Inbox cards only: an
-// agent's own item counts on its tab, not here. It returns no ids, so its rows compare its number
-// with the set's cards in the place, a window there holding the place's teams.
-import { render, screen } from "@testing-library/react";
+// agent's own item counts on its tab, not here. It shows no ids, so its rows render each surface
+// in a window holding the place's teams and compare the number it shows with the set's cards
+// there.
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBackend } from "./mock-backend";
@@ -28,26 +29,38 @@ import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
 import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
-import { InboxTitleCount } from "@/features/shell/components/pinned-edge";
+import { InboxTitleCount, PinnedEdge } from "@/features/shell/components/pinned-edge";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import type { Org } from "@/shared/types/domain";
 
-// The app's count read goes to this file's mock backend, as it does in `dev:mock`. The backend
-// loads on the first read: it imports the commands module this factory stands in for.
+/** Each count read the app has had answered. */
+const counted = vi.hoisted(() => ({ reads: 0 }));
+
+// The app's count and pin reads go to this file's mock backend in the tiles world, as they do in
+// `dev:mock?tiles=on`. The backend loads on the first read: it imports the commands module this
+// factory stands in for.
 vi.mock("@/tauri/commands", async (original) => {
-  let backend: ((cmd: string, args: unknown) => Promise<unknown>) | null = null;
+  let backend: Promise<(cmd: string, args: unknown) => Promise<unknown>> | null = null;
+  const call = async (cmd: string, args: unknown) => {
+    backend ??= Promise.all([import("./mock-backend"), import("./scenario")]).then(
+      ([{ createMockBackend }, { resolveScenario }]) =>
+        createMockBackend(resolveScenario(""), "?tiles=on") as unknown as (
+          cmd: string,
+          args: unknown,
+        ) => Promise<unknown>,
+    );
+    return (await backend)(cmd, args);
+  };
   return {
     ...(await original<typeof import("@/tauri/commands")>()),
     agentReadNeedsYouCount: async (team: unknown) => {
-      if (!backend) {
-        const { createMockBackend } = await import("./mock-backend");
-        const { resolveScenario } = await import("./scenario");
-        backend = createMockBackend(resolveScenario(""), "") as unknown as NonNullable<
-          typeof backend
-        >;
-      }
-      return backend!("agent_read_needs_you_count", { team }) as Promise<{ count: number }>;
+      const count = (await call("agent_read_needs_you_count", { team })) as { count: number };
+      counted.reads += 1;
+      return count;
     },
+    windowPinsRead: () => call("window_pins_read", {}),
+    windowPinsWrite: (keys: string[]) => call("window_pins_write", { keys }),
   };
 });
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
@@ -103,10 +116,57 @@ const teamsAt = (place: Place) =>
 /** The set's Inbox cards in `place`: what the Inbox count counts. */
 const inboxCards = (place: Place) => expected(place).filter((id) => id.startsWith("inbox:"));
 
-/** Each count surface's number in `place`. */
+/** A window at `place`: the org store holds the place's teams, and the edge holds no pins yet. */
+function windowAt(place: Place) {
+  const teams = teamsAt(place).map((t) => ({ name: t.team }));
+  useOrgStore.setState({
+    orgs: [{ slug: "acme", display_name: "Acme", org_root: "/acme", teams } as unknown as Org],
+    activeOrgSlug: "acme",
+  });
+  usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+}
+
+/** Renders `surface` in a window at `place` and returns the number it shows once its count is
+ *  read (0 when it shows none). */
+async function shown(
+  place: Place,
+  surface: () => ReturnType<typeof createElement>,
+  number: () => string | null | undefined,
+): Promise<number> {
+  windowAt(place);
+  const reads = counted.reads;
+  const view = render(surface());
+  await waitFor(() => expect(counted.reads - reads).toBe(teamsAt(place).length));
+  await act(async () => {});
+  const text = number();
+  view.unmount();
+  return text ? Number(text) : 0;
+}
+
+/** Each count surface's number in `place`, read from what it renders. */
 const COUNT_SURFACES: { name: string; read: (place: Place) => Promise<number> }[] = [
-  { name: "the Inbox pin's badge", read: (place) => readInboxWaiting(teamsAt(place)) },
-  { name: "the title-bar Inbox count", read: (place) => readInboxWaiting(teamsAt(place)) },
+  {
+    name: "the Inbox pin's badge",
+    read: (place) =>
+      shown(
+        place,
+        () => createElement(PinnedEdge),
+        () => document.querySelector('[data-pin="inbox:acme"] [data-pin-badge]')?.textContent,
+      ),
+  },
+  {
+    name: "the title-bar Inbox count",
+    read: (place) =>
+      shown(
+        place,
+        () => createElement(InboxTitleCount),
+        () =>
+          screen
+            .queryByRole("button", { name: /^Inbox, \d+ wait on you$/ })
+            ?.getAttribute("aria-label")
+            ?.match(/\d+/)?.[0],
+      ),
+  },
 ];
 
 describe("needs-you parity on the 14:02 sample day", () => {
