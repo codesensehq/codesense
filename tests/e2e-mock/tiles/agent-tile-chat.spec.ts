@@ -2,7 +2,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
-import type { SavedNode } from "./fixtures/tile-host";
+import { flipKey } from "./fixtures/flip-key";
+import type { SavedNode, TileHostPage } from "./fixtures/tile-host";
+import { T1_ACTIONS } from "./t1-actions";
 
 /**
  * An agent moved into a tile in the app, with tiles on: its chat covers its parked terminal, the
@@ -127,7 +129,7 @@ const setSizes = (page: Page, sizes: number[]) =>
     [STORE, TEAM_KEY, sizes] as const,
   );
 
-/** SV's move op in the tile model: the agent's tile placed on the other side of `beside`. */
+/** The layout's move op: the agent's tile placed on the other side of `beside`. */
 const placeBeside = (page: Page, side: "before" | "after") =>
   page.evaluate(
     ([module, teamKey, key, beside, side]) =>
@@ -151,18 +153,6 @@ const heldLines = (page: Page) =>
     },
     [HELD, SESSION] as const,
   );
-
-/**
- * ⌘I, as the person presses it where focus is: ⌘ on a Mac; off a Mac (the Chromium project's
- * browser reads as Windows) Ctrl+I, which a terminal lifts to Ctrl+Shift+I as ⌃I is Tab there.
- */
-async function flipKey(page: Page) {
-  const { mac, terminal } = await page.evaluate(() => ({
-    mac: navigator.platform.startsWith("Mac"),
-    terminal: document.activeElement?.closest(".xterm") != null,
-  }));
-  await page.keyboard.press(mac ? "Meta+I" : terminal ? "Control+Shift+I" : "Control+I");
-}
 
 /** What the CLI needs of the person, as the agents list reads it from the hooks. */
 const setNeeds = (page: Page, kind: "permission" | null) =>
@@ -245,10 +235,22 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   expect(await same(page, XTERM, "xterm")).toBe(true);
 
   // The tile gestures keep the display, its held stream and count, and the sibling tile's body.
+  // They are the T1 table's gestures done in the app, where the table's own ops drive the kit
+  // harness; its ⌘I row runs here as it is, over the agent's tile.
+  const flipRow = T1_ACTIONS.find((action) => action.name === "⌘I there and back")!;
+  const appHost = { flip: () => flipKey(page) } as Pick<TileHostPage, "flip"> as TileHostPage;
   const start = (await displayOf(page)).seq!;
   const written: string[] = [];
   for (const [name, run, holds] of [
     ["resize", () => setSizes(page, [30, 70]), []],
+    [
+      flipRow.name,
+      async () => {
+        await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();
+        await flipRow.run(appHost);
+      },
+      [],
+    ],
     ["move", () => placeBeside(page, "before"), []],
     [
       "split",
@@ -283,6 +285,8 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
     await test.step(name, async () => {
       const held = await heldLines(page);
       await run();
+      // The CLI shown on the way applied every held line.
+      if (name === flipRow.name) await expect.poll(() => heldLines(page), name).toBe(0);
       await expect
         .poll(async () => {
           const ids = JSON.stringify(await treeWith(page, "same"));
@@ -299,7 +303,9 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
       const line = `after ${name}\r\n`;
       written.push(line);
       await write(page, line);
-      await expect.poll(() => heldLines(page), name).toBeGreaterThan(held);
+      await expect
+        .poll(() => heldLines(page), name)
+        .toBeGreaterThan(name === flipRow.name ? 0 : held);
     });
   }
   await tile(page).locator(`[data-tile-tab="${KEY}"]`).first().click();

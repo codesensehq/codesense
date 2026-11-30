@@ -2017,9 +2017,9 @@ export interface TerminalTabBodyProps {
   /** The tab's session id. */
   tabId: string;
   context: TileBodyContext;
-  /** An agent's tile: its chat over the terminal, shown while `shown`. Unset, a tile shows the
-   *  terminal alone. */
-  chat?: { shown: boolean };
+  /** An agent's tile: its chat over the terminal, covering it while true. Unset, a tile shows
+   *  the terminal alone. */
+  chatShown?: boolean;
 }
 
 const NO_CONTEXT_HOLD = () => {};
@@ -2035,7 +2035,7 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   teamKey,
   tabId,
   context,
-  chat,
+  chatShown,
 }: TerminalTabBodyProps) {
   const tab = useSessionTab(tabId);
   const tiled = useSessionTiled(tabId);
@@ -2055,8 +2055,9 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       isCell: false,
       isActiveTab: true,
       isVisible: context.visible,
-      inboxVisible: !!chat && context.visible,
-      chatShown: chat?.shown,
+      // A hidden agent tile keeps its chat mounted, as a hidden strip does.
+      inboxVisible: chatShown !== undefined,
+      chatShown,
       paneFocus: undefined,
       tileFocusIndicator: undefined,
       // A tile's context says nothing of its focus yet; a press in the terminal focuses it.

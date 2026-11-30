@@ -47,6 +47,9 @@ export interface ChatCliSwitchProps {
   /** Icons only at every width, each segment titled with its name and the key ("Chat, ⌘I"):
    *  the switch in a tile's tab bar. */
   iconOnly?: boolean;
+  /** Why the person can't choose now: the switch shows the view but takes no choice, and each
+   *  segment's tip ends with the reason. */
+  disabledReason?: string | null;
 }
 
 /**
@@ -66,6 +69,7 @@ export function ChatCliSwitch({
   shortcut,
   pendingCover = null,
   iconOnly = false,
+  disabledReason = null,
 }: ChatCliSwitchProps) {
   const refs = useRef<Partial<Record<ChatCliMode, HTMLButtonElement | null>>>({});
   // An arrow key moves the selection and keeps focus on the switch, on the segment that is now
@@ -117,7 +121,7 @@ export function ChatCliSwitch({
       : "CLI";
   const keys = shortcut ? ` (${shortcut})` : "";
   const titled = (name: string) => (shortcut ? `${name}, ${shortcut}` : name);
-  const chatTip = iconOnly
+  const chatTipBase = iconOnly
     ? pending
       ? `${titled("Chat")}. Chat covers this tab when ${pendingCover} is Ready.`
       : titled("Chat")
@@ -126,7 +130,7 @@ export function ChatCliSwitch({
       : pending
         ? `Chat covers this tab when ${pendingCover} is Ready.`
         : `Show chat${keys}`;
-  const cliTip = iconOnly
+  const cliTipBase = iconOnly
     ? flagged
       ? `${titled("CLI")}. The CLI needs your input.`
       : held > 0
@@ -139,11 +143,15 @@ export function ChatCliSwitch({
         : mode === "cli"
           ? "CLI"
           : `Show CLI${keys}`;
+  const reasoned = (tip: string) => (disabledReason ? `${tip}. ${disabledReason}` : tip);
+  const chatTip = reasoned(chatTipBase);
+  const cliTip = reasoned(cliTipBase);
 
   return (
     <div
       role="radiogroup"
       aria-label="Chat or CLI"
+      aria-disabled={disabledReason ? true : undefined}
       className="ibx-sw"
       data-labels={labels ? "true" : undefined}
       data-icon-only={iconOnly ? "true" : undefined}
@@ -178,6 +186,7 @@ export function ChatCliSwitch({
               : undefined
           }
           tabIndex={mode === "chat" ? 0 : -1}
+          disabled={!!disabledReason}
           data-testid={`chat-cli-switch-${tabId}-chat`}
           data-pending={pending ? "true" : undefined}
           aria-description={pending ? chatTip : undefined}
@@ -206,6 +215,7 @@ export function ChatCliSwitch({
           aria-label={cliName}
           title={iconOnly ? cliTip : undefined}
           tabIndex={mode === "cli" ? 0 : -1}
+          disabled={!!disabledReason}
           data-testid={`chat-cli-switch-${tabId}-cli`}
           data-needs={flagged ? "true" : undefined}
           className="ibx-sw-seg"

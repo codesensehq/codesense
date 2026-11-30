@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * ⌘I with tiles on, over the real stores: it flips the focused agent tile only, stays inert in a
- * focused file tile (a file being edited), and leaves a focused workspace, or tiles off, to
- * today's flip. Only the flag read and the layout writes are faked.
+ * focused file tile (a file being edited) and under a view override, and leaves a focused
+ * workspace, a file tile the keyboard has left, or tiles off, to today's flip. Only the flag read and the layout writes are faked.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -37,7 +37,11 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import { resetAgentTileViewsForTests, storedAgentTileView } from "../stores/agent-tile-view";
+import {
+  resetAgentTileViewsForTests,
+  setAgentTileViewOverride,
+  storedAgentTileView,
+} from "../stores/agent-tile-view";
 import { flipFocusedAgentTile } from "./agent-tile-keys";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 
@@ -51,6 +55,15 @@ const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, sta
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const row = (name: string, sessionId: string) =>
   ({ handle: `_worker/acme/default/${name}`, sessionId, state: "running" }) as SessionListRow;
+/** Puts keyboard focus in an input inside a new element carrying `attr`. */
+function focusInto(attr: string, value = "") {
+  const host = document.createElement("div");
+  host.setAttribute(attr, value);
+  const input = document.createElement("input");
+  host.append(input);
+  document.body.append(host);
+  input.focus();
+}
 const shown = (sid: string) => useAgentInboxRailStore.getState().bySession[sid]?.shown === true;
 
 function seed(focus: string) {
@@ -113,8 +126,24 @@ describe("⌘I with tiles on", () => {
 
   it("is inert in a focused file tile, a file being edited: no agent flips", () => {
     seed(PLAN);
+    focusInto("data-tile-body", PLAN);
     expect(flipFocusedAgentTile()).toBe(true);
     expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("a file tile named only by the last focus, the keyboard elsewhere, is today's flip's", () => {
+    seed(PLAN);
+    focusInto("data-sidebar");
+    expect(flipFocusedAgentTile()).toBe(false);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+  });
+
+  it("under a view override ⌘I changes nothing", () => {
+    seed(DEV);
+    setAgentTileViewOverride(DEV, "cli");
+    expect(flipFocusedAgentTile()).toBe(true);
+    expect(useAgentInboxRailStore.getState().bySession).toEqual({});
+    expect(storedAgentTileView(DEV)).toBeNull();
   });
 
   it("an agent tile whose agent exited stays as it is", () => {

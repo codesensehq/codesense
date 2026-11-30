@@ -14,12 +14,16 @@ const seen = vi.hoisted(() => ({
   terminal: vi.fn((_props: unknown) => null),
   run: vi.fn((_props: unknown) => null),
 }));
-vi.mock("./workspace-terminal-panels", () => ({
-  TerminalTabBody: (props: { tabId: string; chat?: { shown: boolean } }) => {
-    seen.terminal(props);
-    return <div data-testid="terminal" data-chat={String(props.chat?.shown)} />;
-  },
-}));
+vi.mock("./workspace-terminal-panels", async () => {
+  const { memo } = await import("react");
+  return {
+    // Memoized as the real one is, so a render it is asked for counts.
+    TerminalTabBody: memo((props: { tabId: string; chatShown?: boolean }) => {
+      seen.terminal(props);
+      return <div data-testid="terminal" data-chat={String(props.chatShown)} />;
+    }),
+  };
+});
 vi.mock("./agent-result-panel", () => ({
   AgentRunOutputBody: (props: unknown) => {
     seen.run(props);
@@ -119,6 +123,23 @@ describe("an agent tile's body", () => {
     expect(host().dataset.focused).toBe("true");
     act(() => useTileFocus.getState().focusTile(TEAM, "c2"));
     expect(host().dataset.focused).toBeUndefined();
+  });
+
+  it("a session list or agents list update about another agent does not render its pane again", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    body();
+    const renders = seen.terminal.mock.calls.length;
+    const other = { handle: "_worker/acme/default/qa", sessionId: "sid-qa", state: "running" };
+    act(() => {
+      useInboxSessionsStore.setState({ sessions: [{ ...running }, other as SessionListRow] });
+      useAgentListProjectionStore.setState({
+        sessions: [
+          { handle: HANDLE, alive: true, sessionId: "sid-dev", kind: "interactive" },
+          { handle: other.handle, alive: true, sessionId: "sid-qa", kind: "interactive" },
+        ] as AgentSessionRow[],
+      });
+    });
+    expect(seen.terminal).toHaveBeenCalledTimes(renders);
   });
 
   it("over an exited or an unknown agent renders nothing", () => {

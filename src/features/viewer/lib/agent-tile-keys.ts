@@ -20,17 +20,27 @@ import { focusedTileOf } from "./tile-key-actions";
 /**
  * Flips the focused tile's agent tab. True when a tile is focused, so the key is the tile's:
  * a tile whose shown tab is no running agent (a file being edited, a shell, a diff) leaves it
- * inert. False with tiles off, no tile focused, or a workspace leaf focused, whose active tab
- * today's flip finds.
+ * inert while it holds the keyboard. False with tiles off, no tile focused, a workspace leaf
+ * focused, whose active tab today's flip finds, or a tile that is not an agent's named only by
+ * the last focus while the keyboard is elsewhere.
  */
 export function flipFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
   const cell = focusedTileOf(teamKey);
   if (!cell) return false;
   if (useViewerStore.getState().workspaces[teamKey]?.some((ws) => ws.id === cell)) return false;
-  const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).active;
-  if (tileKindOf(key) !== "agent") return true;
+  const tabs = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
+  const key = tabs.active;
+  if (tileKindOf(key) !== "agent") return keyboardIn(cell, tabs.keys);
   const sessionId = runningSessionOfAgentKey(key, useInboxSessionsStore.getState().sessions);
   if (sessionId && isRunningAgent(useAgentStateStore.getState(), sessionId))
     flipAgentTile(key, sessionId);
   return true;
+}
+
+/** Whether keyboard focus is in the tile `cell`: its frame, or the body of one of its tabs. */
+function keyboardIn(cell: string, keys: readonly string[]): boolean {
+  const active = typeof document === "undefined" ? null : document.activeElement;
+  if (active?.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame === cell) return true;
+  const body = active?.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody;
+  return body !== undefined && keys.includes(body);
 }

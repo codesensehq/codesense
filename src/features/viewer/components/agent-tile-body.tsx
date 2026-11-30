@@ -12,6 +12,7 @@
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
  */
 import { useEffect, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
@@ -31,12 +32,29 @@ import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
-/** The agents list's row for the agent `tileKey` names, or undefined. */
-export function useAgentRowOfKey(tileKey: string): AgentSessionRow | undefined {
+/** The agents list's row for the agent `tileKey` names, or undefined, read now. */
+export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
   const handle = handleOfAgentKey(tileKey);
-  return useAgentListProjectionStore((s) =>
-    handle ? s.sessions?.find((row) => row.handle === handle) : undefined,
+  const rows = useAgentListProjectionStore.getState().sessions;
+  return handle ? rows?.find((row) => row.handle === handle) : undefined;
+}
+
+/** `pick` of the agents list's row for the agent `tileKey` names. `pick` returns primitives (or
+ *  an object of them, compared shallowly), so a list update about another agent re-renders
+ *  nothing here. */
+export function useAgentRowFields<T>(
+  tileKey: string,
+  pick: (row: AgentSessionRow | undefined) => T,
+): T {
+  const handle = handleOfAgentKey(tileKey);
+  return useAgentListProjectionStore(
+    useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
   );
+}
+
+/** The running session of the agent `tileKey` names, or "" (exited, unknown, not read). */
+export function useRunningSessionOfAgentKey(tileKey: string): string {
+  return useInboxSessionsStore((s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "");
 }
 
 /** The running session of the agent tile `leafId`: a tile key, or a cell of the team on screen
@@ -63,10 +81,9 @@ export function AgentTileBody({
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const row = useAgentRowOfKey(tileKey);
-  const headless = row !== undefined && isHeadlessSession(row);
-  const tabId = (!headless && runningSessionOfAgentKey(tileKey, rows)) || "";
+  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
+  const running = useRunningSessionOfAgentKey(tileKey);
+  const tabId = headless ? "" : running;
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
@@ -78,7 +95,7 @@ export function AgentTileBody({
 
   if (headless) {
     return tileTeam ? (
-      <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} row={row} context={context} />
+      <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} context={context} />
     ) : null;
   }
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
@@ -96,7 +113,7 @@ export function AgentTileBody({
         teamKey={teamKey}
         tabId={tabId}
         context={context}
-        chat={{ shown: view === "chat" }}
+        chatShown={view === "chat"}
       />
     </div>
   );
@@ -115,26 +132,25 @@ function useAgentTileFocused(tileKey: string, teamKey: string | null): boolean {
 function HeadlessAgentTileBody({
   tileKey,
   teamKey,
-  row,
   context,
 }: {
   tileKey: string;
   teamKey: string;
-  row: AgentSessionRow;
   context: TileBodyContext;
 }) {
   const repoPath = useCliRepoPath(teamKey);
+  const run = useAgentRowFields(tileKey, (row) => ({
+    runId: row?.provenance?.runId || row?.outputRunId || null,
+    sessionId: row?.alive ? row.sessionId : null,
+    storyId: row?.provenance?.storyId || null,
+  }));
   return (
     <div data-agent-tile-run={tileKey} className="flex h-full min-h-0 flex-col">
       <AgentRunOutputBody
         teamKey={teamKey}
         repoPath={repoPath}
         visible={context.visible}
-        run={{
-          runId: row.provenance?.runId || row.outputRunId || null,
-          sessionId: row.alive ? row.sessionId : null,
-          storyId: row.provenance?.storyId || null,
-        }}
+        run={run}
       />
     </div>
   );

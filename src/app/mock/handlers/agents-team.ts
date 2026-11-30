@@ -287,12 +287,12 @@ export const TEAM_KEY = `${MOCK_ORG_SLUG}:${MOCK_TEAM_NAME}`;
 
 /** `?worker=1` adds a worker the team launched, so its handle is a team worker's (`_worker/…`),
  *  the one shape an agent tile key names: its tab is in the login story's workspace. */
-export function hasTeamWorker(search: string): boolean {
+function hasTeamWorker(search: string): boolean {
   return new URLSearchParams(search).get("worker") === "1";
 }
-export const WORKER_NAME = "scout";
-export const WORKER_HANDLE = `_worker/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${WORKER_NAME}`;
-export const WORKER_SESSION = "sess-team-scout";
+const WORKER_NAME = "scout";
+const WORKER_HANDLE = `_worker/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${WORKER_NAME}`;
+const WORKER_SESSION = "sess-team-scout";
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
 

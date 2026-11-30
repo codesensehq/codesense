@@ -2,8 +2,10 @@
 /**
  * An agent tab's parts in its tile's bar: the icon-only Chat | CLI switch, and its ⋯ rows
  * (Summary, Editor, Diff, Agent page, then Stop… last after a separator, which asks first). A
- * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason.
- * Opening the ⋯ re-renders no other tile.
+ * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason;
+ * the Foreman's has no Stop…. A click on the switch hands the keyboard to the view, an arrow key
+ * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
+ * tile.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -60,13 +62,16 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import { resetAgentTileViewsForTests, storedAgentTileView } from "../stores/agent-tile-view";
 import {
-  AgentTileMenu,
-  AgentTileStopHost,
-  AgentTileSwitch,
-  OFFLINE_STOP_REASON,
-} from "./agent-tile-parts";
+  chooseAgentTileView,
+  flipAgentTile,
+  OVERRIDDEN_VIEW_REASON,
+  resetAgentTileViewsForTests,
+  setAgentTileViewOverride,
+  storedAgentTileView,
+} from "../stores/agent-tile-view";
+import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
+import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
 
 const TEAM = "acme:default";
 const DEV = "agent:acme:default/dev";
@@ -169,6 +174,38 @@ describe("an agent tile's switch", () => {
     expect(storedAgentTileView(DEV)).toBe("chat");
   });
 
+  it("a click hands the keyboard to the chosen view; an arrow key keeps it on the switch", () => {
+    render(<AgentTileSwitch tileKey={DEV} />);
+    const compose = () => useAgentInboxRailStore.getState().bySession["sid-dev"]?.composeRequest;
+    const radio = (name: string) => screen.getByRole("radio", { name });
+    fireEvent.keyDown(radio("CLI"), { key: "ArrowLeft" });
+    expect(radio("Chat").getAttribute("aria-checked")).toBe("true");
+    expect(compose() ?? 0).toBe(0);
+    fireEvent.keyDown(radio("Chat"), { key: "ArrowRight" });
+    expect(radio("CLI").getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(radio("Chat"));
+    expect(compose()).toBeGreaterThan(0);
+  });
+
+  it("under an override shows its view, takes no choice, and clearing it restores the view kept before", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    render(<AgentTileSwitch tileKey={DEV} />);
+    act(() => setAgentTileViewOverride(DEV, "cli"));
+    const chat = screen.getByRole("radio", { name: "Chat" });
+    const cli = screen.getByRole("radio", { name: "CLI" });
+    expect(cli.getAttribute("aria-checked")).toBe("true");
+    expect((chat as HTMLButtonElement).disabled).toBe(true);
+    expect(chat.title).toContain(OVERRIDDEN_VIEW_REASON);
+    fireEvent.click(chat);
+    act(() => flipAgentTile(DEV, "sid-dev"));
+    act(() => chooseAgentTileView(DEV, "sid-dev", "cli", "keep"));
+    expect(storedAgentTileView(DEV)).toBe("chat");
+    expect(useAgentInboxRailStore.getState().bySession["sid-dev"]?.shown).toBe(true);
+    act(() => setAgentTileViewOverride(DEV, null));
+    expect(chat.getAttribute("aria-checked")).toBe("true");
+    expect((chat as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("draws nothing for an agent that is not running", () => {
     seed({ exited: true });
     const { container } = render(<AgentTileSwitch tileKey={DEV} />);
@@ -228,6 +265,24 @@ describe("an agent tile's ⋯", () => {
     const list = await openMenu();
     expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();
     expect(within(list).getByRole("menuitem", { name: "Close tile" })).toBeTruthy();
+  });
+
+  it("the Foreman's ⋯ has no Stop… and no separator before it", async () => {
+    useInboxSessionsStore.setState({
+      sessions: [
+        {
+          handle: HANDLE,
+          sessionId: "sid-dev",
+          state: "running",
+          agent: "foreman-claude",
+        } as SessionListRow,
+      ],
+    });
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();
+    expect(within(list).queryByRole("separator")).toBeNull();
+    expect(within(list).getByRole("menuitem", { name: "Agent page" })).toBeTruthy();
   });
 
   it("on an offline machine keeps Stop… dimmed with today's reason", async () => {

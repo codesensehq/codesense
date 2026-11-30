@@ -71,10 +71,16 @@ describe("an agent tile's view", () => {
     expect(shown()).toBe(false);
   });
 
-  it("⌘I flips from what the tile shows, the override included", () => {
-    act(() => setAgentTileViewOverride(KEY, "chat"));
+  it("under an override a choice and ⌘I write nothing, and clearing it restores the view kept before", () => {
+    act(() => chooseAgentTileView(KEY, SID, "chat", "keep"));
+    act(() => setAgentTileViewOverride(KEY, "cli"));
+    act(() => chooseAgentTileView(KEY, SID, "cli", "keep"));
     act(() => flipAgentTile(KEY, SID));
-    expect(storedAgentTileView(KEY)).toBe("cli");
+    expect(storedAgentTileView(KEY)).toBe("chat");
+    expect(shown()).toBe(true);
+    act(() => setAgentTileViewOverride(KEY, null));
+    const { result } = renderHook(() => useAgentTileView(KEY, SID));
+    expect(result.current).toBe("chat");
   });
 
   it("a remounted tile opens on its stored view, not on the CLI (tiles replace the reattach rule)", () => {

@@ -20,6 +20,7 @@ export function SessionChatCliSwitch({
   onChange,
   width = 0,
   iconOnly = false,
+  disabledReason = null,
 }: {
   tabId: string;
   sessionId: string;
@@ -27,6 +28,7 @@ export function SessionChatCliSwitch({
   onChange: (next: ChatCliMode, how: "pointer" | "keyboard") => void;
   width?: number;
   iconOnly?: boolean;
+  disabledReason?: string | null;
 }) {
   const { running, pendingCover } = useTabAgentCli(sessionId);
   const counts = useTabInboxCounts(sessionId);
@@ -41,6 +43,7 @@ export function SessionChatCliSwitch({
       onChange={onChange}
       width={width}
       iconOnly={iconOnly}
+      disabledReason={disabledReason}
       unread={counts.direct + counts.group}
       unreadDetail={`${counts.direct} messages · ${counts.group} in group chat`}
       heldLines={heldLines}

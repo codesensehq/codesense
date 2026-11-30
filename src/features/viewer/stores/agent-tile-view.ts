@@ -6,8 +6,9 @@
  * today's rule: with no chat state, a reattached tab opens on its CLI.
  *
  * A caller can set a view override on a tile (the CLI group shows its agents' CLIs). While it is
- * set the tile shows that view; the stored view is never written by it, so clearing the override
- * shows the stored view again.
+ * set the tile shows that view and takes no choice: its switch is disabled and ⌘I does nothing,
+ * so neither the stored view nor the session's chat state moves under it, and clearing the
+ * override shows the stored view again.
  */
 import { create } from "zustand";
 
@@ -54,7 +55,7 @@ interface AgentTileViewState {
   override: Views;
 }
 
-export const useAgentTileViewStore = create<AgentTileViewState>(() => ({
+const useAgentTileViewStore = create<AgentTileViewState>(() => ({
   stored: readStored(),
   override: {},
 }));
@@ -81,6 +82,10 @@ export function setAgentTileViewOverride(tileKey: string, view: AgentTileView | 
   useAgentTileViewStore.setState({ override: { ...override, [tileKey]: view ?? undefined } });
 }
 
+/** Why the tile's switch takes no choice while an override is set. */
+export const OVERRIDDEN_VIEW_REASON =
+  "This tile's view is set for now: you can switch once that ends.";
+
 /** The override on `tileKey`, or null. */
 export function useAgentTileViewOverride(tileKey: string): AgentTileView | null {
   return useAgentTileViewStore((s) => s.override[tileKey] ?? null);
@@ -94,24 +99,25 @@ export function useAgentTileView(tileKey: string, sessionId: string): AgentTileV
 }
 
 /** The tile shows `view` by the person's choice: its session's chat follows, and the tile keeps
- *  it. `how` is the switch's: the keyboard follows the view on `focus`. */
+ *  it. `how` is the switch's: the keyboard follows the view on `focus`. A tile under an override
+ *  takes no choice. */
 export function chooseAgentTileView(
   tileKey: string,
   sessionId: string,
   view: AgentTileView,
   how: "focus" | "keep",
 ): void {
+  if (useAgentTileViewStore.getState().override[tileKey]) return;
   storeAgentTileView(tileKey, view);
   if (view === "chat") showAgentChat(sessionId, how);
   else showAgentCli(sessionId, how);
 }
 
-/** ⌘I on the tile: the other view than the one it shows, with the keyboard following. */
+/** ⌘I on the tile: the other view than the one it shows, with the keyboard following. Nothing
+ *  under an override. */
 export function flipAgentTile(tileKey: string, sessionId: string): void {
-  const { override } = useAgentTileViewStore.getState();
   const shown = useAgentInboxRailStore.getState().bySession[sessionId]?.shown === true;
-  const showing = override[tileKey] ?? (shown ? "chat" : "cli");
-  chooseAgentTileView(tileKey, sessionId, showing === "chat" ? "cli" : "chat", "focus");
+  chooseAgentTileView(tileKey, sessionId, shown ? "cli" : "chat", "focus");
 }
 
 /**

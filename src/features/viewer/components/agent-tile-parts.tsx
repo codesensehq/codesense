@@ -5,12 +5,13 @@
  * separator). Stop… asks first, through the agents list's confirmation; the dialog lives in
  * `AgentTileStopHost`, mounted once beside the tiles, since a menu's items unmount as it closes.
  * A failed agent's ⋯ has no Stop…: it reads Close tile. An agent on an offline machine keeps
- * Stop… dimmed with the reason.
+ * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
 import { useEffect } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { isForemanAgent } from "@/features/foreman/open-foreman";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { openAgentFullView, teamAgentPage } from "@/features/inbox/lib/agent-full-view";
 import { useDetectedEditors } from "@/shared/hooks/use-detected-editors";
@@ -35,22 +36,23 @@ import { editorLaunchLabel } from "../lib/editor-launch-label";
 import { sessionOfAgentKey } from "../lib/session-of-agent-key";
 import { confirmEnd } from "../lib/terminal-close";
 import { closeTileTab } from "../lib/tile-terminal-close";
-import { chooseAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
-import { useAgentStop } from "./agent-stop-dialog";
+import {
+  chooseAgentTileView,
+  OVERRIDDEN_VIEW_REASON,
+  useAgentTileView,
+  useAgentTileViewOverride,
+} from "../stores/agent-tile-view";
+import { OFFLINE_STOP_REASON, useAgentStop } from "./agent-stop-dialog";
 import { openAgentResult } from "./agent-result-panel";
-import { useAgentRowOfKey } from "./agent-tile-body";
+import { agentRowOfKey, useAgentRowFields, useRunningSessionOfAgentKey } from "./agent-tile-body";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 
-/** Today's offline reason, as a strip tab's ⋯ gives it. */
-export const OFFLINE_STOP_REASON =
-  "This machine is offline: the agent can be stopped once it reconnects.";
-
-/** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile. */
+/** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile.
+ *  Under an override it shows the override's view and takes no choice. */
 export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const found = sessionOfAgentKey(tileKey, rows);
-  const sessionId = found.state === "running" ? found.sessionId : "";
+  const sessionId = useRunningSessionOfAgentKey(tileKey);
   const view = useAgentTileView(tileKey, sessionId);
+  const overridden = useAgentTileViewOverride(tileKey) !== null;
   if (!sessionId) return null;
   return (
     <SessionChatCliSwitch
@@ -58,8 +60,10 @@ export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
       sessionId={sessionId}
       mode={view}
       iconOnly
+      disabledReason={overridden ? OVERRIDDEN_VIEW_REASON : null}
+      // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
       onChange={(next, how) =>
-        chooseAgentTileView(tileKey, sessionId, next, how === "keyboard" ? "focus" : "keep")
+        chooseAgentTileView(tileKey, sessionId, next, how === "pointer" ? "focus" : "keep")
       }
     />
   );
@@ -86,7 +90,7 @@ function useAgentHome(sessionId: string): { ws: Workspace | null; offline: boole
 
 /** The diff key of a story workspace's worktree: a machine's by its id, a local one by its
  *  folder name; null for any other workspace. */
-export function diffKeyOfWorkspace(ws: Workspace | null): string | null {
+function diffKeyOfWorkspace(ws: Workspace | null): string | null {
   if (!ws || ws.kind !== "story") return null;
   if (isRemoteWorkspace(ws)) return `diff:source:${ws.id}`;
   return ws.cwd ? `diff:source:${basename(ws.cwd)}` : null;
@@ -109,10 +113,27 @@ export function AgentTileStopHost() {
 /** The agent's ⋯ rows, after the tab's own. `teamKey` is the team whose tiles hold the tab. */
 export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
   const ref = tileRefOfKey(tileKey);
-  const rows = useInboxSessionsStore((s) => s.sessions);
-  const found = sessionOfAgentKey(tileKey, rows);
-  const row = useAgentRowOfKey(tileKey);
-  const sessionId = found.state === "running" ? found.sessionId : "";
+  const found = useInboxSessionsStore(
+    useShallow((s) => {
+      const at = sessionOfAgentKey(tileKey, s.sessions);
+      const row =
+        at.state === "unknown" ? undefined : s.sessions?.find((r) => r.handle === at.handle);
+      return {
+        state: at.state,
+        handle: at.state === "unknown" ? "" : at.handle,
+        sessionId: at.state === "running" ? at.sessionId : "",
+        foreman: isForemanAgent(row?.agent),
+      };
+    }),
+  );
+  const row = useAgentRowFields(tileKey, (r) => ({
+    listed: r !== undefined,
+    alive: r?.alive === true,
+    runId: r?.provenance?.runId || r?.outputRunId || null,
+    sessionId: r?.sessionId ?? null,
+    storyId: r?.provenance?.storyId || null,
+  }));
+  const { sessionId } = found;
   const { ws, offline } = useAgentHome(sessionId);
   const editor = useEditorChoice();
   const editorSet = editor.id !== "" && (editor.id !== "custom" || editor.customCmd.trim() !== "");
@@ -122,8 +143,10 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
   );
   if (ref?.kind !== "agent") return null;
 
-  const failed = found.state === "exited" || (row !== undefined && !row.alive);
-  const runId = row?.provenance?.runId || row?.outputRunId || null;
+  const failed = found.state === "exited" || (row.listed && !row.alive);
+  const { runId } = row;
+  // The Foreman's tile has no Stop…, and then no separator before it.
+  const ends = failed || !found.foreman;
   const diffKey = diffKeyOfWorkspace(ws);
   const cellOfTab = () =>
     cellHoldingTab(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), tileKey);
@@ -135,8 +158,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           onSelect={() =>
             openAgentResult({
               run_id: runId,
-              sessionId: row?.alive ? row.sessionId : null,
-              story_id: row?.provenance?.storyId || null,
+              sessionId: row.alive ? row.sessionId : null,
+              story_id: row.storyId,
             })
           }
         >
@@ -158,7 +181,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           Diff
         </DropdownMenuItem>
       )}
-      {page && found.state !== "unknown" && (
+      {page && found.handle && (
         <DropdownMenuItem
           onSelect={() =>
             openAgentFullView({ org: ref.org, team: ref.team, handle: found.handle, page })
@@ -167,7 +190,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
           Agent page
         </DropdownMenuItem>
       )}
-      <DropdownMenuSeparator />
+      {ends && <DropdownMenuSeparator />}
       {failed ? (
         <DropdownMenuItem
           onSelect={() => {
@@ -180,12 +203,13 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         >
           Close tile
         </DropdownMenuItem>
-      ) : (
+      ) : found.foreman ? null : (
         <DropdownMenuItem
-          disabled={offline || !row}
+          disabled={offline || !row.listed}
           title={offline ? OFFLINE_STOP_REASON : undefined}
           onSelect={() => {
-            if (row) requestTileStop?.(row);
+            const listed = agentRowOfKey(tileKey);
+            if (listed) requestTileStop?.(listed);
           }}
         >
           <span className="flex flex-col">

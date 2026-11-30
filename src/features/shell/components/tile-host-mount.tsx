@@ -9,10 +9,11 @@
  * Bodies come from the kinds below: the doc bodies (an HTML file's frame, a markdown file's
  * viewer) and the content kinds of `tileBodyKinds` (a dashboard, a story page, a diff, Notes, the
  * Inbox, an agent), and a shell's. A terminal moved into a tile (a bare tab id, or an `agent:` key
- * through its agent body) is its one pane, `TerminalTabBody`, attached to the same PTY. A workspace leaf's id is a bare id too,
- * so it is matched first, by the workspaces the window has: it never reads as a tab id. A
- * workspace leaf stays in today's team view unless the mount is told to host workspace leaves
- * (`workspaceLeaves`); then its body is the workspace's terminal body, in the host.
+ * through its agent body) is its one pane, `TerminalTabBody`, attached to the same PTY. A
+ * workspace leaf's id is a bare id too, so it is matched first, by the workspaces the window has:
+ * it never reads as a tab id. A workspace leaf stays in today's team view unless the mount is
+ * told to host workspace leaves (`workspaceLeaves`); then its body is the workspace's terminal
+ * body, in the host.
  *
  * A doc key names its org, so a doc body resolves its file against that org's root, and two
  * orgs' trees that each hold a team of one name show two docs. A content body keeps the place it

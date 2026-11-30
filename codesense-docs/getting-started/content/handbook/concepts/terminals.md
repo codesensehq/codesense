@@ -84,7 +84,7 @@ The tab's **⋯** menu adds the agent's rows after the tab's own:
 - **Open in** your editor opens the agent's worktree, when you've set an editor.
 - **Diff** opens the story worktree's changes as a tab in the same tile.
 - **Agent page** opens the team's agent page, when the team has one.
-- **Stop…** comes last and asks first. On a machine that's offline it's dimmed, with the reason. An agent that has failed shows **Close tile** in its place.
+- **Stop…** comes last and asks first. On a machine that's offline it's dimmed, with the reason. An agent that has failed shows **Close tile** in its place. The Foreman's tile has no **Stop…**.
 
 ## Over the terminal
 
