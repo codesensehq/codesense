@@ -150,7 +150,7 @@ export function openToTheSide(teamKey: string, key: string): boolean {
   const cell = open ? null : focusedTabTileOf(teamKey);
   const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
   if (!drop) return openKeyInTiles(teamKey, key);
-  if (!commitTileLayout(teamKey, drop.layout, { gesture: "tile.splitRight" })) return false;
+  if (!commitTileLayout(teamKey, drop.layout, { gesture: "docTile.openSide" })) return false;
   focusTileCell(teamKey, drop.cell);
   return true;
 }

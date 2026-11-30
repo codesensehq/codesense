@@ -404,7 +404,7 @@ describe("Open to the side", () => {
     expect(leaves()).toEqual(["w1", BOARD, FRESH, PLAN]);
     expect(tabsOf(cells(), BOARD).keys).not.toContain(FRESH);
     expect(focused()).toBe(FRESH);
-    expect(lastCause()).toEqual({ gesture: "tile.splitRight" });
+    expect(lastCause()).toEqual({ gesture: "docTile.openSide" });
   });
 
   it("is one layout undo step: one undo takes the new tile and its file away", () => {

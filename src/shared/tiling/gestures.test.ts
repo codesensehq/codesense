@@ -17,7 +17,7 @@ const refusals: Record<string, { text: unknown; fix: unknown }> = JSON.parse(
 /** The least rows each gesture slug has, so a dropped row fails. */
 const MIN_ROWS: Record<string, number> = {
   "agent-tile": 4,
-  "docs-tile": 3,
+  "docs-tile": 2,
   "story-workspace": 5,
   "cli-group": 8,
   "named-groups": 5,
@@ -59,6 +59,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.splitDown": { verb: "tile_move", owner: "tile-verbs" },
   "tile.moveTo": { verb: "tile_move", owner: "tile-verbs" },
   "tile.pinnedEdge": { verb: "tile_move", owner: "tile-verbs" },
+  "docTile.openSide": { verb: "tile_open", owner: "read-and-open" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);

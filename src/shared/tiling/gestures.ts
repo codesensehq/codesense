@@ -33,6 +33,7 @@ export const GESTURE_IDS = [
   "tile.splitDown",
   "tile.moveTo",
   "tile.pinnedEdge",
+  "docTile.openSide",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];
