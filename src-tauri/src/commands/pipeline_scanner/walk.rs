@@ -101,7 +101,7 @@ fn index(at: usize) -> u32 {
 /// deadline passes.
 pub(super) fn walk(listing: &mut DirListing, stats: &ScanStats) {
     while (listing.listed as usize) < listing.dirs.len() {
-        if stats.expired() || !list_dir(listing, stats) {
+        if stats.expired() || !list_next_dir(listing, stats) {
             return;
         }
         listing.listed += 1;
@@ -122,7 +122,7 @@ fn walk_failure(stats: &ScanStats, path: &Path, error: &std::io::Error) -> Optio
 /// List `dirs[listed]`: classify and sort its entries, read its
 /// `.meta/pipeline.json` and append its files and sub-dirs. `false` when the
 /// deadline cut it, which leaves it unlisted with nothing appended.
-fn list_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
+fn list_next_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
     let at = listing.listed as usize;
     let dir = listing.dirs[at].path.clone();
 
