@@ -12,10 +12,12 @@ import {
 } from "./is-dispatchable";
 import { SHORTCUT_ACTIONS, resolveBindings, type ShortcutAction } from "./registry";
 
-// With tiles on, so the tile-only keys dispatch too (their flag-off gate is in the tile keys test).
+// With tiles on and a tile to act on, so the tile-only keys dispatch too (their flag-off gate is
+// in the tile keys test).
 vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   tileKeysOn: () => true,
+  actingTabTileOf: () => "tile",
 }));
 
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({

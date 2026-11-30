@@ -63,6 +63,7 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   openFileInTiles: tiles.openFileInTiles,
   tileKeysOn: () => tiles.on,
+  actingTabTileOf: () => (tiles.on ? "tile" : null),
 }));
 // The tab menu's moves the palette lists with tiles on.
 vi.mock("@/features/viewer/lib/tile-tab-palette", () => ({

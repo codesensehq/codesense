@@ -51,6 +51,7 @@ import {
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
+  actingTabTileOf,
   focusTileToward,
   moveFocusedTabToward,
   pickFocusedTab,
@@ -1227,7 +1228,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "workspace",
     palette: "Tiles",
-    available: tileKeysOn,
+    available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void splitActingTileTab("right", getActiveWorkspaceContext().teamKey),
   },
@@ -1238,7 +1239,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "workspace",
     palette: "Tiles",
-    available: tileKeysOn,
+    available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void splitActingTileTab("down", getActiveWorkspaceContext().teamKey),
   },
@@ -1250,7 +1251,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "",
     scope: "workspace",
     palette: "Tiles",
-    available: tileKeysOn,
+    available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
   },
