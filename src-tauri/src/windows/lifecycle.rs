@@ -31,13 +31,16 @@ use super::label::{is_main, MAIN_LABEL};
 use super::moves::{self, MoveHost};
 use super::persist;
 use super::registry::{Frozen, Locked, WindowHost, WindowRegistry, WindowSlice};
-use super::returns::{return_by_kind_locked, ReturnReason};
+use super::returns::{return_and_remove_locked, ReturnReason};
 
 /// To a satellite: say whether it holds an unsaved edit, and if not, save what it shows.
 pub const RETURN_CHECK_EVENT: &str = "window:return-check";
 
 /// To a satellite asked by [`RETURN_CHECK_EVENT`]: the round ended without closing it.
 pub const RETURN_CHECK_CANCEL_EVENT: &str = "window:return-check-cancel";
+
+/// To `main`: its close did not quit, because a satellite is mid-round (`{reason: "busy"}`).
+pub const QUIT_REFUSED_EVENT: &str = "window:quit-refused";
 
 /// What closing `main` does now.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -322,6 +325,37 @@ fn cancel<'a>(host: &impl MoveHost, labels: impl IntoIterator<Item = &'a String>
     }
 }
 
+/// Asks every one of `labels` for unsaved edits at once and waits for the answers. `Err` with
+/// the first label already in a round (its own close, say): nothing after it is asked, the
+/// rounds begun end, and only those windows hear the cancel, never the busy one.
+async fn ask_all(
+    host: &impl MoveHost,
+    life: &Lifecycle,
+    labels: &[String],
+    reason: RoundReason,
+    wait: u64,
+) -> Result<Vec<(String, Outcome)>, String> {
+    let mut asked = Vec::new();
+    for label in labels {
+        match begin_round(host, life, label, reason) {
+            Some(round) => asked.push(round),
+            None => {
+                for round in &asked {
+                    end_round(life, &round.label, round.id);
+                }
+                cancel(host, asked.iter().map(|r| &r.label));
+                return Err(label.clone());
+            }
+        }
+    }
+    Ok(answers(life, asked, wait).await)
+}
+
+/// The first window in `outcomes` that answered `outcome`.
+fn first(outcomes: &[(String, Outcome)], outcome: Outcome) -> Option<String> {
+    Iterator::find(&mut outcomes.iter(), |(_, o)| *o == outcome).map(|(label, _)| label.clone())
+}
+
 fn quit_frozen(registry: &WindowRegistry) -> bool {
     Locked::frozen(&WindowRegistry::locked(registry)) == Some(Frozen::Quit)
 }
@@ -332,60 +366,50 @@ fn quit_frozen(registry: &WindowRegistry) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MainCloseCheck {
     Exited,
-    /// `label` holds an unsaved edit (or is mid-close): nothing quit, and it is focused.
+    /// `label` holds an unsaved edit: nothing quit, and it is focused.
     Refused {
+        label: String,
+    },
+    /// `label` is mid-round (its own close, or a switch): nothing quit, and `main` says so.
+    Busy {
         label: String,
     },
 }
 
 /// Asks every satellite for unsaved edits at once. A dirty one keeps the app open and is
-/// focused, and every asked window hears the cancel; clean or unresponsive ones let the quit go
-/// on, whose flush asks each window to save.
+/// focused, and every asked window hears the cancel; one already mid-round keeps it open and
+/// `main` says why. Clean or unresponsive ones let the quit go on, whose flush asks each
+/// window to save.
 pub async fn main_close_check(
     host: &impl LifecycleHost,
     registry: &WindowRegistry,
     life: &Lifecycle,
     wait: u64,
 ) -> MainCloseCheck {
-    let mut asked = Vec::new();
-    let mut busy = None;
-    for label in satellite_labels(registry) {
-        match begin_round(host, life, &label, RoundReason::MainClose) {
-            Some(round) => asked.push(round),
-            None => {
-                busy = Some(label);
-                break;
-            }
+    let labels = satellite_labels(registry);
+    match ask_all(host, life, &labels, RoundReason::MainClose, wait).await {
+        Err(label) => {
+            log::info!(target: "windows", "quit refused: {label} is mid-round");
+            MoveHost::send_event(
+                host,
+                MAIN_LABEL,
+                QUIT_REFUSED_EVENT,
+                serde_json::json!({ "reason": "busy" }),
+            );
+            MainCloseCheck::Busy { label }
         }
-    }
-    let refused = match busy {
-        Some(label) => {
-            for round in &asked {
-                end_round(life, &round.label, round.id);
-            }
-            cancel(host, asked.iter().map(|r| &r.label));
-            Some(label)
-        }
-        None => {
-            let outcomes = answers(life, asked, wait).await;
-            let dirty = Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Dirty)
-                .map(|(label, _)| label.clone());
-            if dirty.is_some() {
+        Ok(outcomes) => match first(&outcomes, Outcome::Dirty) {
+            Some(label) => {
+                log::info!(target: "windows", "quit refused: {label} holds an unsaved edit");
                 cancel(host, outcomes.iter().map(|(label, _)| label));
+                WindowHost::focus(host, &label);
+                MainCloseCheck::Refused { label }
             }
-            dirty
-        }
-    };
-    match refused {
-        Some(label) => {
-            log::info!(target: "windows", "quit refused: {label} holds an unsaved edit");
-            WindowHost::focus(host, &label);
-            MainCloseCheck::Refused { label }
-        }
-        None => {
-            host.exit();
-            MainCloseCheck::Exited
-        }
+            None => {
+                host.exit();
+                MainCloseCheck::Exited
+            }
+        },
     }
 }
 
@@ -447,16 +471,11 @@ pub async fn close_satellite(
         } else if !Locked::has_window(&locked, label) {
             SatelliteClose::Gone
         } else {
-            let items = Locked::items_held_by(&locked, label);
-            if !<[ItemKey]>::is_empty(&items) {
-                return_by_kind_locked(host, &mut locked, &items, reason);
-            }
-            match Locked::remove_empty_satellite(&mut locked, label) {
-                Ok(()) => SatelliteClose::Closed,
-                Err(e) => {
-                    log::warn!(target: "windows", "satellite {label} not removed: {e}");
-                    SatelliteClose::Gone
-                }
+            let removed = return_and_remove_locked(host, &mut locked, &[label.to_owned()], reason);
+            if Vec::is_empty(&removed.not_removed) {
+                SatelliteClose::Closed
+            } else {
+                SatelliteClose::Gone
             }
         }
     };
@@ -500,15 +519,10 @@ pub fn window_destroyed(host: &impl LifecycleHost, registry: &WindowRegistry, la
         if Locked::frozen(&locked) == Some(Frozen::Quit) || !Locked::has_window(&locked, label) {
             return;
         }
-        let items = Locked::items_held_by(&locked, label);
-        if !<[ItemKey]>::is_empty(&items) {
-            return_by_kind_locked(host, &mut locked, &items, ReturnReason::Crash);
-        }
-        Locked::remove_empty_satellite(&mut locked, label)
+        return_and_remove_locked(host, &mut locked, &[label.to_owned()], ReturnReason::Crash)
     };
-    match removed {
-        Ok(()) => on_satellite_removed(host, registry),
-        Err(e) => log::warn!(target: "windows", "satellite {label} not removed: {e}"),
+    if Vec::is_empty(&removed.not_removed) {
+        on_satellite_removed(host, registry);
     }
 }
 
@@ -525,7 +539,8 @@ pub struct ReturnedAll {
 }
 
 /// Why [`return_all`] returned nothing: `dirty` or `unresponsive` with the satellite (now
-/// focused), or `frozen` during a quit.
+/// focused), `busy` with one already mid-round, or `frozen` during a quit. `gone` comes after
+/// the return, when `main`'s slice could not be read.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReturnRefusal {
     pub reason: &'static str,
@@ -535,7 +550,8 @@ pub struct ReturnRefusal {
 /// The profile switch's return: freezes membership (`Switch`) and aborts every move, asks
 /// every satellite for unsaved edits at once, then returns all their items to `main` as
 /// `profile_switch` in one transaction that drops every satellite. A dirty or unresponsive
-/// satellite refuses the switch with nothing returned: the freeze clears and it is focused.
+/// satellite refuses the switch with nothing returned: the freeze clears and it is focused (a
+/// busy one, already mid-round, refuses the same way and is not).
 /// On success the freeze stays until `main` applies the new profile's state, or
 /// [`unfreeze_membership`].
 pub async fn return_all(
@@ -566,34 +582,24 @@ pub async fn return_all(
             .into_iter()
             .filter(|l| !is_main(l) && !destroy.contains(l)),
     );
-    let mut asked = Vec::new();
-    let mut refusal = None;
-    for label in &labels {
-        match begin_round(host, life, label, RoundReason::ProfileSwitch) {
-            Some(round) => asked.push(round),
-            None => {
-                refusal = Some(("unresponsive", label.clone()));
-                break;
+    let refusal = match ask_all(host, life, &labels, RoundReason::ProfileSwitch, wait).await {
+        Err(label) => Some(("busy", label)),
+        Ok(outcomes) => {
+            let refusal = first(&outcomes, Outcome::Dirty)
+                .map(|label| ("dirty", label))
+                .or_else(|| first(&outcomes, Outcome::Silent).map(|label| ("unresponsive", label)));
+            if refusal.is_some() {
+                cancel(host, outcomes.iter().map(|(label, _)| label));
             }
+            refusal
         }
-    }
-    if refusal.is_some() {
-        for round in &asked {
-            end_round(life, &round.label, round.id);
-        }
-    } else {
-        let outcomes = answers(life, asked, wait).await;
-        refusal = Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Dirty)
-            .map(|(label, _)| ("dirty", label.clone()))
-            .or_else(|| {
-                Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Silent)
-                    .map(|(label, _)| ("unresponsive", label.clone()))
-            });
-    }
+    };
     if let Some((reason, label)) = refusal {
-        cancel(host, &labels);
         Locked::unfreeze_switch(&mut WindowRegistry::locked(registry));
-        WindowHost::focus(host, &label);
+        // A busy window is mid-close and may be gone: `main` keeps the focus for its notice.
+        if reason != "busy" {
+            WindowHost::focus(host, &label);
+        }
         return Err(ReturnRefusal {
             reason,
             label: Some(label),
@@ -610,23 +616,11 @@ pub async fn return_all(
                 label: None,
             });
         }
-        let mut items = Vec::new();
-        for label in &labels {
-            Vec::extend(&mut items, Locked::items_held_by(&locked, label));
-        }
-        let seqs = if Vec::is_empty(&items) {
-            Vec::new()
-        } else {
-            return_by_kind_locked(host, &mut locked, &items, ReturnReason::ProfileSwitch)
-        };
-        for label in &labels {
-            if let Err(e) = Locked::remove_empty_satellite(&mut locked, label) {
-                log::warn!(target: "windows", "satellite {label} not removed: {e}");
-            }
-        }
+        let removed =
+            return_and_remove_locked(host, &mut locked, &labels, ReturnReason::ProfileSwitch);
         Locked::slice_of(&locked, MAIN_LABEL).map(|main_slice| ReturnedAll {
-            items,
-            seqs,
+            items: removed.items,
+            seqs: removed.seqs,
             main_slice,
         })
     };

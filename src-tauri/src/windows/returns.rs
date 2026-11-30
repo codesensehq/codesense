@@ -3,9 +3,9 @@
 //! key back to `main` and tells `main` once, whatever the item's kind and whatever the reason.
 //! `main` decides what to reopen (`src/shared/windows/items-returned.ts`).
 //!
-//! A caller that drops the window in the same transaction holds the lock, calls the `_locked`
-//! form, then `Locked::remove_empty_satellite`, and destroys the window once the lock is
-//! released. A caller that removes nothing calls [`return_by_kind`].
+//! A caller that drops the window in the same transaction holds the lock, calls
+//! [`return_and_remove_locked`], and destroys the window once the lock is released. A caller
+//! that removes nothing calls [`return_by_kind`].
 // The window close, crash, restore and team-removal paths call these; until they land only
 // the tests do.
 #![cfg_attr(not(test), allow(dead_code))]
@@ -65,6 +65,43 @@ pub fn return_by_kind_locked(
         serde_json::json!({ "items": items, "reason": reason, "seqs": seqs }),
     );
     seqs
+}
+
+/// What [`return_and_remove_locked`] returned, and the windows whose entry did not go.
+#[derive(Debug, Default)]
+pub struct ReturnedAndRemoved {
+    pub items: Vec<ItemKey>,
+    /// Each item's journal seq, in `items`' order.
+    pub seqs: Vec<Option<u64>>,
+    /// The labels the registry would not remove (already gone): the caller destroys nothing
+    /// for them.
+    pub not_removed: Vec<String>,
+}
+
+/// Drops the satellites `labels` under the held lock: every item they hold returns to `main`
+/// as `reason` in one [`return_by_kind_locked`] (none when they hold nothing), then each entry
+/// goes through `Locked::remove_empty_satellite`. The caller destroys the windows once the
+/// lock is released.
+pub fn return_and_remove_locked(
+    host: &impl MoveHost,
+    locked: &mut Locked<'_>,
+    labels: &[String],
+    reason: ReturnReason,
+) -> ReturnedAndRemoved {
+    let mut out = ReturnedAndRemoved::default();
+    for label in labels {
+        Vec::extend(&mut out.items, Locked::items_held_by(locked, label));
+    }
+    if !Vec::is_empty(&out.items) {
+        out.seqs = return_by_kind_locked(host, locked, &out.items, reason);
+    }
+    for label in labels {
+        if let Err(e) = Locked::remove_empty_satellite(locked, label) {
+            log::warn!(target: "windows", "satellite {label} not removed: {e}");
+            out.not_removed.push(label.clone());
+        }
+    }
+    out
 }
 
 /// The re-send of the entries still returning, under the held lock: `items` with the seqs the

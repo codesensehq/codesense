@@ -50,11 +50,10 @@ use std::sync::{Arc, Mutex};
 use tauri::Manager;
 
 use crate::runtime::now_ms;
-use crate::windows::item_key::ItemKey;
 use crate::windows::lifecycle::{self, LifecycleHost};
 use crate::windows::moves::MoveHost;
 use crate::windows::registry::{Locked, WindowRegistry};
-use crate::windows::returns::{return_by_kind_locked, ReturnReason};
+use crate::windows::returns::{return_and_remove_locked, ReturnReason};
 use crate::windows::{is_main, MAIN_LABEL};
 
 /// RF-perf-4 (AC-1): the per-resource FE instance tally pushed on the heartbeat —
@@ -908,14 +907,9 @@ pub fn give_up_satellite(
     }
     let removed = {
         let mut locked = WindowRegistry::locked(registry);
-        let items = Locked::items_held_by(&locked, label);
-        if !<[ItemKey]>::is_empty(&items) {
-            return_by_kind_locked(host, &mut locked, &items, ReturnReason::Crash);
-        }
-        Locked::remove_empty_satellite(&mut locked, label)
+        return_and_remove_locked(host, &mut locked, &[label.to_owned()], ReturnReason::Crash)
     };
-    if let Err(e) = removed {
-        log::warn!(target: "webview-watchdog", "satellite {label} not removed: {e}");
+    if !Vec::is_empty(&removed.not_removed) {
         return false;
     }
     MoveHost::destroy_window(host, label);
