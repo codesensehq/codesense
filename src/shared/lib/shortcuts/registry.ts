@@ -518,7 +518,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       return rightPaneKeyLabel();
     },
     get menuPath() {
-      return ["View", rightPaneKeyLabel()];
+      return ["View", rightPaneKeyLabel()] as const;
     },
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
