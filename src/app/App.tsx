@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { onMainCloseRequested } from "@/shared/windows/main-close";
+import { onMainCloseRequested, useQuitRefusedListener } from "@/shared/windows/main-close";
 import { installUserNavigationCapture } from "@/shared/lib/context-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfigStore } from "@/shared/stores/config-store";
@@ -805,6 +805,7 @@ function App() {
   }, []);
 
   useQuitFlushListener();
+  useQuitRefusedListener();
 
   // The terminal hosts own the terminal layout: restoring it is subscribing to
   // their changes and fetching their snapshots. It never opens a terminal.
