@@ -67,5 +67,21 @@
   {
     "file": "src/features/shell/components/tile-drop-handler.ts",
     "what": "starts a tile drag from a tab or a tab bar and commits its drop: a join, a pull-off, a swap, a re-dock or a reorder, recorded once for layout undo"
+  },
+  {
+    "file": "src/features/shell/components/pinned-edge.tsx",
+    "what": "draws the window's pinned edge, a pin's overlay, the fourth-pin chooser and the title-bar Inbox count, and pins and unpins through the window's pins"
+  },
+  {
+    "file": "src/features/shell/components/title-bar.tsx",
+    "what": "shows the Inbox count in the title bar while the Inbox is neither placed nor pinned"
+  },
+  {
+    "file": "src/shared/lib/shortcuts/registry.ts",
+    "what": "points Cmd+J at the last-used pin's overlay and Shift+Cmd+I at the Inbox wherever it is"
+  },
+  {
+    "file": "src/features/shell/host-inbox-menu.ts",
+    "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
   }
 ]
