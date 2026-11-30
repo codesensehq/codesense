@@ -28,7 +28,7 @@ A terminal that moves into a tile is the same terminal: the same session, the sa
 
 A terminal that no tile shows any more goes back to its workspace's Hidden tabs, where you can see it and end it. That happens after a crash, or when a layout change drops its tile. If its workspace is minimized, the workspace reopens first. With the tiles preview off, a terminal from a tile shows in its workspace's Hidden tabs.
 
-There is no menu or drag yet that moves a terminal into a tile, and a terminal tile beside workspace tiles is not drawn yet. Workspaces stay in the team view for now.
+To move a terminal into a tile, drag it by its caption in its workspace's tile: see [Dragging tabs and tiles](tile-drag.md).
 
 ## Narrow and short tiles
 
