@@ -997,8 +997,6 @@ test("rust.yml's two-window e2e job tests, builds and drives the webdriver app",
   );
   const [runAt, run] = step("Drive two windows");
   assert.equal(run.run, "xvfb-run -a pnpm test:e2e:windows");
-  // Debug logging, so a red run's log carries bridge-timing's lines.
-  assert.deepEqual(run.env, { CODESENSE_LOG: "debug" });
   // Five launches of the first-paint spec alone, so each has a cold first window.
   const [paintAt, paint] = step("Time first paints over five launches");
   assert.equal(paint.if, "(success() || failure()) && steps.build.outcome == 'success'");

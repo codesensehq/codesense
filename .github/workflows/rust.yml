@@ -1007,17 +1007,11 @@ jobs:
         # over the sidecars built above (`pnpm build:e2e:windows` builds them too, for a local run).
         run: pnpm build:e2e:windows:app
       - name: Drive two windows
-        # The app logs at Debug, so a red run's log carries bridge-timing's lines (a dropped
-        # `ready`, with its reason) beside the stage the spec names.
-        env:
-          CODESENSE_LOG: debug
         run: xvfb-run -a pnpm test:e2e:windows
       - name: Proof loop, satellite spec 20 times (temporary)
         # Temporary proof, removed before merge: the satellite spec alone, 20 launches, no retries.
         # A red run keeps its logs under tests/windows/logs/red-<n>/ and the loop goes on.
         if: (success() || failure()) && steps.build.outcome == 'success'
-        env:
-          CODESENSE_LOG: debug
         run: |
           reds=0
           for n in $(seq 1 20); do
