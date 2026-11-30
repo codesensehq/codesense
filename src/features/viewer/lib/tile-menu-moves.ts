@@ -29,7 +29,7 @@ import {
   tileNameOf,
   workspaceLeavesOf,
 } from "./tile-key-actions";
-import { movedText, postMoveHint, SIDE_WORD } from "./tile-move-hint";
+import { droppedBeside, movedText, postMoveHint, SIDE_WORD } from "./tile-move-hint";
 
 export type { MoveTarget, MoveWhat };
 
@@ -74,7 +74,7 @@ function runMove(
   if (!drop) return false;
   if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
   focusTileCell(teamKey, drop.cell);
-  postMoveHint(movedText(name, tileNameOf(teamKey, to.tileId), to.side));
+  postMoveHint(movedText(name, tileNameOf(teamKey, droppedBeside(drop, to.tileId)), to.side));
   return true;
 }
 

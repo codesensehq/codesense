@@ -192,6 +192,14 @@ describe("a tab's Move to ▸ a new tile, and Split Right and Split Down", () =>
     expect(lastCause()).toEqual({ gesture: "tile.splitRight" });
   });
 
+  it("Split Right of a tile's namesake tab names the tile it left by its new name", () => {
+    seed();
+    expect(splitTileTab(TEAM, BOARD, BOARD, "right")).toBe(true);
+    expect(hints()).toEqual([
+      { key: "hint", kind: "info", text: "Moved board.html to notes.md, right" },
+    ]);
+  });
+
   it("Split Down puts the tab in a new tile below its own", () => {
     seed();
     expect(splitTileTab(TEAM, BOARD, AGENT, "down")).toBe(true);

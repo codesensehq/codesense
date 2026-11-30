@@ -18,6 +18,7 @@ import {
   STATUS_LINE_HINT_KEY,
   STATUS_LINE_MS,
 } from "@/shared/stores/status-line-store";
+import type { TileDrop } from "@/shared/tiling/tile-drops";
 import type { TileDropSide, TileEdgeSide } from "@/shared/tiling/zones";
 
 /** A new tile's side, as the status line says it. */
@@ -27,6 +28,12 @@ export const SIDE_WORD: Readonly<Record<TileEdgeSide, string>> = {
   top: "above",
   bottom: "below",
 };
+
+/** The tile a move went to or beside, as it is after the drop: a namesake tab's split renames
+ *  the tile it left, so `tileId` is that tile's new name then. */
+export function droppedBeside(drop: Pick<TileDrop, "renamed">, tileId: string): string {
+  return drop.renamed?.from === tileId ? drop.renamed.to : tileId;
+}
 
 /** What moving `name` to the tile named `target` says: into it at `center`, else to a new tile on
  *  that side of it. */

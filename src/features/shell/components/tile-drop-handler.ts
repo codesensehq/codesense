@@ -30,7 +30,7 @@ import {
   undoTileLayout,
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
-import { movedText } from "@/features/viewer/lib/tile-move-hint";
+import { droppedBeside, movedText } from "@/features/viewer/lib/tile-move-hint";
 import { onceTerminalShown } from "@/features/viewer/lib/tile-shown-wait";
 import {
   openTerminalInTile,
@@ -305,7 +305,7 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
   const { cause, gesture } = opOf(source, at, asTile);
   if (!commitTileLayout(teamKey, dropped.layout, cause, gesture)) return;
   focusTileCell(teamKey, dropped.cell);
-  const target = tileNameOf(teamKey, at.tileId);
+  const target = tileNameOf(teamKey, droppedBeside(dropped, at.tileId));
   announce(
     teamKey,
     at.side === "center" && source.kind !== "tab"
