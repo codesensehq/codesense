@@ -92,6 +92,11 @@ import {
   shiftFocusedTab,
   stepFocusedTab,
 } from "./tile-key-actions";
+import { setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
+import {
+  resetTilePrivateOverridesForTests,
+  tilePrivateOverrideOf,
+} from "./tile-private-override";
 
 installTerminalLayoutHarness();
 
@@ -796,5 +801,59 @@ describe("a file opened with the tiles on", () => {
     expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+});
+
+describe("a private file opened with the tiles on", () => {
+  beforeEach(() => {
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+    resetTilePrivateOverridesForTests();
+    resetTileFileEditForTests();
+  });
+  const content = "/orgs/acme/default/content";
+  const mineRoot = "/h/users/42/scratch/orgs/acme/default/content";
+  const mine = `${mineRoot}/docs/spec.md`;
+  const SPEC_DOC = "doc:acme:default/docs/spec.md";
+
+  it("opens as the team file's tile showing the private file, when it replaces one", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe(SPEC_DOC);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toEqual({
+      path: mine,
+      contentRoot: mineRoot,
+      shown: true,
+    });
+  });
+
+  it("leaves a private file with no team counterpart to today's open", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: false })).toBe(false);
+    expect(openFileInTiles(TEAM, mine)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+
+  it("shows the team's file again when the team file is opened", () => {
+    seed(TREE, PLAN);
+    openFileInTiles(TEAM, mine, { replacesTeam: true });
+    expect(openFileInTiles(TEAM, `${content}/docs/spec.md`)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(false);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys.filter((k) => k === SPEC_DOC)).toHaveLength(1);
+  });
+
+  it("keeps an editing tile on the file it edits, and only focuses it", () => {
+    seed(TREE, PLAN);
+    openFileInTiles(TEAM, mine, { replacesTeam: true });
+    setTileFileEditing(SPEC_DOC, true);
+    expect(openFileInTiles(TEAM, `${content}/docs/spec.md`)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
+  });
+
+  it("notes nothing with no tile on screen", () => {
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(false);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
   });
 });
