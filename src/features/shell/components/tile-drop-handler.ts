@@ -31,7 +31,7 @@ import {
   workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
 import { movedText } from "@/features/viewer/lib/tile-move-hint";
-import { onceTerminalShown } from "@/features/viewer/lib/tile-terminal-shown";
+import { onceTerminalShown } from "@/features/viewer/lib/tile-shown-wait";
 import {
   openTerminalInTile,
   returnToTray,

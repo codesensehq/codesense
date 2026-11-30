@@ -32,7 +32,7 @@ import {
   tileLayoutOf,
 } from "./tile-key-actions";
 import { terminalTileKeyOf } from "./session-of-agent-key";
-import { onceTerminalShown, onceTiles } from "./tile-terminal-shown";
+import { onceTerminalShown, onceTiles } from "./tile-shown-wait";
 import { openTerminalInTile, type TileTarget } from "./tile-terminals";
 
 /** How long a new terminal may take to start and get a home before it is given up; its tile then
