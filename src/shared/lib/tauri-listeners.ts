@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+
+import { rendererMemoryPressureState } from "@/tauri/commands";
 
 /**
  * Invoke a Tauri `UnlistenFn` without ever leaking an unhandled rejection.
@@ -61,5 +63,33 @@ export function createListenerGroup(): ListenerGroup {
       for (const fn of unlisteners) safeUnlisten(fn);
       unlisteners.length = 0;
     },
+  };
+}
+
+/**
+ * Follows the renderer's memory pressure. Once its listener is registered, `onChange` gets the
+ * watchdog's current state (a listener that mounts mid-episode, or after a reload, would miss
+ * the edge), then each edge the watchdog emits (`renderer-memory-pressure`, `{ over }`). An edge
+ * heard before the read answers wins over the read. Returns the unsubscribe.
+ */
+export function subscribeRendererMemoryPressure(onChange: (over: boolean) => void): () => void {
+  const group = createListenerGroup();
+  let live = true;
+  let heard = false;
+  const registered = listen<{ over: boolean }>("renderer-memory-pressure", (event) => {
+    if (!live) return;
+    heard = true;
+    onChange(event.payload.over);
+  });
+  group.track(registered);
+  registered
+    .then(() => rendererMemoryPressureState())
+    .then((over) => {
+      if (live && !heard) onChange(over);
+    })
+    .catch(() => {});
+  return () => {
+    live = false;
+    group.dispose();
   };
 }

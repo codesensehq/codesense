@@ -48,6 +48,8 @@ export function tilesHandlers(search: string, events: MockEventBus) {
 
   const handlers: HandlerRegistry = {
     tiles_enabled: () => on,
+    // The mock renderer is never over the watchdog's memory ceiling.
+    renderer_memory_pressure_state: () => false,
     group_read: (args) => heads.get(viewKeyOf(args.org, args.file)) ?? null,
     group_commit: (args) => {
       const key = viewKeyOf(args.org, args.file);
