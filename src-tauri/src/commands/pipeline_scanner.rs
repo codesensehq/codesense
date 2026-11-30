@@ -2052,7 +2052,7 @@ pub fn scan_for_bench(
         Some(index),
         &MetadataValidityConfig::default(),
         None,
-        &Default::default(),
+        &crate::context_repo::caller_scope::CallerScope::Human,
         Some(&cache.0),
         None,
     )?;

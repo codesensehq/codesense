@@ -1,0 +1,341 @@
+// SPDX-License-Identifier: MIT
+//! The harness reports true counts, measures the file view's real open path,
+//! and writes nothing outside its temp dir and its report.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use super::*;
+
+/// Every entry under `root`, relative, with a file's bytes.
+fn snapshot(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+    let mut entries = Vec::new();
+    let mut dirs = vec![root.to_path_buf()];
+    while let Some(dir) = dirs.pop() {
+        for entry in fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            let relative = path.strip_prefix(root).unwrap().to_path_buf();
+            if path.is_dir() {
+                entries.push((relative, None));
+                dirs.push(path);
+            } else {
+                entries.push((relative, Some(fs::read(&path).unwrap())));
+            }
+        }
+    }
+    entries.sort();
+    entries
+}
+
+fn counts(run: &ScanRun) -> (usize, usize, usize) {
+    (run.counts.hits, run.counts.inline, run.counts.stale)
+}
+
+fn args(list: &[&str]) -> Args {
+    Args::parse(list.iter().map(|arg| arg.to_string())).unwrap()
+}
+
+/// A 2,000-file measured tree.
+fn shaped(tmp: &tempfile::TempDir) -> (ShapedTree, ShapeMix) {
+    let mix = ShapeMix::measured();
+    let tree = ShapedTree::write_with(&tmp.path().join("content"), 2_000, &mix, 7).unwrap();
+    (tree, mix)
+}
+
+// ----- the classic view ---------------------------------------------------
+
+#[test]
+fn classic_scenarios_report_true_counts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut tree, _) = shaped(&tmp);
+    let index = index_of(tree.stories());
+    let (stories, docs) = (tree.stories().len(), tree.docs().len());
+    let total = stories + docs;
+    assert_eq!(total, 2_000);
+
+    let scenarios = classic_scenarios(&mut tree, &index, 1, true, APP_DEADLINE).unwrap();
+    let got: Vec<_> = scenarios
+        .iter()
+        .map(|s| (s.scenario, counts(&s.runs[0])))
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            ("cold", (stories, docs, 0)),
+            ("warm", (total, 0, 0)),
+            ("edit_1", (total - 1, 1, 0)),
+            ("edit_10", (total - 10, 10, 0)),
+            ("edit_100", (total - 100, 100, 0)),
+            ("add_1", (total, 1, 0)),
+            // The add left one more file, so the delete leaves `total` again.
+            ("delete_1", (total, 0, 0)),
+        ]
+    );
+    assert!(scenarios.iter().all(|s| !s.over_10s && s.runs.len() == 1));
+
+    assert_cache_matches_uncached(tree.root(), &index).unwrap();
+}
+
+#[test]
+fn a_scan_past_the_deadline_still_reports_its_counts() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut tree, _) = shaped(&tmp);
+    let index = index_of(tree.stories());
+    let scenarios = classic_scenarios(&mut tree, &index, 2, false, Duration::ZERO).unwrap();
+    let names: Vec<_> = scenarios.iter().map(|s| s.scenario).collect();
+    assert_eq!(names, ["cold", "warm"]);
+    let cold = &scenarios[0];
+    assert!(cold.over_10s);
+    assert!(cold.runs.iter().all(|run| run.over_10s));
+    assert_eq!(
+        counts(&cold.runs[1]),
+        (tree.stories().len(), tree.docs().len(), 0)
+    );
+}
+
+// ----- the file view ------------------------------------------------------
+
+#[test]
+fn first_paint_reads_the_root_and_each_child_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, mix) = shaped(&tmp);
+    assert_eq!(
+        commit_and_dirty(&tree, mix.wide_folder()).unwrap(),
+        DIRTY_FILES
+    );
+    let access = ContentAccess::new(
+        tree.root().canonicalize().unwrap(),
+        None,
+        CallerScope::Human,
+    );
+
+    // Every file sits two folders below the root: the root's listing opens
+    // none, and its child folders' listings open each file once, for their
+    // folders' summaries.
+    let (rows, files_read) = first_paint(&access).unwrap();
+    assert_eq!(files_read, 2_000);
+    // The root's 3 folders, then 3 review folders, 4 epics and `docs/area-big`.
+    assert_eq!(rows, 3 + 3 + 4 + 1);
+
+    let report = measure_html(tree.root(), &[String::new()], 2).unwrap();
+    assert_eq!(report.first_paint.files_read, 2_000);
+    assert_eq!(report.first_paint.rows, rows);
+    assert!(report.first_paint.cold_ms > 0.0);
+    assert!(
+        report.first_paint.warm_p50_ms > 0.0,
+        "a second run is timed warm"
+    );
+}
+
+#[test]
+fn a_scoped_status_returns_only_the_folders_dirty_paths() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, mix) = shaped(&tmp);
+    commit_and_dirty(&tree, mix.wide_folder()).unwrap();
+    let wide = mix.wide_folder().unwrap();
+
+    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1).unwrap();
+    assert_eq!(report.dirty, 10);
+    let folder = &report.folders[1];
+    assert_eq!(folder.folder, wide);
+    assert_eq!(
+        (folder.whole.pathspec.as_deref(), folder.whole.paths),
+        (None, 10)
+    );
+    assert_eq!(
+        (folder.scoped.pathspec.as_deref(), folder.scoped.paths),
+        (Some(wide), 3)
+    );
+
+    let root = tree.root().canonicalize().unwrap();
+    let access = ContentAccess::new(root.clone(), None, CallerScope::Human);
+    let scoped = ContentAccess::git_tints(&access, Some(&root.join(wide)));
+    assert_eq!(scoped.len(), 3);
+    assert!(scoped
+        .keys()
+        .all(|path| Path::new(path).starts_with(root.join(wide))));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_symlinked_root_still_scopes_its_status() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, mix) = shaped(&tmp);
+    commit_and_dirty(&tree, mix.wide_folder()).unwrap();
+    let wide = mix.wide_folder().unwrap();
+    let link = tmp.path().join("link");
+    std::os::unix::fs::symlink(tree.root(), &link).unwrap();
+
+    let report = measure_html(&link, &[wide.to_owned()], 1).unwrap();
+    let folder = &report.folders[0];
+    assert_eq!(folder.scoped.pathspec.as_deref(), Some(wide));
+    assert_eq!(folder.scoped.paths, 3);
+}
+
+// ----- the entry ----------------------------------------------------------
+
+#[test]
+fn options_parse_and_conflicts_are_refused() {
+    let defaults = args(&[]);
+    assert_eq!(defaults.generate, [10_000, 50_000, 100_000, 150_000]);
+    assert_eq!((defaults.runs, defaults.root.as_ref()), (5, None));
+    let parsed = args(&[
+        "--generate",
+        "10_000,100000",
+        "--runs",
+        "3",
+        "--json",
+        "r.json",
+    ]);
+    assert_eq!(parsed.generate, [10_000, 100_000]);
+    assert_eq!(
+        (parsed.runs, parsed.json),
+        (3, Some(PathBuf::from("r.json")))
+    );
+    assert!(args(&["--root", "/x"]).generate.is_empty());
+
+    let refused = |list: &[&str]| Args::parse(list.iter().map(|a| a.to_string())).is_err();
+    assert!(refused(&["--generate", "10", "--root", "/x"]));
+    assert!(refused(&["--mutate-copy", "/y"]));
+    assert!(refused(&["--runs", "0"]));
+    assert!(refused(&["--runs"]));
+    assert!(refused(&["--bogus"]));
+}
+
+#[test]
+fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let work = sandbox.path().join("work");
+    fs::create_dir(&work).unwrap();
+    let json = sandbox.path().join("report.json");
+    let before = snapshot(sandbox.path());
+
+    let report = run(&args(&[
+        "--generate",
+        "2000",
+        "--runs",
+        "1",
+        "--json",
+        json.to_str().unwrap(),
+        "--work-dir",
+        work.to_str().unwrap(),
+    ]))
+    .unwrap();
+
+    let mut expected: Vec<PathBuf> = before.into_iter().map(|(path, _)| path).collect();
+    expected.push(PathBuf::from("report.json"));
+    expected.sort();
+    let after: Vec<PathBuf> = snapshot(sandbox.path())
+        .into_iter()
+        .map(|(path, _)| path)
+        .collect();
+    assert_eq!(after, expected, "only the report is left in the sandbox");
+
+    let tree = &report.trees[0];
+    assert_eq!((tree.source, tree.files), ("generated", 2_000));
+    let scenarios: Vec<_> = tree.classic.iter().map(|s| s.scenario).collect();
+    assert_eq!(
+        scenarios,
+        ["cold", "warm", "edit_1", "edit_10", "edit_100", "add_1", "delete_1"]
+    );
+    let folders: Vec<_> = tree
+        .html
+        .folders
+        .iter()
+        .map(|f| f.folder.as_str())
+        .collect();
+    assert_eq!(folders, ["", "docs/area-big", "reviews/findings"]);
+    assert_eq!(tree.html.dirty, 10);
+    assert!(report.table().contains("edit_100"));
+
+    let value: Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    let keys = |value: &Value| -> Vec<String> {
+        let mut keys: Vec<String> = value.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys(&value), ["runs", "seed", "trees"]);
+    let tree = &value["trees"][0];
+    assert_eq!(
+        keys(tree),
+        ["classic", "docs", "files", "html", "source", "stories"]
+    );
+    assert_eq!(
+        keys(&tree["classic"][0]),
+        ["over_10s", "p50_ms", "p95_ms", "runs", "scenario"]
+    );
+    assert_eq!(
+        keys(&tree["classic"][0]["runs"][0]),
+        ["hits", "inline", "ms", "over_10s", "stale"]
+    );
+    assert_eq!(keys(&tree["html"]), ["dirty", "first_paint", "folders"]);
+    assert_eq!(
+        keys(&tree["html"]["first_paint"]),
+        [
+            "cold_ms",
+            "files_read",
+            "rows",
+            "warm_p50_ms",
+            "warm_p95_ms"
+        ]
+    );
+    let folder = &tree["html"]["folders"][1];
+    assert_eq!(
+        keys(folder),
+        [
+            "files_read",
+            "folder",
+            "list_p50_ms",
+            "list_p95_ms",
+            "rows",
+            "scoped",
+            "whole"
+        ]
+    );
+    assert_eq!(
+        keys(&folder["scoped"]),
+        ["p50_ms", "p95_ms", "paths", "pathspec"]
+    );
+    assert_eq!(folder["scoped"]["pathspec"], "docs/area-big");
+    assert_eq!(folder["whole"]["pathspec"], Value::Null);
+}
+
+#[test]
+fn a_root_run_leaves_every_file_under_the_root_unchanged() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mix = ShapeMix::measured();
+    let tree = ShapedTree::write_with(&tmp.path().join("content"), 500, &mix, 7).unwrap();
+    commit_and_dirty(&tree, mix.wide_folder()).unwrap();
+    let before = snapshot(tree.root());
+    let root = tree.root().to_str().unwrap();
+
+    let report = run(&args(&["--root", root, "--runs", "1"])).unwrap();
+    assert_eq!(snapshot(tree.root()), before, "the root is read only");
+    let measured = &report.trees[0];
+    assert_eq!(measured.source, "root");
+    assert_eq!(measured.files, 500);
+    let names: Vec<_> = measured.classic.iter().map(|s| s.scenario).collect();
+    assert_eq!(names, ["cold", "warm"], "no mutation runs on the root");
+    assert_eq!(
+        counts(&measured.classic[0].runs[0]),
+        (tree.stories().len(), tree.docs().len(), 0)
+    );
+    assert_eq!(measured.html.dirty, 10, "the dirty count is recorded");
+
+    // The mutation scenarios run on a copy.
+    let copy = tmp.path().join("copy");
+    let report = run(&args(&[
+        "--root",
+        root,
+        "--mutate-copy",
+        copy.to_str().unwrap(),
+        "--runs",
+        "1",
+    ]))
+    .unwrap();
+    assert_eq!(snapshot(tree.root()), before, "the root is read only");
+    assert_eq!(report.trees[0].classic.len(), 7);
+    assert!(copy.join("docs/area-big").is_dir());
+    assert!(!copy.join(".git").exists(), "the copy leaves git out");
+}
