@@ -414,6 +414,14 @@ describe("place a key", () => {
     expect(placeKey(layout, "n", { focused: "gone", lastFocused: "a" })?.cell).toBe("a");
   });
 
+  it("never lands in a workspace, focused or first", () => {
+    const workspaces = new Set(["a"]);
+    expect(placeKey(layout, "n", { focused: "a" }, workspaces)?.cell).toBe("b");
+    expect(placeKey(layout, "n", { focused: null, lastFocused: "a" }, workspaces)?.cell).toBe("b");
+    const only = { tree: leaf("a"), cells: cells() };
+    expect(placeKey(only, "n", { focused: "a" }, workspaces)).toBeNull();
+  });
+
   it("falls back to the first tile, and to a new tree when there is none", () => {
     expect(placeKey(layout, "n", { focused: null })?.cell).toBe("a");
     const empty = placeKey({ tree: null, cells: cells() }, "n", { focused: null });
