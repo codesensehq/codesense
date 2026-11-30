@@ -9,6 +9,8 @@ import {
   mountGifStage,
   type GifPicker,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/gif-picker.js";
+// The kit's picker and stage styles, mounted with styles:false; `.wc-compose` maps their tokens.
+import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 
 /** Error strings the engine (`workspace_chat_send`) carries. SW-WC-2 handoff:

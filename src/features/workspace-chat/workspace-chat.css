@@ -256,6 +256,27 @@
 
 /* ───────── Compose ───────── */
 .wc-compose {
+  /* The kit's GIF picker and stage (chat.css, mounted with styles:false) read --cs-* colours.
+     The app defines its spacing, radius, text, shadow, hover and inset tokens; the colours map
+     here from the app tokens doc-theme.ts TOKEN_SOURCES falls back to. */
+  --cs-bg: var(--background);
+  --cs-fg: var(--foreground);
+  --cs-muted-fg: var(--muted-foreground);
+  --cs-border: var(--border);
+  --cs-surface: var(--card);
+  --cs-accent: var(--accent);
+  --cs-accent-fg: var(--accent-foreground);
+  --cs-highlight: var(--accent);
+  --cs-link: var(--accent);
+  --cs-danger: var(--destructive);
+  --cs-deleted: var(--cs-status-deleted);
+  --cs-success: var(--cs-status-added);
+  --cs-warning: var(--cs-warning-text);
+  --cs-font-sans: var(--wc-sans);
+  --cs-sidebar-fg: var(--cs-sidebar-text);
+  --cs-focus-ring: var(--ring);
+  --cs-border-control: var(--input);
+  position: relative;
   flex: 0 0 auto;
   border-top: 1px solid var(--wc-border);
   background: var(--wc-inset);
@@ -281,10 +302,10 @@
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 14%, transparent);
 }
 .wc-compose__who {
-  font-size: 10.5px;
+  font-size: 11px;
   font-family: var(--wc-mono);
   letter-spacing: 0.08em;
-  color: var(--wc-faint-fg);
+  color: var(--wc-muted-fg);
 }
 .wc-compose__who b {
   color: var(--wc-accent);
@@ -316,15 +337,19 @@
   gap: 10px;
 }
 .wc-compose__hint {
-  font-size: 10.5px;
+  font-size: 11px;
   font-family: var(--wc-mono);
-  color: var(--wc-faint-fg);
+  color: var(--wc-muted-fg);
   display: inline-flex;
   gap: 10px;
+  white-space: nowrap;
+}
+.wc-compose[data-narrow] .wc-compose__hint {
+  display: none;
 }
 .wc-compose__hint kbd {
   font-family: var(--wc-mono);
-  font-size: 10px;
+  font-size: 11px;
   padding: 1px 4px;
   border: 1px solid var(--wc-border);
   border-bottom-width: 2px;
@@ -333,9 +358,13 @@
   color: var(--wc-muted-fg);
 }
 .wc-compose__error {
-  color: var(--wc-warning);
+  /* The warning text tokens reach AA on the composer in both themes; --wc-warning doesn't in light. */
+  color: var(--cs-warning-text);
   font-size: 11.5px;
   font-family: var(--wc-mono);
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow-wrap: anywhere;
 }
 .wc-compose__send {
   margin-left: auto;
@@ -360,6 +389,82 @@
 .wc-compose__send:not(:disabled):hover {
   transform: translateY(-1px);
   box-shadow: 0 8px 22px -14px color-mix(in oklab, var(--wc-accent) 90%, black);
+}
+
+/* ───────── GIF button, picker and stage ───────── */
+.wc-gif-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  margin-left: -4px;
+  padding: 0;
+  border-radius: var(--wc-radius-sm);
+  color: var(--wc-muted-fg);
+}
+.wc-gif-btn:not(:disabled):hover {
+  background: var(--wc-hover);
+  color: var(--wc-fg);
+}
+.wc-gif-btn[aria-expanded="true"] {
+  background: color-mix(in oklab, var(--wc-accent) 16%, transparent);
+  color: var(--wc-accent);
+}
+.wc-gif-btn:focus-visible {
+  outline: 2px solid var(--wc-accent);
+  outline-offset: 2px;
+}
+.wc-gif-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.wc-gif-btn svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+.wc-gif-btn svg text {
+  fill: currentColor;
+  stroke: none;
+  font: 800 8px var(--wc-sans);
+  letter-spacing: 0.01em;
+}
+/* The popover's box: the composer's full height from the field's left edge, at most 400 px
+   wide, so the kit's picker sits just above the composer's top border. */
+.wc-gif-anchor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: min(400px, calc(100% - 24px));
+  pointer-events: none;
+}
+.wc-gif-anchor .cs-gif.gp {
+  left: 0;
+  right: 0;
+  pointer-events: auto;
+}
+.wc-gif-stage .gs {
+  margin-bottom: 2px;
+}
+/* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
+   data-gif-sheet) shows the picker over the whole chat, so no host clips it. */
+.wc[data-gif-sheet] {
+  position: relative;
+}
+.wc[data-gif-sheet] .wc-compose,
+.wc[data-gif-sheet] .wc-gif-anchor {
+  position: static;
+}
+.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp {
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-height: none;
+  border-radius: 0;
 }
 
 /* ───────── Archive banner ───────── */
