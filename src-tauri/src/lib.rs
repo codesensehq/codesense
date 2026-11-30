@@ -463,9 +463,12 @@ pub fn run() {
     // item id as payload, to the focused window alone (`windows::focus`);
     // the frontend dispatches via the shared action registry.
     // The menu itself goes in from `.setup()` (`menu::install_startup_menu`), so its Window
-    // submenu becomes the app's windows menu.
+    // submenu becomes the app's windows menu. Tauri's default menu stays off, so a failed
+    // install leaves no menu whose items reach nothing.
     #[cfg(target_os = "macos")]
-    let builder = builder.on_menu_event(menu::on_event);
+    let builder = builder
+        .enable_macos_default_menu(false)
+        .on_menu_event(menu::on_event);
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
