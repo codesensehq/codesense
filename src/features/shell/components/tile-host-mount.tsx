@@ -73,6 +73,7 @@ import {
   useViewerStore,
 } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
+import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -343,6 +344,8 @@ export function useTilesFlag(): boolean | null {
       const enabled = await tilesEnabled();
       // The frame checks read the same flag; they have it before any tile frame exists.
       if (enabled) await readTileFlag();
+      // And the tile keys: no key reaches a tile before they know the flag.
+      if (enabled) await readTileKeysFlag();
       // A tile's terminals leave the strip and tray only while tiles are on.
       if (enabled) applyLayout({ kind: "tiles", on: true });
       ready = { boot, on: enabled };

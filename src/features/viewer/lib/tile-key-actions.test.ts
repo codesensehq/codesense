@@ -1,0 +1,480 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tile keys over the real store: each moves focus or tabs in the tree the tile host shows,
+ * commits once and records once for undo; with the flag off, or no tile on screen, none of them
+ * handles its key and today's action runs. Only the group-file write and the flag read are faked.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+
+const backend = vi.hoisted(() => ({ tiles: true }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+  getTilesEnabled: vi.fn(async () => backend.tiles),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: client.saveLayout,
+}));
+const status = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock("@/shared/stores/status-line-store", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/status-line-store")>()),
+  postStatusLine: status.post,
+}));
+
+import {
+  selectForegroundTileRoot,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useOrgStore } from "@/shared/stores/org-store";
+
+import {
+  CLOSED_TILES_KEPT,
+  closeFocusedTab,
+  commitTileLayout,
+  focusedTileOf,
+  focusTileToward,
+  layoutUndoKeyOf,
+  moveFocusedTabToward,
+  pickFocusedTab,
+  readTileKeysFlag,
+  reopenLastClosed,
+  resetTileKeysForTests,
+  shiftFocusedTab,
+  stepFocusedTab,
+} from "./tile-key-actions";
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const KEY = `foreground:${TEAM}`;
+const BOARD = "doc:acme:default/board.html";
+const NOTES = "doc:acme:default/notes.md";
+const PLAN = "doc:acme:default/plan.md";
+const AGENT = "agent:acme:default/dev";
+const SHELL = "term-1";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const s = () => useViewerStore.getState();
+const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+const settle = () => new Promise((r) => setTimeout(r));
+/** A workspace, the board tile holding the notes too, and the plan tile. */
+const TREE: MosaicNode = {
+  kind: "split",
+  axis: "row",
+  sizes: [40, 30, 30],
+  children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
+};
+
+const tree = () => selectForegroundTileRoot(s(), TEAM);
+const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+const focused = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM).focused;
+
+/** Puts keyboard focus in `cell`'s tile frame, as a click on its tab bar does. */
+function focusIn(cell: string) {
+  document.body.replaceChildren();
+  const frame = document.createElement("div");
+  frame.dataset.tileFrame = cell;
+  const tab = frame.appendChild(document.createElement("button"));
+  document.body.append(frame);
+  tab.focus();
+}
+
+/** Draws the tiles as the host does: a body per tab, only the shown one visible, each with its
+ *  cell's own frame and tab bar. `focus` puts keyboard focus on that cell's shown tab. */
+function draw(focus?: string) {
+  document.body.replaceChildren();
+  for (const cell of leafWorkspaceIds(tree())) {
+    const { keys, active } = tabsOf(cells(), cell);
+    for (const key of keys) {
+      const body = document.body.appendChild(document.createElement("div"));
+      body.dataset.tileBody = key;
+      body.dataset.tileShown = String(key === active);
+      const frame = body.appendChild(document.createElement("div"));
+      frame.dataset.tileFrame = cell;
+      for (const tabKey of keys) {
+        const tab = frame.appendChild(document.createElement("button"));
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-selected", String(tabKey === active));
+      }
+    }
+  }
+  if (focus) shownTab(focus)?.focus();
+}
+
+const shownTab = (cell: string) =>
+  queryShown(`[data-tile-shown="true"] [data-tile-frame="${cell}"] [aria-selected="true"]`);
+/** Waits out the frames a focus move takes to find a tile that has just rendered. */
+async function frames() {
+  for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
+}
+/** The cell and the tab body that hold keyboard focus. */
+function domFocus(): [string | undefined, string | undefined] {
+  const active = document.activeElement;
+  return [
+    active?.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame,
+    active?.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody,
+  ];
+}
+
+function seed(root: MosaicNode = TREE, focus: string | null = BOARD) {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [ws("w1")] },
+    activeWorkspace: { [TEAM]: "w1" },
+    foregroundLayout: { [TEAM]: { preset: "custom", root } } as never,
+    foregroundLayoutByRail: {},
+  });
+  useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  refetchTestLayout();
+  useTileCellTabs.setState({ byTeam: {} });
+  useTileCellTabs
+    .getState()
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES], active: NOTES }]]));
+  useTileFocus.setState({ byTeam: {} });
+  if (focus) useTileFocus.getState().focusTile(TEAM, focus);
+  client.saveLayout.mockClear();
+  status.post.mockClear();
+}
+
+beforeEach(async () => {
+  backend.tiles = true;
+  resetTilesEnabledForTests();
+  resetTileKeysForTests();
+  resetLayoutUndoForTests();
+  s().applyLayout({ kind: "tiles", on: true });
+  await readTileKeysFlag();
+});
+afterEach(() => {
+  document.body.replaceChildren();
+  vi.restoreAllMocks();
+});
+
+describe("with the flag off, or no tile on screen", () => {
+  it("no tile key handles its key, so today's action runs", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    expect(focusTileToward("left")).toBe(false);
+    expect(stepFocusedTab("next")).toBe(false);
+    expect(closeFocusedTab()).toBe(false);
+    expect(reopenLastClosed()).toBe(false);
+    expect(cells().get(BOARD)?.active).toBe(NOTES);
+  });
+
+  it("a tree of workspaces alone keeps today's keys", () => {
+    seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
+    expect(focusTileToward("right")).toBe(false);
+  });
+
+  it("a workspace's own tabs are not tile tabs", () => {
+    seed(TREE, "w1");
+    expect(stepFocusedTab("next")).toBe(false);
+    expect(focusTileToward("right")).toBe(true);
+    expect(focused()).toBe(BOARD);
+  });
+});
+
+describe("focus moves", () => {
+  it("to the tile beside, and nowhere at an edge", () => {
+    seed();
+    expect(focusTileToward("right")).toBe(true);
+    expect(focused()).toBe(PLAN);
+    expect(focusTileToward("right")).toBe(true);
+    expect(focused()).toBe(PLAN);
+    expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("tabs move", () => {
+  it("into the tile beside, focus following, and records once", () => {
+    seed();
+    expect(moveFocusedTabToward("right")).toBe(true);
+    expect(cells().get(BOARD)?.keys ?? [BOARD]).toEqual([BOARD]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, NOTES], active: NOTES });
+    expect(focused()).toBe(PLAN);
+    expect(nextLayoutUndo(KEY)?.after.tabs[PLAN]).toEqual([PLAN, NOTES]);
+  });
+
+  it("off into a tile of their own when no tile is that way", () => {
+    seed(TREE, PLAN);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[PLAN, { keys: [PLAN, NOTES], active: NOTES }]]));
+    expect(moveFocusedTabToward("right")).toBe(true);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, NOTES]);
+    expect(focused()).toBe(NOTES);
+    expect(client.saveLayout.mock.calls.at(-1)?.[2]).toEqual({ gesture: "tile.joinSplit" });
+  });
+
+  it("never into a workspace", () => {
+    seed();
+    expect(focusTileToward("left")).toBe(true);
+    seed();
+    expect(moveFocusedTabToward("left")).toBe(true);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+});
+
+describe("keyboard focus", () => {
+  it("lands on the shown tab's frame, not the tile's first one", async () => {
+    seed(TREE, PLAN);
+    // The board shows its second tab, so its first frame is a hidden body's.
+    draw(PLAN);
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(domFocus()).toEqual([BOARD, NOTES]);
+  });
+
+  it("never lands in a warm team hidden behind this one", async () => {
+    seed(TREE, PLAN);
+    draw(PLAN);
+    // A hidden team's tiles first in the document, the same keys as this team's.
+    const hidden = document.createElement("div");
+    hidden.style.display = "none";
+    hidden.append(...[...document.body.children].map((child) => child.cloneNode(true)));
+    document.body.prepend(hidden);
+    shownTab(PLAN)?.focus();
+    expect(focusTileToward("left")).toBe(true);
+    await frames();
+    expect(domFocus()).toEqual([BOARD, NOTES]);
+    expect(hidden.contains(document.activeElement)).toBe(false);
+  });
+
+  it("follows the tab that pick and step show", async () => {
+    seed();
+    draw(BOARD);
+    expect(pickFocusedTab(1)).toBe(true);
+    draw();
+    await frames();
+    expect(domFocus()).toEqual([BOARD, BOARD]);
+    expect(stepFocusedTab("next")).toBe(true);
+    draw();
+    await frames();
+    expect(domFocus()).toEqual([BOARD, NOTES]);
+  });
+
+  it("reaches a tile split off once it renders, so the next key acts on it", async () => {
+    seed(TREE, PLAN);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[PLAN, { keys: [PLAN, NOTES], active: NOTES }]]));
+    draw(PLAN);
+    expect(moveFocusedTabToward("right")).toBe(true);
+    draw();
+    await frames();
+    expect(domFocus()[0]).toBe(NOTES);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+  });
+});
+
+describe("the surface other tile ops build on", () => {
+  it("names the tile the keys act on: keyboard focus first, then the focus store", () => {
+    seed();
+    expect(focusedTileOf(TEAM)).toBe(BOARD);
+    focusIn(PLAN);
+    expect(focusedTileOf(TEAM)).toBe(PLAN);
+    useViewerStore.setState({ foregroundLayout: {} as never });
+    refetchTestLayout();
+    expect(focusedTileOf(TEAM)).toBeNull();
+  });
+
+  it("commits a layout once and records it under the layout undo key", () => {
+    seed();
+    expect(layoutUndoKeyOf(TEAM)).toBe(KEY);
+    const next = {
+      tree: tree(),
+      cells: new Map([[BOARD, { keys: [NOTES, BOARD], active: NOTES }]]),
+    };
+    expect(commitTileLayout(TEAM, next, { gesture: "tab.reorder" })).toBe(true);
+    expect(cells().get(BOARD)?.keys).toEqual([NOTES, BOARD]);
+    expect(nextLayoutUndo(layoutUndoKeyOf(TEAM))?.after.tabs[BOARD]).toEqual([NOTES, BOARD]);
+    expect(
+      commitTileLayout(TEAM, { tree: tree(), cells: cells() }, { gesture: "tab.reorder" }),
+    ).toBe(false);
+  });
+});
+
+describe("tab keys in the focused tile", () => {
+  it("pick and step show a tab and record nothing", () => {
+    seed();
+    expect(pickFocusedTab(1)).toBe(true);
+    expect(cells().get(BOARD)?.active).toBe(BOARD);
+    expect(stepFocusedTab("prev")).toBe(true);
+    expect(cells().get(BOARD)?.active).toBe(NOTES);
+    expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+
+  it("shift reorders the shown tab and records it", () => {
+    seed();
+    expect(shiftFocusedTab(-1)).toBe(true);
+    expect(cells().get(BOARD)?.keys).toEqual([NOTES, BOARD]);
+    expect(nextLayoutUndo(KEY)?.before.tabs[BOARD]).toEqual([BOARD, NOTES]);
+  });
+});
+
+describe("close and reopen", () => {
+  it("closes the shown tab, and reopens it at its place", async () => {
+    seed();
+    focusIn(BOARD);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(status.post).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringMatching(/^Reopened .* where it was/) }),
+    );
+  });
+
+  it("closes the tile with its last tab, and reopens it where it was", async () => {
+    seed(TREE, PLAN);
+    focusIn(PLAN);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    // The board beside takes the plan's space and focus; the workspace keeps its size.
+    expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
+    expect(focused()).toBe(BOARD);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { gesture: "tile.closeKey" },
+      { op: "close", leafId: PLAN },
+    ]);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(focused()).toBe(PLAN);
+    expect(status.post.mock.calls.at(-1)?.[0].text).toMatch(/where it was, right of /);
+  });
+
+  it("leaves ⌘W to today's close when keyboard focus is not in the tile", () => {
+    seed();
+    expect(closeFocusedTab()).toBe(false);
+    focusIn(PLAN);
+    useTileFocus.getState().focusTile(TEAM, BOARD);
+    expect(closeFocusedTab()).toBe(true);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+  });
+
+  it("changes nothing when a close check refuses", async () => {
+    seed();
+    focusIn(BOARD);
+    const off = registerBeforeClose(() => ({ closed: false, reason: "cancelled", fix: "" }));
+    try {
+      expect(closeFocusedTab()).toBe(true);
+      await settle();
+    } finally {
+      off();
+    }
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(nextLayoutUndo(KEY)).toBeNull();
+    expect(reopenLastClosed()).toBe(false);
+  });
+
+  it("closes an agent's last tab as any tile closes: the neighbour takes the space and focus", async () => {
+    const four: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      sizes: [10, 30, 20, 40],
+      children: [leaf("w1"), leaf(BOARD), leaf(AGENT), leaf(PLAN)],
+    };
+    seed(four, AGENT);
+    draw(AGENT);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    expect(tree()).toEqual({
+      ...four,
+      sizes: [10, 50, 40],
+      children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
+    });
+    expect(focused()).toBe(BOARD);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { gesture: "tile.closeKey" },
+      { op: "close", leafId: AGENT },
+    ]);
+    expect(nextLayoutUndo(KEY)?.before.tree).toEqual(four);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tree()).toEqual(four);
+    expect(focused()).toBe(AGENT);
+    expect(status.post.mock.calls.at(-1)?.[0].text).toMatch(/ where it was/);
+  });
+
+  it("reopens an agent tab its tile was named for, under the tile's new name", async () => {
+    seed({ ...TREE, children: [leaf("w1"), leaf(BOARD), leaf(AGENT)] }, AGENT);
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[AGENT, { keys: [AGENT, PLAN], active: AGENT }]]));
+    draw(AGENT);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    // The tile is named for the tab it shows next.
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN]);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain(AGENT);
+  });
+
+  it("keeps a shell's tab when its close check refuses", async () => {
+    seed();
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL], active: SHELL }]]));
+    draw(BOARD);
+    const off = registerBeforeClose(() => ({ closed: false, reason: "cancelled", fix: "" }));
+    try {
+      expect(closeFocusedTab()).toBe(true);
+      await settle();
+    } finally {
+      off();
+    }
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, SHELL]);
+    expect(tree()).toEqual(TREE);
+    expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+
+  it("remembers the last closes only, oldest dropped first", async () => {
+    seed();
+    focusIn(BOARD);
+    for (let i = 0; i <= CLOSED_TILES_KEPT; i++) {
+      useTileCellTabs
+        .getState()
+        .update(
+          TEAM,
+          () =>
+            new Map([
+              [
+                BOARD,
+                { keys: [BOARD, `doc:acme:default/${i}.md`], active: `doc:acme:default/${i}.md` },
+              ],
+            ]),
+        );
+      closeFocusedTab();
+      await settle();
+    }
+    let reopened = 0;
+    while (reopenLastClosed()) {
+      reopened++;
+      useTileCellTabs.getState().update(TEAM, () => new Map());
+    }
+    expect(reopened).toBe(CLOSED_TILES_KEPT);
+  });
+});

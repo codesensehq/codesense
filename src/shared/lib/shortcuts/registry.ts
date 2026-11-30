@@ -50,6 +50,15 @@ import {
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
+  focusTileToward,
+  moveFocusedTabToward,
+  pickFocusedTab,
+  reopenLastClosed,
+  shiftFocusedTab,
+  stepFocusedTab,
+  tileKeysOn,
+} from "@/features/viewer/lib/tile-key-actions";
+import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
   revealCollapsedTerminal,
@@ -138,6 +147,9 @@ const FOCUS_PANE_DIRECTIONS = [
 /** The id of a directional pane-focus action — the single owner of the id
  *  format, shared by the action generator and the nav-axis grouping below. */
 const focusPaneActionId = (dir: string): string => `viewer.focus-pane-${dir}`;
+
+/** The id of a move of the focused tile's tab toward a side. */
+const moveTileTabActionId = (dir: string): string => `viewer.move-tab-${dir}`;
 
 /**
  * SW-EW-46 (D6): resolve the `(activePaneId, switchFn)` that drives directional
@@ -821,6 +833,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+]",
     scope: "workspace",
     run: () => {
+      // With tiles on, the focused tile's tabs.
+      if (stepFocusedTab("next")) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       if (useViewerStore.getState().cycleTerminalTab(teamKey, "next"))
@@ -835,6 +849,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+[",
     scope: "workspace",
     run: () => {
+      // With tiles on, the focused tile's tabs.
+      if (stepFocusedTab("prev")) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
       if (useViewerStore.getState().cycleTerminalTab(teamKey, "prev"))
@@ -888,6 +904,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       defaultKeystroke: `CmdOrCtrl+Alt+${arrow}`,
       scope: "workspace",
       run: () => {
+        // With tiles on, focus moves between the tiles.
+        if (focusTileToward(dir)) return;
         const { teamKey, workspace } = getActiveWorkspaceContext();
         if (!workspace) return;
         // SW-EW-46 (D6): the panes are the tab-grid CELLS when the expanded
@@ -899,6 +917,44 @@ const shortcutActions: readonly ShortcutAction[] = [
       },
     }),
   ),
+  // ⌥⇧⌘+arrow: the focused tile's shown tab joins the tile that way, or splits off into a tile
+  // of its own. Tiles on only.
+  ...FOCUS_PANE_DIRECTIONS.map(
+    ({ dir, arrow, label }): ShortcutAction => ({
+      id: moveTileTabActionId(dir),
+      label: `Move Tab ${label}`,
+      menuPath: ["Go", `Move Tab ${label}`],
+      defaultKeystroke: `CmdOrCtrl+Alt+Shift+${arrow}`,
+      scope: "workspace",
+      available: tileKeysOn,
+      run: () => {
+        moveFocusedTabToward(dir);
+      },
+    }),
+  ),
+  // ⌥⇧⌘, and ⌥⇧⌘.: the focused tile's shown tab one place left or right in its bar.
+  {
+    id: "viewer.move-tab-earlier",
+    label: "Move Tab Earlier in Bar",
+    menuPath: ["Go", "Move Tab Earlier in Bar"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+,",
+    scope: "workspace",
+    available: tileKeysOn,
+    run: () => {
+      shiftFocusedTab(-1);
+    },
+  },
+  {
+    id: "viewer.move-tab-later",
+    label: "Move Tab Later in Bar",
+    menuPath: ["Go", "Move Tab Later in Bar"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+.",
+    scope: "workspace",
+    available: tileKeysOn,
+    run: () => {
+      shiftFocusedTab(1);
+    },
+  },
   {
     id: "viewer.jump-root-workspace",
     label: "Jump to Root Workspace",
@@ -1130,6 +1186,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "CmdOrCtrl+Shift+T",
     scope: "team",
     run: () => {
+      // With tiles on, what closed last in this workspace or group comes back where it was.
+      if (reopenLastClosed()) return;
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       if (!reopenClosedTab(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
@@ -1185,6 +1243,8 @@ const shortcutActions: readonly ShortcutAction[] = [
       defaultKeystroke: `CmdOrCtrl+Alt+${n}`,
       scope: "workspace",
       run: () => {
+        // With tiles on, the focused tile's tab N.
+        if (pickFocusedTab(n)) return;
         const { teamKey, workspace } = getActiveWorkspaceContext();
         if (!workspace) return;
         if (!jumpToTerminalTab(teamKey, n)) flashBlockedNavForWorkspace(workspace.id, "pulse");
@@ -1256,6 +1316,16 @@ export const NAV_AXES: readonly NavAxis[] = [
   {
     label: "Pane Focus",
     actionIds: FOCUS_PANE_DIRECTIONS.map((d) => focusPaneActionId(d.dir)),
+  },
+  {
+    label: "Tile Tab",
+    actionIds: [
+      ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileTabActionId(d.dir)),
+      "viewer.move-tab-earlier",
+      "viewer.move-tab-later",
+    ],
+    // Tiles on only: no native menu item to show with the flag off.
+    inNativeMenu: false,
   },
   {
     label: "Workspace Position",

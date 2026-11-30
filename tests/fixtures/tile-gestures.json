@@ -46,48 +46,42 @@
     "gesture": "Reopen a closed tile",
     "verb": "tile_open",
     "owner": "read-and-open",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.focusArrow",
     "gesture": "Move focus with an arrow key",
     "verb": "tile_focus",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.joinSplit",
     "gesture": "Join or split tiles from the keyboard",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tab.pick",
     "gesture": "Pick a tab",
     "verb": "tile_focus",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tab.reorder",
     "gesture": "Reorder tabs from the keyboard",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.closeKey",
     "gesture": "Close the focused tile with ⌘W",
     "verb": "tile_close",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "tile-keys"
+    "pending": true
   },
   {
     "id": "tile.dragJoin",

@@ -59,5 +59,9 @@
   {
     "file": "src/shared/stores/window-pins.ts",
     "what": "reads and writes a window's pins through window_pins_read and window_pins_write"
+  },
+  {
+    "file": "src/features/viewer/lib/tile-key-actions.ts",
+    "what": "runs the tile keys on the tile tree and cell tabs, records each change for layout undo and remembers closes for reopen"
   }
 ]
