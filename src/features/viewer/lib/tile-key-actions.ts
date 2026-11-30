@@ -169,6 +169,19 @@ export function focusedTabTileOf(teamKey = getActiveTeamKey()): string | null {
   return focusedTile(scopeOf(teamKey));
 }
 
+/** The tile with tabs of its own that an action run from outside the tiles (the command palette)
+ *  acts on: the focused one, else the newest focused before focus left the tiles that is still
+ *  such a tile. Null with the flag off, no tile on screen, or no such tile focused yet. */
+export function actingTabTileOf(teamKey = getActiveTeamKey()): string | null {
+  const scope = scopeOf(teamKey);
+  if (!scope) return null;
+  const focused = focusedTile(scope);
+  if (focused) return focused;
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scope.teamKey);
+  return recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
+}
+
 /** The cell of the tile frame or body that holds keyboard focus, or null. */
 function focusedCellInDom(cells: TileLayout["cells"]): string | null {
   const active = typeof document === "undefined" ? null : document.activeElement;

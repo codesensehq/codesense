@@ -94,6 +94,9 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.move-tab-down",
   "viewer.move-tab-earlier",
   "viewer.move-tab-later",
+  "viewer.split-tile-tab-right",
+  "viewer.split-tile-tab-down",
+  "viewer.move-tile-tab-to",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
 /** Workspace actions on the active viewer document, which Settings is not. */

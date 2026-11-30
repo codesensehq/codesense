@@ -61,6 +61,10 @@ import {
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
+import {
+  takeTileTabMenuRequest,
+  useTileTabMenuRequest,
+} from "@/features/viewer/lib/tile-tab-menu-request";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
@@ -243,6 +247,23 @@ export function TileTabBar({
     return useTabRenameRequestStore.subscribe(take);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `startRename` reads this render's props
   }, [tabKeys, takesRenames]);
+  // A tab menu request (the palette's Move Tab to…) for a tab of this bar opens that tab's menu
+  // under it, once.
+  const takesMenus = !!menuOf;
+  useEffect(() => {
+    if (!takesMenus) return;
+    const keys = new Set(tabKeys.split("\n"));
+    const take = () => {
+      const key = takeTileTabMenuRequest(keys);
+      if (key === null) return;
+      const pill = pillRefs.current[tabs.findIndex((t) => t.key === key)];
+      const rect = pill?.getBoundingClientRect();
+      openTabMenu(key, rect?.left ?? 0, rect?.bottom ?? 0);
+    };
+    take();
+    return useTileTabMenuRequest.subscribe(take);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the keys and the flag are the trigger; `openTabMenu` reads this render's props
+  }, [tabKeys, takesMenus]);
   // A menu closing hands focus back to what opened it, unless one of its rows asked for a rename:
   // that edit opens now and takes focus.
   const menuOpenRef = useRef(false);
