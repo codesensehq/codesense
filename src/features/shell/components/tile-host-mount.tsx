@@ -67,6 +67,7 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
@@ -74,6 +75,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -397,7 +399,11 @@ function ActiveTeamHost({
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
-  const { view: tabs, reportBadge } = useCellTabs(teamKey);
+  const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // Keyboard focus in a tile focuses it; its frames draw the focus edge.
+  useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
+  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
   const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),

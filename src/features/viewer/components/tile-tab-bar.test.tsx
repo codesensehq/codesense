@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { tabBarFit } from "@/shared/tiling/size-class";
 import { TileHost, type TileBodyContext } from "@/shared/tiling/tile-host";
-import { bodyCounts, FakeBody, leaf } from "@/shared/tiling/tile-host.test-util";
+import { bodyCounts, FakeBody, leaf, row } from "@/shared/tiling/tile-host.test-util";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -278,6 +280,18 @@ describe("TileTabBar in a narrow tile", () => {
   });
 });
 
+/** What `styles/tile-focus.css` declares for `prop` on `el`: the last rule that matches, its rules
+ *  being written in the order they override (jsdom's computed style drops `var()`). */
+function declared(el: Element, prop: string): string | undefined {
+  const css = readFileSync("src/styles/tile-focus.css", "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
+  let value: string | undefined;
+  for (const [, selector, body] of css.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+    const at = body.match(new RegExp(`(?:^|;)\\s*${prop}:\\s*([^;]+)`));
+    if (at && el.matches(selector.trim())) value = at[1].trim();
+  }
+  return value;
+}
+
 describe("TileTabFrame in the tile host", () => {
   const counts = bodyCounts();
   const renderBody = (key: string, context: TileBodyContext) => (
@@ -285,17 +299,26 @@ describe("TileTabFrame in the tile host", () => {
   );
   const SHELL = "tab_7F3e";
 
-  function Window({ cells }: { cells: CellTabsMap }) {
+  function Window({
+    cells,
+    node = leaf(DOC.key),
+    focused,
+  }: {
+    cells: CellTabsMap;
+    node?: MosaicNode;
+    focused?: string | null;
+  }) {
     const view: TileTabsView = {
       cells,
       describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
       onSelect: vi.fn(),
       onClose: vi.fn(),
+      focused,
     };
     return (
       <TileTabsContext.Provider value={view}>
         <TileHost
-          node={leaf(DOC.key)}
+          node={node}
           renderBody={renderBody}
           wrapBody={TileTabFrame}
           cellTabs={cells}
@@ -345,5 +368,33 @@ describe("TileTabFrame in the tile host", () => {
     const all = [...document.querySelectorAll("[id]")].map((el) => el.id);
     expect(new Set(all).size).toBe(all.length);
     expect(ids.size).toBe(2);
+  });
+
+  it("marks the focused tile's frames only, and its selected tab alone takes the accent", () => {
+    const NOTES = "doc:acme:core/notes.md";
+    const cells = openTab(new Map(), DOC.key, SHELL);
+    const view = render(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />);
+    const frameOf = (key: string) =>
+      screen.getByTestId(`body-${key}`).closest("[data-tile-frame]") as HTMLElement;
+    // Every frame of the focused cell says so; no frame of another cell does.
+    // The board's cell shows the shell, its first tab never drawn.
+    expect(frameOf(SHELL).dataset.tileFrame).toBe(DOC.key);
+    expect(frameOf(NOTES).hasAttribute("data-tile-focused")).toBe(true);
+    expect(frameOf(SHELL).hasAttribute("data-tile-focused")).toBe(false);
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={DOC.key} />));
+    expect(frameOf(SHELL).hasAttribute("data-tile-focused")).toBe(true);
+    expect(frameOf(NOTES).hasAttribute("data-tile-focused")).toBe(false);
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={null} />));
+    expect(document.querySelectorAll("[data-tile-focused]")).toHaveLength(0);
+
+    // The stylesheet: the focused tile's selected tab is underlined in the focus colour and its
+    // bar tinted with it; every other tile's selected tab is underlined in grey.
+    act(() => view.rerender(<Window cells={cells} node={row(DOC.key, NOTES)} focused={NOTES} />));
+    const tab = (key: string) => within(frameOf(key)).getByRole("tab", { selected: true });
+    const bar = (key: string) => within(frameOf(key)).getByTestId("tile-tab-bar");
+    expect(declared(tab(NOTES), "box-shadow")).toBe("inset 0 -2px 0 var(--ring)");
+    expect(declared(tab(SHELL), "box-shadow")).toBe("inset 0 -2px 0 var(--muted-foreground)");
+    expect(declared(bar(NOTES), "background-color")).toContain("var(--ring)");
+    expect(declared(bar(SHELL), "background-color")).toBeUndefined();
   });
 });

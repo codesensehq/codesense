@@ -29,6 +29,8 @@ export interface TileTabsView {
   identityOf?(key: string): ReactNode;
   /** A tab's menu items, by its key: ⋯ shows the active tab's, a right-click any tab's. */
   menuOf?(key: string): ReactNode;
+  /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
+  focused?: string | null;
 }
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
@@ -50,7 +52,11 @@ export function TileTabFrame({ tileKey, children }: { tileKey: string; children:
   const tabs = tabsOf(view.cells, cell);
   const { onReorder, onNewTab } = view;
   return (
-    <div data-tile-frame={cell} className="flex h-full w-full flex-col">
+    <div
+      data-tile-frame={cell}
+      data-tile-focused={view.focused === cell ? "" : undefined}
+      className="cs-tile-frame flex h-full w-full flex-col"
+    >
       <TileTabBar
         tabs={tabs.keys.map((key) => view.describe(key))}
         activeKey={tabs.active}
