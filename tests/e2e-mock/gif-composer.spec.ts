@@ -30,6 +30,8 @@ const SHEETS: Array<[number, number]> = [
   [540, 400],
 ];
 const POPOVER: [number, number] = [540, 460];
+// Tall enough for the popover above a composer with a GIF staged.
+const STAGED_POPOVER: [number, number] = [540, 640];
 
 async function open(page: Page, o: Open = {}) {
   const [w, h] = [o.w ?? INBOX[0], o.h ?? INBOX[1]];
@@ -80,6 +82,32 @@ async function stage(page: Page) {
 }
 const shot = (page: Page, name: string) =>
   page.getByTestId("gif-host").screenshot({ path: join(SHOTS, `${name}.png`) });
+
+/** The open picker and its search box lie inside the chat. */
+async function fits(page: Page) {
+  const wc = await box(chat(page));
+  within(await box(picker(page)), wc);
+  within(await box(page.locator(".gp-input")), wc);
+}
+
+/** The chat's accent tokens and the picker's, resolved to computed colours on the composer. */
+const colours = (page: Page) =>
+  page.getByTestId("workspace-chat-compose").evaluate((form) => {
+    const probe = (value: string) => {
+      const el = document.createElement("span");
+      el.style.color = value;
+      form.append(el);
+      const c = getComputedStyle(el).color;
+      el.remove();
+      return c;
+    };
+    return {
+      wcAccent: probe("var(--wc-accent)"),
+      wcAccentFg: probe("var(--wc-accent-fg)"),
+      csAccent: probe("var(--cs-accent)"),
+      accentTint: probe("color-mix(in oklab, var(--wc-accent) 16%, transparent)"),
+    };
+  });
 
 /** `inner` lies inside `outer`, to half a pixel. */
 function within(
@@ -257,7 +285,166 @@ for (const theme of ["light", "dark"] as const) {
         expect(pop.width).toBeCloseTo(Math.min(400, wc.width - 24), 0);
         await shot(page, `${host}-${POPOVER[0]}x${POPOVER[1]}-popover-${theme}`);
       });
+
+      test(`${host} ${POPOVER[0]} × ${POPOVER[1]} with a GIF staged: Replace GIF opens a sheet (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: POPOVER[0], h: POPOVER[1], theme });
+        await stage(page);
+        await page.getByTestId("workspace-chat-gif").click();
+        await expect(picker(page)).toBeVisible();
+        await search(page);
+        await expect(chat(page)).toHaveAttribute("data-gif-sheet", "");
+        await fits(page);
+        await shot(page, `${host}-${POPOVER[0]}x${POPOVER[1]}-staged-sheet-${theme}`);
+      });
+
+      test(`${host} ${STAGED_POPOVER[0]} × ${STAGED_POPOVER[1]} with a GIF staged: Replace GIF opens a popover inside the chat (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: STAGED_POPOVER[0], h: STAGED_POPOVER[1], theme });
+        await stage(page);
+        await page.getByTestId("workspace-chat-gif").click();
+        await expect(picker(page)).toBeVisible();
+        await search(page);
+        expect(await chat(page).getAttribute("data-gif-sheet")).toBeNull();
+        await fits(page);
+        await shot(
+          page,
+          `${host}-${STAGED_POPOVER[0]}x${STAGED_POPOVER[1]}-staged-popover-${theme}`,
+        );
+      });
+
+      test(`${host} ${POPOVER[0]} × ${POPOVER[1]} with a long draft or a send error: the picker fits (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: POPOVER[0], h: POPOVER[1], theme, fail: true });
+        const draft = page.getByLabel("Compose message");
+        await draft.fill(Array.from({ length: 9 }, (_, i) => `line ${i + 1}`).join("\n"));
+        await openPicker(page);
+        // A 160 px draft leaves the popover no room above the composer.
+        await expect(chat(page)).toHaveAttribute("data-gif-sheet", "");
+        await fits(page);
+        await page.keyboard.press("Escape");
+        await draft.fill("hi");
+        await page.getByTestId("workspace-chat-send").click();
+        await expect(page.locator(".wc-compose__error")).toBeVisible();
+        await openPicker(page);
+        await fits(page);
+      });
     }
+
+    for (const state of ["consent", "results"] as const) {
+      test(`the sheet keeps Tab inside the picker, both ways, in its ${state} (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { w: 250, h: 250, theme, consent: state === "results" });
+        await openPicker(page);
+        if (state === "results") await search(page);
+        else await expect(page.getByRole("button", { name: "Allow search" })).toBeVisible();
+        await expect(chat(page)).toHaveAttribute("data-gif-sheet", "");
+        await expect(picker(page)).toHaveAttribute("aria-modal", "true");
+        for (const key of ["Tab", "Shift+Tab"]) {
+          const seen = new Set<number>();
+          for (let i = 0; i < 12; i++) {
+            await page.keyboard.press(key);
+            // The focused element's index in the picker, or -1 outside it.
+            const at = await picker(page).evaluate((el) =>
+              [...el.querySelectorAll("*")].indexOf(document.activeElement!),
+            );
+            expect(at, `${key} ${i}`).toBeGreaterThanOrEqual(0);
+            seen.add(at);
+          }
+          expect(seen.size, key).toBeGreaterThanOrEqual(3);
+        }
+      });
+    }
+
+    for (const host of ["inbox", "tile"] as const) {
+      test(`${host}: Send is filled, and the GIF button's pressed tint and focus ring are the chat's accent (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, theme });
+        const tokens = await colours(page);
+        // The chat's accent and the picker's are one colour.
+        expect(tokens.wcAccent).toBe(tokens.csAccent);
+        expect(tokens.wcAccent).not.toBe("rgba(0, 0, 0, 0)");
+        const gif = page.getByTestId("workspace-chat-gif");
+        const send = page.getByTestId("workspace-chat-send");
+        await page.getByLabel("Compose message").fill("hi");
+        expect(await send.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(
+          tokens.wcAccent,
+        );
+        expect(await send.evaluate((el) => getComputedStyle(el).color)).toBe(tokens.wcAccentFg);
+        await page.getByLabel("Compose message").focus();
+        for (let i = 0; i < 4 && !(await gif.evaluate((el) => el === document.activeElement)); i++)
+          await page.keyboard.press("Tab");
+        await expect(gif).toBeFocused();
+        const ring = await gif.evaluate((el) => {
+          const c = getComputedStyle(el);
+          return { style: c.outlineStyle, width: c.outlineWidth, color: c.outlineColor };
+        });
+        expect(ring).toEqual({ style: "solid", width: "2px", color: tokens.wcAccent });
+        await gif.click();
+        await expect(gif).toHaveAttribute("aria-expanded", "true");
+        const pressed = await gif.evaluate((el) => {
+          const c = getComputedStyle(el);
+          return { bg: c.backgroundColor, fg: c.color };
+        });
+        expect(pressed.fg).toBe(tokens.wcAccent);
+        expect(pressed.bg).toBe(tokens.accentTint);
+      });
+    }
+
+    test(`the GIF glyph's label clears its frame's stroke (${theme})`, async ({ page }) => {
+      await open(page, { theme });
+      const ink = await page.getByTestId("workspace-chat-gif").evaluate((btn) => {
+        const text = btn.querySelector("svg text")!;
+        const rect = btn.querySelector<SVGRectElement>("svg rect")!;
+        const ctx = document.createElement("canvas").getContext("2d")!;
+        const c = getComputedStyle(text);
+        ctx.font = `${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;
+        ctx.textAlign = "center";
+        const m = ctx.measureText("GIF");
+        const [x, y] = [Number(text.getAttribute("x")), Number(text.getAttribute("y"))];
+        const half = parseFloat(getComputedStyle(rect).strokeWidth) / 2;
+        const r = rect.getBBox();
+        // In the glyph's 24-unit viewBox: the ink's clearance inside the frame's stroke.
+        return {
+          size: parseFloat(c.fontSize),
+          left: x - m.actualBoundingBoxLeft - (r.x + half),
+          right: r.x + r.width - half - (x + m.actualBoundingBoxRight),
+          top: y - m.actualBoundingBoxAscent - (r.y + half),
+          bottom: r.y + r.height - half - (y + m.actualBoundingBoxDescent),
+        };
+      });
+      expect(ink.size).toBe(10);
+      for (const k of ["left", "right", "top", "bottom"] as const)
+        expect(ink[k], k).toBeGreaterThan(0.5);
+    });
+
+    test(`the GIF button's focus and pressed states, and a filled Send (${theme})`, async ({
+      page,
+    }) => {
+      await open(page, { theme });
+      const gif = page.getByTestId("workspace-chat-gif");
+      const send = page.getByTestId("workspace-chat-send");
+      await page.getByLabel("Compose message").fill("hi");
+      expect(await send.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe(
+        "rgba(0, 0, 0, 0)",
+      );
+      await page.getByLabel("Compose message").focus();
+      for (let i = 0; i < 4 && !(await gif.evaluate((el) => el === document.activeElement)); i++)
+        await page.keyboard.press("Tab");
+      await expect(gif).toBeFocused();
+      await expect(gif).toHaveAttribute("aria-expanded", "false");
+      await shot(page, `inbox-gif-focused-${theme}`);
+      await gif.click();
+      await expect(gif).toHaveAttribute("aria-expanded", "true");
+      // The pressed state, without the focus ring: focus is on the picker's search.
+      await expect(page.locator(".gp-input")).toBeFocused();
+      await shot(page, `inbox-gif-pressed-${theme}`);
+    });
 
     for (const host of ["inbox", "tile"] as const) {
       test(`${host} 250 × 250 with an error: no overflow, and the GIF button, error and Send all show (${theme})`, async ({
