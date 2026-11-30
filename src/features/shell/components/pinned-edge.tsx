@@ -29,6 +29,7 @@ import {
   loadPins,
   openPinOverlay,
   PIN_LIMIT,
+  placedAmong,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
@@ -90,12 +91,9 @@ function usePlacedAmong(teamKey: string, keys: readonly string[]): ReadonlySet<s
   const placed = useViewerStore((s) => {
     if (keys.length === 0) return "";
     const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
-    const tabs = held === "" ? [] : held.split("\n").map((line) => line.split("\t"));
-    return keys
-      .filter(
-        (key) => leaves.has(key) || tabs.some(([cell, tab]) => tab === key && leaves.has(cell)),
-      )
-      .join("\n");
+    const tabs =
+      held === "" ? [] : held.split("\n").map((line) => line.split("\t") as [string, string]);
+    return placedAmong(keys, leaves, tabs).join("\n");
   });
   return useMemo(() => new Set(placed === "" ? [] : placed.split("\n")), [placed]);
 }

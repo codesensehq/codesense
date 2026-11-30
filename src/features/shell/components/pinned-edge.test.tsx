@@ -21,7 +21,12 @@ vi.mock("@/tauri/commands", async (original) => ({
 vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
 import { PinnedEdge, pinTile } from "./pinned-edge";
-import { openPinOverlay, pinEdgeRow, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import {
+  openPinOverlay,
+  pinEdgeRow,
+  placedAmong,
+  usePinnedEdge,
+} from "@/features/shell/lib/pinned-edge-store";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
@@ -219,5 +224,16 @@ describe("pinEdgeRow", () => {
 
   it("is never full for a key already pinned", () => {
     expect(pinEdgeRow(NOTES, [INBOX, NOTES, DASHBOARD]).full).toBe(false);
+  });
+});
+
+describe("placedAmong", () => {
+  it("places a key that is a tile, or a tab of a cell in the tree, and no other", () => {
+    const leaves = new Set([DASHBOARD, "cell:a"]);
+    const held = [
+      ["cell:a", STORY],
+      ["cell:gone", NOTES],
+    ] as const;
+    expect(placedAmong([DASHBOARD, STORY, NOTES, INBOX], leaves, held)).toEqual([DASHBOARD, STORY]);
   });
 });

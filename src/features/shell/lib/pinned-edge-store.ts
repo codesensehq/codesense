@@ -13,7 +13,7 @@ import { create } from "zustand";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
-import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
@@ -113,13 +113,28 @@ export function pinEdgeRow(
   };
 }
 
-/** The keys a team's tiles show: each tile, and each tab of one of its tiles. */
-function placedKeysOf(teamKey: string): Set<string> {
+/** Which of `keys` a team's tiles show, given the tree's tiles and the tabs its cells hold as
+ *  `[cell, key]`: a key shows as a tile, or as a tab of a cell in the tree. The one placed rule,
+ *  for the edge's render and for the keys. */
+export function placedAmong(
+  keys: readonly string[],
+  leaves: ReadonlySet<string>,
+  held: readonly (readonly [cell: string, key: string])[],
+): string[] {
+  return keys.filter(
+    (key) => leaves.has(key) || held.some(([cell, tab]) => tab === key && leaves.has(cell)),
+  );
+}
+
+/** Whether a team's tiles show `key`, now. */
+function isPlaced(teamKey: string, key: string): boolean {
   const leaves = new Set(
     leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
   );
-  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
-  return new Set([...leaves, ...heldCellTabKeys(cells, (cell) => leaves.has(cell))]);
+  const held = [...cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey)].flatMap(
+    ([cell, tabs]) => tabs.keys.map((key) => [cell, key] as const),
+  );
+  return placedAmong([key], leaves, held).length > 0;
 }
 
 /** ⌘J with the tiles flag on: opens the last-used pin's overlay (the first pin before any is
@@ -130,7 +145,7 @@ export function openLastPinOverlay() {
   const key = lastUsed !== null && pins.includes(lastUsed) ? lastUsed : pins[0];
   if (key === undefined) return;
   const teamKey = getActiveTeamKey();
-  if (placedKeysOf(teamKey).has(key)) openKeyInTiles(teamKey, key);
+  if (isPlaced(teamKey, key)) openKeyInTiles(teamKey, key);
   else openPinOverlay(key);
 }
 
@@ -141,7 +156,7 @@ export function openInboxWherever(teamKey: string) {
   const { orgSlug } = parseTeamKey(teamKey);
   if (!orgSlug) return;
   const inbox = `inbox:${orgSlug}`;
-  if (placedKeysOf(teamKey).has(inbox)) openKeyInTiles(teamKey, inbox);
+  if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
   else if (usePinnedEdge.getState().pins.includes(inbox)) openPinOverlay(inbox);
   else openKeyInTiles(teamKey, inbox);
 }
