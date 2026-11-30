@@ -14,6 +14,9 @@ use tempfile::TempDir;
 
 pub mod live_hub;
 pub mod scale_profile;
+pub mod shaped_tree;
+
+pub use shaped_tree::ShapedTree;
 
 /// Sync-wave reconcile (`Wave::run`). Build in the bench setup closure; the
 /// timed routine is [`SyncWaveFixture::run`]. `repo_count` is the fan-out axis.
