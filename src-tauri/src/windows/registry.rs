@@ -1342,3 +1342,286 @@ mod focus {
         assert!(host.effects.borrow().is_empty());
     }
 }
+
+#[cfg(test)]
+mod remap {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::moves;
+    use crate::windows::pending_timeout::PENDING_TIMEOUT_MS;
+    use crate::windows::persist::bench::*;
+    use crate::windows::persist::KillPoint;
+
+    fn labels(host: &Recorder) -> Vec<String> {
+        host.sent_to().into_iter().map(|(l, _)| l).collect()
+    }
+
+    #[test]
+    fn a_satellite_key_is_rekeyed_and_persisted_in_one_transaction() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a2]);
+        assert_eq!(
+            sink.write_count(),
+            n + 2,
+            "one write: its .bak and the file"
+        );
+        assert_eq!(
+            labels(&host),
+            vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]
+        );
+        assert!(host.focused().is_empty());
+    }
+
+    #[test]
+    fn a_main_owned_key_is_not_held_and_nothing_changes() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("b.md")])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert_eq!(
+            reg.remap_item(&host, &tab("a.md"), &tab("a2.md")).unwrap(),
+            RemapOutcome::NotHeld
+        );
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_key_in_a_move_is_left_untouched_and_the_reply_says_moving() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let moves::MoveStart::Started { .. } =
+            moves::move_item(&rec, &reg, "pane-1", &a, MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        let host = Recorder::default();
+        let before = sink.file();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Moving {
+                retry_ms: PENDING_TIMEOUT_MS
+            }
+        );
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(sink.file(), before);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn the_moving_reply_carries_retry_ms_in_camel_case() {
+        let json = serde_json::to_value(RemapOutcome::Moving { retry_ms: 5_000 }).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"status": "moving", "retryMs": 5_000})
+        );
+        let json = serde_json::to_value(RemapOutcome::Collision {
+            label: "pane-2".into(),
+        })
+        .unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!({"status": "collision", "label": "pane-2"})
+        );
+        let json = serde_json::to_value(RemapOutcome::NotHeld).unwrap();
+        assert_eq!(json, serde_json::json!({"status": "notHeld"}));
+    }
+
+    #[test]
+    fn a_failed_write_changes_nothing_and_sends_no_slice() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(reg.remap_item(&host, &a, &a2).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(reg.owner(&a2), MAIN_LABEL);
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![a]);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_returning_entry_under_the_old_key_is_rewritten() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        sink.put_file(&file_of(
+            3,
+            serde_json::json!({ "A": section(&[("pane-1", None, &[a.clone()])], &[(3, a.clone())]) }),
+        ));
+        let (reg, _) = reg(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![a2.clone()]);
+        assert_eq!(seqs(&file, "A"), vec![3], "the seq stays");
+        assert_eq!(held(&file, "A")["pane-1"], vec![a2]);
+    }
+
+    #[test]
+    fn a_kill_during_the_remap_write_boots_with_the_old_key_or_the_new() {
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        kill_rows(
+            || {
+                let sink = Fake::new("A");
+                let made = live(&sink, &[("pane-1", None, &[a.clone()])]);
+                (sink, made)
+            },
+            |(reg, _): &(WindowRegistry, Rec)| {
+                let _ = reg.remap_item(&Recorder::default(), &a, &a2);
+            },
+            |point, sink| {
+                let sink = sink.reboot("A");
+                let (_, rec, _) = launch(&sink);
+                let expected = if point == KillPoint::AfterRename {
+                    a2.clone()
+                } else {
+                    a.clone()
+                };
+                assert_eq!(boot_sent(&rec), vec![expected], "{point:?}");
+            },
+        );
+    }
+
+    #[test]
+    fn with_no_principal_nothing_is_written_and_the_rekey_stands() {
+        let sink = Fake::new("A");
+        let (a, a2) = (tab("a.md"), tab("a2.md"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.principal.lock().unwrap() = None;
+        let n = sink.write_count();
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &a2).unwrap(),
+            RemapOutcome::Remapped
+        );
+        assert_eq!(sink.write_count(), n);
+        assert_eq!(reg.owner(&a2), "pane-1");
+        assert_eq!(
+            labels(&host),
+            vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]
+        );
+    }
+
+    #[test]
+    fn a_new_key_another_satellite_holds_closes_the_remapped_item_and_focuses_the_holder() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, _) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[a.clone()]),
+                ("pane-2", None, &[b.clone()]),
+            ],
+        );
+        let host = Recorder::default();
+        assert_eq!(
+            reg.remap_item(&host, &a, &b).unwrap(),
+            RemapOutcome::Collision {
+                label: "pane-2".into()
+            }
+        );
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert_eq!(reg.owner(&b), "pane-2");
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the emptied satellite stays"
+        );
+        let file = sink.file();
+        assert!(!everywhere(&file, "A").contains(&a));
+        assert_eq!(held(&file, "A")["pane-2"], vec![b]);
+        assert_eq!(host.focused(), vec!["pane-2".to_owned()]);
+        assert!(!reg.is_locked());
+    }
+}
+
+#[cfg(test)]
+mod close_item {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::persist::bench::*;
+
+    #[test]
+    fn main_closes_a_satellite_item_and_drops_it_from_the_file() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        let host = Recorder::default();
+        assert!(reg.close_item(&host, MAIN_LABEL, &a).unwrap());
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+        assert!(
+            reg.locked().has_window("pane-1"),
+            "the satellite stays open"
+        );
+        assert!(!everywhere(&sink.file(), "A").contains(&a));
+        let labels: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]);
+        let slice = reg.get_slice(MAIN_LABEL, "pane-1").unwrap();
+        assert!(
+            slice.items.is_empty(),
+            "the slice shows the empty placeholder"
+        );
+    }
+
+    #[test]
+    fn the_owner_may_close_its_own_item() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        assert!(reg.close_item(&Recorder::default(), "pane-1", &a).unwrap());
+        assert_eq!(reg.owner(&a), MAIN_LABEL);
+    }
+
+    #[test]
+    fn a_third_window_is_refused_and_nothing_changes() {
+        let sink = Fake::new("A");
+        let (a, b) = (tab("a.md"), tab("b.md"));
+        let (reg, _) = live(
+            &sink,
+            &[("pane-1", None, &[a.clone()]), ("pane-2", None, &[b])],
+        );
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert!(reg.close_item(&host, "pane-2", &a).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_failed_write_closes_nothing() {
+        let sink = Fake::new("A");
+        let a = tab("a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[a.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(reg.close_item(&host, MAIN_LABEL, &a).is_err());
+        assert_eq!(reg.owner(&a), "pane-1");
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_main_owned_key_closes_nothing() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("b.md")])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        assert!(!reg.close_item(&host, MAIN_LABEL, &tab("a.md")).unwrap());
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+}

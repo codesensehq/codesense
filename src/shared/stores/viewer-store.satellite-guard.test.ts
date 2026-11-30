@@ -2,12 +2,12 @@
 import "@/test/prefs-state-fixture";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { toast } from "sonner";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 
 import { applyOwnedViewerPrefs, useViewerStore, type ViewerState } from "./viewer-store";
 import { useOrgStore } from "./org-store";
 import * as commands from "@/tauri/commands";
-import { logger } from "@/shared/lib/logger";
 import { canonicalItemKey, itemKeyForTab } from "@/shared/windows/item-key";
 import {
   applyOwnerMap,
@@ -47,6 +47,7 @@ vi.mock("@/tauri/commands", () => ({
 const loadAppStateMock = commands.loadAppState as ReturnType<typeof vi.fn>;
 const windowGetSliceMock = commands.windowGetSlice as ReturnType<typeof vi.fn>;
 const windowFocusOwnerMock = commands.windowFocusOwner as ReturnType<typeof vi.fn>;
+const notices = vi.spyOn(toast, "info").mockImplementation(() => "");
 
 const TEAM = "acme:default";
 const TEAM_B = "acme:other";
@@ -105,6 +106,7 @@ beforeEach(() => {
   loadAppStateMock.mockReset().mockResolvedValue("{}");
   windowGetSliceMock.mockReset().mockRejectedValue(new Error("no registry"));
   windowFocusOwnerMock.mockReset().mockResolvedValue("sat-1");
+  notices.mockClear();
   useOrgStore.setState({ activeOrgSlug: null, activeTeamName: null, workspaceRepos: {} });
   useViewerStore.setState({
     openTabs: { [TEAM]: [tab(A), tab(B)] },
@@ -371,8 +373,7 @@ describe("guard scope and exceptions @P1", () => {
     expect(active(TEAM_B)).toBe(K);
   });
 
-  it("a K that is unsaved in main stays open and is logged", () => {
-    const warn = vi.spyOn(logger, "warn");
+  it("a K that is unsaved in main stays open and posts the two-window notice", () => {
     useViewerStore.setState({
       openTabs: { [TEAM]: [tab(A), tab(K)] },
       activeTab: { [TEAM]: K },
@@ -381,8 +382,8 @@ describe("guard scope and exceptions @P1", () => {
     own();
     expect(paths()).toEqual([A, K]);
     expect(active()).toBe(K);
-    expect(warn).toHaveBeenCalledWith("windows", expect.stringContaining(K));
-    warn.mockRestore();
+    expect(notices).toHaveBeenCalledTimes(1);
+    expect(notices).toHaveBeenCalledWith(expect.stringContaining("k.md"));
   });
 
   it("the map gaining K removes it, repairs activeTab and focuses nothing", () => {
@@ -405,6 +406,69 @@ describe("guard scope and exceptions @P1", () => {
     expect(paths()).toEqual([A, B]);
     expect(active()).toBe(B);
     expect(windowFocusOwnerMock).not.toHaveBeenCalled();
+  });
+});
+
+describe("the dirty collision: open in two windows @P1", () => {
+  const dirtyK = () =>
+    useViewerStore.setState({
+      openTabs: { [TEAM]: [tab(A), tab(K)] },
+      activeTab: { [TEAM]: A },
+      editingDirtyPaths: { [TEAM]: [K] },
+    });
+
+  it("a clean copy is dropped and posts nothing", () => {
+    useViewerStore.setState({ openTabs: { [TEAM]: [tab(A), tab(K)] }, activeTab: { [TEAM]: A } });
+    own();
+    expect(paths()).toEqual([A]);
+    expect(notices).not.toHaveBeenCalled();
+  });
+
+  it("a dirty copy is kept and posts one notice across ten writes", () => {
+    dirtyK();
+    own();
+    for (let i = 0; i < 10; i++) {
+      useViewerStore.setState({
+        openTabs: { [TEAM]: [tab(A), tab(K), tab(`/repo/n${i}.md`)] },
+        editingDirtyPaths: { [TEAM]: [K, `/repo/n${i}.md`] },
+      });
+    }
+    expect(paths()).toContain(K);
+    expect(notices).toHaveBeenCalledTimes(1);
+  });
+
+  it("a saved copy is dropped", () => {
+    dirtyK();
+    own();
+    useViewerStore.getState().setEditingDirtyPaths(TEAM, []);
+    expect(paths()).toEqual([A]);
+    expect(notices).toHaveBeenCalledTimes(1);
+  });
+
+  it("collision, save, collision again posts twice", () => {
+    dirtyK();
+    own();
+    useViewerStore.getState().setEditingDirtyPaths(TEAM, []);
+    expect(paths()).toEqual([A]);
+    dirtyK();
+    expect(paths()).toEqual([A, K]);
+    expect(notices).toHaveBeenCalledTimes(2);
+  });
+
+  it("a dirty copy closed in main ends the collision, so a new one posts again", () => {
+    dirtyK();
+    own();
+    useViewerStore.setState({ openTabs: { [TEAM]: [tab(A)] }, editingDirtyPaths: {} });
+    dirtyK();
+    expect(notices).toHaveBeenCalledTimes(2);
+  });
+
+  it("the satellite letting go ends the collision, so a new one posts again", () => {
+    dirtyK();
+    own();
+    applyOwnerMap({});
+    own();
+    expect(notices).toHaveBeenCalledTimes(2);
   });
 });
 
