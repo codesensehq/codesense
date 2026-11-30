@@ -182,6 +182,8 @@ describe("SHORTCUT_ACTIONS", () => {
       // The title bar and nav are stops with no workspace open.
       expect(action?.scope, id).toBe("team");
       expect(action?.available, id).toBeDefined();
+      // A satellite's own regions: never forwarded to main.
+      expect(action?.windowScope, id).toBe("focused");
       expect(isReservedKeystroke(chord), id).toBeNull();
       expect(findConflict(chord, {}, id), id).toBeNull();
     }
