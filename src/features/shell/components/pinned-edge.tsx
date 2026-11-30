@@ -29,7 +29,6 @@ import {
   loadPins,
   openPinOverlay,
   PIN_LIMIT,
-  placedKeysIn,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
@@ -40,6 +39,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 
 /** The defaults a window's first flag-on launch pins: its org's Inbox and the scratch Notes. */
@@ -72,11 +72,27 @@ function useEdgeShown(): boolean {
   return shown;
 }
 
-/** The keys `teamKey`'s tiles show: each tile, and each tab of a tile. */
-function usePlacedKeys(teamKey: string): ReadonlySet<string> {
-  const root = useViewerStore((s) => selectForegroundTileRoot(s, teamKey));
-  const cells = useTileCellTabs((s) => cellsOfTeam(s.byTeam, teamKey));
-  return useMemo(() => placedKeysIn(root, cells), [root, cells]);
+/** Which of `keys` `teamKey`'s tiles show, as a tile or as a tab of one. Each store's selector
+ *  returns a string, so a tree, tab or focus change that places or unplaces none of `keys`
+ *  re-renders nothing. */
+function usePlacedAmong(teamKey: string, keys: readonly string[]): ReadonlySet<string> {
+  // Each of `keys` a cell holds as a tab, with that cell, as `cell\tkey` lines.
+  const held = useTileCellTabs((s) => {
+    const lines: string[] = [];
+    for (const [cell, tabs] of cellsOfTeam(s.byTeam, teamKey))
+      for (const key of keys) if (tabs.keys.includes(key)) lines.push(`${cell}\t${key}`);
+    return lines.join("\n");
+  });
+  const placed = useViewerStore((s) => {
+    const leaves = new Set(leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)));
+    const tabs = held === "" ? [] : held.split("\n").map((line) => line.split("\t"));
+    return keys
+      .filter(
+        (key) => leaves.has(key) || tabs.some(([cell, tab]) => tab === key && leaves.has(cell)),
+      )
+      .join("\n");
+  });
+  return useMemo(() => new Set(placed === "" ? [] : placed.split("\n")), [placed]);
 }
 
 /** A pin's accessible name: its name, the Inbox's count, and whether it shows. */
@@ -220,14 +236,23 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
  */
 export async function pinTile(tileKey: string): Promise<"pinned" | "cancelled"> {
   if (!isMainWindow() || !(await tilesEnabled())) return "cancelled";
-  if (usePinnedEdge.getState().pins.includes(tileKey)) return "pinned";
-  let unpin: string | null = null;
-  if (usePinnedEdge.getState().pins.length >= PIN_LIMIT) {
-    unpin = await chooseUnpin(tileKey);
-    if (unpin === null) return "cancelled";
+  try {
+    // The list is built on the stored pins, never on what the edge last read: that may not be
+    // read yet, may have failed, or may be another org's.
+    const stored = await loadPins();
+    if (stored.includes(tileKey)) return "pinned";
+    let unpin: string | null = null;
+    if (stored.length >= PIN_LIMIT) {
+      unpin = await chooseUnpin(tileKey);
+      if (unpin === null) return "cancelled";
+    }
+    // Read again: the pins may have changed while the chooser asked.
+    const kept = (await loadPins()).filter((key) => key !== unpin && key !== tileKey);
+    if (kept.length >= PIN_LIMIT) return "cancelled";
+    return (await replacePins([...kept, tileKey])) ? "pinned" : "cancelled";
+  } catch {
+    return "cancelled";
   }
-  const kept = usePinnedEdge.getState().pins.filter((key) => key !== unpin && key !== tileKey);
-  return (await replacePins([...kept, tileKey])) ? "pinned" : "cancelled";
 }
 
 /** "Pinned holds 3": which pin to unpin so another can be pinned. Its rows are menu items; the
@@ -316,8 +341,9 @@ export function InboxTitleCount() {
   const shown = useEdgeShown();
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
-  const placed = usePlacedKeys(teamKey);
   const inbox = org === null ? null : `inbox:${org}`;
+  const inboxKeys = useMemo(() => (inbox === null ? [] : [inbox]), [inbox]);
+  const placed = usePlacedAmong(teamKey, inboxKeys);
   const pinned = usePinnedEdge((s) => inbox !== null && s.pins.includes(inbox));
   const away = shown && inbox !== null && !pinned && !placed.has(inbox);
   const waiting = useInboxWaiting(away);
@@ -341,8 +367,12 @@ export function PinnedEdge() {
   const shown = useEdgeShown();
   const org = useOrgStore((s) => s.activeOrgSlug);
   const teamKey = useActiveTeamKey();
-  const placed = usePlacedKeys(teamKey);
-  const waiting = useInboxWaiting(shown);
+  const pins = usePinnedEdge((s) => s.pins);
+  const placed = usePlacedAmong(teamKey, pins);
+  // The pin's badge reads the count only while the Inbox is pinned; the title bar's count reads
+  // it only while it is not, so one read serves either.
+  const inboxPinned = org !== null && pins.includes(`inbox:${org}`);
+  const waiting = useInboxWaiting(shown && inboxPinned);
 
   useEffect(() => {
     if (!shown || org === null) return;

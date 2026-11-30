@@ -5,6 +5,7 @@
  * Move to row's text, read before any click.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { backend, commandsMock, INBOX, NOTES, resetWorld } from "./pinned-edge.test-util";
@@ -21,6 +22,8 @@ vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () 
 
 import { PinnedEdge, pinTile } from "./pinned-edge";
 import { openPinOverlay, pinEdgeRow, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
 const DASHBOARD = "dashboard:built-in:acme/usage";
 const STORY = "story-page:SV-1";
@@ -145,6 +148,29 @@ describe("a fourth pin", () => {
   });
 });
 
+describe("re-renders", () => {
+  it("draws nothing again for a tab change that places no pin", async () => {
+    let commits = 0;
+    render(
+      <Profiler id="edge" onRender={() => (commits += 1)}>
+        <PinnedEdge />
+      </Profiler>,
+    );
+    await within(await edge()).findByRole("button", { name: /^Inbox, 2 wait on you/ });
+    await act(async () => {});
+    const before = commits;
+    act(() =>
+      useTileCellTabs
+        .getState()
+        .update(
+          getActiveTeamKey(),
+          () => new Map([["cell-a", { keys: ["file:a.md", "file:b.md"], active: "file:a.md" }]]),
+        ),
+    );
+    expect(commits).toBe(before);
+  });
+});
+
 describe("pinTile", () => {
   it("pins a key with room in one write, and a pinned key again writes nothing", async () => {
     backend.pins = [INBOX];
@@ -155,6 +181,13 @@ describe("pinTile", () => {
     expect(backend.writes).toEqual([[INBOX, STORY]]);
     await expect(pinTile(STORY)).resolves.toBe("pinned");
     expect(backend.writes).toHaveLength(1);
+  });
+
+  it("builds the list on the stored pins, even before the edge has read them", async () => {
+    backend.pins = [INBOX, NOTES];
+    expect(usePinnedEdge.getState().pins).toEqual([]);
+    await expect(pinTile(STORY)).resolves.toBe("pinned");
+    expect(backend.writes).toEqual([[INBOX, NOTES, STORY]]);
   });
 
   it("a refused write pins nothing", async () => {

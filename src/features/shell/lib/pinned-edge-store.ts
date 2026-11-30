@@ -15,8 +15,7 @@ import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, heldCellTabKeys, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
-import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
-import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
 
 /** The most pins a window holds. */
@@ -114,15 +113,13 @@ export function pinEdgeRow(
   };
 }
 
-/** The keys a team's tiles show: each tile of `root`, and each tab of one of its tiles. */
-export function placedKeysIn(root: MosaicNode | null, cells: CellTabsMap): Set<string> {
-  const leaves = new Set(leafWorkspaceIds(root));
-  return new Set([...leaves, ...heldCellTabKeys(cells, (cell) => leaves.has(cell))]);
-}
-
+/** The keys a team's tiles show: each tile, and each tab of one of its tiles. */
 function placedKeysOf(teamKey: string): Set<string> {
-  const root = selectForegroundTileRoot(useViewerStore.getState(), teamKey);
-  return placedKeysIn(root, cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey));
+  const leaves = new Set(
+    leafWorkspaceIds(selectForegroundTileRoot(useViewerStore.getState(), teamKey)),
+  );
+  const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
+  return new Set([...leaves, ...heldCellTabKeys(cells, (cell) => leaves.has(cell))]);
 }
 
 /** ⌘J with the tiles flag on: opens the last-used pin's overlay (the first pin before any is
