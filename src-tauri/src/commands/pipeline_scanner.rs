@@ -2646,18 +2646,55 @@ pub async fn scan_pipeline_tree(
             // Keeps the once-per-process "cache not registered" warning.
             drop(frontmatter_cache_snapshot(&app));
         }
-        scan_and_heal_index(
+        let persist = crate::commands::paths::codesense_home_dir().map(|home| {
+            scan_cache::persist::Persist::new(crate::commands::paths::scan_cache_dir(&home))
+        });
+        let (tree, _writer) = scan_with_persisted_cache(
+            persist.as_ref(),
             shared.as_ref(),
-            Some(&scan_cache::scan_cache_for(&repo)),
             &repo,
             &pipeline_root,
             &scope_path,
             &main_doc,
             &headings,
             &meta_cfg,
-        )
+        );
+        tree
     })
     .await
+}
+
+/// The scan behind [`scan_pipeline_tree`], on `repo`'s scan cache: loaded
+/// from its file on the root's first scan, and written back behind the scan
+/// whether it succeeded or was cut short. With no `persist` the cache is
+/// memory only. Returns the tree and the writer the scan started, if any.
+#[allow(clippy::too_many_arguments)]
+fn scan_with_persisted_cache(
+    persist: Option<&scan_cache::persist::Persist>,
+    shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
+    repo: &Path,
+    pipeline_root: &str,
+    scope_path: &str,
+    main_doc: &str,
+    headings: &[String],
+    meta_cfg: &MetadataValidityConfig,
+) -> (
+    Result<DerivedPipelineTree, String>,
+    Option<std::thread::JoinHandle<()>>,
+) {
+    let cache = scan_cache::persist::cache_for(repo, persist);
+    let tree = scan_and_heal_index(
+        shared,
+        Some(&cache),
+        repo,
+        pipeline_root,
+        scope_path,
+        main_doc,
+        headings,
+        meta_cfg,
+    );
+    let writer = persist.and_then(|persist| scan_cache::persist::after_scan(repo, persist));
+    (tree, writer)
 }
 
 /// R-14: On-demand fetch for body-extracted fields (H1 title +
