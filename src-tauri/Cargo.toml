@@ -244,3 +244,10 @@ required-features = ["bench-support"]
 name = "scale_profile_harness"
 path = "examples/scale_profile_harness.rs"
 required-features = ["bench-support"]
+
+# Scan scale harness: the classic list and the file view on generated trees or
+# a read-only root. Behind `bench-support` so it never enters a shipped build.
+[[example]]
+name = "scan_scale_harness"
+path = "examples/scan_scale_harness.rs"
+required-features = ["bench-support"]

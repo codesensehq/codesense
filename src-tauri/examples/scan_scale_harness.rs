@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: MIT
+//! Scan scale harness: how the classic pipeline list and the file view behave as
+//! a content tree grows. All logic is in `codesense_lib::perf_support::scan_scale`;
+//! this is a thin shell that parses the options, runs, prints the table and
+//! exits nonzero on any error.
+//!
+//! Run on generated trees (the default sizes are 10k, 50k, 100k and 150k files):
+//! `cargo run -p codesense --release --features bench-support --example scan_scale_harness -- --generate 10000,100000 --runs 3 --json scan-scale.json`
+//!
+//! Run on an existing content dir, read-only (`--mutate-copy <empty dir>` adds
+//! the mutation scenarios, run on a copy outside the root):
+//! `... --example scan_scale_harness -- --root <content dir> --runs 3`
+//!
+//! The JSON (`--json <file>`) is one object:
+//!
+//! ```text
+//! { "runs": K, "seed": S, "trees": [ {
+//!     "source": "generated" | "root", "files", "stories", "docs",
+//!     "classic": [ { "scenario": "cold" | "warm" | "edit_1" | "edit_10" | "edit_100"
+//!                    | "add_1" | "delete_1",
+//!                    "p50_ms", "p95_ms", "over_10s",
+//!                    "runs": [ { "ms", "hits", "inline", "stale", "over_10s" } ] } ],
+//!     "html": { "dirty",
+//!               "first_paint": { "cold_ms", "warm_p50_ms", "warm_p95_ms", "rows", "files_read" },
+//!               "folders": [ { "folder", "rows", "files_read", "list_p50_ms", "list_p95_ms",
+//!                              "whole":  { "pathspec", "paths", "p50_ms", "p95_ms" },
+//!                              "scoped": { "pathspec", "paths", "p50_ms", "p95_ms" } } ] }
+//! } ] }
+//! ```
+
+use codesense_lib::perf_support::scan_scale::{run, Args};
+
+fn main() {
+    let args = match Args::parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(error) => {
+            eprintln!("{error}");
+            std::process::exit(2);
+        }
+    };
+    match run(&args) {
+        Ok(report) => print!("{}", report.table()),
+        Err(error) => {
+            eprintln!("scan scale harness failed: {error}");
+            std::process::exit(1);
+        }
+    }
+}
