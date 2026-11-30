@@ -71,6 +71,7 @@ test("a change to what the two-window e2e job drives runs the Rust jobs", () => 
   for (const file of [
     "src/shared/windows/satellite-root.tsx",
     "src/app/e2e-windows-control.ts",
+    "src/app/e2e-probe-stage.ts",
     "src/app/e2e-satellite-probe.tsx",
     // It mounts the probe route and registers the webdriver controls.
     "src/main.tsx",

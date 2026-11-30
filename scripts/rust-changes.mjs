@@ -47,6 +47,7 @@ export const RUST_PATHS = [
   // What windows-e2e-linux runs: the two-window specs, their runner and the front-end they drive.
   "src/shared/windows/",
   "src/app/e2e-windows-control.ts",
+  "src/app/e2e-probe-stage.ts",
   "src/app/e2e-satellite-probe.tsx",
   "src/main.tsx",
   "tests/windows/",

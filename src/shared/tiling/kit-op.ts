@@ -34,6 +34,12 @@ interface CloseOp {
   leafId: string;
 }
 
+/** `pruneLeafToNeighbour`: close a leaf, the sibling beside it taking its share. */
+interface CloseToNeighbourOp {
+  op: "closeToNeighbour";
+  leafId: string;
+}
+
 /** `setNodeSizes`: new sizes for the split at `path` (`[]` is the root). */
 interface ResizeOp {
   op: "resize";
@@ -78,6 +84,7 @@ export type KitOp =
   | SplitAtOp
   | MoveOp
   | CloseOp
+  | CloseToNeighbourOp
   | ResizeOp
   | SwapOp
   | EvenOutOp

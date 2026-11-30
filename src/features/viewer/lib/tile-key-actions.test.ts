@@ -359,7 +359,7 @@ describe("close and reopen", () => {
     expect(focused()).toBe(BOARD);
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
       { gesture: "tile.closeKey" },
-      { op: "close", leafId: PLAN },
+      { op: "closeToNeighbour", leafId: PLAN },
     ]);
     expect(reopenLastClosed()).toBe(true);
     expect(tree()).toEqual(TREE);
@@ -410,7 +410,7 @@ describe("close and reopen", () => {
     expect(focused()).toBe(BOARD);
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
       { gesture: "tile.closeKey" },
-      { op: "close", leafId: AGENT },
+      { op: "closeToNeighbour", leafId: AGENT },
     ]);
     expect(nextLayoutUndo(KEY)?.before.tree).toEqual(four);
     expect(reopenLastClosed()).toBe(true);

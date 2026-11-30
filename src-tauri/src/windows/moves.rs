@@ -10,14 +10,15 @@
 //!   the item's frame writes within `budgetMs` ([`FLUSH_ACK_MS`]), lets the item go and
 //!   answers with `window_hand_off_ack`. Only the source's ack for the current `moveId`
 //!   counts.
-//! - **committed:** ownership moves through the registry's `reassign_item`, which sends `main`'s
-//!   owner map first. A satellite target mounts the item from its next slice; `main` as
-//!   target gets `window:items-returned`. The target is focused after the lock is released.
+//! - **committed:** the move is saved first, then ownership moves through the registry's
+//!   `reassign_item`, which sends `main`'s owner map first. A satellite target mounts the item
+//!   from its next slice; `main` as target gets `window:items-returned`. The target is focused
+//!   after the lock is released.
 //! - **aborted:** a dirty ack, a source or target that is gone (a target's window is checked
-//!   at the move and again at the ack), a failed transfer, the pending timeout or no ack within
-//!   [`HAND_OFF_MS`]. The source gets `window:move-aborted {key, moveId, reason}` and keeps
-//!   or reopens its item; a half-made target is dropped from the registry and its window
-//!   destroyed after the lock is released.
+//!   at the move and again at the ack), a failed save (`persist_failed`) or transfer, the
+//!   pending timeout or no ack within [`HAND_OFF_MS`]. The source gets `window:move-aborted
+//!   {key, moveId, reason}` and keeps or reopens its item; a half-made target is dropped from
+//!   the registry and its window destroyed after the lock is released.
 //!
 //! A ready, an ack and a timer are each one transition under the lock: whichever arrives
 //! first decides, and a late one finds its move gone or past its phase and is ignored.
@@ -33,6 +34,7 @@ use tauri::{Emitter, Manager, Runtime};
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::pending_timeout::PENDING_TIMEOUT_MS;
+use super::persist;
 use super::registry::{Incoming, Locked, WindowHost, WindowRegistry};
 
 /// How long the source may take to flush the item's frame writes and let it go.
@@ -71,6 +73,8 @@ pub mod reason {
     pub const WINDOW_FAILED: &str = "window_failed";
     /// Window membership is frozen for a quit or a profile switch.
     pub const FROZEN: &str = "frozen";
+    /// The move could not be saved (a write error or no active profile), so nothing moved.
+    pub const PERSIST_FAILED: &str = "persist_failed";
 }
 
 /// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
@@ -472,9 +476,8 @@ pub fn hand_off_ack(
     } else if !MoveHost::window_exists(host, &m.target) {
         // The target closed after the move began: the source keeps or reopens the item.
         Some(reason::GONE)
-    } else if let Err(e) = commit_locked(&mut locked, host, &m) {
-        log::warn!(target: "windows", "move {} not transferred: {e}", m.id);
-        Some(reason::GONE)
+    } else if let Err(why) = commit_locked(&mut locked, host, &m) {
+        Some(why)
     } else {
         None
     };
@@ -493,17 +496,42 @@ pub fn hand_off_ack(
     outcome
 }
 
-/// Transfers the item and closes the move. On an error the move stays open, for the
-/// caller to abort.
-fn commit_locked(locked: &mut Locked<'_>, host: &impl MoveHost, m: &Move) -> Result<(), String> {
-    Locked::reassign_item(locked, host, &m.key, &m.target)?;
+/// Saves the move, transfers the item and closes the move. The section is written first, so
+/// a crash after the write finds the item in its target; the target is checked before it.
+/// A failed write aborts as `persist_failed` before ownership changes, and a failed transfer
+/// after a good write writes the old section back. On an error the move stays open, for the
+/// caller to abort with the reason returned.
+fn commit_locked(
+    locked: &mut Locked<'_>,
+    host: &impl MoveHost,
+    m: &Move,
+) -> Result<(), &'static str> {
+    if !Locked::has_window(locked, &m.target) {
+        log::warn!(target: "windows", "move {} has no target {}", m.id, m.target);
+        return Err(reason::GONE);
+    }
+    let write = persist::move_write(locked, &m.key, &m.target).map_err(|e| {
+        log::warn!(target: "windows", "move {} not saved: {e}", m.id);
+        reason::PERSIST_FAILED
+    })?;
+    let seq = write.seq;
+    if let Err(e) = Locked::reassign_item(locked, host, &m.key, &m.target) {
+        log::warn!(target: "windows", "move {} not transferred: {e}", m.id);
+        match persist::undo_move_write(locked, write) {
+            Ok(()) => log::info!(target: "windows", "move {}: saved windows put back", m.id),
+            Err(e) => {
+                log::warn!(target: "windows", "move {}: saved windows not put back: {e}", m.id)
+            }
+        }
+        return Err(reason::GONE);
+    }
     MoveBook::close(Locked::book(locked), &m.id);
     if m.target == MAIN_LABEL {
         MoveHost::send_event(
             host,
             MAIN_LABEL,
             ITEMS_RETURNED_EVENT,
-            serde_json::json!({ "items": [m.key], "reason": "move" }),
+            serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] }),
         );
     }
     if m.created {
@@ -1094,7 +1122,7 @@ mod commit {
             rec.events(ITEMS_RETURNED_EVENT),
             vec![(
                 MAIN_LABEL.to_owned(),
-                serde_json::json!({"items": [key], "reason": "move"})
+                serde_json::json!({"items": [key], "reason": "move", "seqs": [null]})
             )]
         );
     }

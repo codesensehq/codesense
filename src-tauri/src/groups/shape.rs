@@ -24,6 +24,65 @@ pub struct GroupFile {
     pub rev: u64,
     /// The arrangement, or `null` when nothing is placed.
     pub root: Option<SavedNode>,
+    /// What closed here, oldest first, at most [`CLOSED_KEPT`], so it can reopen where it was.
+    /// Optional on v2: a file with none writes no `closed` and reads as before, so an older build
+    /// still reads it. An older build's `parse_head` refuses any key but `version`, `owner`, `rev`
+    /// and `root`, so to it a file holding closed entries can't be read: it is listed as
+    /// unreadable and every write to it is refused until that build is updated. That is accepted
+    /// while closes are written only behind the `tiles` flag.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub closed: Vec<ClosedEntry>,
+}
+
+/// How many closes a file remembers; [`GroupFile::remember_closed`] drops the oldest past it.
+pub const CLOSED_KEPT: usize = 20;
+
+impl GroupFile {
+    /// Remembers `entry` as the newest close, dropping the oldest past [`CLOSED_KEPT`].
+    pub fn remember_closed(&mut self, entry: ClosedEntry) {
+        self.closed.push(entry);
+        let over = self.closed.len().saturating_sub(CLOSED_KEPT);
+        self.closed.drain(..over);
+    }
+
+    /// Takes the newest close, if any, for a reopen.
+    pub fn take_closed(&mut self) -> Option<ClosedEntry> {
+        self.closed.pop()
+    }
+}
+
+/// What closed: a whole tile, or one tab of a tile. The tiling kit's `ClosedEntry`
+/// (`src/shared/tiling/tile-keys.ts`) is the same shape. A key it doesn't hold, in it or in its
+/// place, is ignored, as a newer build's addition would be.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum ClosedEntry {
+    /// A tile: its key, its tabs in order and the one it showed, and where it sat (`null` for a
+    /// tile that was the whole tree).
+    Tile {
+        #[serde(rename = "tileKey")]
+        tile_key: String,
+        tabs: Vec<String>,
+        active: String,
+        place: Option<LeafPlace>,
+    },
+    /// A tab: the tile it was in, its index in that tile's bar, and its key.
+    Tab {
+        #[serde(rename = "tileKey")]
+        tile_key: String,
+        index: u32,
+        tab: String,
+    },
+}
+
+/// Where a closed tile sat: the path of the split that held it, its index there, and that split's
+/// axis and sizes. The kit's `LeafPlace` (`src/shared/tiling/mosaic-tree.ts`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+pub struct LeafPlace {
+    pub parent: Vec<u32>,
+    pub index: u32,
+    pub axis: Axis,
+    pub sizes: Vec<f64>,
 }
 
 /// What a group file arranges.
@@ -295,12 +354,71 @@ mod tests {
                 ],
                 sizes: vec![25.0, 75.0],
             }),
+            closed: vec![],
         };
         let json = serde_json::to_string(&file).unwrap();
         assert!(json.contains(r#""kind":"leaf","id":"agent:acme:core/dev","workspaceId""#));
         // A one-tab tile writes no tabs and no active tab.
         assert!(json.contains(r#"{"kind":"leaf","id":"ws-1","workspaceId":"ws-1"}"#));
         assert_eq!(serde_json::from_str::<GroupFile>(&json).unwrap(), file);
+        // No closes: no `closed` key, so an older build reads the file as before.
+        assert!(!json.contains("closed"));
+    }
+
+    fn tab(n: u32) -> ClosedEntry {
+        ClosedEntry::Tab {
+            tile_key: "doc:acme:core/README.md".into(),
+            index: n,
+            tab: format!("doc:acme:core/{n}.md"),
+        }
+    }
+
+    #[test]
+    fn closes_round_trip_in_both_forms() {
+        let file = GroupFile {
+            version: VERSION,
+            owner: OwnerKind::Workspace,
+            rev: 4,
+            root: None,
+            closed: vec![
+                ClosedEntry::Tile {
+                    tile_key: "agent:acme:core/dev".into(),
+                    tabs: vec!["agent:acme:core/dev".into(), "doc:acme:core/a.md".into()],
+                    active: "doc:acme:core/a.md".into(),
+                    place: Some(LeafPlace {
+                        parent: vec![1],
+                        index: 0,
+                        axis: Axis::Column,
+                        sizes: vec![30.0, 70.0],
+                    }),
+                },
+                tab(2),
+            ],
+        };
+        let json = serde_json::to_string(&file).unwrap();
+        assert!(json.contains(r#""closed":[{"kind":"tile","tileKey":"agent:acme:core/dev""#));
+        assert!(json
+            .contains(r#""place":{"parent":[1],"index":0,"axis":"column","sizes":[30.0,70.0]}"#));
+        assert!(json.contains(r#"{"kind":"tab","tileKey":"doc:acme:core/README.md","index":2"#));
+        assert_eq!(serde_json::from_str::<GroupFile>(&json).unwrap(), file);
+    }
+
+    #[test]
+    fn a_file_remembers_the_last_closes_only() {
+        let mut file = GroupFile {
+            version: VERSION,
+            owner: OwnerKind::Group,
+            rev: 1,
+            root: None,
+            closed: vec![],
+        };
+        for n in 0..(CLOSED_KEPT as u32 + 3) {
+            file.remember_closed(tab(n));
+        }
+        assert_eq!(file.closed.len(), CLOSED_KEPT);
+        assert_eq!(file.closed.first(), Some(&tab(3)));
+        assert_eq!(file.take_closed(), Some(tab(CLOSED_KEPT as u32 + 2)));
+        assert_eq!(file.closed.len(), CLOSED_KEPT - 1);
     }
 
     #[test]

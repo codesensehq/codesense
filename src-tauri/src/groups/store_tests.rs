@@ -1596,3 +1596,94 @@ fn the_pins_file_is_not_listed_as_a_group() {
         Err(StoreError::InvalidId(_))
     ));
 }
+
+#[test]
+fn a_files_closes_load_capped_and_ride_along_with_every_write() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    assert_eq!(s.commit("main", 0, put(leaf("ws-1"))), Ok(1));
+    let tab = |n: usize| serde_json::json!({"kind": "tab", "tileKey": "ws-1", "index": n, "tab": "doc:acme:core/a.md"});
+    let mut closed: Vec<serde_json::Value> = (0..CLOSED_KEPT + 2).map(tab).collect();
+    // Not the shape: dropped, and the file still reads.
+    closed.push(serde_json::json!({"kind": "tile"}));
+    let stored = serde_json::json!({
+        "version": 2,
+        "owner": "group",
+        "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": closed
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+
+    let loaded = s.load("main").unwrap().file;
+    assert_eq!(
+        loaded.closed.len(),
+        CLOSED_KEPT,
+        "the oldest past the cap are dropped"
+    );
+    let oldest = serde_json::from_value::<ClosedEntry>(tab(2)).unwrap();
+    assert_eq!(loaded.closed.first(), Some(&oldest));
+
+    assert_eq!(s.commit("main", 1, put(leaf("ws-2"))), Ok(2));
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        loaded.closed,
+        "a put keeps them"
+    );
+    s.write("main", by(window("main"), 2, vec![place("ws-3")]))
+        .unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        loaded.closed,
+        "a kit-op write keeps them"
+    );
+}
+
+#[test]
+fn a_file_with_no_closes_writes_no_closed_key() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    assert_eq!(s.commit("main", 0, put(leaf("ws-1"))), Ok(1));
+    let bytes = std::fs::read(file_of(tmp.path(), "main")).unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(
+        json.get("closed").is_none(),
+        "an older build still reads it"
+    );
+}
+
+#[test]
+fn a_closed_entry_keeps_with_a_key_it_does_not_hold_in_it_or_its_place() {
+    let tmp = tempdir().unwrap();
+    let s = store(tmp.path(), true);
+    scratch_space::open_group_space(tmp.path(), &me(), ORG, true).unwrap();
+    let place = serde_json::json!({"parent": [], "index": 0, "axis": "row", "sizes": [50, 50]});
+    let tile = serde_json::json!({"kind": "tile", "tileKey": "ws-2", "tabs": ["ws-2"], "active": "ws-2", "place": place});
+    let mut extra = tile.clone();
+    extra["extra"] = serde_json::json!(1);
+    let mut extra_in_place = tile.clone();
+    extra_in_place["place"]["extra"] = serde_json::json!(1);
+    let stored = serde_json::json!({
+        "version": 2,
+        "owner": "group",
+        "rev": 1,
+        "root": { "kind": "leaf", "id": "ws-1", "workspaceId": "ws-1" },
+        "closed": [extra, extra_in_place]
+    });
+    std::fs::write(
+        file_of(tmp.path(), "main"),
+        serde_json::to_vec(&stored).unwrap(),
+    )
+    .unwrap();
+
+    let entry = serde_json::from_value::<ClosedEntry>(tile).unwrap();
+    assert_eq!(
+        s.load("main").unwrap().file.closed,
+        vec![entry.clone(), entry],
+        "both are kept, the key they don't hold ignored"
+    );
+}

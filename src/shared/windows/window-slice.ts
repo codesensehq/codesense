@@ -88,6 +88,8 @@ type ReturnReason =
 export interface ItemsReturned {
   items: ItemKey[];
   reason: ReturnReason;
+  /** Each item's journal seq, parallel to `items`; `null` for an item with no entry. */
+  seqs: (number | null)[];
 }
 
 export interface HandOffAck {

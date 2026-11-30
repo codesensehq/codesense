@@ -359,7 +359,7 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
     const closed = now ? closeKey(now.layout, cell, key) : null;
     if (!now || !closed) return false;
     const gesture: KitOp | undefined =
-      closed.entry.kind === "tile" ? { op: "close", leafId: cell } : undefined;
+      closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
     commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, record);
     left = { scope: now, closed };
     return true;

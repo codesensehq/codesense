@@ -42,7 +42,7 @@ use std::sync::Mutex;
 
 use super::leaf_id::{leaf_ref_problem, Layer};
 use super::ops::{apply, touched_keys, KitOp, OpFailed};
-use super::shape::{GroupFile, OwnerKind, SavedNode, Tombstone, VERSION};
+use super::shape::{ClosedEntry, GroupFile, OwnerKind, SavedNode, Tombstone, CLOSED_KEPT, VERSION};
 use super::tile_key::tile_key;
 use crate::context_repo::scratch_space::{self, ScratchOrgSpace};
 use crate::domain::Principal;
@@ -367,11 +367,11 @@ impl GroupStore {
             }
         }
         let planned = self.transact(path, |_, head| {
-            let (head_rev, live) = match head {
+            let (head_rev, live, closed) = match head {
                 Head::Unreadable => return Err(StoreError::Unreadable),
-                Head::Absent => (0, false),
-                Head::Deleted(rev) => (*rev, false),
-                Head::File(loaded) => (loaded.file.rev, true),
+                Head::Absent => (0, false, vec![]),
+                Head::Deleted(rev) => (*rev, false, vec![]),
+                Head::File(loaded) => (loaded.file.rev, true, loaded.file.closed.clone()),
             };
             if matches!(change, Change::Delete) && !live {
                 return Err(StoreError::NotFound);
@@ -388,6 +388,7 @@ impl GroupStore {
                     owner: *owner,
                     rev,
                     root: root.clone(),
+                    closed,
                 }),
                 Change::Delete => Body::Tombstone(Tombstone {
                     version: VERSION,
@@ -674,11 +675,15 @@ fn next_rev(head_rev: u64) -> Result<u64, StoreError> {
 
 /// The file `write` leaves on `head`, or why it leaves none.
 fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, StoreError> {
-    let (head_rev, root) = match head {
+    let (head_rev, root, closed) = match head {
         Head::Unreadable => return Err(StoreError::Unreadable),
-        Head::Absent => (0, None),
-        Head::Deleted(rev) => (*rev, None),
-        Head::File(loaded) => (loaded.file.rev, loaded.file.root.clone()),
+        Head::Absent => (0, None, vec![]),
+        Head::Deleted(rev) => (*rev, None, vec![]),
+        Head::File(loaded) => (
+            loaded.file.rev,
+            loaded.file.root.clone(),
+            loaded.file.closed.clone(),
+        ),
     };
     let stale = StoreError::Conflict {
         current_revision: head_rev,
@@ -741,6 +746,7 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             owner: write.owner,
             rev,
             root,
+            closed,
         }),
         placed: Some(Placed {
             rev,
@@ -1013,7 +1019,7 @@ fn parse_head(value: &serde_json::Value) -> Option<Head> {
     }
     if object
         .keys()
-        .any(|k| !matches!(&**k, "version" | "owner" | "rev" | "root"))
+        .any(|k| !matches!(&**k, "version" | "owner" | "rev" | "root" | "closed"))
     {
         return None;
     }
@@ -1027,15 +1033,30 @@ fn parse_head(value: &serde_json::Value) -> Option<Head> {
     if let Some(root) = &mut root {
         drop_repeated_tabs(root, &mut dropped);
     }
+    let closed = closed_of(object.get("closed"));
     Some(Head::File(Loaded {
         file: GroupFile {
             version: VERSION,
             owner,
             rev,
             root,
+            closed,
         },
         dropped,
     }))
+}
+
+/// A file's closes, the last [`CLOSED_KEPT`] of them. An entry that isn't the shape is dropped
+/// rather than making the file unreadable: losing a reopen is better than losing the layout.
+fn closed_of(value: Option<&serde_json::Value>) -> Vec<ClosedEntry> {
+    let entries: Vec<ClosedEntry> = value
+        .and_then(serde_json::Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| Result::ok(serde_json::from_value(entry.clone())))
+        .collect();
+    let over = entries.len().saturating_sub(CLOSED_KEPT);
+    entries.into_iter().skip(over).collect()
 }
 
 /// `node` with its structurally invalid leaves dropped, its splits collapsed as the kit's

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // The driver itself: `main` opens a satellite, the spec drives it, then closes it.
 import { browser, expect } from "@wdio/globals";
-import { freshId, invoke, MAIN, open, seed } from "./lib/driver";
+import { closeWindowAndWait, freshId, invoke, MAIN, open, seed } from "./lib/driver";
 import {
   call,
   openShell,
@@ -31,11 +31,7 @@ describe("two windows", () => {
       value: { label, kind: "satellite", items: [], layoutRef: null },
     });
 
-    await browser.closeWindow();
-    await browser.switchToWindow(MAIN);
-    await browser.waitUntil(async () => !(await browser.getWindowHandles()).includes(label), {
-      timeoutMsg: `${label} still has a window handle after its close`,
-    });
+    await closeWindowAndWait();
     expect(await browser.getWindowHandles()).toContain(MAIN);
   });
 
@@ -57,8 +53,7 @@ describe("two windows", () => {
       throw new Error(`${label} never reported ready: ${JSON.stringify(last)}`);
     }
 
-    await browser.closeWindow();
-    await browser.switchToWindow(MAIN);
+    await closeWindowAndWait();
   });
 
   it("seeds the same probe twice", async () => {
@@ -100,7 +95,7 @@ describe("two windows", () => {
       if ((await browser.getWindowHandles()).includes(label)) {
         await browser.switchToWindow(label);
         for (const streamId of streams) await invoke("unsubscribe_terminal", { streamId });
-        await browser.closeWindow();
+        await closeWindowAndWait();
       }
       await browser.switchToWindow(MAIN);
       for (const session of [a, b]) {
@@ -154,8 +149,7 @@ describe("two windows", () => {
 
     it("#462 AC 2 gap: closing the satellite hands the size back to main through its Destroyed path", async () => {
       await browser.switchToWindow(label);
-      await browser.closeWindow();
-      await browser.switchToWindow(MAIN);
+      await closeWindowAndWait();
       await waitForSize(ref(a), mainSize, "after the satellite closed");
     });
 
