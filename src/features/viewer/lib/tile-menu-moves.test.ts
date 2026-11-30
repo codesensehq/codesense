@@ -12,7 +12,13 @@ import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
-import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import {
+  installTerminalLayoutHarness,
+  refetchTestLayout,
+  seedTerminalTabs,
+  terminalHost,
+} from "@/test/terminal-layout-harness";
+import { TILE_TAG } from "@/shared/lib/terminal-layout-projection";
 import { resetStatusLineForTests } from "@/shared/stores/status-line-store";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
@@ -49,6 +55,7 @@ vi.mock("@/shared/stores/status-line-store", async (actual) => {
 
 import {
   selectForegroundTileRoot,
+  selectWorkspaceKey,
   useViewerStore,
   type Workspace,
 } from "@/shared/stores/viewer-store";
@@ -104,6 +111,11 @@ function seed(root: MosaicNode = TREE) {
     foregroundLayoutByRail: {},
   });
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  // The shell is a tile's tab, so its session is tiled: its host has tagged it and taken it off
+  // the workspace's strip.
+  seedTerminalTabs(TEAM, "w1", [SHELL]);
+  terminalHost().setTags(SHELL, { [TILE_TAG]: "w1" });
+  terminalHost().placeTab(SHELL, selectWorkspaceKey(s(), TEAM, "w1"), "background");
   refetchTestLayout();
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs

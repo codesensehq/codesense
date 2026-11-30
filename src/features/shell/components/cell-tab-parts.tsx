@@ -17,7 +17,7 @@ import {
   HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
-import { TabMoveItems } from "@/features/viewer/components/tile-move-menu";
+import { TabMoveItems, TileMoveItems } from "@/features/viewer/components/tile-move-menu";
 import { DropdownMenuItem, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
@@ -106,6 +106,24 @@ export function tabMenuOf(teamKey: string | null, cell: string, key: string): Re
           {own}
         </>
       )}
+    </>
+  );
+}
+
+/** A tile's ⋯ menu in `teamKey`'s tiles: its shown tab's kind items (`active`), then Move to ▸
+ *  for the whole tile and the Pinned edge row. A tab's moves are on its right-click menu. */
+export function tileMenuOf(teamKey: string | null, cell: string, active: string): ReactNode {
+  const own = menuOfTab(active, teamKey ?? "");
+  if (!teamKey) return own;
+  return (
+    <>
+      {own && (
+        <>
+          {own}
+          <DropdownMenuSeparator />
+        </>
+      )}
+      <TileMoveItems teamKey={teamKey} cell={cell} />
     </>
   );
 }

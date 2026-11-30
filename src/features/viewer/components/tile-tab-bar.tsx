@@ -14,7 +14,8 @@
  *
  * Each tab has its own menu, `menuOf(key)`: a right-click on a tab (or the menu key, Shift+F10,
  * on a focused tab) opens that tab's menu where it was asked for, and never changes the active
- * tab. ⋯ opens the active tab's. A menu whose tab leaves the bar closes with it.
+ * tab. ⋯ opens the tile's menu (`tileMenu`), else the active tab's. A menu whose tab leaves the
+ * bar closes with it.
  *
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
@@ -83,6 +84,8 @@ export interface TileTabBarProps {
   /** A tab's menu items, for ⋯ (the active tab) and a right-click on any tab. Unset or
    *  empty for a key, that tab has no menu. */
   menuOf?: (key: string) => ReactNode;
+  /** The tile's own menu items, for ⋯ in place of the active tab's. */
+  tileMenu?: ReactNode;
   /** A tab's own id and its body's panel id. Unset, tabs name no panel. */
   idsOf?: (key: string) => { tab: string; panel: string };
   /** The tiles' drag: a press on a tab (its key) or on the bar's empty part (null, the tile).
@@ -138,6 +141,7 @@ export function TileTabBar({
   identity,
   controls,
   menuOf,
+  tileMenu,
   idsOf,
   onDragPress,
   dropGap = null,
@@ -158,7 +162,7 @@ export function TileTabBar({
     : (tabs[activeIdx]?.key ?? tabs[0]?.key);
   const active = tabs[activeIdx];
   const activeName = active ? (active.fullName ?? active.name) : "";
-  const menu = active && menuOf?.(active.key);
+  const menu = tileMenu ?? (active && menuOf?.(active.key));
   // The tab whose menu a right-click opened, and where.
   const [tabMenu, setTabMenu] = useState<{ key: string; x: number; y: number } | null>(null);
   // A menu whose tab has left the bar is forgotten, so it does not come back with the tab.

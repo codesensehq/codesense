@@ -1,20 +1,28 @@
 // SPDX-License-Identifier: MIT
 /**
- * The move rows of a tile tab's menu: Split Right, Split Down and Move to ▸, whose rows are every
- * other tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also
- * do shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs
- * its move through `tile-menu-moves.ts`.
+ * The move rows of a tile tab's menu and of a tile's ⋯ menu. A tab's are Split Right, Split Down
+ * and Move to ▸; a tile's are Move to ▸ for the whole tile, then the Pinned edge row while a pin
+ * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
+ * tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also do
+ * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
+ * move through `tile-menu-moves.ts`.
  */
+import { useId } from "react";
+
 import {
   DropdownMenuItem,
+  DropdownMenuSeparator,
   DropdownMenuShortcut,
   DropdownMenuSub,
   DropdownMenuSubContent,
   DropdownMenuSubTrigger,
 } from "@/components/ui/dropdown-menu";
+import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import {
   moveRowsOf,
   moveTileTab,
+  moveWholeTile,
+  pinTileToEdge,
   splitTileTab,
   type MoveWhat,
 } from "@/features/viewer/lib/tile-menu-moves";
@@ -50,7 +58,11 @@ export function MoveToRows({ teamKey, cell, what }: MoveMenuProps & { what: Move
             key={row.label}
             disabled={row.disabled}
             aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
-            onSelect={() => moveTileTab(teamKey, cell, what.key, row.to)}
+            onSelect={() =>
+              what.kind === "tab"
+                ? moveTileTab(teamKey, cell, what.key, row.to)
+                : moveWholeTile(teamKey, cell, row.to)
+            }
           >
             {row.label}
             {key && (
@@ -96,6 +108,49 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
         Split Down
       </DropdownMenuItem>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
+    </>
+  );
+}
+
+/** The Pinned edge row: its name is its first line, its second line (the slot's text, read
+ *  before any click) its description. With the edge full the click opens the slot's chooser. */
+function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
+  const id = useId();
+  const slot = pinEdgeSlot();
+  if (!slot) return null;
+  const { explanation, hint, full } = slot.row(cell);
+  return (
+    <DropdownMenuItem
+      aria-labelledby={`${id}-name`}
+      aria-describedby={`${id}-text`}
+      aria-haspopup={full ? "dialog" : undefined}
+      className="flex-col items-start gap-0.5"
+      onSelect={() => void pinTileToEdge(teamKey, cell)}
+    >
+      <span id={`${id}-name`}>{full ? "Pinned edge…" : "Pinned edge"}</span>
+      <span
+        id={`${id}-text`}
+        className={`line-clamp-2 max-w-64 text-xs ${full ? "text-foreground" : "text-muted-foreground"}`}
+      >
+        {full ? hint : explanation}
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
+/** A tile's ⋯ move rows: Move to ▸ for the whole tile, then the Pinned edge row, last, while a
+ *  pin slot is registered. */
+export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
+  const pins = pinEdgeSlot() !== null;
+  return (
+    <>
+      <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
+      {pins && (
+        <>
+          <DropdownMenuSeparator />
+          <PinnedEdgeItem teamKey={teamKey} cell={cell} />
+        </>
+      )}
     </>
   );
 }
