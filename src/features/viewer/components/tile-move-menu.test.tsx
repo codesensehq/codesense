@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tab menu's and the tile menu's move rows: a tab's has Split Right, Split Down and Move to
+ * and never the Pinned edge row; a tile's Move to rows show their keys only on a one-tab tile,
+ * and its Pinned edge row is drawn only while a pin slot is registered, with the slot's text.
+ */
+import { fireEvent, render, screen } from "@testing-library/react";
+import type { ReactNode } from "react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { registerPinEdge, resetPinEdgeForTests } from "@/features/viewer/lib/pin-edge-slot";
+import type { MoveRow } from "@/features/viewer/lib/tile-menu-moves";
+
+const moves = vi.hoisted(() => ({
+  rows: [] as MoveRow[],
+  pin: vi.fn(),
+  move: vi.fn(),
+  split: vi.fn(),
+  moveTile: vi.fn(),
+}));
+vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-menu-moves")>()),
+  moveRowsOf: () => moves.rows,
+  pinTileToEdge: moves.pin,
+  moveTileTab: moves.move,
+  splitTileTab: moves.split,
+  moveWholeTile: moves.moveTile,
+}));
+
+import { MoveToRows, TabMoveItems, TileMoveItems } from "./tile-move-menu";
+
+const TEAM = "acme:default";
+const PLAN = "doc:acme:default/plan.md";
+
+const row = (label: string, key: MoveRow["key"], disabled = false): MoveRow => ({
+  label,
+  to: { tileId: PLAN, side: "center" },
+  key,
+  disabled,
+});
+
+function menu(items: ReactNode) {
+  return render(
+    <DropdownMenu open>
+      <DropdownMenuTrigger asChild>
+        <button type="button">open</button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent>{items}</DropdownMenuContent>
+    </DropdownMenu>,
+  );
+}
+
+afterEach(() => {
+  resetPinEdgeForTests();
+  vi.clearAllMocks();
+});
+
+describe("the tab menu's moves", () => {
+  it("has Split Right, Split Down and Move to, and no Pinned edge row", () => {
+    registerPinEdge({
+      row: () => ({ explanation: "Keeps plan.md one click away", hint: "", full: false }),
+      pin: async () => "pinned",
+    });
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(screen.getByRole("menuitem", { name: "Split Right" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Split Down" })).toBeTruthy();
+    expect(screen.getByRole("menuitem", { name: "Move to" })).toBeTruthy();
+    expect(screen.queryByText(/Pinned edge/)).toBeNull();
+  });
+
+  it("Split Right splits the tab off to the right", () => {
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey="term-1" />);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Split Right" }));
+    expect(moves.split).toHaveBeenCalledWith(TEAM, PLAN, "term-1", "right");
+  });
+});
+
+describe("the Move to rows", () => {
+  it("draws each row's key when it has one, and runs its move", () => {
+    moves.rows = [row("notes.md's tile", "left"), row("New tile, right", null, true)];
+    menu(<MoveToRows teamKey={TEAM} cell={PLAN} what={{ kind: "tile" }} />);
+    const tile = screen.getByRole("menuitem", { name: "notes.md's tile" });
+    expect(tile.getAttribute("aria-keyshortcuts")).toMatch(/ArrowLeft/);
+    expect(tile.textContent).toMatch(/←/);
+    const right = screen.getByRole("menuitem", { name: "New tile, right" });
+    expect(right.getAttribute("aria-keyshortcuts")).toBeNull();
+    expect(right.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(tile);
+    expect(moves.moveTile).toHaveBeenCalledWith(TEAM, PLAN, { tileId: PLAN, side: "center" });
+  });
+
+  it("draws no key for a row that has none (a tile of two tabs)", () => {
+    moves.rows = [row("notes.md's tile", null)];
+    menu(<MoveToRows teamKey={TEAM} cell={PLAN} what={{ kind: "tile" }} />);
+    const tile = screen.getByRole("menuitem", { name: "notes.md's tile" });
+    expect(tile.getAttribute("aria-keyshortcuts")).toBeNull();
+  });
+});
+
+describe("the tile menu", () => {
+  it("draws no Pinned edge row while no pin slot is registered", () => {
+    moves.rows = [];
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(screen.getByRole("menuitem", { name: "Move to" })).toBeTruthy();
+    expect(screen.queryByText(/Pinned edge/)).toBeNull();
+    expect(screen.queryByRole("separator")).toBeNull();
+  });
+
+  it("ends with the Pinned edge row, its text the slot's, and a click pins the tile", () => {
+    const row = vi.fn(() => ({
+      explanation: "Keeps plan.md one click away on the right edge; up to 3 pins",
+      hint: "Pinned holds 3: choose one to unpin",
+      full: false,
+    }));
+    registerPinEdge({ row, pin: async () => "pinned" });
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    expect(row).toHaveBeenCalledWith(PLAN);
+    const pinned = screen.getByRole("menuitem", { name: "Pinned edge" });
+    expect(pinned.getAttribute("aria-haspopup")).toBeNull();
+    expect(screen.getByText(/one click away on the right edge/).id).toBe(
+      pinned.getAttribute("aria-describedby"),
+    );
+    fireEvent.click(pinned);
+    expect(moves.pin).toHaveBeenCalledWith(TEAM, PLAN);
+  });
+
+  it("with the edge full, shows the slot's hint and opens its chooser", () => {
+    registerPinEdge({
+      row: () => ({
+        explanation: "Keeps it",
+        hint: "Pinned holds 3: choose one to unpin",
+        full: true,
+      }),
+      pin: async () => "cancelled",
+    });
+    menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
+    const pinned = screen.getByRole("menuitem", { name: "Pinned edge…" });
+    expect(pinned.getAttribute("aria-haspopup")).toBe("dialog");
+    expect(screen.getByText("Pinned holds 3: choose one to unpin")).toBeTruthy();
+  });
+});

@@ -1,0 +1,309 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tab and tile menus' moves over the real store: Split Right, Split Down and Move to ▸ put a
+ * file, an agent or a shell tab where they say with its key unchanged, a tile's Move to ▸ moves
+ * the whole tile, and the Pinned edge row closes a pinned tile out of the tree. Each commits
+ * once and records once for layout undo; a move that changes nothing records nothing. Only the
+ * group-file write and the flag read are faked.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import { resetStatusLineForTests } from "@/shared/stores/status-line-store";
+
+const backend = vi.hoisted(() => ({ tiles: true }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+  getTilesEnabled: vi.fn(async () => backend.tiles),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: client.saveLayout,
+  closedOf: () => [],
+}));
+const undo = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/shared/tiling/layout-undo", async (actual) => {
+  const real = await actual<typeof import("@/shared/tiling/layout-undo")>();
+  undo.record.mockImplementation(real.recordLayoutChange);
+  return { ...real, recordLayoutChange: undo.record };
+});
+const status = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock("@/shared/stores/status-line-store", async (actual) => {
+  const real = await actual<typeof import("@/shared/stores/status-line-store")>();
+  status.post.mockImplementation(real.postStatusLine);
+  return { ...real, postStatusLine: status.post };
+});
+
+import {
+  selectForegroundTileRoot,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useOrgStore } from "@/shared/stores/org-store";
+
+import { registerPinEdge, resetPinEdgeForTests } from "./pin-edge-slot";
+import { readTileKeysFlag, resetTileKeysForTests, tileNameOf } from "./tile-key-actions";
+import { resetMoveHintForTests } from "./tile-move-hint";
+import {
+  moveRowsOf,
+  moveTileTab,
+  moveWholeTile,
+  pinTileToEdge,
+  splitTileTab,
+} from "./tile-menu-moves";
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const BOARD = "doc:acme:default/board.html";
+const NOTES = "doc:acme:default/notes.md";
+const PLAN = "doc:acme:default/plan.md";
+const AGENT = "agent:acme:default/dev";
+const SHELL = "term-1";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const s = () => useViewerStore.getState();
+const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+/** A workspace, the board tile holding a file, an agent and a shell too, and the plan tile. */
+const TREE: MosaicNode = {
+  kind: "split",
+  axis: "row",
+  sizes: [40, 30, 30],
+  children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
+};
+
+const tree = () => selectForegroundTileRoot(s(), TEAM);
+const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+const focused = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM).focused;
+const leaves = () => leafWorkspaceIds(tree());
+/** The kit op the last save carried. */
+const lastGesture = () => client.saveLayout.mock.calls.at(-1)?.[3];
+const lastCause = () => client.saveLayout.mock.calls.at(-1)?.[2];
+const hints = () =>
+  status.post.mock.calls.map(([post]) => post as { key?: string; kind: string; text: string });
+
+function seed(root: MosaicNode = TREE) {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [ws("w1")] },
+    activeWorkspace: { [TEAM]: "w1" },
+    foregroundLayout: { [TEAM]: { preset: "custom", root } } as never,
+    foregroundLayoutByRail: {},
+  });
+  useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  refetchTestLayout();
+  useTileCellTabs.setState({ byTeam: {} });
+  useTileCellTabs
+    .getState()
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES, AGENT, SHELL], active: NOTES }]]));
+  useTileFocus.setState({ byTeam: {} });
+  useTileFocus.getState().focusTile(TEAM, BOARD);
+  client.saveLayout.mockReset();
+  status.post.mockClear();
+  undo.record.mockClear();
+}
+
+beforeEach(async () => {
+  backend.tiles = true;
+  resetTilesEnabledForTests();
+  resetTileKeysForTests();
+  resetLayoutUndoForTests();
+  resetStatusLineForTests();
+  resetMoveHintForTests();
+  resetPinEdgeForTests();
+  s().applyLayout({ kind: "tiles", on: true });
+  await readTileKeysFlag();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+});
+
+describe("a tab's Move to ▸ an existing tile", () => {
+  it.each([
+    ["a file", NOTES],
+    ["an agent", AGENT],
+    ["a shell", SHELL],
+  ])("puts %s tab in that tile, shown, its key unchanged, and records once", (_, key) => {
+    seed();
+    const before = tree();
+    expect(moveTileTab(TEAM, BOARD, key, { tileId: PLAN, side: "center" })).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, key], active: key });
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(key);
+    // Joining a tile changes only the tabs, never the tree.
+    expect(tree()).toBe(before);
+    expect(focused()).toBe(PLAN);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lastCause()).toBeUndefined();
+  });
+
+  it("never puts a tab among a workspace's own tabs", () => {
+    seed();
+    expect(moveTileTab(TEAM, BOARD, NOTES, { tileId: "w1", side: "center" })).toBe(false);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(status.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tab's Move to ▸ a new tile, and Split Right and Split Down", () => {
+  it.each([
+    ["a file", NOTES],
+    ["an agent", AGENT],
+    ["a shell", SHELL],
+  ])("Split Right puts %s tab in a new tile right of its own, and records once", (_, key) => {
+    seed();
+    expect(splitTileTab(TEAM, BOARD, key, "right")).toBe(true);
+    expect(leaves()).toEqual(["w1", BOARD, key, PLAN]);
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(key);
+    expect(focused()).toBe(key);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lastCause()).toEqual({ gesture: "tile.splitRight" });
+  });
+
+  it("Split Down puts the tab in a new tile below its own", () => {
+    seed();
+    expect(splitTileTab(TEAM, BOARD, AGENT, "down")).toBe(true);
+    const root = tree();
+    expect(root?.kind === "split" && root.children[1]).toEqual({
+      kind: "split",
+      axis: "column",
+      sizes: [50, 50],
+      children: [leaf(BOARD), leaf(AGENT)],
+    });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lastCause()).toEqual({ gesture: "tile.splitDown" });
+  });
+
+  it("New tile, left puts the tab in a new tile left of its own", () => {
+    seed();
+    expect(moveTileTab(TEAM, BOARD, SHELL, { tileId: BOARD, side: "left" })).toBe(true);
+    expect(leaves()).toEqual(["w1", SHELL, BOARD, PLAN]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(lastCause()).toEqual({ gesture: "tile.moveTo" });
+  });
+
+  it("changes nothing and records nothing for a one-tab tile's own tab", () => {
+    seed();
+    expect(splitTileTab(TEAM, PLAN, PLAN, "right")).toBe(false);
+    expect(moveTileTab(TEAM, BOARD, NOTES, { tileId: BOARD, side: "center" })).toBe(false);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(status.post).not.toHaveBeenCalled();
+  });
+
+  it("does nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    expect(splitTileTab(TEAM, BOARD, NOTES, "right")).toBe(false);
+    expect(moveWholeTile(TEAM, PLAN, { tileId: BOARD, side: "left" })).toBe(false);
+    expect(leaves()).toEqual(["w1", BOARD, PLAN]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a tile's Move to ▸", () => {
+  it("moves the whole tile beside another with one move kit op, and records once", () => {
+    seed();
+    expect(moveWholeTile(TEAM, PLAN, { tileId: BOARD, side: "left" })).toBe(true);
+    expect(leaves()).toEqual(["w1", PLAN, BOARD]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES, AGENT, SHELL]);
+    expect(lastGesture()).toEqual({
+      op: "move",
+      leafId: PLAN,
+      target: { targetWorkspaceId: BOARD, axis: "row", side: "before" },
+    });
+    expect(lastCause()).toEqual({ gesture: "tile.moveTo" });
+    expect(focused()).toBe(PLAN);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("puts every tab of a tile into another, its shown tab shown, and records once", () => {
+    seed();
+    expect(moveWholeTile(TEAM, BOARD, { tileId: PLAN, side: "center" })).toBe(true);
+    expect(leaves()).toEqual(["w1", PLAN]);
+    expect(tabsOf(cells(), PLAN)).toEqual({
+      keys: [PLAN, BOARD, NOTES, AGENT, SHELL],
+      active: NOTES,
+    });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("records nothing for a move onto itself or into a workspace", () => {
+    seed();
+    expect(moveWholeTile(TEAM, PLAN, { tileId: PLAN, side: "left" })).toBe(false);
+    expect(moveWholeTile(TEAM, PLAN, { tileId: "w1", side: "center" })).toBe(false);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(status.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("the Move to ▸ rows", () => {
+  it("lists every other tile by name, then a new tile on each side, with their keys", () => {
+    seed();
+    const rows = moveRowsOf(TEAM, BOARD, { kind: "tab", key: NOTES });
+    expect(rows.map((r) => [r.label, r.key, r.disabled])).toEqual([
+      [`${tileNameOf(TEAM, PLAN)}'s tile`, "right", false],
+      ["New tile, left", null, false],
+      ["New tile, above", "up", false],
+      ["New tile, right", null, false],
+      ["New tile, below", "down", false],
+    ]);
+  });
+
+  it("shows a tile's keys only when it has one tab", () => {
+    seed();
+    const one = moveRowsOf(TEAM, PLAN, { kind: "tile" });
+    expect(one[0]).toMatchObject({ label: `${tileNameOf(TEAM, NOTES)}'s tile`, key: "left" });
+    expect(one.find((r) => r.label === "New tile, left")).toMatchObject({ disabled: false });
+    // Nothing is right of the plan tile, so a new tile there is no move.
+    expect(one.find((r) => r.label === "New tile, right")).toMatchObject({ disabled: true });
+    const many = moveRowsOf(TEAM, BOARD, { kind: "tile" });
+    expect(many.every((r) => r.key === null)).toBe(true);
+  });
+});
+
+describe("the Pinned edge row", () => {
+  it("on pinned, closes the tile out of the tree once and says where it went", async () => {
+    seed();
+    const pin = vi.fn(async () => "pinned" as const);
+    registerPinEdge({ row: () => ({ explanation: "", hint: "", full: false }), pin });
+    await pinTileToEdge(TEAM, PLAN);
+    expect(pin).toHaveBeenCalledWith(PLAN);
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(lastGesture()).toEqual({ op: "close", leafId: PLAN });
+    expect(lastCause()).toEqual({ gesture: "tile.pinnedEdge" });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(hints()).toEqual([
+      { key: "hint", kind: "info", text: `Pinned ${tileNameOf(TEAM, PLAN)} to the right edge` },
+    ]);
+  });
+
+  it("on cancelled, changes and records nothing", async () => {
+    seed();
+    registerPinEdge({
+      row: () => ({ explanation: "", hint: "", full: true }),
+      pin: async () => "cancelled",
+    });
+    await pinTileToEdge(TEAM, PLAN);
+    expect(leaves()).toEqual(["w1", BOARD, PLAN]);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(status.post).not.toHaveBeenCalled();
+  });
+});
