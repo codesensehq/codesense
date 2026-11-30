@@ -2,7 +2,8 @@
 /**
  * `main`'s side of a move: the hand-off of a tab it lets go (`hand-off.ts`), the abort that
  * takes it back, and the items that come back to it (`items-returned.ts`). Each event is
- * sent to `main` alone, so the listeners sit on `main`'s own webview.
+ * sent to `main` alone, so the listeners sit on `main`'s own webview. Only the registry sends
+ * them: a satellite's capability (`capabilities/pane.json`) grants no event emit.
  */
 import { useEffect } from "react";
 import { windowHandOffAck } from "@/tauri/commands";

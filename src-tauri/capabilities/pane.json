@@ -4,7 +4,8 @@
   "description": "Capability for satellite windows",
   "windows": ["pane-*"],
   "permissions": [
-    "core:event:default",
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
     "core:window:default",
     "core:webview:default",
     "core:app:default",
