@@ -16,6 +16,7 @@ vi.mock("@/tauri/commands", () => ({
 }));
 
 import { logger } from "@/shared/lib/logger";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { flushViewerForProfileSwitch, useViewerStore } from "@/shared/stores/viewer-store";
 import {
   loadAppState,
@@ -32,6 +33,8 @@ import {
   resetBootReturnForTests,
   takeAppliedSeqs,
 } from "./boot-return";
+import { itemKeyForTab, type ItemKey } from "./item-key";
+import { applyReturnedItems, resetWaitingItemsForTests } from "./items-returned";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 
 const applied = vi.mocked(windowMainStateApplied);
@@ -143,10 +146,11 @@ describe("main's save confirms the returned items it applied", () => {
   });
 
   it("an item still opening is not in that flush's confirm", async () => {
+    // 8 opens while the save holding 7 is on its way to disk: the next save confirms it.
+    save.mockImplementationOnce(async () => markSeqApplied(8));
     markSeqApplied(7);
     await flush();
-    // 8 opens after the save above: the next save confirms it.
-    markSeqApplied(8);
+    expect(confirm.mock.calls).toEqual([[[7]]]);
     await flush();
     expect(confirm.mock.calls).toEqual([[[7]], [[8]]]);
   });
@@ -191,5 +195,132 @@ describe("main's save confirms the returned items it applied", () => {
     await expect(flush()).resolves.toBeUndefined();
     expect(warns).toHaveBeenCalledWith("windows", expect.stringContaining("registry gone"));
     expect(takeAppliedSeqs()).toEqual([3]);
+  });
+});
+
+describe("returned items reach main through its load and its applied report", () => {
+  const confirm = vi.mocked(windowConfirmMainFlush);
+  const save = vi.mocked(saveAppState);
+  const flush = () => useViewerStore.getState().flushPersist();
+  const DOCS = "acme:docs";
+  const GENERAL = "zeta:general";
+  const A_DOC = "/zeta/teams/general/a.md";
+  const B_DOC = "/acme/teams/docs/b.md";
+  const A = itemKeyForTab(GENERAL, { path: A_DOC });
+  const B = itemKeyForTab(DOCS, { path: B_DOC });
+  const team = (name: string) => ({ name, source_repos: [] });
+  const org = (slug: string, teams: string[]) => ({
+    slug,
+    display_name: slug,
+    created_at: new Date(0).toISOString(),
+    remote_url: null,
+    config_flags: {},
+    people: [],
+    teams: teams.map(team),
+    org_root: `/${slug}`,
+  });
+  const ZETA = org("zeta", ["general"]);
+  const ORGS = [org("acme", ["general", "docs"]), ZETA];
+  const tabs = (teamKey: string) =>
+    (useViewerStore.getState().openTabs[teamKey] ?? []).map((t) => t.path);
+  /** `app-state.json` with `paths` open in the docs team. */
+  const saved = (paths: string[]) =>
+    JSON.stringify({
+      viewer: {
+        schemaVersion: 9,
+        openTabs: { [DOCS]: paths.map((path) => ({ path, name: path.split("/").pop() })) },
+      },
+    });
+  /** The registry's answer to the applied report: first `main` hears the journal's entries
+   *  still returning, as `window:items-returned {reason: boot}`. */
+  const journal = (entries: Array<[ItemKey, number]>) =>
+    applied.mockImplementation(async () => {
+      if (entries.length > 0) {
+        applyReturnedItems({
+          items: entries.map(([key]) => key),
+          reason: "boot",
+          seqs: entries.map(([, seq]) => seq),
+        });
+      }
+      return { notices: [] };
+    });
+  /** A reload: `main`'s window state starts over, and its load reads `state`. */
+  const reload = (state: string) => {
+    resetBootReturnForTests();
+    resetWaitingItemsForTests();
+    applied.mockClear();
+    useViewerStore.setState({ openTabs: {}, activeTab: {}, stateLoaded: false });
+    vi.mocked(loadAppState).mockResolvedValueOnce(state);
+    return boot();
+  };
+
+  beforeEach(async () => {
+    resetWaitingItemsForTests();
+    useOrgStore.setState({
+      orgs: ORGS,
+      discoveryComplete: true,
+      activeOrgSlug: "acme",
+      activeTeamName: "general",
+    });
+    await boot();
+    await flush();
+    confirm.mockReset().mockResolvedValue(undefined);
+    save.mockReset().mockResolvedValue(undefined);
+  });
+
+  it("a mixed event confirms only the item with a seq, and only once it has opened", async () => {
+    // A has no journal entry and its org is listed; B's org is still loading, so its open
+    // waits.
+    useOrgStore.setState({ orgs: [ZETA], discoveryComplete: false });
+    applyReturnedItems({ items: [A, B], reason: "boot", seqs: [null, 9] });
+    expect(tabs(GENERAL)).toEqual([A_DOC]);
+    expect(tabs(DOCS)).toEqual([]);
+    await flush();
+    expect(confirm).not.toHaveBeenCalled();
+    useOrgStore.setState({ orgs: ORGS, discoveryComplete: true });
+    expect(tabs(GENERAL)).toEqual([A_DOC]);
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    await flush();
+    expect(confirm.mock.calls).toEqual([[[9]]]);
+  });
+
+  it("boot_item_in_both_stores_opens_once", async () => {
+    journal([[B, 12]]);
+    await reload(saved([B_DOC]));
+    expect(applied).toHaveBeenCalledTimes(1);
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    await flush();
+    expect(confirm.mock.calls).toEqual([[[12]]]);
+  });
+
+  it("reload_with_outstanding_entry_opens_once", async () => {
+    journal([[B, 13]]);
+    await reload(saved([]));
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    // Saved, but the confirm never landed: the entry is outstanding when main reloads.
+    confirm.mockRejectedValueOnce(new Error("registry gone"));
+    await flush();
+    await reload(saved([B_DOC]));
+    expect(tabs(DOCS)).toEqual([B_DOC]);
+    await flush();
+    expect(confirm.mock.calls.slice(1)).toEqual([[[13]]]);
+  });
+
+  it("profile_switch_load_opens_new_profile_items_once", async () => {
+    const C_DOC = "/acme/teams/docs/c.md";
+    journal([[B, 14]]);
+    await reload(saved([]));
+    await flush();
+    expect(confirm.mock.calls).toEqual([[[14]]]);
+    // The switch: main's state is saved under the old profile, then the new one's loads, and
+    // the registry sends the new profile's outstanding entry.
+    await flushViewerForProfileSwitch();
+    journal([[itemKeyForTab(DOCS, { path: C_DOC }), 15]]);
+    useViewerStore.setState({ stateLoaded: false });
+    vi.mocked(loadAppState).mockResolvedValueOnce(saved([]));
+    await boot();
+    expect(tabs(DOCS)).toEqual([C_DOC]);
+    await flush();
+    expect(confirm.mock.calls).toEqual([[[14]], [[15]]]);
   });
 });
