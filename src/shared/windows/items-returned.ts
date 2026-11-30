@@ -61,6 +61,13 @@ interface Waiting {
   seq: number | null;
 }
 
+/** Marks `seq` applied and schedules the save that confirms it: an item closed with its
+ *  removed team changes no state that would save on its own. */
+function applySeq(seq: number | null): void {
+  markSeqApplied(seq);
+  if (seq !== null) useViewerStore.getState().persistState();
+}
+
 /** Opens `item`'s tab and marks its seq applied; an open that throws leaves it outstanding. */
 function openAndApply(item: Waiting, repoPath: string): void {
   try {
@@ -69,7 +76,7 @@ function openAndApply(item: Waiting, repoPath: string): void {
     logger.warn("windows", `returned item ${item.key.id} did not open: ${String(e)}`);
     return;
   }
-  markSeqApplied(item.seq);
+  applySeq(item.seq);
 }
 
 // Items whose team was not ready when they came back, opened when it becomes ready.
@@ -161,9 +168,10 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
     const seq = seqs[i] ?? null;
     if (reason === "removed_team") {
       removed.push(key);
-      markSeqApplied(seq);
+      applySeq(seq);
     } else if (!KNOWN_KINDS.has(key.kind)) {
-      if (firstNoticeOf(seq)) newer += 1;
+      // A move shows no notice, so it leaves the notice for the next time the item is sent.
+      if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
     } else if (teamIsGone(key)) {
       if (firstNoticeOf(seq)) unavailable.push(key);
     } else if (key.kind === TAB_ITEM_KIND) {
@@ -171,7 +179,7 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
     }
     // A known kind with no opener in this build stays outstanding.
   });
-  if (newer > 0 && reason !== "move") {
+  if (newer > 0) {
     toast.info(`Couldn't reopen ${plural(newer)} from a newer version`);
   }
   noticeRemoved(removed);

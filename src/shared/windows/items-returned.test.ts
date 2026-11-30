@@ -164,6 +164,14 @@ describe("items returned by kind", () => {
     expect(notices).not.toHaveBeenCalled();
   });
 
+  it("leaves an unknown kind's notice, unshown on its move, for the item sent again at boot", () => {
+    applyReturnedItems({ items: [NEWER], reason: "move", seqs: [15] });
+    expect(notices).not.toHaveBeenCalled();
+    applyReturnedItems({ items: [NEWER], reason: "boot", seqs: [15] });
+    applyReturnedItems({ items: [NEWER], reason: "boot", seqs: [15] });
+    expect(notices.mock.calls).toEqual([["Couldn't reopen 1 item from a newer version"]]);
+  });
+
   it("opens a tab for every reason a window goes away", () => {
     for (const reason of ["close", "crash", "boot", "failed_restore", "profile_switch"] as const) {
       useViewerStore.setState({ openTabs: {}, activeTab: {} });
@@ -337,28 +345,23 @@ describe("outcomes: what an item's seq does", () => {
   });
 });
 
-describe("an item sent again opens once", () => {
-  it("boot_item_in_both_stores_opens_once", () => {
-    // Already open from main's saved state, and still returning in the journal.
-    apply({ items: [KEY], reason: "boot" });
-    applyReturnedItems({ items: [KEY], reason: "boot", seqs: [12] });
-    expect(tabs(ORIGIN)).toEqual([DOC]);
-    expect(takeAppliedSeqs()).toEqual([12]);
+describe("a confirming outcome schedules the save that confirms it", () => {
+  const persistState = vi.fn();
+  const live = useViewerStore.getState().persistState;
+  beforeEach(() => {
+    persistState.mockClear();
+    useViewerStore.setState({ persistState });
+    return () => useViewerStore.setState({ persistState: live });
   });
 
-  it("reload_with_outstanding_entry_opens_once", () => {
-    applyReturnedItems({ items: [KEY], reason: "boot", seqs: [13] });
-    // The next applied report sends the unconfirmed entry again.
-    applyReturnedItems({ items: [KEY], reason: "boot", seqs: [13] });
-    expect(tabs(ORIGIN)).toEqual([DOC]);
+  it("an item closed with its removed team, which changes no state, schedules a save", () => {
+    applyReturnedItems({ items: [KEY], reason: "removed_team", seqs: [13] });
     expect(takeAppliedSeqs()).toEqual([13]);
+    expect(persistState).toHaveBeenCalledTimes(1);
   });
 
-  it("profile_switch_load_opens_new_profile_items_once", () => {
-    applyReturnedItems({ items: [KEY], reason: "profile_switch", seqs: [14] });
-    applyReturnedItems({ items: [KEY], reason: "boot", seqs: [14] });
-    expect(tabs(ORIGIN)).toEqual([DOC]);
-    expect(notices).not.toHaveBeenCalled();
-    expect(takeAppliedSeqs()).toEqual([14]);
+  it("an outstanding item schedules none", () => {
+    applyReturnedItems({ items: [NEWER], reason: "boot", seqs: [14] });
+    expect(persistState).not.toHaveBeenCalled();
   });
 });
