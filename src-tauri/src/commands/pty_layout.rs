@@ -1049,13 +1049,28 @@ pub async fn terminal_place_tab(
         "terminal_place_tab",
         session,
         move |host, session, remote| {
-            // A remote tab moves only within its own workspace there (Hide, back to
-            // the strip): never into another team's or workspace's layout.
-            within_remote_workspace(remote, &workspace)?;
-            host.place_tab(session, &workspace, placement, index, descriptor)
+            place_tab_in(
+                host, session, remote, &workspace, placement, index, descriptor,
+            )
         },
     )
     .await
+}
+
+/// `terminal_place_tab` in the session's host: the entry moves, its session and process
+/// with it. A remote tab moves only within its own workspace there (Hide, back to the
+/// strip): never into another team's or workspace's layout.
+fn place_tab_in(
+    host: &dyn TerminalDomain,
+    session: &PtySessionId,
+    remote: Option<&WorkspaceKey>,
+    workspace: &WorkspaceKey,
+    placement: Placement,
+    index: Option<usize>,
+    descriptor: Option<WorkspaceDescriptor>,
+) -> Result<(), LayoutError> {
+    within_remote_workspace(remote, workspace)?;
+    host.place_tab(session, workspace, placement, index, descriptor)
 }
 
 #[tauri::command]
@@ -1405,6 +1420,102 @@ mod tests {
             Err(LayoutError::UnknownWorkspace(key)) if key == infra
         ));
         assert!(within_remote_workspace(None, &infra).is_ok());
+    }
+
+    /// A terminal moved into a tile is placed in its own workspace's background by
+    /// `terminal_place_tab`: the same session and process, never respawned, still
+    /// hearing what is written to it after the move.
+    #[test]
+    fn placing_a_tab_keeps_its_session() {
+        use codesense_pty_core::domain::TerminalDomainEvent;
+        use codesense_pty_core::layout::{EntryState, ServerIdentity};
+        use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner};
+        use codesense_pty_core::TerminalHost;
+        use codesense_session_server::testing::{registration, sh_spec, wait_until, RecordingSink};
+        use std::sync::Arc;
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let events = Arc::new(RecordingSink::default());
+        let host = TerminalHost::new(
+            ServerIdentity::ephemeral("place-test"),
+            events.clone(),
+            runtime.handle().clone(),
+        );
+        let id = format!("place-{}", std::process::id());
+        let session = PtySessionId::new(&id);
+        let workspace = WorkspaceKey::new("place-home");
+        let viewer = ViewerId::new("app");
+        let entries = || {
+            host.layout_snapshot(&viewer, &ClientBootId::new("boot"))
+                .unwrap()
+                .workspaces
+                .get(&workspace)
+                .map(|ws| {
+                    ws.tabs
+                        .iter()
+                        .map(|t| (t.session.clone(), t.placement, t.state.clone()))
+                        .collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        };
+        entries();
+        host.open_tab(
+            OpenTab {
+                cwd: None,
+                viewer: viewer.clone(),
+                workspace: workspace.clone(),
+                session: session.clone(),
+                descriptor: Some(WorkspaceDescriptor {
+                    display_name: "home".into(),
+                    kind: "root".into(),
+                    ..WorkspaceDescriptor::default()
+                }),
+                name: None,
+                role: None,
+                tags: Default::default(),
+                placement: Placement::Tab,
+                index: None,
+                activate: true,
+            },
+            Box::new(|| {
+                let pty = runtime
+                    .block_on(LocalPtyRunner.spawn(sh_spec(&id, "cat")))
+                    .map_err(String::from)?;
+                host.register(pty, registration(&id, None, false))
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            entries(),
+            vec![(session.clone(), Placement::Tab, EntryState::Live)]
+        );
+
+        place_tab_in(
+            &host,
+            &session,
+            None,
+            &workspace,
+            Placement::Background,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(
+            entries(),
+            vec![(session.clone(), Placement::Background, EntryState::Live)]
+        );
+        assert_eq!(host.has_session(&session), Ok(true));
+        host.write(&session, b"AFTER-THE-MOVE\n").unwrap();
+        assert!(
+            wait_until(|| events.output(&id).contains("AFTER-THE-MOVE")),
+            "{}",
+            events.output(&id)
+        );
+        assert!(!events.events().iter().any(|event| matches!(
+            event,
+            TerminalDomainEvent::SessionRemoved { session: removed, .. } if *removed == session
+        )));
+        host.close_tab(&viewer, &session, CloseMode::Kill).unwrap();
     }
 
     /// A remote verb reaches a Machine only for a team it is visible to: a
