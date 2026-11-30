@@ -70,3 +70,12 @@ describe("a diff tab's ‹ › in a narrow tile", () => {
     expect(nav.next).toHaveBeenCalled();
   });
 });
+
+describe("a file tab's controls", () => {
+  it("are the file's Edit on a markdown file, and none on an HTML file", () => {
+    render(<div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>);
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    const { container } = render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
