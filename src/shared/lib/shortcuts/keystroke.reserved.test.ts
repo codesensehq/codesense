@@ -3,7 +3,11 @@
  *  either there. Elsewhere the chord is free. */
 import { afterEach, describe, expect, it } from "vitest";
 
-import { isReservedKeystroke, keystrokeFromEvent } from "./keystroke";
+import {
+  isReservedForDashboardCommand,
+  isReservedKeystroke,
+  keystrokeFromEvent,
+} from "./keystroke";
 
 const originalPlatform = navigator.platform;
 
@@ -13,15 +17,25 @@ function setPlatform(value: string): void {
 
 afterEach(() => setPlatform(originalPlatform));
 
-describe("isReservedKeystroke: ⌘`", () => {
+describe.each([
+  ["isReservedKeystroke", isReservedKeystroke],
+  ["isReservedForDashboardCommand", isReservedForDashboardCommand],
+])("%s: ⌘`", (_name, isReserved) => {
   it.each(["CmdOrCtrl+`", "CmdOrCtrl+Shift+`", "CmdOrCtrl+Shift+~", "CmdOrCtrl+Backquote"])(
     "refuses %s on macOS",
     (str) => {
       setPlatform("MacIntel");
-      expect(isReservedKeystroke(str)?.message).toBe("macOS reserves ⌘` for cycling windows");
+      expect(isReserved(str)?.message).toBe("macOS reserves ⌘` for cycling windows");
     },
   );
 
+  it.each(["CmdOrCtrl+`", "CmdOrCtrl+Shift+`"])("leaves %s free off macOS", (str) => {
+    setPlatform("Win32");
+    expect(isReserved(str)).toBeNull();
+  });
+});
+
+describe("isReservedKeystroke: ⌘` as recorded", () => {
   it("refuses ⌘⇧` as the recorder writes it", () => {
     setPlatform("MacIntel");
     const recorded = keystrokeFromEvent(
@@ -29,11 +43,6 @@ describe("isReservedKeystroke: ⌘`", () => {
     );
     expect(recorded).not.toBeNull();
     expect(isReservedKeystroke(recorded!)?.message).toMatch(/cycling windows/);
-  });
-
-  it.each(["CmdOrCtrl+`", "CmdOrCtrl+Shift+`"])("leaves %s free off macOS", (str) => {
-    setPlatform("Win32");
-    expect(isReservedKeystroke(str)).toBeNull();
   });
 
   it.each(["CmdOrCtrl+Alt+`", "`", "Shift+`"])("leaves %s free on macOS", (str) => {
