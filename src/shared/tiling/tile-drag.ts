@@ -9,6 +9,10 @@
  * no button down (the button came up where the window never heard it) and the caller's own
  * `cancel()` (a tile closed mid-drag) all end the drag through `onCancel`, once, and no drop
  * follows. Nothing here writes anything: the drop is the caller's.
+ *
+ * From the press until the drag ends the page carries `html.dragging`, as a divider drag does:
+ * a frame stops taking the pointer (`index.css`), so a drag over a doc tile keeps its moves and
+ * its drop instead of losing them to the frame.
  */
 
 /** How far a press moves before it is a drag. */
@@ -50,6 +54,7 @@ export function beginTileDrag(
   const end = (cancelled: boolean) => {
     if (ended) return;
     ended = true;
+    doc.documentElement.classList.remove("dragging");
     target.removeEventListener("pointermove", onPointerMove, true);
     target.removeEventListener("pointerup", onPointerUp, true);
     target.removeEventListener("pointercancel", onPointerCancel, true);
@@ -101,6 +106,7 @@ export function beginTileDrag(
     if (doc.visibilityState === "hidden") end(true);
   }
 
+  doc.documentElement.classList.add("dragging");
   target.addEventListener("pointermove", onPointerMove, true);
   target.addEventListener("pointerup", onPointerUp, true);
   target.addEventListener("pointercancel", onPointerCancel, true);

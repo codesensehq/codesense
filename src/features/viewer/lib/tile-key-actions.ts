@@ -222,7 +222,7 @@ export function undoTileLayout(teamKey: string): boolean {
     return false;
   }
   const back = restoreLayout(before, scope.layout);
-  return commit(scope, back, { gesture: "layout.undo" }, undefined, false);
+  return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
 }
 
 /** Moves keyboard focus to `cell` of `teamKey`'s tiles, after the commit that put it there

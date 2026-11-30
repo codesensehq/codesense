@@ -4,9 +4,13 @@
  * focuses what moved and posts one status line with Undo; the drag holds the status line with
  * its hint while live; Esc, blur, a lost pointer and a layout change under the drag cancel it and
  * nothing moves; with the flag off nothing starts. Only the group-file write and the flag read
- * are faked, and the tiles are drawn as boxes the way the host lays them out.
+ * are faked, and the tiles are drawn as boxes the way the host lays them out. The last cases
+ * press the real tab bar, through the window's tab actions, rather than start the drag directly.
  */
+import { act, fireEvent, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TooltipProvider } from "@/components/ui/tooltip";
 
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
@@ -33,6 +37,12 @@ vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
 }));
+const status = vi.hoisted(() => ({ post: vi.fn() }));
+vi.mock("@/shared/stores/status-line-store", async (actual) => {
+  const real = await actual<typeof import("@/shared/stores/status-line-store")>();
+  status.post.mockImplementation(real.postStatusLine);
+  return { ...real, postStatusLine: status.post };
+});
 const undo = vi.hoisted(() => ({ record: vi.fn() }));
 vi.mock("@/shared/tiling/layout-undo", async (actual) => {
   const real = await actual<typeof import("@/shared/tiling/layout-undo")>();
@@ -65,7 +75,10 @@ import { defaultRightPaneLayout } from "@/features/shell/right-pane/right-pane-l
 import { useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
+import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
+
 import { startTileDrag } from "./tile-drop-handler";
+import { useCellTabs } from "./use-cell-tabs";
 
 installTerminalLayoutHarness();
 
@@ -98,8 +111,9 @@ function box(el: HTMLElement, left: number, top: number, width: number, height: 
 }
 
 /** Draws the tiles as the host lays them out: a body per tab, only the shown one visible, each
- *  tile's shown frame with its tab bar, 100 px a tab. */
-function draw() {
+ *  tile's shown frame with its tab bar, 100 px a tab. A `folded` tab is not drawn in its bar, as
+ *  a narrow bar folds it into +N. */
+function draw(folded: ReadonlySet<string> = new Set()) {
   document.body.replaceChildren();
   const root = tree();
   if (root?.kind !== "split") throw new Error("a row of tiles");
@@ -125,14 +139,16 @@ function draw() {
         const bar = frame.appendChild(document.createElement("div"));
         bar.setAttribute("data-testid", "tile-tab-bar");
         box(bar, left, 0, width, BAR);
-        keys.forEach((tabKey, at) => {
-          const wrap = bar.appendChild(document.createElement("div"));
-          wrap.dataset.tileTab = tabKey;
-          box(wrap, left + at * 100, 0, 100, BAR);
-          const tab = wrap.appendChild(document.createElement("button"));
-          tab.setAttribute("role", "tab");
-          tab.setAttribute("aria-selected", String(tabKey === active));
-        });
+        keys
+          .filter((k) => !folded.has(k))
+          .forEach((tabKey, at) => {
+            const wrap = bar.appendChild(document.createElement("div"));
+            wrap.dataset.tileTab = tabKey;
+            box(wrap, left + at * 100, 0, 100, BAR);
+            const tab = wrap.appendChild(document.createElement("button"));
+            tab.setAttribute("role", "tab");
+            tab.setAttribute("aria-selected", String(tabKey === active));
+          });
       }
     }
     left += width;
@@ -176,6 +192,12 @@ function lines() {
   return getStatusLineState();
 }
 
+/** The undo lines posted: one a drop. */
+const undoPosts = () =>
+  status.post.mock.calls.filter(([post]) => (post as { kind: string }).kind === "undo");
+/** The cause and kit op each group-file save carried. */
+const saves = () => client.saveLayout.mock.calls.map((call) => [call[2], call[3]]);
+
 async function frames() {
   for (let i = 0; i < 4; i++) await new Promise((r) => requestAnimationFrame(r));
 }
@@ -196,6 +218,7 @@ function seed() {
   useTileFocus.setState({ byTeam: {} });
   client.saveLayout.mockClear();
   undo.record.mockClear();
+  status.post.mockClear();
   draw();
 }
 
@@ -302,6 +325,7 @@ describe("a drop", () => {
     expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, NOTES], active: NOTES });
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD], active: BOARD });
     expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoPosts()).toHaveLength(1);
     expect(nextLayoutUndo(KEY)).not.toBeNull();
     // The hint is gone and the line is back, showing the drop's one line.
     expect(lines().held).toBe(false);
@@ -323,8 +347,28 @@ describe("a drop", () => {
     drop(...PLAN_RIGHT);
     expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD, PLAN, NOTES]);
     expect(undo.record).toHaveBeenCalledTimes(1);
-    expect(client.saveLayout).toHaveBeenCalledTimes(1);
-    expect(client.saveLayout.mock.calls[0]?.[2]).toEqual({ gesture: "tile.dragSplit" });
+    expect(saves()).toEqual([[{ gesture: "tile.dragSplit" }, undefined]]);
+    expect(undoPosts()).toHaveLength(1);
+    expect(lines().line?.text).toBe(`Moved ${name(NOTES)} to ${name(PLAN)}, right`);
+  });
+
+  it("moves a tile dragged by its bar onto an edge, as the move op, every tab with it", async () => {
+    await dragTo({ cell: BOARD, key: null }, BOARD_BAR_EMPTY, PLAN_RIGHT);
+    drop(...PLAN_RIGHT);
+    expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN, BOARD]);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(saves()).toEqual([
+      [
+        { gesture: "tile.dragReorder" },
+        {
+          op: "move",
+          leafId: BOARD,
+          target: { targetWorkspaceId: PLAN, axis: "row", side: "after" },
+        },
+      ],
+    ]);
+    expect(undoPosts()).toHaveLength(1);
     expect(lines().line?.text).toBe(`Moved ${name(NOTES)} to ${name(PLAN)}, right`);
   });
 
@@ -335,7 +379,8 @@ describe("a drop", () => {
     expect(leafWorkspaceIds(tree())).toEqual(["w1", PLAN, BOARD]);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(undo.record).toHaveBeenCalledTimes(1);
-    expect(client.saveLayout.mock.calls[0]?.[2]).toEqual({ gesture: "tile.dragSwap" });
+    expect(saves()).toEqual([[{ gesture: "tile.dragSwap" }, { op: "swap", a: BOARD, b: PLAN }]]);
+    expect(undoPosts()).toHaveLength(1);
     expect(lines().line?.text).toBe(`Swapped ${name(NOTES)} with ${name(PLAN)}`);
   });
 
@@ -346,7 +391,21 @@ describe("a drop", () => {
     drop(1210, 16);
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [NOTES, BOARD], active: NOTES });
     expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoPosts()).toHaveLength(1);
     expect(lines().line?.text).toBe(`Moved ${name(NOTES)} before ${name(BOARD)}`);
+  });
+
+  it("drops a tab after the last tab a folded bar draws, before the folded ones", async () => {
+    const MORE = "doc:acme:default/more.md";
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map(c).set(BOARD, { keys: [BOARD, NOTES, MORE], active: BOARD }));
+    draw(new Set([MORE]));
+    await dragTo({ cell: BOARD, key: BOARD }, [1250, 16], [1395, 16]);
+    expect(getTileDragView()?.gap).toEqual({ cell: BOARD, index: 2 });
+    drop(1395, 16);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([NOTES, BOARD, MORE]);
+    expect(lines().line?.text).toBe(`Moved ${name(BOARD)} before ${name(MORE)}`);
   });
 
   it("dropped where it sits changes nothing and records nothing", async () => {
@@ -354,7 +413,29 @@ describe("a drop", () => {
     drop(1390, 16);
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(undo.record).not.toHaveBeenCalled();
+    expect(undoPosts()).toHaveLength(0);
     expect(lines().held).toBe(false);
+  });
+
+  it("keeps going over a save that rebuilds the same tree", async () => {
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, PLAN_CENTRE);
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { preset: "custom", root: structuredClone(TREE) } } as never,
+    });
+    refetchTestLayout();
+    expect(tree()).not.toBe(TREE);
+    expect(getTileDragView()).not.toBeNull();
+    drop(...PLAN_CENTRE);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN, NOTES]);
+  });
+
+  it("measures the tiles once, when the drag starts", async () => {
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, PLAN_CENTRE);
+    // A frame measured again mid-drag would put plan elsewhere.
+    for (const el of document.querySelectorAll<HTMLElement>(`[data-tile-frame="${PLAN}"]`))
+      box(el, 0, 0, 10, 10);
+    pointer("pointermove", PLAN_RIGHT[0], PLAN_RIGHT[1]);
+    expect(getTileDragView()?.zone).toEqual({ tileId: PLAN, side: "right", action: "split" });
   });
 
   it("is undone by its line's Undo, and a second Undo has nothing to undo", async () => {
@@ -403,10 +484,10 @@ describe("a cancel", () => {
 
   it.each(cancels)(
     "by %s moves nothing, writes nothing and gives the line back",
-    async (_, cancel) => {
+    async (name, cancel) => {
       await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, PLAN_CENTRE);
-      const saves = client.saveLayout.mock.calls.length;
       cancel();
+      const byCancel = saves();
       expect(getTileDragView()).toBeNull();
       expect(lines().held).toBe(false);
       expect(lines().line?.text ?? "").not.toMatch(/Join as tab/);
@@ -414,8 +495,104 @@ describe("a cancel", () => {
       expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
       expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
       expect(undo.record).not.toHaveBeenCalled();
-      // Only the cancel's own trigger (a tile closed) saved anything.
-      expect(client.saveLayout.mock.calls.length - saves).toBeLessThanOrEqual(1);
+      expect(undoPosts()).toHaveLength(0);
+      // The drag saved nothing: only a cancel's own trigger (a tile closed) saves.
+      expect(saves()).toEqual(byCancel);
+      expect(byCancel).toEqual(
+        name === "the target tile closed" ? [[{ gesture: "tab.close" }, expect.anything()]] : [],
+      );
     },
   );
+});
+
+/** The tiles as the host mounts them: a body per tab in its frame, the bars the real tab bar,
+ *  their tab actions the window's own (`useCellTabs`). */
+function Tiles() {
+  const { view } = useCellTabs(TEAM);
+  const root = tree();
+  if (root?.kind !== "split") return null;
+  return (
+    <TooltipProvider>
+      <TileTabsContext.Provider value={view}>
+        {root.children.map((child) => {
+          if (child.kind !== "leaf") return null;
+          if (child.id === "w1") return <div key="w1" data-tile-body="w1" data-tile-shown="true" />;
+          const { keys, active } = tabsOf(view.cells, child.id);
+          return keys.map((key) => (
+            <div key={key} data-tile-body={key} data-tile-shown={String(key === active)}>
+              <TileTabFrame tileKey={key}>
+                <div />
+              </TileTabFrame>
+            </div>
+          ));
+        })}
+      </TileTabsContext.Provider>
+    </TooltipProvider>
+  );
+}
+
+/** Lays the mounted tiles out as `draw` does: 3000 × 600, a bar 32 high, 100 px a tab. */
+function measure() {
+  const lefts: Record<string, [number, number]> = {
+    w1: [0, 1200],
+    [BOARD]: [1200, 900],
+    [PLAN]: [2100, 900],
+  };
+  for (const body of document.querySelectorAll<HTMLElement>('[data-tile-body="w1"]'))
+    box(body, 0, 0, 1200, HEIGHT);
+  for (const frame of document.querySelectorAll<HTMLElement>("[data-tile-frame]")) {
+    const [left, width] = lefts[frame.dataset.tileFrame ?? ""] ?? [0, 0];
+    box(frame, left, 0, width, HEIGHT);
+    const bar = frame.querySelector<HTMLElement>('[data-testid="tile-tab-bar"]');
+    if (!bar) continue;
+    box(bar, left, 0, width, BAR);
+    bar
+      .querySelectorAll<HTMLElement>("[data-tile-tab]")
+      .forEach((tab, at) => box(tab, left + at * 100, 0, 100, BAR));
+  }
+}
+
+/** Presses the shown `key` tab of the board's bar, as a mouse does, and waits for the drag. */
+async function pressTab(key: string, x: number, y: number) {
+  const tab = queryShown(
+    `[data-tile-shown="true"] [data-tile-frame="${BOARD}"] [data-tile-tab="${key}"] [role="tab"]`,
+  );
+  if (!tab) throw new Error(`no ${key} tab`);
+  fireEvent.pointerDown(tab, { button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y });
+  // The press is the drag's once the flag is read: frames come off the pointer from then.
+  await vi.waitFor(() =>
+    expect(document.documentElement.classList.contains("dragging")).toBe(true),
+  );
+}
+
+describe("pressed on the real tab bar", () => {
+  beforeEach(() => {
+    document.body.replaceChildren();
+    render(<Tiles />);
+    measure();
+  });
+
+  it("reorders a tab moved along its bar: the tab lifts, the drop moves it", async () => {
+    await pressTab(NOTES, ...NOTES_TAB);
+    act(() => pointer("pointermove", 1210, 16));
+    expect(getTileDragView()?.gap).toEqual({ cell: BOARD, index: 0 });
+    const lifted = barOf(BOARD)?.querySelector("[data-tile-tab-lifted]");
+    expect(lifted?.getAttribute("data-tile-tab")).toBe(NOTES);
+    act(() => drop(1210, 16));
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [NOTES, BOARD], active: NOTES });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoPosts()).toHaveLength(1);
+    expect(document.documentElement.classList.contains("dragging")).toBe(false);
+  });
+
+  it("joins a tab dropped on another tile's centre", async () => {
+    await pressTab(NOTES, ...NOTES_TAB);
+    act(() => pointer("pointermove", ...PLAN_CENTRE));
+    expect(getTileDragView()?.zone).toEqual({ tileId: PLAN, side: "center", action: "join" });
+    act(() => drop(...PLAN_CENTRE));
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, NOTES], active: NOTES });
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD], active: BOARD });
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoPosts()).toHaveLength(1);
+  });
 });

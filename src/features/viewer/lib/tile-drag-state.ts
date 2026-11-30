@@ -53,3 +53,11 @@ export function useTileDropGap(cell: string): number | null {
   const gapOf = () => (view?.gap?.cell === cell ? view.gap.index : null);
   return useSyncExternalStore(subscribe, gapOf, gapOf);
 }
+
+/** The tab being dragged along `cell`'s own bar, or null: a move never redraws this bar unless
+ *  the drag is one of its tabs. */
+export function useTileDragKey(cell: string): string | null {
+  const keyOf = () =>
+    view?.source.kind === "tab" && view.source.cell === cell ? view.source.key : null;
+  return useSyncExternalStore(subscribe, keyOf, keyOf);
+}

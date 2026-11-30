@@ -34,6 +34,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
+import { sameTree } from "@/shared/tiling/layout-undo";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import {
   beginTileDrag,
@@ -57,6 +58,7 @@ import {
   type DragZoneHit,
   type TileDropSide,
   type ZoneRect,
+  type ZoneTile,
 } from "@/shared/tiling/zones";
 
 /** A press that may become a tile drag. */
@@ -151,6 +153,8 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const name = nameOfSource(teamKey, start, source);
   let hint = "";
   let unsubscribe = () => {};
+  // The tiles as drawn when the drag starts: any layout change under it cancels it.
+  let tiles: ZoneTile[] = [];
 
   const showHint = (text: string) => {
     if (text === hint) return;
@@ -162,7 +166,6 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
   const targetAt = (point: DragPoint) => {
     if (bar && source.kind === "tab" && inside(bar.rect, point))
       return { gap: reorderGap(point.x, bar.tabs), zone: null, tiles: [] };
-    const tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
     return { gap: null, zone: resolveZoneAt(point, tiles, { drag: source.kind }), tiles };
   };
 
@@ -194,9 +197,11 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     {
       onStart: (point) => {
         holdStatusLine();
-        // Any change to the layout under the drag ends it: what it shows is no longer there.
+        tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
+        // Any change to the layout under the drag ends it: what it shows is no longer there. A
+        // save that rebuilds the same tree is no change.
         const offViewer = useViewerStore.subscribe((s) => {
-          if (selectForegroundTileRoot(s, teamKey) !== start.tree) handle.cancel();
+          if (!sameTree(selectForegroundTileRoot(s, teamKey), start.tree)) handle.cancel();
         });
         const offCells = useTileCellTabs.subscribe((s) => {
           if (cellsOfTeam(s.byTeam, teamKey) !== start.cells) handle.cancel();
@@ -241,9 +246,12 @@ function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, na
   if (source.kind !== "tab") return;
   const layout = layoutOf(teamKey);
   const { keys } = tabsOf(layout.cells, source.cell);
-  // The gap is among the tabs the bar draws; a bar folding tabs into +N draws fewer.
+  // The gap is among the tabs the bar draws; a bar folding tabs into +N draws fewer, so the gap
+  // after the last drawn tab is right after it, before the folded ones.
   const before = shown[gap]?.key;
-  const to = reorderIndex(keys.indexOf(source.key), before ? keys.indexOf(before) : keys.length);
+  const last = shown.at(-1)?.key;
+  const at = before ? keys.indexOf(before) : last ? keys.indexOf(last) + 1 : keys.length;
+  const to = reorderIndex(keys.indexOf(source.key), at);
   if (to === null) return;
   const cells = moveTab(layout.cells, source.cell, source.key, to);
   if (!commitTileLayout(teamKey, { ...layout, cells }, { gesture: "tile.dragReorder" })) return;

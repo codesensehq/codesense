@@ -47,6 +47,29 @@ describe("beginTileDrag", () => {
     expect(Object.values(cb).every((f) => f.mock.calls.length === 0)).toBe(true);
   });
 
+  it("keeps frames off the pointer from the press until the drag ends, by any path", () => {
+    const html = document.documentElement.classList;
+    const ends: [string, () => void][] = [
+      ["a drop", () => window.dispatchEvent(pointer("pointerup", 150, 100, { buttons: 0 }))],
+      ["Esc", () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))],
+      ["a blur", () => window.dispatchEvent(new Event("blur"))],
+      ["a lost pointer", () => window.dispatchEvent(pointer("pointercancel", 150, 100))],
+    ];
+    for (const [name, end] of ends) {
+      liveDrag();
+      expect(html.contains("dragging"), name).toBe(true);
+      end();
+      expect(html.contains("dragging"), name).toBe(false);
+    }
+    // A click carries it from the press, and drops it on release.
+    beginTileDrag({ x: 100, y: 100, pointerId: 1 }, callbacks());
+    expect(html.contains("dragging")).toBe(true);
+    window.dispatchEvent(pointer("pointerup", 101, 100, { buttons: 0 }));
+    expect(html.contains("dragging")).toBe(false);
+    beginTileDrag({ x: 100, y: 100, pointerId: 1 }, callbacks()).cancel();
+    expect(html.contains("dragging")).toBe(false);
+  });
+
   it("ignores another pointer", () => {
     const cb = callbacks();
     beginTileDrag({ x: 100, y: 100, pointerId: 1 }, cb);

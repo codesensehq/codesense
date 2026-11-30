@@ -11,7 +11,7 @@
  */
 import { createContext, useContext, type PointerEvent, type ReactNode } from "react";
 
-import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
+import { useTileDragKey, useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
@@ -23,7 +23,6 @@ export interface TileTabsView {
   describe(key: string): TileTab;
   onSelect(cell: string, key: string): void;
   onClose(cell: string, key: string): void;
-  onReorder?(cell: string, from: number, to: number): void;
   onNewTab?(cell: string): void;
   /** The active tab's controls and identity, by its key and the cell it is in. */
   controlsOf?(key: string, cell: string): ReactNode;
@@ -68,7 +67,8 @@ function CellFrame({
   const cell = cellOf(view.cells, tileKey);
   const tabs = tabsOf(view.cells, cell);
   const dropGap = useTileDropGap(cell);
-  const { onReorder, onNewTab, onDragPress } = view;
+  const dragKey = useTileDragKey(cell);
+  const { onNewTab, onDragPress } = view;
   return (
     <div data-tile-frame={cell} className="flex h-full w-full flex-col">
       <TileTabBar
@@ -76,7 +76,6 @@ function CellFrame({
         activeKey={tabs.active}
         onSelect={(key) => view.onSelect(cell, key)}
         onClose={(key) => view.onClose(cell, key)}
-        onReorder={onReorder && ((from, to) => onReorder(cell, from, to))}
         onNewTab={onNewTab && (() => onNewTab(cell))}
         controls={view.controlsOf?.(tabs.active, cell)}
         identity={view.identityOf?.(tabs.active)}
@@ -84,6 +83,7 @@ function CellFrame({
         idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
         onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
         dropGap={dropGap}
+        dragKey={dragKey}
       />
       <div
         role="tabpanel"
