@@ -37,6 +37,17 @@ A tile is live in one window at a time. Where it's live elsewhere, it shows "Sho
 
 When **Bring here** can't move it, the tile keeps **Go to window** and says why.
 
+## Find a window
+
+On a Mac, the **Window** menu, the last one in the menu bar, lists every open window. Choose one to bring it forward. **Minimize**, **Zoom** and **Bring All to Front** are there too, and <kbd>⌘\`</kbd> cycles through the windows. macOS keeps <kbd>⌘\`</kbd> and <kbd>⌘⇧\`</kbd> for that, so neither can be set as a shortcut.
+
+On every platform, the main window's command palette (<kbd>⌘⇧P</kbd>) lists the other windows while one is open:
+
+- **Go to Window ▸ ‹title›** brings that window forward, even when it's minimized. Two windows with the same title each add their window number, such as "Release prep · 2" and "Release prep · 5", and the list runs in window-number order. A window with no title reads "Window".
+- **Next Window** brings forward the window after the one you're in, then wraps round to the main window. It has no shortcut until you set one in Settings → Shortcuts.
+
+Bringing a window forward changes nothing in it: what it shows stays as it was.
+
 ## When a move is refused
 
 A move that can't happen leaves everything where it was and says why, in the menu row or in a message:

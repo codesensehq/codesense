@@ -15,7 +15,12 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { EMPTY_CONTEXT_HISTORY, useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org, Team } from "@/shared/types/domain";
 import type { MachineSummary } from "@/tauri/commands";
-import { listAttachmentsByRemote, listContextFiles, type PaneEntry } from "@/tauri/commands";
+import {
+  listAttachmentsByRemote,
+  listContextFiles,
+  windowList,
+  type PaneEntry,
+} from "@/tauri/commands";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
 
 // Partial-mock the command layer: spy the local epic-file walk and the REMOTE
@@ -23,7 +28,12 @@ import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
 // keeps every other command (used by the stores) real.
 vi.mock("@/tauri/commands", async () => {
   const actual = await vi.importActual<typeof import("@/tauri/commands")>("@/tauri/commands");
-  return { ...actual, listContextFiles: vi.fn(), listAttachmentsByRemote: vi.fn() };
+  return {
+    ...actual,
+    listContextFiles: vi.fn(),
+    listAttachmentsByRemote: vi.fn(),
+    windowList: vi.fn(),
+  };
 });
 
 // A live index-changed listener, so listings are cached per generation (SV-PBF-267).
@@ -78,6 +88,7 @@ import { CommandPaletteMount } from "./command-palette-mount";
 
 const mockListContextFiles = vi.mocked(listContextFiles);
 const mockListAttachmentsByRemote = vi.mocked(listAttachmentsByRemote);
+const mockWindowList = vi.mocked(windowList);
 const mockOpenAppSettings = vi.mocked(openAppSettings);
 
 function team(name: string): Team {
@@ -141,6 +152,7 @@ beforeEach(() => {
   useUiStore.setState({ machinesPanel: null });
   mockListContextFiles.mockReset().mockResolvedValue([]);
   mockListAttachmentsByRemote.mockReset().mockResolvedValue(new Map());
+  mockWindowList.mockReset().mockResolvedValue([]);
   mockToastError.mockReset();
   mockOpenAppSettings.mockReset();
   toastInfo.mockReset();
@@ -265,6 +277,21 @@ describe("CommandPaletteMount", () => {
     render(<CommandPaletteMount />);
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(String(mockToastError.mock.calls[0][1])).toMatch(/isn't part of your synced context/);
+  });
+
+  it("a reopened palette lists no window from before it closed while window_list is pending", async () => {
+    mockWindowList.mockResolvedValueOnce([
+      { label: "main", kind: "main", title: "CodeSense", number: 1 },
+      { label: "pane-1", kind: "satellite", title: "Release prep", number: 2 },
+    ]);
+    render(<CommandPaletteMount />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Go to Window" } });
+    expect(await screen.findByText("Go to Window ▸ Release prep")).toBeInTheDocument();
+    mockWindowList.mockReturnValueOnce(new Promise(() => {}));
+    act(() => useUiStore.setState({ commandPaletteOpen: false }));
+    act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Go to Window" } });
+    expect(screen.queryByText("Go to Window ▸ Release prep")).toBeNull();
   });
 
   it("does not index while closed (no disk walk fires until the palette opens)", () => {
