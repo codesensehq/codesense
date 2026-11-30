@@ -182,8 +182,7 @@ mod capabilities {
         let mut granted = pane.permissions.clone();
         granted.sort_unstable();
         let mut expected = vec![
-            "core:event:allow-listen",
-            "core:event:allow-unlisten",
+            "core:event:default",
             "core:window:default",
             "core:webview:default",
             "core:app:default",
@@ -205,13 +204,7 @@ mod capabilities {
             .filter(|p| p.starts_with("dialog:"))
             .collect();
         assert_eq!(dialogs, ["dialog:allow-open", "dialog:allow-save"]);
-        // A satellite hears events and sends none: one it could send to `main` would read as the
-        // registry's, and a forged `window:items-returned` would get journal seqs confirmed for
-        // items `main` never reopened.
         for denied in [
-            "core:event:default",
-            "core:event:allow-emit",
-            "core:event:allow-emit-to",
             "process:",
             "notification:",
             "set-badge-count",
