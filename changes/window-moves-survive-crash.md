@@ -2,4 +2,4 @@
 type: fixed
 ---
 
-**Moves between windows survive a crash.** With tiles on, each move to another window is saved before the item changes windows, and an item handed back to the main window is kept in the save until the main window has saved it, so a crash no longer loses that session's moves and nothing reopens twice. A move that can't be saved is cancelled and the item stays where it was.
+**Moves between windows survive a crash.** A move into another window or back to the main window is saved before the item changes windows. An item handed back to the main window stays in that save until the main window has saved it too, so a crash after the move reopens it once. One case can still lose an item: a move out of the main window when the app dies after the main window lets go of the item and before the move is saved. A move that can't be saved is cancelled and the item stays where it was. If the saved windows file came from a newer version, or couldn't be read, moves are cancelled until you restart the app. If there is no data folder, moves still go through but aren't saved.
