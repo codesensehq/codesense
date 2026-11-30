@@ -51,6 +51,7 @@ import {
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
 import { focusAdjacentPane, type FocusDirection } from "@/features/viewer/lib/directional-focus";
 import {
+  actingTabTileOf,
   focusTileToward,
   moveFocusedTabToward,
   pickFocusedTab,
@@ -59,6 +60,7 @@ import {
   stepFocusedTab,
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
+import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
@@ -79,6 +81,9 @@ import {
   stepExpand,
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
+import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
+import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
+import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
@@ -205,6 +210,9 @@ export interface ShortcutAction {
   /** On macOS, match ⌘ only for `CmdOrCtrl` — never the Control chord, which is
    *  shell input when the key comes from a terminal (⌃T, ⌃F, ⌃K…). */
   macCmdOnly?: boolean;
+  /** The command palette lists the action under this group name while `available` allows it.
+   *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
+  palette?: string;
   /** A slot dashboard's declared command (the dynamic layer). */
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
@@ -1193,6 +1201,62 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   {
+    // ⌥⇧⌘N with tiles on: the focused tile's + New tab menu, as a click on its +.
+    // Main window only: it has no `satellite` runner, so a satellite hands it to `main`; a shell
+    // window has no tile host yet.
+    id: "viewer.new-tile-tab",
+    macCmdOnly: true,
+    label: "New Tab in Tile",
+    menuPath: ["File", "New Tab in Tile"],
+    defaultKeystroke: "CmdOrCtrl+Alt+Shift+N",
+    scope: "workspace",
+    available: tileKeysOn,
+    windowScope: "focused",
+    run: () => {
+      // A text field or code editor keeps its own key.
+      if (isFocusInOtherEditor()) return;
+      openFocusedTileNewTab(getActiveWorkspaceContext().teamKey);
+    },
+  },
+  {
+    // The tile tab menu's moves from the command palette, on the acting tile's shown tab: the
+    // focused tile with tabs of its own, else the one focused before the palette took focus.
+    // No default key, and off the native menu with the tile tab axis: the palette and the tab's
+    // right-click menu hold them.
+    id: "viewer.split-tile-tab-right",
+    label: "Split Tab Right",
+    menuPath: ["View", "Split Tab Right"],
+    defaultKeystroke: "",
+    scope: "workspace",
+    palette: "Tiles",
+    available: () => actingTabTileOf() !== null,
+    windowScope: "focused",
+    run: () => void splitActingTileTab("right", getActiveWorkspaceContext().teamKey),
+  },
+  {
+    id: "viewer.split-tile-tab-down",
+    label: "Split Tab Down",
+    menuPath: ["View", "Split Tab Down"],
+    defaultKeystroke: "",
+    scope: "workspace",
+    palette: "Tiles",
+    available: () => actingTabTileOf() !== null,
+    windowScope: "focused",
+    run: () => void splitActingTileTab("down", getActiveWorkspaceContext().teamKey),
+  },
+  {
+    // Opens the tab's own menu under it, where Move to ▸ lists the places it can go.
+    id: "viewer.move-tile-tab-to",
+    label: "Move Tab to…",
+    menuPath: ["View", "Move Tab to…"],
+    defaultKeystroke: "",
+    scope: "workspace",
+    palette: "Tiles",
+    available: () => actingTabTileOf() !== null,
+    windowScope: "focused",
+    run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
+  },
+  {
     // A new terminal beside the focused one, side by side, with the cursor in it.
     // ⌘D as in iTerm2 and Terminal: ⌃D stays the shell's EOF on macOS.
     id: "viewer.split-terminal",
@@ -1201,10 +1265,14 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Split Terminal"],
     defaultKeystroke: "CmdOrCtrl+D",
     scope: "workspace",
+    // The terminals of the window it is pressed in.
+    windowScope: "focused",
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       // A text field or code editor keeps its own ⌘D.
       if (!workspace || isFocusInOtherEditor()) return;
+      // With tiles on and a tile focused, a new shell in a new tile right of it.
+      if (splitFocusedTileWithShell(teamKey)) return;
       if (!splitTerminal(teamKey)) flashBlockedNavForWorkspace(workspace.id, "pulse");
     },
   },
@@ -1234,7 +1302,11 @@ const shortcutActions: readonly ShortcutAction[] = [
     menuPath: ["View", "Rename Terminal Tab"],
     defaultKeystroke: "F2",
     scope: "workspace",
+    // The tab focused in the window it is pressed in.
+    windowScope: "focused",
     run: () => {
+      // With tiles on, a shell's or an agent's tile tab edits its name in place.
+      if (renameFocusedTileTab()) return;
       renameFocusedTab();
     },
   },
@@ -1358,6 +1430,9 @@ export const NAV_AXES: readonly NavAxis[] = [
       ...FOCUS_PANE_DIRECTIONS.map((d) => moveTileTabActionId(d.dir)),
       "viewer.move-tab-earlier",
       "viewer.move-tab-later",
+      "viewer.split-tile-tab-right",
+      "viewer.split-tile-tab-down",
+      "viewer.move-tile-tab-to",
     ],
     // Tiles on only: no native menu item to show with the flag off.
     inNativeMenu: false,
@@ -1384,6 +1459,7 @@ export const NAV_AXES: readonly NavAxis[] = [
     actionIds: [
       "viewer.new-terminal-tab",
       "viewer.new-terminal-on-machine",
+      "viewer.new-tile-tab",
       "viewer.split-terminal",
       "viewer.reopen-closed-tab",
       "viewer.rename-terminal-tab",

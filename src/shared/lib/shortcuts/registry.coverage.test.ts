@@ -31,7 +31,7 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(action.scope).toBe("global");
   });
 
-  it("contains exactly 81 configurable actions", () => {
+  it("contains exactly 87 configurable actions", () => {
     // SW-EW-33: 17 − 1 (viewer.toggle-workspace-panel) + 9 (viewer.jump-workspace-1..9)
     // + 1 (viewer.flip-last-workspace) + 1 (viewer.hard-close-workspace)
     // − 1 (nav.switch-workspace retired) + 1 (nav.open-workspace)
@@ -79,8 +79,11 @@ describe("SHORTCUT_ACTIONS", () => {
     // viewer.move-tab-earlier/later — a tab along its bar).
     // View → Show Main Window: + 1 (window.show-main — back to a hidden main, unbound).
     // Landmarks: + 2 (viewer.focus-landmark-next/prev — F6 and ⇧F6 between the window's regions).
+    // New tab in a tile: + 1 (viewer.new-tile-tab — ⌥⇧⌘N, the focused tile's + New tab menu).
+    // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
+    // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(84);
+    expect(SHORTCUT_ACTIONS).toHaveLength(88);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {

@@ -1,0 +1,104 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tile host's cell tabs read a shell's or an agent's tab label narrowly: a session list change
+ * for a session none of its tabs runs, or a store change that touches no label, redraws nothing;
+ * a rename of a tab it shows does. Real stores over the test terminal host.
+ */
+import { act, renderHook } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { SessionListRow } from "@/tauri/commands";
+import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
+
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+
+import { useCellTabs } from "./use-cell-tabs";
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const SHELL = "term-1";
+const AGENT_SESSION = "term-2";
+const AGENT = "agent:acme:default/dev";
+const BOARD = "doc:acme:default/board.html";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const row = (handle: string, sessionId: string): SessionListRow =>
+  ({
+    handle,
+    displayName: handle,
+    state: "running",
+    sessionId,
+    launchedBy: null,
+    unread: 0,
+    oldestUnreadAt: null,
+  }) as SessionListRow;
+const DEV = row("_worker/acme/default/dev", AGENT_SESSION);
+
+beforeEach(() => {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [ws("w1")] },
+    activeWorkspace: { [TEAM]: "w1" },
+    agentIdentity: {},
+  });
+  seedTerminalTabs(TEAM, "w1", [
+    { session: SHELL, name: "Terminal 2" },
+    { session: AGENT_SESSION, name: "dev" },
+  ]);
+  useInboxSessionsStore.setState({ sessions: [DEV] });
+  useTileCellTabs.setState({ byTeam: {} });
+  useTileCellTabs
+    .getState()
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT], active: SHELL }]]));
+});
+
+/** The hook mounted, and how many times it has drawn. */
+function mount() {
+  const drawn = { count: 0 };
+  const hook = renderHook(() => {
+    drawn.count += 1;
+    return useCellTabs(TEAM);
+  });
+  return { hook, drawn };
+}
+
+describe("a tile tab's label in the cell tabs", () => {
+  it("shows a shell's terminal tab name", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(SHELL).name).toBe("Terminal 2");
+  });
+
+  it("redraws nothing for a session list change about another session", () => {
+    const { drawn } = mount();
+    const before = drawn.count;
+    act(() => useInboxSessionsStore.setState({ sessions: [DEV, row("_worker/x/y/z", "s9")] }));
+    act(() => useInboxSessionsStore.setState({ sessions: [{ ...DEV, unread: 3 }] }));
+    expect(drawn.count).toBe(before);
+  });
+
+  it("redraws nothing for a viewer store change that touches no label", () => {
+    const { drawn } = mount();
+    const before = drawn.count;
+    act(() => useViewerStore.setState({ activeWorkspace: { [TEAM]: "w1", other: "w2" } }));
+    expect(drawn.count).toBe(before);
+  });
+
+  it("redraws with an agent's new name once its session is renamed", () => {
+    const { hook } = mount();
+    act(() => useViewerStore.getState().renameTerminalTab(TEAM, AGENT_SESSION, "reviewer"));
+    expect(hook.result.current.view.describe(AGENT).name).toBe("reviewer");
+  });
+});

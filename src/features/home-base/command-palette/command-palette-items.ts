@@ -192,12 +192,14 @@ export interface StaticIndexInputs {
   nextWindowChord?: string;
 }
 
-/** An active slot-dashboard command the palette can run. */
+/** A command the palette can run: an active slot-dashboard command, or an app action the
+ *  registry lists for the palette (`ShortcutAction.palette`). */
 export interface PaletteCommand {
   /** The namespaced registry action id. */
   actionId: string;
   label: string;
-  /** The owning dashboard's name; search matches it, so "inbox" lists every Inbox command. */
+  /** The owning dashboard's name, or the app action's palette group; search matches it, so
+   *  "inbox" lists every Inbox command. */
   dashboardTitle: string;
   icon?: QuickPickerItem["icon"];
   /** Its current chord for display; empty when it has none. */

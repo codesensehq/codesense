@@ -8,9 +8,19 @@ Each content tile shows one tab bar, whether it holds one tab or five. Each tab 
 
 Each tab is paired with its content for a screen reader. A right-click on a tab, or the menu key on a focused tab, opens that tab's menu without switching to it. The menu closes if its tab closes.
 
-Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running. To move a tab or a tile, drag it: see [Dragging tabs and tiles](tile-drag.md).
+Closing or reordering a tab redraws only the bar, so the content in the other tabs keeps running. To move a tab or a tile, drag it (see [Dragging tabs and tiles](tile-drag.md)) or use its menu, below.
 
-Today a tile's content comes from the team's layout file, which an agent can write. There is no way yet to open a new tab from the bar.
+## Open a new tab in a tile
+
+**+ New tab**, after a tile's last tab, opens a menu of what can join that tile: Agent…, Terminal, File… (a Markdown or HTML file), Dashboard…, Story page…, Note and Inbox. A row shows its key where it already has one. What you pick opens as the tile's front tab, with focus in it: Agent… lists the agents to launch, Terminal starts a new shell, and File… opens Quick Open. Dashboard… and Story page… can't open into a tile yet, so they are greyed out. Enter or Space on + New tab opens the menu, and Esc closes it and returns focus to +. <kbd>⌥⇧⌘N</kbd> opens the same menu on the focused tile.
+
+With the tiles preview off, a workspace's + still opens a new shell, and ⌥-click or right-click on it still opens the New terminal chooser.
+
+## Move, split and rename from a menu
+
+A tab's menu (right-click it) has **Split Right** and **Split Down**, which move the tab into a new tile beside its own, and **Move to**, which lists every other tile by name and a new tile on each side. A tile row shows its <kbd>⌥⇧⌘</kbd>-arrow key when that key goes there. The tab keeps its session: a terminal moved this way keeps running. A tile's ⋯ is always the tile's menu: its shown tab's own items, then Move to for the whole tile. Split Right, Split Down and a tab's own Move to are on the tab's right-click menu. The command palette has them too, for the shown tab of the focused tile, or of the tile focused last: **Split Tab Right** and **Split Tab Down** move it, and **Move Tab to…** opens its menu under it. They are listed only while there is such a tile. Each move shows in the status line, such as "Moved notes.md to board.html, right", and is one step for layout undo. A move that would change nothing is greyed out.
+
+A shell's or an agent's tab can be renamed in place: double-click its name, press <kbd>F2</kbd> on it, or pick **Rename…** on its menu. Return keeps the new name and Esc the old one. Only the tab's label changes; an agent keeps its own name in the tooltip and the lists.
 
 ## What each kind shows
 
@@ -55,11 +65,12 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 - **Reopen.** <kbd>⇧⌘T</kbd> reopens the tab or tile you closed last, where it was: the same tile, side and size. An agent that is still running comes back on its own session. Focus goes to it and the status line says where it opened. Press it again to walk further back. Each workspace and group remembers its own closed tiles.
 - **Pick a tab.** <kbd>⌥⌘1</kbd> to <kbd>⌥⌘8</kbd> pick that tab in the focused tile, and <kbd>⌥⌘9</kbd> the last. <kbd>⇧⌘[</kbd> and <kbd>⇧⌘]</kbd> step to the previous and next tab, wrapping at the ends.
 - **Move a tab.** <kbd>⌥⇧⌘</kbd> with an arrow moves the selected tab into the nearest tile that way, or into a new tile of its own when there is none. A tile closes when its last tab leaves, and its neighbour takes the space. <kbd>⌥⇧⌘,</kbd> and <kbd>⌥⇧⌘.</kbd> move the tab earlier or later in its bar.
+- **Split.** <kbd>⌘D</kbd> opens a new shell in a new tile right of the focused tile, with focus in it, as one step for layout undo. With focus in a workspace's own terminals, it splits there as before.
+- **Rename.** <kbd>F2</kbd> renames the selected shell or agent tab in place.
+- **New tab.** <kbd>⌥⇧⌘N</kbd> opens the focused tile's + New tab menu.
 - **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
 - **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
 - **Dialogs.** While a dialog is open over the tiles, they take no focus or clicks and leave the accessibility tree. When it closes, focus goes back to where it was in them.
-
-Keys to split a tile, and a Move to menu, are still to come.
 
 ## A tile keeps its place
 

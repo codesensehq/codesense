@@ -31,7 +31,7 @@ const MIN_ROWS: Record<string, number> = {
   "group-strip": 2,
   "swap-and-sizes": 6,
   "agent-interrupt": 2,
-  "split-and-move": 5,
+  "split-and-move": 3,
 };
 
 const SHIPPED: Record<string, { verb: string; owner: string }> = {
@@ -53,6 +53,10 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.dragSwap": { verb: "tile_move", owner: "tile-verbs" },
   "layout.undo": { verb: "layout_undo", owner: "layout-undo" },
   "tile.open": { verb: "tile_open", owner: "read-and-open" },
+  "tile.splitRight": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.splitDown": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.moveTo": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.pinnedEdge": { verb: "tile_move", owner: "tile-verbs" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);

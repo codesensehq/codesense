@@ -490,6 +490,13 @@
           "menu": "Terminal tab, right-click → New terminal on…"
         },
         {
+          "id": "viewer.new-tile-tab",
+          "label": "New Tab in Tile",
+          "mac": "⌘⌥⇧N",
+          "winLinux": "Ctrl+Alt+Shift+N",
+          "menu": "Tile tab bar → New tab (+)"
+        },
+        {
           "id": "viewer.split-terminal",
           "label": "Split Terminal",
           "mac": "⌘D",

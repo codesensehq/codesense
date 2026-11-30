@@ -71,6 +71,7 @@ export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.hard-close-workspace",
   "viewer.new-terminal-tab",
   "viewer.new-terminal-on-machine",
+  "viewer.new-tile-tab",
   "viewer.split-terminal",
   "viewer.rename-terminal-tab",
   "viewer.find-in-terminal",
@@ -81,6 +82,9 @@ export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
   "viewer.move-tab-down",
   "viewer.move-tab-earlier",
   "viewer.move-tab-later",
+  "viewer.split-tile-tab-right",
+  "viewer.split-tile-tab-down",
+  "viewer.move-tile-tab-to",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ]);
 

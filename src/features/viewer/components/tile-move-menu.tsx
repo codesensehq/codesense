@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The move rows of a tile tab's menu and of a tile's ⋯ menu. A tab's are Split Right, Split Down
+ * and Move to ▸; a tile's are Move to ▸ for the whole tile, then the Pinned edge row while a pin
+ * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
+ * tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also do
+ * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
+ * move through `tile-menu-moves.ts`. A shell's or an agent's tab menu also has Rename…, which edits
+ * its name in place (`tile-tab-rename.ts`).
+ */
+import { useId } from "react";
+
+import {
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuShortcut,
+  DropdownMenuSub,
+  DropdownMenuSubContent,
+  DropdownMenuSubTrigger,
+} from "@/components/ui/dropdown-menu";
+import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
+import { requestTabRename } from "@/features/viewer/lib/terminal-tab-keys";
+import { canRenameTileTab } from "@/features/viewer/lib/tile-tab-rename";
+import {
+  moveRowsOf,
+  moveTileTab,
+  moveWholeTile,
+  pinTileToEdge,
+  splitTileTab,
+  type MoveWhat,
+} from "@/features/viewer/lib/tile-menu-moves";
+import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
+import type { TileDirection } from "@/shared/tiling/tile-keys";
+
+interface MoveMenuProps {
+  teamKey: string;
+  /** The tile the menu is for. */
+  cell: string;
+}
+
+/** The ⌥⇧⌘+arrow keys as bound now, by direction. */
+function useMoveKeys(): Record<TileDirection, string> {
+  return {
+    left: useEffectiveShortcut("viewer.move-tab-left"),
+    right: useEffectiveShortcut("viewer.move-tab-right"),
+    up: useEffectiveShortcut("viewer.move-tab-up"),
+    down: useEffectiveShortcut("viewer.move-tab-down"),
+  };
+}
+
+/** The rows of Move to ▸ for `what` in `cell`. */
+export function MoveToRows({ teamKey, cell, what }: MoveMenuProps & { what: MoveWhat }) {
+  const keys = useMoveKeys();
+  return (
+    <>
+      {moveRowsOf(teamKey, cell, what).map((row) => {
+        const key = row.key ? keys[row.key] : "";
+        return (
+          <DropdownMenuItem
+            key={row.label}
+            disabled={row.disabled}
+            aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
+            onSelect={() =>
+              what.kind === "tab"
+                ? moveTileTab(teamKey, cell, what.key, row.to)
+                : moveWholeTile(teamKey, cell, row.to)
+            }
+          >
+            {row.label}
+            {key && (
+              <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(key)}</DropdownMenuShortcut>
+            )}
+          </DropdownMenuItem>
+        );
+      })}
+    </>
+  );
+}
+
+function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
+  return (
+    <DropdownMenuSub>
+      <DropdownMenuSubTrigger>Move to</DropdownMenuSubTrigger>
+      <DropdownMenuSubContent data-tile-move-menu="">
+        <MoveToRows {...props} />
+      </DropdownMenuSubContent>
+    </DropdownMenuSub>
+  );
+}
+
+/** A tab's move rows: Split Right, Split Down and Move to ▸. Never the Pinned edge row: a tab is
+ *  not a tile. */
+export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
+  const rows = moveRowsOf(teamKey, cell, { kind: "tab", key: tabKey });
+  // A split that changes nothing (a one-tab tile's own tab) is disabled, as its Move to row is.
+  const stays = (side: "right" | "bottom") =>
+    rows.find((row) => row.to.tileId === cell && row.to.side === side)?.disabled ?? false;
+  return (
+    <>
+      <DropdownMenuItem
+        disabled={stays("right")}
+        onSelect={() => splitTileTab(teamKey, cell, tabKey, "right")}
+      >
+        Split Right
+      </DropdownMenuItem>
+      <DropdownMenuItem
+        disabled={stays("bottom")}
+        onSelect={() => splitTileTab(teamKey, cell, tabKey, "down")}
+      >
+        Split Down
+      </DropdownMenuItem>
+      <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
+    </>
+  );
+}
+
+/** The Pinned edge row: its name is its first line, its second line (the slot's text, read
+ *  before any click) its description. With the edge full the click opens the slot's chooser. */
+function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
+  const id = useId();
+  const slot = pinEdgeSlot();
+  if (!slot) return null;
+  const { explanation, hint, full } = slot.row(cell);
+  return (
+    <DropdownMenuItem
+      aria-labelledby={`${id}-name`}
+      aria-describedby={`${id}-text`}
+      aria-haspopup={full ? "dialog" : undefined}
+      className="flex-col items-start gap-0.5"
+      onSelect={() => void pinTileToEdge(teamKey, cell)}
+    >
+      <span id={`${id}-name`}>{full ? "Pinned edge…" : "Pinned edge"}</span>
+      <span
+        id={`${id}-text`}
+        className={`line-clamp-2 max-w-64 text-xs ${full ? "text-foreground" : "text-muted-foreground"}`}
+      >
+        {full ? (hint ?? explanation) : explanation}
+      </span>
+    </DropdownMenuItem>
+  );
+}
+
+/** A tile's ⋯ move rows: Move to ▸ for the whole tile, then the Pinned edge row, last, while a
+ *  pin slot is registered. */
+export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
+  const pins = pinEdgeSlot() !== null;
+  return (
+    <>
+      <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
+      {pins && (
+        <>
+          <DropdownMenuSeparator />
+          <PinnedEdgeItem teamKey={teamKey} cell={cell} />
+        </>
+      )}
+    </>
+  );
+}
+
+/** A shell's or an agent's tab menu row Rename…, with its key (F2): the tab's name edits in place
+ *  in its bar. Nothing for any other kind. */
+export function TileTabRenameItem({ tabKey }: { tabKey: string }) {
+  const key = useEffectiveShortcut("viewer.rename-terminal-tab");
+  if (!canRenameTileTab(tabKey)) return null;
+  return (
+    <DropdownMenuItem
+      aria-keyshortcuts={key ? ariaKeyshortcuts(key) : undefined}
+      onSelect={() => requestTabRename(tabKey)}
+    >
+      Rename…
+      {key && (
+        <DropdownMenuShortcut aria-hidden>{formatKeystrokeDisplay(key)}</DropdownMenuShortcut>
+      )}
+    </DropdownMenuItem>
+  );
+}

@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: MIT
+/**
+ * ⌘D with the tiles flag on: a new shell opens in a new tile right of the focused tile, with focus
+ * in it, as one recorded layout change; and the same open into a tile as its front tab, for + New
+ * tab's Terminal row. With the flag off, or focus on a workspace's own terminals, it is not a tile
+ * key and today's split runs (the CLI workspace grid's split). Real store over the test terminal
+ * host; only the group-file write and the flag read are faked.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
+import {
+  installTerminalLayoutHarness,
+  seedTerminalTabs,
+  terminalHost,
+} from "@/test/terminal-layout-harness";
+
+const backend = vi.hoisted(() => ({ tiles: true }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  saveAppState: vi.fn().mockResolvedValue(undefined),
+  loadAppState: vi.fn().mockResolvedValue("{}"),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+  checkPathExists: vi.fn().mockResolvedValue(true),
+  getTilesEnabled: vi.fn(async () => backend.tiles),
+}));
+vi.mock("@/shared/lib/logger", () => ({
+  logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
+  initLogging: vi.fn().mockResolvedValue(undefined),
+}));
+const launch = vi.hoisted(() => ({ agent: vi.fn() }));
+vi.mock("@/features/story-launch/story-agent-launch", () => ({
+  launchAgentInWorkspace: launch.agent,
+}));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }) }));
+const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
+  ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
+  saveLayout: client.saveLayout,
+  closedOf: () => [],
+}));
+const undo = vi.hoisted(() => ({ record: vi.fn() }));
+vi.mock("@/shared/tiling/layout-undo", async (actual) => {
+  const real = await actual<typeof import("@/shared/tiling/layout-undo")>();
+  undo.record.mockImplementation(real.recordLayoutChange);
+  return { ...real, recordLayoutChange: undo.record };
+});
+
+import {
+  createTerminalTab,
+  selectForegroundTileRoot,
+  selectWorkspaceTabs,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
+
+import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+import {
+  openNewAgentInTile,
+  openNewShellInTile,
+  splitFocusedTileWithShell,
+} from "./tile-new-shell";
+
+installTerminalLayoutHarness();
+
+const TEAM = "acme:default";
+const BOARD = "doc:acme:default/board.html";
+const NOTES = "doc:acme:default/notes.md";
+const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
+const s = () => useViewerStore.getState();
+const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+/** A workspace and the board tile beside it. */
+const TREE: MosaicNode = {
+  kind: "split",
+  axis: "row",
+  sizes: [50, 50],
+  children: [leaf("w1"), leaf(BOARD)],
+};
+
+const tree = () => selectForegroundTileRoot(s(), TEAM);
+const cells = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM);
+const focused = () => focusOfTeam(useTileFocus.getState().byTeam, TEAM).focused;
+const leaves = () => leafWorkspaceIds(tree());
+const opened = () => terminalHost().opened.map((o) => o.session);
+const settle = () => new Promise((r) => setTimeout(r, 0));
+
+function seed(focus: string = BOARD) {
+  useViewerStore.setState({
+    workspaces: { [TEAM]: [ws("w1")] },
+    activeWorkspace: { [TEAM]: "w1" },
+    foregroundLayout: { [TEAM]: { preset: "custom", root: TREE } } as never,
+    foregroundLayoutByRail: {},
+  });
+  useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
+  seedTerminalTabs(TEAM, "w1", ["t1"], { active: "t1" });
+  useTileCellTabs.setState({ byTeam: {} });
+  useTileCellTabs
+    .getState()
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES], active: BOARD }]]));
+  useTileFocus.setState({ byTeam: {} });
+  useTileFocus.getState().focusTile(TEAM, focus);
+  client.saveLayout.mockReset();
+  undo.record.mockClear();
+  resetStatusLineForTests();
+}
+
+const statusText = () => getStatusLineState().line?.text ?? null;
+
+beforeEach(async () => {
+  backend.tiles = true;
+  resetTilesEnabledForTests();
+  resetTileKeysForTests();
+  resetLayoutUndoForTests();
+  s().applyLayout({ kind: "tiles", on: true });
+  await readTileKeysFlag();
+});
+afterEach(() => {
+  document.body.replaceChildren();
+});
+
+describe("⌘D with tiles on", () => {
+  it("opens a new shell in a new tile right of the focused tile, focused, recorded once", async () => {
+    seed();
+    expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+    await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+    expect(opened()).toHaveLength(1);
+    const shell = opened()[0];
+    // Its own tile, right after the focused one, and no longer on the workspace's strip.
+    expect(leaves()).toEqual(["w1", BOARD, shell]);
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(focused()).toBe(shell);
+    await settle();
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so on the status line when the shell fails to start", async () => {
+    seed();
+    const add = s().addTerminalTab;
+    useViewerStore.setState({ addTerminalTab: vi.fn().mockRejectedValue(new Error("no pty")) });
+    try {
+      expect(splitFocusedTileWithShell(TEAM)).toBe(true);
+      await vi.waitFor(() => expect(statusText()).toBe("Couldn't open a shell in this tile"));
+    } finally {
+      useViewerStore.setState({ addTerminalTab: add });
+    }
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("is not a tile key with focus on a workspace: today's split runs instead", async () => {
+    seed("w1");
+    expect(splitFocusedTileWithShell(TEAM)).toBe(false);
+    await settle();
+    expect(opened()).toEqual([]);
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("is not a tile key with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    expect(splitFocusedTileWithShell(TEAM)).toBe(false);
+    await settle();
+    expect(opened()).toEqual([]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new shell into a tile", () => {
+  it("lands as the tile's front, focused tab, recorded once, the tree unchanged", async () => {
+    seed();
+    const before = tree();
+    const open = openNewShellInTile(TEAM, { cell: BOARD });
+    await expect(open).resolves.toBe(true);
+    const shell = opened()[0];
+    // After the tab it was shown beside, as any tab a tile opens.
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, shell, NOTES], active: shell });
+    expect(tree()).toBe(before);
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("beside a tile, below it: a new tile under it", async () => {
+    seed();
+    await expect(
+      openNewShellInTile(TEAM, { beside: BOARD, axis: "column", side: "after" }),
+    ).resolves.toBe(true);
+    const shell = opened()[0];
+    const root = tree();
+    expect(root?.kind === "split" && root.children[1]).toMatchObject({
+      kind: "split",
+      axis: "column",
+      children: [leaf(BOARD), leaf(shell)],
+    });
+    expect(focused()).toBe(shell);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    await expect(openNewShellInTile(TEAM, { cell: BOARD })).resolves.toBe(false);
+    expect(opened()).toEqual([]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("a new agent into a tile", () => {
+  beforeEach(() => {
+    launch.agent.mockReset();
+  });
+
+  /** The launch starts the agent's terminal as a tab of the workspace it is given. */
+  function launches() {
+    launch.agent.mockImplementation(
+      async ({ teamKey, workspaceKey }: { teamKey: string; workspaceKey: string }) => {
+        const tab = createTerminalTab();
+        await s().addTerminalTab(teamKey, tab, workspaceKey);
+        return { sessionId: tab.sessionId };
+      },
+    );
+  }
+
+  it("launches the agent picked and lands it as the tile's front, focused tab, recorded once", async () => {
+    seed();
+    launches();
+    const before = tree();
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      true,
+    );
+    expect(launch.agent).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        teamKey: TEAM,
+        workspaceKey: "w1",
+        agent: "acme/default/reviewer",
+      }),
+    );
+    const agent = opened()[0];
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, agent, NOTES], active: agent });
+    expect(tree()).toBe(before);
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+  });
+
+  it("opens nothing when the launch fails, and says so", async () => {
+    seed();
+    launch.agent.mockRejectedValue(new Error("no CLI"));
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      false,
+    );
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(statusText()).toBe("Couldn't open the agent in this tile");
+  });
+
+  it("launches nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed();
+    await expect(openNewAgentInTile(TEAM, { cell: BOARD }, "acme/default/reviewer")).resolves.toBe(
+      false,
+    );
+    expect(launch.agent).not.toHaveBeenCalled();
+  });
+});

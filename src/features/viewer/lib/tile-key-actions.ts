@@ -113,6 +113,20 @@ export function layoutUndoKeyOf(teamKey: string): string {
   return rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`;
 }
 
+/** `teamKey`'s tiles as they are now: the foreground tree the tile host shows and the window's
+ *  cell tabs. */
+export function tileLayoutOf(teamKey: string): TileLayout {
+  return {
+    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
+    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
+  };
+}
+
+/** `teamKey`'s workspace leaves: their tabs are the workspace's own, so no tile tab joins one. */
+export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
+  return new Set((useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id));
+}
+
 /** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
  *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
  *  the last tile closed into either. */
@@ -122,7 +136,7 @@ function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileSc
   const tree = selectForegroundTileRoot(s, teamKey);
   if (!tree && !anyTree) return null;
   const leaves = leafWorkspaceIds(tree);
-  const workspaces = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
+  const workspaces = workspaceLeavesOf(teamKey);
   if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
@@ -146,6 +160,26 @@ function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileSc
  *  it. Null with the flag off, no tile on screen, or none of those in the tree. */
 export function focusedTileOf(teamKey = getActiveTeamKey()): string | null {
   return scopeOf(teamKey)?.focused ?? null;
+}
+
+/** The focused tile of `teamKey` (the active team by default) when it is a tile with tabs of its
+ *  own, not a workspace: where ⌘D splits and ⌥⇧⌘N opens + New tab. Null with the flag off, no
+ *  tile on screen, or focus on a workspace. */
+export function focusedTabTileOf(teamKey = getActiveTeamKey()): string | null {
+  return focusedTile(scopeOf(teamKey));
+}
+
+/** The tile with tabs of its own that an action run from outside the tiles (the command palette)
+ *  acts on: the focused one, else the newest focused before focus left the tiles that is still
+ *  such a tile. Null with the flag off, no tile on screen, or no such tile focused yet. */
+export function actingTabTileOf(teamKey = getActiveTeamKey()): string | null {
+  const scope = scopeOf(teamKey);
+  if (!scope) return null;
+  const focused = focusedTile(scope);
+  if (focused) return focused;
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, scope.teamKey);
+  return recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
 }
 
 /** The cell of the tile frame or body that holds keyboard focus, or null. */
