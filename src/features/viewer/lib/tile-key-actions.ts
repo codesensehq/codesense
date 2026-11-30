@@ -27,19 +27,19 @@ import { recordLayoutChange, type LayoutSnapshot } from "@/shared/tiling/layout-
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { beforeClose } from "@/shared/tiling/tile-before-close";
 import {
-  closeTile,
+  closeKey,
   moveTabToward,
   pickTab,
-  reopenTile,
+  reopenClosed,
   shiftTab,
   stepTab,
   tileNeighbour,
-  type ClosedTile,
+  type ClosedEntry,
   type TileDirection,
   type TileLayout,
 } from "@/shared/tiling/tile-keys";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
-import { closeTab, openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
@@ -223,11 +223,6 @@ export function shiftFocusedTab(by: -1 | 1): boolean {
   return true;
 }
 
-/** What closed, for ⇧⌘T: a tab of a tile still open, or a whole tile. */
-type ClosedEntry =
-  | { kind: "tab"; cell: string; key: string; index: number }
-  | { kind: "tile"; memory: ClosedTile };
-
 /** How many closes each workspace or group remembers. */
 export const CLOSED_TILES_KEPT = 20;
 
@@ -260,9 +255,8 @@ export function closeFocusedTab(): boolean {
 
 async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<void> {
   const before = scope.layout;
-  const tabs = tabsOf(before.cells, cell);
-  const index = tabs.keys.indexOf(key);
-  const whole = tabs.keys.length === 1 ? closeTile(before, cell) : null;
+  let closed = closeKey(before, cell, key);
+  if (!closed) return;
   if (isTerminalTileKey(key)) {
     const result = await closeTileTab(scope.teamKey, cell, key, { ask: confirmEnd });
     if (!result.closed) return;
@@ -273,23 +267,22 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
       });
   } else {
     const asked = await beforeClose([key], { ask: confirmEnd });
+    if (!asked.closed) return;
     // The ask may have waited: read the tiles again, and close only a tab still there.
     const now = scopeOf(scope.teamKey);
-    if (!asked.closed || !now || !tabsOf(now.layout.cells, cell).keys.includes(key)) return;
-    const closed = closeTab(now.layout.cells, cell, key);
-    const next = closed.emptied ? closeTile(now.layout, cell)?.layout : undefined;
+    closed = now ? closeKey(now.layout, cell, key) : null;
+    if (!now || !closed) return;
+    const whole = closed.entry.kind === "tile";
     commit(
       now,
-      next ?? { ...now.layout, cells: closed.cells },
+      closed.layout,
       { gesture: "tile.closeKey" },
-      next ? { op: "close", leafId: cell } : undefined,
+      whole ? { op: "close", leafId: cell } : undefined,
     );
+    // Focus passes to the tile that took the space.
+    if (whole && closed.focus) focusCell({ ...now, layout: closed.layout }, closed.focus);
   }
-  if (!reopenable(key)) return;
-  remember(
-    scope.layoutKey,
-    whole ? { kind: "tile", memory: whole.memory } : { kind: "tab", cell, key, index },
-  );
+  if (reopenable(key)) remember(scope.layoutKey, closed.entry);
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
@@ -302,65 +295,39 @@ function nameOf(scope: TileScope, key: string): string {
 
 /**
  * ⇧⌘T with tiles: reopens what closed last in this workspace or group where it was, a tab in its
- * tile at its place, a tile beside the tile it sat beside at its old size, and focuses it. An
- * agent's comes back on its live session. Pressed again it walks back through what closed. False
- * when nothing here is remembered, so today's reopen runs.
+ * tile at its place, a tile at its place and size in the split it left, and focuses it. A tab whose
+ * tile is gone opens in the focused tile; a tile whose place no longer fits opens beside the first.
+ * An agent's comes back on its live session. Pressed again it walks back through what closed.
+ * False when nothing here is remembered, so today's reopen runs.
  */
 export function reopenLastClosed(): boolean {
   const scope = scopeOf();
   if (!scope) return false;
   const list = closedTiles.get(scope.layoutKey);
   for (let entry = list?.pop(); entry; entry = list?.pop()) {
-    const reopened = reopen(scope, entry);
+    const reopened = reopenClosed(scope.layout, entry, focusedTile(scope));
     if (!reopened) continue;
-    commit(scope, reopened.layout, { gesture: "tile.reopen" }, reopened.gesture);
+    commit(scope, reopened.layout, { gesture: "tile.reopen" });
     focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
-    postStatusLine({ kind: "announcement", text: reopened.text });
+    postStatusLine({ kind: "announcement", text: reopenedText(scope, entry, reopened) });
     return true;
   }
   return false;
 }
 
-function reopen(
+function reopenedText(
   scope: TileScope,
   entry: ClosedEntry,
-): { layout: TileLayout; cell: string; text: string; gesture?: KitOp } | null {
-  const { layout } = scope;
-  const leaves = leafWorkspaceIds(layout.tree);
-  const held = leaves.some((leaf) => tabsOf(layout.cells, leaf).keys.includes(entryKey(entry)));
-  if (held) return null;
-  if (entry.kind === "tab" && leaves.includes(entry.cell)) {
-    const cells = openTab(layout.cells, entry.cell, entry.key, { index: entry.index });
-    if (cells === layout.cells) return null;
-    const name = nameOf(scope, entry.key);
-    return {
-      layout: { ...layout, cells },
-      cell: entry.cell,
-      text: `Reopened ${name} where it was, in ${nameOf(scope, entry.cell)}`,
-    };
-  }
-  const memory: ClosedTile =
-    entry.kind === "tile"
-      ? entry.memory
-      : {
-          cell: entry.key,
-          tabs: { keys: [entry.key], active: entry.key },
-          before: { kind: "leaf", id: entry.key },
-          after: null,
-          beside: null,
-          size: 50,
-        };
-  const placed = reopenTile(layout, memory);
-  if (!placed) return null;
-  const name = nameOf(scope, memory.tabs.active);
-  const where =
-    placed.beside && placed.side ? `, ${placed.side} ${nameOf(scope, placed.beside)}` : "";
-  return {
-    layout: placed.layout,
-    cell: memory.cell,
-    text: `Reopened ${name} where it was${where}`,
-  };
+  reopened: NonNullable<ReturnType<typeof reopenClosed>>,
+): string {
+  const where = reopened.exact ? " where it was" : "";
+  if (entry.kind === "tab")
+    return `Reopened ${nameOf(scope, entry.tab)}${where}, in ${nameOf(scope, reopened.cell)}`;
+  const name = nameOf(scope, tabsOf(reopened.layout.cells, reopened.cell).active);
+  const [first, ...more] = reopened.beside;
+  if (!first || !reopened.side) return `Reopened ${name}${where}`;
+  const beside = more.length
+    ? `${nameOf(scope, first)} and the tiles with it`
+    : nameOf(scope, first);
+  return `Reopened ${name}${where}, ${reopened.side} ${beside}`;
 }
-
-const entryKey = (entry: ClosedEntry) =>
-  entry.kind === "tab" ? entry.key : entry.memory.tabs.active;

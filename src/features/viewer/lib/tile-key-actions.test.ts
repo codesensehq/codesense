@@ -230,7 +230,9 @@ describe("close and reopen", () => {
     focusIn(PLAN);
     expect(closeFocusedTab()).toBe(true);
     await settle();
-    expect(leafWorkspaceIds(tree())).toEqual(["w1", BOARD]);
+    // The board beside takes the plan's space and focus; the workspace keeps its size.
+    expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
+    expect(focused()).toBe(BOARD);
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
       { gesture: "tile.closeKey" },
       { op: "close", leafId: PLAN },
