@@ -109,7 +109,6 @@
   "exports src/features/inbox/components/group-chat.tsx countLabel",
   "exports src/features/inbox/components/group-chat.tsx groupUnread",
   "exports src/features/inbox/components/group-chat.tsx roomsForSessions",
-  "exports src/features/inbox/components/group-chat.tsx useRoomLabel",
   "exports src/features/inbox/components/inbox-view-context.tsx makeReplyRequest",
   "exports src/features/inbox/components/message-media.tsx FAILURE_REASONS",
   "exports src/features/inbox/components/pin-preview.tsx pinStopped",

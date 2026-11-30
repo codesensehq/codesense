@@ -116,6 +116,19 @@ describe("useRoomGifTeam", () => {
     expect(hook.result.current).toEqual(B);
   });
 
+  it("holds no 'none': locked with no team yet, it follows the room as data arrives", () => {
+    const hook = renderHook(({ locked }) => useRoomGifTeam(ROOM, undefined, null, locked), {
+      initialProps: { locked: true },
+    });
+    expect(hook.result.current).toBeNull();
+    sessions.current = [row(A)];
+    hook.rerender({ locked: true });
+    expect(hook.result.current).toEqual(A);
+    sessions.current = [row(B)];
+    hook.rerender({ locked: true });
+    expect(hook.result.current).toEqual(A);
+  });
+
   it("never follows the viewer's active team", () => {
     // The hook has no input for it: with nothing from the room, there is no team.
     expect(

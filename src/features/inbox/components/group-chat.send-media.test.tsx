@@ -1,0 +1,166 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A story chat's kept draft with a staged GIF: restored on remount, dropped when the room now
+ * resolves to another team, and kept with its edited alt when the send fails.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen } from "@/test-utils";
+import type { InboxTeam } from "@/tauri/commands";
+
+const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
+  useWorkspaceChat: () => ({
+    messages: [],
+    headId: 0,
+    loading: false,
+    error: null,
+    archived: false,
+    reload: async () => {},
+  }),
+}));
+vi.mock("@/features/workspace-chat/hooks/use-chat-human-view", () => ({
+  useChatHumanView: () => null,
+}));
+vi.mock("../hooks/use-inbox-sessions", () => ({ useInboxSessions: () => [] }));
+
+import { HUMAN } from "../model";
+import type { GifAdapter } from "@/features/workspace-chat/lib/gif-act";
+import { GroupChatPane } from "./group-chat";
+import {
+  clearInboxDrafts,
+  inboxDrafts,
+  InboxViewProvider,
+  type DraftGif,
+  type InboxView,
+} from "./inbox-view-context";
+
+const ROOM = "story:ABC-1";
+const NS = "send-media";
+const A: InboxTeam = { org: "acme", team: "core" };
+const B: InboxTeam = { org: "beta", team: "web" };
+const gif = (team: InboxTeam = A, alt = "Ship it"): DraftGif => ({
+  provider: "giphy",
+  id: "g1",
+  url: "https://media.giphy.com/g1.gif",
+  title: "Ship it",
+  alt,
+  previewData: null,
+  width: 4,
+  height: 3,
+  team,
+});
+const adapter: GifAdapter = {
+  act: async () => ({ status: "ok", provider: "giphy" }),
+  uiState: () => ({ consent: { giphy: true } }),
+  openSettings: () => {},
+};
+const view = {
+  me: HUMAN,
+  targets: [],
+  dir: {},
+  messages: [],
+  roles: [],
+  held: [],
+  fallbackTeam: { org: "other", team: "fallback" },
+  source: "live",
+  drafts: NS,
+  replyTo: () => {},
+  goTo: () => {},
+} as unknown as InboxView;
+
+function pane(team: InboxTeam) {
+  return render(
+    <InboxViewProvider value={view}>
+      <GroupChatPane
+        room={{ workspaceId: ROOM, sessions: [] }}
+        team={team}
+        gifAdapter={() => adapter}
+      />
+    </InboxViewProvider>,
+  );
+}
+const drafts = () => inboxDrafts(NS);
+const key = () => [...drafts().drafts.keys()][0];
+const sends = () => invoke.mock.calls.filter(([cmd]) => cmd === "workspace_chat_send");
+const textarea = () => screen.getByLabelText("Compose message") as HTMLTextAreaElement;
+const altInput = () => document.querySelector<HTMLInputElement>(".gs-in");
+const send = () => act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
+
+/** Write a draft through the pane, so it is kept under the pane's own key. */
+async function stageThroughPane(text: string, media: DraftGif) {
+  const view = pane(media.team);
+  fireEvent.change(textarea(), { target: { value: text } });
+  const k = key();
+  drafts().set(k, { ...drafts().get(k)!, media });
+  act(() => drafts().announce(k));
+  return view;
+}
+
+beforeEach(() => {
+  clearInboxDrafts();
+  invoke.mockReset();
+  invoke.mockResolvedValue({ messageId: 2, createdAtMs: 1, headId: 2 });
+});
+afterEach(() => clearInboxDrafts());
+
+describe("a story chat draft with a GIF", () => {
+  it("restores its text and stage on remount", async () => {
+    (await stageThroughPane("look", gif())).unmount();
+    pane(A);
+    expect(textarea().value).toBe("look");
+    expect(altInput()?.value).toBe("Ship it");
+  });
+
+  it("drops the stage, says why and sends nothing when the room now resolves to another team", async () => {
+    (await stageThroughPane("look", gif(A))).unmount();
+    pane(B);
+    expect(altInput()).toBeNull();
+    expect(textarea().value).toBe("look");
+    expect(screen.getByText("This GIF was picked for another team. Pick it again.")).toBeTruthy();
+    expect(drafts().get(key())?.media).toBeUndefined();
+    expect(sends()).toHaveLength(0);
+  });
+
+  it("sends under the GIF's team, not the surface's fallback team", async () => {
+    await stageThroughPane("look", gif());
+    await send();
+    expect(sends()).toHaveLength(1);
+    expect(sends()[0][1]).toMatchObject({
+      workspaceId: ROOM,
+      text: "look",
+      media: {
+        url: "https://media.giphy.com/g1.gif",
+        alt: "Ship it",
+        provider: "giphy",
+        providerId: "g1",
+      },
+      team: A,
+    });
+  });
+
+  it("keeps the text and the GIF with its edited alt when the send fails", async () => {
+    invoke.mockImplementation(async (cmd: string) => {
+      if (cmd === "workspace_chat_send") throw new Error("offline");
+      return null;
+    });
+    await stageThroughPane("look", gif());
+    act(() => {
+      altInput()!.value = "A ship sails";
+      altInput()!.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await send();
+    expect(sends()).toHaveLength(1);
+    expect(textarea().value).toBe("look");
+    expect(altInput()?.value).toBe("A ship sails");
+    expect(drafts().get(key())?.media?.alt).toBe("A ship sails");
+  });
+
+  it("keeps a GIF-only draft", async () => {
+    await stageThroughPane("look", gif());
+    fireEvent.change(textarea(), { target: { value: "" } });
+    expect(drafts().get(key())?.media?.id).toBe("g1");
+    expect(altInput()).not.toBeNull();
+  });
+});

@@ -5,6 +5,8 @@ import { NO_TEAM_SENTINEL, parseTeamKey } from "@/shared/lib/team-key";
 import type { InboxTeam, SessionListRow } from "@/tauri/commands";
 
 const sameTeam = (a: InboxTeam, b: InboxTeam) => a.org === b.org && a.team === b.team;
+const sameOrNone = (a: InboxTeam | null, b: InboxTeam | null) =>
+  a === b || (a !== null && b !== null && sameTeam(a, b));
 
 /**
  * The team a room's GIF search and send use, or null when it has none (and so no GIF button):
@@ -53,7 +55,10 @@ export function useRoomGifTeam(
       ),
     [workspaceId, propOrg, propTeam, teamKey, sessions],
   );
+  // Only a team is held: with none yet (a restored draft before room data arrives), it follows.
+  // Teams compare by value, so a recomputed but equal team keeps the one already returned.
   const [held, setHeld] = useState(live);
-  if (!locked && held !== live) setHeld(live);
-  return locked ? held : live;
+  const hold = locked && held !== null;
+  if (!hold && !sameOrNone(held, live)) setHeld(live);
+  return hold || sameOrNone(held, live) ? held : live;
 }

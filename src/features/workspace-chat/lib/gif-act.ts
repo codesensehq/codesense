@@ -77,7 +77,7 @@ export interface GifAdapter {
 export type GifAdapterFactory = (team: InboxTeam) => GifAdapter;
 
 /** The copy the picker shows (its "Couldn't search" state) while no profile is signed in. */
-export const NO_OWNER_MESSAGE = "Sign in to a profile to search for GIFs.";
+const NO_OWNER_MESSAGE = "Sign in to a profile to search for GIFs.";
 
 function args(value: unknown, verb: string): Record<string, unknown> {
   if (value === undefined || value === null) return {};

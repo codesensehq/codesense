@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ChevronLeft, MessagesSquare } from "lucide-react";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useCurrentUser } from "@/shared/lib/get-current-user";
-import type { SessionListRow, WorkspaceChatMessage } from "@/tauri/commands";
+import type { HumanMedia, InboxTeam, SessionListRow, WorkspaceChatMessage } from "@/tauri/commands";
 import {
   WorkspaceChatBody,
   type ChatIdentity,
@@ -15,15 +15,27 @@ import { buildTeamKey } from "@/shared/lib/team-key";
 import { useWorkspaceChatActions } from "@/features/workspace-chat/hooks/use-workspace-chat-actions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
 import { useChatHumanView } from "@/features/workspace-chat/hooks/use-chat-human-view";
+import { useRoomGifTeam } from "@/features/workspace-chat/hooks/use-room-gif-team";
+import type { GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
 import { useInboxSessions } from "../hooks/use-inbox-sessions";
 import { roomName } from "../lib/room-label";
 import { initials, middleTruncate, participant } from "../model";
 import { mediaKind } from "./message-media";
-import { inboxDrafts, useInboxView, type InboxView } from "./inbox-view-context";
+import {
+  inboxDrafts,
+  useInboxView,
+  type DraftGif,
+  type InboxDraft,
+  type InboxView,
+} from "./inbox-view-context";
 import { Ico, navRow } from "./primitives";
 import "@/features/workspace-chat/workspace-chat.css";
 
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
+/** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
+const GIF_OTHER_TEAM_ERROR = "This GIF was picked for another team. Pick it again.";
+const sameTeam = (a: InboxTeam | null, b: InboxTeam | null) =>
+  Boolean(a && b && a.org === b.org && a.team === b.team);
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
@@ -179,12 +191,19 @@ export function GroupChatPane({
   visible = true,
   human = false,
   threadHidden = false,
+  team,
+  gifAdapter,
 }: {
   room: GroupRoom;
   onBack?: () => void;
   focusRequest?: number;
+  /** False hides the pane: its GIF picker closes, and a staged GIF stays. */
   visible?: boolean;
   human?: boolean;
+  /** The room's team when the host knows it (a tile's agent, a story workspace). */
+  team?: InboxTeam | null;
+  /** The GIF picker's adapter (tests and the harness); the native one by default. */
+  gifAdapter?: GifAdapterFactory;
   /** Something else takes the room's place (a pin opened on a short pane): its head and log
    *  are hidden, still mounted, and its composer stays. */
   threadHidden?: boolean;
@@ -204,16 +223,40 @@ export function GroupChatPane({
     [drafts, draftKey],
   );
   const draftText = useSyncExternalStore(subscribe, () => drafts.get(draftKey)?.text ?? "");
+  const draftMedia = useSyncExternalStore(subscribe, () => drafts.get(draftKey)?.media ?? null);
   const pending = useSyncExternalStore(subscribe, () => drafts.inFlight.has(draftKey));
-  const setDraftText = useCallback<React.Dispatch<React.SetStateAction<string>>>(
-    (next) => {
-      const text = typeof next === "function" ? next(drafts.get(draftKey)?.text ?? "") : next;
-      if (text) drafts.set(draftKey, { text, to: null, inReplyTo: null });
+  // Each edit keeps the rest of the draft (a staged GIF), and a draft with neither text nor GIF
+  // is removed.
+  const updateDraft = useCallback(
+    (change: (draft: InboxDraft) => InboxDraft) => {
+      const next = change(drafts.get(draftKey) ?? { text: "", to: null, inReplyTo: null });
+      if (next.text || next.media) drafts.set(draftKey, next);
       else drafts.delete(draftKey);
       drafts.announce(draftKey);
     },
     [drafts, draftKey],
   );
+  const setDraftText = useCallback<React.Dispatch<React.SetStateAction<string>>>(
+    (next) =>
+      updateDraft((d) => ({ ...d, text: typeof next === "function" ? next(d.text) : next })),
+    [updateDraft],
+  );
+  const setDraftMedia = useCallback(
+    (media: DraftGif | null) =>
+      updateDraft(({ media: _old, ...d }) => (media ? { ...d, media } : d)),
+    [updateDraft],
+  );
+  const [gifLocked, setGifLocked] = useState(false);
+  const gifTeam = useRoomGifTeam(room.workspaceId, team, label.teamKey, gifLocked);
+  const [stageError, setStageError] = useState<string | null>(null);
+  // A GIF is sent only under the team its search used: one restored into a room that now
+  // resolves to another team is dropped.
+  useEffect(() => {
+    if (draftMedia && gifTeam && !sameTeam(gifTeam, draftMedia.team)) {
+      setDraftMedia(null);
+      setStageError(GIF_OTHER_TEAM_ERROR);
+    }
+  }, [draftMedia, gifTeam, setDraftMedia]);
   const allSessions = useInboxSessions();
   const agents =
     allSessions?.filter((s) => s.chatWorkspaceId === room.workspaceId && s.state !== "exited")
@@ -224,18 +267,28 @@ export function GroupChatPane({
     view.fallbackTeam ? buildTeamKey(view.fallbackTeam.org, view.fallbackTeam.team) : "",
     chat,
   );
-  const sendDraft = async (text: string) => {
+  const sendDraft = async (text: string, media?: HumanMedia) => {
     if (drafts.inFlight.has(draftKey)) return;
-    drafts.inFlight.set(draftKey, text);
+    const sent: InboxDraft = {
+      ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
+      text,
+    };
+    if (media && !(sent.media && sameTeam(gifTeam, sent.media.team))) {
+      setDraftMedia(null);
+      setStageError(GIF_OTHER_TEAM_ERROR);
+      throw new Error(GIF_OTHER_TEAM_ERROR);
+    }
+    setStageError(null);
+    drafts.inFlight.set(draftKey, sent);
     drafts.delete(draftKey);
     drafts.announce(draftKey);
     try {
-      await actions.send(text);
+      await actions.send(text, media, media ? sent.media?.team : undefined);
     } catch (error) {
-      // A failed send returns to its room, including after the pane closed.
+      // A failed send returns to its room, with its GIF, including after the pane closed.
       // Anything written since it was submitted always wins.
       if (!drafts.has(draftKey)) {
-        drafts.set(draftKey, { text, to: null, inReplyTo: null });
+        drafts.set(draftKey, sent);
         drafts.announce(draftKey);
       }
       throw error;
@@ -323,12 +376,24 @@ export function GroupChatPane({
         ) : (
           <WorkspaceChatCompose
             key={room.workspaceId}
-            draft={{ text: draftText, setText: setDraftText }}
+            draft={{
+              text: draftText,
+              setText: setDraftText,
+              media: draftMedia,
+              setMedia: setDraftMedia,
+            }}
             displayName={user?.display_name || "you"}
             sending={pending || actions.sending}
-            error={actions.sendError}
-            onDismissError={actions.dismissError}
+            error={stageError ?? actions.sendError}
+            onDismissError={() => {
+              setStageError(null);
+              actions.dismissError();
+            }}
             onSend={sendDraft}
+            gifTeam={gifTeam}
+            gifAdapter={gifAdapter}
+            visible={visible}
+            onLockChange={setGifLocked}
             placeholder={`Message everyone in ${label.short}…`}
           />
         )}
