@@ -7,7 +7,8 @@
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
  * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
  * come from `cell-tab-parts.tsx`. A shell's or an agent's tab shows its label and renames it in
- * place (`tile-tab-rename.ts`).
+ * place (`tile-tab-rename.ts`). + New tab asks for its tile's menu (`tile-new-tab-request.ts`), the
+ * same request ⌥⇧⌘N makes, and the tile's bar opens it.
  */
 import { createContext, useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -15,6 +16,12 @@ import { useShallow } from "zustand/react/shallow";
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
+import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import {
+  requestNewTabMenu,
+  takeNewTabMenuRequest,
+  useTileNewTabRequest,
+} from "@/features/viewer/lib/tile-new-tab-request";
 import { closeTileTab, isTerminalTileKey } from "@/features/viewer/lib/tile-terminal-close";
 import {
   canRenameTileTab,
@@ -36,7 +43,13 @@ import {
   type CellTabsMap,
 } from "@/shared/tiling/tile-tabs";
 
-import { controlsOfTab, identityOfTab, tabMenuOf, tileMenuOf } from "./cell-tab-parts";
+import {
+  controlsOfTab,
+  identityOfTab,
+  newTabMenuOf,
+  tabMenuOf,
+  tileMenuOf,
+} from "./cell-tab-parts";
 import { startTileDrag } from "./tile-drop-handler";
 
 const NO_BADGES: ReadonlyMap<string, DocBadge> = new Map();
@@ -85,6 +98,18 @@ export function useCellTabs(teamKey: string | null): {
       return next;
     });
   }, []);
+  // A request for a cell's + New tab menu is taken once, by the bar that shows it.
+  const onNewTabRequest = useCallback(
+    (cell: string, open: () => void) => {
+      if (!teamKey) return () => {};
+      const take = () => {
+        if (takeNewTabMenuRequest(teamKey, cell)) open();
+      };
+      take();
+      return useTileNewTabRequest.subscribe(take);
+    },
+    [teamKey],
+  );
   const view = useMemo<TileTabsView>(
     () => ({
       cells,
@@ -111,6 +136,12 @@ export function useCellTabs(teamKey: string | null): {
       controlsOf: (key, cell) =>
         controlsOfTab(key, (to) => setCells((c) => replaceTab(c, cell, key, to))),
       identityOf: identityOfTab,
+      // The tile host mounts only with the flag on; + New tab still asks it.
+      onNewTab: (cell) => {
+        if (teamKey && tileKeysOn()) requestNewTabMenu(teamKey, cell);
+      },
+      newTabMenuOf: (cell, close) => newTabMenuOf(teamKey, cell, close),
+      onNewTabRequest,
       menuOf: (key, cell) => tabMenuOf(teamKey, cell, key),
       tileMenuOf: (cell) => tileMenuOf(teamKey, cell, tabsOf(cells, cell).active),
       canRename: canRenameTileTab,
@@ -130,7 +161,7 @@ export function useCellTabs(teamKey: string | null): {
         });
       },
     }),
-    [cells, setCells, badges, labels, orgSlug, teamName, teamKey],
+    [cells, setCells, badges, labels, orgSlug, teamName, teamKey, onNewTabRequest],
   );
   return { view, reportBadge };
 }

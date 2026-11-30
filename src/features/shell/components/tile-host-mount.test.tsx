@@ -7,7 +7,7 @@
  * A terminal moved into a tile mounts its one pane; a workspace leaf mounts its body only when the
  * host draws workspace leaves, and never reads as a terminal tab.
  */
-import { act, render } from "@testing-library/react";
+import { act, render } from "@/test-utils";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { StrictMode } from "react";

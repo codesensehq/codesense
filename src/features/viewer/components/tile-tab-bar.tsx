@@ -20,6 +20,11 @@
  * With `idsOf`, each tab names its body's panel (`aria-controls`) and carries the id its panel is
  * labelled by.
  *
+ * With `newTabMenu`, + New tab opens that menu in a dialog anchored to it, its `aria-expanded`
+ * saying whether it is open: a click, Enter or Space asks for it (`onNewTab`, else it opens at
+ * once), and a second click closes it. Esc closes it and hands focus back to +; a pick leaves focus
+ * where the pick sends it.
+ *
  * With `onRename`, a tab `canRename` allows edits its name in place: a double-click on its name, or
  * a rename request for it (F2, its menu's Rename…; `requestTabRename`), opens the edit with the
  * text selected. Return keeps the new name and Esc the old one, focus back on the tab; clicking
@@ -53,6 +58,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
 import { InlineRename } from "@/shared/components/inline-rename";
@@ -83,8 +89,13 @@ export interface TileTabBarProps {
   activeKey: string;
   onSelect: (key: string) => void;
   onClose: (key: string) => void;
-  /** + New tab. Unset, the button is not drawn. */
+  /** + New tab. Unset, with no `newTabMenu`, the button is not drawn. With `newTabMenu` it asks
+   *  for that menu, which opens through `newTabOpen`. */
   onNewTab?: () => void;
+  /** + New tab's menu, drawn in a dialog anchored to the button while `newTabOpen`. */
+  newTabMenu?: ReactNode;
+  newTabOpen?: boolean;
+  onNewTabOpenChange?: (open: boolean) => void;
   /** After the tabs, before the controls: the active tab's identity (a folder, a source). */
   identity?: ReactNode;
   /** The active tab's own controls, at the right before ⋯. */
@@ -126,6 +137,9 @@ const KIND_ICONS: Record<TileKind, typeof FileText> = {
 
 const ICON_SIZE = 12;
 
+const PLUS =
+  "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
+
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
@@ -150,6 +164,9 @@ export function TileTabBar({
   onSelect,
   onClose,
   onNewTab,
+  newTabMenu,
+  newTabOpen = false,
+  onNewTabOpenChange,
   identity,
   controls,
   menuOf,
@@ -162,6 +179,9 @@ export function TileTabBar({
   canRename = () => true,
 }: TileTabBarProps) {
   const fit = useTabBarFit();
+  const plusRef = useRef<HTMLButtonElement>(null);
+  // Esc hands focus back to +; a pick or a click away leaves it where it went.
+  const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // A gap beside the dragged tab's own place moves nothing, so nothing slides.
@@ -279,6 +299,8 @@ export function TileTabBar({
       // tile from its empty part), never the drag of a tile around it.
       onPointerDown={(e) => {
         e.stopPropagation();
+        // A press in a menu drawn from the bar (out of it, in a portal) is the menu's.
+        if (!e.currentTarget.contains(e.target as Node)) return;
         const onControl = (e.target as Element).closest("button, a, input, [role='menuitem']");
         if (onDragPress && e.button === 0 && !onControl) onDragPress(e, null);
       }}
@@ -432,18 +454,61 @@ export function TileTabBar({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
-      {onNewTab && (
-        <InfoTip label="New tab" side="top">
-          <button
-            type="button"
-            aria-label="New tab"
-            aria-haspopup="dialog"
-            onClick={onNewTab}
-            className="mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+      {newTabMenu ? (
+        <Popover open={newTabOpen} onOpenChange={onNewTabOpenChange}>
+          <InfoTip label="New tab" side="top">
+            <PopoverAnchor asChild>
+              <button
+                ref={plusRef}
+                type="button"
+                aria-label="New tab"
+                aria-haspopup="dialog"
+                aria-expanded={newTabOpen}
+                onClick={() => {
+                  if (newTabOpen) onNewTabOpenChange?.(false);
+                  else if (onNewTab) onNewTab();
+                  else onNewTabOpenChange?.(true);
+                }}
+                className={PLUS}
+              >
+                <Plus size={ICON_SIZE} />
+              </button>
+            </PopoverAnchor>
+          </InfoTip>
+          <PopoverContent
+            align="start"
+            aria-label="New tab in this tile"
+            className="w-60 gap-0 p-1"
+            // A press on + itself toggles the menu shut through its click.
+            onInteractOutside={(e) => {
+              if (plusRef.current?.contains(e.target as Node)) e.preventDefault();
+            }}
+            onEscapeKeyDown={() => {
+              newTabEscRef.current = true;
+            }}
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              if (newTabEscRef.current) plusRef.current?.focus();
+              newTabEscRef.current = false;
+            }}
           >
-            <Plus size={ICON_SIZE} />
-          </button>
-        </InfoTip>
+            {newTabMenu}
+          </PopoverContent>
+        </Popover>
+      ) : (
+        onNewTab && (
+          <InfoTip label="New tab" side="top">
+            <button
+              type="button"
+              aria-label="New tab"
+              aria-haspopup="dialog"
+              onClick={onNewTab}
+              className={PLUS}
+            >
+              <Plus size={ICON_SIZE} />
+            </button>
+          </InfoTip>
+        )
       )}
       {identity && (
         <span

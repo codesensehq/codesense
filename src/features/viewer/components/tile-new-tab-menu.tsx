@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A tile's + New tab menu, with the tiles flag on: what can open as a tab here
+ * (`useTileNewTabRows`), and under them where it goes, "Joins this tile as a tab". Agent… swaps
+ * the rows for the agents to launch, with Back to return. A pick lands in this tile as its front,
+ * focused tab and closes the menu (`onDone`). The up and down arrows move between the rows.
+ *
+ * The bar draws it in a dialog anchored to its + button (`TileTabBar`'s `newTabMenu`).
+ */
+import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { ChevronLeft } from "lucide-react";
+
+import {
+  NEW_TAB_FOOTER,
+  useNewTabAgents,
+  useTileNewTabRows,
+  type NewTabRow,
+} from "@/features/viewer/lib/tile-new-tab-rows";
+
+const ROW =
+  "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs outline-none hover:bg-foreground/5 focus-visible:bg-foreground/5 focus-visible:ring-1 focus-visible:ring-ring aria-disabled:cursor-not-allowed aria-disabled:opacity-50 aria-disabled:hover:bg-transparent";
+
+/** The up and down arrows (and Home, End) move focus between the menu's buttons. */
+function onArrows(e: KeyboardEvent<HTMLElement>) {
+  const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button")];
+  const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+  const last = buttons.length - 1;
+  const to: Record<string, number> = {
+    ArrowDown: at < 0 || at === last ? 0 : at + 1,
+    ArrowUp: at <= 0 ? last : at - 1,
+    Home: 0,
+    End: last,
+  };
+  const next = to[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  buttons[next]?.focus();
+}
+
+export function TileNewTabMenu({
+  teamKey,
+  cell,
+  onDone,
+}: {
+  teamKey: string;
+  cell: string;
+  /** A pick was made: the menu closes. */
+  onDone(): void;
+}) {
+  // The agents list, or the rows; back from the agents, focus returns to Agent….
+  const [view, setView] = useState<"rows" | "agents" | "back">("rows");
+  return (
+    <div data-tile-new-tab-menu={cell} className="flex flex-col gap-0.5" onKeyDown={onArrows}>
+      {view === "agents" ? (
+        <AgentRows teamKey={teamKey} cell={cell} onBack={() => setView("back")} onDone={onDone} />
+      ) : (
+        <KindRows
+          teamKey={teamKey}
+          cell={cell}
+          onAgents={() => setView("agents")}
+          onDone={onDone}
+          focusAgents={view === "back"}
+        />
+      )}
+      <p className="mt-0.5 border-t border-border px-2 pt-1.5 pb-0.5 text-[11px] text-muted-foreground">
+        {NEW_TAB_FOOTER}
+      </p>
+    </div>
+  );
+}
+
+function KindRows({
+  teamKey,
+  cell,
+  onAgents,
+  onDone,
+  focusAgents,
+}: {
+  teamKey: string;
+  cell: string;
+  onAgents(): void;
+  onDone(): void;
+  /** Focus Agent… on mount. */
+  focusAgents: boolean;
+}) {
+  const rows = useTileNewTabRows(teamKey, cell);
+  const agentsRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (focusAgents) agentsRef.current?.focus();
+  }, [focusAgents]);
+  const pick = (row: NewTabRow) => {
+    if (row.disabled) return;
+    if (row.pick === "agents") return onAgents();
+    row.pick();
+    onDone();
+  };
+  return (
+    <div role="group" aria-label="Open as a tab" className="flex flex-col gap-0.5">
+      {rows.map((row) => (
+        <button
+          key={row.label}
+          ref={row.pick === "agents" ? agentsRef : undefined}
+          type="button"
+          data-new-tab-row={row.label}
+          aria-disabled={row.disabled ? true : undefined}
+          title={row.disabled}
+          aria-keyshortcuts={row.key?.aria}
+          className={ROW}
+          onClick={() => pick(row)}
+        >
+          <span className="flex min-w-0 flex-1 flex-col">
+            <span>{row.label}</span>
+            {row.sub && <span className="text-[11px] text-muted-foreground">{row.sub}</span>}
+          </span>
+          {row.key && (
+            <span aria-hidden className="flex-shrink-0 text-[11px] text-muted-foreground">
+              {row.key.display}
+            </span>
+          )}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function AgentRows({
+  teamKey,
+  cell,
+  onBack,
+  onDone,
+}: {
+  teamKey: string;
+  cell: string;
+  onBack(): void;
+  onDone(): void;
+}) {
+  const { agents, error } = useNewTabAgents(teamKey, cell);
+  const firstRef = useRef<HTMLButtonElement>(null);
+  // Focus follows into the list it swapped in.
+  useEffect(() => firstRef.current?.focus(), []);
+  return (
+    <div role="group" aria-label="Agents" className="flex flex-col gap-0.5">
+      <button ref={firstRef} type="button" className={ROW} onClick={onBack}>
+        <ChevronLeft size={12} aria-hidden />
+        Back
+      </button>
+      {agents.map((agent) => (
+        <button
+          key={agent.agentKey}
+          type="button"
+          className={ROW}
+          onClick={() => {
+            agent.pick();
+            onDone();
+          }}
+        >
+          <span className="min-w-0 flex-1 truncate">{agent.name}</span>
+          {agent.place && (
+            <span className="flex-shrink-0 text-[11px] text-muted-foreground">{agent.place}</span>
+          )}
+        </button>
+      ))}
+      {agents.length === 0 && !error && (
+        <p className="px-2 py-1.5 text-xs text-muted-foreground">No agents to launch.</p>
+      )}
+      {error && (
+        <p role="alert" className="px-2 py-1.5 text-xs text-destructive">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

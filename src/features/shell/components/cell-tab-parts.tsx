@@ -3,7 +3,7 @@
  * The parts of a tile's tab bar each kind adds beyond its tab: a diff's worktree picker, ‹ › and
  * ⋯ items, an agent's Chat | CLI switch and ⋯ items, and an HTML file's source. The window's cell
  * tabs hand them to the bar by key. In an XS tile a diff's ‹ › fold into its ⋯, first; the picker
- * keeps its place.
+ * keeps its place. A tile's + New tab menu comes from here too.
  */
 import type { ReactNode } from "react";
 
@@ -17,6 +17,7 @@ import {
   HtmlSourceIdentity,
   useDiffWorktrees,
 } from "@/features/viewer/components/tile-tab-faces";
+import { TileNewTabMenu } from "@/features/viewer/components/tile-new-tab-menu";
 import {
   TabMoveItems,
   TileMoveItems,
@@ -137,4 +138,9 @@ export function tileMenuOf(teamKey: string | null, cell: string, active: string)
       <TileMoveItems teamKey={teamKey} cell={cell} />
     </>
   );
+}
+
+/** A tile's + New tab menu: what opens as a tab there; a pick calls `close`. None with no team. */
+export function newTabMenuOf(teamKey: string | null, cell: string, close: () => void): ReactNode {
+  return teamKey ? <TileNewTabMenu teamKey={teamKey} cell={cell} onDone={close} /> : null;
 }
