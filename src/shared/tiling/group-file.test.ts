@@ -10,10 +10,11 @@ import type {
   Axis,
   ClosedEntry as SavedClosedEntry,
   GroupFile,
+  LeafPlace as SavedLeafPlace,
   OwnerKind,
   SavedNode,
 } from "./group-file.generated";
-import { parseMosaicNode, serializeMosaicNode } from "./mosaic-tree";
+import { type LeafPlace, parseMosaicNode, serializeMosaicNode } from "./mosaic-tree";
 import { closeKey, closeTile, type ClosedEntry } from "./tile-keys";
 
 // The same file the Rust store's tests read and write, so the two sides share one shape.
@@ -47,6 +48,8 @@ describe("the file's closes", () => {
   // type-check.
   const toFile = (entry: ClosedEntry): SavedClosedEntry => entry;
   const fromFile = (entry: SavedClosedEntry): ClosedEntry => entry;
+  const placeToFile = (place: LeafPlace): SavedLeafPlace => place;
+  const placeFromFile = (place: SavedLeafPlace): LeafPlace => place;
 
   it("write a kit entry of either form as the file holds it", () => {
     const tree = parseMosaicNode({
@@ -69,6 +72,8 @@ describe("the file's closes", () => {
       '{"kind":"tile","tileKey":"ws-a","tabs":["ws-a"],"active":"ws-a",' +
         '"place":{"parent":[],"index":0,"axis":"row","sizes":[40,60]}}',
     );
+    if (tile.kind !== "tile" || !tile.place) throw new Error("the tile keeps its place");
+    expect(placeFromFile(placeToFile(tile.place))).toEqual(tile.place);
   });
 });
 
