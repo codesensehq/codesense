@@ -488,7 +488,7 @@ pub fn closed_entry_of(root: &SavedNode, id: &str) -> Option<ClosedEntry> {
     let SavedNode::Leaf { tabs, active, .. } = leaf_node(root, id)? else {
         return None;
     };
-    let (tabs, active) = if Vec::is_empty(tabs) {
+    let (tabs, active) = if Vec::is_empty(&tabs) {
         (vec![id.to_string()], id.to_string())
     } else {
         let active = if tabs.contains(&active) {
