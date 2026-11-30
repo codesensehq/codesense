@@ -91,14 +91,14 @@ export function navTree5k(root: string): DerivedPipelineTree {
  * The epics are plain folders here (no main doc), so every file is a row.
  */
 export const NAV_100K_FILES = 100_000;
-export const NAV_100K_REVIEWS = [
+const NAV_100K_REVIEWS = [
   ["findings", 42_000],
   ["notes", 9_000],
   ["rounds", 32_000],
 ] as const;
-export const NAV_100K_STORIES = 4_000;
+const NAV_100K_STORIES = 4_000;
 const NAV_100K_STORIES_PER_EPIC = 20;
-export const NAV_100K_WIDE = ["area-big", 1_000] as const;
+const NAV_100K_WIDE = ["area-big", 1_000] as const;
 const NAV_100K_DOCS_PER_FOLDER = 50;
 /** The folder first paint opens: the largest, so the nav paints its worst flat list. */
 export const NAV_100K_OPEN = ["reviews", "reviews/findings"];
