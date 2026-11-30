@@ -34,7 +34,7 @@ use serde::{Deserialize, Serialize};
 use super::{
     scan_cache_for, EntryParse, MainParse, ScanParse, ScanParseCache, SharedScanParseCache,
 };
-use crate::content_engine::mtime_cache::{lock_recover, FileStamp};
+use crate::content_engine::mtime_cache::{lock_recover, FileStamp, MtimeKeyedCache};
 
 /// The disk format's version. Bump it on any change to [`EntryParse`],
 /// [`MainParse`] or `FrontmatterFields`, and on any parser change that alters
@@ -217,7 +217,7 @@ pub(in crate::commands::pipeline_scanner) fn file_for(dir: &Path, root: &Path) -
 fn snapshot(cache: &ScanParseCache) -> Snapshot {
     cache
         .iter()
-        .map(|(path, stamp, parse)| (path.to_path_buf(), stamp, ScanParse::clone(parse)))
+        .map(|(path, stamp, parse)| (path.to_path_buf(), stamp, parse.clone()))
         .collect()
 }
 
@@ -233,18 +233,18 @@ fn write(file: &Path, root: &Path, entries: &Snapshot, cap: usize) -> Result<Wri
     if entries.len() > cap {
         match std::fs::remove_file(file) {
             Ok(()) => {}
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) if std::io::Error::kind(&e) == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(format!("could not remove the file over the cap: {e}")),
         }
         return Ok(Written::OverCap);
     }
-    let root = Path::to_str(root).ok_or("the root isn't UTF-8")?;
+    let root = std::path::Path::to_str(root).ok_or("the root isn't UTF-8")?;
     let entries: Vec<DiskEntryRef> = entries
         .iter()
         .filter_map(|(path, stamp, parse)| {
             Some(DiskEntryRef {
-                path: Path::to_str(path)?,
-                mtime_ns: u64::try_from(stamp.mtime_ns).ok()?,
+                path: std::path::Path::to_str(path)?,
+                mtime_ns: Result::ok(u64::try_from(stamp.mtime_ns))?,
                 size: stamp.size,
                 parse: DiskParseRef::of(parse),
             })
@@ -268,7 +268,7 @@ fn write(file: &Path, root: &Path, entries: &Snapshot, cap: usize) -> Result<Wri
 
 /// Read `root`'s file, with its size in bytes.
 fn read(file: &Path, root: &Path, persist: &Persist) -> Result<(Snapshot, u64), String> {
-    let root = Path::to_str(root).ok_or("the root isn't UTF-8")?;
+    let root = std::path::Path::to_str(root).ok_or("the root isn't UTF-8")?;
     let bytes = std::fs::metadata(file).map_err(|e| e.to_string())?.len();
     if bytes > persist.byte_limit {
         return Err(format!(
@@ -367,7 +367,7 @@ pub(in crate::commands::pipeline_scanner) fn save(
     let started = Instant::now();
     let (generation, entries) = {
         let cache = lock_recover(cache);
-        (cache.generation(), snapshot(&cache))
+        (MtimeKeyedCache::generation(&cache), snapshot(&cache))
     };
     let snapshot = started.elapsed();
     if let Some(hook) = &persist.after_snapshot {
@@ -448,7 +448,7 @@ pub(in crate::commands::pipeline_scanner) fn cache_for(
         // The writer's lock before the cache's, as the writer takes them.
         let mut writer = state.writer();
         let mut memory = lock_recover(&cache);
-        let clean = memory.generation() == writer.written_gen;
+        let clean = MtimeKeyedCache::generation(&memory) == writer.written_gen;
         let held: HashSet<PathBuf> = memory
             .iter()
             .map(|(path, _, _)| path.to_path_buf())
@@ -460,7 +460,7 @@ pub(in crate::commands::pipeline_scanner) fn cache_for(
         }
         // What was loaded is what the file holds: a load alone never writes.
         if clean {
-            writer.written_gen = memory.generation();
+            writer.written_gen = MtimeKeyedCache::generation(&memory);
         }
     });
     cache
@@ -522,16 +522,18 @@ pub(in crate::commands::pipeline_scanner) fn after_scan(
     let cache = scan_cache_for(root);
     {
         let mut writer = state.writer();
-        if writer.running || lock_recover(&cache).generation() == writer.written_gen {
+        if writer.running
+            || MtimeKeyedCache::generation(&lock_recover(&cache)) == writer.written_gen
+        {
             return None;
         }
         writer.running = true;
     }
     let running = Running(Arc::clone(&state));
     let (root, persist) = (root.to_path_buf(), persist.clone());
-    let spawned = std::thread::Builder::new()
-        .name("scan-cache-writer".into())
-        .spawn(move || run_writer(&running, &cache, &root, &persist));
+    let spawned =
+        std::thread::Builder::name(std::thread::Builder::new(), "scan-cache-writer".into())
+            .spawn(move || run_writer(&running, &cache, &root, &persist));
     match spawned {
         Ok(handle) => Some(handle),
         Err(e) => {
@@ -548,7 +550,7 @@ fn run_writer(running: &Running, cache: &SharedScanParseCache, root: &Path, pers
     loop {
         {
             let writer = state.writer();
-            let generation = lock_recover(cache).generation();
+            let generation = MtimeKeyedCache::generation(&lock_recover(cache));
             let now = persist.now();
             match plan(
                 now,
