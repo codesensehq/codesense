@@ -98,7 +98,8 @@ export interface TileTabBarProps {
 /** How far the tabs past a drop gap slide to open it. */
 const GAP_PX = 24;
 
-const KIND_ICONS: Record<TileKind, typeof FileText> = {
+/** Each kind's icon, on its tab and on its pin. */
+export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   dashboard: LayoutDashboard,
   file: FileText,
   story: BookOpen,
