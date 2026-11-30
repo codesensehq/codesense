@@ -30,6 +30,11 @@ export const VIEWER_PERF = {
    */
   tileKeepAliveMaxHidden: 10,
   /**
+   * `tileKeepAliveMaxHidden` halved: the tile host's cap while the renderer watchdog reports the
+   * renderer over its memory ceiling, back to `tileKeepAliveMaxHidden` when that clears.
+   */
+  tileKeepAlivePressureMaxHidden: 5,
+  /**
    * Route markdown parsing (`remark-parse` / `remark-gfm` /
    * `remark-frontmatter` / `remark-rehype` / `rehype-highlight`) through
    * a Web Worker (`src/shared/lib/markdown-worker/`) so the synchronous
