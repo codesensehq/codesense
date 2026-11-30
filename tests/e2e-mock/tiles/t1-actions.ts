@@ -24,6 +24,9 @@ export const OTHER_AGENT = fixtureRefs("agent:").find(
   (key) => !key.startsWith("agent:acme:core/"),
 )!;
 
+/** A pin on the edge: its body mounts for the overlay only, and opens over the tiles. */
+export const PIN_KEY = "notes:scratch";
+
 /** The tree every walk starts from. */
 export const T1_TREE: SavedNode = split("row", [
   leaf("ws-a"),
@@ -167,6 +170,20 @@ export const T1_ACTIONS: TileAction[] = [
     adds: [],
     run: (host) =>
       host.call("drop", { kind: "tile", cell: "ws-a2" }, "ws-b", "left").then(() => {}),
+  },
+  {
+    // The pinned edge's overlay is the host's own rect over the right of the tiles: opening and
+    // collapsing it moves no body, the pin's included.
+    name: "open a pin's overlay and collapse it",
+    adds: [PIN_KEY],
+    run: async (host) => {
+      await host.call("pin", PIN_KEY);
+      await host.call("openPin", PIN_KEY);
+      await host.loaded(PIN_KEY);
+      await host.call("closePin");
+      await host.call("openPin", PIN_KEY);
+      await host.call("closePin");
+    },
   },
 ];
 
