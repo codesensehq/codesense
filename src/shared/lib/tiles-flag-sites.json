@@ -83,5 +83,9 @@
   {
     "file": "src/features/shell/host-inbox-menu.ts",
     "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
+  },
+  {
+    "file": "src/features/shell/lib/use-tile-keep-alive-cap.ts",
+    "what": "listens for the renderer's memory pressure and halves the tile host's hidden-body cap while it holds"
   }
 ]
