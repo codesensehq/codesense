@@ -26,6 +26,9 @@ export const GESTURE_IDS = [
   "tile.dragSwap",
   "layout.undo",
   "tile.open",
+  "tile.pin",
+  "tile.unpin",
+  "overlay.open",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];
