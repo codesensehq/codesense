@@ -3,6 +3,10 @@
  * The window's focused tile, by team: the one cell the tile keys act on, and the one focused
  * before it, where content with no place lands while focus is outside the tiles. A cell is a leaf
  * id, read against the team's tree on screen: a cell no longer in it is not focused.
+ *
+ * Not yet the source of truth: the tile keys set it, but clicks and focusin don't feed it, so
+ * keyboard focus in a tile wins over it. Read the focused tile through `focusedTileOf` (the tile
+ * keys' module) until this store is fed by focus too and becomes the one truth.
  */
 import { create } from "zustand";
 

@@ -65,13 +65,19 @@ const END_FAILED: CloseResult = {
  * its End dialog); with none they refuse what would need asking, and `confirm` skips the ask.
  * Closed once the tab has left its cell and its terminal is gone: a shell ended, an agent in its
  * home's Hidden tabs. A shell whose end fails is back in its tray when this resolves, refused
- * with `endFailed`; any other refusal leaves everything as it was.
+ * with `endFailed`; any other refusal leaves everything as it was. `leave`, when given, takes the
+ * tab out of its cell in the caller's own way (the tile keys hand the space to the neighbour);
+ * false from it, or none given, closes it here and drops a tile it emptied.
  */
 export async function closeTileTab(
   teamKey: string,
   cell: string,
   key: string,
-  { ask, confirm }: Pick<BeforeCloseScope, "ask" | "confirm"> = {},
+  {
+    ask,
+    confirm,
+    leave,
+  }: Pick<BeforeCloseScope, "ask" | "confirm"> & { leave?: () => boolean } = {},
 ): Promise<CloseResult> {
   if (!heldIn(teamKey, cell, key)) return NOT_HELD;
   const asked = await beforeClose([key], { ask, confirm });
@@ -86,13 +92,15 @@ export async function closeTileTab(
   if (kind === "shell") endingTileKeys.add(key);
   let endFailed = false;
   try {
-    let emptied = false;
-    useTileCellTabs.getState().update(teamKey, (cells) => {
-      const closed = closeTab(cells, cell, key);
-      emptied = closed.emptied;
-      return closed.cells;
-    });
-    if (emptied) getViewerState().closeForegroundTile(teamKey, cell, { gesture: "tab.close" });
+    if (!leave?.()) {
+      let emptied = false;
+      useTileCellTabs.getState().update(teamKey, (cells) => {
+        const closed = closeTab(cells, cell, key);
+        emptied = closed.emptied;
+        return closed.cells;
+      });
+      if (emptied) getViewerState().closeForegroundTile(teamKey, cell, { gesture: "tab.close" });
+    }
     if (kind === "shell") {
       try {
         await endTileTerminals(teamKey, [key]);
