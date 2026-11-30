@@ -83,15 +83,21 @@ describe("the return check", () => {
     expect(isWindowClosing()).toBe(true);
     useViewerStore.getState().requestEditActiveFile(TEAM);
     expect(useViewerStore.getState().editFileRequest).toBeNull();
-    useViewerStore.getState().setEditingDirtyPaths(TEAM, ["a.md"]);
-    expect(useViewerStore.getState().editingDirtyPaths[TEAM] ?? []).toEqual([]);
 
     onReturnCheckCancel();
     expect(isWindowClosing()).toBe(false);
     useViewerStore.getState().requestEditActiveFile(TEAM);
     expect(useViewerStore.getState().editFileRequest?.teamKey).toBe(TEAM);
+  });
+
+  it("an edit that turns dirty while closing is still recorded, so the next check answers dirty", async () => {
+    await onReturnCheck({ reason: "close", budgetMs: 300 });
     useViewerStore.getState().setEditingDirtyPaths(TEAM, ["a.md"]);
     expect(useViewerStore.getState().editingDirtyPaths[TEAM]).toEqual(["a.md"]);
+    onReturnCheckCancel();
+    order.length = 0;
+    await onReturnCheck({ reason: "close", budgetMs: 300 });
+    expect(order).toEqual(["ack true"]);
   });
 
   it("an edit can still finish while the window is closing", async () => {
