@@ -106,14 +106,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   };
   // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
   // comes after the tiles.
-  expect(await walk("F6", 6)).toEqual([
-    "banner",
-    "navigation",
-    "main",
-    "pinned",
-    "cli",
-    "banner",
-  ]);
+  expect(await walk("F6", 6)).toEqual(["banner", "navigation", "main", "pinned", "cli", "banner"]);
   expect(await walk("Shift+F6", 5)).toEqual(["cli", "pinned", "main", "navigation", "banner"]);
 });
 
