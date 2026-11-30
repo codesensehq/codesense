@@ -185,11 +185,9 @@ pub(crate) mod bench {
         }
 
         fn set_app_visible(&self, visible: bool) {
-            self.fx.borrow_mut().push(if visible {
-                Fx::AppShown
-            } else {
-                Fx::AppHidden
-            });
+            self.fx
+                .borrow_mut()
+                .push(if visible { Fx::AppShown } else { Fx::AppHidden });
         }
 
         fn exit(&self) {
@@ -279,7 +277,10 @@ mod close {
         let reg = WindowRegistry::new();
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
-        assert!(on_main_close(&host, MainClose::Default), "the close is prevented");
+        assert!(
+            on_main_close(&host, MainClose::Default),
+            "the close is prevented"
+        );
         assert_eq!(host.count(&Fx::MainHidden), 1);
         assert_eq!(host.count(&Fx::AppHidden), 1);
         assert_eq!(host.backgrounded(), 1);
@@ -386,9 +387,19 @@ mod close {
         satellite(&host, "pane-1", &[tab("a.md")]);
         let started = moves::move_item(&host, &reg, "pane-1", &tab("a.md"), MAIN_LABEL, true);
         assert!(matches!(started, moves::MoveStart::Started { .. }));
-        let _ = moves::move_item(&host, &reg, MAIN_LABEL, &tab("b.md"), moves::NEW_WINDOW, true);
+        let _ = moves::move_item(
+            &host,
+            &reg,
+            MAIN_LABEL,
+            &tab("b.md"),
+            moves::NEW_WINDOW,
+            true,
+        );
         assert!(
-            !host.fx.borrow().contains(&Fx::Created(MAIN_LABEL.to_owned())),
+            !host
+                .fx
+                .borrow()
+                .contains(&Fx::Created(MAIN_LABEL.to_owned())),
             "main is never created"
         );
         assert_eq!(host.count(&Fx::MainShown), 0, "a return never shows main");
@@ -406,7 +417,9 @@ mod close {
     }
 
     /// A hidden `main` and one satellite: after `remove` the app hides and says so, once.
-    fn last_satellite_gone_backgrounds(remove: impl FnOnce(&Host<'_>, &WindowRegistry, &Lifecycle)) {
+    fn last_satellite_gone_backgrounds(
+        remove: impl FnOnce(&Host<'_>, &WindowRegistry, &Lifecycle),
+    ) {
         let reg = WindowRegistry::new();
         let life = Lifecycle::default();
         let host = Host::new(&reg, &life);
@@ -417,7 +430,11 @@ mod close {
         assert!(!has(&reg, "pane-1"));
         assert_eq!(host.count(&Fx::AppHidden), 1);
         assert_eq!(host.backgrounded(), 1);
-        assert_eq!(host.count(&Fx::MainShown), 0, "a return into hidden main never shows it");
+        assert_eq!(
+            host.count(&Fx::MainShown),
+            0,
+            "a return into hidden main never shows it"
+        );
     }
 
     #[test]
@@ -437,7 +454,9 @@ mod close {
     #[test]
     fn the_watchdog_give_up_reaches_on_satellite_removed() {
         last_satellite_gone_backgrounds(|host, reg, _| {
-            assert!(crate::renderer_watchdog::give_up_satellite(host, reg, "pane-1"));
+            assert!(crate::renderer_watchdog::give_up_satellite(
+                host, reg, "pane-1"
+            ));
         });
     }
 
@@ -477,5 +496,675 @@ mod close {
         window_destroyed(&host, &reg, "pane-9");
         assert!(host.fx.borrow().is_empty());
         assert!(has(&reg, MAIN_LABEL));
+    }
+}
+
+#[cfg(test)]
+mod quit_flush {
+    use super::bench::*;
+    use super::*;
+    use tokio::time::{sleep, Instant};
+
+    fn labels(names: &[&str]) -> Vec<String> {
+        Iterator::collect(names.iter().map(|n| (*n).to_owned()))
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_quit_asks_every_registered_window() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[]);
+        let asked = persist::quit_freeze(&host, &reg);
+        assert_eq!(asked, labels(&[MAIN_LABEL, "pane-1", "pane-2"]));
+        host.clear();
+        let (send, answer) = oneshot::channel();
+        send.send(()).unwrap();
+        run(persist::quit_flush_step(&host, &asked, answer));
+        let sent: Vec<String> = Iterator::collect(
+            host.events(persist::QUIT_FLUSH_EVENT)
+                .into_iter()
+                .map(|(label, _)| label),
+        );
+        assert_eq!(sent, asked);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_satellite_acking_first_waits_for_a_late_main() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        let started = Instant::now();
+        let (missing, ()) = tokio::join!(
+            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
+            async {
+                sleep(ms(20)).await;
+                assert!(quit_flush_ack(&life, "pane-1"));
+                sleep(ms(200)).await;
+                assert!(quit_flush_ack(&life, MAIN_LABEL));
+            }
+        );
+        let took = started.elapsed();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(took >= ms(220), "{took:?}");
+        assert!(took < ms(500), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn main_acking_first_waits_for_a_satellite_still_flushing() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        let started = Instant::now();
+        let (missing, ()) = tokio::join!(
+            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
+            async {
+                tokio::task::yield_now().await;
+                assert!(quit_flush_ack(&life, MAIN_LABEL));
+                sleep(ms(300)).await;
+                assert!(quit_flush_ack(&life, "pane-1"));
+            }
+        );
+        let took = started.elapsed();
+        assert!(missing.is_empty(), "{missing:?}");
+        assert!(took >= ms(300), "{took:?}");
+        assert!(took < ms(500), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn three_silent_satellites_end_the_wait_at_the_cap() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        let started = Instant::now();
+        let (missing, ()) = tokio::join!(
+            quit_flush(
+                &host,
+                &life,
+                &labels(&[MAIN_LABEL, "pane-1", "pane-2", "pane-3"])
+            ),
+            async {
+                tokio::task::yield_now().await;
+                assert!(quit_flush_ack(&life, MAIN_LABEL));
+            }
+        );
+        let took = started.elapsed();
+        assert_eq!(missing, labels(&["pane-1", "pane-2", "pane-3"]));
+        assert!(took >= ms(500), "{took:?}");
+        assert!(took < ms(600), "{took:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_main_ack_ends_the_wait_at_the_cap() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        let started = Instant::now();
+        let (missing, ()) = tokio::join!(
+            quit_flush(&host, &life, &labels(&[MAIN_LABEL, "pane-1"])),
+            async {
+                tokio::task::yield_now().await;
+                assert!(quit_flush_ack(&life, "pane-1"));
+            }
+        );
+        let took = started.elapsed();
+        assert_eq!(missing, labels(&[MAIN_LABEL]));
+        assert!(took >= ms(500), "{took:?}");
+        assert!(took < ms(600), "{took:?}");
+    }
+
+    #[test]
+    fn an_ack_counts_only_for_its_caller() {
+        let life = Lifecycle::default();
+        let mut answer = begin_quit_wait(&life, &labels(&[MAIN_LABEL, "pane-1"]));
+        assert!(quit_flush_ack(&life, "pane-1"));
+        assert!(
+            answer.try_recv().is_err(),
+            "a satellite's ack does not stand for main's"
+        );
+        assert!(quit_flush_ack(&life, MAIN_LABEL));
+        assert!(answer.try_recv().is_ok());
+        assert!(end_quit_wait(&life).is_empty());
+    }
+
+    #[test]
+    fn stray_and_repeat_acks_are_ignored() {
+        let life = Lifecycle::default();
+        assert!(
+            !quit_flush_ack(&life, MAIN_LABEL),
+            "an ack outside a quit is ignored"
+        );
+        let _answer = begin_quit_wait(&life, &labels(&[MAIN_LABEL, "pane-1"]));
+        assert!(quit_flush_ack(&life, "pane-1"));
+        assert!(!quit_flush_ack(&life, "pane-1"), "a repeat is ignored");
+        assert!(!quit_flush_ack(&life, "pane-9"), "a window not asked");
+        assert_eq!(end_quit_wait(&life), labels(&[MAIN_LABEL]));
+        assert!(!quit_flush_ack(&life, MAIN_LABEL), "after the wait ended");
+    }
+}
+
+#[cfg(test)]
+mod return_check {
+    use super::bench::*;
+    use super::*;
+
+    fn cancelled(host: &Host<'_>) -> Vec<String> {
+        Iterator::collect(
+            host.events(RETURN_CHECK_CANCEL_EVENT)
+                .into_iter()
+                .map(|(label, _)| label),
+        )
+    }
+
+    #[test]
+    fn dirty_keeps_the_window_and_its_items() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Dirty);
+        host.clear();
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Kept
+        );
+        let asked = host.events(RETURN_CHECK_EVENT);
+        assert_eq!(asked.len(), 1);
+        assert_eq!(asked[0].0, "pane-1");
+        assert_eq!(asked[0].1["reason"], "close");
+        assert_eq!(asked[0].1["budgetMs"], moves::FLUSH_ACK_MS);
+        assert!(has(&reg, "pane-1"));
+        assert_eq!(
+            Locked::items_held_by(&reg.locked(), "pane-1"),
+            vec![tab("a.md")]
+        );
+        assert!(host.returned().is_empty());
+        assert!(host.destroyed().is_empty());
+        assert_eq!(host.focused(), vec!["pane-1".to_owned()]);
+        assert_eq!(cancelled(&host), vec!["pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn clean_returns_as_close_and_destroys_outside_the_lock() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md"), tab("b.md")]);
+        host.answer("pane-1", Answer::Clean);
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Closed
+        );
+        let returned = host.returned();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0]["reason"], "close");
+        assert_eq!(returned[0]["items"].as_array().unwrap().len(), 2);
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+        assert!(!has(&reg, "pane-1"));
+        assert!(cancelled(&host).is_empty());
+    }
+
+    #[test]
+    fn no_ack_returns_as_crash() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Closed
+        );
+        let returned = host.returned();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0]["reason"], "crash");
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn an_empty_satellite_closes_without_a_round() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[]);
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Closed
+        );
+        assert!(host.events(RETURN_CHECK_EVENT).is_empty());
+        assert!(host.returned().is_empty());
+        assert_eq!(host.destroyed(), vec!["pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn an_ack_from_another_window_is_ignored() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[tab("b.md")]);
+        let (closed, ()) = run(async {
+            tokio::join!(close_satellite(&host, &reg, &life, "pane-1", WAIT), async {
+                tokio::task::yield_now().await;
+                assert!(
+                    !return_check_ack(&life, "pane-2", false),
+                    "pane-2 was not asked"
+                );
+            })
+        });
+        assert_eq!(closed, SatelliteClose::Closed);
+        assert_eq!(
+            host.returned()[0]["reason"],
+            "crash",
+            "pane-1 never answered"
+        );
+        assert!(has(&reg, "pane-2"));
+    }
+
+    #[test]
+    fn a_repeat_ack_is_ignored() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        let (closed, ()) = run(async {
+            tokio::join!(close_satellite(&host, &reg, &life, "pane-1", WAIT), async {
+                tokio::task::yield_now().await;
+                assert!(return_check_ack(&life, "pane-1", false));
+                assert!(!return_check_ack(&life, "pane-1", true), "a repeat");
+            })
+        });
+        assert_eq!(closed, SatelliteClose::Closed);
+        assert_eq!(
+            host.returned()[0]["reason"],
+            "close",
+            "the first answer stands"
+        );
+        assert!(!return_check_ack(&life, "pane-1", false), "after the round");
+    }
+
+    #[test]
+    fn a_second_close_during_the_round_sends_one_event() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.clear();
+        let (first, second) = run(async {
+            tokio::join!(close_satellite(&host, &reg, &life, "pane-1", WAIT), async {
+                tokio::task::yield_now().await;
+                close_satellite(&host, &reg, &life, "pane-1", WAIT).await
+            })
+        });
+        assert_eq!(first, SatelliteClose::Closed);
+        assert_eq!(second, SatelliteClose::Ignored);
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 1);
+        assert_eq!(host.returned().len(), 1);
+    }
+
+    #[test]
+    fn a_new_close_after_a_dirty_round_starts_a_new_round() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Dirty);
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Kept
+        );
+        host.answer("pane-1", Answer::Clean);
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Closed
+        );
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 2);
+        assert_eq!(host.returned()[0]["reason"], "close");
+    }
+
+    #[test]
+    fn a_close_during_a_quit_starts_no_round_and_keeps_the_entry() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        persist::quit_freeze(&host, &reg);
+        host.clear();
+        assert!(
+            prevents_satellite_close(&reg, "pane-1"),
+            "the close arm calls prevent_close"
+        );
+        assert_eq!(
+            run(close_satellite(&host, &reg, &life, "pane-1", WAIT)),
+            SatelliteClose::Suppressed
+        );
+        assert!(host.events(RETURN_CHECK_EVENT).is_empty());
+        assert!(host.destroyed().is_empty());
+        assert!(host.returned().is_empty());
+        assert!(has(&reg, "pane-1"));
+        assert_eq!(
+            Locked::items_held_by(&reg.locked(), "pane-1"),
+            vec![tab("a.md")]
+        );
+    }
+
+    #[test]
+    fn a_quit_during_the_round_keeps_the_entry_and_cancels() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        let (closed, ()) = run(async {
+            tokio::join!(close_satellite(&host, &reg, &life, "pane-1", WAIT), async {
+                tokio::task::yield_now().await;
+                persist::quit_freeze(&host, &reg);
+                assert!(return_check_ack(&life, "pane-1", false));
+            })
+        });
+        assert_eq!(closed, SatelliteClose::Suppressed);
+        assert!(has(&reg, "pane-1"));
+        assert!(host.returned().is_empty());
+        assert!(host.destroyed().is_empty());
+        assert_eq!(cancelled(&host), vec!["pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn only_a_registered_window_s_close_is_prevented() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[]);
+        assert!(prevents_satellite_close(&reg, "pane-1"));
+        assert!(!prevents_satellite_close(&reg, "pane-9"));
+        assert!(!prevents_satellite_close(&reg, MAIN_LABEL));
+    }
+}
+
+#[cfg(test)]
+mod return_all {
+    use super::bench::*;
+    use super::*;
+    use crate::windows::moves::{move_item, MoveStart, NEW_WINDOW};
+    use crate::windows::persist::bench::{returning, Fake};
+    use std::sync::Arc;
+
+    fn frozen(reg: &WindowRegistry) -> Option<Frozen> {
+        Locked::frozen(&reg.locked())
+    }
+
+    fn refused_frozen(host: &Host<'_>, reg: &WindowRegistry) -> bool {
+        move_item(host, reg, MAIN_LABEL, &tab("z.md"), NEW_WINDOW, true)
+            == MoveStart::Refused {
+                reason: moves::reason::FROZEN.to_owned(),
+            }
+    }
+
+    #[test]
+    fn success_holds_the_freeze_until_main_applies_its_state() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        run(return_all(&host, &reg, &life, WAIT)).unwrap();
+        assert_eq!(frozen(&reg), Some(Frozen::Switch));
+        persist::main_state_applied(&host, &reg);
+        assert_eq!(frozen(&reg), None);
+    }
+
+    #[test]
+    fn a_pending_move_is_rolled_back() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        let MoveStart::Started { target, .. } =
+            move_item(&host, &reg, "pane-1", &tab("a.md"), NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        host.clear();
+        let returned = run(return_all(&host, &reg, &life, WAIT)).unwrap();
+        let aborted: Vec<serde_json::Value> = Iterator::collect(
+            host.events(moves::MOVE_ABORTED_EVENT)
+                .into_iter()
+                .map(|(_, p)| p["reason"].clone()),
+        );
+        assert!(!aborted.is_empty());
+        assert!(Iterator::all(&mut aborted.iter(), |r| r == "profile_switch"));
+        assert!(host.destroyed().contains(&target));
+        assert!(
+            Iterator::all(&mut host.events(RETURN_CHECK_EVENT).iter(), |(l, _)| *l
+                != target),
+            "the half-made window is not asked"
+        );
+        assert_eq!(returned.items, vec![tab("a.md")], "back in main");
+        assert!(!has(&reg, &target));
+    }
+
+    #[test]
+    fn a_dirty_satellite_refuses_with_nothing_closed() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[tab("b.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.answer("pane-2", Answer::Dirty);
+        host.clear();
+        let refusal = run(return_all(&host, &reg, &life, WAIT)).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReturnRefusal {
+                reason: "dirty",
+                label: Some("pane-2".to_owned())
+            }
+        );
+        let asked = host.events(RETURN_CHECK_EVENT);
+        assert_eq!(asked.len(), 2);
+        assert!(Iterator::all(&mut asked.iter(), |(_, p)| p["reason"] == "profile_switch"));
+        assert!(has(&reg, "pane-1") && has(&reg, "pane-2"));
+        assert_eq!(
+            Locked::items_held_by(&reg.locked(), "pane-1"),
+            vec![tab("a.md")]
+        );
+        assert!(host.returned().is_empty());
+        assert!(host.destroyed().is_empty());
+        assert_eq!(host.focused(), vec!["pane-2".to_owned()]);
+        assert_eq!(host.events(RETURN_CHECK_CANCEL_EVENT).len(), 2);
+        assert_eq!(frozen(&reg), None, "the refusal unfreezes");
+    }
+
+    #[test]
+    fn a_silent_satellite_refuses_as_unresponsive_and_is_not_destroyed() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        let refusal = run(return_all(&host, &reg, &life, WAIT)).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReturnRefusal {
+                reason: "unresponsive",
+                label: Some("pane-1".to_owned())
+            }
+        );
+        assert!(has(&reg, "pane-1"));
+        assert!(host.returned().is_empty(), "never treated as crashed");
+        assert!(host.destroyed().is_empty());
+        assert_eq!(frozen(&reg), None);
+    }
+
+    #[test]
+    fn all_clean_returns_every_item_and_closes_every_satellite() {
+        let sink = Fake::new("A");
+        let reg =
+            WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[tab("b.md"), tab("c.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.answer("pane-2", Answer::Clean);
+        host.clear();
+        let returned = run(return_all(&host, &reg, &life, WAIT)).unwrap();
+        let mut items = returned.items.clone();
+        items.sort();
+        assert_eq!(items, vec![tab("a.md"), tab("b.md"), tab("c.md")]);
+        assert_eq!(returned.seqs.len(), 3);
+        assert!(
+            Iterator::all(&mut returned.seqs.iter(), Option::is_some),
+            "{:?}",
+            returned.seqs
+        );
+        assert_eq!(returned.main_slice.label, MAIN_LABEL);
+        assert_eq!(returned.main_slice.owners, Some(Default::default()));
+        let wire = serde_json::to_value(&returned).unwrap();
+        assert!(wire.get("mainSlice").is_some() && wire.get("seqs").is_some());
+        let mut journal = returning(&sink.file(), "A");
+        journal.sort();
+        assert_eq!(journal, items, "journaled in the old profile's section");
+        assert_eq!(host.returned()[0]["reason"], "profile_switch");
+        assert!(!has(&reg, "pane-1") && !has(&reg, "pane-2"));
+        let mut destroyed = host.destroyed();
+        destroyed.sort();
+        assert_eq!(destroyed, vec!["pane-1".to_owned(), "pane-2".to_owned()]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn n_satellites_wait_once() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        for label in ["pane-1", "pane-2", "pane-3"] {
+            satellite(&host, label, &[tab(&format!("{label}.md"))]);
+        }
+        let started = tokio::time::Instant::now();
+        let refusal = return_all(&host, &reg, &life, 1_000).await.unwrap_err();
+        let took = started.elapsed();
+        assert_eq!(refusal.reason, "unresponsive");
+        assert!(took >= std::time::Duration::from_millis(1_000), "{took:?}");
+        assert!(took < std::time::Duration::from_millis(1_500), "{took:?}");
+        assert_eq!(host.events(RETURN_CHECK_EVENT).len(), 3);
+    }
+
+    #[test]
+    fn a_move_begun_during_the_freeze_is_refused_frozen() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        run(return_all(&host, &reg, &life, WAIT)).unwrap();
+        host.clear();
+        assert!(refused_frozen(&host, &reg));
+        assert!(!Iterator::any(&mut host.fx.borrow().iter(), |f| matches!(
+            f,
+            Fx::Created(_)
+        )));
+    }
+
+    #[test]
+    fn a_move_begun_during_the_round_is_refused_frozen() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        let (out, ()) = run(async {
+            tokio::join!(return_all(&host, &reg, &life, WAIT), async {
+                tokio::task::yield_now().await;
+                assert!(refused_frozen(&host, &reg));
+                assert!(return_check_ack(&life, "pane-1", false));
+            })
+        });
+        assert!(out.is_ok());
+    }
+
+    #[test]
+    fn a_quit_during_the_switch_upgrades_the_freeze_and_returns_nothing() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        let (out, ()) = run(async {
+            tokio::join!(return_all(&host, &reg, &life, WAIT), async {
+                tokio::task::yield_now().await;
+                persist::quit_freeze(&host, &reg);
+                assert!(return_check_ack(&life, "pane-1", false));
+            })
+        });
+        assert_eq!(
+            out.unwrap_err(),
+            ReturnRefusal {
+                reason: moves::reason::FROZEN,
+                label: None
+            }
+        );
+        assert_eq!(frozen(&reg), Some(Frozen::Quit));
+        assert!(has(&reg, "pane-1"), "the quit saves it for the next launch");
+        assert!(host.returned().is_empty());
+        persist::main_state_applied(&host, &reg);
+        assert_eq!(
+            frozen(&reg),
+            Some(Frozen::Quit),
+            "main's hook leaves a quit"
+        );
+    }
+
+    #[test]
+    fn a_switch_during_a_quit_is_refused_frozen() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        persist::quit_freeze(&host, &reg);
+        host.clear();
+        let refusal = run(return_all(&host, &reg, &life, WAIT)).unwrap_err();
+        assert_eq!(refusal.reason, moves::reason::FROZEN);
+        assert!(host.events(RETURN_CHECK_EVENT).is_empty());
+        assert_eq!(frozen(&reg), Some(Frozen::Quit));
+    }
+
+    #[test]
+    fn unfreeze_after_success_clears_the_switch_but_never_a_quit() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        host.answer("pane-1", Answer::Clean);
+        run(return_all(&host, &reg, &life, WAIT)).unwrap();
+        unfreeze_membership(&reg);
+        assert_eq!(frozen(&reg), None);
+        assert!(!refused_frozen(&host, &reg));
+        unfreeze_membership(&reg);
+        assert_eq!(frozen(&reg), None, "a no-op when not frozen");
+        persist::quit_freeze(&host, &reg);
+        unfreeze_membership(&reg);
+        assert_eq!(frozen(&reg), Some(Frozen::Quit));
+    }
+
+    #[test]
+    fn the_new_profile_s_saved_windows_return_to_main_after_the_switch() {
+        let sink = Fake::new("A");
+        let reg =
+            WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        persist::quit_write(&reg);
+        let reg =
+            WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
+        *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("B"));
+        after_profile_selected(&reg);
+        assert!(returning(&sink.file(), "B").is_empty(), "B saved nothing");
+        *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("A"));
+        after_profile_selected(&reg);
+        assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
     }
 }
