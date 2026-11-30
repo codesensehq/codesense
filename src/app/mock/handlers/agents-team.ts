@@ -165,9 +165,12 @@ export function agentTeamActivitySnapshots(search: string): ActivitySnapshot[] {
 /** Every activity snapshot the team world's host holds: the subagent ones, and the agents it
  *  observes with none running. */
 export function agentTeamHostSnapshots(search: string): ActivitySnapshot[] {
+  const observed = hasTeamWorker(search)
+    ? [...AGENT_TEAM_OBSERVED, { session: WORKER_SESSION, state: "working" as const }]
+    : AGENT_TEAM_OBSERVED;
   return [
     ...agentTeamActivitySnapshots(search),
-    ...AGENT_TEAM_OBSERVED.map((a) => activitySnapshot({ ...a, subagents: 0 })),
+    ...observed.map((a) => activitySnapshot({ ...a, subagents: 0 })),
   ];
 }
 
@@ -281,6 +284,15 @@ export function agentTeamsOrgHandlers(prior: HandlerRegistry): HandlerRegistry {
 }
 
 export const TEAM_KEY = `${MOCK_ORG_SLUG}:${MOCK_TEAM_NAME}`;
+
+/** `?worker=1` adds a worker the team launched, so its handle is a team worker's (`_worker/…`),
+ *  the one shape an agent tile key names: its tab is in the login story's workspace. */
+export function hasTeamWorker(search: string): boolean {
+  return new URLSearchParams(search).get("worker") === "1";
+}
+export const WORKER_NAME = "scout";
+export const WORKER_HANDLE = `_worker/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${WORKER_NAME}`;
+export const WORKER_SESSION = "sess-team-scout";
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
 
@@ -354,6 +366,7 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
     story("BUG-151", HAND_STARTED_SESSION, "remote codesensemcp"),
     story("BUG-151", REATTACHED_CLAUDE_SESSION, "token audit"),
     story("BUG-151", HAND_CODEX_SESSION, "codex review"),
+    ...(hasTeamWorker(search) ? [story("BUG-142", WORKER_SESSION, "Scout")] : []),
   ];
 }
 
@@ -429,9 +442,47 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
     ...(isAgentTeamsWorld(search) ? secondTeamRows() : []),
     // `headless=1` adds a headless run: it has no tab, so it must offer no chat.
     ...(params.get("headless") === "1" ? [headlessRow()] : []),
+    ...(hasTeamWorker(search) ? [workerRow()] : []),
   ].map((r) =>
     ended && (r.handle === ended || r.handle.endsWith(`#${ended}`)) ? { ...r, alive: false } : r,
   );
+}
+
+function workerRow(): AgentSessionRow {
+  return row(WORKER_HANDLE, WORKER_SESSION, 12, {
+    displayName: "Scout",
+    agentRevision: "builtin/claude@13",
+    startedWith: "Map every caller of the token refresh.",
+  });
+}
+
+/** The worker's thread with the person, for `?worker=1`. */
+export function workerInboxRows(search: string): MockInboxRow[] {
+  if (!hasTeamWorker(search)) return [];
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * MINUTE;
+  const base = { inReplyTo: null, unread: false };
+  return [
+    {
+      ...base,
+      messageId: 901,
+      from: "human",
+      fromName: "human",
+      to: WORKER_HANDLE,
+      toName: "Scout",
+      text: "Map every caller of the token refresh, then tell me which ones retry.",
+      createdAtMs: at(11),
+    },
+    {
+      ...base,
+      messageId: 902,
+      from: WORKER_HANDLE,
+      fromName: "Scout",
+      to: "human",
+      toName: "human",
+      text: "Four callers so far; only the session keeper retries.",
+      createdAtMs: at(4),
+    },
+  ];
 }
 
 /** A headless run in the login lead's workspace: running, but with no tab to hold a chat. */
