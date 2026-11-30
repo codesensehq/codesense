@@ -687,16 +687,37 @@ describe("content opened with the tiles on", () => {
     expect(tabsOf(cells(), BOARD).active).toBe(SPEC);
   });
 
-  it("focuses a thing already open where it is and never copies it", () => {
+  it("focuses a thing already open where it is, never copies it and records no undo step", () => {
     seed(TREE, PLAN);
     expect(openKeyInTiles(TEAM, BOARD)).toBe(true);
     expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: BOARD });
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
     expect(focused()).toBe(BOARD);
-    // Open and shown already: only focus moves, and nothing is recorded.
-    undo.record.mockClear();
+    // Showing it is a focus, as a tab pick is: nothing to undo.
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(nextLayoutUndo(KEY)).toBeNull();
     expect(openKeyInTiles(TEAM, BOARD)).toBe(true);
     expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("lands in the tile focused last, past a workspace focused since", () => {
+    // A row of a tile, a workspace and a tile: focus in the right tile, then in the workspace's
+    // terminal, then in the nav.
+    seed(
+      {
+        kind: "split",
+        axis: "row",
+        sizes: [30, 40, 30],
+        children: [leaf(BOARD), leaf("w1"), leaf(PLAN)],
+      },
+      PLAN,
+    );
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    useTileFocus.getState().blurTiles(TEAM);
+    document.body.replaceChildren(document.createElement("nav"));
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
   });
 
   it("opens another view of the same file as another tab", () => {
