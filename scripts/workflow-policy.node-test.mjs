@@ -1031,7 +1031,7 @@ test("rust.yml's two-window e2e job tests, builds and drives the webdriver app",
     uploads.map((s) => [s.if, s.with.name, s.with.path]),
     [
       [
-        "always()",
+        "failure()",
         "windows-e2e-logs-${{ github.run_id }}-${{ github.run_attempt }}",
         "tests/windows/logs/",
       ],

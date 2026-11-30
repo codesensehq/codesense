@@ -1008,25 +1008,6 @@ jobs:
         run: pnpm build:e2e:windows:app
       - name: Drive two windows
         run: xvfb-run -a pnpm test:e2e:windows
-      - name: Proof loop, satellite spec 20 times (temporary)
-        # Temporary proof, removed before merge: the satellite spec alone, 20 launches, no retries.
-        # A red run keeps its logs under tests/windows/logs/red-<n>/ and the loop goes on.
-        if: (success() || failure()) && steps.build.outcome == 'success'
-        run: |
-          reds=0
-          for n in $(seq 1 20); do
-            if ! xvfb-run -a pnpm exec wdio run wdio.windows.conf.ts --spec ./tests/windows/satellite-acl.e2e.ts; then
-              reds=$((reds + 1))
-              echo "::error::loop run $n was red"
-              mkdir -p "$RUNNER_TEMP/red-$n"
-              cp -r tests/windows/logs/. "$RUNNER_TEMP/red-$n/" || true
-            fi
-          done
-          for dir in "$RUNNER_TEMP"/red-*; do
-            [ -d "$dir" ] && mkdir -p "tests/windows/logs/$(basename "$dir")" && cp -r "$dir"/. "tests/windows/logs/$(basename "$dir")/"
-          done
-          echo "red runs: $reds of 20"
-          [ "$reds" -eq 0 ]
       - name: Time first paints over five launches
         # The first-paint spec alone, in five launches of the app, so each has a cold first window
         # (tests/windows/artifacts/first-paint-<run>-<launch>.json, uploaded below).
@@ -1042,7 +1023,7 @@ jobs:
         if: (success() || failure()) && steps.build.outcome == 'success'
         run: pnpm exec tsx scripts/verify-webdriver-absence.ts --expect-present dist
       - name: Upload WebdriverIO logs
-        if: always()
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: windows-e2e-logs-${{ github.run_id }}-${{ github.run_attempt }}
