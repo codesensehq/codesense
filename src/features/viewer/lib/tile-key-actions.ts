@@ -15,7 +15,7 @@ import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
-import { closedOf, saveLayout } from "@/shared/stores/layout-store-client";
+import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -379,11 +379,38 @@ export function reopenLastClosed(): boolean {
       closes: moves ? skipped : [...skipped, op],
     });
     focusCell({ ...scope, layout: reopened.layout }, reopened.cell);
-    postStatusLine({ kind: "announcement", text: reopenedText(scope, entry, reopened) });
+    announceReopen(op, scope, entry, reopened);
     return true;
   }
   if (skipped.length > 0) commit(scope, scope.layout, cause, undefined, { closes: skipped });
   return false;
+}
+
+/**
+ * Says what came back once the store has the reopen: where it is when the file took it as sent;
+ * only its name when it was replayed on a newer head, where the head decides its place; that it
+ * couldn't when the save was dropped.
+ */
+function announceReopen(
+  op: KitOp,
+  scope: TileScope,
+  entry: ClosedEntry,
+  reopened: NonNullable<ReturnType<typeof reopenClosed>>,
+): void {
+  const say = (text: string) => {
+    postStatusLine({ kind: "announcement", text });
+  };
+  const name = nameOf(
+    scope,
+    entry.kind === "tab" ? entry.tab : tabsOf(reopened.layout.cells, reopened.cell).active,
+  );
+  const placed = whenPlaced(op);
+  if (!placed) return say(reopenedText(scope, entry, reopened));
+  void placed.then((outcome) => {
+    if (outcome === "placed") say(reopenedText(scope, entry, reopened));
+    else if (outcome === "replayed") say(`Reopened ${name}`);
+    else say(`Couldn't reopen ${name}`);
+  });
 }
 
 function reopenedText(

@@ -60,6 +60,7 @@ import {
   resetLayoutClientForTests,
   savedRoot,
   saveLayout,
+  whenPlaced,
   type LayoutSlices,
   type LayoutTarget,
 } from "./layout-store-client";
@@ -269,6 +270,31 @@ describe("the closed list", () => {
     await flushGroupCommits();
     expect(commitOps(0)).toEqual([forget]);
     expect(closedOf(FG)).toEqual([]);
+  });
+
+  it("says what became of a reopen: placed as sent, replayed on a newer head, or dropped", async () => {
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE), closed: [] });
+    save(FG, TREE);
+    await flushGroupCommits();
+    const head = split("row", [leaf("ws-c"), leaf("ws-a"), leaf("ws-b")]);
+    const reopenOf = (id: string): KitOp => ({ op: "reopen", entry: entry(id), leafId: id });
+    const outcomes = [];
+    // Each reply, and the head a conflict reloads.
+    for (const [replies, headRev] of [
+      [[{ rev: 4 }], 4],
+      [[{ conflict: { currentRevision: 7 } }, { rev: 8 }], 7],
+      [[{ conflict: { currentRevision: 9, collided: ["ws-d"] } }], 9],
+    ] as const) {
+      for (const reply of replies) commands.groupCommit.mockResolvedValueOnce(reply);
+      commands.groupRead.mockResolvedValue({ rev: headRev, tree: wire(head), closed: [] });
+      const reopen = reopenOf("ws-d");
+      saveLayout(FG, TREE, { gesture: "tile.reopen" }, undefined, [reopen]);
+      outcomes.push(await whenPlaced(reopen));
+    }
+    expect(outcomes).toEqual(["placed", "replayed", "dropped"]);
+    expect(commands.groupCommit.mock.calls.map((call) => call[2])).toEqual([3, 4, 7, 8]);
+    // An op no save sent has nothing to say.
+    expect(whenPlaced(reopenOf("ws-e"))).toBeUndefined();
   });
 
   it("a reopen the head can't replay is rebuilt and still forgets its entry", async () => {
