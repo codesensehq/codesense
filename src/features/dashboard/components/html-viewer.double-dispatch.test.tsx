@@ -26,6 +26,8 @@ vi.mock("@/tauri/commands", async () => ({
   bridgeDocContext: async () => null,
   admitRenderedDocument: vi.fn().mockResolvedValue(undefined),
   getHttpApiPort: async () => 9123,
+  // Tiles off: ⌘J toggles the right pane.
+  getTilesEnabled: async () => false,
 }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: vi.fn(async () => {}) }));
 vi.mock("./dashboard-launch-controller", () => ({
@@ -239,10 +241,11 @@ describe("another menu-mirrored chord sent from a frame", () => {
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
     frameHalf(CMD_J);
     menuHalf("viewer.toggle-right-pane");
-    expect(useViewerStore.getState().rightPaneOpen).toBe(true);
+    // The key reads the tiles flag (off here) before it toggles.
+    await waitFor(() => expect(useViewerStore.getState().rightPaneOpen).toBe(true));
     nextPress();
     menuHalf("viewer.toggle-right-pane");
     frameHalf(CMD_J);
-    expect(useViewerStore.getState().rightPaneOpen).toBe(false);
+    await waitFor(() => expect(useViewerStore.getState().rightPaneOpen).toBe(false));
   });
 });

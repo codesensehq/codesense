@@ -731,6 +731,14 @@ async function menuAction(p: PaneDoc, itemId: string, row: Record<string, unknow
   );
 }
 
+/** Presses ⇧⌘I and lets its read of the tiles flag settle. */
+async function pressInboxKey() {
+  await act(async () => {
+    SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!.run();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 describe("human inbox pane through the real bridge", () => {
   it("Reply from an older message uses that message's own reply target and provenance", async () => {
     messages.push(row(3, "Mia", "human", { inReplyTo: 1, replyTo: "Ori" }));
@@ -926,9 +934,9 @@ describe("human inbox pane through the real bridge", () => {
     const p = bootPaneDoc(frame, PANE);
     docs.push(p);
     await waitFor(() => expect(p.doc.querySelectorAll(".ib-row")).toHaveLength(2));
-    act(() => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!.run());
+    await pressInboxKey();
     expect(useViewerStore.getState().rightPaneOpen).toBe(false);
-    act(() => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!.run());
+    await pressInboxKey();
     expect(useViewerStore.getState().rightPaneOpen).toBe(true);
   });
 
@@ -4087,7 +4095,7 @@ it.each([false, true])(
       act(() => useOrgStore.setState({ activeTeamName: recoveryTeam }));
     }
     await waitFor(() => expect(usePaneStore.getState().listError?.message).toBe("offline"));
-    act(() => SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-inbox-rollup")!.run());
+    await pressInboxKey();
     const opened = useViewerStore.getState().rightPaneLayout;
     expect(opened.sections[1]).toEqual({
       ...saved.sections[1],
@@ -4982,7 +4990,9 @@ describe("Mark all read, the row menu, the toast and row keys", () => {
           ? sessions
           : verb === "inbox"
             ? {
-                messages: messages.filter((m) => m.from === args.conversation || m.to === args.conversation),
+                messages: messages.filter(
+                  (m) => m.from === args.conversation || m.to === args.conversation,
+                ),
                 hasMore: false,
               }
             : {};
