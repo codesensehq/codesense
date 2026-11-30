@@ -84,6 +84,13 @@
     "pending": true
   },
   {
+    "id": "tile.open",
+    "gesture": "Open content from the nav, ⌘P or ⌘K into the focused tile",
+    "verb": "tile_open",
+    "owner": "read-and-open",
+    "pending": true
+  },
+  {
     "id": "tile.dragJoin",
     "gesture": "Drag a tile to join another",
     "verb": "tile_move",

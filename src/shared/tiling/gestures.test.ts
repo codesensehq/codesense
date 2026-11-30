@@ -48,6 +48,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tab.pick": { verb: "tile_focus", owner: "tile-verbs" },
   "tab.reorder": { verb: "tile_move", owner: "tile-verbs" },
   "tile.closeKey": { verb: "tile_close", owner: "tile-verbs" },
+  "tile.open": { verb: "tile_open", owner: "read-and-open" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);

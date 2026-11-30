@@ -20,6 +20,7 @@ export const GESTURE_IDS = [
   "tab.pick",
   "tab.reorder",
   "tile.closeKey",
+  "tile.open",
 ] as const;
 
 type GestureId = (typeof GESTURE_IDS)[number];

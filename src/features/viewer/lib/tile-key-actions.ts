@@ -11,11 +11,14 @@
  * the flag is off, or the active team shows no tile, or focus is on a workspace's own tabs. Its
  * caller then runs today's action, so with the flag off every key does what it did before.
  */
+import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { workspaceDisplayLabel } from "@/shared/lib/worktree";
 import { closedOf, saveLayout, whenPlaced } from "@/shared/stores/layout-store-client";
+import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -34,6 +37,7 @@ import {
   closeKey,
   moveTabToward,
   pickTab,
+  placeKey,
   reopenClosed,
   shiftTab,
   stepTab,
@@ -43,7 +47,7 @@ import {
   type TileDirection,
   type TileLayout,
 } from "@/shared/tiling/tile-keys";
-import { tileKindOf } from "@/shared/tiling/tile-kinds";
+import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
@@ -199,6 +203,52 @@ export function commitTileLayout(
 ): boolean {
   const scope = scopeOf(teamKey);
   return !!scope && commit(scope, next, cause, gesture);
+}
+
+/**
+ * Opens `key` in `teamKey`'s tiles: a thing already open is shown and focused where it is, never
+ * copied; anything else opens as a tab of the focused tile, else of the one focused last (focus is
+ * outside the tiles), else of the first with room, never in a workspace. It records once for
+ * layout undo, and keyboard focus goes to it. When every tile is full the status line says so.
+ * False with the flag off, no tile on screen or a tree of workspaces alone, so today's open runs.
+ */
+export function openKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey);
+  if (!scope) return false;
+  const lastFocused = focusOfTeam(useTileFocus.getState().byTeam, teamKey).last;
+  const focus = { focused: focusedTile(scope), lastFocused };
+  const placed = placeKey(scope.layout, key, focus, scope.workspaces);
+  if (!placed) {
+    const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
+    postStatusLine({ kind: "info", text });
+    return true;
+  }
+  commit(scope, placed.layout, { gesture: "tile.open" });
+  focusCell({ ...scope, layout: placed.layout }, placed.cell);
+  return true;
+}
+
+/** A tile shows an HTML or Markdown file of its team's content; any other file opens as today. */
+const TILE_FILE = /\.(html?|md|markdown)$/i;
+
+/**
+ * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
+ * Markdown file in that team's content. False for any other file, so today's open runs.
+ */
+export function openFileInTiles(teamKey: string, filePath: string): boolean {
+  const key = fileTileKeyOf(teamKey, filePath);
+  return key !== null && openKeyInTiles(teamKey, key);
+}
+
+/** The tile key of an HTML or Markdown file in `teamKey`'s content; null for any other file. */
+function fileTileKeyOf(teamKey: string, filePath: string): string | null {
+  const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
+  const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
+  if (!team || !orgRoot || !TILE_FILE.test(filePath)) return null;
+  const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
+  if (!filePath.startsWith(root)) return null;
+  const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });
+  return parsed.ok ? tileKeyOf(parsed.ref) : null;
 }
 
 /** How many frames a focus move waits for a new tile's frame to mount. */

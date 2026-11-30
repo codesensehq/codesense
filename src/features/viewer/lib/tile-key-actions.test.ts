@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { TABS_MAX, tabsOf } from "@/shared/tiling/tile-tabs";
 import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
@@ -82,6 +82,8 @@ import {
   focusTileToward,
   layoutUndoKeyOf,
   moveFocusedTabToward,
+  openFileInTiles,
+  openKeyInTiles,
   pickFocusedTab,
   readTileKeysFlag,
   reopenLastClosed,
@@ -97,6 +99,7 @@ const KEY = `foreground:${TEAM}`;
 const BOARD = "doc:acme:default/board.html";
 const NOTES = "doc:acme:default/notes.md";
 const PLAN = "doc:acme:default/plan.md";
+const SPEC = "doc:acme:default/spec.md";
 const AGENT = "agent:acme:default/dev";
 const SHELL = "term-1";
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
@@ -209,12 +212,17 @@ describe("with the flag off, or no tile on screen", () => {
     expect(stepFocusedTab("next")).toBe(false);
     expect(closeFocusedTab()).toBe(false);
     expect(reopenLastClosed()).toBe(false);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(false);
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+    expect(openFileInTiles(TEAM, "/orgs/acme/default/content/spec.md")).toBe(false);
     expect(cells().get(BOARD)?.active).toBe(NOTES);
+    expect(undo.record).not.toHaveBeenCalled();
   });
 
   it("a tree of workspaces alone keeps today's keys", () => {
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
     expect(focusTileToward("right")).toBe(false);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(false);
   });
 
   it("a workspace's own tabs are not tile tabs", () => {
@@ -646,5 +654,102 @@ describe("close and reopen", () => {
     expect(client.saveLayout.mock.calls.flatMap((call) => call[4] ?? [])).toEqual([]);
     expect(client.closed).toEqual([]);
     expect(reopenLastClosed()).toBe(false);
+  });
+});
+
+describe("content opened with the tiles on", () => {
+  it("opens as a tab of the focused tile, focus following, and records once", async () => {
+    seed();
+    draw(BOARD);
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, SPEC], active: SPEC });
+    expect(focused()).toBe(BOARD);
+    expect(nextLayoutUndo(KEY)?.after.tabs[BOARD]).toEqual([BOARD, NOTES, SPEC]);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    draw();
+    await frames();
+    expect(domFocus()).toEqual([BOARD, SPEC]);
+  });
+
+  it("lands in the last-focused tile while focus is outside the tiles", () => {
+    seed(TREE, PLAN);
+    useTileFocus.getState().blurTiles(TEAM);
+    document.body.replaceChildren(document.createElement("nav"));
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, SPEC], active: SPEC });
+    expect(focused()).toBe(PLAN);
+  });
+
+  it("never lands in a workspace, even the focused one", () => {
+    seed(TREE, "w1");
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(tabsOf(cells(), "w1").keys).toEqual(["w1"]);
+    expect(tabsOf(cells(), BOARD).active).toBe(SPEC);
+  });
+
+  it("focuses a thing already open where it is and never copies it", () => {
+    seed(TREE, PLAN);
+    expect(openKeyInTiles(TEAM, BOARD)).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: BOARD });
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(focused()).toBe(BOARD);
+    // Open and shown already: only focus moves, and nothing is recorded.
+    undo.record.mockClear();
+    expect(openKeyInTiles(TEAM, BOARD)).toBe(true);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("opens another view of the same file as another tab", () => {
+    seed(TREE, PLAN);
+    const view = `${NOTES}?session=s1`;
+    expect(openKeyInTiles(TEAM, view)).toBe(true);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, view], active: view });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+  });
+
+  it("says so, and changes nothing, when every tile is full", () => {
+    seed();
+    const full = (cell: string) => ({
+      keys: [cell, ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `${cell}-${i}`)],
+      active: cell,
+    });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          [BOARD, full(BOARD)],
+          [PLAN, full(PLAN)],
+        ]),
+    );
+    const before = cells();
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(cells()).toBe(before);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(status.post).toHaveBeenCalledWith(
+      expect.objectContaining({ text: "Every tile is full. Close a tab to open spec.md." }),
+    );
+  });
+});
+
+describe("a file opened with the tiles on", () => {
+  beforeEach(() => {
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+  });
+  const content = "/orgs/acme/default/content";
+
+  it("opens an HTML or Markdown file of its team's content as its tile key", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, `${content}/docs/spec.md`)).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/docs/spec.md");
+    expect(openFileInTiles(TEAM, `${content}/board.html`)).toBe(true);
+    expect(focused()).toBe(BOARD);
+  });
+
+  it("leaves any other file to today's open", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, `${content}/data.json`)).toBe(false);
+    expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
+    expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
   });
 });
