@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SessionListRow } from "@/tauri/commands";
 import {
+  selectForegroundTileRoot,
   selectHiddenTerminalTabs,
   selectWorkspaceTabs,
   useViewerStore,
@@ -485,6 +486,75 @@ describe("openTerminalInTile", () => {
     await settle();
     expect(tray("w1")).toEqual([]);
     expect(strip("w1")).toEqual(["c"]);
+  });
+
+  it("a workspace's only terminal, on its own workspace's edge, gets its tile there", async () => {
+    seed({ w1: ["a"], w2: ["c"] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: "w2" },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never,
+    });
+    const result = openTerminalInTile(
+      TEAM,
+      { kind: "shell", tabId: "a" },
+      { beside: "w1", axis: "row", side: "after" },
+      [],
+    );
+    expect(result).toEqual({ status: "opened", key: "a" });
+    await settle();
+    // Its workspace is minimized, still its home, and its tile is where it was dropped.
+    expect(s().softClosedWorkspaces[TEAM]?.w1).toBeTruthy();
+    expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "a", "w2"]);
+    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["a", "w2"]);
+    expect(tagsOf("a")).toEqual({ [TILE_TAG]: "w1" });
+    expect(terminalHost().contains("a")).toBe(true);
+    reconcileTiledTerminals([]);
+    await settle();
+    expect(tray("w1")).toEqual([]);
+  });
+
+  it("a move refused after its tile is placed takes the tile back out", () => {
+    seed({ w1: ["a", "b"], w2: ["c"] });
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [
+              { kind: "leaf", id: "w1" },
+              { kind: "leaf", id: "w2" },
+            ],
+            sizes: [50, 50],
+          },
+        },
+      } as never,
+    });
+    vi.spyOn(s(), "moveTerminalTabToTile").mockReturnValueOnce(false);
+    const beside = { beside: "w2", axis: "row", side: "after" } as const;
+    expect(openTerminalInTile(TEAM, { kind: "shell", tabId: "a" }, beside, [])).toEqual({
+      status: "refused",
+      reason: "This terminal can't move into a tile.",
+    });
+    expect(leafWorkspaceIds(s().foregroundLayout[TEAM]?.root ?? null)).toEqual(["w1", "w2"]);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      { system: "rollback.tileMove" },
+      { op: "close", leafId: "a" },
+    ]);
+    expect(strip("w1")).toEqual(["a", "b"]);
   });
 
   it("a failed tag call on a new tile removes its leaf, and a retry moves the terminal there", async () => {
