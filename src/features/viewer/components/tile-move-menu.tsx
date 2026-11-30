@@ -25,6 +25,7 @@ import {
   moveRowsOf,
   moveTileTab,
   moveWholeTile,
+  pinKeyOf,
   pinTileToEdge,
   splitTileTab,
   type MoveWhat,
@@ -120,8 +121,9 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
 function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
   const id = useId();
   const slot = pinEdgeSlot();
-  if (!slot) return null;
-  const { explanation, hint, full } = slot.row(cell);
+  const key = pinKeyOf(teamKey, cell);
+  if (!slot || key === null) return null;
+  const { explanation, hint, full } = slot.row(key);
   return (
     <DropdownMenuItem
       aria-labelledby={`${id}-name`}
@@ -142,9 +144,9 @@ function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
 }
 
 /** A tile's ⋯ move rows: Move to ▸ for the whole tile, then the Pinned edge row, last, while a
- *  pin slot is registered. */
+ *  pin slot is registered and the tile has one tab. */
 export function TileMoveItems({ teamKey, cell }: MoveMenuProps) {
-  const pins = pinEdgeSlot() !== null;
+  const pins = pinEdgeSlot() !== null && pinKeyOf(teamKey, cell) !== null;
   return (
     <>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tile" }} />
