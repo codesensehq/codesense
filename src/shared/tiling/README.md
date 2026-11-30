@@ -108,6 +108,25 @@ wraps each tile frame's whole tree in a `Profiler` and records every commit unde
 it as `tile:<id>`. A row that changes one tile then asserts that no other tile
 committed.
 
+## Tile keys
+
+`tile-keys.ts` holds the keyboard's ops over a `TileLayout` (the tree and each
+cell's tabs). Each is pure and returns its input when it changes nothing:
+
+| Op                                      | Does                                                                                          |
+| --------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`  | The tile beside that way, sharing the most edge; null at an edge (no wrap-around).            |
+| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own; a tile its last tab leaves closes. |
+| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 shows the last.                                                              |
+| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                         |
+| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                       |
+| `closeTile(layout, cell)`               | Closes a tile and returns what `reopenTile` needs to put it back.                             |
+| `reopenTile(layout, memory)`            | Puts a closed tile back where it was, beside the tile it sat beside, at its old size.         |
+| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused tile, else the last-focused one.       |
+
+`leafRects(tree)` lays the leaves out in the unit square, which is what
+`tileNeighbour` measures.
+
 ## Drop zones
 
 `EDGE_BANDS` is the one table of drop bands, as fractions of a tile:

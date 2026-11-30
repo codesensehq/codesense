@@ -37,3 +37,19 @@ export {
   type TileArrangement,
   type TileSpace,
 } from "./width-solver";
+export {
+  closeTile,
+  leafRects,
+  moveTabToward,
+  pickTab,
+  placeKey,
+  reopenTile,
+  shiftTab,
+  stepTab,
+  tileNeighbour,
+  type ClosedTile,
+  type TileDirection,
+  type TileLayout,
+  type TileSideWord,
+  type UnitRect,
+} from "./tile-keys";
