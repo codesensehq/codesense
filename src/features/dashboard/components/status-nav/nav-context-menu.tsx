@@ -43,6 +43,7 @@ import type { NavContextMenuState } from "./types";
 import type { useNavFileActions } from "./use-nav-file-actions";
 import { LaunchAgentButtonList } from "@/features/story-launch/launch-agent-menu";
 import { StarterPageMenuItems } from "@/features/viewer/components/starter-page-menu-items";
+import { OpenToTheSideMenuItem } from "@/features/viewer/components/open-to-the-side-menu-item";
 import { useStoryAgentLaunchActions } from "@/features/story-launch/use-story-agent-launch";
 import type { ReactNode } from "react";
 import type { NavAgentContext } from "@/features/agent-context/lib/nav-agent-context";
@@ -220,6 +221,7 @@ export function NavContextMenu({
           repo-relative path (e.g. a spurious "Delete"/"Rename" on a pinned file). */}
       {!menu?.pin && (
         <>
+          {menu && <OpenToTheSideMenuItem teamKey={teamKey} path={menu.path} onClose={onClose} />}
           {onOpenTrail && menu && isStoryFilePath?.(menu.path) && (
             <PositionedMenuItem
               onClick={() => {

@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-30T20:58:15.299Z",
+  "generatedAt": "2026-11-30T21:01:49.623Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
   "totalCount": 82,
   "groups": [
@@ -503,7 +503,7 @@
           "label": "Open to the Side",
           "mac": "⌘⌥\\",
           "winLinux": "Ctrl+Alt+\\",
-          "menu": "(not in menu)"
+          "menu": "File in the sidebar, right-click → Open to the Side"
         },
         {
           "id": "viewer.split-terminal",

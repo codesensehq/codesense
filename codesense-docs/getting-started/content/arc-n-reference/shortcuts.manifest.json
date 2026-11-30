@@ -501,7 +501,7 @@
           "label": "Open to the Side",
           "mac": "⌘⌥\\",
           "winLinux": "Ctrl+Alt+\\",
-          "menu": "(not in menu)"
+          "menu": "File in the sidebar, right-click → Open to the Side"
         },
         {
           "id": "viewer.split-terminal",
