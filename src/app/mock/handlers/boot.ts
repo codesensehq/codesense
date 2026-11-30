@@ -111,6 +111,7 @@ export function bootHandlers(scenario: MockScenario): HandlerRegistry {
     window_confirm_main_flush: () => undefined,
     window_remap_item: () => ({ status: "notHeld" }),
     window_close_item: () => false,
+    window_team_removed: () => [],
     window_rekey_team: () => ({
       label: "main",
       kind: "main",

@@ -33,9 +33,10 @@ use tauri::{Emitter, Manager, Runtime};
 
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
-use super::moves::MoveBook;
+use super::moves::{MoveBook, MoveHost};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist::PersistSink;
+use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
 pub const SLICE_EVENT: &str = "window:slice";
@@ -599,6 +600,20 @@ impl Locked<'_> {
         State::slice(&self.state, MAIN_LABEL)
     }
 
+    /// Every satellite-held key whose team `gone` says is gone, sorted.
+    fn keys_of_teams(&self, gone: impl Fn(&str) -> bool) -> Vec<ItemKey> {
+        let mut keys: Vec<ItemKey> = vec![];
+        for (_, e) in &self.state.entries {
+            for key in BTreeSet::iter(&e.items) {
+                if gone(&key.team) {
+                    keys.push(key.clone());
+                }
+            }
+        }
+        keys.sort();
+        keys
+    }
+
     /// Closes the satellite item `key`: it leaves its entry and the saved file
     /// (`persist::drop_item`) in one transaction, and the satellite stays open, empty. `main`
     /// or the owner may close it; any other window is refused. Returns whether a satellite
@@ -887,6 +902,35 @@ impl WindowRegistry {
             old_name,
             new_name,
         )
+    }
+
+    /// The teams `teams` (team keys) were deleted: every satellite item of theirs goes back to
+    /// `main` as `removed_team` ([`returns::return_by_kind_locked`]), so `main` opens none of
+    /// them and posts one notice per team. The satellites stay open. Sends nothing when no
+    /// satellite holds one. Returns the keys.
+    pub fn team_removed(&self, host: &impl MoveHost, teams: &[String]) -> Vec<ItemKey> {
+        self.return_removed(host, |team| {
+            Iterator::any(&mut <[String]>::iter(teams), |t| t == team)
+        })
+    }
+
+    /// The context repo of `org_slug` was detached: [`WindowRegistry::team_removed`] for
+    /// every team of the org (team keys `{org_slug}:...`).
+    pub fn team_removed_in_org(&self, host: &impl MoveHost, org_slug: &str) -> Vec<ItemKey> {
+        self.return_removed(host, |team| {
+            Option::is_some_and(str::strip_prefix(team, org_slug), |rest| {
+                str::starts_with(rest, ':')
+            })
+        })
+    }
+
+    fn return_removed(&self, host: &impl MoveHost, gone: impl Fn(&str) -> bool) -> Vec<ItemKey> {
+        let mut locked = WindowRegistry::locked(self);
+        let keys = Locked::keys_of_teams(&locked, gone);
+        if !<[ItemKey]>::is_empty(&keys) {
+            returns::return_by_kind_locked(host, &mut locked, &keys, ReturnReason::RemovedTeam);
+        }
+        keys
     }
 
     /// [`Locked::close_item`].

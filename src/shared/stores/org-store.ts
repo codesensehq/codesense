@@ -1422,16 +1422,33 @@ function showTeam(orgSlug: string, teamName: string): void {
 /** The team renames running now, by the old team key. */
 const renamesInFlight = new Map<string, Promise<void>>();
 
-async function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
-  const org = useOrgStore.getState().orgs.find((o) => o.slug === orgSlug);
-  if (!org?.teams.some((t) => t.name === teamName)) return;
-  // Dynamic import avoids the org↔viewer static import cycle.
-  const { useViewerStore } = await import("@/shared/stores/viewer-store");
-  // A team may have been age-evicted already, leaving only its retained
-  // workspace and terminal state. Deletion is destructive, so use closeTeam's
-  // default cleanup before removing the team from the org store.
-  useViewerStore.getState().closeTeam(buildTeamKey(orgSlug, teamName));
-  warmScopes.forget(buildTeamKey(orgSlug, teamName));
-  useOrgStore.getState().removeTeamFromStore(orgSlug, teamName);
-  useViewerStore.getState().setMaximized(buildTeamKey(orgSlug, teamName), null);
+/** The team deletions running now, by team key. */
+const deletionsInFlight = new Map<string, Promise<void>>();
+
+function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
+  // The UI's own delete and the registry-change event both land here for one deletion: the
+  // second joins the first's run, set before its first await, so the registry is told once.
+  const id = buildTeamKey(orgSlug, teamName);
+  const inFlight = deletionsInFlight.get(id);
+  if (inFlight) return inFlight;
+  const run = (async () => {
+    const org = useOrgStore.getState().orgs.find((o) => o.slug === orgSlug);
+    if (!org?.teams.some((t) => t.name === teamName)) return;
+    // Dynamic imports avoid the org↔viewer static import cycle.
+    const [{ useViewerStore }, { teamRemovedEverywhere }] = await Promise.all([
+      import("@/shared/stores/viewer-store"),
+      import("@/shared/windows/team-removal"),
+    ]);
+    // The team's satellite items come back to `main` first, so closeTeam ends them too.
+    await teamRemovedEverywhere([id]);
+    // A team may have been age-evicted already, leaving only its retained
+    // workspace and terminal state. Deletion is destructive, so use closeTeam's
+    // default cleanup before removing the team from the org store.
+    useViewerStore.getState().closeTeam(id);
+    warmScopes.forget(id);
+    useOrgStore.getState().removeTeamFromStore(orgSlug, teamName);
+    useViewerStore.getState().setMaximized(id, null);
+  })().finally(() => deletionsInFlight.delete(id));
+  deletionsInFlight.set(id, run);
+  return run;
 }

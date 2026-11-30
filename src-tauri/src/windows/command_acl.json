@@ -54,5 +54,9 @@
   {
     "name": "window_rekey_team",
     "reason": "Moves every saved item of a renamed team to its new key in every window; a satellite calling it could rekey items it does not hold."
+  },
+  {
+    "name": "window_team_removed",
+    "reason": "Gives every window's items of a deleted team back to main; a satellite calling it could empty other windows of a team that still exists."
   }
 ]

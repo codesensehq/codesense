@@ -116,6 +116,18 @@ pub fn window_rekey_team(
     WindowRegistry::rekey_team(&registry, &app, &old_team, &new_team, &old_name, &new_name)
 }
 
+/// `main` deleted the teams `teams` (team keys): their satellite items come back to `main` as
+/// `removed_team`, before `main` closes the teams. Returns the keys. Main-only
+/// (`command_acl.json`).
+#[tauri::command]
+pub fn window_team_removed(
+    app: tauri::AppHandle,
+    registry: State<'_, WindowRegistry>,
+    teams: Vec<String>,
+) -> Vec<ItemKey> {
+    WindowRegistry::team_removed(&registry, &app, &teams)
+}
+
 /// The file nav deleted `key`'s file or moved it out of view: the satellite holding it closes
 /// it and stays open. `main` or the key's owner may call it; the registry refuses any other.
 #[tauri::command]

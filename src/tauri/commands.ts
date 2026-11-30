@@ -10944,6 +10944,11 @@ export const windowRekeyTeam = (
     newName,
   });
 
+/** Gives every satellite item of the deleted teams `teams` (team keys) back to `main` as
+ *  `removed_team`; resolves to the keys. Main-only. */
+export const windowTeamRemoved = (teams: string[]) =>
+  invoke<import("@/shared/windows/item-key").ItemKey[]>("window_team_removed", { teams });
+
 /** Closes `key` in the satellite that holds it, which stays open. `main` or the owner may
  *  call it. Resolves to whether a satellite held it. */
 export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey) =>
