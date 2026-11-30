@@ -10,6 +10,7 @@
  */
 import { create } from "zustand";
 
+import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
 
 /** The most pins a window holds. */
@@ -89,3 +90,17 @@ export function chooseUnpin(key: string): Promise<string | null> {
   });
 }
 
+/** The Move to ▸ "Pinned edge" row's text for `tileKey`, read before any click: what pinning
+ *  does, and with the edge full the hint that a pin has to go first. A pinned key is never full:
+ *  pinning it again changes nothing. */
+export function pinEdgeRow(
+  tileKey: string,
+  pins: readonly string[] = usePinnedEdge.getState().pins,
+): { explanation: string; hint: string | null; full: boolean } {
+  const full = !pins.includes(tileKey) && pins.length >= PIN_LIMIT;
+  return {
+    explanation: `Keeps ${tabFaceOfKey(tileKey).name} one click away on the right edge; up to ${PIN_LIMIT} pins`,
+    hint: full ? `Pinned holds ${PIN_LIMIT}: choose one to unpin` : null,
+    full,
+  };
+}

@@ -16,6 +16,7 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
+  chooseUnpin,
   closePinOverlay,
   loadPins,
   openPinOverlay,
@@ -142,6 +143,25 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
       })}
     </aside>
   );
+}
+
+/**
+ * Pins `tileKey` to this window's edge, in one write. With the edge full it asks which pin to
+ * unpin first and resolves once that closes: `"pinned"` on a pick, `"cancelled"` on a cancel. A
+ * key already pinned stays as it is. Nothing is pinned in a satellite, with the tiles flag off,
+ * or when the store refuses the write. The caller removes a placed tile from the tree and
+ * records the change.
+ */
+export async function pinTile(tileKey: string): Promise<"pinned" | "cancelled"> {
+  if (!isMainWindow() || !(await tilesEnabled())) return "cancelled";
+  if (usePinnedEdge.getState().pins.includes(tileKey)) return "pinned";
+  let unpin: string | null = null;
+  if (usePinnedEdge.getState().pins.length >= PIN_LIMIT) {
+    unpin = await chooseUnpin(tileKey);
+    if (unpin === null) return "cancelled";
+  }
+  const kept = usePinnedEdge.getState().pins.filter((key) => key !== unpin && key !== tileKey);
+  return (await replacePins([...kept, tileKey])) ? "pinned" : "cancelled";
 }
 
 /** "Pinned holds 3": which pin to unpin so another can be pinned. Its rows are menu items; the
