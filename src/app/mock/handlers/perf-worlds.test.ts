@@ -4,7 +4,14 @@ import { TEAM_CONTENT_PATH } from "../fixtures";
 import { createMockBackend } from "../mock-backend";
 import { resolveScenario } from "../scenario";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
-import { isPerfWorld, NAV_5K_FILES, navTree5k } from "./perf-worlds";
+import {
+  isPerfWorld,
+  NAV_100K_FILES,
+  NAV_100K_OPEN,
+  NAV_5K_FILES,
+  navTree100k,
+  navTree5k,
+} from "./perf-worlds";
 
 /** Every file row the nav would draw for `tree`, depth first, and the folders holding them. */
 function walk(tree: DerivedPipelineTree, depth = 0, out = { files: [] as string[], depths: [0] }) {
@@ -24,6 +31,8 @@ describe("perf worlds", () => {
     expect(isPerfWorld("?perf=nav5k", "tiles12")).toBe(false);
     expect(isPerfWorld("?perf=tiles", "tiles12")).toBe(false);
     expect(isPerfWorld("", "nav5k")).toBe(false);
+    expect(isPerfWorld("?perf=nav100k", "nav100k")).toBe(true);
+    expect(isPerfWorld("?perf=nav100k", "nav5k")).toBe(false);
   });
 
   it("the nav tree holds exactly 5,000 file rows, unique, in nested folders", () => {
@@ -36,6 +45,52 @@ describe("perf worlds", () => {
     // The first and the last generated rows are the ones the spec looks for.
     expect(files[0]).toMatch(/\/file-00000\.md$/);
     expect(files.at(-1)).toMatch(/\/file-04999\.md$/);
+  });
+});
+
+describe("the 100,000-file nav tree", () => {
+  const tree = navTree100k("/root");
+  /** The file rows directly in each folder, by its path under the root. */
+  const perFolder = new Map<string, number>();
+  (function visit(node: DerivedPipelineTree) {
+    const rows = (node.docs ?? []).length + node.stories.length;
+    if (rows) perFolder.set(node.dirPath, rows);
+    node.subEpics.forEach(visit);
+  })(tree);
+  const under = (prefix: string) =>
+    [...perFolder].filter(([dir]) => dir.startsWith(prefix)).map(([, rows]) => rows);
+  const sum = (rows: number[]) => rows.reduce((a, b) => a + b, 0);
+
+  it("holds exactly 100,000 file rows, unique, numbered in tree order", () => {
+    const { files } = walk(tree);
+    expect(NAV_100K_FILES).toBe(100_000);
+    expect(files).toHaveLength(100_000);
+    expect(new Set(files).size).toBe(100_000);
+    expect(files[0]).toBe("/root/docs/area-big/file-000000.md");
+    expect(files.at(-1)).toBe("/root/stories/epic-199/file-099999.md");
+  });
+
+  it("splits its files as the measured mix does", () => {
+    expect(perFolder.get("reviews/findings")).toBe(42_000);
+    expect(perFolder.get("reviews/rounds")).toBe(32_000);
+    expect(perFolder.get("reviews/notes")).toBe(9_000);
+    expect(perFolder.get("docs/area-big")).toBe(1_000);
+    const epics = under("stories/");
+    expect(epics).toHaveLength(200);
+    expect(epics.every((rows) => rows === 20)).toBe(true);
+    const stories = tree.subEpics.find((node) => node.dirPath === "stories")!;
+    expect(stories.subEpics.every((epic) => epic.stories.length === 20 && !epic.docs?.length)).toBe(
+      true,
+    );
+    const areas = under("docs/area-").slice(1);
+    expect(areas).toHaveLength(240);
+    expect(areas.every((rows) => rows === 50)).toBe(true);
+    expect(sum(areas)).toBe(12_000);
+  });
+
+  it("opens the largest folder for first paint", () => {
+    expect(NAV_100K_OPEN).toEqual(["reviews", "reviews/findings"]);
+    expect(Math.max(...perFolder.values())).toBe(perFolder.get("reviews/findings"));
   });
 });
 
@@ -73,6 +128,19 @@ describe("the ?perf=nav5k backend", () => {
     ) as { viewer: { statusNavExpandedPaths: Record<string, string[]> } };
     expect(Object.values(state.viewer.statusNavExpandedPaths)).toEqual([
       [`${TEAM_CONTENT_PATH}/area-01`, `${TEAM_CONTENT_PATH}/area-01/group-1`],
+    ]);
+  });
+
+  it("answers ?perf=nav100k with the 100,000-file tree, its largest folder open", async () => {
+    perf.__perf = { start: null };
+    const search = "?perf=nav100k";
+    expect(walk(await scanner(search)()).files).toHaveLength(100_000);
+    expect((perf.__perf.start as { endState: string }).endState).toBe("scan_pipeline_tree");
+    const state = JSON.parse(
+      String(await createMockBackend(resolveScenario(search), search)("load_app_state")),
+    ) as { viewer: { statusNavExpandedPaths: Record<string, string[]> } };
+    expect(Object.values(state.viewer.statusNavExpandedPaths)).toEqual([
+      [`${TEAM_CONTENT_PATH}/reviews`, `${TEAM_CONTENT_PATH}/reviews/findings`],
     ]);
   });
 
