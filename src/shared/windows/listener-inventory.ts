@@ -95,6 +95,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_REFUSED_EVENT", scope: "main-only", why: "one install prompt, in main" },
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_RESTARTED_EVENT", scope: "main-only", why: "one restart toast, in main" },
   { file: "features/shell/hooks/use-epic-assembly-listener.ts", event: "WORKTREE_RUN_COMPLETED_EVENT", scope: "every-window", why: "this window's sync chip" },
+  { file: "features/shell/lib/inbox-waiting.ts", event: "AGENT_INBOX_CHANGED_EVENT", scope: "every-window", why: "re-reads the Inbox count this window draws (the pinned edge and the title bar draw it in main only)" },
   { file: "features/shell/right-pane/panes/use-register-pane-panels.ts", event: "PANE_OPEN_EVENT", scope: "main-only", why: "pane-open opens in main (AC 3)" },
   { file: "features/story-launch/use-story-agent-launch.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status" },
   { file: "features/viewer/components/agent-result-panel.tsx", event: "{mcp:agent-output-*}", scope: "every-window", why: "one run's output, for the panel showing it" },

@@ -20,6 +20,10 @@
 //! a shortcut in Settings via the `rebuild_menu` Tauri command, so
 //! the displayed accelerators never go stale.
 //!
+//! A `MENU_ITEMS` label is the default: the frontend pushes the label of an
+//! item whose name follows app state (Cmd+J's, with the tiles flag on) in
+//! `labels` on every `rebuild_menu`, and that label wins.
+//!
 //! Click handling: every custom item emits the same `menu:action`
 //! event with the item's id as payload. The frontend has a single
 //! listener that dispatches via the TS registry's `run()`.
@@ -104,17 +108,37 @@ fn lookup(id: &str) -> (&'static str, &'static str) {
     panic!("menu: unknown item id {id:?}");
 }
 
-/// Build a single menu item with the user's effective accelerator.
-/// Falls back to the default when the override fails to parse (Tauri
-/// validates accelerator strings at build time).
+/// The label `id`'s menu item shows: the one the frontend pushed, else its
+/// `MENU_ITEMS` default. A pushed blank label keeps the default.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn item_label<'a>(id: &str, default: &'a str, labels: &'a HashMap<String, String>) -> &'a str {
+    match labels.get(id) {
+        Some(label) if !label.trim().is_empty() => label.as_str(),
+        _ => default,
+    }
+}
+
+/// What a rebuild sets on the `MENU_ITEMS` items, by id: the user's
+/// accelerator overrides and the labels the frontend pushed.
+#[cfg(target_os = "macos")]
+#[derive(Clone, Copy)]
+struct ItemSettings<'a> {
+    overrides: &'a HashMap<String, String>,
+    labels: &'a HashMap<String, String>,
+}
+
+/// Build a single menu item with its label and the user's effective
+/// accelerator. Falls back to the default when the override fails to parse
+/// (Tauri validates accelerator strings at build time).
 #[cfg(target_os = "macos")]
 fn build_item<R: Runtime>(
     app: &AppHandle<R>,
     id: &str,
-    overrides: &HashMap<String, String>,
+    settings: ItemSettings<'_>,
 ) -> tauri::Result<tauri::menu::MenuItem<R>> {
-    let (label, default_accel) = lookup(id);
-    let user_accel = overrides.get(id).map(String::as_str);
+    let (default_label, default_accel) = lookup(id);
+    let label = item_label(id, default_label, settings.labels);
+    let user_accel = settings.overrides.get(id).map(String::as_str);
 
     // An empty override means the person cleared the chord (or a dashboard
     // command took it), so the menu must not keep firing it.
@@ -199,19 +223,22 @@ fn build_nav_items<R: Runtime>(
         .collect()
 }
 
-/// Build the full menu tree from `MENU_ITEMS` + the user's overrides + the
-/// registry-driven panel and nav lists. Used by both the startup builder (empty
-/// overrides + no panels/nav) and the `rebuild_menu` command.
+/// Build the full menu tree from `MENU_ITEMS` + the user's overrides and
+/// pushed labels + the registry-driven panel and nav lists. Used by both the
+/// startup builder (empty overrides and labels + no panels/nav) and the
+/// `rebuild_menu` command.
 #[cfg(target_os = "macos")]
 fn build_menu_internal<R: Runtime>(
     app: &AppHandle<R>,
     overrides: &HashMap<String, String>,
+    labels: &HashMap<String, String>,
     panels: &[PanelMenuEntry],
     nav: &[NavMenuEntry],
 ) -> tauri::Result<Menu<R>> {
+    let items = ItemSettings { overrides, labels };
     // CodeSense submenu: About, (sep), Settings…, (sep), Services,
     // (sep), Hide/HideOthers/ShowAll, (sep), Quit. Matches macOS HIG.
-    let settings_item = build_item(app, "settings.open", overrides)?;
+    let settings_item = build_item(app, "settings.open", items)?;
     let app_sub = SubmenuBuilder::new(app, "CodeSense")
         .about(None)
         .separator()
@@ -249,11 +276,11 @@ fn build_menu_internal<R: Runtime>(
         .build()?;
 
     let mut view_builder = SubmenuBuilder::new(app, "View")
-        .item(&build_item(app, "viewer.toggle-terminal", overrides)?)
-        .item(&build_item(app, "viewer.toggle-right-pane", overrides)?)
-        .item(&build_item(app, "viewer.toggle-pane-full-screen", overrides)?)
-        .item(&build_item(app, "viewer.toggle-console", overrides)?)
-        .item(&build_item(app, "viewer.open-story-dashboard", overrides)?);
+        .item(&build_item(app, "viewer.toggle-terminal", items)?)
+        .item(&build_item(app, "viewer.toggle-right-pane", items)?)
+        .item(&build_item(app, "viewer.toggle-pane-full-screen", items)?)
+        .item(&build_item(app, "viewer.toggle-console", items)?)
+        .item(&build_item(app, "viewer.open-story-dashboard", items)?);
     // SW-RP-1: append the registry-driven Panels submenu (close/re-open panels)
     // when the frontend has supplied panels. Built wholesale on each rebuild.
     let panels_sub = if panels.is_empty() {
@@ -266,7 +293,7 @@ fn build_menu_internal<R: Runtime>(
     }
     let view_sub = view_builder
         .separator()
-        .item(&build_item(app, "window.show-main", overrides)?)
+        .item(&build_item(app, "window.show-main", items)?)
         .build()?;
 
     // Go submenu: the registry-driven nav representatives (pushed from the
@@ -283,8 +310,8 @@ fn build_menu_internal<R: Runtime>(
         go_builder = go_builder.separator();
     }
     let go_sub = go_builder
-        .item(&build_item(app, "nav.switch-org", overrides)?)
-        .item(&build_item(app, "nav.switch-team", overrides)?)
+        .item(&build_item(app, "nav.switch-org", items)?)
+        .item(&build_item(app, "nav.switch-team", items)?)
         .build()?;
 
     MenuBuilder::new(app)
@@ -301,7 +328,7 @@ fn build_menu_internal<R: Runtime>(
 /// within the first render cycle after startup.
 #[cfg(target_os = "macos")]
 pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
-    build_menu_internal(app, &HashMap::new(), &[], &[])
+    build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[])
 }
 
 /// Menu event forwarder. Pure dispatch — sends `menu:action` with the
@@ -323,9 +350,10 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     );
 }
 
-/// Rebuild the macOS menu with the user's current shortcut overrides.
-/// Called by the frontend after the shortcuts store rehydrates and on
-/// every successful `setShortcut` / `resetShortcut` / `resetAll`.
+/// Rebuild the macOS menu with the user's current shortcut overrides and the
+/// labels the frontend pushes. Called by the frontend after the shortcuts
+/// store rehydrates, once the tiles flag is read, and on every successful
+/// `setShortcut` / `resetShortcut` / `resetAll`.
 ///
 /// Windows/Linux: no-op (macOS-only menu).
 #[tauri::command]
@@ -335,11 +363,13 @@ pub async fn rebuild_menu<R: Runtime>(
     overrides: HashMap<String, String>,
     panels: Vec<PanelMenuEntry>,
     nav: Vec<NavMenuEntry>,
+    labels: Option<HashMap<String, String>>,
 ) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
-        let menu =
-            build_menu_internal(&app, &overrides, &panels, &nav).map_err(|e| format!("{e}"))?;
+        let labels = labels.unwrap_or_default();
+        let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav)
+            .map_err(|e| format!("{e}"))?;
         app.set_menu(menu).map_err(|e| format!("{e}"))?;
         log::info!(
             target: "menu",
@@ -376,6 +406,33 @@ mod items {
                 "nav.switch-team",
                 "window.show-main",
             ],
+        );
+    }
+
+    #[test]
+    fn a_pushed_label_names_the_item_and_a_blank_or_missing_one_keeps_the_default() {
+        use std::collections::HashMap;
+        let default = "Toggle Right Pane";
+        let pushed = HashMap::from([(
+            "viewer.toggle-right-pane".to_string(),
+            "Last-Used Pin's Overlay".to_string(),
+        )]);
+        assert_eq!(
+            item_label("viewer.toggle-right-pane", default, &pushed),
+            "Last-Used Pin's Overlay"
+        );
+        assert_eq!(
+            item_label("viewer.toggle-right-pane", default, &HashMap::new()),
+            default
+        );
+        let blank = HashMap::from([("viewer.toggle-right-pane".to_string(), " ".to_string())]);
+        assert_eq!(
+            item_label("viewer.toggle-right-pane", default, &blank),
+            default
+        );
+        assert_eq!(
+            item_label("viewer.toggle-terminal", "Toggle Terminal", &pushed),
+            "Toggle Terminal"
         );
     }
 

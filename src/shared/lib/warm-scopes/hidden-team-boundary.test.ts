@@ -82,6 +82,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "release listeners (pointerup, pointercancel, blur) live only for the user's own held-pointer drag in this pane; they end the drag and its resize shield and take no other input, and the gesture can outlast a team switch until the pointer is released.",
   },
+  "src/features/shell/components/pinned-edge.tsx": {
+    count: 4,
+    reason:
+      "the open pin's overlay only: keydown (Esc), a capture pointerdown and window blur that collapse it, and one lookup of its own body by tile key, which is unique to the window; mounted once by the workbench, outside every team, and attached only while an overlay is open.",
+  },
   "src/features/shell/components/status-line.tsx": {
     count: 1,
     reason:
@@ -321,7 +326,7 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason: "finds the one global CLI host element; a singleton, not per team.",
   },
   "src/main.tsx": {
-    count: 9,
+    count: 2,
     reason:
       "bootstrap: mounts React on the single root element (the app, or one `dev:mock` harness), before any team exists.",
   },

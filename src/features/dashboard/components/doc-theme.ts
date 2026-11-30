@@ -23,7 +23,7 @@ export interface DocTheme {
  *  `color` and `font-family` are the frame's own computed values. A viewer theme
  *  (which sets `--cs-viewer-bg`) owns the surface, so its own palette comes first;
  *  the app chrome's accent would not read on it. */
-const TOKEN_SOURCES: Array<[string, string[]]> = [
+export const TOKEN_SOURCES: Array<[string, string[]]> = [
   ["--cs-bg", ["--cs-viewer-bg", "--background"]],
   ["--cs-fg", ["color", "--foreground"]],
   ["--cs-muted-fg", ["--cs-sidebar-text-muted", "--muted-foreground"]],

@@ -469,11 +469,14 @@ export interface NavMenuEntry {
   accelerator: string;
 }
 
+/** `labels`: the name each listed menu item shows in place of its default (⌘J's follows the tiles
+ *  flag). */
 export const rebuildMenu = (
   overrides: Record<string, string>,
   panels: PanelMenuEntry[] = [],
   nav: NavMenuEntry[] = [],
-) => invoke<void>("rebuild_menu", { overrides, panels, nav });
+  labels: Record<string, string> = {},
+) => invoke<void>("rebuild_menu", { overrides, panels, nav, labels });
 
 // === MCP Viewer State ===
 

@@ -48,6 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -93,8 +94,8 @@ import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
-/** The window's pins. Empty until pins reach the window. */
-const PINS: ReadonlySet<string> = new Set();
+/** No pins: the window's own until the org root is known. */
+const NO_PINS: ReadonlySet<string> = new Set();
 
 /** A doc ref's org, team and path, or null for any other key and for one the group store's
  *  leaf-id grammar refuses. */
@@ -263,8 +264,16 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
 
 /** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
  *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. */
-function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+ *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+function TabFrame({
+  tileKey,
+  overlay,
+  children,
+}: {
+  tileKey: string;
+  overlay: boolean;
+  children: ReactNode;
+}) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
   // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
@@ -272,7 +281,9 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
-        <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
+        <TileTabFrame tileKey={tileKey} overlay={overlay}>
+          {children}
+        </TileTabFrame>
       </DiffWorktreesProvider>
     </TileSizeProvider>
   );
@@ -405,6 +416,11 @@ function ActiveTeamHost({
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // The window's pins mount for their overlay only, and none until the org root is known, so a
+  // pinned doc never mounts against an empty root.
+  const pinKeys = usePinnedEdge((s) => s.pins);
+  const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
+  const overlay = usePinnedEdge((s) => s.open);
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
@@ -473,7 +489,8 @@ function ActiveTeamHost({
                 wrapBody={TabFrame}
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
-                pins={PINS}
+                pins={pins}
+                overlay={overlay}
                 widthFloor={widthFloor}
               />
             </TileTabsContext.Provider>
