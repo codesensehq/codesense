@@ -113,6 +113,20 @@ export function layoutUndoKeyOf(teamKey: string): string {
   return rail === null ? `foreground:${teamKey}` : `foreground:${teamKey}:${rail}`;
 }
 
+/** `teamKey`'s tiles as they are now: the foreground tree the tile host shows and the window's
+ *  cell tabs. */
+export function tileLayoutOf(teamKey: string): TileLayout {
+  return {
+    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
+    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
+  };
+}
+
+/** `teamKey`'s workspace leaves: their tabs are the workspace's own, so no tile tab joins one. */
+export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
+  return new Set((useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id));
+}
+
 /** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
  *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
  *  the last tile closed into either. */
@@ -122,7 +136,7 @@ function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileSc
   const tree = selectForegroundTileRoot(s, teamKey);
   if (!tree && !anyTree) return null;
   const leaves = leafWorkspaceIds(tree);
-  const workspaces = new Set((s.workspaces[teamKey] ?? []).map((w) => w.id));
+  const workspaces = workspaceLeavesOf(teamKey);
   if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it

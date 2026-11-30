@@ -6,13 +6,12 @@
  * drag's own op (`dropAt`) on the layout as it is, so a menu move and its drag are one change, and
  * no tab's key, and so no session, changes. A move commits once through `commitTileLayout`, which
  * records one layout undo step and none when nothing changed, then focuses what moved and says
- * where it went as the status line's hint ("Moved notes.md to a new tile, right").
+ * where it went as the status line's hint in the drag's words ("Moved notes.md to board.html,
+ * right").
  *
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
  * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
  */
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import type { LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
@@ -28,8 +27,14 @@ import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
-import { commitTileLayout, focusTileCell, tileNameOf } from "./tile-key-actions";
-import { postMoveHint } from "./tile-move-hint";
+import {
+  commitTileLayout,
+  focusTileCell,
+  tileLayoutOf,
+  tileNameOf,
+  workspaceLeavesOf,
+} from "./tile-key-actions";
+import { movedText, postMoveHint, SIDE_WORD } from "./tile-move-hint";
 
 /** Where a move puts a tab or a tile: into a tile (`center`), or a new tile on a side of one. */
 export interface MoveTarget {
@@ -58,26 +63,6 @@ const DIRECTION_OF: Record<TileEdgeSide, TileDirection> = {
   right: "right",
   bottom: "down",
 };
-const SIDE_WORD: Record<TileEdgeSide, string> = {
-  left: "left",
-  top: "above",
-  right: "right",
-  bottom: "below",
-};
-
-/** `teamKey`'s tiles as they are now. */
-function layoutOf(teamKey: string): TileLayout {
-  return {
-    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
-    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
-  };
-}
-
-/** The workspace leaves: their tabs are the workspace's own, so no tab joins one. */
-function workspacesOf(teamKey: string): ReadonlySet<string> {
-  return new Set((useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id));
-}
-
 /** A tile's name: its shown tab's, or a workspace's own. */
 function tileName(teamKey: string, layout: TileLayout, cell: string): string {
   return tileNameOf(teamKey, tabsOf(layout.cells, cell).active);
@@ -122,18 +107,10 @@ function besideOf(layout: TileLayout, cell: string, side: TileEdgeSide): string 
   return tileNeighbour(layout.tree, cell, DIRECTION_OF[side]);
 }
 
-/** Where a move went, for the status line. */
-function whereOf(teamKey: string, layout: TileLayout, to: MoveTarget): string {
-  return to.side === "center"
-    ? `${tileName(teamKey, layout, to.tileId)}'s tile`
-    : `a new tile, ${SIDE_WORD[to.side]}`;
-}
-
 /** Runs one menu move of `name` to `to` on `teamKey`'s tiles: commits it once, then focuses
- *  `drop.cell` and posts the hint. */
+ *  `drop.cell` and posts the hint, worded as the drag's. */
 function runMove(
   teamKey: string,
-  layout: TileLayout,
   name: string,
   to: MoveTarget,
   drop: TileDrop | null,
@@ -141,11 +118,9 @@ function runMove(
   gesture?: KitOp,
 ): boolean {
   if (!drop) return false;
-  // Named before the commit: a tile joined shows the moved tab after it.
-  const where = whereOf(teamKey, layout, to);
   if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
   focusTileCell(teamKey, drop.cell);
-  postMoveHint(`Moved ${name} to ${where}`);
+  postMoveHint(movedText(name, tileNameOf(teamKey, to.tileId), to.side));
   return true;
 }
 
@@ -161,9 +136,14 @@ export function moveTileTab(
   to: MoveTarget,
   cause: LayoutCause = { gesture: "tile.moveTo" },
 ): boolean {
-  const layout = layoutOf(teamKey);
-  const drop = dropOf(layout, workspacesOf(teamKey), cell, { kind: "tab", key }, to);
-  return runMove(teamKey, layout, tileNameOf(teamKey, key), to, drop, cause);
+  const drop = dropOf(
+    tileLayoutOf(teamKey),
+    workspaceLeavesOf(teamKey),
+    cell,
+    { kind: "tab", key },
+    to,
+  );
+  return runMove(teamKey, tileNameOf(teamKey, key), to, drop, cause);
 }
 
 /** Split Right and Split Down: the tab `key` of `cell` off into a new tile right of or below
@@ -190,8 +170,8 @@ export function splitTileTab(
  * and sizes. False when the flag is off or the move is refused or changes nothing.
  */
 export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): boolean {
-  const layout = layoutOf(teamKey);
-  const drop = dropOf(layout, workspacesOf(teamKey), cell, { kind: "tile" }, to);
+  const layout = tileLayoutOf(teamKey);
+  const drop = dropOf(layout, workspaceLeavesOf(teamKey), cell, { kind: "tile" }, to);
   const gesture: KitOp | undefined =
     to.side === "center"
       ? undefined
@@ -201,7 +181,7 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
           target: { targetWorkspaceId: to.tileId, ...EDGE_SPLIT[to.side] },
         };
   const name = tileName(teamKey, layout, cell);
-  return runMove(teamKey, layout, name, to, drop, { gesture: "tile.moveTo" }, gesture);
+  return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture);
 }
 
 /**
@@ -212,9 +192,9 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
 export async function pinTileToEdge(teamKey: string, cell: string): Promise<boolean> {
   const slot = pinEdgeSlot();
   if (!slot) return false;
-  const name = tileName(teamKey, layoutOf(teamKey), cell);
+  const name = tileName(teamKey, tileLayoutOf(teamKey), cell);
   if ((await slot.pin(cell)) !== "pinned") return false;
-  const layout = layoutOf(teamKey);
+  const layout = tileLayoutOf(teamKey);
   if (!leafWorkspaceIds(layout.tree).includes(cell)) return false;
   const tree = layout.tree && pruneLeaf(layout.tree, cell);
   const gesture: KitOp = { op: "close", leafId: cell };
@@ -232,10 +212,10 @@ export async function pinTileToEdge(teamKey: string, cell: string): Promise<bool
  * of more tabs shows none. A row whose move would change nothing is disabled.
  */
 export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveRow[] {
-  const layout = layoutOf(teamKey);
+  const layout = tileLayoutOf(teamKey);
   const { tree } = layout;
   if (!tree) return [];
-  const workspaces = workspacesOf(teamKey);
+  const workspaces = workspaceLeavesOf(teamKey);
   const neighbour = (side: TileEdgeSide) => besideOf(layout, cell, side);
   const keyed = what.kind === "tab" || tabsOf(layout.cells, cell).keys.length < 2;
   const rows: MoveRow[] = [];
@@ -245,7 +225,7 @@ export function moveRowsOf(teamKey: string, cell: string, what: MoveWhat): MoveR
     const disabled = !dropOf(layout, workspaces, cell, what, to);
     const toward = SIDES.find((side) => neighbour(side) === tile);
     const key = keyed && !disabled && toward ? DIRECTION_OF[toward] : null;
-    rows.push({ label: whereOf(teamKey, layout, to), to, key, disabled });
+    rows.push({ label: `${tileName(teamKey, layout, tile)}'s tile`, to, key, disabled });
   }
   for (const side of SIDES) {
     const beside = what.kind === "tab" ? cell : (neighbour(side) ?? cell);

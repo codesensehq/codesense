@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * A menu move's hint on the status line: "Moved notes.md to a new tile, right". It is posted as
+ * What a move says on the status line, by drag or by menu: "Moved notes.md to board.html" into a
+ * tile, "Moved notes.md to board.html, right" to a new tile on a side of one (`movedText`).
+ *
+ * A menu move's hint: "Moved notes.md to board.html, right". It is posted as
  * the line keyed `hint`, which shows only under a hold, so the line is held while the hint is
  * live and released after `STATUS_LINE_MS`; the status line announces it once in its polite
  * region. A drag holds the line and posts its own hints the same way: a hold this did not take,
@@ -15,6 +18,23 @@ import {
   STATUS_LINE_HINT_KEY,
   STATUS_LINE_MS,
 } from "@/shared/stores/status-line-store";
+import type { TileDropSide, TileEdgeSide } from "@/shared/tiling/zones";
+
+/** A new tile's side, as the status line says it. */
+export const SIDE_WORD: Readonly<Record<TileEdgeSide, string>> = {
+  left: "left",
+  right: "right",
+  top: "above",
+  bottom: "below",
+};
+
+/** What moving `name` to the tile named `target` says: into it at `center`, else to a new tile on
+ *  that side of it. */
+export function movedText(name: string, target: string, side: TileDropSide): string {
+  return side === "center"
+    ? `Moved ${name} to ${target}`
+    : `Moved ${name} to ${target}, ${SIDE_WORD[side]}`;
+}
 
 /** The hint this posted last, while it may still show. */
 let live: { id: number; timer: ReturnType<typeof setTimeout>; held: boolean } | null = null;

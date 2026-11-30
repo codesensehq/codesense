@@ -25,9 +25,13 @@ import {
   commitTileLayout,
   focusTileCell,
   recordTileLayoutChange,
+  tileLayoutOf as layoutOf,
   tileNameOf,
   undoTileLayout,
+  workspaceLeavesOf,
 } from "@/features/viewer/lib/tile-key-actions";
+import { movedText } from "@/features/viewer/lib/tile-move-hint";
+import { onceTerminalShown } from "@/features/viewer/lib/tile-terminal-shown";
 import {
   openTerminalInTile,
   returnToTray,
@@ -44,9 +48,7 @@ import {
 } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
-  activeForegroundLayout,
   selectForegroundTileRoot,
-  selectTerminalPlace,
   useViewerStore,
   type ViewerState,
 } from "@/shared/stores/viewer-store";
@@ -96,14 +98,6 @@ export interface TileDragPress {
 /** The drag now live, so a second press ends the first. */
 let current: TileDragHandle | null = null;
 
-/** `teamKey`'s tiles as they are now. */
-function layoutOf(teamKey: string): TileLayout {
-  return {
-    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
-    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
-  };
-}
-
 /** Each tile's box on screen: a tile's shown frame, a workspace's body. A tile not drawn (a
  *  rail, a hidden team's) has none. */
 function tileRects(layout: TileLayout): Map<string, ZoneRect> {
@@ -122,19 +116,10 @@ function tileRects(layout: TileLayout): Map<string, ZoneRect> {
 
 /** A workspace leaf's tabs are the workspace's own: a tab or a terminal joins no workspace. */
 function blockedOf(teamKey: string, source: TileDragSource) {
-  const workspaces = new Set(
-    (useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id),
-  );
+  const workspaces = workspaceLeavesOf(teamKey);
   return (tileId: string): readonly TileDropSide[] =>
     source.kind !== "tile" && workspaces.has(tileId) ? ["center"] : [];
 }
-
-const SIDE_WORD: Record<Exclude<TileDropSide, "center">, string> = {
-  left: "left",
-  right: "right",
-  top: "above",
-  bottom: "below",
-};
 
 /** The session a terminal key names: a shell's own, an agent's running one. */
 function sessionOfKey(key: string): string | null {
@@ -321,49 +306,12 @@ function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: 
   if (!commitTileLayout(teamKey, dropped.layout, cause, gesture)) return;
   focusTileCell(teamKey, dropped.cell);
   const target = tileNameOf(teamKey, at.tileId);
-  if (at.side === "center")
-    announce(
-      teamKey,
-      source.kind === "tab" ? `Moved ${name} to ${target}` : `Swapped ${name} with ${target}`,
-    );
-  else announce(teamKey, `Moved ${name} to ${target}, ${SIDE_WORD[at.side]}`);
-}
-
-/** How long a moved terminal's tile may take to show it before its drop records nothing. */
-const SHOWN_WITHIN_MS = 5000;
-
-/** Runs `run` once the terminal `key` is moved: its host has tagged it tiled, which comes after
- *  the open, and `teamKey`'s tiles show it, a tab of `cell` or its own tile when `cell` is null.
- *  At once when it is already. A move its host rejects takes the key back out of the tile, and
- *  is given up on then, or after `SHOWN_WITHIN_MS`. */
-function onceShown(teamKey: string, key: string, cell: string | null, run: () => void): void {
-  const placed = () => {
-    if (cell !== null) return tabsOf(layoutOf(teamKey).cells, cell).keys.includes(key);
-    const stored = activeForegroundLayout(useViewerStore.getState(), teamKey)?.root ?? null;
-    return leafWorkspaceIds(stored).includes(key);
-  };
-  const shown = () => {
-    const s = useViewerStore.getState();
-    const rows = useInboxSessionsStore.getState().sessions;
-    if (selectTerminalPlace(s, key, (k) => runningSessionOfAgentKey(k, rows)) !== "tile")
-      return false;
-    return cell !== null || leafWorkspaceIds(layoutOf(teamKey).tree).includes(key);
-  };
-  if (shown() && placed()) return run();
-  const off = () => {
-    clearTimeout(timer);
-    offViewer();
-    offCells();
-  };
-  const timer = setTimeout(off, SHOWN_WITHIN_MS);
-  const check = () => {
-    if (!placed()) return off();
-    if (!shown()) return;
-    off();
-    run();
-  };
-  const offViewer = useViewerStore.subscribe(check);
-  const offCells = useTileCellTabs.subscribe(check);
+  announce(
+    teamKey,
+    at.side === "center" && source.kind !== "tab"
+      ? `Swapped ${name} with ${target}`
+      : movedText(name, target, at.side),
+  );
 }
 
 /** A terminal from a workspace's panes, dropped on a zone: it moves through the one open of a
@@ -398,20 +346,13 @@ function dropTerminal(
   }
   const session = sessionOfKey(source.key);
   const cell = at.side === "center" ? at.tileId : null;
-  onceShown(teamKey, opened.key, cell, () => {
-    if (!recordTileLayoutChange(teamKey, before)) return;
+  onceTerminalShown(teamKey, opened.key, cell, (shown) => {
+    if (!shown || !recordTileLayoutChange(teamKey, before)) return;
     focusTileCell(teamKey, cell ?? opened.key);
-    const where = tileNameOf(teamKey, at.tileId);
     // The layout goes back first; the terminal, out of every tile then, goes to its tray.
-    announce(
-      teamKey,
-      at.side === "center"
-        ? `Moved ${name} to ${where}`
-        : `Moved ${name} to ${where}, ${SIDE_WORD[at.side]}`,
-      () => {
-        if (undoTileLayout(teamKey) && session) void returnToTray({ teamKey, tabId: session });
-      },
-    );
+    announce(teamKey, movedText(name, tileNameOf(teamKey, at.tileId), at.side), () => {
+      if (undoTileLayout(teamKey) && session) void returnToTray({ teamKey, tabId: session });
+    });
   });
 }
 

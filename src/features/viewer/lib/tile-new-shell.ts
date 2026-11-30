@@ -15,57 +15,28 @@ import { getErrorMessage } from "@/shared/lib/error-message";
 import { logger } from "@/shared/lib/logger";
 import { activeWorkspaceIdForTeam, getActiveTeamKey } from "@/shared/lib/team-key";
 import { postStatusLine } from "@/shared/stores/status-line-store";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import {
   createTerminalTab,
   selectForegroundTileRoot,
   selectSessionHome,
-  selectTerminalPlace,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
-import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
-import type { TileLayout } from "@/shared/tiling/tile-keys";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
   focusTileCell,
   focusedTabTileOf,
   recordTileLayoutChange,
   tileKeysOn,
+  tileLayoutOf,
 } from "./tile-key-actions";
 import { terminalTileKeyOf } from "./session-of-agent-key";
+import { onceTerminalShown, onceTiles } from "./tile-terminal-shown";
 import { openTerminalInTile, type TileTarget } from "./tile-terminals";
 
-/** How long a new shell may take to start, and then to show in its tile, before it is given up. */
-const SHOWN_WITHIN_MS = 10_000;
-
-function layoutOf(teamKey: string): TileLayout {
-  return {
-    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
-    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
-  };
-}
-
-/** Resolves true once `holds()` is true of the viewer store and the tile tabs, false if it isn't
- *  within `SHOWN_WITHIN_MS`. */
-function when(holds: () => boolean): Promise<boolean> {
-  if (holds()) return Promise.resolve(true);
-  return new Promise((resolve) => {
-    const stop = (result: boolean) => {
-      clearTimeout(timer);
-      offViewer();
-      offCells();
-      resolve(result);
-    };
-    const timer = setTimeout(() => stop(false), SHOWN_WITHIN_MS);
-    const check = () => {
-      if (holds()) stop(true);
-    };
-    const offViewer = useViewerStore.subscribe(check);
-    const offCells = useTileCellTabs.subscribe(check);
-  });
-}
+/** How long a new terminal may take to start and get a home before it is given up; its tile then
+ *  has the wait of any terminal opened into one (`onceTerminalShown`). */
+const STARTED_WITHIN_MS = 10_000;
 
 /**
  * Opens a new shell in `teamKey`'s tiles at `target`: a tab of `{cell}`, shown in front, or a new
@@ -121,8 +92,13 @@ async function openStartedInTile(
     logger.warn("tiles", `starting a terminal for a tile failed: ${getErrorMessage(e)}`);
     return false;
   }
-  if (!(await when(() => !!selectSessionHome(useViewerStore.getState(), session)))) return false;
-  const before = layoutOf(teamKey);
+  const homed = await new Promise<boolean>((done) =>
+    onceTiles(() => !!selectSessionHome(useViewerStore.getState(), session), done, {
+      within: STARTED_WITHIN_MS,
+    }),
+  );
+  if (!homed) return false;
+  const before = tileLayoutOf(teamKey);
   // An agent's terminal is held by its agent's key when the session list names it, as a drag's is.
   const rows = useInboxSessionsStore.getState().sessions;
   const ref = tileRefOfKey(terminalTileKeyOf(session, rows)) ?? { kind: "shell", tabId: session };
@@ -131,17 +107,12 @@ async function openStartedInTile(
     postStatusLine({ kind: "info", text: opened.reason });
     return false;
   }
-  const cell = "cell" in target ? target.cell : opened.key;
-  const shown = () => {
-    const layout = layoutOf(teamKey);
-    const placed =
-      "cell" in target
-        ? tabsOf(layout.cells, cell).keys.includes(opened.key)
-        : leafWorkspaceIds(layout.tree).includes(opened.key);
-    // By its session: an agent's key needs the session list to name its place.
-    return placed && selectTerminalPlace(useViewerStore.getState(), session) === "tile";
-  };
-  if (!(await when(shown))) return false;
+  const into = "cell" in target ? target.cell : null;
+  const shown = await new Promise<boolean>((done) =>
+    onceTerminalShown(teamKey, opened.key, into, done),
+  );
+  if (!shown) return false;
+  const cell = into ?? opened.key;
   recordTileLayoutChange(teamKey, before);
   focusTileCell(teamKey, cell);
   return true;

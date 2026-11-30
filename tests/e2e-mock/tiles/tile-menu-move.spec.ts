@@ -98,7 +98,7 @@ test("a tab moved from its menu joins the tile it names, once, and says so @p1",
 
   await expect.poll(async () => leavesOf(await shownTree(page))).toEqual([CONTENT_WS, INBOX]);
   await expect.poll(() => tabsOfTile(page, INBOX)).toContain(NOTES);
-  await expect.poll(() => statusText(page)).toMatch(/^Moved .+ to .+'s tile$/);
+  await expect.poll(() => statusText(page)).toMatch(/^Moved .+ to [^,]+$/);
   await page.evaluate(async () => {
     const client = "/src/shared/stores/layout-store-client.ts";
     await (await import(/* @vite-ignore */ client)).flushGroupCommits();

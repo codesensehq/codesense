@@ -164,7 +164,7 @@ describe("a tab's Move to ▸ an existing tile", () => {
       {
         key: "hint",
         kind: "info",
-        text: `Moved ${tileNameOf(TEAM, key)} to ${tileNameOf(TEAM, PLAN)}'s tile`,
+        text: `Moved ${tileNameOf(TEAM, key)} to ${tileNameOf(TEAM, PLAN)}`,
       },
     ]);
   });
@@ -205,7 +205,8 @@ describe("a tab's Move to ▸ a new tile, and Split Right and Split Down", () =>
     expect(undo.record).toHaveBeenCalledTimes(1);
     expect(lastCause()).toEqual({ gesture: "tile.splitDown" });
     expect(hints()).toEqual([
-      { key: "hint", kind: "info", text: "Moved dev to a new tile, below" },
+      // The drag's words: the tile it went beside, and the side.
+      { key: "hint", kind: "info", text: "Moved dev to board.html, below" },
     ]);
   });
 
