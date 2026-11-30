@@ -7,7 +7,7 @@
  *
  * An op that can't run (its leaf or split is gone, or the leaf it adds is already placed)
  * returns `KIT_OP_FAILED`. Closing a leaf that is gone and placing one already there succeed and
- * change nothing.
+ * change nothing. `applyClosed` is the twin of `apply_closed`: what an op does to the closed list.
  */
 import type { KitOp } from "./kit-op";
 import {
@@ -18,17 +18,22 @@ import {
   pruneLeaf,
   pruneLeafToNeighbour,
   replaceLeafWorkspaceId,
+  restoreLeaf,
   setNodeSizes,
   splitAt,
   swapLeaves,
   type MosaicNode,
 } from "./mosaic-tree";
+import type { ClosedEntry } from "./tile-keys";
 
 /** The result of an op that can't run on the tree it was given. */
 export const KIT_OP_FAILED = Symbol("kit op failed");
 
 const PATH_MAX = 64;
 const INDEX_MAX = 4096;
+
+/** How many closes a file keeps; the store's `CLOSED_KEPT`, both pinned by the table. */
+export const CLOSED_KEPT = 20;
 
 /** The keys each op holds besides `op`: required, then optional. */
 const KEYS: Record<KitOp["op"], [string[], string[]]> = {
@@ -43,6 +48,9 @@ const KEYS: Record<KitOp["op"], [string[], string[]]> = {
   swap: [["a", "b"], []],
   evenOut: [[], ["path"]],
   replace: [["from", "to"], []],
+  remember: [["entry"], []],
+  forget: [["entry"], []],
+  reopen: [["entry", "leafId"], []],
 };
 
 const isRef = (v: unknown) => typeof v === "string" && v !== "";
@@ -58,6 +66,47 @@ const isSizes = (v: unknown) =>
   Array.isArray(v) &&
   v.length >= 2 &&
   v.every((n) => typeof n === "number" && Number.isFinite(n) && n >= 0);
+const isIndex = (v: unknown) =>
+  typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= INDEX_MAX;
+const hasKeys = (v: unknown, keys: string[]): v is Record<string, unknown> =>
+  isRecord(v) && Object.keys(v).length === keys.length && keys.every((k) => Object.hasOwn(v, k));
+
+/** Why `place` is not a closed tile's place: its split's path, its index, axis and sizes. */
+function placeProblem(place: unknown): string | null {
+  if (!hasKeys(place, ["parent", "index", "axis", "sizes"])) {
+    return '"place" holds parent, index, axis, sizes';
+  }
+  if (!isPath(place.parent)) return '"path" is a list of at most 64 indexes';
+  if (!isAxis(place.axis)) return '"axis" is "row" or "column"';
+  if (!isSizes(place.sizes)) return '"sizes" is a list of two or more sizes';
+  if (!isIndex(place.index) || (place.index as number) >= (place.sizes as number[]).length) {
+    return 'a place\'s "index" is one of its sizes';
+  }
+  return null;
+}
+
+/** Why `entry` is not a closed entry; the twin of `entry_at`. */
+function entryProblem(entry: unknown): string | null {
+  const kind = isRecord(entry) ? entry.kind : undefined;
+  if (kind === "tab") {
+    if (!hasKeys(entry, ["kind", "tileKey", "index", "tab"])) {
+      return "a closed tab holds kind, tileKey, index, tab";
+    }
+    if (!isRef(entry.tileKey) || !isRef(entry.tab)) return "a closed tab's refs are non-empty";
+    return isIndex(entry.index) ? null : '"index" is a whole number from 0 to 4096';
+  }
+  if (kind !== "tile") return '"entry" is a closed tile or tab';
+  if (!hasKeys(entry, ["kind", "tileKey", "tabs", "active", "place"])) {
+    return "a closed tile holds kind, tileKey, tabs, active, place";
+  }
+  const { tabs } = entry;
+  if (!Array.isArray(tabs) || tabs.length === 0 || tabs.length > INDEX_MAX || !tabs.every(isRef)) {
+    return '"tabs" is a list of one or more tile refs';
+  }
+  if (!isRef(entry.tileKey) || !isRef(entry.active)) return "a closed tile's refs are non-empty";
+  if (!tabs.includes(entry.active)) return '"active" is one of "tabs"';
+  return entry.place === null ? null : placeProblem(entry.place);
+}
 
 /** Why `value` is not a kit op, or null when it is one. */
 export function kitOpProblem(value: unknown): string | null {
@@ -94,6 +143,7 @@ export function kitOpProblem(value: unknown): string | null {
   if (Object.hasOwn(value, "sizes") && !isSizes(value.sizes)) {
     return '"sizes" is a list of two or more sizes';
   }
+  if (Object.hasOwn(value, "entry")) return entryProblem(value.entry);
   return null;
 }
 
@@ -133,6 +183,11 @@ function canApply(root: MosaicNode | null, op: KitOp): boolean {
       return op.path === undefined || splitLength(op.path) !== null;
     case "replace":
       return op.from === op.to || (has(op.from) && !has(op.to));
+    case "remember":
+    case "forget":
+      return true;
+    case "reopen":
+      return op.entry.kind === "tab" || !has(op.leafId);
   }
 }
 
@@ -151,7 +206,11 @@ export function applyKitOp(
       return pruneLeafToNeighbour(root, op.leafId);
     case "pin":
     case "unpin":
+    case "remember":
+    case "forget":
       return root;
+    case "reopen":
+      return reopen(root, op.entry, op.leafId);
   }
   // With no tree, only an even-out of every split and a replace of a leaf by itself pass
   // `canApply`, and both leave nothing.
@@ -170,4 +229,55 @@ export function applyKitOp(
     case "replace":
       return replaceLeafWorkspaceId(root, op.from, op.to);
   }
+}
+
+/** The tree half of a reopen, as `reopenClosed` places it: with no tree the one leaf; a tab into
+ *  a tile the tree holds, so the tree is unchanged; a tile at its place while it fits, else
+ *  beside the first leaf. */
+function reopen(root: MosaicNode | null, entry: ClosedEntry, leafId: string): MosaicNode {
+  if (!root) return { kind: "leaf", id: leafId };
+  if (entry.kind === "tab") return root;
+  const restored = entry.place ? restoreLeaf(root, entry.place, leafId) : null;
+  return restored?.tree ?? splitAt(root, firstLeafId(root), "row", "after", leafId);
+}
+
+function firstLeafId(node: MosaicNode): string {
+  return node.kind === "leaf" ? node.id : firstLeafId(node.children[0]);
+}
+
+const sameList = <T>(a: readonly T[], b: readonly T[]) =>
+  a.length === b.length && a.every((v, i) => v === b[i]);
+
+/** Two closed entries that are the same close, whatever order their keys were written in. */
+function sameEntry(a: ClosedEntry, b: ClosedEntry): boolean {
+  if (a.kind === "tab" || b.kind === "tab") {
+    return (
+      a.kind === "tab" &&
+      b.kind === "tab" &&
+      a.tileKey === b.tileKey &&
+      a.index === b.index &&
+      a.tab === b.tab
+    );
+  }
+  const [p, q] = [a.place, b.place];
+  const samePlace =
+    p === null || q === null
+      ? p === q
+      : p.index === q.index &&
+        p.axis === q.axis &&
+        sameList(p.parent, q.parent) &&
+        sameList(p.sizes, q.sizes);
+  return a.tileKey === b.tileKey && a.active === b.active && sameList(a.tabs, b.tabs) && samePlace;
+}
+
+/** `closed` after `op`: the entry it remembers added as the newest (the oldest past
+ *  {@link CLOSED_KEPT} dropped), or the newest copy of the one it forgets or reopens dropped. Any
+ *  other op returns `closed` itself. */
+export function applyClosed(closed: readonly ClosedEntry[], op: KitOp): readonly ClosedEntry[] {
+  if (op.op === "remember") return [...closed, op.entry].slice(-CLOSED_KEPT);
+  if (op.op !== "forget" && op.op !== "reopen") return closed;
+  for (let at = closed.length - 1; at >= 0; at--) {
+    if (sameEntry(closed[at], op.entry)) return closed.filter((_, i) => i !== at);
+  }
+  return closed;
 }

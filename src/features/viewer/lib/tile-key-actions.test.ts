@@ -2,7 +2,8 @@
 /**
  * The tile keys over the real store: each moves focus or tabs in the tree the tile host shows,
  * commits once and records once for undo; with the flag off, or no tile on screen, none of them
- * handles its key and today's action runs. Only the group-file write and the flag read are faked.
+ * handles its key and today's action runs. Only the group-file write and the flag read are faked;
+ * the fake write keeps the closed list as the store would, so a reopen reads what the close sent.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +14,9 @@ import { registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
+import { applyClosed, CLOSED_KEPT } from "@/shared/tiling/apply-kit-op";
+import type { KitOp } from "@/shared/tiling/kit-op";
+import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -27,11 +31,21 @@ vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
-const client = vi.hoisted(() => ({ saveLayout: vi.fn() }));
+const client = vi.hoisted(() => ({
+  saveLayout: vi.fn(),
+  closed: [] as readonly ClosedEntry[],
+}));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
+  closedOf: () => client.closed,
 }));
+/** The store's fold of a write's closed-list ops, the gesture first. */
+function keepClosed(...args: unknown[]): void {
+  const [, , , gesture, closes = []] = args as [unknown, unknown, unknown, KitOp?, KitOp[]?];
+  for (const op of gesture ? [gesture, ...closes] : closes)
+    client.closed = applyClosed(client.closed, op);
+}
 const status = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("@/shared/stores/status-line-store", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/status-line-store")>()),
@@ -48,7 +62,6 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import {
-  CLOSED_TILES_KEPT,
   closeFocusedTab,
   commitTileLayout,
   focusedTileOf,
@@ -150,7 +163,9 @@ function seed(root: MosaicNode = TREE, focus: string | null = BOARD) {
     .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, NOTES], active: NOTES }]]));
   useTileFocus.setState({ byTeam: {} });
   if (focus) useTileFocus.getState().focusTile(TEAM, focus);
-  client.saveLayout.mockClear();
+  client.saveLayout.mockReset();
+  client.saveLayout.mockImplementation(keepClosed);
+  client.closed = [];
   status.post.mockClear();
 }
 
@@ -357,13 +372,23 @@ describe("close and reopen", () => {
     // The board beside takes the plan's space and focus; the workspace keeps its size.
     expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
     expect(focused()).toBe(BOARD);
+    const entry = client.closed.at(-1);
+    expect(entry).toMatchObject({ kind: "tile", tileKey: PLAN, tabs: [PLAN] });
+    // The close and what it remembers go in one write.
     expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
       { gesture: "tile.closeKey" },
       { op: "closeToNeighbour", leafId: PLAN },
+      [{ op: "remember", entry }],
     ]);
     expect(reopenLastClosed()).toBe(true);
     expect(tree()).toEqual(TREE);
     expect(focused()).toBe(PLAN);
+    // And so do the reopen and the entry it takes.
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { gesture: "tile.reopen" },
+      { op: "reopen", entry, leafId: PLAN },
+    ]);
+    expect(client.closed).toEqual([]);
     expect(status.post.mock.calls.at(-1)?.[0].text).toMatch(/where it was, right of /);
   });
 
@@ -408,7 +433,7 @@ describe("close and reopen", () => {
       children: [leaf("w1"), leaf(BOARD), leaf(PLAN)],
     });
     expect(focused()).toBe(BOARD);
-    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
       { gesture: "tile.closeKey" },
       { op: "closeToNeighbour", leafId: AGENT },
     ]);
@@ -454,7 +479,7 @@ describe("close and reopen", () => {
   it("remembers the last closes only, oldest dropped first", async () => {
     seed();
     focusIn(BOARD);
-    for (let i = 0; i <= CLOSED_TILES_KEPT; i++) {
+    for (let i = 0; i <= CLOSED_KEPT; i++) {
       useTileCellTabs
         .getState()
         .update(
@@ -475,6 +500,72 @@ describe("close and reopen", () => {
       reopened++;
       useTileCellTabs.getState().update(TEAM, () => new Map());
     }
-    expect(reopened).toBe(CLOSED_TILES_KEPT);
+    expect(reopened).toBe(CLOSED_KEPT);
+  });
+
+  it("reopens a tab with no tree change, its reopen saved with the closed list alone", async () => {
+    seed();
+    focusIn(BOARD);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    const entry = client.closed.at(-1);
+    expect(entry).toMatchObject({ kind: "tab", tileKey: BOARD, tab: NOTES });
+    expect(reopenLastClosed()).toBe(true);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(1)).toEqual([
+      TREE,
+      { gesture: "tile.reopen" },
+      undefined,
+      [{ op: "reopen", entry, leafId: BOARD }],
+    ]);
+    expect(client.closed).toEqual([]);
+  });
+
+  it("reopens what another window closed, and forgets what is already open", () => {
+    seed();
+    const there: ClosedEntry = {
+      kind: "tile",
+      tileKey: PLAN,
+      tabs: [PLAN],
+      active: PLAN,
+      place: null,
+    };
+    const gone: ClosedEntry = {
+      kind: "tile",
+      tileKey: "doc:acme:default/old.md",
+      tabs: ["doc:acme:default/old.md"],
+      active: "doc:acme:default/old.md",
+      place: null,
+    };
+    client.closed = [gone, there];
+    focusIn(BOARD);
+    // The plan is on screen still, so its entry is skipped and the older one reopens.
+    expect(reopenLastClosed()).toBe(true);
+    expect(leafWorkspaceIds(tree())).toContain("doc:acme:default/old.md");
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(3)).toEqual([
+      { op: "reopen", entry: gone, leafId: "doc:acme:default/old.md" },
+      [{ op: "forget", entry: there }],
+    ]);
+    expect(client.closed).toEqual([]);
+  });
+
+  it("forgets what can't reopen even when nothing does", () => {
+    seed();
+    const there: ClosedEntry = {
+      kind: "tile",
+      tileKey: PLAN,
+      tabs: [PLAN],
+      active: PLAN,
+      place: null,
+    };
+    client.closed = [there];
+    focusIn(BOARD);
+    expect(reopenLastClosed()).toBe(false);
+    expect(tree()).toEqual(TREE);
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(3)).toEqual([
+      undefined,
+      [{ op: "forget", entry: there }],
+    ]);
+    expect(client.closed).toEqual([]);
+    expect(nextLayoutUndo(KEY)).toBeNull();
   });
 });

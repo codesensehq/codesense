@@ -6,7 +6,7 @@ import { isMainWindow } from "@/shared/lib/current-window";
 
 import { invoke } from "@tauri-apps/api/core";
 import type { WakeHistoryEntry } from "@/shared/lib/wake-events";
-import type { OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
+import type { ClosedEntry, OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ContextRepoInfo, LoadedOrg } from "@/shared/types";
 import type {
@@ -6087,10 +6087,12 @@ export interface GroupFileRef {
   owner: OwnerKind;
   id: string;
 }
-/** A group file's head: `tree` is null once the file is deleted. */
+/** A group file's head: `tree` is null once the file is deleted. `closed` is what closed in it,
+ *  newest last; left out when nothing did. */
 export interface GroupHead {
   rev: number;
   tree: SavedNode | null;
+  closed?: ClosedEntry[];
 }
 /**
  * A commit's reply. `collided` is set only when an agent's write touched the op's tiles: reload

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyKitOp, KIT_OP_FAILED, kitOpProblem } from "./apply-kit-op";
+import { applyClosed, applyKitOp, CLOSED_KEPT, KIT_OP_FAILED, kitOpProblem } from "./apply-kit-op";
 import type { KitOp } from "./kit-op";
 import { parseMosaicNode, serializeMosaicNode } from "./mosaic-tree";
+import type { ClosedEntry } from "./tile-keys";
 
 interface Table {
   shapes: { name: string; op: unknown; valid: boolean }[];
   apply: { name: string; before: unknown; op: KitOp; after?: unknown; fails?: true }[];
+  closedKept: number;
 }
 
 // The table `src-tauri/src/groups/ops_tests.rs` reads too.
@@ -91,5 +93,50 @@ describe("a tabbed tile's ops in the window", () => {
       '"id":"ws-b"',
       '"id":"ws-c"',
     ]);
+  });
+});
+
+describe("the closed list", () => {
+  const tab = (n: number): ClosedEntry => ({
+    kind: "tab",
+    tileKey: "ws-a",
+    index: n,
+    tab: `doc:acme:core/${n}.md`,
+  });
+
+  it("keeps as many closes as the store", () => {
+    expect(CLOSED_KEPT).toBe(table.closedKept);
+  });
+
+  it("remembers the newest closes only", () => {
+    let closed: readonly ClosedEntry[] = [];
+    for (let n = 0; n < CLOSED_KEPT + 3; n++) {
+      closed = applyClosed(closed, { op: "remember", entry: tab(n) });
+    }
+    expect(closed).toHaveLength(CLOSED_KEPT);
+    expect(closed[0]).toEqual(tab(3));
+    expect(closed.at(-1)).toEqual(tab(CLOSED_KEPT + 2));
+  });
+
+  it("drops the newest copy of the entry a forget or reopen names, whatever its key order", () => {
+    const tile: ClosedEntry = {
+      kind: "tile",
+      tileKey: "ws-b",
+      tabs: ["ws-b"],
+      active: "ws-b",
+      place: { parent: [], index: 1, axis: "row", sizes: [20, 30, 50] },
+    };
+    const reordered = JSON.parse(
+      '{"place":{"sizes":[20,30,50],"axis":"row","index":1,"parent":[]},"active":"ws-b","tabs":["ws-b"],"tileKey":"ws-b","kind":"tile"}',
+    ) as ClosedEntry;
+    const closed = [tile, tab(1), tile];
+    expect(applyClosed(closed, { op: "reopen", entry: reordered, leafId: "ws-b" })).toEqual([
+      tile,
+      tab(1),
+    ]);
+    expect(applyClosed([tab(1), tab(2)], { op: "forget", entry: tab(1) })).toEqual([tab(2)]);
+    const none = [tab(2)];
+    expect(applyClosed(none, { op: "forget", entry: tab(1) })).toBe(none);
+    expect(applyClosed(none, { op: "place", leafId: "ws-z" })).toBe(none);
   });
 });
