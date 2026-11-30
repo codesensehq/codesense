@@ -430,12 +430,13 @@ export function reopenClosed(
  * Places `key`: a key a tile already holds is shown where it is and never copied; any other opens
  * as a tab of the focused tile, else the last-focused one, else the first tile with room. With no
  * tree it is the one tile. Another view of a file (`?session=`) is another key, so another thing.
- * Null when every tile is full.
+ * A cell in `workspaces` is a workspace and takes no tab. Null when every tile is full.
  */
 export function placeKey(
   layout: TileLayout,
   key: string,
   focus: { focused: string | null; lastFocused?: string | null },
+  workspaces: ReadonlySet<string> = new Set(),
 ): { layout: TileLayout; cell: string } | null {
   const leaves = leafWorkspaceIds(layout.tree);
   const holder = leaves.find((cell) => tabsOf(layout.cells, cell).keys.includes(key));
@@ -446,7 +447,8 @@ export function placeKey(
   if (leaves.length === 0)
     return { layout: { tree: { kind: "leaf", id: key }, cells: layout.cells }, cell: key };
   const order = [focus.focused, focus.lastFocused, ...leaves].filter(
-    (c, i, all): c is string => !!c && leaves.includes(c) && all.indexOf(c) === i,
+    (c, i, all): c is string =>
+      !!c && leaves.includes(c) && !workspaces.has(c) && all.indexOf(c) === i,
   );
   for (const into of order) {
     const cells = openTab(layout.cells, into, key);

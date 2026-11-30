@@ -52,6 +52,12 @@ vi.mock("@/shared/lib/with-error-toast", async () => {
 vi.mock("@/features/settings/lib/open-settings", () => ({ openAppSettings: vi.fn() }));
 vi.mock("@/features/shell/manage-teams-virtual-tab", () => ({ openManageTeams: vi.fn() }));
 vi.mock("@/features/shell/machines-virtual-tab", () => ({ openMachines: vi.fn() }));
+// The tiles' open: it takes the file when tiles are on, else today's open runs.
+const tiles = vi.hoisted(() => ({ openFileInTiles: vi.fn((..._: unknown[]) => false) }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openFileInTiles: tiles.openFileInTiles,
+}));
 
 import { openAppSettings } from "@/features/settings/lib/open-settings";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
@@ -126,6 +132,7 @@ beforeEach(() => {
   mockToastError.mockReset();
   mockOpenAppSettings.mockReset();
   toastInfo.mockReset();
+  tiles.openFileInTiles.mockReset().mockReturnValue(false);
   useShortcutsStore.setState({ shortcuts: {} });
   seed();
 });
@@ -311,6 +318,24 @@ describe("CommandPaletteMount", () => {
     fireEvent.click(screen.getByText("epic"));
     expect(useOrgStore.getState().activeTeamName).not.toBe("shown");
     expect(openFileSpy).not.toHaveBeenCalled();
+    openFileSpy.mockRestore();
+  });
+
+  it("opens an epic file in its team's tiles when they take it, and as today when they don't", () => {
+    const epic = "/home/.codesense/users/42/orgs/acme/shown/content/e/epic.md";
+    const openFileSpy = vi.spyOn(useViewerStore.getState(), "openFile");
+    tiles.openFileInTiles.mockReturnValue(true);
+    const view = render(<CommandPaletteMount />);
+    fireEvent.click(screen.getByText("epic"));
+    expect(tiles.openFileInTiles).toHaveBeenCalledWith("acme:shown", epic);
+    expect(openFileSpy).not.toHaveBeenCalled();
+    view.unmount();
+
+    tiles.openFileInTiles.mockReturnValue(false);
+    useUiStore.setState({ commandPaletteOpen: true });
+    render(<CommandPaletteMount />);
+    fireEvent.click(screen.getByText("epic"));
+    expect(openFileSpy).toHaveBeenCalledWith("acme:shown", "", epic);
     openFileSpy.mockRestore();
   });
 

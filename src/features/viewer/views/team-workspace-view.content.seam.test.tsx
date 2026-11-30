@@ -35,6 +35,12 @@ import { TeamWorkspaceView } from "./team-workspace-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import type { ContextWorktreeInfo } from "@/tauri/commands";
 
+// The tiles' open: it takes the file when tiles are on, else today's open runs.
+const tiles = vi.hoisted(() => ({ openFileInTiles: vi.fn((..._: unknown[]) => false) }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
+  ...(await actual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
+  openFileInTiles: tiles.openFileInTiles,
+}));
 vi.mock("@/features/git-sync/components/redline-prose", () => ({
   RedlineProse: () => <div>Redline content</div>,
 }));
@@ -100,6 +106,7 @@ beforeEach(() => {
   warmScopes.forget(key);
   warmScopes.activate(key);
   useUiStore.setState({ fileQuickOpenOpen: false });
+  tiles.openFileInTiles.mockReset().mockReturnValue(false);
   resetContextGitStoreForTests();
   fileContentCache.clear();
   fileTexts = {};
@@ -561,6 +568,68 @@ describe("team content with no source repository", () => {
     expect(useOrgStore.getState().workspaceRepos).toEqual({});
     expect(screen.queryByText("Connect your code")).toBeNull();
   });
+  describe("with tiles on, a file opens in the tiles, else as today", () => {
+    const handbook = `${root}/team-handbook.md`;
+    const shown = () => useViewerStore.getState().activeTab[key];
+    const renderView = async () => {
+      render(
+        <TooltipProvider>
+          <TeamWorkspaceView teamKey={key} />
+        </TooltipProvider>,
+      );
+      return (await screen.findAllByText("team-handbook"))[0];
+    };
+
+    it("from a nav click", async () => {
+      const row = await renderView();
+      tiles.openFileInTiles.mockReturnValue(true);
+      fireEvent.click(row);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook);
+      expect(shown()).toBeUndefined();
+      tiles.openFileInTiles.mockReturnValue(false);
+      fireEvent.click(row);
+      await waitFor(() => expect(shown()).toBe(handbook));
+    });
+
+    it("from a nav double-click", async () => {
+      const row = await renderView();
+      tiles.openFileInTiles.mockReturnValue(true);
+      fireEvent.doubleClick(row);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook);
+      expect(shown()).toBeUndefined();
+      tiles.openFileInTiles.mockReturnValue(false);
+      fireEvent.doubleClick(row);
+      await waitFor(() => expect(shown()).toBe(handbook));
+    });
+
+    it("from ⌘P", async () => {
+      const plan = `${root}/plan.md`;
+      indexRead = async () => [{ name: "plan.md", relativePath: "plan.md", fullPath: plan }];
+      await renderView();
+      const pick = async () => {
+        pressQuickOpen();
+        const query = await screen.findByPlaceholderText("Search files...");
+        fireEvent.change(query, { target: { value: "plan" } });
+        const palette = query.closest('[role="dialog"]') ?? query.parentElement!.parentElement!;
+        const button = await waitFor(() => {
+          const found = Array.from(palette.querySelectorAll("button")).find((b) =>
+            b.textContent?.includes("plan"),
+          );
+          expect(found).toBeDefined();
+          return found!;
+        });
+        fireEvent.click(button);
+      };
+      tiles.openFileInTiles.mockReturnValue(true);
+      await pick();
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, plan);
+      expect(shown()).toBeUndefined();
+      tiles.openFileInTiles.mockReturnValue(false);
+      await pick();
+      await waitFor(() => expect(shown()).toBe(plan));
+    });
+  });
+
   it("keeps document tabs through first source attachment and removal", async () => {
     render(
       <TooltipProvider>

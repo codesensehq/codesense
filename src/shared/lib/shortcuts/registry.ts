@@ -946,6 +946,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "F6",
     scope: "team",
     available: tileKeysOn,
+    // The regions of the window it is pressed in.
+    windowScope: "focused",
     run: () => {
       focusLandmark(1);
     },
@@ -957,6 +959,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     defaultKeystroke: "Shift+F6",
     scope: "team",
     available: tileKeysOn,
+    // The regions of the window it is pressed in.
+    windowScope: "focused",
     run: () => {
       focusLandmark(-1);
     },
