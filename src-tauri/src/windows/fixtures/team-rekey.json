@@ -1,0 +1,144 @@
+{
+  "rows": [
+    {
+      "name": "content path",
+      "path": "/home/me/acme/old/content/notes/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/new/content/notes/a.md"
+    },
+    {
+      "name": "install",
+      "path": "/home/me/acme/old/install/agents/x.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/new/install/agents/x.md"
+    },
+    {
+      "name": "repos",
+      "path": "/home/me/acme/old/repos/app",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/new/repos/app"
+    },
+    {
+      "name": "libraries at the end",
+      "path": "/home/me/acme/old/libraries",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/new/libraries"
+    },
+    {
+      "name": "no marker after the name",
+      "path": "/home/me/acme/old/notes/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/old/notes/a.md"
+    },
+    {
+      "name": "marker is only a prefix",
+      "path": "/home/me/acme/old/contents/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/old/contents/a.md"
+    },
+    {
+      "name": "name is a prefix of old-2",
+      "path": "/home/me/acme/old-2/content/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/acme/old-2/content/a.md"
+    },
+    {
+      "name": "two matching segments, first only",
+      "path": "/home/me/old/content/old/content/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/new/content/old/content/a.md"
+    },
+    {
+      "name": "backslash path",
+      "path": "C:\\Users\\me\\acme\\old\\content\\a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "C:\\Users\\me\\acme\\new\\content\\a.md"
+    },
+    {
+      "name": "mixed separators kept as matched",
+      "path": "C:\\acme\\old/content\\a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "C:\\acme\\new/content\\a.md"
+    },
+    {
+      "name": "source repo path",
+      "path": "/home/me/code/app/src/old/content.ts",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "/home/me/code/app/src/old/content.ts"
+    },
+    {
+      "name": "virtual id",
+      "path": "virtual://agents",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "virtual://agents"
+    },
+    {
+      "name": "agent tile id",
+      "path": "agent:old/lead",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "agent:new/lead"
+    },
+    {
+      "name": "doc tile id",
+      "path": "doc:old/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "doc:new/a.md"
+    },
+    {
+      "name": "agent tile of old-2",
+      "path": "agent:old-2/lead",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "agent:old-2/lead"
+    },
+    {
+      "name": "doc tile with old later",
+      "path": "doc:other/old/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "doc:other/old/a.md"
+    },
+    {
+      "name": "doc tile with a content path after the team",
+      "path": "doc:old/x/old/content/a.md",
+      "oldName": "old",
+      "newName": "new",
+      "expected": "doc:new/x/old/content/a.md"
+    },
+    {
+      "name": "name with a regex character",
+      "path": "/home/me/acme/a.b/content/a.md",
+      "oldName": "a.b",
+      "newName": "c",
+      "expected": "/home/me/acme/c/content/a.md"
+    },
+    {
+      "name": "regex character does not match another",
+      "path": "/home/me/acme/axb/content/a.md",
+      "oldName": "a.b",
+      "newName": "c",
+      "expected": "/home/me/acme/axb/content/a.md"
+    },
+    {
+      "name": "new name with a dollar sign",
+      "path": "/home/me/acme/old/content/a.md",
+      "oldName": "old",
+      "newName": "n$1w",
+      "expected": "/home/me/acme/n$1w/content/a.md"
+    }
+  ]
+}

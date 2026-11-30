@@ -162,6 +162,33 @@ mod list {
 }
 
 #[cfg(test)]
+mod window_sync {
+    use super::*;
+
+    #[test]
+    fn the_remap_rekey_and_team_removal_commands_are_main_only() {
+        for command in [
+            "window_remap_item",
+            "window_rekey_team",
+            "window_team_removed",
+        ] {
+            assert!(
+                MAIN_ONLY_COMMANDS.contains(&command),
+                "{command} is in command_acl.json"
+            );
+            assert!(allowed(crate::windows::MAIN_LABEL, command), "{command}");
+            assert!(!allowed("pane-x", command), "{command}");
+        }
+    }
+
+    #[test]
+    fn the_item_close_is_not_main_only_its_command_checks_the_caller() {
+        assert!(!MAIN_ONLY_COMMANDS.contains(&"window_close_item"));
+        assert!(allowed("pane-x", "window_close_item"));
+    }
+}
+
+#[cfg(test)]
 mod capabilities {
     use serde::Deserialize;
 
