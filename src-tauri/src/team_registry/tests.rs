@@ -594,6 +594,50 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
 }
 
 #[test]
+fn a_launcher_matches_by_its_tab_session_id_and_only_in_the_same_work_item() {
+    let lead = "acme/delivery/sprint-lead";
+    let seat = |work_item: &str, by: &str| LiveSession {
+        handle: "sprint-3-seat".into(),
+        session: Some("tab-sprint-3-seat".into()),
+        agent: Some(lead.into()),
+        org: Some("acme".into()),
+        team: Some("delivery".into()),
+        work_item: Some(work_item.into()),
+        launched_by: Some(by.into()),
+        state: SessionState::Running,
+        crashed: false,
+    };
+    let handles = |extra: LiveSession| {
+        let mut sessions = sample_sessions();
+        sessions.push(extra);
+        running_leads("acme", "delivery", lead, &sessions)
+            .into_iter()
+            .map(|l| l.handle)
+            .collect::<Vec<_>>()
+    };
+    // Launched by the running sprint lead's tab session id, not its handle, in its work
+    // item: the seat leads nothing.
+    assert_eq!(
+        handles(seat("wi_00000000000000a1", "tab-sprint-lead")),
+        ["sprint-3"]
+    );
+    // A launcher id that names no running session doesn't hold the seat back.
+    assert_eq!(
+        handles(seat("wi_00000000000000a1", "tab-gone")),
+        ["sprint-3", "sprint-3-seat"]
+    );
+    // The same launcher, by handle or session id, in another work item: the seat leads its
+    // own item.
+    for by in ["sprint-3", "tab-sprint-lead"] {
+        assert_eq!(
+            handles(seat("wi_00000000000000a9", by)),
+            ["sprint-3", "sprint-3-seat"],
+            "{by}"
+        );
+    }
+}
+
+#[test]
 fn the_exported_schema_names_every_declaration_field() {
     let schema = serde_json::to_value(rmcp::schemars::schema_for!(TeamDeclaration)).unwrap();
     let properties = schema["properties"].as_object().unwrap();
