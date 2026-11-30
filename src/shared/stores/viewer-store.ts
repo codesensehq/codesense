@@ -7609,8 +7609,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setEditingDirtyPaths: (teamKey, filePaths) => {
     const current = readTeamKeyed(get().editingDirtyPaths, teamKey, []);
     if (sameStringOrder(current, filePaths)) return;
-    // A closing window takes no new unsaved edit; one already there may still finish.
-    if (isWindowClosing() && filePaths.some((p) => !current.includes(p))) return;
+    // Recorded even while the window is closing: a cancelled round's next check reads it.
     set((s) => ({ editingDirtyPaths: updateTeamKeyed(s.editingDirtyPaths, teamKey, filePaths) }));
   },
 
