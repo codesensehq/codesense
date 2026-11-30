@@ -27,8 +27,9 @@ export interface TileTabsView {
   /** The active tab's controls and identity, by its key and the cell it is in. */
   controlsOf?(key: string, cell: string): ReactNode;
   identityOf?(key: string): ReactNode;
-  /** A tab's menu items, by its key: ⋯ shows the active tab's, a right-click any tab's. */
-  menuOf?(key: string): ReactNode;
+  /** A tab's menu items, by its key and its cell: a right-click on any tab shows its own, and ⋯
+   *  shows the active tab's unless the cell has a tile menu. */
+  menuOf?(key: string, cell: string): ReactNode;
   /** The focused tile's cell: its frames draw the focus edge (`styles/tile-focus.css`). */
   focused?: string | null;
   /** The tiles' drag, pressed on a tab of `cell` (its key) or on its bar's empty part (null). */
@@ -102,7 +103,7 @@ function CellFrame({
         onNewTab={onNewTab && (() => onNewTab(cell))}
         controls={view.controlsOf?.(tabs.active, cell)}
         identity={view.identityOf?.(tabs.active)}
-        menuOf={view.menuOf && ((key) => view.menuOf?.(key))}
+        menuOf={view.menuOf && ((key) => view.menuOf?.(key, cell))}
         idsOf={(key) => ({ tab: tabIdOf(tileKey, key), panel: panelIdOf(key) })}
         onDragPress={onDragPress && ((e, key) => onDragPress(cell, key, e))}
         dropGap={dropGap}
