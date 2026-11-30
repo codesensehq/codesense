@@ -264,8 +264,13 @@ pub(crate) fn entry(
     let declared = text.is_some();
     let (declaration, reason) = match text.map(|text| text.and_then(|text| parse(&text))) {
         None => (None, None),
-        Some(Ok(declaration)) => {
+        Some(Ok(mut declaration)) => {
             let reason = validate(&declaration, org, team, &view, agents);
+            // An invalid declaration's own views are not handed out either: one may lead out
+            // of the folder.
+            if Option::is_some(&reason) {
+                declaration.views = TeamViews::default();
+            }
             (Some(declaration), reason)
         }
         Some(Err(reason)) => (None, Some(reason)),

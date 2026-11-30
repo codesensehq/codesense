@@ -162,6 +162,30 @@ fn invalid_declarations_keep_their_reason() {
 }
 
 #[test]
+fn an_invalid_declaration_lists_no_escaping_view() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    declare(
+        &f,
+        "child",
+        "title: Child\nhandles: [story]\nlead:\n  agent: reader\nviews:\n  story_page: ../other/x.md\n  lead: [pipeline]\n",
+    );
+    let entries = read_all(&f);
+    let child = team(&entries, "child");
+    assert!(!child.valid);
+    assert_eq!(
+        child.reason.as_deref(),
+        Some("view story_page leaves the team folder: ../other/x.md")
+    );
+    let declaration = child.declaration.as_ref().unwrap();
+    assert_eq!(declaration.views, TeamViews::default());
+    assert_eq!(child.views, TeamViews::default());
+    let wire = serde_json::to_value(child).unwrap();
+    assert_eq!(wire["declaration"]["views"], json!({}));
+    assert_eq!(wire["declaration"]["title"], "Child");
+}
+
+#[test]
 fn an_unreadable_declaration_is_invalid_with_why() {
     let f = Fixture::new();
     f.agent("child", "reader");
