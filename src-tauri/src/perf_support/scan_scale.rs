@@ -550,13 +550,13 @@ fn first_paint(access: &ContentAccess) -> Result<(usize, usize), String> {
 /// its folders (a symlinked one too, as the listing follows it) for that
 /// folder's summary.
 fn listing_reads(dir: &Path) -> usize {
-    let children = children(dir, Walk::Listing);
+    let children = list_children(dir, Walk::Listing);
     children.files.len()
         + children
             .folders
             .iter()
             .chain(&children.linked_folders)
-            .map(|folder| self::children(folder, Walk::Listing).files.len())
+            .map(|folder| list_children(folder, Walk::Listing).files.len())
             .sum::<usize>()
 }
 
@@ -581,7 +581,7 @@ struct Children {
     linked_folders: Vec<PathBuf>,
 }
 
-fn children(dir: &Path, walk: Walk) -> Children {
+fn list_children(dir: &Path, walk: Walk) -> Children {
     let mut children = Children::default();
     let Ok(entries) = fs::read_dir(dir) else {
         return children;
@@ -619,14 +619,14 @@ fn is_pipeline_file(path: &Path) -> bool {
 
 /// Visit each dir under `root` that `walk` reaches, `root` first, with its
 /// children. Symlinked folders are never walked into.
-fn walk(
+fn walk_dirs(
     root: &Path,
     walk: Walk,
     mut visit: impl FnMut(&Path, &Children) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        let children = children(&dir, walk);
+        let children = list_children(&dir, walk);
         visit(&dir, &children)?;
         dirs.extend(children.folders);
     }
@@ -636,7 +636,7 @@ fn walk(
 /// Every md/html file under `root` that `walk` reaches.
 fn pipeline_files(root: &Path, walk: Walk) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let _ = self::walk(root, walk, |_, children| {
+    let _ = walk_dirs(root, walk, |_, children| {
         found.extend(children.files.iter().cloned());
         Ok(())
     });
@@ -656,7 +656,7 @@ fn classify(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 /// child count.
 fn folder_sizes(root: &Path) -> Vec<(String, usize)> {
     let mut sizes = Vec::new();
-    let _ = walk(root, Walk::Listing, |dir, children| {
+    let _ = walk_dirs(root, Walk::Listing, |dir, children| {
         if let Ok(relative) = dir.strip_prefix(root) {
             if !relative.as_os_str().is_empty() {
                 sizes.push((
@@ -692,7 +692,7 @@ fn prepare_copy(root: &Path, copy: &Path) -> Result<PathBuf, String> {
     if fs::read_dir(&copy).map_err(error)?.next().is_some() {
         return Err(format!("--mutate-copy {} is not empty", copy.display()));
     }
-    walk(root, Walk::Scan, |_, children| {
+    walk_dirs(root, Walk::Scan, |_, children| {
         for file in &children.files {
             let relative = file.strip_prefix(root).map_err(|e| e.to_string())?;
             let target = copy.join(relative);
