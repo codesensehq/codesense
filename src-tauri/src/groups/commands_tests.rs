@@ -49,7 +49,11 @@ fn a_deleted_file_reads_as_its_rev_with_no_tree() {
     s.commit("main", 1, Change::Delete).unwrap();
     assert_eq!(
         read(&s, &main_file()),
-        Ok(Some(GroupHead { rev: 2, tree: None }))
+        Ok(Some(GroupHead {
+            rev: 2,
+            tree: None,
+            closed: vec![]
+        }))
     );
     assert_eq!(
         reply(commit(&s, "main", &main_file(), 2, &[place("ws-b")])),
