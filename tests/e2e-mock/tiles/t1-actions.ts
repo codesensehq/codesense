@@ -111,6 +111,15 @@ export const T1_ACTIONS: TileAction[] = [
     },
   },
   {
+    // An agent tile's Chat | CLI flip there and back; over the probes it must disturb no body.
+    name: "⌘I there and back",
+    adds: [],
+    run: async (host) => {
+      await host.press("ControlOrMeta+I");
+      await host.press("ControlOrMeta+I");
+    },
+  },
+  {
     name: "re-seed with equal keys",
     adds: [],
     run: (host) => host.call("reseed").then(() => {}),

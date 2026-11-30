@@ -123,6 +123,8 @@ export async function mountTileHost(
     shown,
     mounted,
     instanceOf,
+    /** Presses `keys` on the page, as the person would. */
+    press: (keys: string) => page.keyboard.press(keys),
     /** Starts recording body and frame nodes the host adds or removes; `take` drains them. */
     watch: async () => {
       await page.evaluate(() => {
