@@ -19,9 +19,21 @@ import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 export const ARCHIVED_ERROR = "workspace archived";
 export const NO_ENGINE_ERROR = "workspace chat engine not installed";
 
-/** Under this height the chat (`.wc`) can't hold the GIF popover above its composer, so the
- *  picker becomes a sheet over the whole chat. It does the same under `TILE_XS_BELOW_PX` wide. */
-export const GIF_POPOVER_MIN_PX = 440;
+/** The kit's popover (chat.css `.cs-gif.gp`): its height and its gap above the composer. */
+const GIF_POPOVER_PX = 292;
+const GIF_POPOVER_GAP_PX = 4;
+/** The room the popover needs above the composer. A chat that leaves less above its composer
+ *  (a short chat, a staged GIF, a long draft, the error row) gets the picker as a sheet over the
+ *  whole chat, as one under `TILE_XS_BELOW_PX` wide does. */
+export const GIF_POPOVER_ROOM_PX = GIF_POPOVER_PX + GIF_POPOVER_GAP_PX;
+
+/** The keyboard-focusable controls inside `root`, in order. */
+const focusables = (root: Element) =>
+  [
+    ...root.querySelectorAll<HTMLElement>(
+      'button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])',
+    ),
+  ].filter((el) => !el.matches(":disabled") && !el.closest("[hidden]"));
 
 export interface WorkspaceChatComposeProps {
   placeholder?: string;
@@ -116,17 +128,18 @@ export function WorkspaceChatCompose({
 
   // The chat's own size, not a tile's size class: the overlay sizes itself, and a body outside
   // the tiling has no size context.
+  // The composer's own height counts too: the popover opens above it.
   useEffect(() => {
-    const wc = formRef.current?.closest<HTMLElement>(".wc");
-    if (!wc || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver((entries) => {
-      const box = entries[entries.length - 1]?.contentRect;
-      if (!box) return;
-      const narrow = box.width < TILE_XS_BELOW_PX;
-      const sheet = narrow || box.height < GIF_POPOVER_MIN_PX;
+    const formEl = formRef.current;
+    const wc = formEl?.closest<HTMLElement>(".wc");
+    if (!formEl || !wc || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const narrow = wc.clientWidth < TILE_XS_BELOW_PX;
+      const sheet = narrow || wc.clientHeight - formEl.offsetHeight < GIF_POPOVER_ROOM_PX;
       setForm((f) => (f.narrow === narrow && f.sheet === sheet ? f : { narrow, sheet }));
     });
     observer.observe(wc);
+    observer.observe(formEl);
     return () => observer.disconnect();
   }, []);
   useEffect(() => {
@@ -135,6 +148,35 @@ export function WorkspaceChatCompose({
     wc.setAttribute("data-gif-sheet", "");
     return () => wc.removeAttribute("data-gif-sheet");
   }, [form.sheet]);
+
+  // An open sheet covers the chat: what it hides is inert (the thread, the field and the foot
+  // note), and it is modal, so Tab stays in it. Set and cleared at once, not after a render, so
+  // a close's focus return reaches the textarea. What was marked is held, so the clear needs no
+  // ref: on unmount the form's is already gone.
+  const sheetModal = useRef<{ inert: Element[]; dialog: Element | null } | null>(null);
+  const setSheetModal = useCallback((on: boolean) => {
+    const held = sheetModal.current;
+    if (!on) {
+      if (!held) return;
+      sheetModal.current = null;
+      for (const el of held.inert) el.removeAttribute("inert");
+      held.dialog?.removeAttribute("aria-modal");
+      return;
+    }
+    const formEl = formRef.current;
+    const wc = formEl?.closest<HTMLElement>(".wc");
+    if (held || !formEl || !wc) return;
+    const inert = [
+      ...[...wc.children].filter((el) => el !== formEl),
+      ...formEl.querySelectorAll(".wc-compose__field"),
+    ];
+    for (const el of inert) el.setAttribute("inert", "");
+    const dialog = anchorRef.current?.querySelector(".cs-gif.gp") ?? null;
+    dialog?.setAttribute("aria-modal", "true");
+    sheetModal.current = { inert, dialog };
+  }, []);
+  useEffect(() => setSheetModal(form.sheet && pickerOpen), [form.sheet, pickerOpen, setSheetModal]);
+  useEffect(() => () => setSheetModal(false), [setSheetModal]);
 
   const teamOrg = gifTeam?.org;
   const teamName = gifTeam?.team;
@@ -155,6 +197,7 @@ export function WorkspaceChatCompose({
         latest.current.setMedia({ ...pick, team });
       },
       onClose: (reason) => {
+        setSheetModal(false);
         setPickerOpen(false);
         const quiet = quietClose.current;
         quietClose.current = false;
@@ -170,7 +213,7 @@ export function WorkspaceChatCompose({
       quietClose.current = false;
       if (pickerRef.current === picker) pickerRef.current = null;
     };
-  }, [teamOrg, teamName, gifAdapter]);
+  }, [teamOrg, teamName, gifAdapter, setSheetModal]);
 
   useEffect(() => {
     if (visible || !pickerRef.current?.isOpen()) return;
@@ -251,7 +294,28 @@ export function WorkspaceChatCompose({
         void handleSend();
       }}
     >
-      {gifTeam && <div ref={anchorRef} className="wc-gif-anchor" />}
+      {gifTeam && (
+        <div
+          ref={anchorRef}
+          className="wc-gif-anchor"
+          onKeyDown={(e) => {
+            // In the sheet, Tab wraps inside the picker.
+            if (e.key !== "Tab" || !sheetModal.current) return;
+            const dialog = anchorRef.current?.querySelector(".cs-gif.gp");
+            const items = dialog ? focusables(dialog) : [];
+            if (!items.length) return;
+            const first = items[0];
+            const last = items[items.length - 1];
+            if (e.shiftKey && document.activeElement === first) {
+              e.preventDefault();
+              last.focus();
+            } else if (!e.shiftKey && document.activeElement === last) {
+              e.preventDefault();
+              first.focus();
+            }
+          }}
+        />
+      )}
       <div className="wc-compose__field">
         <div className="wc-compose__who">
           posting as <b>{displayName}</b>
@@ -279,6 +343,12 @@ export function WorkspaceChatCompose({
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
         />
+        {errorMessage && (
+          <div className="wc-compose__error" role="alert">
+            <AlertIcon />
+            <span>{errorMessage}</span>
+          </div>
+        )}
         <div className="wc-compose__foot">
           {gifTeam && (
             <button
@@ -323,11 +393,6 @@ export function WorkspaceChatCompose({
               </>
             )}
           </span>
-          {errorMessage && (
-            <span className="wc-compose__error" role="alert">
-              {errorMessage}
-            </span>
-          )}
           <button
             type="submit"
             className="wc-compose__send"
@@ -347,9 +412,18 @@ function GifIcon(): React.JSX.Element {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
       <rect x="2" y="5" width="20" height="14" rx="2.5" />
-      <text x="12" y="15" textAnchor="middle">
+      <text x="12" y="15.6" textAnchor="middle">
         GIF
       </text>
+    </svg>
+  );
+}
+
+function AlertIcon(): React.JSX.Element {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+      <path d="M8 1.75 14.5 13.5h-13L8 1.75Z" strokeLinejoin="round" />
+      <path d="M8 6v3.5M8 11.4v.1" strokeLinecap="round" />
     </svg>
   );
 }

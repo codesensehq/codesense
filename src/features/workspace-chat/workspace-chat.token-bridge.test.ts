@@ -2,9 +2,10 @@
 /**
  * The kit's GIF picker and stage run in the app with styles:false, so every `--cs-*` token their
  * `.cs-gif` rules read must resolve here: defined by the app's theme tokens or mapped on
- * `.wc-compose`. A new token in the kit, or a removed mapping, fails this.
+ * `.wc-compose`. A new token in the kit, or a removed mapping, fails this. The chat's own `--wc-*`
+ * tokens must resolve too: each read is declared, and none wraps a full-colour token in hsl().
  */
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { TOKEN_SOURCES } from "@/features/dashboard/components/doc-theme";
@@ -63,6 +64,45 @@ describe("the composer's --cs-* token bridge", () => {
 
   it("uses no literal colour", () => {
     for (const [token, value] of bridge)
+      expect(value, token).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl\(/i);
+  });
+});
+
+/** Every file under `dir` (relative to the repo) ending in one of `exts`. */
+const files = (dir: string, exts: string[]): string[] =>
+  readdirSync(join(process.cwd(), dir), { recursive: true, encoding: "utf8" })
+    .filter((f) => exts.some((e) => f.endsWith(e)))
+    .map((f) => join(dir, f));
+
+describe("the chat's --wc-* tokens", () => {
+  const inboxCss = read("src/features/inbox/inbox.css");
+  const css = [chatAppCss, inboxCss];
+  // The message row sets the identity tokens inline, as `["--wc-role" as string]`.
+  const inline = read("src/features/workspace-chat/components/workspace-chat-message-row.tsx");
+  const wcDeclared = new Set([
+    ...css.flatMap((c) => [...c.matchAll(/(--wc-[\w-]+)\s*:/g)].map((m) => m[1])),
+    ...[...inline.matchAll(/\["(--wc-[\w-]+)"/g)].map((m) => m[1]),
+  ]);
+
+  it("declares every one read with no fallback", () => {
+    const read = new Set(
+      css.flatMap((c) => [...c.matchAll(/var\((--wc-[\w-]+)\s*\)/g)].map((m) => m[1])),
+    );
+    expect(read.size).toBeGreaterThan(10);
+    expect([...read].filter((t) => !wcDeclared.has(t))).toEqual([]);
+  });
+
+  it("wraps no token in hsl() anywhere in src: the app's colour tokens are full colours", () => {
+    const hits = files("src", [".css", ".ts", ".tsx"])
+      .filter((f) => !f.endsWith("token-bridge.test.ts"))
+      .filter((f) => read(f).includes("hsl(var("));
+    expect(hits).toEqual([]);
+  });
+
+  it("reads the warning from the app's warning text token, with no literal colour", () => {
+    const wc = block(chatAppCss, ".wc");
+    expect(wc.get("--wc-warning")).toBe("var(--cs-warning-text)");
+    for (const [token, value] of wc)
       expect(value, token).not.toMatch(/#[0-9a-f]{3,8}\b|rgb|hsl\(/i);
   });
 });

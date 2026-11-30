@@ -2,6 +2,8 @@
 /**
  * The composer's GIF button, picker and stage, with the real kit picker and a fake adapter.
  */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { StrictMode, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@/test-utils";
@@ -11,7 +13,7 @@ import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 import type { GifAdapter } from "../lib/gif-act";
 import {
   ARCHIVED_ERROR,
-  GIF_POPOVER_MIN_PX,
+  GIF_POPOVER_ROOM_PX,
   WorkspaceChatCompose,
   type WorkspaceChatComposeProps,
 } from "./workspace-chat-compose";
@@ -61,22 +63,29 @@ const staged = (alt = "Ship it"): DraftGif => ({
   team: TEAM,
 });
 
-type Props = Partial<WorkspaceChatComposeProps> & { initialMedia?: DraftGif | null };
-function Harness({ initialMedia = null, ...props }: Props) {
+type Props = Partial<WorkspaceChatComposeProps> & {
+  initialMedia?: DraftGif | null;
+  /** False: the chat stays and only its composer goes (as the archive banner replaces it). */
+  composer?: boolean;
+};
+function Harness({ initialMedia = null, composer = true, ...props }: Props) {
   const [text, setText] = useState("");
   const [media, setMedia] = useState<DraftGif | null>(initialMedia);
   return (
     <section className="wc">
-      <WorkspaceChatCompose
-        draft={{ text, setText, media, setMedia }}
-        displayName="Ada"
-        sending={false}
-        error={null}
-        onDismissError={() => {}}
-        onSend={async () => {}}
-        gifTeam={TEAM}
-        {...props}
-      />
+      <div data-testid="thread" />
+      {composer && (
+        <WorkspaceChatCompose
+          draft={{ text, setText, media, setMedia }}
+          displayName="Ada"
+          sending={false}
+          error={null}
+          onDismissError={() => {}}
+          onSend={async () => {}}
+          gifTeam={TEAM}
+          {...props}
+        />
+      )}
     </section>
   );
 }
@@ -389,25 +398,187 @@ describe("tile forms", () => {
       },
     );
   });
-  afterEach(() => vi.unstubAllGlobals());
-  const resize = (width: number, height: number) =>
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    delete (HTMLFormElement.prototype as { offsetHeight?: number }).offsetHeight;
+  });
+  /** The chat at `width` × `height` with a composer `formHeight` tall, then the observers. */
+  const resize = (width: number, height: number, formHeight = 120) =>
     act(() => {
-      for (const o of observers)
-        o.cb(
-          [{ contentRect: { width, height } } as unknown as ResizeObserverEntry],
-          {} as ResizeObserver,
-        );
+      const wc = document.querySelector(".wc")!;
+      Object.defineProperty(wc, "clientWidth", { configurable: true, value: width });
+      Object.defineProperty(wc, "clientHeight", { configurable: true, value: height });
+      // A form is a proxy in jsdom: its height is stubbed on the prototype.
+      Object.defineProperty(HTMLFormElement.prototype, "offsetHeight", {
+        configurable: true,
+        get: () => formHeight,
+      });
+      for (const o of observers) o.cb([], {} as ResizeObserver);
     });
 
-  it("measures its own .wc", () => {
+  it("measures its own .wc and the composer", () => {
     render(<Harness gifAdapter={fakeAdapter().factory} />);
     expect(observers.map((o) => o.el)).toContain(document.querySelector(".wc"));
+    expect(observers.map((o) => o.el)).toContain(document.querySelector(".wc-compose"));
   });
 
   it.each([
-    [GIF_POPOVER_MIN_PX + 20, GIF_POPOVER_MIN_PX + 20, false, false],
-    [GIF_POPOVER_MIN_PX + 100, GIF_POPOVER_MIN_PX - 1, true, false],
-    [TILE_XS_BELOW_PX - 1, GIF_POPOVER_MIN_PX + 100, true, true],
+    [600 - GIF_POPOVER_ROOM_PX, false],
+    [600 - GIF_POPOVER_ROOM_PX + 1, true],
+  ])(
+    "is a sheet when the composer leaves under the popover's room above it (composer %d px: %s)",
+    (formHeight, sheet) => {
+      render(<Harness gifAdapter={fakeAdapter().factory} />);
+      resize(540, 600, formHeight);
+      expect(document.querySelector(".wc")!.hasAttribute("data-gif-sheet")).toBe(sheet);
+    },
+  );
+
+  it("the popover's room is chat.css's .gp height plus its gap", () => {
+    const css = readFileSync(
+      resolve(__dirname, "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css"),
+      "utf8",
+    );
+    const gp = /\.cs-gif\.gp\{([^}]*)\}/.exec(css)![1];
+    const height = Number(/(?:^|;)height:(\d+)px/.exec(gp)![1]);
+    const gap = Number(/bottom:calc\(100% \+ (\d+)px\)/.exec(gp)![1]);
+    expect(GIF_POPOVER_ROOM_PX).toBe(height + gap);
+  });
+
+  /** The picker open as a sheet, with what it covers inert. */
+  async function openSheet() {
+    resize(540, 300);
+    fireEvent.click(gifButton());
+    await settle();
+    expect(document.querySelector(".wc-compose__field")!.hasAttribute("inert")).toBe(true);
+  }
+  /** Nothing is left inert or modal. */
+  function released() {
+    expect(document.querySelectorAll("[inert]")).toHaveLength(0);
+    expect(document.querySelectorAll("[aria-modal]")).toHaveLength(0);
+  }
+
+  it("an open sheet makes what it covers inert, is modal, and wraps Tab inside the picker", async () => {
+    const w = fakeAdapter();
+    render(<Harness gifAdapter={w.factory} />);
+    resize(540, 300);
+    const field = document.querySelector(".wc-compose__field")!;
+    const thread = screen.getByTestId("thread");
+    expect(field.hasAttribute("inert")).toBe(false);
+    fireEvent.click(gifButton());
+    await settle();
+    expect(field.hasAttribute("inert")).toBe(true);
+    expect(thread.hasAttribute("inert")).toBe(true);
+    expect(picker().getAttribute("aria-modal")).toBe("true");
+    const items = [...picker().querySelectorAll<HTMLElement>("button, input")].filter(
+      (el) => !el.matches(":disabled") && !el.closest("[hidden]"),
+    );
+    const [first, last] = [items[0], items[items.length - 1]];
+    last.focus();
+    fireEvent.keyDown(last, { key: "Tab" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.keyDown(first, { key: "Tab", shiftKey: true });
+    expect(document.activeElement).toBe(last);
+    fireEvent.keyDown(searchInput(), { key: "Escape" });
+    released();
+    expect(document.activeElement).toBe(textarea());
+  });
+
+  it.each([
+    ["×", () => fireEvent.click(picker().querySelector(".gp-close")!)],
+    ["the GIF button", () => fireEvent.click(gifButton())],
+    ["an outside click", () => fireEvent.pointerDown(document.body)],
+  ])("closing the sheet with %s releases the chat", async (_, close) => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await openSheet();
+    close();
+    expect(picker().hidden).toBe(true);
+    released();
+  });
+
+  it("Not now on the consent sheet releases the chat", async () => {
+    const adapter = fakeAdapter().factory();
+    adapter.uiState = () => ({ consent: {} });
+    render(<Harness gifAdapter={() => adapter} />);
+    await openSheet();
+    fireEvent.click(
+      [...picker().querySelectorAll("button")].find((b) => b.textContent === "Not now")!,
+    );
+    released();
+  });
+
+  it("a pick from the sheet releases the chat", async () => {
+    const w = fakeAdapter();
+    render(<Harness gifAdapter={w.factory} />);
+    resize(540, 300);
+    await openAndPick(w);
+    released();
+    expect(document.activeElement).toBe(document.querySelector(".gs-in"));
+  });
+
+  it("the host hiding releases the chat", async () => {
+    const w = fakeAdapter();
+    const view = render(<Harness gifAdapter={w.factory} />);
+    await openSheet();
+    view.rerender(<Harness gifAdapter={w.factory} visible={false} />);
+    released();
+  });
+
+  it("the composer unmounting releases the chat it leaves behind", async () => {
+    const w = fakeAdapter();
+    const view = render(<Harness gifAdapter={w.factory} />);
+    await openSheet();
+    view.rerender(<Harness gifAdapter={w.factory} composer={false} />);
+    expect(screen.getByTestId("thread")).toBeInTheDocument();
+    released();
+  });
+
+  it("a team change remounts the picker closed and releases the chat", async () => {
+    const w = fakeAdapter();
+    const view = render(<Harness gifAdapter={w.factory} />);
+    await openSheet();
+    view.rerender(<Harness gifAdapter={w.factory} gifTeam={{ org: "beta", team: "web" }} />);
+    expect(pickers()).toHaveLength(1);
+    expect(picker().hidden).toBe(true);
+    released();
+    expect(gifButton()).toHaveAttribute("aria-expanded", "false");
+  });
+
+  it("growing from a sheet to a popover while open releases the chat, and back", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await openSheet();
+    resize(540, 600);
+    expect(picker().hidden).toBe(false);
+    released();
+    resize(540, 300);
+    expect(screen.getByTestId("thread").hasAttribute("inert")).toBe(true);
+    expect(picker().getAttribute("aria-modal")).toBe("true");
+  });
+
+  it("under StrictMode, an open sheet is modal once and closes clean", async () => {
+    render(
+      <StrictMode>
+        <Harness gifAdapter={fakeAdapter().factory} />
+      </StrictMode>,
+    );
+    await openSheet();
+    expect(picker().getAttribute("aria-modal")).toBe("true");
+    fireEvent.keyDown(searchInput(), { key: "Escape" });
+    released();
+  });
+
+  it("a popover is neither modal nor makes the chat inert", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    resize(540, 600);
+    fireEvent.click(gifButton());
+    await settle();
+    released();
+  });
+
+  it.each([
+    [540, 600, false, false],
+    [540, 120 + GIF_POPOVER_ROOM_PX - 1, true, false],
+    [TILE_XS_BELOW_PX - 1, 600, true, true],
   ])("at %d × %d: sheet %s, narrow %s", (width, height, sheet, narrow) => {
     render(<Harness gifAdapter={fakeAdapter().factory} />);
     resize(width, height);
