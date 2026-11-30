@@ -515,12 +515,12 @@ mod split {
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::{fresh_cache, json, mixed, write, STORY};
+    use super::{fresh_cache, is_cached, json, mixed, seams, stamp, write, STORY};
     use crate::commands::pipeline_scanner::scan_cache::{ScanSession, SharedScanParseCache};
     use crate::commands::pipeline_scanner::walk_oracle::oracle_walk_dir;
     use crate::commands::pipeline_scanner::{
-        default_summary_headings, scan_dir, scan_outcome, DerivedPipelineTree,
-        MetadataValidityConfig, ScanStats,
+        default_summary_headings, scan_dir, scan_outcome, walk, DerivedPipelineTree,
+        MetadataValidityConfig, PhaseAccum, ScanStats,
     };
     use crate::context_repo::caller_scope::CallerScope;
     use crate::install::frontmatter_cache::FrontmatterCache;
@@ -589,13 +589,12 @@ mod split {
         root: &Path,
         scan: &Scan,
         cache: Option<&SharedScanParseCache>,
+        deadline: Option<Instant>,
     ) -> (Result<DerivedPipelineTree, String>, Counters) {
         let stats = ScanStats {
             view: crate::context_repo::inheritance::view_for_content(root),
             caller: scan.caller.clone(),
-            deadline: scan
-                .deadline
-                .then(|| Instant::now() + Duration::from_secs(600)),
+            deadline,
             scan: cache.map(|cache| ScanSession::new(Arc::clone(cache), true)),
             ..ScanStats::new()
         };
@@ -653,8 +652,12 @@ mod split {
     /// Scan `root` with the oracle, then with the split, each with its own
     /// scan cache, and assert they agree. Returns the split's result.
     fn compare(root: &Path, scan: &Scan, sides: &Sides) -> Result<DerivedPipelineTree, String> {
-        let (oracle, oracle_counts) = run(oracle_walk_dir, root, scan, sides.oracle.as_ref());
-        let (split, split_counts) = run(scan_dir, root, scan, sides.split.as_ref());
+        let deadline = scan
+            .deadline
+            .then(|| Instant::now() + Duration::from_secs(600));
+        let (oracle, oracle_counts) =
+            run(oracle_walk_dir, root, scan, sides.oracle.as_ref(), deadline);
+        let (split, split_counts) = run(scan_dir, root, scan, sides.split.as_ref(), deadline);
         match (&oracle, &split) {
             (Ok(oracle), Ok(split)) => assert_same("tree", &json(oracle), &json(split)),
             (oracle, split) => assert_eq!(
@@ -1088,6 +1091,253 @@ mod split {
                 );
             }
         }
+    }
+    /// The md/html files under `root`, recursively, sorted.
+    fn files_under(root: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// The files under `root` that `cache` holds a parse of.
+    fn kept(cache: &SharedScanParseCache, root: &Path) -> Vec<PathBuf> {
+        files_under(root)
+            .into_iter()
+            .filter(|path| is_cached(cache, path, stamp(path)))
+            .collect()
+    }
+
+    /// In a deadline scan the first failure in the walk's visit order (depth
+    /// first) is the error, as the oracle reports it; a breadth-first order
+    /// would name `b/shallow.md`. A locked dir fails as the oracle's does.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_failure_in_visit_order_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        let deep = root.join("a/x/deep.md");
+        let shallow = root.join("b/shallow.md");
+        write(&deep, &story("F-1"));
+        write(&shallow, &story("F-2"));
+        write(&root.join("a/first.md"), &story("F-0"));
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: true,
+        };
+        {
+            let (Some(_deep), Some(_shallow)) = (lock(&deep), lock(&shallow)) else {
+                return;
+            };
+            let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
+            assert!(error.contains("a/x/deep.md"), "{error}");
+        }
+
+        let locked = root.join("b/locked");
+        write(&locked.join("story.md"), &story("F-3"));
+        let Some(_locked) = lock(&locked) else {
+            return;
+        };
+        let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
+        assert!(error.starts_with("Failed to read directory:"), "{error}");
+    }
+
+    /// A deadline already past, or a list budget, cuts the walk before any
+    /// read, so nothing is parsed or kept. A read budget k cuts `resolve`
+    /// after exactly the k parses the oracle makes and keeps.
+    #[test]
+    fn a_cut_in_the_walk_keeps_nothing_and_a_cut_in_resolve_keeps_k() {
+        let m = mixed();
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: true,
+        };
+        let timed_out =
+            |result: Result<DerivedPipelineTree, String>| result.unwrap_err().contains("timed out");
+
+        let sides = Sides::cached();
+        let past = Some(Instant::now());
+        let (oracle, oracle_counts) =
+            run(oracle_walk_dir, &m.own, &scan, sides.oracle.as_ref(), past);
+        let (split, split_counts) = run(scan_dir, &m.own, &scan, sides.split.as_ref(), past);
+        assert!(timed_out(oracle) && timed_out(split));
+        assert_eq!(oracle_counts, split_counts);
+        assert_eq!((split_counts.hits, split_counts.inline), (0, 0));
+        assert!(kept(sides.split.as_ref().unwrap(), &m.own).is_empty());
+
+        let cache = fresh_cache();
+        seams::set_list_budget(Some(1));
+        let (cut, counts) = run(scan_dir, &m.own, &scan, Some(&cache), None);
+        seams::set_list_budget(None);
+        assert!(timed_out(cut), "the list budget cut the walk");
+        assert_eq!((counts.hits, counts.inline), (0, 0));
+        assert!(kept(&cache, &m.own).is_empty());
+
+        for k in [1, 5, 9] {
+            let sides = Sides::cached();
+            let deadline = Some(Instant::now() + Duration::from_secs(600));
+            seams::set_read_budget(Some(k));
+            let (oracle, oracle_counts) = run(
+                oracle_walk_dir,
+                &m.own,
+                &scan,
+                sides.oracle.as_ref(),
+                deadline,
+            );
+            let (split, split_counts) =
+                run(scan_dir, &m.own, &scan, sides.split.as_ref(), deadline);
+            seams::set_read_budget(None);
+            assert!(timed_out(oracle) && timed_out(split), "k = {k}");
+            assert_eq!(oracle_counts, split_counts, "k = {k}");
+            assert_eq!(split_counts.inline, k);
+            let oracle_kept = kept(sides.oracle.as_ref().unwrap(), &m.own);
+            assert_eq!(oracle_kept.len(), k, "k = {k}");
+            assert_eq!(oracle_kept, kept(sides.split.as_ref().unwrap(), &m.own));
+        }
+    }
+
+    /// The build pass names no I/O: no file system call, no cache lookup and
+    /// no failure bookkeeping.
+    #[test]
+    fn build_has_no_io() {
+        let build = include_str!("../build.rs");
+        for io in [
+            "std::fs",
+            "fs::",
+            "File",
+            "OpenOptions",
+            "read_dir",
+            "symlink_metadata",
+            ".metadata(",
+            "read_to_string",
+            "canonicalize",
+            "is_file(",
+            "is_dir(",
+            "exists(",
+            "read_path",
+            "entry_is_fresh",
+            "mtime_of",
+            "entry_parse",
+            "main_parse",
+            "record_read_failure",
+            "read_failure",
+        ] {
+            assert!(!build.contains(io), "build.rs names {io}");
+        }
+    }
+
+    /// `dirs` are in breadth-first order, each dir's sub-dirs and files are
+    /// contiguous, and its files are main candidates, then stories, then
+    /// supporting docs. A list budget stops the walk with the rest unlisted.
+    #[test]
+    fn the_listing_is_breadth_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        write(&root.join("README.md"), "# Root\n");
+        write(&root.join("story-10.md"), &story("B-10"));
+        write(&root.join("story-2.md"), &story("B-2"));
+        write(&root.join("shot.png"), "png");
+        write(&root.join("board.excalidraw"), "{}");
+        for dir in ["a/c", "a/d", "b/e"] {
+            write(&root.join(dir).join("note.md"), "# Note\n");
+        }
+        let listing = |budget: Option<usize>| {
+            let stats = ScanStats::new();
+            let mut listing = walk::DirListing::new(&root, String::new(), MAIN_DOC);
+            seams::set_list_budget(budget);
+            walk::walk(&mut listing, &stats);
+            seams::set_list_budget(None);
+            listing
+        };
+
+        let whole = listing(None);
+        let rels: Vec<&str> = whole.dirs.iter().map(|dir| dir.rel.as_str()).collect();
+        assert_eq!(rels, ["", "a", "b", "a/c", "a/d", "b/e"]);
+        assert_eq!(whole.listed as usize, whole.dirs.len());
+        let subdirs: Vec<_> = whole.dirs.iter().map(|dir| dir.subdirs.clone()).collect();
+        assert_eq!(subdirs, [1..3, 3..5, 5..6, 6..6, 6..6, 6..6]);
+        let mut next = 0;
+        for dir in &whole.dirs {
+            assert_eq!(dir.files.start, next, "{}: files follow on", dir.rel);
+            next = dir.files.end;
+        }
+        assert_eq!(next as usize, whole.files.len());
+
+        let root_files = &whole.files[whole.dirs[0].files.start as usize..][..5];
+        let names: Vec<_> = root_files
+            .iter()
+            .map(|file| file.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "README.md",
+                "story-2.md",
+                "story-10.md",
+                "board.excalidraw",
+                "shot.png"
+            ]
+        );
+        let kinds: Vec<_> = root_files.iter().map(|file| file.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                walk::EntryKind::MainCandidate,
+                walk::EntryKind::Story,
+                walk::EntryKind::Story,
+                walk::EntryKind::Supporting,
+                walk::EntryKind::Supporting,
+            ]
+        );
+        assert_eq!(whole.dirs[0].main, Some(whole.dirs[0].files.start));
+
+        let cut = listing(Some(2));
+        assert_eq!(cut.listed, 2);
+        let rels: Vec<&str> = cut.dirs.iter().map(|dir| dir.rel.as_str()).collect();
+        assert_eq!(rels, ["", "a", "b", "a/c", "a/d"]);
+        for dir in &cut.dirs[2..] {
+            assert!(
+                dir.subdirs.is_empty() && dir.files.is_empty(),
+                "{} is unlisted",
+                dir.rel
+            );
+        }
+    }
+
+    /// With the timing gate on, the scan attributes time to each phase:
+    /// listing, read and parse, and build.
+    #[test]
+    fn every_phase_is_timed_when_the_gate_is_on() {
+        let m = mixed();
+        let stats = ScanStats {
+            phase: Some(PhaseAccum::default()),
+            ..ScanStats::new()
+        };
+        scan_dir(
+            &m.own,
+            String::new(),
+            MAIN_DOC,
+            &default_summary_headings(),
+            None,
+            &stats,
+            &MetadataValidityConfig::default(),
+        );
+        let phase = stats.phase.as_ref().unwrap();
+        assert!(phase.walk_ns.get() > 0, "the listing is timed");
+        assert!(phase.read_parse_ns.get() > 0, "the reads are timed");
+        assert!(phase.build_ns.get() > 0, "the build is timed");
     }
 }
 
