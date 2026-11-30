@@ -1435,7 +1435,7 @@ function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
     const org = useOrgStore.getState().orgs.find((o) => o.slug === orgSlug);
     if (!org?.teams.some((t) => t.name === teamName)) return;
     // Dynamic imports avoid the org↔viewer static import cycle.
-    const [{ useViewerStore }, { teamRemovedEverywhere }] = await Promise.all([
+    const [{ useViewerStore }, { recordTeamDeleted, teamRemovedEverywhere }] = await Promise.all([
       import("@/shared/stores/viewer-store"),
       import("@/shared/windows/team-removal"),
     ]);
@@ -1446,6 +1446,8 @@ function forgetDeletedTeam(orgSlug: string, teamName: string): Promise<void> {
     // default cleanup before removing the team from the org store.
     useViewerStore.getState().closeTeam(id);
     warmScopes.forget(id);
+    // Recorded first, so a `removed_team` seq waiting on the store change sees the team gone.
+    recordTeamDeleted(id);
     useOrgStore.getState().removeTeamFromStore(orgSlug, teamName);
     useViewerStore.getState().setMaximized(id, null);
   })().finally(() => deletionsInFlight.delete(id));

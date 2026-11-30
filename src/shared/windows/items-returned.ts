@@ -16,7 +16,8 @@
  *
  * An item's journal seq (`boot-return.ts`) is marked applied once the item is open in
  * `main` (its open returned, now or from the queue) or can never open again (its team was
- * removed, and `main` sees it gone: deleted from its listed org, or its org detached). A
+ * removed, and `main` sees it gone: deleted from its listed org, its org's last team deleted
+ * this session (`team-removal.ts`), or its org detached). A
  * `removed_team` seq that comes before `main`'s own org refresh is held and applied when the
  * refresh shows the team gone. Every other item stays outstanding: the registry re-sends it
  * on each `window_main_state_applied`, and its notice shows once per launch.
@@ -35,6 +36,7 @@ import { windowReturning } from "@/tauri/commands";
 
 import { firstNoticeOf, markSeqApplied } from "./boot-return";
 import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { resetDeletedTeamsForTests, teamWasDeleted } from "./team-removal";
 import type { ItemsReturned } from "./window-slice";
 
 /** The kinds `main` knows. Only a tab has an opener so far; a workspace, tile or notes
@@ -134,6 +136,7 @@ export function resetWaitingItemsForTests(): void {
   removedPending = [];
   stopWatchingRemoved?.();
   stopWatchingRemoved = null;
+  resetDeletedTeamsForTests();
 }
 
 function plural(n: number): string {
@@ -168,8 +171,9 @@ function teamIsGone(key: ItemKey): boolean {
 }
 
 /** Whether `main` sees `key`'s team removed: once discovery is done, its org is not listed
- *  (detached) or lists other teams but not it (deleted). An archived team, an org with no
- *  root and an org with no teams or only archived ones are not removed. */
+ *  (detached), or it does not list the team and either lists others or this session deleted
+ *  the team (an org's last team). An archived team, an org with no root and an org with no
+ *  teams or only archived ones are not removed. */
 function teamWasRemoved(key: ItemKey): boolean {
   const { orgs, discoveryComplete } = useOrgStore.getState();
   if (!discoveryComplete) return false;
@@ -177,7 +181,8 @@ function teamWasRemoved(key: ItemKey): boolean {
   if (teamName === null) return false;
   const org = orgs.find((o) => o.slug === orgSlug);
   if (!org) return true;
-  return org.teams.length > 0 && !org.teams.some((t) => t.name === teamName);
+  if (org.teams.some((t) => t.name === teamName)) return false;
+  return org.teams.length > 0 || teamWasDeleted(key.team);
 }
 
 // `removed_team` seqs whose team `main` still lists, applied once it sees the team removed.

@@ -7,6 +7,9 @@
  * closes the team. A satellite skips the call (the command is main-only; `main`'s call covers
  * it) and closes only its own state for the team.
  *
+ * The deleted teams are recorded for the session (`teamWasDeleted`): an org whose last team
+ * was deleted lists no teams, which alone does not say the team is gone.
+ *
  * Only a deletion comes here. A discovery drop, a profile switch, a logout and archiving a
  * team send nothing; a detached context repo returns its items from the Rust detach itself.
  */
@@ -22,4 +25,21 @@ export async function teamRemovedEverywhere(teams: string[]): Promise<void> {
   } catch (e) {
     logger.warn("windows", `removal of ${teams.join(", ")} in the registry failed: ${String(e)}`);
   }
+}
+
+/** The team keys this session deleted. */
+const deleted = new Set<string>();
+
+/** Records `team` (a team key) as deleted, before it leaves the org store. */
+export function recordTeamDeleted(team: string): void {
+  deleted.add(team);
+}
+
+/** Whether this session deleted `team` (a team key). */
+export function teamWasDeleted(team: string): boolean {
+  return deleted.has(team);
+}
+
+export function resetDeletedTeamsForTests(): void {
+  deleted.clear();
 }
