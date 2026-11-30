@@ -6,7 +6,7 @@
 // `resolveZoneAt`, so what a user sees highlighted and where a drop lands never disagree.
 // ---------------------------------------------------------------------------
 
-import { TILE_FLOOR_PX } from "./size-class";
+import type { Axis, SplitSide } from "./mosaic-tree";
 
 /** A drop side on a tile. `center` never splits: a tab joins the tile there, a tile swaps. */
 export type TileDropSide = "left" | "right" | "top" | "bottom" | "center";
@@ -34,6 +34,14 @@ export const EDGE_BANDS: readonly EdgeBand[] = [
   { side: "top", x: 0.25, y: 0, w: 0.5, h: 0.25 },
   { side: "bottom", x: 0.25, y: 0.75, w: 0.5, h: 0.25 },
 ];
+
+/** The split each edge makes: the new tile goes before or after its target, on that axis. */
+export const EDGE_SPLIT: Readonly<Record<TileEdgeSide, { axis: Axis; side: SplitSide }>> = {
+  left: { axis: "row", side: "before" },
+  right: { axis: "row", side: "after" },
+  top: { axis: "column", side: "before" },
+  bottom: { axis: "column", side: "after" },
+};
 
 /** The centre, the part of a tile no edge band holds: what a drag's centre zone covers. */
 export const CENTRE_BAND: Readonly<Omit<EdgeBand, "side">> = { x: 0.25, y: 0.25, w: 0.5, h: 0.5 };
@@ -73,9 +81,6 @@ export interface DragZoneHit {
 
 export interface DragZoneOptions {
   drag: TileDragKind;
-  /** No left or right split is offered that would leave a tile narrower. Default the 250 px
-   *  floor. */
-  minTilePx?: number;
 }
 
 /** A band's box inside a tile's box. */
@@ -93,7 +98,8 @@ const contains = (r: ZoneRect, p: { x: number; y: number }) =>
 
 /** The band under `point`, or null. The first tile containing the point decides: a point on its
  *  centre or on a side it disables is null, never a neighbour's band. With a drag, the centre is
- *  a zone too, and a left or right split that would put a tile under the floor is not offered. */
+ *  a zone too. Which zones keep the floor is the drag's to say, as disabled sides
+ *  (`dragZoneTiles`). */
 export function resolveZoneAt(
   point: { x: number; y: number },
   tiles: readonly ZoneTile[],
@@ -114,8 +120,6 @@ export function resolveZoneAt(
   const side: TileDropSide | undefined = band?.side ?? (options ? "center" : undefined);
   if (!side || tile.disabledSides?.includes(side)) return null;
   if (!options) return { tileId: tile.id, side: side as TileEdgeSide };
-  const floor = options.minTilePx ?? TILE_FLOOR_PX;
-  if ((side === "left" || side === "right") && tile.rect.width / 2 < floor) return null;
   const action: ZoneAction = side !== "center" ? "split" : options.drag === "tab" ? "join" : "swap";
   return { tileId: tile.id, side, action };
 }

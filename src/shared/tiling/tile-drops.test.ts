@@ -101,13 +101,34 @@ describe("dropAt: a tab on an edge splits off into its own tile", () => {
       expect(dropAt(LAYOUT, tab("b", "b"), { tileId: "b", side })).toBeNull();
   });
 
-  it("splits beside another tile, closing a tile its only tab left", () => {
-    const drop = dropAt(LAYOUT, tab("b", "b"), { tileId: "a", side: "right" })!;
-    expect(drop.closed).toBe("b");
-    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["a", "b", "c"]);
-    const root = drop.layout.tree as Extract<MosaicNode, { kind: "split" }>;
-    expect(root.axis).toBe("row");
-    expect(root.children.map((c) => c.kind)).toEqual(["leaf", "leaf", "leaf"]);
+  it("splits a two-tab tile's tab off beside another tile", () => {
+    const drop = dropAt(LAYOUT, tab("a", "doc"), { tileId: "c", side: "right" })!;
+    expect(drop.cell).toBe("doc");
+    expect(drop.closed).toBeNull();
+    expect(leafWorkspaceIds(drop.layout.tree)).toEqual(["a", "b", "c", "doc"]);
+    expect(tabsOf(drop.layout.cells, "a")).toEqual({ keys: ["a"], active: "a" });
+  });
+
+  it("moves a one-tab tile's tab as its tile: same layout, sizes and all, and no tile closes", () => {
+    for (const zone of [
+      { tileId: "a", side: "right" },
+      { tileId: "a", side: "top" },
+      { tileId: "c", side: "left" },
+    ] as const) {
+      const byTab = dropAt(LAYOUT, tab("b", "b"), zone)!;
+      const byTile = dropAt(LAYOUT, tile("b"), zone)!;
+      expect(byTab, `${zone.tileId} ${zone.side}`).toEqual(byTile);
+      expect(byTab.closed).toBeNull();
+      expect(byTab.cell).toBe("b");
+    }
+  });
+
+  it("refuses a one-tab tile's tab on the edge its tile already holds, as its tile's drag does", () => {
+    // c already sits below b.
+    expect(dropAt(LAYOUT, tab("c", "c"), { tileId: "b", side: "bottom" })).toBeNull();
+    const row: TileLayout = { tree: seedTreeFromFlat(["a", "b", "c"], "row"), cells: new Map() };
+    expect(dropAt(row, tab("c", "c"), { tileId: "b", side: "right" })).toBeNull();
+    expect(dropAt(row, tile("c"), { tileId: "b", side: "right" })).toBeNull();
   });
 });
 
@@ -143,14 +164,15 @@ describe("dropAt: a tile by its tab bar", () => {
 });
 
 describe("dragZoneTiles", () => {
+  // 1500 px at the tree's 60/40: a is 900 px, b and c 600 px, so every split keeps the floor.
   const RECTS = new Map<string, ZoneRect>([
-    ["a", { left: 0, top: 0, width: 600, height: 400 }],
-    ["b", { left: 600, top: 0, width: 600, height: 200 }],
-    ["c", { left: 600, top: 200, width: 600, height: 200 }],
+    ["a", { left: 0, top: 0, width: 900, height: 400 }],
+    ["b", { left: 900, top: 0, width: 600, height: 200 }],
+    ["c", { left: 900, top: 200, width: 600, height: 200 }],
   ]);
   const sidesOf = (source: TileDragSource, blocked?: (tileId: string) => TileDropSide[]) =>
     Object.fromEntries(
-      dragZoneTiles(LAYOUT, source, RECTS, blocked).map((t) => [t.id, t.disabledSides ?? []]),
+      dragZoneTiles(LAYOUT, source, RECTS, { blocked }).map((t) => [t.id, t.disabledSides ?? []]),
     );
 
   it("disables every side of the dragged tile, and the edge a tile already holds", () => {
@@ -179,5 +201,57 @@ describe("dragZoneTiles", () => {
     const rects = new Map(RECTS);
     rects.delete("c");
     expect(dragZoneTiles(LAYOUT, tile("a"), rects).map((t) => t.id)).toEqual(["a", "b"]);
+  });
+
+  it("offers a one-tab tile's tab no edge its tile already holds", () => {
+    expect(sidesOf(tab("c", "c")).b).toEqual(["bottom"]);
+  });
+
+  describe("the 250 px floor, on the layout the drop leaves", () => {
+    // a | (b over c), half and half.
+    const HALVES: TileLayout = {
+      tree: {
+        kind: "split",
+        axis: "row",
+        children: [leaf("a"), { ...COLUMN }],
+        sizes: [50, 50],
+      },
+      cells: cells({ a: { keys: ["a", "doc"] } }),
+    };
+    const rectsAt = (width: number) =>
+      new Map<string, ZoneRect>([
+        ["a", { left: 0, top: 0, width: width / 2, height: 400 }],
+        ["b", { left: width / 2, top: 0, width: width / 2, height: 200 }],
+        ["c", { left: width / 2, top: 200, width: width / 2, height: 200 }],
+      ]);
+    const sides = (source: TileDragSource, width: number, id: string) =>
+      dragZoneTiles(HALVES, source, rectsAt(width)).find((t) => t.id === id)?.disabledSides;
+
+    it("offers a re-dock the target grows into, though the target is drawn narrow", () => {
+      // Tile a leaves, the column fills 800 px, and b splits into two 400 px tiles; b is drawn
+      // 400 px wide before the drop.
+      expect(sides(tile("a"), 800, "b")).not.toContain("left");
+      expect(sides(tile("a"), 450, "b")).toContain("left");
+    });
+
+    it("offers no split that leaves a tile under the floor, and keeps top and bottom", () => {
+      // doc off b's left at 980 px: b's 490 px halve to 245.
+      expect(sides(tab("a", "doc"), 980, "b")).toEqual(expect.arrayContaining(["left", "right"]));
+      expect(sides(tab("a", "doc"), 980, "b")).not.toContain("top");
+      expect(sides(tab("a", "doc"), 980, "b")).not.toContain("bottom");
+      // At 1000 px both halves keep exactly the floor.
+      expect(sides(tab("a", "doc"), 1000, "b")).not.toContain("left");
+    });
+
+    it("never refuses a join: it narrows no tile", () => {
+      expect(sides(tab("a", "doc"), 300, "b")).not.toContain("center");
+    });
+
+    it("measures the floor at the width it is given over the rects' span", () => {
+      const disabled = dragZoneTiles(HALVES, tab("a", "doc"), rectsAt(1000), {
+        width: 980,
+      }).find((t) => t.id === "b")?.disabledSides;
+      expect(disabled).toContain("left");
+    });
   });
 });

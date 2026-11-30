@@ -33,6 +33,7 @@ import {
   withCell,
   type CellTabsMap,
 } from "./tile-tabs";
+import { EDGE_SPLIT, type TileEdgeSide } from "./zones";
 
 /** A workspace's or a group's tiles: the tree and each cell's tabs. */
 export interface TileLayout {
@@ -125,11 +126,12 @@ export function tileNeighbour(
   return best?.id ?? null;
 }
 
-const SPLIT_OF: Record<TileDirection, { axis: Axis; side: SplitSide }> = {
-  left: { axis: "row", side: "before" },
-  right: { axis: "row", side: "after" },
-  up: { axis: "column", side: "before" },
-  down: { axis: "column", side: "after" },
+/** The edge a direction splits toward. */
+const EDGE_OF: Record<TileDirection, TileEdgeSide> = {
+  left: "left",
+  right: "right",
+  up: "top",
+  down: "bottom",
 };
 
 /** `cells` with `cell` holding `tabs`. A cell holding only its own key keeps no entry. */
@@ -181,7 +183,7 @@ export function moveTabToward(
   const taken = takeTab(layout, cell, key);
   if (!taken || (!neighbour && taken.closed)) return null;
   if (neighbour) return joinTaken(taken, key, neighbour);
-  const { axis, side } = SPLIT_OF[direction];
+  const { axis, side } = EDGE_SPLIT[EDGE_OF[direction]];
   return splitTaken(taken, key, taken.source, axis, side);
 }
 

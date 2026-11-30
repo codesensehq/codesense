@@ -161,9 +161,9 @@ A drag passes its kind, `resolveZoneAt(point, tiles, { drag })`, and gets a
 | an edge band                            | `split` that way     | `split` that way                     |
 | the centre, `CENTRE_BAND` (middle half) | `join` (Join as tab) | `swap` (Swap)                        |
 
-A left or right split that would leave a tile under the 250 px floor
-(`minTilePx`, default `TILE_FLOOR_PX`) is not offered. `zoneLabel(zone)` is
-the zone's label: "Split left", "Split up", "Join as tab", "Swap".
+Which zones keep the 250 px floor is the drag's to say, as disabled sides
+(`dragZoneTiles`, below). `zoneLabel(zone)` is the zone's label: "Split left",
+"Split up", "Join as tab", "Swap".
 
 Draw the bands from `EDGE_BANDS` and `CENTRE_BAND`, and resolve the drop with
 `resolveZoneAt`, so the highlighted zone and the drop always agree. The
@@ -176,15 +176,22 @@ those rects.
 `tile-drops.ts` holds what a drop does over a `TileLayout`. Each op is pure and
 returns null when it refuses or moves nothing.
 
-| Op                                               | Does                                                                                                                                          |
-| ------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------- |
-| `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge. |
-| `dragZoneTiles(layout, source, rects, blocked?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, and each side `blocked` names for a tile.                |
+| Op                                               | Does                                                                                                                                                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `dropAt(layout, source, zone)`                   | A tab on a centre joins that tile, shown; on an edge it splits off into its own tile there. A tile swaps on a centre and re-docks on an edge.                                              |
+| `dragZoneTiles(layout, source, rects, options?)` | The tiles for `resolveZoneAt` during a drag: each side `dropAt` refuses is disabled, each side whose drop leaves a tile under the floor, and each side `options.blocked` names for a tile. |
+
+The floor is checked on the layout the drop leaves, with the width solver's
+`underFloor` at the tiles' width (`options.width`, default the width the rects
+span): a tile that leaves first lets its target grow before it splits. A join
+narrows no tile, so the floor never refuses one.
 
 A tab can pull off its own tile's edge only while that tile holds another tab,
-and never joins its own tile; a tile offers nothing to itself. A tab takes the
-same path as the keys' `moveTabToward`: its tile closes when it was the last
-tab, and takes the next tab's name when it was the namesake.
+and never joins its own tile; a tile offers nothing to itself. A one-tab
+tile's tab on an edge is its tile: it moves as the tile does, sizes and all,
+and is refused where its tile would be. Otherwise a tab takes the same path as
+the keys' `moveTabToward`: its tile closes when it was the last tab, and takes
+the next tab's name when it was the namesake.
 
 ## Agent verbs: dispatcher and gesture table
 

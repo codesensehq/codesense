@@ -58,7 +58,7 @@ describe("tiling kit guard", () => {
 
   it("has no cell rule's drop hints: any tab joins any tile", () => {
     const offenders = files.filter(
-      (f) => !isTest(f) && /can't join an agent cell|Drop on an edge to split/.test(read(f)),
+      (f) => !isTest(f) && /can['’]t join an agent cell|drop on an edge to split/i.test(read(f)),
     );
     expect(offenders).toEqual([]);
   });

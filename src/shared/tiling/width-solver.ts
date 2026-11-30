@@ -69,7 +69,7 @@ export function solveWidths(
 }
 
 /** Some leaf is under the floor at its stored share of `width`. */
-function underFloor(node: MosaicNode, width: number): boolean {
+export function underFloor(node: MosaicNode, width: number): boolean {
   if (node.kind === "leaf") return width < TILE_FLOOR_PX;
   const shares = shareOf(node);
   return node.children.some((child, i) =>

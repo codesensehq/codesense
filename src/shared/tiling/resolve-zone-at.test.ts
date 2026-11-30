@@ -115,8 +115,7 @@ describe("EDGE_BANDS parity", () => {
 });
 
 describe("resolveZoneAt for a drag", () => {
-  // A 600×300 tile and a 400×300 one, so every band of either is offered at the 250 px floor
-  // except where a test narrows a tile.
+  // Two 600×300 tiles side by side.
   const WIDE: ZoneTile = { id: "w", rect: { left: 0, top: 0, width: 600, height: 300 } };
   const NEXT: ZoneTile = { id: "n", rect: { left: 600, top: 0, width: 600, height: 300 } };
   const DRAG_TILES = [WIDE, NEXT];
@@ -167,8 +166,7 @@ describe("resolveZoneAt for a drag", () => {
     const rect = { left: 0, top: 0, width: 100, height: 100 };
     expect(bandRect(rect, CENTRE_BAND)).toEqual({ left: 25, top: 25, width: 50, height: 50 });
     const tiles = [{ id: "a", rect }];
-    // A 100 px tile is under any floor; the floor is tested below.
-    const DRAG = { drag: "tab", minTilePx: 0 } as const;
+    const DRAG = { drag: "tab" } as const;
     expect(resolveZoneAt(at(25, 25), tiles, DRAG)?.side).toBe("center");
     expect(resolveZoneAt(at(74.99, 74.99), tiles, DRAG)?.side).toBe("center");
     expect(resolveZoneAt(at(24.99, 50), tiles, DRAG)?.side).toBe("left");
@@ -182,25 +180,6 @@ describe("resolveZoneAt for a drag", () => {
       expect(resolveZoneAt(at(50, 150), tiles, { drag })).toBeNull();
       expect(resolveZoneAt(at(550, 150), tiles, { drag })?.side).toBe("right");
     }
-  });
-
-  it("offers no left or right split that would put a tile under the 250 px floor", () => {
-    // 480 px wide: a split leaves two 240 px tiles.
-    const narrow = { id: "x", rect: { left: 0, top: 0, width: 480, height: 300 } };
-    for (const drag of ["tab", "tile"] as const) {
-      expect(resolveZoneAt(at(20, 150), [narrow], { drag })).toBeNull();
-      expect(resolveZoneAt(at(460, 150), [narrow], { drag })).toBeNull();
-      // Top and bottom keep the width, and the centre changes no width.
-      expect(resolveZoneAt(at(240, 20), [narrow], { drag })?.side).toBe("top");
-      expect(resolveZoneAt(at(240, 280), [narrow], { drag })?.side).toBe("bottom");
-      expect(resolveZoneAt(at(240, 150), [narrow], { drag })?.side).toBe("center");
-    }
-    // Exactly 500 px splits into two tiles at the floor.
-    const atFloor = { id: "f", rect: { left: 0, top: 0, width: 500, height: 300 } };
-    expect(resolveZoneAt(at(20, 150), [atFloor], { drag: "tab" })?.side).toBe("left");
-    expect(resolveZoneAt(at(20, 150), [narrow], { drag: "tab", minTilePx: 200 })?.side).toBe(
-      "left",
-    );
   });
 
   it("reads each zone as the overlay labels it", () => {

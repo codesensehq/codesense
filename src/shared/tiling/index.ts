@@ -40,6 +40,7 @@ export {
 export {
   dragZoneTiles,
   dropAt,
+  type DragZoneTilesOptions,
   type TileDragSource,
   type TileDrop,
   type TileDropZone,
