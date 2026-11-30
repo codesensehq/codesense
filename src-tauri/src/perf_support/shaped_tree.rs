@@ -125,3 +125,64 @@ fn write_file(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
     fs::write(&path, text)?;
     Ok(path)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+
+    /// Every file under `root` as (relative path with `/`, bytes), sorted by path.
+    fn files_under(root: &Path) -> Vec<(String, Vec<u8>)> {
+        let mut files = Vec::new();
+        let mut dirs = vec![root.to_path_buf()];
+        while let Some(dir) = dirs.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                let relative = path.strip_prefix(root).unwrap();
+                let name: Vec<_> = relative
+                    .components()
+                    .map(|c| c.as_os_str().to_str().unwrap().to_owned())
+                    .collect();
+                files.push((name.join("/"), fs::read(&path).unwrap()));
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// SHA-256 over each file's path, a NUL, its byte length in decimal, a NUL
+    /// and its bytes, in path order.
+    fn digest(root: &Path) -> String {
+        let mut hasher = Sha256::new();
+        for (path, bytes) in files_under(root) {
+            hasher.update(path.as_bytes());
+            hasher.update(b"\0");
+            hasher.update(bytes.len().to_string().as_bytes());
+            hasher.update(b"\0");
+            hasher.update(&bytes);
+        }
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    /// `write`'s output is pinned: the digest was taken from `write(root, 1_000)`
+    /// before the mix became configurable.
+    #[test]
+    fn write_keeps_its_output() {
+        let tmp = tempfile::tempdir().unwrap();
+        let tree = ShapedTree::write(tmp.path(), 1_000).unwrap();
+        assert_eq!(tree.stories().len() + tree.docs().len(), 1_000);
+        assert_eq!(files_under(tmp.path()).len(), 1_000);
+        assert_eq!(
+            digest(tmp.path()),
+            "acd11e9e5b41eeaeafae2a6cffb9a7bbacacb8f98e411d324d3e8851ba698452"
+        );
+    }
+}
