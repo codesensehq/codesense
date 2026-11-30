@@ -85,7 +85,7 @@ describe("with the Inbox neither placed nor pinned", () => {
     expect(await screen.findByRole("button", { name: "Inbox, 2 wait on you" })).toBeTruthy();
   });
 
-  it("opens the Inbox's overlay from the title-bar count", async () => {
+  it("carries a pinned Inbox's count on its pin, not in the title bar", async () => {
     backend.pins = [INBOX, NOTES];
     render(
       <>

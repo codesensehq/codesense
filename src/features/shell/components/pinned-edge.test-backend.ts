@@ -20,7 +20,8 @@ export const backend = {
   flag: true,
 };
 
-/** Unread needs-you mail to the person on the 14:02 day, by team. */
+/** Unread mail to the person on the 14:02 day that is not an update (what waits on them), by
+ *  team. */
 export function waitingOn(team: { org: string; team: string }): { count: number } {
   return {
     count: SAMPLE_DAY.inbox.filter(
@@ -28,7 +29,7 @@ export function waitingOn(team: { org: string; team: string }): { count: number 
         card.org === team.org &&
         card.team === team.team &&
         card.to === "human" &&
-        card.kind === "needs-you" &&
+        card.kind !== "update" &&
         !card.read,
     ).length,
   };
