@@ -70,6 +70,7 @@ import {
   moveRowsOf,
   moveTileTab,
   moveWholeTile,
+  pinKeyOf,
   pinTileToEdge,
   splitTileTab,
 } from "./tile-menu-moves";
@@ -338,6 +339,39 @@ describe("the Pinned edge row", () => {
     });
     await pinTileToEdge(TEAM, PLAN);
     expect(hints()).toEqual([{ key: "hint", kind: "info", text: "Pinned plan to the right edge" }]);
+  });
+
+  it("is offered for a one-tab tile only: a tile of more tabs pins nothing", async () => {
+    seed();
+    const pin = vi.fn(async () => "pinned" as const);
+    const row = vi.fn(() => ({ explanation: "", hint: null, full: false }));
+    registerPinEdge({ row, pin });
+    expect(pinKeyOf(TEAM, BOARD)).toBeNull();
+    await expect(pinTileToEdge(TEAM, BOARD)).resolves.toBe(false);
+    expect(row).not.toHaveBeenCalled();
+    expect(pin).not.toHaveBeenCalled();
+    expect(leaves()).toEqual(["w1", BOARD, PLAN]);
+    expect(client.saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("names and pins a one-tab tile's tab, not its cell id, once the first tab has gone", async () => {
+    seed();
+    // The board tile's first tab closed and the rest moved off: its cell keeps the board's id.
+    useTileCellTabs
+      .getState()
+      .update(TEAM, () => new Map([[BOARD, { keys: [NOTES], active: NOTES }]]));
+    const pin = vi.fn(async () => "pinned" as const);
+    const row = vi.fn(() => ({ explanation: "", hint: null, full: false }));
+    registerPinEdge({ row, pin });
+    expect(pinKeyOf(TEAM, BOARD)).toBe(NOTES);
+    await expect(pinTileToEdge(TEAM, BOARD)).resolves.toBe(true);
+    expect(row).toHaveBeenCalledWith(NOTES);
+    expect(pin).toHaveBeenCalledWith(NOTES);
+    expect(leaves()).toEqual(["w1", PLAN]);
+    expect(lastGesture()).toEqual({ op: "close", leafId: BOARD });
+    expect(hints()).toEqual([
+      { key: "hint", kind: "info", text: `Pinned ${tileNameOf(TEAM, NOTES)} to the right edge` },
+    ]);
   });
 
   it("on cancelled, changes and records nothing", async () => {

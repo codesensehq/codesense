@@ -120,5 +120,16 @@ export function needsYouHandlers(
       };
       return snapshot;
     },
+    // The Inbox count's read: the day's unread needs-you cards to the person in one of its teams.
+    // A team the day does not hold reads as the world around it answers.
+    agent_read_needs_you_count: (args) => {
+      const { org, team } = (args.team ?? {}) as { org?: string; team?: string };
+      if (!day.teams.some((t) => t.org === org && t.team === team))
+        return fallback.agent_read_needs_you_count(args);
+      const cards = needsYouRows(day).filter(
+        (row) => row.id.startsWith("inbox:") && row.org === org && row.team === team,
+      );
+      return { count: cards.length };
+    },
   };
 }

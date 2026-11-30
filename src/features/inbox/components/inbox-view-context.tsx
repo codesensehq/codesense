@@ -2,6 +2,7 @@
 import { createContext, useContext } from "react";
 
 import type { InboxTeam } from "@/tauri/commands";
+import type { GifPick } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/gif-picker.js";
 
 import type { ConversationMessage, InboxSource, RoleSummary } from "../api";
 import type { Directory, RoleScope, Self } from "../model";
@@ -26,12 +27,18 @@ export function makeReplyRequest(
 
 const consumed = new WeakSet<ReplyRequest>();
 
+/** A staged GIF on a draft: the whole pick, its alt text as last edited, and the team its search
+ *  used, which is the only team it may be sent under. */
+export type DraftGif = GifPick & { team: InboxTeam };
+
 /** An unsent draft: its text and, when one was chosen, the recipient it was written for. */
 export interface InboxDraft {
   text: string;
   to: string | null;
   inReplyTo: ConversationMessage | null;
   team?: InboxTeam | null;
+  /** A GIF staged with the text (the workspace chat composer). */
+  media?: DraftGif;
 }
 
 /**
@@ -41,7 +48,8 @@ export interface InboxDraft {
  */
 export class DraftStore {
   readonly drafts = new Map<string | null, InboxDraft>();
-  readonly inFlight = new Map<string | null, string>();
+  /** The text, or the whole draft when it carries more than text, of each send on its way. */
+  readonly inFlight = new Map<string | null, string | InboxDraft>();
   private readonly listeners = new Set<(key: string | null) => void>();
   get(key: string | null): InboxDraft | undefined {
     return this.drafts.get(key);

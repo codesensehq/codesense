@@ -179,24 +179,21 @@
     "gesture": "Pin a tile",
     "verb": "tile_move",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "pins-overlays"
+    "pending": true
   },
   {
     "id": "tile.unpin",
     "gesture": "Unpin a tile",
     "verb": "tile_unpin",
     "owner": "pins",
-    "pending": true,
-    "gestureWork": "pins-overlays"
+    "pending": true
   },
   {
     "id": "overlay.open",
     "gesture": "Open an overlay",
     "verb": "tile_focus",
     "owner": "tile-verbs",
-    "pending": true,
-    "gestureWork": "pins-overlays"
+    "pending": true
   },
   {
     "id": "storyWorkspace.open",

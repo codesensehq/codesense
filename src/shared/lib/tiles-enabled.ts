@@ -14,10 +14,14 @@ let boot: Promise<boolean> | null = null;
 
 /** Whether tiles are on this session. */
 export function tilesEnabled(): Promise<boolean> {
-  boot ??= getTilesEnabled().then(
-    (on) => on === true,
-    () => false,
-  );
+  // A call that throws is a failed read too.
+  boot ??= (async () => {
+    try {
+      return (await getTilesEnabled()) === true;
+    } catch {
+      return false;
+    }
+  })();
   return boot;
 }
 
