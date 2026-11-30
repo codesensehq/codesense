@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-30T01:29:50.884Z",
+  "generatedAt": "2026-11-30T08:52:53.483Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 78,
+  "totalCount": 80,
   "groups": [
     {
       "slug": "global",
@@ -356,6 +356,20 @@
           "label": "Move Tab Later in Bar",
           "mac": "⌘⌥⇧.",
           "winLinux": "Ctrl+Alt+Shift+.",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.focus-landmark-next",
+          "label": "Focus Next Region",
+          "mac": "F6",
+          "winLinux": "F6",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.focus-landmark-prev",
+          "label": "Focus Previous Region",
+          "mac": "⇧F6",
+          "winLinux": "Shift+F6",
           "menu": "(not in menu)"
         },
         {

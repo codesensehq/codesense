@@ -76,6 +76,9 @@ import {
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
+import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
+import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -404,6 +407,18 @@ function ActiveTeamHost({
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
   const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
+  // The tiles are the window's `main` and an F6 stop, inert under an open sheet.
+  const landmarkRef = useLandmark("tiles");
+  const label = useViewerStore((s) => tilesLandmarkLabel(s, teamKey));
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => (hostEl ? inertUnderSheets(hostEl) : undefined), [hostEl]);
+  const hostRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      landmarkRef(el);
+      setHostEl(el);
+    },
+    [landmarkRef],
+  );
   const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
@@ -432,6 +447,9 @@ function ActiveTeamHost({
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
     <div
+      ref={hostRef}
+      role="main"
+      aria-label={label}
       data-tile-host-mount=""
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >

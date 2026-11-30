@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The window's F6 stops, in order. A region registers its element while it shows; F6 moves focus
+ * to the next registered stop after the one holding focus, ⇧F6 to the one before, wrapping at the
+ * ends, and a stop no region has registered is skipped. Entering a stop focuses where focus last
+ * was inside it, or else the region itself. The region draws its own role and name.
+ *
+ * Stops can nest (the CLI workspace holds the tiles while it hosts them): the stop holding focus
+ * is the innermost one, and a stop remembers only focus that no stop inside it holds.
+ */
+import { useEffect, useState } from "react";
+
+/** Every F6 stop, in the order F6 visits them. */
+export const LANDMARK_ORDER = [
+  "title-bar",
+  "nav",
+  "workspace-header",
+  "tiles",
+  "dividers",
+  "pinned-edge",
+  "strip",
+  "cli",
+] as const;
+
+export type LandmarkStop = (typeof LANDMARK_ORDER)[number];
+
+const regions = new Map<LandmarkStop, HTMLElement>();
+const lastFocus = new WeakMap<HTMLElement, Element>();
+
+/** Registers `el` as `stop` until the returned unregister is called. */
+export function registerLandmark(stop: LandmarkStop, el: HTMLElement): () => void {
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target;
+    if (target instanceof Element && innermostOf(target) === el) lastFocus.set(el, target);
+  };
+  regions.set(stop, el);
+  el.addEventListener("focusin", onFocusIn);
+  return () => {
+    el.removeEventListener("focusin", onFocusIn);
+    if (regions.get(stop) === el) regions.delete(stop);
+  };
+}
+
+/** A ref that registers its element as `stop` while `present`. */
+export function useLandmark(stop: LandmarkStop, present = true): (el: HTMLElement | null) => void {
+  const [el, setEl] = useState<HTMLElement | null>(null);
+  useEffect(() => (present && el ? registerLandmark(stop, el) : undefined), [stop, el, present]);
+  return setEl;
+}
+
+/** Moves focus to the next stop (`1`) or the previous one (`-1`) from the one holding focus;
+ *  from outside every stop, to the first or the last. False with no stop to go to. */
+export function focusLandmark(step: 1 | -1): boolean {
+  const shown = LANDMARK_ORDER.flatMap((stop) => {
+    const el = regions.get(stop);
+    return el && isShown(el) ? [el] : [];
+  });
+  if (shown.length === 0) return false;
+  const active = document.activeElement;
+  const at = active ? shown.indexOf(innermostOf(active) as HTMLElement) : -1;
+  const from = at < 0 ? (step > 0 ? -1 : shown.length) : at;
+  // A stop that takes no focus (one under `display: none`) is skipped too.
+  for (let i = 1; i <= shown.length; i++) {
+    if (enter(shown[(from + step * i + shown.length * 2) % shown.length])) return true;
+  }
+  return false;
+}
+
+/** The innermost shown stop holding `el`, or null. */
+function innermostOf(el: Element): HTMLElement | null {
+  let inner: HTMLElement | null = null;
+  for (const region of regions.values()) {
+    if (region.contains(el) && isShown(region) && (!inner || inner.contains(region))) {
+      inner = region;
+    }
+  }
+  return inner;
+}
+
+function isShown(el: HTMLElement): boolean {
+  return (
+    el.isConnected &&
+    !el.closest("[inert], [hidden]") &&
+    (typeof el.checkVisibility !== "function" || el.checkVisibility())
+  );
+}
+
+/** Focuses where focus last was in `region`, else `region` itself; false if neither took it. */
+function enter(region: HTMLElement): boolean {
+  const last = lastFocus.get(region);
+  if (last instanceof HTMLElement && region.contains(last) && !last.closest("[inert]")) {
+    last.focus();
+    if (document.activeElement === last) return true;
+  }
+  if (!region.hasAttribute("tabindex")) region.tabIndex = -1;
+  region.focus();
+  return document.activeElement === region;
+}

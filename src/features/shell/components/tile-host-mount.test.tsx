@@ -14,7 +14,9 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
+import { SheetOpen } from "@/shared/lib/open-sheets";
 import { navSolverFolded, setNavSolverFold } from "@/shared/stores/nav-solver-fold";
+import { focusLandmark } from "@/shared/tiling/landmarks";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { FakeObserver, stubTileMeasure, type TestBox } from "@/shared/tiling/tile-host.test-util";
 
@@ -128,6 +130,10 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
 }));
+// The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
+vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
+  tilesLandmarkLabel: () => "Workspace: Core",
+}));
 const orgs = vi.hoisted(() => ({
   list: [
     { slug: "acme", org_root: "/orgs/acme" },
@@ -209,6 +215,19 @@ describe("the tile host mount", () => {
       container.querySelectorAll('[data-tile-body="ws-1"] [data-tile-kind] [data-workspace-of]'),
     ).toHaveLength(1);
     expect(container.querySelectorAll("iframe")).toHaveLength(1);
+  });
+
+  it("is the window's main, named for what it shows, an F6 stop and inert under a sheet", async () => {
+    flag.on = true;
+    const { getByRole } = await mount();
+    const main = getByRole("main", { name: "Workspace: Core" });
+    expect(main.hasAttribute("data-tile-host-mount")).toBe(true);
+    focusLandmark(1);
+    expect(document.activeElement).toBe(main);
+    const sheet = render(<SheetOpen />);
+    expect(main.hasAttribute("inert")).toBe(true);
+    sheet.unmount();
+    expect(main.hasAttribute("inert")).toBe(false);
   });
 
   it("a remount after the boot read draws the host in its first render, never off first", async () => {

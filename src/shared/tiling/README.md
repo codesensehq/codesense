@@ -135,6 +135,16 @@ key twice: keys open since stay where they are.
 `leafRects(tree)` lays the leaves out in the unit square, which is what
 `tileNeighbour` measures.
 
+## Landmarks
+
+`landmarks.ts` holds the window's F6 stops, in `LANDMARK_ORDER`: title bar, nav, workspace
+header, tiles, dividers, pinned edge, strip and CLI workspace. A region registers its element while
+it shows (`useLandmark(stop, ref, present)`) and draws its own role and name. `focusLandmark(1)`
+(F6) moves focus to the next shown stop after the one holding focus, and `focusLandmark(-1)` (⇧F6)
+to the one before, wrapping at the ends; a stop nobody registered, or one inert or hidden, is
+skipped. Entering a stop focuses where focus last was inside it, else the region itself. Stops may
+nest (the CLI workspace holds the tiles while it hosts them): the innermost one holds focus.
+
 ## Drop zones
 
 `EDGE_BANDS` is the one table of drop bands, as fractions of a tile:

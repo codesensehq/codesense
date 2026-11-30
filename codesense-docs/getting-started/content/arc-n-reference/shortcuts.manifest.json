@@ -357,6 +357,20 @@
           "menu": "(not in menu)"
         },
         {
+          "id": "viewer.focus-landmark-next",
+          "label": "Focus Next Region",
+          "mac": "F6",
+          "winLinux": "F6",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.focus-landmark-prev",
+          "label": "Focus Previous Region",
+          "mac": "⇧F6",
+          "winLinux": "Shift+F6",
+          "menu": "(not in menu)"
+        },
+        {
           "id": "viewer.jump-root-workspace",
           "label": "Jump to Root Workspace",
           "mac": "⌘0",

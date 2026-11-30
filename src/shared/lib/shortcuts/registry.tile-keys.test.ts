@@ -2,7 +2,8 @@
 /**
  * The re-pointed keys: with tiles on and a tile focused, ⇧⌘T, ⇧⌘[ ], ⌥⌘1…9 and ⌥⌘+arrows run the
  * tile keys; when a tile key does not handle its key (the flag off, no tile on screen), today's
- * action runs, unchanged.
+ * action runs, unchanged. The new keys (the tab moves, F6 and ⇧F6) are tiles on only; ⌘\ keeps
+ * today's action whatever the flag.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -57,10 +58,14 @@ vi.mock("@/shared/hooks/use-active-workspace-context", async (actual) => ({
     repoPath: null,
   }),
 }));
+const cascade = vi.hoisted(() => ({ revealOrToggleTerminal: vi.fn() }));
 vi.mock("@/features/viewer/lib/focus-cascade", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/focus-cascade")>()),
   focusActiveWorkspaceTerminal: vi.fn(),
+  revealOrToggleTerminal: cascade.revealOrToggleTerminal,
 }));
+const landmarks = vi.hoisted(() => ({ focusLandmark: vi.fn() }));
+vi.mock("@/shared/tiling/landmarks", () => landmarks);
 
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -122,10 +127,34 @@ describe("the new tile keys", () => {
     expect(tile.shiftFocusedTab.mock.calls).toEqual([[-1], [1]]);
   });
 
+  it("F6 and ⇧F6 move focus to the next and the previous region", () => {
+    tile.handles = true;
+    run("viewer.focus-landmark-next");
+    run("viewer.focus-landmark-prev");
+    expect(landmarks.focusLandmark.mock.calls).toEqual([[1], [-1]]);
+  });
+
   it("are not available with the flag off", () => {
     tile.handles = false;
-    for (const id of ["viewer.move-tab-left", "viewer.move-tab-earlier"]) {
+    for (const id of [
+      "viewer.move-tab-left",
+      "viewer.move-tab-earlier",
+      "viewer.focus-landmark-next",
+      "viewer.focus-landmark-prev",
+    ]) {
       expect(SHORTCUT_ACTIONS.find((a) => a.id === id)?.available?.(), id).toBe(false);
     }
+  });
+});
+
+describe("⌘\\", () => {
+  it.each([true, false])("shows or hides the CLI workspace as today (tiles %s)", (on) => {
+    tile.handles = on;
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-terminal");
+    // Not re-bound, and not behind the flag.
+    expect(action?.defaultKeystroke).toBe("CmdOrCtrl+\\");
+    expect(action?.available).toBeUndefined();
+    run("viewer.toggle-terminal");
+    expect(cascade.revealOrToggleTerminal).toHaveBeenCalledWith("acme:default");
   });
 });

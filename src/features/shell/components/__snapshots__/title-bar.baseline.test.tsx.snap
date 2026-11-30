@@ -4,6 +4,7 @@ exports[`the title bar with nothing posted, in the console layout > renders as a
 <div
   class="titlebar-drag flex-shrink-0 flex flex-col border-b border-border bg-background"
   data-testid="title-bar"
+  role="banner"
 >
   <div
     class="@container/titlebar min-h-10 flex items-start"
@@ -56,6 +57,7 @@ exports[`the title bar with nothing posted, in the doc tabs layout > renders as 
 <div
   class="titlebar-drag flex-shrink-0 flex flex-col border-b border-border bg-background"
   data-testid="title-bar"
+  role="banner"
 >
   <div
     class="@container/titlebar min-h-10 flex items-start"
