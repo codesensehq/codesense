@@ -11,6 +11,8 @@ import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { openTab, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { setTileDragView } from "@/features/viewer/lib/tile-drag-state";
+
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
 
@@ -183,6 +185,84 @@ describe("TileTabBar", () => {
   });
 });
 
+describe("TileTabBar under the tiles' drag", () => {
+  const NOTES: TileTab = { key: "doc:acme:core/notes.md", kind: "file", name: "notes.md" };
+  const PLAN: TileTab = { key: "doc:acme:core/plan.md", kind: "file", name: "plan.md" };
+  const wrap = (key: string) =>
+    screen.getByTestId("tile-tab-bar").querySelector<HTMLElement>(`[data-tile-tab="${key}"]`)!;
+  const slid = () =>
+    [
+      ...screen.getByTestId("tile-tab-bar").querySelectorAll<HTMLElement>("[data-tile-tab-slid]"),
+    ].map((el) => el.dataset.tileTab);
+
+  it("hands a press on a tab or the bar's empty part to the drag, and none on its controls", () => {
+    const onDragPress = vi.fn();
+    bar({ tabs: [DOC, NOTES], onDragPress, onNewTab: vi.fn() });
+    fireEvent.pointerDown(screen.getByRole("tab", { name: "notes.md" }), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), NOTES.key);
+    expect(onDragPress).toHaveBeenCalledTimes(1);
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 0 });
+    expect(onDragPress).toHaveBeenLastCalledWith(expect.anything(), null);
+    fireEvent.pointerDown(screen.getByRole("button", { name: "New tab" }), { button: 0 });
+    fireEvent.pointerDown(screen.getByRole("button", { name: "Close team-handbook.md" }), {
+      button: 0,
+    });
+    fireEvent.pointerDown(screen.getByTestId("tile-tab-bar"), { button: 2 });
+    expect(onDragPress).toHaveBeenCalledTimes(2);
+  });
+
+  it("marks the drop gap before a tab, and after the last", () => {
+    const { rerender } = bar({ tabs: [DOC, NOTES], onDragPress: vi.fn(), dropGap: 0 });
+    expect(wrap(DOC.key).className).toContain("border-l-2");
+    expect(wrap(NOTES.key).className).not.toContain("border-l-2");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar
+          tabs={[DOC, NOTES]}
+          activeKey={DOC.key}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+          dropGap={2}
+        />
+      </TooltipProvider>,
+    );
+    expect(wrap(NOTES.key).className).toContain("border-r-2");
+    expect(wrap(DOC.key).className).not.toMatch(/border-[lr]-2/);
+  });
+
+  it("slides the tabs from the gap on aside to open it, and lifts the dragged tab", () => {
+    const props = { tabs: [DOC, NOTES, PLAN], onDragPress: vi.fn(), dragKey: PLAN.key };
+    const { rerender } = bar({ ...props, dropGap: 1 });
+    expect(slid()).toEqual([NOTES.key]);
+    expect(wrap(NOTES.key).style.transform).toBe("translateX(24px)");
+    expect(wrap(PLAN.key).dataset.tileTabLifted).toBe("");
+    expect(wrap(PLAN.key).style.transform).toBe("");
+    const again = (dropGap: number | null) =>
+      rerender(
+        <TooltipProvider>
+          <TileTabBar
+            activeKey={DOC.key}
+            onSelect={vi.fn()}
+            onClose={vi.fn()}
+            {...props}
+            dropGap={dropGap}
+          />
+        </TooltipProvider>,
+      );
+    again(0);
+    expect(slid()).toEqual([DOC.key, NOTES.key]);
+    // Beside its own place the tab moves nowhere, so nothing slides.
+    again(2);
+    expect(slid()).toEqual([]);
+    again(3);
+    expect(slid()).toEqual([]);
+    // The drag over, everything is back.
+    again(null);
+    expect(slid()).toEqual([]);
+    expect(wrap(PLAN.key).dataset.tileTabLifted).toBeUndefined();
+  });
+});
+
 describe("TileTabBar in a narrow tile", () => {
   const tab = (n: number, name = `docs/plans/tab-${n}.md`): TileTab => ({
     key: `doc:acme:core/tab-${n}.md`,
@@ -326,6 +406,52 @@ describe("TileTabFrame in the tile host", () => {
     ]);
     expect(shown.getByRole("tab", { name: SHELL }).getAttribute("aria-selected")).toBe("true");
     expect(body.getAttribute("data-visible")).toBe("false");
+  });
+
+  it("a tab dragged along the bar repaints the bar only: no body renders or remounts", () => {
+    const rendered = vi.fn();
+    const Body = ({ tileKey }: { tileKey: string }) => {
+      rendered(tileKey);
+      return <div data-testid={`counted-${tileKey}`} />;
+    };
+    const cells = openTab(new Map(), DOC.key, SHELL);
+    const view: TileTabsView = {
+      cells,
+      describe: (key) => ({ key, kind: tileKindOf(key) ?? "shell", name: key }),
+      onSelect: vi.fn(),
+      onClose: vi.fn(),
+    };
+    render(
+      <TileTabsContext.Provider value={view}>
+        <TileHost
+          node={leaf(DOC.key)}
+          renderBody={(key) => <Body tileKey={key} />}
+          wrapBody={TileTabFrame}
+          cellTabs={cells}
+          onSizesCommit={vi.fn()}
+        />
+      </TileTabsContext.Provider>,
+    );
+    const body = screen.getByTestId(`counted-${SHELL}`);
+    rendered.mockClear();
+    act(() =>
+      setTileDragView({
+        source: { kind: "tab", cell: DOC.key, key: SHELL },
+        name: SHELL,
+        point: { x: 0, y: 0 },
+        tiles: [],
+        zone: null,
+        gap: { cell: DOC.key, index: 0 },
+      }),
+    );
+    const frame = within(body.closest("[data-tile-frame]") as HTMLElement);
+    expect(
+      frame.getByRole("tab", { name: DOC.key }).closest<HTMLElement>("[data-tile-tab]")!.dataset
+        .tileTabSlid,
+    ).toBe("");
+    act(() => setTileDragView(null));
+    expect(rendered).not.toHaveBeenCalled();
+    expect(screen.getByTestId(`counted-${SHELL}`)).toBe(body);
   });
 
   it("makes each body its tab's panel, labelled by its tab in its own frame", () => {

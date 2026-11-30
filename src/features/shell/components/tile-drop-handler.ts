@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The tiles' one drag, from a press on a tab, on a tab bar's empty part (the tile) or along a
+ * tab's own bar, to its drop. With the tiles flag off nothing starts. The kit's controller
+ * (`tile-drag.ts`) follows the pointer; the zones come from the kit's rule over the tiles as
+ * drawn (`dragZoneTiles`, `resolveZoneAt`), and the drop runs the kit's op (`dropAt`, `moveTab`)
+ * on the layout as it is at the drop.
+ *
+ * While the drag is live it holds the status line and posts the zone under the pointer as the
+ * hint ("Join as tab: board.html"). Nothing is written until the drop. Esc, a lost pointer, the
+ * window losing focus or any change to the layout under the drag (a tile closed, a tab moved by
+ * an agent) cancels it: the hint goes, the status line comes back, nothing moves.
+ *
+ * A drop commits once through `commitTileLayout`, which records one layout undo step, focuses
+ * what moved and posts one status line saying where it went, with Undo for 10 s.
+ */
+import { getTileDragView, setTileDragView } from "@/features/viewer/lib/tile-drag-state";
+import {
+  commitTileLayout,
+  focusTileCell,
+  tileNameOf,
+  undoTileLayout,
+} from "@/features/viewer/lib/tile-key-actions";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
+import {
+  clearStatusLine,
+  holdStatusLine,
+  postStatusLine,
+  releaseStatusLine,
+  STATUS_LINE_HINT_KEY,
+} from "@/shared/stores/status-line-store";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import type { LayoutCause } from "@/shared/tiling/gestures";
+import type { KitOp } from "@/shared/tiling/kit-op";
+import { sameTree } from "@/shared/tiling/layout-undo";
+import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
+import {
+  beginTileDrag,
+  reorderGap,
+  reorderIndex,
+  type DragPoint,
+  type TileDragHandle,
+} from "@/shared/tiling/tile-drag";
+import {
+  dragZoneTiles,
+  dropAt,
+  type TileDragSource,
+  type TileDropZone,
+} from "@/shared/tiling/tile-drops";
+import type { TileLayout } from "@/shared/tiling/tile-keys";
+import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import {
+  EDGE_SPLIT,
+  resolveZoneAt,
+  zoneLabel,
+  type DragZoneHit,
+  type TileDropSide,
+  type ZoneRect,
+  type ZoneTile,
+} from "@/shared/tiling/zones";
+
+/** A press that may become a tile drag. */
+export interface TileDragPress {
+  teamKey: string;
+  source: TileDragSource;
+  pointerId: number;
+  x: number;
+  y: number;
+  /** The tab bar pressed in: a tab moved along it reorders. */
+  bar: HTMLElement | null;
+}
+
+/** The drag now live, so a second press ends the first. */
+let current: TileDragHandle | null = null;
+
+/** `teamKey`'s tiles as they are now. */
+function layoutOf(teamKey: string): TileLayout {
+  return {
+    tree: selectForegroundTileRoot(useViewerStore.getState(), teamKey),
+    cells: cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey),
+  };
+}
+
+/** Each tile's box on screen: a tile's shown frame, a workspace's body. A tile not drawn (a
+ *  rail, a hidden team's) has none. */
+function tileRects(layout: TileLayout): Map<string, ZoneRect> {
+  const rects = new Map<string, ZoneRect>();
+  for (const id of leafWorkspaceIds(layout.tree)) {
+    const cell = CSS.escape(id);
+    const el =
+      queryShown(`[data-tile-body][data-tile-shown="true"] [data-tile-frame="${cell}"]`) ??
+      queryShown(`[data-tile-body="${cell}"][data-tile-shown="true"]`);
+    const r = el?.getBoundingClientRect();
+    if (r && r.width > 0 && r.height > 0)
+      rects.set(id, { left: r.left, top: r.top, width: r.width, height: r.height });
+  }
+  return rects;
+}
+
+/** A workspace leaf's tabs are the workspace's own: a tab joins no workspace. */
+function blockedOf(teamKey: string, source: TileDragSource) {
+  const workspaces = new Set(
+    (useViewerStore.getState().workspaces[teamKey] ?? []).map((w) => w.id),
+  );
+  return (tileId: string): readonly TileDropSide[] =>
+    source.kind === "tab" && workspaces.has(tileId) ? ["center"] : [];
+}
+
+const SIDE_WORD: Record<Exclude<TileDropSide, "center">, string> = {
+  left: "left",
+  right: "right",
+  top: "above",
+  bottom: "below",
+};
+
+/** What the drag holds, by name. */
+function nameOfSource(teamKey: string, layout: TileLayout, source: TileDragSource): string {
+  const key = source.kind === "tab" ? source.key : tabsOf(layout.cells, source.cell).active;
+  return tileNameOf(teamKey, key);
+}
+
+interface BarTab {
+  key: string;
+  left: number;
+  right: number;
+}
+
+/** The tabs a bar draws, in order, and its box. */
+function barTabs(bar: HTMLElement): { rect: DOMRect; tabs: BarTab[] } {
+  const tabs = [...bar.querySelectorAll<HTMLElement>("[data-tile-tab]")].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { key: el.dataset.tileTab ?? "", left: r.left, right: r.right };
+  });
+  return { rect: bar.getBoundingClientRect(), tabs };
+}
+
+const inside = (r: DOMRect, p: DragPoint) =>
+  p.x >= r.left && p.x < r.right && p.y >= r.top && p.y < r.bottom;
+
+/**
+ * Follows `press` as a tile drag. Resolves to the drag's handle, or null with the flag off. A
+ * press that never moves past the threshold is a click and does nothing.
+ */
+export async function startTileDrag(press: TileDragPress): Promise<TileDragHandle | null> {
+  if (!(await tilesEnabled())) return null;
+  current?.cancel();
+  const { teamKey, source } = press;
+  const start = layoutOf(teamKey);
+  const blocked = blockedOf(teamKey, source);
+  const bar = source.kind === "tab" && press.bar ? barTabs(press.bar) : null;
+  const name = nameOfSource(teamKey, start, source);
+  let hint = "";
+  let unsubscribe = () => {};
+  // The tiles as drawn when the drag starts: any layout change under it cancels it.
+  let tiles: ZoneTile[] = [];
+
+  const showHint = (text: string) => {
+    if (text === hint) return;
+    hint = text;
+    postStatusLine({ key: STATUS_LINE_HINT_KEY, kind: "info", text });
+  };
+
+  /** Where `point` drops: a gap in the source's own bar, else a zone. */
+  const targetAt = (point: DragPoint) => {
+    if (bar && source.kind === "tab" && inside(bar.rect, point))
+      return { gap: reorderGap(point.x, bar.tabs), zone: null, tiles: [] };
+    return { gap: null, zone: resolveZoneAt(point, tiles, { drag: source.kind }), tiles };
+  };
+
+  const show = (point: DragPoint) => {
+    const { gap, zone, tiles } = targetAt(point);
+    setTileDragView({
+      source,
+      name,
+      point,
+      tiles,
+      zone,
+      gap: gap === null ? null : { cell: source.cell, index: gap },
+    });
+    if (gap !== null) showHint(`Move ${name} here`);
+    else if (zone) showHint(`${zoneLabel(zone)}: ${tileNameOf(teamKey, zone.tileId)}`);
+    else showHint(`Moving ${name}: Esc cancels`);
+  };
+
+  const end = () => {
+    unsubscribe();
+    if (current === handle) current = null;
+    if (getTileDragView()?.source === source) setTileDragView(null);
+    clearStatusLine(STATUS_LINE_HINT_KEY);
+    releaseStatusLine();
+  };
+
+  const handle = beginTileDrag(
+    { x: press.x, y: press.y, pointerId: press.pointerId },
+    {
+      onStart: (point) => {
+        holdStatusLine();
+        tiles = dragZoneTiles(start, source, tileRects(start), { blocked });
+        // Any change to the layout under the drag ends it: what it shows is no longer there. A
+        // save that rebuilds the same tree is no change.
+        const offViewer = useViewerStore.subscribe((s) => {
+          if (!sameTree(selectForegroundTileRoot(s, teamKey), start.tree)) handle.cancel();
+        });
+        const offCells = useTileCellTabs.subscribe((s) => {
+          if (cellsOfTeam(s.byTeam, teamKey) !== start.cells) handle.cancel();
+        });
+        unsubscribe = () => {
+          offViewer();
+          offCells();
+        };
+        show(point);
+      },
+      onMove: show,
+      onDrop: (point) => {
+        const { gap, zone } = targetAt(point);
+        end();
+        if (gap !== null && source.kind === "tab" && bar) reorder(press, bar.tabs, gap, name);
+        else if (zone) drop(teamKey, source, zone, name);
+      },
+      onCancel: end,
+    },
+  );
+  current = handle;
+  return handle;
+}
+
+/** Ends the live drag, if any, as a cancel: for a tile closed or a team switched under it. */
+export function cancelTileDrag(): void {
+  current?.cancel();
+}
+
+/** Posts what a drop did, with Undo for 10 s. */
+function announce(teamKey: string, text: string): void {
+  postStatusLine({
+    kind: "undo",
+    text,
+    action: { label: "Undo", run: () => void undoTileLayout(teamKey) },
+  });
+}
+
+/** A tab dropped in a gap of its own bar. */
+function reorder(press: TileDragPress, shown: readonly BarTab[], gap: number, name: string) {
+  const { teamKey, source } = press;
+  if (source.kind !== "tab") return;
+  const layout = layoutOf(teamKey);
+  const { keys } = tabsOf(layout.cells, source.cell);
+  // The gap is among the tabs the bar draws; a bar folding tabs into +N draws fewer, so the gap
+  // after the last drawn tab is right after it, before the folded ones.
+  const before = shown[gap]?.key;
+  const last = shown.at(-1)?.key;
+  const at = before ? keys.indexOf(before) : last ? keys.indexOf(last) + 1 : keys.length;
+  const to = reorderIndex(keys.indexOf(source.key), at);
+  if (to === null) return;
+  const cells = moveTab(layout.cells, source.cell, source.key, to);
+  if (!commitTileLayout(teamKey, { ...layout, cells }, { gesture: "tile.dragReorder" })) return;
+  focusTileCell(teamKey, source.cell);
+  const next = tabsOf(cells, source.cell).keys[to + 1];
+  announce(
+    teamKey,
+    next ? `Moved ${name} before ${tileNameOf(teamKey, next)}` : `Moved ${name} to the end`,
+  );
+}
+
+/** A drag dropped on a zone, run on the layout as it is now. */
+function drop(teamKey: string, source: TileDragSource, zone: DragZoneHit, name: string) {
+  const layout = layoutOf(teamKey);
+  const at: TileDropZone = { tileId: zone.tileId, side: zone.side };
+  const dropped = dropAt(layout, source, at);
+  if (!dropped || blockedOf(teamKey, source)(at.tileId).includes(at.side)) return;
+  // A tile (or a one-tab tile's only tab) moves its leaf and keeps every tab.
+  const asTile = dropped.layout.cells === layout.cells;
+  const { cause, gesture } = opOf(source, at, asTile);
+  if (!commitTileLayout(teamKey, dropped.layout, cause, gesture)) return;
+  focusTileCell(teamKey, dropped.cell);
+  const target = tileNameOf(teamKey, at.tileId);
+  if (at.side === "center")
+    announce(
+      teamKey,
+      source.kind === "tab" ? `Moved ${name} to ${target}` : `Swapped ${name} with ${target}`,
+    );
+  else announce(teamKey, `Moved ${name} to ${target}, ${SIDE_WORD[at.side]}`);
+}
+
+/** The gesture a drop is, and the one kit op it is when it is one. */
+function opOf(
+  source: TileDragSource,
+  { tileId, side }: TileDropZone,
+  asTile: boolean,
+): { cause: LayoutCause; gesture?: KitOp } {
+  if (side === "center")
+    return source.kind === "tab"
+      ? { cause: { gesture: "tile.dragJoin" } }
+      : { cause: { gesture: "tile.dragSwap" }, gesture: { op: "swap", a: source.cell, b: tileId } };
+  if (!asTile) return { cause: { gesture: "tile.dragSplit" } };
+  return {
+    cause: { gesture: "tile.dragReorder" },
+    gesture: {
+      op: "move",
+      leafId: source.cell,
+      target: { targetWorkspaceId: tileId, ...EDGE_SPLIT[side] },
+    },
+  };
+}

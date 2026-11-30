@@ -99,8 +99,9 @@ export interface DragZoneTilesOptions {
  * floor (`narrowsUnderFloor`, at the tiles' width and the stored shares before and after the
  * drop), and the sides `blocked` names. A tile already under the floor refuses only the drops
  * that narrow it further, so one narrow tile never refuses a swap elsewhere. A join narrows no
- * tile (a tile it closes gives its width to the one beside), so the floor never refuses one. A
- * leaf with no rect is left out.
+ * tile: a tile it closes gives its width to the one beside, and a tile its namesake tab leaves
+ * keeps its width under the next tab's name, measured as the tile it was. A leaf with no rect
+ * is left out.
  */
 export function dragZoneTiles(
   layout: TileLayout,
@@ -112,7 +113,7 @@ export function dragZoneTiles(
   const offered = (tileId: string, side: TileDropSide) => {
     const drop = dropAt(layout, source, { tileId, side });
     if (!drop?.layout.tree) return false;
-    return !narrowsUnderFloor(layout.tree, drop.layout.tree, width);
+    return !narrowsUnderFloor(layout.tree, drop.layout.tree, width, drop.renamed);
   };
   const tiles: ZoneTile[] = [];
   for (const id of leafWorkspaceIds(layout.tree)) {

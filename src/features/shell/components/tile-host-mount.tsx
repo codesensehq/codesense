@@ -80,6 +80,8 @@ import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
+import { TileDragLayer } from "./tile-drag-layer";
+import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
 /** The window's pins. Empty until pins reach the window. */
@@ -410,6 +412,8 @@ function ActiveTeamHost({
     }),
     [teamKey, workspaces, workspaceLeaves],
   );
+  // A drag over one team's tiles ends when another team shows.
+  useEffect(() => cancelTileDrag, [teamKey]);
   const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[]) => {
@@ -425,6 +429,7 @@ function ActiveTeamHost({
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >
       <TiledTerminalReconcile />
+      <TileDragLayer />
       {/* An agent tile's Stop… asks here: its ⋯ items unmount as the menu closes. */}
       <AgentTileStopHost />
       <PlaceContext.Provider value={place}>
