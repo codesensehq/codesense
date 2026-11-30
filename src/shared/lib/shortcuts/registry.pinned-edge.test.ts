@@ -7,8 +7,13 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const flag = vi.hoisted(() => ({ on: false }));
-vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => flag.on }));
+const flag = vi.hoisted(() => ({ on: false, reads: 0 }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({
+  tilesEnabled: async () => {
+    flag.reads += 1;
+    return flag.on;
+  },
+}));
 vi.mock("@/shared/hooks/use-active-workspace-context", () => ({
   getActiveWorkspaceContext: () => ({ teamKey: "acme:delivery", workspace: null }),
 }));
@@ -33,15 +38,15 @@ vi.mock("@/features/shell/lib/pinned-edge-store", async (original) => ({
 }));
 
 import { SHORTCUT_ACTIONS } from "./registry";
-import {
-  readTileKeysFlag,
-  resetTileKeysForTests,
-} from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
 import {
   findBindingCollisions,
   getEffectiveShortcut,
   useShortcutsStore,
 } from "@/shared/stores/shortcuts-store";
+
+// Loading the registry reads no flag: the app's backend may not answer yet.
+const readsAtImport = flag.reads;
 
 const RIGHT_PANE = "viewer.toggle-right-pane";
 const INBOX = "viewer.toggle-inbox-rollup";
@@ -113,6 +118,10 @@ describe("with the tiles flag off", () => {
 });
 
 describe("the keys themselves", () => {
+  it("ask for no flag while the registry loads", () => {
+    expect(readsAtImport).toBe(0);
+  });
+
   it("keep their ids and default keys", () => {
     expect(action(RIGHT_PANE).defaultKeystroke).toBe("CmdOrCtrl+J");
     expect(action(INBOX).defaultKeystroke).toBe("CmdOrCtrl+Shift+I");
