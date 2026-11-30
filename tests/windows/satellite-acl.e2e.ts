@@ -7,9 +7,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { browser, expect } from "@wdio/globals";
 import {
+  closeWindowAndWait,
   freshId,
   invoke,
-  MAIN,
   open,
   principal,
   probeResults,
@@ -33,11 +33,10 @@ describe("a satellite under the command ACL", () => {
       ok: false,
       refusal: "not allowed in this window: save_app_state",
     });
-    await browser.closeWindow();
+    await closeWindowAndWait();
 
     // The empty patch writes no key. The file itself is not compared before and after: `main`
     // rewrites its live UI keys in the background, so two reads can differ by a timestamp.
-    await browser.switchToWindow(MAIN);
     expect(await invoke("save_app_state", args)).toEqual({ ok: true, value: null });
   });
 
@@ -64,6 +63,6 @@ describe("a satellite under the command ACL", () => {
       timeoutMsg: "the probe dashboard never heard the rewrite",
     });
     expect((await probeResults()).push).toContain("probe-read.txt");
-    await browser.closeWindow();
+    await closeWindowAndWait();
   });
 });

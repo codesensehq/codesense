@@ -59,6 +59,21 @@ export async function open(options: { id: string; probe?: string }): Promise<str
   return label;
 }
 
+/**
+ * Closes the current window, waits until its handle is gone, then switches to `main`. Switching
+ * before the handle is gone sends `switchToWindow` to the closed label, and the next window's
+ * script then times out.
+ */
+export async function closeWindowAndWait(): Promise<void> {
+  const label = await browser.getWindowHandle();
+  await browser.closeWindow();
+  await browser.waitUntil(async () => !(await browser.getWindowHandles()).includes(label), {
+    timeout: 10_000,
+    timeoutMsg: `${label} still has a window handle 10 s after its close`,
+  });
+  await browser.switchToWindow(MAIN);
+}
+
 // Never `error`: a script result with an `error` field reads to the WebDriver client as a
 // W3C error response, which it throws with that field's text.
 export type Invoked = { ok: true; value: unknown } | { ok: false; refusal: string };
