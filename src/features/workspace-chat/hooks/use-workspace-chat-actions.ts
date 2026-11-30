@@ -3,7 +3,12 @@ import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
-import { unarchiveWorkspace, workspaceChatSend } from "@/tauri/commands";
+import {
+  unarchiveWorkspace,
+  workspaceChatSend,
+  type HumanMedia,
+  type InboxTeam,
+} from "@/tauri/commands";
 import { exportTranscript, type ExportTranscriptOptions } from "../lib/export-transcript";
 import type { WorkspaceChatHandle } from "./use-workspace-chat";
 
@@ -17,12 +22,14 @@ export function useWorkspaceChatActions(
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
 
+  /** Post `text`, with one GIF sent under `team`, the team its search used (the room's team,
+   *  never the viewer's active one). */
   const send = useCallback(
-    async (text: string) => {
+    async (text: string, media?: HumanMedia, team?: InboxTeam) => {
       setSendError(null);
       setSending(true);
       try {
-        await workspaceChatSend(workspaceId, text);
+        await workspaceChatSend(workspaceId, text, media ? { media, team } : undefined);
         // The engine's own `codesense:workspace-chat-updated` event will nudge
         // the hook to re-read and render the message — no optimistic insert.
       } catch (err) {

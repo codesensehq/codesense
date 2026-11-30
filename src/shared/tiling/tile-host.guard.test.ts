@@ -10,8 +10,13 @@ import { describe, expect, it } from "vitest";
 
 const src = resolve(__dirname, "../..");
 const MOUNT = "features/shell/components/tile-host-mount.tsx";
-/** Mounts the host alone for the tile e2e specs, in `dev:mock` only. */
-const HARNESS = "app/mock/tile-host-harness.tsx";
+/** The `dev:mock`-only harnesses that mount the real host. */
+const HARNESSES = [
+  // The host alone, for the tile e2e specs.
+  "app/mock/tile-host-harness.tsx",
+  // The GIF composer in a tile, so its tile specs measure the real frame.
+  "app/mock/gif-composer-harness.tsx",
+];
 const HOST_FILES = ["shared/tiling/tile-host.tsx", "shared/tiling/tile-keep-alive.ts", MOUNT];
 
 function sourceFiles(dir: string = src): string[] {
@@ -27,11 +32,11 @@ const read = (file: string) => readFileSync(resolve(src, file), "utf8");
 const code = (file: string) => read(file).replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
 
 describe("tile host guards", () => {
-  it("the host is mounted only by its mount site (and the mock harness)", () => {
+  it("the host is mounted only by its mount site (and the mock harnesses)", () => {
     const mounting = sourceFiles()
       .filter((file) => !isTest(file) && file !== "shared/tiling/tile-host.tsx")
       .filter((file) => /<TileHost\b/.test(code(file)));
-    expect(mounting.sort()).toEqual([HARNESS, MOUNT].sort());
+    expect(mounting.sort()).toEqual([...HARNESSES, MOUNT].sort());
   });
 
   it("a body's React key is its tile key", () => {

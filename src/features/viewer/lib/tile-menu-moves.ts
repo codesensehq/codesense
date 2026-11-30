@@ -138,19 +138,26 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
   return runMove(teamKey, name, to, drop, { gesture: "tile.moveTo" }, gesture);
 }
 
+/** The one tab the Pinned edge row pins for `cell`, or null for a tile of more tabs: what pinning a
+ *  tile of several tabs means is not settled, so the row is offered for a one-tab tile only. The
+ *  tab's key, not the cell id: a cell keeps its id after its first tab closes or moves off. */
+export function pinKeyOf(teamKey: string, cell: string): string | null {
+  const { keys } = tabsOf(tileLayoutOf(teamKey).cells, cell);
+  return keys.length === 1 ? keys[0] : null;
+}
+
 /**
- * The tile menu's Pinned edge row, clicked: awaits the registered pin of `cell`. Once it is
- * pinned the tile leaves the tree as one `close`, recorded once; cancelled, nothing changes.
- * False with no pin slot registered, the flag off, or the pin cancelled.
+ * The tile menu's Pinned edge row, clicked: awaits the registered pin of `cell`'s one tab. Once it
+ * is pinned the tile leaves the tree as one `close`, recorded once; cancelled, nothing changes.
+ * False with no pin slot registered, the flag off, a tile of more tabs, or the pin cancelled.
  */
 export async function pinTileToEdge(teamKey: string, cell: string): Promise<boolean> {
   const slot = pinEdgeSlot();
-  if (!slot) return false;
+  const key = pinKeyOf(teamKey, cell);
+  if (!slot || key === null) return false;
   // The edge's own words when it gives them, read before the pin; ours otherwise.
-  const pinned =
-    slot.row(cell).pinned ??
-    `Pinned ${tileName(teamKey, tileLayoutOf(teamKey), cell)} to the right edge`;
-  if ((await slot.pin(cell)) !== "pinned") return false;
+  const pinned = slot.row(key).pinned ?? `Pinned ${tileNameOf(teamKey, key)} to the right edge`;
+  if ((await slot.pin(key)) !== "pinned") return false;
   const layout = tileLayoutOf(teamKey);
   if (!leafWorkspaceIds(layout.tree).includes(cell)) return false;
   const tree = layout.tree && pruneLeaf(layout.tree, cell);

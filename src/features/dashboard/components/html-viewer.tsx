@@ -89,6 +89,7 @@ import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html
 import { hasMod, keydownEvent, modifiersFrom } from "@/shared/lib/shortcuts/keystroke";
 import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
+import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 
 // SW-SD-1: cap the wait for a doc to answer a `codesense:snapshot-request` so a
 // wedged/never-responding doc can't strand a pending correlation entry or leave
@@ -1945,6 +1946,8 @@ export function HtmlViewer({
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
         if (overlay) requestOverlayExit(overlay);
+        // A frame in a pin's open overlay collapses it, as Esc does on the page.
+        else if (focusElement?.closest("[data-tile-overlay]")) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.
         else if (focusTileTab(focusElement)) return;
         else if (
