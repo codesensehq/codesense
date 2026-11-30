@@ -739,6 +739,10 @@ jobs:
         run: bash scripts/build-session-server.sh
       - name: Check the desktop app
         run: cargo check --locked -p codesense --lib --tests --features dashboard-publish
+      - name: Check the benches and perf harnesses
+        # They build only with `bench-support`, which no other job enables, so a change to the code
+        # they call would otherwise break them unseen.
+        run: cargo check --locked -p codesense --features bench-support --benches --examples
       - name: Check the platform crate's PDF renderers
         # The renderers and their tests, behind the platform crate's pdf feature, which only the app
         # enables; the check above builds the renderers but not their tests.
