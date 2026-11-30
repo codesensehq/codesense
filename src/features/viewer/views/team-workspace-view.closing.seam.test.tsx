@@ -158,12 +158,6 @@ function returnCheckAnswers(): boolean[] {
     .map((c) => Boolean(c.args?.dirty));
 }
 
-async function expectHandbook(title = "Shared handbook") {
-  expect(await screen.findByRole("heading", { name: title })).toBeVisible();
-  expect(useViewerStore.getState().activeTab[key]).toBe(`${root}/team-handbook.md`);
-  expect(screen.queryByTestId("context-editor-inset")).toBeNull();
-}
-
 describe("a closing window", () => {
   it("an edit typed after a clean answer is dirty once the round is cancelled, so the next close keeps the window", async () => {
     holdingHandbook();
