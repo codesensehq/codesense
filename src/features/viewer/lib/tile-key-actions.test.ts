@@ -15,6 +15,7 @@ import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { installTerminalLayoutHarness, refetchTestLayout } from "@/test/terminal-layout-harness";
 import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-kit-op";
+import type { Placed } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 
@@ -34,11 +35,14 @@ vi.mock("@/shared/lib/logger", () => ({
 const client = vi.hoisted(() => ({
   saveLayout: vi.fn(),
   closed: [] as readonly ClosedEntry[],
+  /** What became of each save, by its closed-list op; none known by default. */
+  placed: new Map<KitOp, Promise<Placed>>(),
 }));
 vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: client.saveLayout,
   closedOf: () => client.closed,
+  whenPlaced: (op: KitOp) => client.placed.get(op),
 }));
 /** The store's fold of a write's closed-list ops, the gesture first. An op the store would
  *  refuse as it reads it throws. */
@@ -176,6 +180,7 @@ function seed(root: MosaicNode = TREE, focus: string | null = BOARD) {
   client.saveLayout.mockReset();
   client.saveLayout.mockImplementation(keepClosed);
   client.closed = [];
+  client.placed.clear();
   status.post.mockClear();
   undo.record.mockClear();
 }
@@ -373,6 +378,33 @@ describe("close and reopen", () => {
     expect(status.post).toHaveBeenCalledWith(
       expect.objectContaining({ text: expect.stringMatching(/^Reopened .* where it was/) }),
     );
+  });
+
+  it.each([
+    ["placed", /^Reopened .* where it was/],
+    ["replayed", /^Reopened [^,]*$/],
+    ["dropped", /^Couldn't reopen /],
+  ] as const)("says what the store made of the reopen once it is %s", async (outcome, said) => {
+    seed();
+    focusIn(BOARD);
+    expect(closeFocusedTab()).toBe(true);
+    await settle();
+    // Each save the reopen sends resolves as the store replies.
+    let reply: (placed: Placed) => void = () => {};
+    client.saveLayout.mockImplementation((...args: unknown[]) => {
+      keepClosed(...args);
+      const [, , , gesture, closes = []] = args as [unknown, unknown, unknown, KitOp?, KitOp[]?];
+      const placed = new Promise<Placed>((resolve) => (reply = resolve));
+      for (const op of gesture ? [gesture, ...closes] : closes) client.placed.set(op, placed);
+    });
+    status.post.mockClear();
+    expect(reopenLastClosed()).toBe(true);
+    // Nothing is said before the reply: a write replayed on a newer head may land elsewhere.
+    expect(status.post).not.toHaveBeenCalled();
+    reply(outcome);
+    await settle();
+    expect(status.post).toHaveBeenCalledTimes(1);
+    expect(status.post.mock.calls[0][0].text).toMatch(said);
   });
 
   it("closes the tile with its last tab, and reopens it where it was", async () => {

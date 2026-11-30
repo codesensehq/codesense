@@ -15,6 +15,7 @@ import { useUiStore } from "@/shared/stores/ui-store";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { TileHostMount, useTilesFlag } from "@/features/shell/components/tile-host-mount";
+import { useLandmark } from "@/shared/tiling/landmarks";
 
 import {
   useActiveForegroundTileCount,
@@ -79,9 +80,14 @@ export function GlobalCli({
   // AC-20: capture-phase intercept of Cmd+Opt+] / Cmd+Opt+[ inside the CLI, so xterm.js doesn't
   // read them as escape sequences. One CLI, so one listener: each key runs once.
   useWorkspaceCycleIntercept(teamKey ? repoPath : null);
+  // An F6 stop while the section shows. A group, not a landmark: it holds the tiles' `main`.
+  const landmarkRef = useLandmark("cli", hostTiles);
 
   return (
     <div
+      ref={landmarkRef}
+      role="group"
+      aria-label="CLI workspace"
       // CLI_HOST_SELECTOR: the one host the CLI's focus checks and terminal scans are scoped to.
       data-xterm-host
       data-repo-path={repoPath}

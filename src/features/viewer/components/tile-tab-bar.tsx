@@ -204,6 +204,7 @@ export function TileTabBar({
   return (
     <div
       data-testid="tile-tab-bar"
+      data-tile-bar=""
       className="flex h-8 min-w-0 flex-shrink-0 items-end gap-1 border-b border-border bg-muted/40 pl-1 pr-1 select-none"
       // A press anywhere on the bar belongs to the bar (its buttons, the tiles' drag of this
       // tile from its empty part), never the drag of a tile around it.

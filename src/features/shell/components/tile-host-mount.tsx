@@ -55,7 +55,11 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { TileTabFrame, TileTabsContext } from "@/features/viewer/components/tile-tab-frame";
+import {
+  TileFocusFrame,
+  TileTabFrame,
+  TileTabsContext,
+} from "@/features/viewer/components/tile-tab-frame";
 import {
   publishTileArrangement,
   tileGridWidth,
@@ -67,6 +71,7 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeForegroundLayout,
   selectForegroundTileRoot,
@@ -74,6 +79,10 @@ import {
 } from "@/shared/stores/viewer-store";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
+import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
+import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -257,8 +266,9 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
  *  picker. */
 function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
-  // A workspace draws its own bar and tabs.
-  if (!kind || kind === WORKSPACE_KIND) return <>{children}</>;
+  if (!kind) return <>{children}</>;
+  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
+  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -394,7 +404,23 @@ function ActiveTeamHost({
   );
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
-  const { view: tabs, reportBadge } = useCellTabs(teamKey);
+  const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // Keyboard focus in a tile focuses it; its frames draw the focus edge.
+  useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
+  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  const tabs = useMemo(() => ({ ...cellTabs, focused }), [cellTabs, focused]);
+  // The tiles are the window's `main` and an F6 stop, inert under an open sheet.
+  const landmarkRef = useLandmark("tiles");
+  const label = useViewerStore((s) => tilesLandmarkLabel(s, teamKey));
+  const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
+  useEffect(() => (hostEl ? inertUnderSheets(hostEl) : undefined), [hostEl]);
+  const hostRef = useCallback(
+    (el: HTMLDivElement | null) => {
+      landmarkRef(el);
+      setHostEl(el);
+    },
+    [landmarkRef],
+  );
   const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
@@ -425,6 +451,9 @@ function ActiveTeamHost({
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer
     // input.
     <div
+      ref={hostRef}
+      role="main"
+      aria-label={label}
       data-tile-host-mount=""
       className="pointer-events-none absolute inset-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
     >

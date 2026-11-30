@@ -9,6 +9,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
 import { useIsConsole } from "@/shared/hooks/use-is-console";
 import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
+import { useLandmark } from "@/shared/tiling/landmarks";
 import { IdentityMenu } from "@/features/shell/components/identity-menu";
 import { TerminalServersTitleBarNotice } from "@/features/machines/components/terminal-servers-notice";
 import { StatusLine } from "@/features/shell/components/status-line";
@@ -89,9 +90,13 @@ export function TitleBar() {
   const setConsoleSwitcherSlot = useUiStore((s) => s.setConsoleSwitcherSlot);
   // The traffic lights overlay the row only on macOS.
   const trafficLights = isMac();
+  // The window's first F6 stop.
+  const landmarkRef = useLandmark("title-bar");
 
   return (
     <div
+      ref={landmarkRef}
+      role="banner"
       data-testid="title-bar"
       className="titlebar-drag flex-shrink-0 flex flex-col border-b border-border bg-background"
     >

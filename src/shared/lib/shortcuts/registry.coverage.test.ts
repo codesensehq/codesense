@@ -77,7 +77,8 @@ describe("SHORTCUT_ACTIONS", () => {
     // View → Dashboard: + 1 (viewer.open-story-dashboard — the focused story's dashboard, unbound).
     // Tile keys: + 6 (viewer.move-tab-left/right/up/down — a tab into the tile beside — and
     // viewer.move-tab-earlier/later — a tab along its bar).
-    expect(SHORTCUT_ACTIONS).toHaveLength(80);
+    // Landmarks: + 2 (viewer.focus-landmark-next/prev — F6 and ⇧F6 between the window's regions).
+    expect(SHORTCUT_ACTIONS).toHaveLength(82);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
@@ -166,6 +167,22 @@ describe("SHORTCUT_ACTIONS", () => {
       expect(action?.scope, id).toBe("workspace");
       // With the flag off the chord fires nothing, so the key does what it did before.
       expect(action?.available, id).toBeDefined();
+      expect(findConflict(chord, {}, id), id).toBeNull();
+    }
+  });
+
+  it("includes F6 and ⇧F6 between the regions (team-scoped, tiles on only, conflict-free)", () => {
+    const stops: ReadonlyArray<[string, string]> = [
+      ["viewer.focus-landmark-next", "F6"],
+      ["viewer.focus-landmark-prev", "Shift+F6"],
+    ];
+    for (const [id, chord] of stops) {
+      const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
+      expect(action?.defaultKeystroke, id).toBe(chord);
+      // The title bar and nav are stops with no workspace open.
+      expect(action?.scope, id).toBe("team");
+      expect(action?.available, id).toBeDefined();
+      expect(isReservedKeystroke(chord), id).toBeNull();
       expect(findConflict(chord, {}, id), id).toBeNull();
     }
   });
@@ -555,6 +572,8 @@ describe("NAV_AXES", () => {
       "Pane Focus",
       // Tiles on: the focused tile's shown tab into the tile beside, or along its bar.
       "Tile Tab",
+      // Tiles on: F6 and ⇧F6 between the window's regions.
+      "Region",
       "Workspace Position",
       "Recent Workspace",
       "Terminal Tab Actions",

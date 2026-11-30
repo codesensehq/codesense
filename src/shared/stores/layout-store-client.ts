@@ -232,9 +232,13 @@ export function groupFilesOwnRoots(): boolean {
 }
 
 /** Runs `step` after every step before it, so ops reach a file in the order they were made. */
-function inLane(step: () => Promise<void>): Promise<void> {
-  lane = lane.then(step).catch((error) => console.error("group commit failed", error));
-  return lane;
+function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
+  const run = lane.then(step);
+  lane = run.then(
+    () => {},
+    (error) => console.error("group commit failed", error),
+  );
+  return run.catch(() => undefined);
 }
 
 const targetKey = (t: LayoutTarget) =>
@@ -366,23 +370,33 @@ function show(f: LayoutFile) {
 
 /** Sends `ops` on the file's rev and settles the reply. A commit that throws re-reads the
  *  head and shows it, so the next save goes out on a rev the store holds. */
-async function commit(f: LayoutFile, ops: KitOp[]): Promise<void> {
+/**
+ * What became of a save: `placed` as sent, on the rev the window held, so the file holds what the
+ * screen showed; `replayed` on a newer head, so where it landed is the head's to say; `dropped`,
+ * the head shown without it.
+ */
+export type Placed = "placed" | "replayed" | "dropped";
+
+async function commit(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
+  let placed: Placed = "dropped";
   try {
-    if (await place(f, ops)) return;
+    placed = await place(f, ops);
+    if (placed === "placed") return placed;
   } catch (error) {
     logger.warn("tiling", `A layout change wasn't saved: ${String(error)}`);
     await readHead(f);
   }
   show(f);
+  return placed;
 }
 
 /**
  * Sends `ops` on the file's rev, and after each plain conflict reloads the head and replays them
- * on it, up to {@link REPLAYS} times; past that the gesture is dropped and logged. True when the
- * first send placed them as the next rev, which the screen already shows; else the file holds
+ * on it, up to {@link REPLAYS} times; past that the gesture is dropped and logged. `placed` when
+ * the first send placed them as the next rev, which the screen already shows; else the file holds
  * the head to show.
  */
-async function place(f: LayoutFile, ops: KitOp[]): Promise<boolean> {
+async function place(f: LayoutFile, ops: KitOp[]): Promise<Placed> {
   for (let replay = 0; ; replay++) {
     const base = f.rev;
     const reply = await groupCommit(f.org, f.file, base, ops);
@@ -390,20 +404,20 @@ async function place(f: LayoutFile, ops: KitOp[]): Promise<boolean> {
       const after = applyAll(f.tree, ops);
       if (reply.rev !== base + 1 || after === KIT_OP_FAILED) {
         await readHead(f);
-        return false;
+        return "replayed";
       }
       f.rev = reply.rev;
       f.tree = after;
       f.closed = foldClosed(f.closed, ops);
       const shown = applyAll(after, [...f.pending.values()]);
       f.shown = shown === KIT_OP_FAILED ? after : shown;
-      return replay === 0;
+      return replay === 0 ? "placed" : "replayed";
     }
     await readHead(f);
-    if (reply.conflict.collided) return false;
+    if (reply.conflict.collided) return "dropped";
     if (replay === REPLAYS) {
       logger.warn("tiling", `A layout change was dropped after ${REPLAYS} conflicting replays`);
-      return false;
+      return "dropped";
     }
   }
 }
@@ -442,35 +456,42 @@ export function saveLayout(
   const unsent = [...(gesture ? [gesture] : []), ...closes].filter((op) => CLOSED_OPS.has(op.op));
   const held = files.get(targetKey(target));
   held?.unsent.push(...unsent);
-  void inLane(async () => {
+  const placed = inLane(async (): Promise<Placed> => {
     try {
-      if (!(await tilesEnabled())) return;
-      await save(await fileFor(target), next, gesture, [...closes]);
+      // Nothing is saved, so nothing contradicts the screen.
+      if (!(await tilesEnabled())) return "placed";
+      return await save(await fileFor(target), next, gesture, [...closes]);
     } finally {
       if (held) held.unsent = held.unsent.filter((op) => !unsent.includes(op));
     }
-  });
+  }).then((outcome) => outcome ?? "dropped");
+  for (const op of unsent) placedBy.set(op, placed);
 }
+
+/** What became of the save that sent closed-list op `op` (a reopen, say), once its reply is
+ *  in; undefined for an op no save sent. */
+export function whenPlaced(op: KitOp): Promise<Placed> | undefined {
+  return placedBy.get(op);
+}
+
+const placedBy = new WeakMap<KitOp, Promise<Placed>>();
 
 async function save(
   f: LayoutFile,
   next: MosaicNode | null,
   gesture: KitOp | undefined,
   closes: KitOp[],
-): Promise<void> {
+): Promise<Placed> {
   const made = gesture ? applyAll(f.shown, [gesture]) : KIT_OP_FAILED;
   const resizes = gesture?.op === "resize" && closes.length === 0;
   if (resizes && made !== KIT_OP_FAILED && sameTree(made, next)) {
     f.pending.set(JSON.stringify(gesture.path), gesture);
     f.shown = made;
     f.timer ??= setTimeout(() => void inLane(() => sendPending(f)), COALESCE_MS);
-    return;
+    return "placed";
   }
   await sendPending(f);
-  if (sameTree(f.tree, next)) {
-    if (closes.length > 0) await commit(f, closes);
-    return;
-  }
+  if (sameTree(f.tree, next)) return closes.length > 0 ? commit(f, closes) : "placed";
   const replays = gesture && made !== KIT_OP_FAILED && sameTree(made, next);
   const ops = replays
     ? [gesture]
@@ -481,7 +502,7 @@ async function save(
         ...(gesture?.op === "reopen" ? [{ op: "forget", entry: gesture.entry } as const] : []),
       ];
   f.shown = next;
-  await commit(f, [...ops, ...closes]);
+  return commit(f, [...ops, ...closes]);
 }
 
 /** What closed in `target`'s file, newest last, with the closes saved since on top. Empty before
