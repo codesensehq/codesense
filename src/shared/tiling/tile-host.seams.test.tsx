@@ -144,11 +144,16 @@ describe("isBodyVisible", () => {
     expect(host.isBodyVisible("b")).toBe(true);
   });
 
-  it("is false for a background tab, a tile outside the tree and a pin", () => {
-    const { host } = mount({ node: row("a", "p"), tabs, pins: new Set(["p"]) });
+  it("is false for a background tab, a tile outside the tree and a pin with no overlay open", () => {
+    const { host } = mount({ node: row("a"), tabs, pins: new Set(["p"]) });
     expect(host.isBodyVisible("a2")).toBe(false);
     expect(host.isBodyVisible("elsewhere")).toBe(false);
     expect(host.isBodyVisible("p")).toBe(false);
+  });
+
+  it("is true for a pin placed in the tree too, as its tile shows it", () => {
+    const { host } = mount({ node: row("a", "p"), tabs, pins: new Set(["p"]) });
+    expect(host.isBodyVisible("p")).toBe(true);
   });
 
   it("is true for the pin whose overlay is open, and for no other pin", () => {

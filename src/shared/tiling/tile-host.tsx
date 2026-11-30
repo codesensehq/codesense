@@ -84,8 +84,8 @@ export interface TileHostHandle {
   /** Calls `changed` with the key's rect each time it changes. Returns the unsubscribe. */
   subscribeTileRect(key: string, changed: (rect: TileRect) => void): () => void;
   getTileRect(key: string): TileRect | null;
-  /** The tile's cell is in the shown tree, it is the cell's active tab and the window is shown.
-   *  Never true for a pin. */
+  /** The window is shown and the body is on screen: its cell is in the shown tree and it is the
+   *  cell's active tab (a pin placed in the tree too), or it is the open overlay's pin. */
   isBodyVisible(key: string): boolean;
   /** The frames mounted in that body, none for a body not mounted. */
   framesOf(key: string): HTMLIFrameElement[];
@@ -183,21 +183,13 @@ class TileHostStore implements TileHostHandle {
     keysOf: () => [],
     shown: () => false,
   };
-  pins: ReadonlySet<string> = NO_PINS;
   overlay: string | null = null;
   private overlaySlot: HTMLElement | null = null;
   windowShown: WindowShownSource = ALWAYS_SHOWN;
 
-  /** Takes the committed render's tree view, pins, open overlay and window source for the
-   *  reads. */
-  sync(
-    view: TileHostStore["view"],
-    pins: ReadonlySet<string>,
-    overlay: string | null,
-    windowShown: WindowShownSource,
-  ) {
+  /** Takes the committed render's tree view, open overlay and window source for the reads. */
+  sync(view: TileHostStore["view"], overlay: string | null, windowShown: WindowShownSource) {
     this.view = view;
-    this.pins = pins;
     this.overlay = overlay;
     this.windowShown = windowShown;
   }
@@ -284,8 +276,7 @@ class TileHostStore implements TileHostHandle {
   getTileRect = (key: string) => this.rects.get(key) ?? null;
 
   isBodyVisible = (key: string) =>
-    (key === this.overlay || (!this.pins.has(key) && this.view.shown(key))) &&
-    this.windowShown.get();
+    (key === this.overlay || this.view.shown(key)) && this.windowShown.get();
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
@@ -428,13 +419,8 @@ export function TileHost({
   const open = overlay !== null && pins.has(overlay) ? overlay : null;
   useLayoutEffect(
     () =>
-      store.sync(
-        { keysOf: view.keysOf, shown: (key) => view.active.has(key) },
-        pins,
-        open,
-        windowShown,
-      ),
-    [store, view, pins, open, windowShown],
+      store.sync({ keysOf: view.keysOf, shown: (key) => view.active.has(key) }, open, windowShown),
+    [store, view, open, windowShown],
   );
 
   // Bodies mount in the order first shown and keep their place, so React never moves one.
