@@ -1082,6 +1082,60 @@ mod close {
     }
 
     #[test]
+    fn quit_with_a_busy_satellite_keeps_main_open_and_says_why() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[tab("b.md")]);
+        satellite(&host, "pane-3", &[tab("c.md")]);
+        host.answer("pane-1", Answer::Clean);
+        let _closing = begin_round(&host, &life, "pane-2", RoundReason::Close).unwrap();
+        host.clear();
+        let outcome = run(main_close_check(&host, &reg, &life, WAIT));
+        assert_eq!(
+            outcome,
+            MainCloseCheck::Busy {
+                label: "pane-2".to_owned()
+            }
+        );
+        assert_eq!(
+            host.events(QUIT_REFUSED_EVENT),
+            vec![(
+                MAIN_LABEL.to_owned(),
+                serde_json::json!({ "reason": "busy" })
+            )],
+            "main says why nothing quit"
+        );
+        let asked: Vec<String> = Iterator::collect(
+            host.events(RETURN_CHECK_EVENT)
+                .into_iter()
+                .map(|(label, _)| label),
+        );
+        assert_eq!(
+            asked,
+            vec!["pane-1".to_owned()],
+            "nothing after the busy one"
+        );
+        let cancelled: Vec<String> = Iterator::collect(
+            host.events(RETURN_CHECK_CANCEL_EVENT)
+                .into_iter()
+                .map(|(label, _)| label),
+        );
+        assert_eq!(
+            cancelled,
+            vec!["pane-1".to_owned()],
+            "the busy window's own round is left alone"
+        );
+        assert!(
+            host.focused().is_empty(),
+            "main keeps the focus for its notice"
+        );
+        assert_eq!(host.count(&Fx::Exited), 0);
+        assert!(host.destroyed().is_empty());
+    }
+
+    #[test]
     fn quit_with_clean_or_silent_satellites_exits() {
         for answer in [Answer::Clean, Answer::Silent] {
             let reg = WindowRegistry::new();
@@ -1709,6 +1763,42 @@ mod return_all {
         assert!(host.returned().is_empty(), "never treated as crashed");
         assert!(host.destroyed().is_empty());
         assert_eq!(frozen(&reg), None);
+    }
+
+    #[test]
+    fn a_busy_satellite_refuses_and_only_the_asked_windows_hear_the_cancel() {
+        let reg = WindowRegistry::new();
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        satellite(&host, "pane-2", &[tab("b.md")]);
+        satellite(&host, "pane-3", &[tab("c.md")]);
+        host.answer("pane-1", Answer::Clean);
+        host.answer("pane-3", Answer::Clean);
+        let _closing = begin_round(&host, &life, "pane-2", RoundReason::Close).unwrap();
+        host.clear();
+        let refusal = run(return_all(&host, &reg, &life, WAIT)).unwrap_err();
+        assert_eq!(
+            refusal,
+            ReturnRefusal {
+                reason: "busy",
+                label: Some("pane-2".to_owned())
+            }
+        );
+        let cancelled: Vec<String> = Iterator::collect(
+            host.events(RETURN_CHECK_CANCEL_EVENT)
+                .into_iter()
+                .map(|(label, _)| label),
+        );
+        assert_eq!(
+            cancelled,
+            vec!["pane-1".to_owned()],
+            "neither the busy window nor the unasked one hears the cancel"
+        );
+        assert!(host.returned().is_empty());
+        assert!(host.destroyed().is_empty());
+        assert!(has(&reg, "pane-1") && has(&reg, "pane-2") && has(&reg, "pane-3"));
+        assert_eq!(frozen(&reg), None, "the refusal unfreezes");
     }
 
     #[test]

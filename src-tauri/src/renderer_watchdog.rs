@@ -2281,6 +2281,62 @@ mod stall_cap {
         assert_eq!(steps.last().unwrap().1, WatchStep::GiveUp);
     }
 
+    /// Like [`drive`], with the paint tick a real renderer reports: frozen at 7 before the first
+    /// reload, then after each reload restarting at 0, painting once at boot (1), and frozen.
+    fn drive_rebooting(label: &str, watch: &mut WindowWatch, until: u64) -> Vec<(u64, WatchStep)> {
+        let mut steps = Vec::new();
+        let mut booted: Option<u64> = None;
+        let mut now = 0;
+        while now <= until {
+            let render_tick = match booted {
+                None => 7,
+                Some(at) if now <= at + WATCHDOG_TICK_MS => 0,
+                Some(_) => 1,
+            };
+            let reading = WatchReading {
+                now,
+                last_ack: acking(now),
+                render_tick,
+                visible: true,
+                ..<WatchReading as Default>::default()
+            };
+            fold_beat(watch, &reading);
+            let step = watch_step(label, watch, &reading);
+            steps.push((now, step));
+            match step {
+                WatchStep::Reload(cause) => {
+                    record_reload(watch, now, cause);
+                    booted = Some(now);
+                }
+                WatchStep::GiveUp => break,
+                _ => {}
+            }
+            now += WATCHDOG_TICK_MS;
+        }
+        steps
+    }
+
+    #[test]
+    fn one_boot_paint_after_a_reload_does_not_re_arm_the_cap() {
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive_rebooting("sat-1", &mut watch, 3_600_000);
+        assert_eq!(
+            stall_reloads(&steps).len(),
+            STALL_RELOAD_CAP as usize,
+            "{steps:?}"
+        );
+        assert_eq!(steps.last().unwrap().1, WatchStep::GiveUp, "{steps:?}");
+
+        let mut watch = watch_from(0, 0, 0);
+        let steps = drive_rebooting(MAIN_LABEL, &mut watch, 3_600_000);
+        assert_eq!(
+            stall_reloads(&steps).len(),
+            STALL_RELOAD_CAP as usize,
+            "main's boot paint does not lift its cap: {steps:?}"
+        );
+        assert!(!capped(&steps).is_empty(), "{steps:?}");
+    }
+
     /// A satellite past its ladder whose paint is stalled now, after stall reloads at `times`.
     fn stalled_after(times: &[(u64, ReloadCause)]) -> WindowWatch {
         let mut watch = watch_from(0, 0, 0);

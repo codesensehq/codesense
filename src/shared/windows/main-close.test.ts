@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /** Closing `main` flushes its state, then asks Rust what the close does: only `quit`
  *  destroys the window. A hidden `main` with satellites open, the background, and a quit
- *  that first checks the satellites for unsaved edits all keep it. */
+ *  that first checks the satellites for unsaved edits all keep it. A quit refused because a
+ *  satellite is mid-close says so in `main`. */
+import { toast } from "sonner";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -25,7 +27,9 @@ vi.mock("@/tauri/commands", () => ({
   },
 }));
 
-import { onMainCloseRequested } from "./main-close";
+import { onMainCloseRequested, onQuitRefused } from "./main-close";
+
+const info = vi.spyOn(toast, "info").mockImplementation(() => "");
 
 const event = () => ({
   preventDefault: vi.fn(() => {
@@ -56,5 +60,12 @@ describe("onMainCloseRequested", () => {
     mocks.action = new Error("ipc down");
     await onMainCloseRequested(event(), mocks.destroy);
     expect(mocks.destroy).not.toHaveBeenCalled();
+  });
+});
+
+describe("onQuitRefused", () => {
+  it("a satellite mid-close says a window is closing", () => {
+    onQuitRefused({ reason: "busy" });
+    expect(info).toHaveBeenCalledWith("A window is closing; try again");
   });
 });
