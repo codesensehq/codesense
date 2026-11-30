@@ -21,22 +21,24 @@ type MosaicNode =
 A split has two or more children and one percent size per child, summing
 to 100. Every op is pure and returns a new tree:
 
-| Op                                                 | Does                                                           |
-| -------------------------------------------------- | -------------------------------------------------------------- |
-| `seedTreeFromFlat(ids, axis, sizes?)`              | One flat split (or a leaf, or null).                           |
-| `buildPresetTree(preset, ids, maxCols?, maxRows?)` | The even `columns`, `rows` or `grid` arrangement.              |
-| `reconcilePresetTree(saved, preset, ids, …)`       | The preset tree, keeping a saved resize that still fits.       |
-| `splitAt(tree, target, axis, side, id)`            | Put a new leaf beside `target`.                                |
-| `moveLeaf(tree, id, target)`                       | Move a leaf to another tile's edge.                            |
-| `appendLeaf(tree, id)`                             | Add a leaf at the end of the root, evening the root.           |
-| `pruneLeaf(tree, id)`                              | Remove a leaf; a split left with one child collapses.          |
-| `reconcileMosaic(tree, liveIds)`                   | Prune leaves that are gone, append live ones that are missing. |
-| `replaceLeafWorkspaceId(tree, old, next)`          | Put another id in a leaf's place.                              |
-| `swapLeaves(tree, a, b)`                           | Exchange two leaves' places, keeping every size.               |
-| `setNodeSizes(tree, path, sizes)`                  | Commit one split's sizes.                                      |
-| `evenSizes(tree, path?)`                           | Even out one split, or every split with no path.               |
+| Op                                                 | Does                                                               |
+| -------------------------------------------------- | ------------------------------------------------------------------ |
+| `seedTreeFromFlat(ids, axis, sizes?)`              | One flat split (or a leaf, or null).                               |
+| `buildPresetTree(preset, ids, maxCols?, maxRows?)` | The even `columns`, `rows` or `grid` arrangement.                  |
+| `reconcilePresetTree(saved, preset, ids, …)`       | The preset tree, keeping a saved resize that still fits.           |
+| `splitAt(tree, target, axis, side, id)`            | Put a new leaf beside `target`.                                    |
+| `moveLeaf(tree, id, target)`                       | Move a leaf to another tile's edge.                                |
+| `appendLeaf(tree, id)`                             | Add a leaf at the end of the root, evening the root.               |
+| `pruneLeaf(tree, id)`                              | Remove a leaf; a split left with one child collapses.              |
+| `pruneLeafToNeighbour(tree, id)`                   | Remove a leaf; the sibling beside it takes its share.              |
+| `restoreLeaf(tree, place, id)`                     | Put a leaf back at its `LeafPlace`; null when that no longer fits. |
+| `reconcileMosaic(tree, liveIds)`                   | Prune leaves that are gone, append live ones that are missing.     |
+| `replaceLeafWorkspaceId(tree, old, next)`          | Put another id in a leaf's place.                                  |
+| `swapLeaves(tree, a, b)`                           | Exchange two leaves' places, keeping every size.                   |
+| `setNodeSizes(tree, path, sizes)`                  | Commit one split's sizes.                                          |
+| `evenSizes(tree, path?)`                           | Even out one split, or every split with no path.                   |
 
-Readers: `leafId`, `leafWorkspaceIds`, `findLeafPath`, `sameMosaicStructure`,
+Readers: `leafId`, `leafWorkspaceIds`, `findLeafPath`, `leafPlace`, `sameMosaicStructure`,
 `placementChangesLayout`, `balancedColsRows` and `clampedGridShape`.
 
 ### Identity
@@ -111,19 +113,20 @@ committed.
 ## Tile keys
 
 `tile-keys.ts` holds the keyboard's ops over a `TileLayout` (the tree and each
-cell's tabs). Each is pure and returns its input when it changes nothing:
+cell's tabs). Each is pure. The tab-bar ops (`pickTab`, `stepTab`, `shiftTab`) return their
+input when they change nothing; the others return null when they refuse:
 
-| Op                                      | Does                                                                                              |
-| --------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `tileNeighbour(tree, from, direction)`  | The nearest tile that way, sharing the most edge; null at an edge (no wrap-around).               |
-| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed. |
-| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 or more shows the last.                                                          |
-| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                             |
-| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                           |
-| `closeTile(layout, cell)`               | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                |
-| `closeKey(layout, cell, key)`           | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                       |
-| `reopenClosed(layout, entry, focused)`  | Puts a closed tile or tab back where it was, exactly if its place still fits.                     |
-| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused, last-focused or a tile with room.         |
+| Op                                      | Does                                                                                                                         |
+| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `tileNeighbour(tree, from, direction)`  | The nearest tile that way, the one sharing most edge among those; null at an edge (no wrap-around).                          |
+| `moveTabToward(layout, cell, key, dir)` | The tab joins the tile beside, or splits off into its own. Says which tile closed or was renamed.                            |
+| `pickTab(cells, cell, n)`               | Shows tab `n`; 9 or more shows the last.                                                                                     |
+| `stepTab(cells, cell, way)`             | Shows the next or previous tab, wrapping at the ends.                                                                        |
+| `shiftTab(cells, cell, key, by)`        | Moves a tab one place in its bar, stopping at the ends.                                                                      |
+| `closeTile(layout, cell)`               | Closes a tile; the tile beside takes its space and focus. Returns a `ClosedEntry`.                                           |
+| `closeKey(layout, cell, key)`           | Closes one tab; a tile's last tab closes the tile. Returns a `ClosedEntry`.                                                  |
+| `reopenClosed(layout, entry, focused)`  | Puts a closed tile or tab back where it was, exactly if its place still fits.                                                |
+| `placeKey(layout, key, focus)`          | Shows a key a tile holds; else opens it in the focused, last-focused or first tile with room; with no tree, as the one tile. |
 
 A `ClosedEntry` is `{kind: "tile"}` with the tile's tabs and its `LeafPlace` (parent path, index,
 axis and the parent's sizes), or `{kind: "tab"}` with its tile and index. Reopening never opens a

@@ -266,11 +266,27 @@ describe("leafPlace + pruneLeafToNeighbour + restoreLeaf", () => {
     const place = leafPlace(nested, "b")!;
     const back = restoreLeaf(pruneLeafToNeighbour(nested, "b")!, place, "b");
     expect(back).toEqual({ tree: nested, exact: true });
+    // d's sibling was a split, which its place cannot tell from one made since.
     const dPlace = leafPlace(nested, "d")!;
     expect(restoreLeaf(pruneLeafToNeighbour(nested, "d")!, dPlace, "d")).toEqual({
       tree: nested,
-      exact: true,
+      exact: false,
     });
+  });
+
+  it("is exact for a split of two only while the sibling at its path is a leaf", () => {
+    const pair: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("a"), leaf("x")],
+      sizes: [70, 30],
+    };
+    const place = leafPlace(pair, "x")!;
+    const since: MosaicNode = { ...pair, children: [leaf("a"), leaf("b")], sizes: [50, 50] };
+    const back = restoreLeaf(since, place, "x")!;
+    expect(back.exact).toBe(false);
+    expect(back.tree).toEqual({ ...pair, children: [since, leaf("x")] });
+    expect(restoreLeaf(leaf("a"), place, "x")?.exact).toBe(true);
   });
 
   it("takes the share back from the taker only when the split was resized since", () => {

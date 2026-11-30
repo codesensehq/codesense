@@ -256,7 +256,9 @@ describe("close a tile or a tab", () => {
     expect(named?.entry).toEqual({ kind: "tab", tileKey: "k", index: 0, tab: "c" });
   });
 
-  it("refuses a cell not in the tree, and a tab the cell does not hold", () => {
+  it("refuses a cell not in the tree, a tab the cell does not hold, and a namesake whose next tab is another tile", () => {
+    const next: TileLayout = { tree, cells: cells({ c: { keys: ["c", "b"], active: "c" } }) };
+    expect(closeKey(next, "c", "c")).toBeNull();
     expect(closeTile(layout, "nope")).toBeNull();
     expect(closeKey(layout, "c", "nope")).toBeNull();
   });
@@ -318,6 +320,15 @@ describe("reopen where it was", () => {
     const reopened = reopenClosed({ tree: leaf("z"), cells: cells() }, closed.entry);
     expect(reopened?.layout.tree).toEqual(row([leaf("z"), leaf("c")], [50, 50]));
     expect(reopened).toMatchObject({ exact: false, beside: ["z"], side: "right of" });
+  });
+
+  it("falls back beside the first tile when its split is now on the other axis", () => {
+    const three = column([leaf("a"), leaf("b"), leaf("c")], [20, 30, 50]);
+    const closed = closeTile({ tree: three, cells: cells() }, "b")!;
+    const turned: TileLayout = { tree: row([leaf("a"), leaf("c")], [50, 50]), cells: cells() };
+    const reopened = reopenClosed(turned, closed.entry);
+    expect(reopened).toMatchObject({ cell: "b", exact: false, beside: ["a"], side: "right of" });
+    expect(leafWorkspaceIds(reopened?.layout.tree ?? null)).toEqual(["a", "b", "c"]);
   });
 
   it("reopens as the only tile when the tree is empty", () => {

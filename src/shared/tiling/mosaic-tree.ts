@@ -254,8 +254,11 @@ export function pruneLeafToNeighbour(
 /**
  * Puts leaf `workspaceId` back at `place`, the inverse of `pruneLeafToNeighbour`: its share comes
  * back from the sibling now beside it, and the rest keep theirs. Exact when that split is still
- * as the prune left it; then its sizes are `place.sizes` again. Null when the place no longer
- * fits: nothing at its parent path, or a split there on the other axis.
+ * as the prune left it; then its sizes are `place.sizes` again. A split of two left only its
+ * sibling at the path, and the place holds no record of which node that was, so it is exact only
+ * while that node is a leaf; a split there may be one made since, and the leaf wraps it, not
+ * exact. Null when the place no longer fits: nothing at its parent path, or a split there on the
+ * other axis.
  */
 export function restoreLeaf(
   root: MosaicNode,
@@ -274,7 +277,8 @@ export function restoreLeaf(
       children,
       sizes: [...place.sizes],
     };
-    return { tree: withNodeAt(root, place.parent, split), exact: true };
+    const exact = at.kind === "leaf";
+    return { tree: withNodeAt(root, place.parent, split), exact };
   }
   if (at.kind !== "split" || at.axis !== place.axis) return null;
   const n = at.children.length;
