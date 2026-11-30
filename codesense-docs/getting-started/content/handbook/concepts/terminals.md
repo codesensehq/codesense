@@ -70,6 +70,22 @@ A tile emptied by its last close leaves the layout.
 
 A terminal moves into a tile only in the main window, until terminals can move between windows. In another window the move is refused, with a note saying why.
 
+### Agents in tiles
+
+An agent in a tile shows its chat over its terminal. The agent's tab in the tile's bar has a **Chat | CLI** switch, drawn as two icons, and <kbd>⌘I</kbd> flips the focused tile between them. The terminal keeps running under the chat, so nothing is lost while it's covered: the switch's CLI side counts the lines that arrived, and they're all there when you switch back. When the CLI needs you, for example at a permission prompt, the chat shows **Input needed** with **Show CLI**. Answer it in the CLI.
+
+A tile remembers the view you last chose in it, on this Mac. An agent whose tile opens again, after a move or a restart, opens on that view. Outside tiles, a reattached tab still opens on its CLI.
+
+An agent that runs headless has no terminal. Its tile shows the run's output, with no message box and no switch.
+
+The tab's **⋯** menu adds the agent's rows after the tab's own:
+
+- **Summary** opens the run's result.
+- **Open in** your editor opens the agent's worktree, when you've set an editor.
+- **Diff** opens the story worktree's changes as a tab in the same tile.
+- **Agent page** opens the team's agent page, when the team has one.
+- **Stop…** comes last and asks first. On a machine that's offline it's dimmed, with the reason. An agent that has failed shows **Close tile** in its place.
+
 ## Over the terminal
 
 Four tools float over the focused terminal tile, so you can look at an agent's work without leaving its terminal. Each one belongs to the tile's active tab. Turn them on with the shortcut or from the tile's **View options** menu.
