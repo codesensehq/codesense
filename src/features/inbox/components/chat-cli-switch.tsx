@@ -44,6 +44,9 @@ export interface ChatCliSwitchProps {
    *  the CLI shows, the Chat segment carries a dashed ring and says so, and choosing the CLI
    *  segment again calls `onChange("cli")` to keep the tab there. */
   pendingCover?: string | null;
+  /** Icons only at every width, each segment titled with its name and the key ("Chat, ⌘I"):
+   *  the switch in a tile's tab bar. */
+  iconOnly?: boolean;
 }
 
 /**
@@ -62,6 +65,7 @@ export function ChatCliSwitch({
   needs,
   shortcut,
   pendingCover = null,
+  iconOnly = false,
 }: ChatCliSwitchProps) {
   const refs = useRef<Partial<Record<ChatCliMode, HTMLButtonElement | null>>>({});
   // An arrow key moves the selection and keeps focus on the switch, on the segment that is now
@@ -72,8 +76,8 @@ export function ChatCliSwitch({
     focusNext.current = null;
     refs.current[mode]?.focus();
   }, [mode]);
-  const labels = width >= SWITCH_LABELS_FROM_PX;
-  const hint = width >= SWITCH_HINT_FROM_PX && shortcut !== "";
+  const labels = !iconOnly && width >= SWITCH_LABELS_FROM_PX;
+  const hint = !iconOnly && width >= SWITCH_HINT_FROM_PX && shortcut !== "";
   // What the CLI holds shows only while the chat covers it.
   const covered = mode === "chat";
   const flagged = covered && needs !== null;
@@ -112,19 +116,29 @@ export function ChatCliSwitch({
       ? `CLI, ${held} new ${held === 1 ? "line" : "lines"}`
       : "CLI";
   const keys = shortcut ? ` (${shortcut})` : "";
-  const chatTip =
-    mode === "chat"
+  const titled = (name: string) => (shortcut ? `${name}, ${shortcut}` : name);
+  const chatTip = iconOnly
+    ? pending
+      ? `${titled("Chat")}. Chat covers this tab when ${pendingCover} is Ready.`
+      : titled("Chat")
+    : mode === "chat"
       ? "Chat"
       : pending
         ? `Chat covers this tab when ${pendingCover} is Ready.`
         : `Show chat${keys}`;
-  const cliTip = flagged
-    ? `The CLI needs your input. Show CLI${keys}`
-    : held > 0
-      ? `Show CLI${keys}. ${held} new ${held === 1 ? "line" : "lines"}. Rendering is paused while the chat shows; nothing is lost.`
-      : mode === "cli"
-        ? "CLI"
-        : `Show CLI${keys}`;
+  const cliTip = iconOnly
+    ? flagged
+      ? `${titled("CLI")}. The CLI needs your input.`
+      : held > 0
+        ? `${titled("CLI")}. ${held} new ${held === 1 ? "line" : "lines"}.`
+        : titled("CLI")
+    : flagged
+      ? `The CLI needs your input. Show CLI${keys}`
+      : held > 0
+        ? `Show CLI${keys}. ${held} new ${held === 1 ? "line" : "lines"}. Rendering is paused while the chat shows; nothing is lost.`
+        : mode === "cli"
+          ? "CLI"
+          : `Show CLI${keys}`;
 
   return (
     <div
@@ -132,12 +146,20 @@ export function ChatCliSwitch({
       aria-label="Chat or CLI"
       className="ibx-sw"
       data-labels={labels ? "true" : undefined}
+      data-icon-only={iconOnly ? "true" : undefined}
       // The chat that appears under it must not take the focus an arrow key keeps here.
       data-keeps-focus=""
       data-testid={`chat-cli-switch-${tabId}`}
     >
+      {/* Icons only, each segment's title is its tip. */}
       <InfoTip
-        label={unread > 0 && unreadDetail ? `${chatTip}. ${unreadDetail}` : chatTip}
+        label={
+          iconOnly
+            ? undefined
+            : unread > 0 && unreadDetail
+              ? `${chatTip}. ${unreadDetail}`
+              : chatTip
+        }
         side="bottom"
       >
         <button
@@ -148,6 +170,13 @@ export function ChatCliSwitch({
           }}
           aria-checked={mode === "chat"}
           aria-label={chatName}
+          title={
+            iconOnly
+              ? unread > 0 && unreadDetail
+                ? `${chatTip}. ${unreadDetail}`
+                : chatTip
+              : undefined
+          }
           tabIndex={mode === "chat" ? 0 : -1}
           data-testid={`chat-cli-switch-${tabId}-chat`}
           data-pending={pending ? "true" : undefined}
@@ -166,7 +195,7 @@ export function ChatCliSwitch({
           {hint && mode === "cli" && <kbd className="ibx-sw-kbd">{shortcut}</kbd>}
         </button>
       </InfoTip>
-      <InfoTip label={cliTip} side="bottom">
+      <InfoTip label={iconOnly ? undefined : cliTip} side="bottom">
         <button
           type="button"
           role="radio"
@@ -175,6 +204,7 @@ export function ChatCliSwitch({
           }}
           aria-checked={mode === "cli"}
           aria-label={cliName}
+          title={iconOnly ? cliTip : undefined}
           tabIndex={mode === "cli" ? 0 : -1}
           data-testid={`chat-cli-switch-${tabId}-cli`}
           data-needs={flagged ? "true" : undefined}
