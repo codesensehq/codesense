@@ -65,6 +65,8 @@ import {
   revealCollapsedTerminal,
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
+import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import {
@@ -240,6 +242,9 @@ export interface DashboardCommandInfo {
   /** In the dashboard's current `commands.register` set. */
   active: boolean;
 }
+
+/** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
+const rightPaneKeyLabel = () => (tileKeysOn() ? "Last-Used Pin's Overlay" : "Toggle Right Pane");
 
 const shortcutActions: readonly ShortcutAction[] = [
   {
@@ -507,8 +512,14 @@ const shortcutActions: readonly ShortcutAction[] = [
   },
   {
     id: "viewer.toggle-right-pane",
-    label: "Toggle Right Pane",
-    menuPath: ["View", "Toggle Right Pane"],
+    // With the tiles flag on, ⌘J opens the last-used pin's overlay; the menu and the shortcuts
+    // list name it for what it does once the flag is read.
+    get label() {
+      return rightPaneKeyLabel();
+    },
+    get menuPath() {
+      return ["View", rightPaneKeyLabel()];
+    },
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
     run: () => {
@@ -517,7 +528,9 @@ const shortcutActions: readonly ShortcutAction[] = [
       // too. `rightPaneOpen` is global; gate only on team presence.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
-      toggleRightPaneWithFocus(teamKey);
+      void tilesEnabled().then((on) =>
+        on ? openLastPinOverlay() : toggleRightPaneWithFocus(teamKey),
+      );
     },
   },
   {
@@ -771,7 +784,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "team",
     // ⌘ only on macOS, like ⌘I: ⌃⇧I reaches a shell as Tab.
     macCmdOnly: true,
-    run: () => revealSlot("right-pane", { surface: "inbox" }),
+    // With the tiles flag on, the Inbox wherever it is: a pin, a tile or the title bar's count.
+    run: () =>
+      void tilesEnabled().then((on) =>
+        on
+          ? openInboxWherever(getActiveWorkspaceContext().teamKey)
+          : revealSlot("right-pane", { surface: "inbox" }),
+      ),
   },
   {
     id: "viewer.toggle-terminal-zoom",
@@ -1304,13 +1323,21 @@ const shortcutActions: readonly ShortcutAction[] = [
 
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
-export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => ({
-  ...action,
-  run: () => {
-    beginContextNavigation();
-    action.run();
-  },
-}));
+export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
+  const wrapped = {
+    ...action,
+    run: () => {
+      beginContextNavigation();
+      action.run();
+    },
+  };
+  // A name that reads the tiles flag stays a getter (⌘J's).
+  for (const key of ["label", "menuPath"] as const) {
+    const read = Object.getOwnPropertyDescriptor(action, key);
+    if (read?.get) Object.defineProperty(wrapped, key, read);
+  }
+  return wrapped;
+});
 
 /** A named keyboard-navigation axis: one dimension of CLI-workspace movement and
  *  the ordered commands that travel along it. */
