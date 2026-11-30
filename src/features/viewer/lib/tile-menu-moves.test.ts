@@ -160,6 +160,13 @@ describe("a tab's Move to ▸ an existing tile", () => {
     expect(focused()).toBe(PLAN);
     expect(undo.record).toHaveBeenCalledTimes(1);
     expect(lastCause()).toBeUndefined();
+    expect(hints()).toEqual([
+      {
+        key: "hint",
+        kind: "info",
+        text: `Moved ${tileNameOf(TEAM, key)} to ${tileNameOf(TEAM, PLAN)}'s tile`,
+      },
+    ]);
   });
 
   it("never puts a tab among a workspace's own tabs", () => {
@@ -197,6 +204,9 @@ describe("a tab's Move to ▸ a new tile, and Split Right and Split Down", () =>
     });
     expect(undo.record).toHaveBeenCalledTimes(1);
     expect(lastCause()).toEqual({ gesture: "tile.splitDown" });
+    expect(hints()).toEqual([
+      { key: "hint", kind: "info", text: "Moved dev to a new tile, below" },
+    ]);
   });
 
   it("New tile, left puts the tab in a new tile left of its own", () => {

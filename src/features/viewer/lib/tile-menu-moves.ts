@@ -5,10 +5,11 @@
  * to ▸ moves the whole tile, its tabs into another tile or the tile beside one. Each is the
  * drag's own op (`dropAt`) on the layout as it is, so a menu move and its drag are one change, and
  * no tab's key, and so no session, changes. A move commits once through `commitTileLayout`, which
- * records one layout undo step and none when nothing changed, then focuses what moved.
+ * records one layout undo step and none when nothing changed, then focuses what moved and says
+ * where it went as the status line's hint ("Moved notes.md to a new tile, right").
  *
  * The tile menu's Pinned edge row pins the tile through the registered slot (`pin-edge-slot.ts`)
- * and, once it is pinned, closes it out of the tree as one recorded `close`.
+ * and, once it is pinned, closes it out of the tree as one recorded `close` and says so.
  */
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
@@ -28,6 +29,7 @@ import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
 import { commitTileLayout, focusTileCell, tileNameOf } from "./tile-key-actions";
+import { postMoveHint } from "./tile-move-hint";
 
 /** Where a move puts a tab or a tile: into a tile (`center`), or a new tile on a side of one. */
 export interface MoveTarget {
@@ -127,15 +129,23 @@ function whereOf(teamKey: string, layout: TileLayout, to: MoveTarget): string {
     : `a new tile, ${SIDE_WORD[to.side]}`;
 }
 
-/** Runs one menu move on `teamKey`'s tiles: commits it once, then focuses `drop.cell`. */
+/** Runs one menu move of `name` to `to` on `teamKey`'s tiles: commits it once, then focuses
+ *  `drop.cell` and posts the hint. */
 function runMove(
   teamKey: string,
+  layout: TileLayout,
+  name: string,
+  to: MoveTarget,
   drop: TileDrop | null,
   cause: LayoutCause,
   gesture?: KitOp,
-): drop is TileDrop {
-  if (!drop || !commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
+): boolean {
+  if (!drop) return false;
+  // Named before the commit: a tile joined shows the moved tab after it.
+  const where = whereOf(teamKey, layout, to);
+  if (!commitTileLayout(teamKey, drop.layout, cause, gesture)) return false;
   focusTileCell(teamKey, drop.cell);
+  postMoveHint(`Moved ${name} to ${where}`);
   return true;
 }
 
@@ -153,7 +163,7 @@ export function moveTileTab(
 ): boolean {
   const layout = layoutOf(teamKey);
   const drop = dropOf(layout, workspacesOf(teamKey), cell, { kind: "tab", key }, to);
-  return runMove(teamKey, drop, cause);
+  return runMove(teamKey, layout, tileNameOf(teamKey, key), to, drop, cause);
 }
 
 /** Split Right and Split Down: the tab `key` of `cell` off into a new tile right of or below
@@ -190,7 +200,8 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
           leafId: cell,
           target: { targetWorkspaceId: to.tileId, ...EDGE_SPLIT[to.side] },
         };
-  return runMove(teamKey, drop, { gesture: "tile.moveTo" }, gesture);
+  const name = tileName(teamKey, layout, cell);
+  return runMove(teamKey, layout, name, to, drop, { gesture: "tile.moveTo" }, gesture);
 }
 
 /**
@@ -201,12 +212,16 @@ export function moveWholeTile(teamKey: string, cell: string, to: MoveTarget): bo
 export async function pinTileToEdge(teamKey: string, cell: string): Promise<boolean> {
   const slot = pinEdgeSlot();
   if (!slot) return false;
+  const name = tileName(teamKey, layoutOf(teamKey), cell);
   if ((await slot.pin(cell)) !== "pinned") return false;
   const layout = layoutOf(teamKey);
   if (!leafWorkspaceIds(layout.tree).includes(cell)) return false;
   const tree = layout.tree && pruneLeaf(layout.tree, cell);
   const gesture: KitOp = { op: "close", leafId: cell };
-  return commitTileLayout(teamKey, { ...layout, tree }, { gesture: "tile.pinnedEdge" }, gesture);
+  if (!commitTileLayout(teamKey, { ...layout, tree }, { gesture: "tile.pinnedEdge" }, gesture))
+    return false;
+  postMoveHint(`Pinned ${name} to the right edge`);
+  return true;
 }
 
 /**
