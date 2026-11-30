@@ -1750,3 +1750,159 @@ mod close_item {
         assert!(host.effects.borrow().is_empty());
     }
 }
+
+#[cfg(test)]
+mod rekey {
+    use super::test_host::Recorder;
+    use super::*;
+    use crate::windows::moves;
+    use crate::windows::persist::bench::*;
+
+    fn of(kind: &str, team: &str, id: &str) -> ItemKey {
+        ItemKey {
+            kind: kind.into(),
+            team: team.into(),
+            id: id.into(),
+        }
+    }
+
+    fn old_tab() -> ItemKey {
+        of("tab", "acme:old", "/r/acme/old/content/a.md")
+    }
+
+    fn new_tab() -> ItemKey {
+        of("tab", "acme:new", "/r/acme/new/content/a.md")
+    }
+
+    fn rename(reg: &WindowRegistry, host: &impl WindowHost) -> Result<WindowSlice, String> {
+        reg.rekey_team(host, "acme:old", "acme:new", "old", "new")
+    }
+
+    #[test]
+    fn a_tab_and_a_tile_of_the_team_take_the_new_team_and_another_team_is_untouched() {
+        let sink = Fake::new("A");
+        let tile = of("tile", "acme:old", "agent:old/lead");
+        let other = of("tab", "acme:other", "/r/acme/old/content/a.md");
+        let (reg, _) = live(
+            &sink,
+            &[
+                ("pane-1", None, &[old_tab(), tile.clone()]),
+                ("pane-2", None, &[other.clone()]),
+            ],
+        );
+        let host = Recorder::default();
+        rename(&reg, &host).unwrap();
+        let new_tile = of("tile", "acme:new", "agent:new/lead");
+        assert_eq!(reg.owner(&new_tab()), "pane-1");
+        assert_eq!(reg.owner(&new_tile), "pane-1");
+        assert_eq!(reg.owner(&old_tab()), MAIN_LABEL);
+        assert_eq!(reg.owner(&tile), MAIN_LABEL);
+        assert_eq!(reg.owner(&other), "pane-2", "another team keeps its key");
+        let file = sink.file();
+        let mut saved = held(&file, "A")["pane-1"].clone();
+        saved.sort();
+        let mut expected = vec![new_tab(), new_tile];
+        expected.sort();
+        assert_eq!(saved, expected);
+        assert_eq!(held(&file, "A")["pane-2"], vec![other]);
+        let labels: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
+        assert_eq!(labels, vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]);
+    }
+
+    #[test]
+    fn main_s_new_map_is_sent_before_the_reply_and_the_reply_is_that_slice() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let host = Recorder::default();
+        let reply = rename(&reg, &host).unwrap();
+        let sent = host.effects.borrow();
+        let Some(test_host::Effect::Sent(first)) = sent.first() else {
+            panic!("a slice was sent: {sent:?}");
+        };
+        assert_eq!(first.label, MAIN_LABEL);
+        assert_eq!(*first, reply);
+        let owners = reply.owners.expect("main's slice has the map");
+        assert_eq!(
+            owners.get(&new_tab().canonical()).map(String::as_str),
+            Some("pane-1")
+        );
+        assert!(!owners.contains_key(&old_tab().canonical()));
+    }
+
+    #[test]
+    fn a_key_in_a_pending_move_commits_under_the_new_key() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let moves::MoveStart::Started { move_id, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &old_tab(), MAIN_LABEL, true)
+        else {
+            panic!("the move starts");
+        };
+        rename(&reg, &Recorder::default()).unwrap();
+        rec.clear();
+        let ack = moves::HandOffAck {
+            move_id,
+            ok: true,
+            reason: None,
+        };
+        assert_eq!(
+            moves::hand_off_ack(&rec, &reg, "pane-1", &ack),
+            moves::AckOutcome::Committed
+        );
+        assert_eq!(reg.owner(&new_tab()), MAIN_LABEL);
+        assert!(reg.locked().items_held_by("pane-1").is_empty());
+        let returned = rec.returned();
+        assert_eq!(returned.len(), 1, "{returned:?}");
+        assert_eq!(returned[0]["items"], serde_json::json!([new_tab()]));
+        assert_eq!(returning(&sink.file(), "A"), vec![new_tab()]);
+    }
+
+    #[test]
+    fn a_pending_target_s_incoming_key_is_rewritten() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let moves::MoveStart::Started { target, .. } =
+            moves::move_item(&rec, &reg, "pane-1", &old_tab(), moves::NEW_WINDOW, true)
+        else {
+            panic!("the move starts");
+        };
+        rename(&reg, &Recorder::default()).unwrap();
+        let slice = reg.get_slice(MAIN_LABEL, &target).unwrap();
+        assert_eq!(slice.incoming.map(|i| i.key), Some(new_tab()));
+    }
+
+    #[test]
+    fn return_to_main_gives_back_the_new_key() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        let host = Recorder::default();
+        rename(&reg, &host).unwrap();
+        assert!(reg.return_to_main(&host, &new_tab()).unwrap());
+        assert!(!reg.return_to_main(&host, &old_tab()).unwrap());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_keys_and_sends_nothing() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old_tab()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        let host = Recorder::default();
+        assert!(rename(&reg, &host).is_err());
+        assert_eq!(reg.owner(&old_tab()), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old_tab()]);
+        assert!(host.effects.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_team_no_satellite_holds_changes_nothing_and_still_replies_with_main_s_slice() {
+        let sink = Fake::new("A");
+        let other = of("tab", "acme:other", "/r/acme/other/content/a.md");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[other])]);
+        let host = Recorder::default();
+        let n = sink.write_count();
+        let reply = rename(&reg, &host).unwrap();
+        assert_eq!(reply.label, MAIN_LABEL);
+        assert_eq!(sink.write_count(), n);
+        assert!(host.effects.borrow().is_empty());
+    }
+}

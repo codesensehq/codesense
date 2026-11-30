@@ -103,3 +103,51 @@ mod tests {
         assert_eq!(serde_json::from_str::<ItemKey>(&wire).unwrap(), key);
     }
 }
+
+#[cfg(test)]
+mod team_rekey {
+    use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Row {
+        name: String,
+        path: String,
+        old_name: String,
+        new_name: String,
+        expected: String,
+    }
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        rows: Vec<Row>,
+    }
+
+    #[test]
+    fn every_fixture_row_rewrites_as_the_frontend_does() {
+        let fixture: Fixture =
+            serde_json::from_str(include_str!("fixtures/team-rekey.json")).expect("fixture parses");
+        assert!(fixture.rows.len() >= 16, "{} rows", fixture.rows.len());
+        for row in fixture.rows {
+            assert_eq!(
+                rewrite_team_segment(&row.path, &row.old_name, &row.new_name),
+                row.expected,
+                "row {}",
+                row.name
+            );
+        }
+    }
+
+    #[test]
+    fn a_key_of_the_old_team_takes_the_new_team_and_its_id_follows() {
+        let key = ItemKey {
+            kind: "tab".into(),
+            team: "acme:old".into(),
+            id: "/r/acme/old/content/a.md".into(),
+        };
+        let moved = key.rekeyed_team("acme:new", "old", "new");
+        assert_eq!(moved.team, "acme:new");
+        assert_eq!(moved.id, "/r/acme/new/content/a.md");
+        assert_eq!(moved.kind, "tab");
+    }
+}

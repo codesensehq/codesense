@@ -3721,3 +3721,91 @@ mod resend {
         assert!(main_state_applied(&rec, &reg).notices.is_empty());
     }
 }
+
+/// The team rename's writes, in the writer's filter (`windows::persist::writer`).
+#[cfg(test)]
+mod writer_team_rekey {
+    use super::bench::*;
+    use super::*;
+    use crate::windows::registry::test_host::Recorder;
+
+    fn of(team: &str, name: &str) -> ItemKey {
+        ItemKey {
+            kind: "tab".into(),
+            team: team.into(),
+            id: format!("/r/acme/{name}/content/a.md"),
+        }
+    }
+
+    fn rename(reg: &WindowRegistry) -> Result<(), String> {
+        reg.rekey_team(&Recorder::default(), "acme:old", "acme:new", "old", "new")
+            .map(|_| ())
+    }
+
+    #[test]
+    fn a_crash_after_the_rekey_boots_with_the_new_key_and_before_it_with_the_old() {
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        kill_rows(
+            || {
+                let sink = Fake::new("A");
+                let made = live(&sink, &[("pane-1", None, &[old.clone()])]);
+                (sink, made)
+            },
+            |(reg, _): &(WindowRegistry, Rec)| {
+                let _ = rename(reg);
+            },
+            |point, sink| {
+                let sink = sink.reboot("A");
+                let (_, rec, _) = launch(&sink);
+                let expected = if point == KillPoint::AfterRename {
+                    new.clone()
+                } else {
+                    old.clone()
+                };
+                assert_eq!(boot_sent(&rec), vec![expected], "{point:?}");
+            },
+        );
+    }
+
+    #[test]
+    fn a_returned_but_unconfirmed_item_renamed_before_a_crash_boots_under_the_new_key() {
+        let sink = Fake::new("A");
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        sink.put_file(&file_of(
+            4,
+            serde_json::json!({ "A": section(&[], &[(4, old.clone())]) }),
+        ));
+        let (reg, _) = reg(&sink, &[]);
+        rename(&reg).unwrap();
+        assert_eq!(returning(&sink.file(), "A"), vec![new.clone()]);
+        assert_eq!(seqs(&sink.file(), "A"), vec![4], "the seq stays");
+        drop(reg);
+        let (_, rec, _) = launch(&sink.reboot("A"));
+        assert_eq!(boot_sent(&rec), vec![new]);
+    }
+
+    #[test]
+    fn with_no_principal_the_rekey_writes_nothing_and_stands_in_memory() {
+        let sink = Fake::new("A");
+        let (old, new) = (of("acme:old", "old"), of("acme:new", "new"));
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old.clone()])]);
+        *sink.principal.lock().unwrap() = None;
+        let n = sink.write_count();
+        rename(&reg).unwrap();
+        assert_eq!(sink.write_count(), n);
+        assert_eq!(reg.owner(&new), "pane-1");
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old]);
+    }
+
+    #[test]
+    fn a_failed_write_leaves_the_keys() {
+        let sink = Fake::new("A");
+        let old = of("acme:old", "old");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[old.clone()])]);
+        *sink.fail_writes.lock().unwrap() = true;
+        assert!(rename(&reg).is_err());
+        assert_eq!(reg.owner(&old), "pane-1");
+        *sink.fail_writes.lock().unwrap() = false;
+        assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old]);
+    }
+}
