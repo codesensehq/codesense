@@ -7,7 +7,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { leaf, split, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
+import { leaf, split } from "@/shared/tiling/tile-host.test-util";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { backend, INBOX, NOTES, resetWorld } from "./pinned-edge.test-util";
