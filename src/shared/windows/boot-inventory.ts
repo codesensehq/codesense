@@ -56,6 +56,7 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store";
 
 import { useMenuActionListener } from "./menu-listener";
+import { useQuitFlushListener } from "./quit-flush";
 import { setSessionLocator, sliceSource, sliceWorkspaceIds } from "./slice";
 
 setSessionLocator(
@@ -188,6 +189,7 @@ export const BOOT_EXPORTS: Record<string, () => unknown> = {
   useActiveWorkspaceContext,
   useBootLoad,
   useMenuActionListener,
+  useQuitFlushListener,
   useTerminalLayoutRestore,
 };
 
@@ -272,7 +274,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "close-tab-shortcut", kind: "effect", class: "skip", why: "Cmd+W closes main's tabs" },
   { id: "viewer-restore", kind: "effect", class: "skip", why: "restores main's tabs from the app state and shows the window" },
   { id: "close-flush", kind: "effect", class: "skip", why: "main's close flush; Rust closes satellites" },
-  { id: "quit-flush", kind: "effect", class: "skip", why: "Rust waits for one ack, from main" },
+  { id: "useQuitFlushListener", kind: "hook", class: "run", why: "Rust waits for every window's ack: main saves its state, a satellite its frames" },
   { id: "useTerminalLayoutRestore", kind: "hook", class: "run", why: "this window's terminal layout; a satellite starts it only while its slice holds workspaces" },
   { id: "watcher", kind: "effect", class: "skip", why: "starts and stops the watcher main owns" },
 ];

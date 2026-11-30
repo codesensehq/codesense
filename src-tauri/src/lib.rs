@@ -131,7 +131,7 @@ mod work_item;
 
 use log::LevelFilter;
 use std::sync::{Arc, RwLock};
-use tauri::{Emitter, Listener, Manager};
+use tauri::{Emitter, Manager};
 use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
 
 /// SF-3: Format a panic record into a multi-line string for stderr + log capture.
@@ -289,6 +289,16 @@ mod automatic_window_tabbing_tests {
     #[test]
     fn unsupported_platform_setup_is_a_noop() {
         super::disable_automatic_window_tabbing();
+    }
+}
+
+/// Shows or hides the whole app: NSApp `unhide:` / `hide:` on macOS, where hiding `main` alone
+/// leaves the app's hidden flag as it was. Nothing elsewhere.
+pub(crate) fn set_app_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visible: bool) {
+    let _ = (app, visible);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = if visible { app.show() } else { app.hide() };
     }
 }
 
@@ -456,6 +466,12 @@ pub fn run() {
             // A move whose source or target this was ends as `gone`.
             let registry = tauri::Manager::state::<windows::registry::WindowRegistry>(window);
             windows::moves::window_gone(tauri::Manager::app_handle(window), &registry, label);
+            // A satellite gone without its close: its items return as `crash`.
+            windows::lifecycle::window_destroyed(
+                tauri::Manager::app_handle(window),
+                &registry,
+                label,
+            );
             let focus = tauri::Manager::state::<windows::focus::FocusTracker>(window);
             windows::focus::FocusTracker::clear_window_focus(&focus, label);
         }
@@ -475,36 +491,24 @@ pub fn run() {
         // itself). Cmd-Q / menu-Quit fire
         // `RunEvent::ExitRequested`, NOT this event, so hiding on close can never
         // swallow a real quit — no "quitting" guard is needed. This arm is
-        // deliberately thin: one lock-free atomic read plus native calls, with no
-        // disk I/O, no IPC round-trip, and no blocking dialog, so window close never
-        // stalls the UI thread. A true windowless daemon (GUI never launched) stays
-        // out of scope — this only keeps an already-launched app alive past close.
-        // Only the primary "main" window backgrounds the app; any secondary window
-        // (none today) should close normally — this keeps the close arm consistent
-        // with the "main"-targeted restore in the `Reopen` handler.
-        #[cfg(cap_background_on_close)]
+        // deliberately thin: lock-free atomic reads, one registry read plus native
+        // calls, with no disk I/O, no IPC round-trip, and no blocking dialog, so window
+        // close never stalls the UI thread; a check of the satellites runs off it.
+        // With a satellite open, `main` hides alone, so their items keep a window to
+        // return to (`windows::lifecycle`). A satellite's close returns its items to
+        // `main` first; one the registry does not hold closes as before.
         if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+            let app = window.app_handle();
             if windows::is_main(window.label()) {
-                use commands::background_mode::{close_action, quit_on_close, CloseAction, Restore};
-                let app = window.app_handle();
-                let tray_visible = commands::terminal_server_tray::tray_visible();
-                match close_action(quit_on_close(), tray_visible, Restore::current()) {
-                    CloseAction::Background => {
-                        let _ = window.hide();
-                        // NSApp `hide:` — drop off-screen and become App-Nap-eligible
-                        // (the MCP socket stays responsive via I/O wakeups regardless).
-                        #[cfg(target_os = "macos")]
-                        let _ = app.hide();
-                        api.prevent_close();
-                        // One-time explainer: emit; the FE renders it once as a toast.
-                        let _ =
-                            app.emit(commands::background_mode::BACKGROUND_MODE_ENTERED_EVENT, ());
-                    }
-                    CloseAction::Quit => {
-                        // On macOS closing the last window does not quit by default, so
-                        // exit explicitly → `ExitRequested` → `app_exit_cleanup` teardown.
-                        app.exit(0);
-                    }
+                let action = windows::lifecycle::current_close_action();
+                if windows::lifecycle::main_close_requested(app, action) {
+                    api.prevent_close();
+                }
+            } else {
+                let registry = tauri::Manager::state::<windows::registry::WindowRegistry>(window);
+                if windows::lifecycle::prevents_satellite_close(&registry, window.label()) {
+                    api.prevent_close();
+                    windows::lifecycle::satellite_close_requested(app, window.label());
                 }
             }
         }
@@ -647,6 +651,8 @@ pub fn run() {
             std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
         ))
         .manage(<windows::focus::FocusTracker as Default>::default())
+        // The windows' return-check rounds and the quit flush's wait.
+        .manage(<windows::lifecycle::Lifecycle as Default>::default())
         .setup(move |app| {
             // First, so the secret store probe has the whole of setup to finish: it runs on a
             // background thread, because `.setup()` never blocks on the session bus.
@@ -1918,6 +1924,13 @@ pub fn run() {
             windows::commands::window_main_state_applied,
             windows::commands::window_returning,
             windows::commands::window_confirm_main_flush,
+            windows::commands::window_main_close_action,
+            windows::commands::window_show_main,
+            windows::commands::window_close_self,
+            windows::commands::window_return_check_ack,
+            windows::commands::window_quit_flush_ack,
+            windows::commands::window_return_all,
+            windows::commands::window_unfreeze_membership,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
             // The two-window e2e driver's commands, in webdriver builds only.
@@ -1958,13 +1971,12 @@ pub fn run() {
                                 &handle,
                                 &handle.state::<windows::registry::WindowRegistry>(),
                             );
-                            let (ack, answer) = tokio::sync::oneshot::channel();
-                            let ack = std::sync::Mutex::new(Some(ack));
-                            let listener = handle.listen("app:quit-flush-ack", move |_| {
-                                if let Some(ack) = ack.lock().unwrap().take() { let _ = ack.send(()); }
-                            });
-                            windows::persist::quit_flush_step(&handle, &labels, answer).await;
-                            handle.unlisten(listener);
+                            windows::lifecycle::quit_flush(
+                                &handle,
+                                &handle.state::<windows::lifecycle::Lifecycle>(),
+                                &labels,
+                            )
+                            .await;
                             let connections = handle.state::<
                                 commands::host_connection_manager::HostConnectionManager,
                             >();
@@ -2012,23 +2024,13 @@ pub fn run() {
             // affordance — no system tray needed.
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Reopen { .. } => {
-                // `app.show()` (NSApp `unhide:`) is load-bearing: the close arm hid the
-                // whole app via `app.hide()`, and showing a window alone does NOT clear
-                // that app-level hidden flag — and tao's `applicationShouldHandleReopen`
-                // returns false while no window is visible, suppressing AppKit's own
-                // default unhide. Without this the dock click leaves the app stuck
-                // hidden (AC-2 restore fails).
-                let _ = app.show();
-                match app.get_webview_window(windows::MAIN_LABEL) {
-                    Some(window) => {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
-                    None => log::warn!(
-                        target: "system",
-                        "background-on-close: no 'main' window to restore on dock reopen"
-                    ),
-                }
+                // `show_main` shows the app (NSApp `unhide:`) before `main`, which is
+                // load-bearing: the close arm hid the whole app, and showing a window alone
+                // does NOT clear that app-level hidden flag — and tao's
+                // `applicationShouldHandleReopen` returns false while no window is visible,
+                // suppressing AppKit's own default unhide. Without this the dock click leaves
+                // the app stuck hidden (AC-2 restore fails).
+                windows::lifecycle::show_main(app);
             }
             _ => {}
         });

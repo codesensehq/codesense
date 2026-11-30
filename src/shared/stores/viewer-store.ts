@@ -165,6 +165,11 @@ import {
   restoreAppliedSeqs,
   takeAppliedSeqs,
 } from "@/shared/windows/boot-return";
+import {
+  FINISH_OR_DISCARD_EDIT,
+  FINISH_OR_DISCARD_EDITS,
+  isWindowClosing,
+} from "@/shared/windows/closing";
 import { itemKeyForTab, type ItemKey } from "@/shared/windows/item-key";
 import {
   onOwnerMapChange,
@@ -7602,7 +7607,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   setEditingDirtyPaths: (teamKey, filePaths) => {
-    if (sameStringOrder(readTeamKeyed(get().editingDirtyPaths, teamKey, []), filePaths)) return;
+    const current = readTeamKeyed(get().editingDirtyPaths, teamKey, []);
+    if (sameStringOrder(current, filePaths)) return;
+    // A closing window takes no new unsaved edit; one already there may still finish.
+    if (isWindowClosing() && filePaths.some((p) => !current.includes(p))) return;
     set((s) => ({ editingDirtyPaths: updateTeamKeyed(s.editingDirtyPaths, teamKey, filePaths) }));
   },
 
@@ -7610,7 +7618,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // SW-VE-8: bump the nonce so re-firing on the SAME file still triggers the
     // view's effect. The view applies the edit-entry gate (canEnter) — this is
     // just an intent signal, never a direct mutation of edit state. Transient,
-    // not persisted.
+    // not persisted. A closing window starts no edit.
+    if (isWindowClosing()) return;
     const prev = get().editFileRequest;
     set({ editFileRequest: { nonce: (prev?.nonce ?? 0) + 1, teamKey } });
   },
@@ -7633,7 +7642,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Save or discard (Done · Esc) first — non-blocking, no data loss.
     if (readTeamKeyed(get().editingDirtyPaths, teamKey, []).includes(filePath)) {
       if (opts?.user) get().setActiveTab(teamKey, repoPath, filePath);
-      toast.info("Finish or discard your edit first (Done · Esc)");
+      toast.info(FINISH_OR_DISCARD_EDIT);
       return;
     }
     let activatedPath = "";
@@ -7794,7 +7803,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // must Save/discard (Done · Esc) first. (Closing a dirty edit that IS the
     // kept tab is fine.)
     if (readTeamKeyed(get().editingDirtyPaths, teamKey, []).some((p) => p !== filePath)) {
-      toast.info("Finish or discard your edits first (Done · Esc)");
+      toast.info(FINISH_OR_DISCARD_EDITS);
       return;
     }
     // T.4 Round 5 (Blind Hunter HIGH H3 / Edge Case Hunter MED M2+M3):
@@ -7833,7 +7842,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // SW-VE-3: never silently drop an unsaved deliberate edit — refuse the bulk
     // close while any tab holds a dirty edit (non-blocking toast).
     if (readTeamKeyed(get().editingDirtyPaths, teamKey, []).length > 0) {
-      toast.info("Finish or discard your edits first (Done · Esc)");
+      toast.info(FINISH_OR_DISCARD_EDITS);
       return;
     }
     set((s) => ({

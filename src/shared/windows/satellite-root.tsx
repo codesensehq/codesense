@@ -30,6 +30,7 @@ import { BOOT_EXPORTS, BootRows, SATELLITE_ROWS } from "./boot-inventory";
 import type { ReleasedItems } from "./hand-off";
 import { canonicalItemKey, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { refreshKeyForItem, useSatellitePathRefresh } from "./path-listeners";
+import { useReturnCheckListener } from "./return-check";
 import { EMPTY_SLICE_SOURCE, installSliceSource, type SliceSource, type SliceView } from "./slice";
 
 // The module rows (the virtual-tab registrations) run before the first render, so a
@@ -177,6 +178,7 @@ export function SatelliteRoot({
   useState(() => installSliceSource(source));
   useEffect(() => installSliceSource(source), [source]);
   useSatellitePathRefresh();
+  useReturnCheckListener();
   const slice = useSyncExternalStore(source.subscribe, source.current);
   const releases = released ?? NOTHING_RELEASED;
   useSyncExternalStore(releases.subscribe, releases.snapshot);

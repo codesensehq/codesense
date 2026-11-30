@@ -10902,10 +10902,50 @@ export type ReturningEntry = { seq: number; key: ItemKey };
  *  may confirm, each for its own item. Main-only. */
 export const windowReturning = () => invoke<ReturningEntry[]>("window_returning");
 
-/** Tells the registry `main` has saved the returned items of `seqs` in its own state, so
- *  their journal entries go. Main-only. */
-export const windowConfirmMainFlush = (seqs: number[]) =>
-  invoke<void>("window_confirm_main_flush", { seqs });
+/** Tells the registry `main` has saved the returned items of `seqs` in its own state for this
+ *  renderer's profile, so their journal entries go; once another profile is active, Rust
+ *  ignores it. Main-only. */
+export const windowConfirmMainFlush = async (seqs: number[]) =>
+  invoke<void>("window_confirm_main_flush", {
+    seqs,
+    expectedPrincipal: await rendererPrincipal(),
+  });
+
+/** What closing `main` does now: only `quit` destroys it. Main-only. */
+export type MainCloseAction = "default" | "hide_main" | "quit" | "check_then_quit";
+export const windowMainCloseAction = () => invoke<MainCloseAction>("window_main_close_action");
+
+/** Shows the app and `main` (View → Show Main Window), from any window. */
+export const windowShowMain = () => invoke<void>("window_show_main");
+
+/** Closes the calling window through its close path, which returns its items to `main`. */
+export const windowCloseSelf = () => invoke<void>("window_close_self");
+
+/** This window's answer to `window:return-check`: whether it holds an unsaved edit. */
+export const windowReturnCheckAck = (dirty: boolean) =>
+  invoke<boolean>("window_return_check_ack", { dirty });
+
+/** This window flushed for the quit. */
+export const windowQuitFlushAck = () => invoke<boolean>("window_quit_flush_ack");
+
+/** Every satellite's items, returned to `main` for the profile switch. */
+export type ReturnedAll = {
+  items: ItemKey[];
+  seqs: (number | null)[];
+  mainSlice: import("@/shared/windows/window-slice").WindowSlice;
+};
+/** Why the profile switch's return refused: a satellite holds an edit or did not answer, or
+ *  the app is quitting. */
+export type ReturnRefusal = {
+  reason: "dirty" | "unresponsive" | "frozen" | "gone";
+  label: string | null;
+};
+/** Returns every satellite's items to `main` and closes the satellites, for the profile
+ *  switch; rejects with a {@link ReturnRefusal}. Main-only. */
+export const windowReturnAll = () => invoke<ReturnedAll>("window_return_all");
+
+/** Clears the profile switch's freeze on window membership after a failed switch. Main-only. */
+export const windowUnfreezeMembership = () => invoke<void>("window_unfreeze_membership");
 
 /** Sets `label`'s Layout (a window sets its own; `main` any), or focuses the window
  *  that already holds `layoutRef`. */

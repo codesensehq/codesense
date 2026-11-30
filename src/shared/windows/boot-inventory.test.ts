@@ -319,7 +319,6 @@ const SKIP_EFFECT_ENTRIES: Record<string, string[]> = {
   "update-check": ["startUpdateCheck"],
   "navigation-capture": ["installUserNavigationCapture"],
   "close-flush": ["flushBeforeQuit"],
-  "quit-flush": ["flushBeforeQuit"],
   watcher: ["registerWorkspaceWatchBridge"],
 };
 

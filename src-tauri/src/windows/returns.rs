@@ -39,13 +39,13 @@ pub enum ReturnReason {
 /// nothing and is still in the event. Every reason but `Boot` journals its keys in one write
 /// (`Boot`'s are under `returning` already, and are sent with their seqs); a failed journal
 /// write is logged and the return goes on. There is no per-kind branch: `main`'s handler
-/// decides.
+/// decides. Returns the seqs it sent.
 pub fn return_by_kind_locked(
     host: &impl MoveHost,
     locked: &mut Locked<'_>,
     items: &[ItemKey],
     reason: ReturnReason,
-) {
+) -> Vec<Option<u64>> {
     transfer_to_main(host, locked, items);
     let seqs: Vec<Option<u64>> = if reason == ReturnReason::Boot {
         persist::returning_seqs(locked, items)
@@ -64,6 +64,7 @@ pub fn return_by_kind_locked(
         ITEMS_RETURNED_EVENT,
         serde_json::json!({ "items": items, "reason": reason, "seqs": seqs }),
     );
+    seqs
 }
 
 /// The re-send of the entries still returning, under the held lock: `items` with the seqs the

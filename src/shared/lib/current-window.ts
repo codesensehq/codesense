@@ -63,7 +63,9 @@ export function currentWebviewWindow(): WebviewWindow {
   return getCurrentWebviewWindow();
 }
 
-/** Closes this window. */
+/** Closes this window through its close path: a satellite's items return to `main` first.
+ *  The command closes only the caller, so `pane.json` grants no window close. */
 export function closeCurrentWindow(): Promise<void> {
-  return getCurrentWindow().close();
+  // Loaded on use: the command wrappers import this module.
+  return import("@/tauri/commands").then((m) => m.windowCloseSelf());
 }

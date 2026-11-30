@@ -27,7 +27,7 @@
 //!   its item in `app-state.json` and confirms the seq ([`confirm_main_flush`]), so an item
 //!   not yet saved there is re-sent at the next launch, never lost.
 //! - **Quit.** [`quit_freeze`] freezes membership and aborts every move, [`quit_flush_step`]
-//!   asks the windows to flush under one 500 ms cap, and [`quit_write`] writes the satellites
+//!   asks every window to flush under one 500 ms cap, and [`quit_write`] writes the satellites
 //!   from the registry in the drain's last hook.
 //!
 //! Calls on this file's types and the sink are written as paths (`PersistSink::principal(..)`)
@@ -62,7 +62,7 @@ const WINDOWS_BAK: &str = "windows.json.bak";
 const WINDOWS_TMP_PREFIXES: [&str; 2] = ["windows.json.tmp.", "windows.json.bak.tmp."];
 const SATELLITE_KIND: &str = "satellite";
 
-/// To each window at quit: flush, then answer `app:quit-flush-ack`.
+/// To each window at quit: flush, then answer through `window_quit_flush_ack`.
 pub const QUIT_FLUSH_EVENT: &str = "app:quit-flush";
 
 /// Where a write may be cut short, for the kill-point tests.
@@ -844,13 +844,23 @@ pub fn rekey_items(locked: &mut Locked<'_>, rekeys: &[(ItemKey, ItemKey)]) -> io
     })
 }
 
-/// `main` has saved `seqs`' items in its own state: their `returning` entries in the active
-/// section go, under the held lock. Writes only when one went, and nothing with no active
+/// `main` has saved `seqs`' items in its own state for `expected`: their `returning` entries
+/// in that section go, under the held lock. A seq names an entry only within its own section,
+/// so a confirm for a profile that is no longer active (main applied the seqs, then the
+/// profile switched) writes nothing. Writes only when one went, and nothing with no active
 /// profile. Returns whether it wrote.
-pub fn confirm_main_flush(locked: &mut Locked<'_>, seqs: &[u64]) -> io::Result<bool> {
+pub fn confirm_main_flush(
+    locked: &mut Locked<'_>,
+    expected: &Principal,
+    seqs: &[u64],
+) -> io::Result<bool> {
     let Some(principal) = active_principal(locked) else {
         return Ok(false);
     };
+    if principal != *expected {
+        log::info!("windows: a main-flush confirm for a profile that is not active is ignored");
+        return Ok(false);
+    }
     if <[u64]>::is_empty(seqs) {
         return Ok(false);
     }
@@ -867,9 +877,13 @@ pub fn confirm_main_flush(locked: &mut Locked<'_>, seqs: &[u64]) -> io::Result<b
 
 /// `window_confirm_main_flush`: [`confirm_main_flush`] under the registry's lock, around its
 /// read and its write.
-pub fn main_flush_confirmed(registry: &WindowRegistry, seqs: &[u64]) -> io::Result<bool> {
+pub fn main_flush_confirmed(
+    registry: &WindowRegistry,
+    expected: &Principal,
+    seqs: &[u64],
+) -> io::Result<bool> {
     let mut locked = WindowRegistry::locked(registry);
-    confirm_main_flush(&mut locked, seqs)
+    confirm_main_flush(&mut locked, expected, seqs)
 }
 
 // ── Boot ─────────────────────────────────────────────────────────────────────────────────
@@ -1127,8 +1141,8 @@ pub fn main_state_applied(host: &impl MoveHost, registry: &WindowRegistry) -> Ma
 
 /// The first step of the one quit order, before `app:quit-flush`: under one lock, freezes
 /// membership for the quit and aborts every move in flight (`quit`), then destroys the
-/// half-made windows once the lock is released. Returns the labels the flush step asks: in
-/// this release `main` only; the satellites join when they answer the flush.
+/// half-made windows once the lock is released. Returns the labels the flush step asks: every
+/// registered window, `main` included.
 pub fn quit_freeze(host: &impl MoveHost, registry: &WindowRegistry) -> Vec<String> {
     let mut locked = WindowRegistry::locked(registry);
     Locked::freeze_membership(&mut locked, Frozen::Quit);
@@ -1137,7 +1151,11 @@ pub fn quit_freeze(host: &impl MoveHost, registry: &WindowRegistry) -> Vec<Strin
     for label in destroy {
         MoveHost::destroy_window(host, &label);
     }
-    vec![MAIN_LABEL.to_owned()]
+    let mut labels = Locked::window_labels(&WindowRegistry::locked(registry));
+    if !labels.iter().any(|l| l == MAIN_LABEL) {
+        labels.insert(0, MAIN_LABEL.to_owned());
+    }
+    labels
 }
 
 /// Asks each of `labels` to flush, then waits for `answer` once, capped at 500 ms.

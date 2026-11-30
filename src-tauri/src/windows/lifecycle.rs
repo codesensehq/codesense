@@ -1,6 +1,728 @@
 // SPDX-License-Identifier: MIT
 //! The windows' lifecycle: closing `main`, showing it again, closing a satellite, the profile
 //! switch and the quit flush.
+//!
+//! Closing `main` hides it while a satellite is open, so the satellites' items keep a window to
+//! return to; with none open it backgrounds or quits as before ([`main_close_action`]). A quit
+//! with satellites open first asks each one for unsaved edits ([`main_close_check`]). A
+//! satellite's close asks it the same, then returns its items as `close` ([`close_satellite`]);
+//! a window that is destroyed without that returns them as `crash` ([`window_destroyed`]). The
+//! last satellite to go from a hidden `main` backgrounds the app ([`on_satellite_removed`]).
+//! The profile switch returns every satellite's items in one transaction under a `Switch`
+//! freeze ([`return_all`]); the quit flush waits for every window's ack ([`quit_flush`]).
+//!
+//! A return check is one round per window: the window answers `dirty` or clean through
+//! `window_return_check_ack`, and no answer within the wait counts as unresponsive. No lock is
+//! held across a wait, and windows are destroyed only once the registry's lock is released.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, MutexGuard};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use tauri::{Manager, Runtime};
+use tokio::sync::oneshot;
+
+use crate::commands::background_mode::{CloseAction, BACKGROUND_MODE_ENTERED_EVENT};
+
+use super::item_key::ItemKey;
+use super::label::{is_main, MAIN_LABEL};
+use super::moves::{self, MoveHost};
+use super::persist;
+use super::registry::{Frozen, Locked, WindowHost, WindowRegistry, WindowSlice};
+use super::returns::{return_by_kind_locked, ReturnReason};
+
+/// To a satellite: say whether it holds an unsaved edit, and if not, save what it shows.
+pub const RETURN_CHECK_EVENT: &str = "window:return-check";
+
+/// To a satellite asked by [`RETURN_CHECK_EVENT`]: the round ended without closing it.
+pub const RETURN_CHECK_CANCEL_EVENT: &str = "window:return-check-cancel";
+
+/// What closing `main` does now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MainClose {
+    /// No satellite is open: background as before (hide `main` and the app).
+    Default,
+    /// A satellite is open: hide `main` only, so its items have a window to return to.
+    HideMain,
+    /// No satellite is open: quit.
+    Quit,
+    /// Quit once no satellite holds an unsaved edit ([`main_close_check`]).
+    CheckThenQuit,
+}
+
+/// The close of `main` for `action` with `satellites` open.
+pub fn main_close_action(satellites: usize, action: CloseAction) -> MainClose {
+    match (satellites, action) {
+        (0, CloseAction::Background) => MainClose::Default,
+        (_, CloseAction::Background) => MainClose::HideMain,
+        (0, CloseAction::Quit) => MainClose::Quit,
+        (_, CloseAction::Quit) => MainClose::CheckThenQuit,
+    }
+}
+
+/// The satellites the registry holds, pending ones included.
+pub fn satellite_count(registry: &WindowRegistry) -> usize {
+    satellite_labels(registry).len()
+}
+
+fn satellite_labels(registry: &WindowRegistry) -> Vec<String> {
+    let labels = Locked::window_labels(&WindowRegistry::locked(registry));
+    Iterator::collect(labels.into_iter().filter(|l| !is_main(l)))
+}
+
+/// [`main_close_action`] for the registry's satellites now.
+pub fn main_close_decision(registry: &WindowRegistry, action: CloseAction) -> MainClose {
+    main_close_action(satellite_count(registry), action)
+}
+
+/// What closing `main` does on this OS now: background where the capability is on and the
+/// window can be brought back (`background_mode::close_action`), else quit.
+pub fn current_close_action() -> CloseAction {
+    #[cfg(cap_background_on_close)]
+    {
+        use crate::commands::background_mode::{close_action, quit_on_close, Restore};
+        let tray_visible = crate::commands::terminal_server_tray::tray_visible();
+        close_action(quit_on_close(), tray_visible, Restore::current())
+    }
+    #[cfg(not(cap_background_on_close))]
+    {
+        CloseAction::Quit
+    }
+}
+
+/// Whether the app backgrounds: no satellite is left and `main` is hidden.
+pub fn enters_background(left: usize, main_hidden: bool) -> bool {
+    left == 0 && main_hidden
+}
+
+/// What the lifecycle does to the app and `main`, beyond a move's effects.
+pub trait LifecycleHost: MoveHost {
+    fn main_hidden(&self) -> bool;
+    fn hide_main(&self);
+    /// Shows and focuses `main`.
+    fn show_main_window(&self);
+    /// Shows or hides the whole app (macOS; nothing elsewhere).
+    fn set_app_visible(&self, visible: bool);
+    fn exit(&self);
+}
+
+impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
+    fn main_hidden(&self) -> bool {
+        super::main_window(self).is_some_and(|w| !w.is_visible().unwrap_or(true))
+    }
+
+    fn hide_main(&self) {
+        if let Some(window) = super::main_window(self) {
+            if let Err(e) = window.hide() {
+                log::warn!(target: "windows", "hide main failed: {e}");
+            }
+        }
+    }
+
+    fn show_main_window(&self) {
+        match super::main_window(self) {
+            Some(window) => {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+            None => log::warn!(target: "system", "no 'main' window to show"),
+        }
+    }
+
+    fn set_app_visible(&self, visible: bool) {
+        crate::set_app_visible(self, visible);
+    }
+
+    fn exit(&self) {
+        tauri::AppHandle::exit(self, 0);
+    }
+}
+
+/// Applies `decision` to a close of `main`. Returns whether the close is prevented.
+pub fn on_main_close(host: &impl LifecycleHost, decision: MainClose) -> bool {
+    match decision {
+        MainClose::Default => {
+            host.hide_main();
+            // Off-screen and App-Nap-eligible; the MCP socket stays responsive.
+            host.set_app_visible(false);
+            // One-time explainer: the frontend shows it once as a toast.
+            MoveHost::send_event(host, MAIN_LABEL, BACKGROUND_MODE_ENTERED_EVENT, Value::Null);
+            true
+        }
+        MainClose::HideMain => {
+            host.hide_main();
+            true
+        }
+        MainClose::Quit => {
+            // On macOS closing the last window does not quit, so exit explicitly:
+            // `ExitRequested` runs the teardown.
+            host.exit();
+            false
+        }
+        MainClose::CheckThenQuit => true,
+    }
+}
+
+/// `main`'s close arm: decides, applies, and for [`MainClose::CheckThenQuit`] runs the check
+/// off the event loop. Returns whether the close is prevented.
+pub fn main_close_requested<R: Runtime>(app: &tauri::AppHandle<R>, action: CloseAction) -> bool {
+    let decision = main_close_decision(&app.state::<WindowRegistry>(), action);
+    if decision == MainClose::CheckThenQuit {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let registry = app.state::<WindowRegistry>();
+            let life = app.state::<Lifecycle>();
+            main_close_check(&app, &registry, &life, moves::HAND_OFF_MS).await;
+        });
+    }
+    on_main_close(app, decision)
+}
+
+/// Shows the app, then `main`: the one way back to a hidden `main` (the Dock, the tray, the
+/// View menu).
+pub fn show_main(host: &impl LifecycleHost) {
+    host.set_app_visible(true);
+    host.show_main_window();
+}
+
+/// A satellite went: with none left and `main` hidden, the app backgrounds and says so once.
+pub fn on_satellite_removed(host: &impl LifecycleHost, registry: &WindowRegistry) {
+    if enters_background(satellite_count(registry), host.main_hidden()) {
+        host.set_app_visible(false);
+        MoveHost::send_event(host, MAIN_LABEL, BACKGROUND_MODE_ENTERED_EVENT, Value::Null);
+    }
+}
+
+// ── Return checks ────────────────────────────────────────────────────────────────────────
+
+/// Why a window is asked for unsaved edits; on the wire as `reason`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoundReason {
+    Close,
+    MainClose,
+    ProfileSwitch,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Clean,
+    Dirty,
+    Silent,
+}
+
+struct Round {
+    id: u64,
+    answer: Option<oneshot::Sender<bool>>,
+}
+
+#[derive(Default)]
+struct Rounds {
+    next: u64,
+    by_label: BTreeMap<String, Round>,
+}
+
+struct QuitWait {
+    owed: BTreeSet<String>,
+    done: Option<oneshot::Sender<()>>,
+}
+
+/// Tauri managed state: the return-check round of each window, and the quit flush's wait.
+#[derive(Default)]
+pub struct Lifecycle {
+    rounds: Mutex<Rounds>,
+    quit: Mutex<Option<QuitWait>>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// One window's round: its id, and the answer it waits on.
+struct Asked {
+    label: String,
+    id: u64,
+    answer: oneshot::Receiver<bool>,
+}
+
+/// Starts a round on `label` and asks it. `None` when a round on it is already running.
+fn begin_round(
+    host: &impl MoveHost,
+    life: &Lifecycle,
+    label: &str,
+    reason: RoundReason,
+) -> Option<Asked> {
+    let (send, answer) = oneshot::channel();
+    let id = {
+        let mut rounds = lock(&life.rounds);
+        if rounds.by_label.contains_key(label) {
+            return None;
+        }
+        rounds.next += 1;
+        let id = rounds.next;
+        let round = Round {
+            id,
+            answer: Some(send),
+        };
+        rounds.by_label.insert(label.to_owned(), round);
+        id
+    };
+    MoveHost::send_event(
+        host,
+        label,
+        RETURN_CHECK_EVENT,
+        serde_json::json!({ "reason": reason, "budgetMs": moves::FLUSH_ACK_MS }),
+    );
+    Some(Asked {
+        label: label.to_owned(),
+        id,
+        answer,
+    })
+}
+
+fn end_round(life: &Lifecycle, label: &str, id: u64) {
+    let mut rounds = lock(&life.rounds);
+    if rounds.by_label.get(label).is_some_and(|r| r.id == id) {
+        rounds.by_label.remove(label);
+    }
+}
+
+/// `caller`'s answer to its return check. `false` for a window with no round waiting, or one
+/// that already answered.
+pub fn return_check_ack(life: &Lifecycle, caller: &str, dirty: bool) -> bool {
+    let sender = lock(&life.rounds)
+        .by_label
+        .get_mut(caller)
+        .and_then(|r| r.answer.take());
+    sender.is_some_and(|s| s.send(dirty).is_ok())
+}
+
+/// Every asked window's answer within one shared `wait`; each round then ends.
+async fn answers(life: &Lifecycle, asked: Vec<Asked>, wait: u64) -> Vec<(String, Outcome)> {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(wait);
+    let mut outcomes = Vec::new();
+    for Asked { label, id, answer } in asked {
+        let outcome = match tokio::time::timeout_at(deadline, answer).await {
+            Ok(Ok(true)) => Outcome::Dirty,
+            Ok(Ok(false)) => Outcome::Clean,
+            _ => Outcome::Silent,
+        };
+        end_round(life, &label, id);
+        outcomes.push((label, outcome));
+    }
+    outcomes
+}
+
+fn cancel<'a>(host: &impl MoveHost, labels: impl IntoIterator<Item = &'a String>) {
+    for label in labels {
+        MoveHost::send_event(host, label, RETURN_CHECK_CANCEL_EVENT, Value::Null);
+    }
+}
+
+fn quit_frozen(registry: &WindowRegistry) -> bool {
+    Locked::frozen(&WindowRegistry::locked(registry)) == Some(Frozen::Quit)
+}
+
+// ── Closing ──────────────────────────────────────────────────────────────────────────────
+
+/// What a quit from `main`'s close did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainCloseCheck {
+    Exited,
+    /// `label` holds an unsaved edit (or is mid-close): nothing quit, and it is focused.
+    Refused {
+        label: String,
+    },
+}
+
+/// Asks every satellite for unsaved edits at once. A dirty one keeps the app open and is
+/// focused, and every asked window hears the cancel; clean or unresponsive ones let the quit go
+/// on, whose flush asks each window to save.
+pub async fn main_close_check(
+    host: &impl LifecycleHost,
+    registry: &WindowRegistry,
+    life: &Lifecycle,
+    wait: u64,
+) -> MainCloseCheck {
+    let mut asked = Vec::new();
+    let mut busy = None;
+    for label in satellite_labels(registry) {
+        match begin_round(host, life, &label, RoundReason::MainClose) {
+            Some(round) => asked.push(round),
+            None => {
+                busy = Some(label);
+                break;
+            }
+        }
+    }
+    let refused = match busy {
+        Some(label) => {
+            for round in &asked {
+                end_round(life, &round.label, round.id);
+            }
+            cancel(host, asked.iter().map(|r| &r.label));
+            Some(label)
+        }
+        None => {
+            let outcomes = answers(life, asked, wait).await;
+            let dirty = Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Dirty)
+                .map(|(label, _)| label.clone());
+            if dirty.is_some() {
+                cancel(host, outcomes.iter().map(|(label, _)| label));
+            }
+            dirty
+        }
+    };
+    match refused {
+        Some(label) => {
+            log::info!(target: "windows", "quit refused: {label} holds an unsaved edit");
+            WindowHost::focus(host, &label);
+            MainCloseCheck::Refused { label }
+        }
+        None => {
+            host.exit();
+            MainCloseCheck::Exited
+        }
+    }
+}
+
+/// What a satellite's close did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SatelliteClose {
+    /// Its items returned to `main` and the window is gone.
+    Closed,
+    /// It holds an unsaved edit: it stays.
+    Kept,
+    /// A round on it is already running.
+    Ignored,
+    /// The app is quitting: the window stays saved for the next launch.
+    Suppressed,
+    /// The registry no longer holds it.
+    Gone,
+}
+
+/// Closes satellite `label`: asks it for unsaved edits when it holds an item, then returns its
+/// items to `main` (`close`, or `crash` when it did not answer) and drops it in one
+/// transaction, and destroys it once the lock is released.
+pub async fn close_satellite(
+    host: &impl LifecycleHost,
+    registry: &WindowRegistry,
+    life: &Lifecycle,
+    label: &str,
+    wait: u64,
+) -> SatelliteClose {
+    if quit_frozen(registry) {
+        return SatelliteClose::Suppressed;
+    }
+    // A satellite that shows nothing (its item moved out) holds no edit to ask about.
+    let holds = Locked::holds_any_item(&WindowRegistry::locked(registry), label);
+    let outcome = if holds {
+        let Some(round) = begin_round(host, life, label, RoundReason::Close) else {
+            return SatelliteClose::Ignored;
+        };
+        answers(life, vec![round], wait)
+            .await
+            .pop()
+            .map_or(Outcome::Silent, |(_, o)| o)
+    } else {
+        Outcome::Clean
+    };
+    if outcome == Outcome::Dirty {
+        cancel(host, [&label.to_owned()]);
+        WindowHost::focus(host, label);
+        return SatelliteClose::Kept;
+    }
+    let reason = if outcome == Outcome::Clean {
+        ReturnReason::Close
+    } else {
+        ReturnReason::Crash
+    };
+    let closed = {
+        let mut locked = WindowRegistry::locked(registry);
+        if Locked::frozen(&locked) == Some(Frozen::Quit) {
+            SatelliteClose::Suppressed
+        } else if !Locked::has_window(&locked, label) {
+            SatelliteClose::Gone
+        } else {
+            let items = Locked::items_held_by(&locked, label);
+            if !<[ItemKey]>::is_empty(&items) {
+                return_by_kind_locked(host, &mut locked, &items, reason);
+            }
+            match Locked::remove_empty_satellite(&mut locked, label) {
+                Ok(()) => SatelliteClose::Closed,
+                Err(e) => {
+                    log::warn!(target: "windows", "satellite {label} not removed: {e}");
+                    SatelliteClose::Gone
+                }
+            }
+        }
+    };
+    match closed {
+        SatelliteClose::Suppressed => cancel(host, [&label.to_owned()]),
+        SatelliteClose::Closed => {
+            MoveHost::destroy_window(host, label);
+            on_satellite_removed(host, registry);
+        }
+        _ => MoveHost::destroy_window(host, label),
+    }
+    closed
+}
+
+/// Whether the close arm prevents `label`'s close: every registered satellite's, whose close
+/// goes through [`close_satellite`] (which keeps it during a quit).
+pub fn prevents_satellite_close(registry: &WindowRegistry, label: &str) -> bool {
+    !is_main(label) && Locked::has_window(&WindowRegistry::locked(registry), label)
+}
+
+/// A satellite's close arm: the close waits for [`close_satellite`], off the event loop.
+pub fn satellite_close_requested<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) {
+    let app = app.clone();
+    let label = label.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let registry = app.state::<WindowRegistry>();
+        let life = app.state::<Lifecycle>();
+        close_satellite(&app, &registry, &life, &label, moves::HAND_OFF_MS).await;
+    });
+}
+
+/// `label`'s window is gone without the close path: its items return to `main` as `crash` and
+/// its entry goes. Nothing for `main`, an unknown label, or during a quit, whose saved entries
+/// are restored at the next launch.
+pub fn window_destroyed(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
+    if is_main(label) {
+        return;
+    }
+    let removed = {
+        let mut locked = WindowRegistry::locked(registry);
+        if Locked::frozen(&locked) == Some(Frozen::Quit) || !Locked::has_window(&locked, label) {
+            return;
+        }
+        let items = Locked::items_held_by(&locked, label);
+        if !<[ItemKey]>::is_empty(&items) {
+            return_by_kind_locked(host, &mut locked, &items, ReturnReason::Crash);
+        }
+        Locked::remove_empty_satellite(&mut locked, label)
+    };
+    match removed {
+        Ok(()) => on_satellite_removed(host, registry),
+        Err(e) => log::warn!(target: "windows", "satellite {label} not removed: {e}"),
+    }
+}
+
+// ── Profile switch ───────────────────────────────────────────────────────────────────────
+
+/// What [`return_all`] gave back to `main`, for it to save before the switch.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReturnedAll {
+    pub items: Vec<ItemKey>,
+    /// Each item's journal seq, in `items`' order.
+    pub seqs: Vec<Option<u64>>,
+    pub main_slice: WindowSlice,
+}
+
+/// Why [`return_all`] returned nothing: `dirty` or `unresponsive` with the satellite (now
+/// focused), or `frozen` during a quit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReturnRefusal {
+    pub reason: &'static str,
+    pub label: Option<String>,
+}
+
+/// The profile switch's return: freezes membership (`Switch`) and aborts every move, asks
+/// every satellite for unsaved edits at once, then returns all their items to `main` as
+/// `profile_switch` in one transaction that drops every satellite. A dirty or unresponsive
+/// satellite refuses the switch with nothing returned: the freeze clears and it is focused.
+/// On success the freeze stays until `main` applies the new profile's state, or
+/// [`unfreeze_membership`].
+pub async fn return_all(
+    host: &impl LifecycleHost,
+    registry: &WindowRegistry,
+    life: &Lifecycle,
+    wait: u64,
+) -> Result<ReturnedAll, ReturnRefusal> {
+    let (labels, destroy) = {
+        let mut locked = WindowRegistry::locked(registry);
+        if Locked::frozen(&locked) == Some(Frozen::Quit) {
+            return Err(ReturnRefusal {
+                reason: moves::reason::FROZEN,
+                label: None,
+            });
+        }
+        Locked::freeze_membership(&mut locked, Frozen::Switch);
+        let destroy =
+            moves::abort_all_moves_locked(&mut locked, host, moves::reason::PROFILE_SWITCH);
+        let labels = Locked::window_labels(&locked);
+        (labels, destroy)
+    };
+    for label in &destroy {
+        MoveHost::destroy_window(host, label);
+    }
+    let labels: Vec<String> = Iterator::collect(
+        labels
+            .into_iter()
+            .filter(|l| !is_main(l) && !destroy.contains(l)),
+    );
+    let mut asked = Vec::new();
+    let mut refusal = None;
+    for label in &labels {
+        match begin_round(host, life, label, RoundReason::ProfileSwitch) {
+            Some(round) => asked.push(round),
+            None => {
+                refusal = Some(("unresponsive", label.clone()));
+                break;
+            }
+        }
+    }
+    if refusal.is_some() {
+        for round in &asked {
+            end_round(life, &round.label, round.id);
+        }
+    } else {
+        let outcomes = answers(life, asked, wait).await;
+        refusal = Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Dirty)
+            .map(|(label, _)| ("dirty", label.clone()))
+            .or_else(|| {
+                Iterator::find(&mut outcomes.iter(), |(_, o)| *o == Outcome::Silent)
+                    .map(|(label, _)| ("unresponsive", label.clone()))
+            });
+    }
+    if let Some((reason, label)) = refusal {
+        cancel(host, &labels);
+        Locked::unfreeze_switch(&mut WindowRegistry::locked(registry));
+        WindowHost::focus(host, &label);
+        return Err(ReturnRefusal {
+            reason,
+            label: Some(label),
+        });
+    }
+    let returned = {
+        let mut locked = WindowRegistry::locked(registry);
+        // A quit began during the round: its write keeps every satellite for the next launch.
+        if Locked::frozen(&locked) == Some(Frozen::Quit) {
+            drop(locked);
+            cancel(host, &labels);
+            return Err(ReturnRefusal {
+                reason: moves::reason::FROZEN,
+                label: None,
+            });
+        }
+        let mut items = Vec::new();
+        for label in &labels {
+            Vec::extend(&mut items, Locked::items_held_by(&locked, label));
+        }
+        let seqs = if Vec::is_empty(&items) {
+            Vec::new()
+        } else {
+            return_by_kind_locked(host, &mut locked, &items, ReturnReason::ProfileSwitch)
+        };
+        for label in &labels {
+            if let Err(e) = Locked::remove_empty_satellite(&mut locked, label) {
+                log::warn!(target: "windows", "satellite {label} not removed: {e}");
+            }
+        }
+        Locked::slice_of(&locked, MAIN_LABEL).map(|main_slice| ReturnedAll {
+            items,
+            seqs,
+            main_slice,
+        })
+    };
+    for label in &labels {
+        MoveHost::destroy_window(host, label);
+    }
+    on_satellite_removed(host, registry);
+    returned.map_err(|e| {
+        log::warn!(target: "windows", "main's slice not read after the switch return: {e}");
+        ReturnRefusal {
+            reason: moves::reason::GONE,
+            label: None,
+        }
+    })
+}
+
+/// Clears a `Switch` freeze when the switch failed after [`return_all`].
+pub fn unfreeze_membership(registry: &WindowRegistry) {
+    Locked::unfreeze_switch(&mut WindowRegistry::locked(registry));
+}
+
+/// After the profile changed: the new profile's saved satellites return to `main` (under
+/// `returning`), for `main`'s reload to open and confirm.
+pub fn after_profile_selected(registry: &WindowRegistry) {
+    let locked = WindowRegistry::locked(registry);
+    let sink = Locked::sink(&locked);
+    let Some(principal) = persist::PersistSink::principal(&*sink) else {
+        return;
+    };
+    match persist::boot_return(&*sink, &principal) {
+        Ok(0) => {}
+        Ok(moved) => log::info!(target: "windows", "{moved} saved items return after the switch"),
+        Err(e) => log::warn!(target: "windows", "saved windows not returned after the switch: {e}"),
+    }
+}
+
+// ── Quit flush ───────────────────────────────────────────────────────────────────────────
+
+/// Starts the quit flush's wait on `labels`: the receiver fires once every one has acked.
+pub fn begin_quit_wait(life: &Lifecycle, labels: &[String]) -> oneshot::Receiver<()> {
+    let (done, answer) = oneshot::channel();
+    let owed: BTreeSet<String> = Iterator::collect(labels.iter().cloned());
+    let wait = if BTreeSet::is_empty(&owed) {
+        let _ = done.send(());
+        None
+    } else {
+        Some(QuitWait {
+            owed,
+            done: Some(done),
+        })
+    };
+    *lock(&life.quit) = wait;
+    answer
+}
+
+/// `caller` flushed for the quit. `false` for a window that owes no ack (a stray or repeated
+/// one).
+pub fn quit_flush_ack(life: &Lifecycle, caller: &str) -> bool {
+    let mut quit = lock(&life.quit);
+    let Some(wait) = quit.as_mut() else {
+        return false;
+    };
+    if !wait.owed.remove(caller) {
+        return false;
+    }
+    if BTreeSet::is_empty(&wait.owed) {
+        if let Some(done) = wait.done.take() {
+            let _ = done.send(());
+        }
+    }
+    true
+}
+
+/// Ends the quit flush's wait: the labels that never acked.
+pub fn end_quit_wait(life: &Lifecycle) -> Vec<String> {
+    lock(&life.quit)
+        .take()
+        .map(|w| Iterator::collect(w.owed.into_iter()))
+        .unwrap_or_default()
+}
+
+/// The quit's flush step over `labels`: asks each to flush, waits for all their acks under the
+/// one 500 ms cap, and logs the ones that did not answer, which it returns.
+pub async fn quit_flush(host: &impl MoveHost, life: &Lifecycle, labels: &[String]) -> Vec<String> {
+    let answer = begin_quit_wait(life, labels);
+    persist::quit_flush_step(host, labels, answer).await;
+    let missing = end_quit_wait(life);
+    for label in &missing {
+        if is_main(label) {
+            log::warn!(target: "windows", "main did not flush before the quit");
+        } else {
+            log::info!(target: "windows", "{label} did not flush before the quit");
+        }
+    }
+    missing
+}
 
 #[cfg(test)]
 pub(crate) mod bench {

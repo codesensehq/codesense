@@ -615,12 +615,7 @@ fn run_action(app: &AppHandle, action: MenuAction) {
 
 /// Bring CodeSense to the front, as a Dock click does.
 fn open_codesense(app: &AppHandle) {
-    #[cfg(target_os = "macos")]
-    let _ = app.show();
-    if let Some(window) = app.get_webview_window(crate::windows::MAIN_LABEL) {
-        let _ = window.show();
-        let _ = window.set_focus();
-    }
+    crate::windows::lifecycle::show_main(app);
 }
 
 /// What the confirmation of `action` says, from the read it binds to.

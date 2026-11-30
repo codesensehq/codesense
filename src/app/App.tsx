@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { flushBeforeQuit } from "@/features/dashboard/lib/quit-flush";
+import { onMainCloseRequested } from "@/shared/windows/main-close";
 import { installUserNavigationCapture } from "@/shared/lib/context-navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useConfigStore } from "@/shared/stores/config-store";
@@ -21,7 +21,6 @@ import { currentWindow } from "@/shared/lib/current-window";
 import { startWatching, stopWatching } from "@/tauri/commands";
 import { CONTEXT_FILE_CHANGE_EVENT, type ContextFileChangePayload } from "@/tauri/events";
 import { registerWorkspaceWatchBridge } from "@/app/lib/workspace-watch-bridge";
-import { emit } from "@tauri-apps/api/event";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -116,6 +115,7 @@ import {
   useTerminalLayoutRestore,
 } from "@/shared/windows/boot-inventory";
 import { useMenuActionListener } from "@/shared/windows/menu-listener";
+import { useQuitFlushListener } from "@/shared/windows/quit-flush";
 
 registerVirtualTabs();
 
@@ -779,7 +779,8 @@ function App() {
     }
   }, [initialized]);
 
-  // Flush any pending debounced persist before the window closes.
+  // Flush any pending debounced persist before the window closes; Rust then says whether
+  // the close destroys `main` (`main-close.ts`).
   // `saveAppState` is async Tauri IPC — `beforeunload` can't await it,
   // so we use Tauri's `onCloseRequested` which supports async work.
   // Uses the cancelled-flag pattern (see menu-listener.ts) to
@@ -789,18 +790,7 @@ function App() {
     let cancelled = false;
     let unlisten: (() => void) | null = null;
     currentWindow()
-      .onCloseRequested(async (event) => {
-        event.preventDefault();
-        try {
-          await flushBeforeQuit();
-        } finally {
-          // destroy() bypasses the event system — close() would re-emit
-          // closeRequested, creating an infinite loop.
-          currentWindow()
-            .destroy()
-            .catch(() => {});
-        }
-      })
+      .onCloseRequested((event) => onMainCloseRequested(event, () => currentWindow().destroy()))
       .then((fn) => {
         if (cancelled) {
           safeUnlisten(fn);
@@ -814,22 +804,7 @@ function App() {
     };
   }, []);
 
-  // boot: quit-flush
-  useEffect(() => {
-    let cancelled = false;
-    let off: (() => void) | undefined;
-    void listenScoped("app:quit-flush", "main-only", async () => {
-      await flushBeforeQuit();
-      await emit("app:quit-flush-ack");
-    }).then((unlisten) => {
-      if (cancelled) safeUnlisten(unlisten);
-      else off = unlisten;
-    });
-    return () => {
-      cancelled = true;
-      if (off) safeUnlisten(off);
-    };
-  }, []);
+  useQuitFlushListener();
 
   // The terminal hosts own the terminal layout: restoring it is subscribing to
   // their changes and fetching their snapshots. It never opens a terminal.

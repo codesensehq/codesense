@@ -330,7 +330,10 @@ describe("returned items reach main through its load and its applied report", ()
     await flush();
     expect(confirm.mock.calls).toEqual([[[14]], [[15]]]);
   });
+
   it("switch_returned_items_reloaded_before_the_confirm_open_once", async () => {
+    journal([]);
+    await reload(saved([]));
     // The switch returned B into main, which saved it and reloaded before confirming it: the
     // reloaded state holds B, and the registry re-sends B's outstanding entry.
     applyReturnedItems({ items: [B], reason: "profile_switch", seqs: [16] });

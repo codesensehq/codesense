@@ -63,18 +63,27 @@ fn reopen_calls_show_main() {
 fn open_codesense_calls_show_main() {
     let tray = read("commands/terminal_server_tray.rs");
     let body = block_from(&tray, "fn open_codesense(", ")").expect("open_codesense exists");
-    assert!(body.contains(CALL), "open_codesense must call {CALL}: {body}");
+    assert!(
+        body.contains(CALL),
+        "open_codesense must call {CALL}: {body}"
+    );
 }
 
 #[test]
 fn self_test_the_scan_reads_one_block_without_comments() {
     let source = "fn open_codesense(app: &A) {\n    // windows::lifecycle::show_main(app);\n    if x { y(); }\n}\nfn other() { windows::lifecycle::show_main(app); }\n";
     let body = block_from(&code(source), "fn open_codesense(", ")").unwrap();
-    assert!(!body.contains(CALL), "a comment or a later fn counted: {body}");
-    let called = "fn open_codesense(app: &A) {\n    if x { windows::lifecycle::show_main(app); }\n}\n";
+    assert!(
+        !body.contains(CALL),
+        "a comment or a later fn counted: {body}"
+    );
+    let called =
+        "fn open_codesense(app: &A) {\n    if x { windows::lifecycle::show_main(app); }\n}\n";
     assert!(block_from(&code(called), "fn open_codesense(", ")")
         .unwrap()
         .contains(CALL));
     let arm = "Event::Reopen { .. } => {\n    lifecycle::show_main(app);\n}\n_ => {}\n";
-    assert!(block_from(arm, "Event::Reopen", "=>").unwrap().contains(CALL));
+    assert!(block_from(arm, "Event::Reopen", "=>")
+        .unwrap()
+        .contains(CALL));
 }

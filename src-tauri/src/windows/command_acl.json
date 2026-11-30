@@ -46,5 +46,21 @@
   {
     "name": "window_confirm_main_flush",
     "reason": "Clears the saved items main has confirmed from the saved windows file; a satellite calling it could drop items main never opened."
+  },
+  {
+    "name": "window_main_close_action",
+    "reason": "Answers what closing main does; only main's close handler asks, and it destroys main only on quit."
+  },
+  {
+    "name": "window_return_all",
+    "reason": "Returns every satellite's items to main and closes them for the profile switch, which main runs."
+  },
+  {
+    "name": "window_unfreeze_membership",
+    "reason": "Clears the profile switch's freeze on window membership; main's failed switch clears it."
+  },
+  {
+    "name": "select_local_profile",
+    "reason": "Switches the active profile; main runs the switch after returning every satellite's items, so a satellite calling it would skip that return."
   }
 ]
