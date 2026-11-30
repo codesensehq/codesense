@@ -237,6 +237,9 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await expect.poll(() => textOf(page)).toContain("under the chat");
   await expect.poll(async () => (await displayOf(page)).seq).toBe(before + chunks.join("").length);
   expect(await same(page, XTERM, "xterm")).toBe(true);
+  // Focus followed the view into the CLI: the tile says it is focused, as the agent-open timing
+  // reads it.
+  await expect(page.locator(`[data-session-id="${SESSION}"][data-focused="true"]`)).toHaveCount(1);
   await flipKey(page);
   await expectView(page, "chat");
   expect(await same(page, XTERM, "xterm")).toBe(true);

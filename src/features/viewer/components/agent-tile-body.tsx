@@ -5,14 +5,18 @@
  * moving never re-creates the xterm. The tile shows its own view (`agent-tile-view.ts`); its
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
+ * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
+ * as the agent-open timing reads a focused tile's first drawn frame.
+ *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
  */
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
-import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
@@ -65,6 +69,8 @@ export function AgentTileBody({
   const tabId = (!headless && runningSessionOfAgentKey(tileKey, rows)) || "";
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
+  const focused = useAgentTileFocused(tileKey, tileTeam);
+  const [focusWithin, setFocusWithin] = useState(false);
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -77,13 +83,32 @@ export function AgentTileBody({
   }
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return (
-    <TerminalTabBody
-      teamKey={teamKey}
-      tabId={tabId}
-      context={context}
-      chat={{ shown: view === "chat" }}
-    />
+    <div
+      data-session-id={tabId}
+      data-focused={focused || focusWithin ? "true" : undefined}
+      className="flex h-full min-h-0 flex-col"
+      onFocus={() => setFocusWithin(true)}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
+      }}
+    >
+      <TerminalTabBody
+        teamKey={teamKey}
+        tabId={tabId}
+        context={context}
+        chat={{ shown: view === "chat" }}
+      />
+    </div>
   );
+}
+
+/** Whether the tile-focus store focuses the cell that holds `tileKey` in `teamKey`'s tiles. */
+function useAgentTileFocused(tileKey: string, teamKey: string | null): boolean {
+  const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
+  const cell = useTileCellTabs((s) =>
+    teamKey ? cellHoldingTab(cellsOfTeam(s.byTeam, teamKey), tileKey) : null,
+  );
+  return focused !== null && (focused === tileKey || focused === cell);
 }
 
 /** A headless agent's tile: its run's output, live while it runs. */

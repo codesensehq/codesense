@@ -36,6 +36,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useTileFocus } from "@/shared/stores/tile-focus";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
@@ -78,6 +79,7 @@ beforeEach(() => {
   });
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
   useTileCellTabs.setState({ byTeam: {} });
+  useTileFocus.setState({ byTeam: {} });
 });
 
 describe("an agent tile's body", () => {
@@ -98,6 +100,25 @@ describe("an agent tile's body", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive" });
     body();
     expect(screen.getByTestId("terminal").dataset.chat).toBe("true");
+  });
+
+  it("names its session, and says it is focused while its tile or the cell holding it is", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    body();
+    const host = () => screen.getByTestId("terminal").parentElement!;
+    expect(host().dataset.sessionId).toBe("sid-dev");
+    expect(host().dataset.focused).toBeUndefined();
+    act(() => useTileFocus.getState().focusTile(TEAM, DEV));
+    expect(host().dataset.focused).toBe("true");
+    act(() => {
+      useTileCellTabs
+        .getState()
+        .update(TEAM, () => new Map([["c1", { keys: [DEV], active: DEV }]]));
+      useTileFocus.getState().focusTile(TEAM, "c1");
+    });
+    expect(host().dataset.focused).toBe("true");
+    act(() => useTileFocus.getState().focusTile(TEAM, "c2"));
+    expect(host().dataset.focused).toBeUndefined();
   });
 
   it("over an exited or an unknown agent renders nothing", () => {
