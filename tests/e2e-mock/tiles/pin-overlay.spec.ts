@@ -113,3 +113,22 @@ test("a click outside collapses the overlay; focus goes back to the tile that ha
   await host.settle();
   expect(await changes.take()).toEqual({ added: [], removed: [] });
 });
+
+test("Esc pressed inside the overlay's frame collapses it, and focus goes back to the pin @p1", async ({
+  page,
+}) => {
+  const host = await mountWithPin(page);
+  const pin = page.getByRole("button", { name: /^Notes, pinned/ });
+
+  await pin.click();
+  await expect(host.body(PIN_KEY)).toHaveAttribute("data-tile-shown", "true");
+  // Focus inside the frame: the key goes to the frame's page, never to this one.
+  await host.body(PIN_KEY).frameLocator("iframe").locator("body").click();
+  await expect.poll(() => page.evaluate(() => document.activeElement?.tagName)).toBe("IFRAME");
+  await expect(host.body(PIN_KEY)).toHaveAttribute("data-tile-shown", "true");
+
+  await page.keyboard.press("Escape");
+  await expect(host.body(PIN_KEY)).toHaveAttribute("data-tile-shown", "false");
+  await expect(pin).toHaveAccessibleName("Notes, pinned");
+  expect(await focusAt(page)).toBe(`pin:${PIN_KEY}`);
+});
