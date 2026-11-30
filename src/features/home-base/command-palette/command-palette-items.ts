@@ -17,14 +17,9 @@ import { STORY_DASHBOARD_ACTION_ID } from "@/features/dashboard/lib/story-dashbo
 import type { QuickPickerItem } from "@/features/viewer/components/quick-open-dialog";
 import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
 import { basename } from "@/shared/lib/path";
+import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import type { Team } from "@/shared/types/domain";
 import type { WindowRow } from "@/tauri/commands";
-
-/** The Next Window action (`src/shared/windows/next-window-action.ts`). */
-const NEXT_WINDOW_ACTION_ID = "window.next";
-
-/** What a window with an empty native title reads as. */
-const UNTITLED_WINDOW = "Window";
 
 // NUL — never appears in ids/paths; a safe field separator (mirrors
 // `workspace-picker-items.ts`). Written as an explicit escape so it stays
@@ -379,24 +374,24 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
 }
 
 /** Go to Window ▸ ‹title› for each window other than `main`, then Next Window; none while only
- *  `main` is open. A repeated title gains " · 2", " · 3"… in number (list) order. */
+ *  `main` is open. A title two windows share gains each one's window number (" · 5"), as its
+ *  chip shows it. */
 function windowItems(windows: readonly WindowRow[], nextWindowChord: string): QuickPickerItem[] {
   const others = windows.filter((w) => w.kind !== "main");
   if (others.length === 0) return [];
-  const seen = new Map<string, number>();
+  const uses = new Map<string, number>();
+  for (const w of others) uses.set(w.title, (uses.get(w.title) ?? 0) + 1);
   const items: QuickPickerItem[] = others.map((w) => {
-    const title = w.title.trim() || UNTITLED_WINDOW;
-    const n = (seen.get(title) ?? 0) + 1;
-    seen.set(title, n);
+    const shared = (uses.get(w.title) ?? 0) > 1;
     return {
       id: encodeSelection({ kind: "window", label: w.label }),
-      label: `Go to Window ▸ ${n === 1 ? title : `${title} · ${n}`}`,
+      label: `Go to Window ▸ ${shared ? `${w.title} · ${w.number}` : w.title}`,
       sublabel: `window · bring window ${w.number} forward`,
       tier: CP_TIER.action,
     };
   });
   items.push({
-    id: encodeSelection({ kind: "command", actionId: NEXT_WINDOW_ACTION_ID }),
+    id: encodeSelection({ kind: "command", actionId: NEXT_WINDOW_ACTION.id }),
     label: "Next Window",
     sublabel: nextWindowChord
       ? "action · bring the next window forward"

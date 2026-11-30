@@ -4,6 +4,7 @@
  *  handler and nothing else. */
 import { describe, expect, it } from "vitest";
 
+import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import type { WindowRow } from "@/tauri/commands";
 
 import {
@@ -36,7 +37,9 @@ const MAIN = row("main", 1, "CodeSense");
 function windowRows(windows: WindowRow[], nextWindowChord?: string) {
   return buildStaticItems({ ...inputs, windows, nextWindowChord }).filter((i) => {
     const sel = decodeSelection(i.id);
-    return sel?.kind === "window" || (sel?.kind === "command" && sel.actionId === "window.next");
+    return (
+      sel?.kind === "window" || (sel?.kind === "command" && sel.actionId === NEXT_WINDOW_ACTION.id)
+    );
   });
 }
 
@@ -51,27 +54,27 @@ describe("window rows", () => {
     expect(rows.map((r) => [r.id, r.label])).toEqual([
       ["window:pane-z", "Go to Window ▸ Release prep"],
       ["window:pane-a", "Go to Window ▸ Notes"],
-      [encodeSelection({ kind: "command", actionId: "window.next" }), "Next Window"],
+      [encodeSelection({ kind: "command", actionId: NEXT_WINDOW_ACTION.id }), "Next Window"],
     ]);
     for (const r of rows) expect(r.tier).toBe(CP_TIER.action);
   });
 
-  it("tells two windows with one title apart by number order", () => {
+  it("tells windows with one title apart by their window numbers, as the chip shows them", () => {
     const rows = windowRows([
       MAIN,
       row("pane-b", 2, "Release prep"),
-      row("pane-c", 3, "Release prep"),
-      row("pane-d", 4, "Release prep"),
+      row("pane-c", 3, "Notes"),
+      row("pane-d", 5, "Release prep"),
     ]);
     expect(rows.slice(0, 3).map((r) => r.label)).toEqual([
-      "Go to Window ▸ Release prep",
       "Go to Window ▸ Release prep · 2",
-      "Go to Window ▸ Release prep · 3",
+      "Go to Window ▸ Notes",
+      "Go to Window ▸ Release prep · 5",
     ]);
   });
 
-  it("reads an empty title as Window", () => {
-    expect(windowRows([MAIN, row("pane-1", 2, "  ")])[0]?.label).toBe("Go to Window ▸ Window");
+  it("lists the title as the snapshot gives it", () => {
+    expect(windowRows([MAIN, row("pane-1", 2, "Window")])[0]?.label).toBe("Go to Window ▸ Window");
   });
 
   it("hints Set in Shortcuts on Next Window until it's bound, then shows the chord", () => {

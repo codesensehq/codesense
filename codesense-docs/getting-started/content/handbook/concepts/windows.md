@@ -43,7 +43,7 @@ On a Mac, the **Window** menu, the last one in the menu bar, lists every open wi
 
 On every platform, the main window's command palette (<kbd>⌘⇧P</kbd>) lists the other windows while one is open:
 
-- **Go to Window ▸ ‹title›** brings that window forward, even when it's minimized. Two windows with the same title read "Release prep" and "Release prep · 2", in the order they opened. A window with no title reads "Window".
+- **Go to Window ▸ ‹title›** brings that window forward, even when it's minimized. Two windows with the same title each add their window number, such as "Release prep · 2" and "Release prep · 5", and the list runs in window-number order. A window with no title reads "Window".
 - **Next Window** brings forward the window after the one you're in, then wraps round to the main window. It has no shortcut until you set one in Settings → Shortcuts.
 
 Bringing a window forward changes nothing in it: what it shows stays as it was.
