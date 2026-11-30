@@ -7,6 +7,7 @@
 //! file, never the process registry. The writer's clock and sleep are a fake
 //! the sleeper moves, so no test waits.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -542,4 +543,376 @@ fn a_childs_file_keeps_its_inherited_files_through_its_prune() {
         "the inherited files are hits after a relaunch too"
     );
     assert!(json(&tree).contains("p1.md"));
+}
+
+// ----- AC 4: writes are safe, owner-only, throttled and bounded -----------
+
+#[test]
+fn plan_decides_each_write() {
+    use persist::{interval, plan, Plan};
+
+    let t0 = Instant::now();
+    let every = Duration::from_secs(30);
+    let secs = Duration::from_secs;
+    assert_eq!(
+        plan(t0, None, 1, 0, every),
+        Plan::WriteNow,
+        "the first write"
+    );
+    assert_eq!(
+        plan(t0 + secs(10), Some(t0), 2, 1, every),
+        Plan::WriteAt(t0 + every),
+        "within the interval"
+    );
+    assert_eq!(plan(t0 + every, Some(t0), 2, 1, every), Plan::WriteNow);
+    assert_eq!(plan(t0 + secs(10), Some(t0), 1, 1, every), Plan::Idle);
+    assert_eq!(plan(t0, None, 0, 0, every), Plan::Idle, "nothing to write");
+
+    assert_eq!(interval(Duration::ZERO), every, "at least 30 s");
+    assert_eq!(interval(secs(2)), every);
+    assert_eq!(interval(secs(4)), secs(40), "10 times the last write");
+}
+
+#[test]
+fn a_failed_write_keeps_the_old_file_and_is_retried() {
+    let (tmp, docs) = docs_root(4);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    let persist = &sandbox.persist;
+    assert!(app_scan(root, persist).1, "the first scan writes");
+    let file = sandbox.file(root);
+    let before = fs::read(&file).unwrap();
+    let (written_gen, _, _) = persist::writer_state(root);
+
+    // A directory where the write's temp file goes makes every write fail.
+    let blocker = file.with_extension("json.tmp");
+    fs::create_dir_all(blocker.join("held")).unwrap();
+    edit(&docs[1]);
+    let (_, wrote) = app_scan(root, persist);
+    assert!(wrote, "a writer ran");
+    assert_eq!(fs::read(&file).unwrap(), before, "the old file is kept");
+    let (after_failure, _, running) = persist::writer_state(root);
+    assert_eq!(
+        after_failure, written_gen,
+        "the failed write isn't recorded"
+    );
+    assert!(!running);
+
+    fs::remove_dir_all(&blocker).unwrap();
+    let retry = persist::after_scan(root, persist).expect("the next writer retries");
+    retry.join().unwrap();
+    let loaded = persist::load(root, persist);
+    assert!(loaded.get(&docs[1], stamp(&docs[1])).is_some());
+}
+
+#[test]
+fn a_change_after_the_snapshot_is_written_next() {
+    let (tmp, docs) = docs_root(4);
+    let root = tmp.path().to_path_buf();
+    let sandbox = sandbox();
+    let fired = Arc::new(AtomicBool::new(false));
+    let persist = sandbox.persist.clone().with_after_snapshot({
+        let (root, doc, fired) = (root.clone(), docs[2].clone(), Arc::clone(&fired));
+        move || {
+            if !fired.swap(true, Ordering::SeqCst) {
+                edit(&doc);
+                let cache = persist::cache_for(&root, None);
+                scan_full(None, Some(&cache), &root, "", &default_summary_headings()).unwrap();
+            }
+        }
+    });
+
+    assert!(app_scan(&root, &persist).1);
+    assert!(fired.load(Ordering::SeqCst));
+    assert_eq!(persist::writes(&root), 2, "the writer looped once");
+    assert_eq!(sandbox.sleeps(), vec![Duration::from_secs(30)]);
+    let loaded = persist::load(&root, &persist);
+    assert!(
+        loaded.get(&docs[2], stamp(&docs[2])).is_some(),
+        "the change made after the snapshot is on disk"
+    );
+    assert!(!persist::writer_state(&root).2);
+}
+
+#[test]
+fn a_panicking_writer_does_not_block_the_next() {
+    let (tmp, docs) = docs_root(4);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    let panicked = Arc::new(AtomicBool::new(false));
+    let persist = sandbox.persist.clone().with_sleeper({
+        let (now, panicked) = (Arc::clone(&sandbox.now), Arc::clone(&panicked));
+        move |pause| {
+            if !panicked.swap(true, Ordering::SeqCst) {
+                panic!("an injected writer panic");
+            }
+            *now.lock().unwrap() += pause;
+        }
+    });
+    assert!(app_scan(root, &persist).1, "the first write doesn't sleep");
+
+    edit(&docs[0]);
+    let cache = persist::cache_for(root, Some(&persist));
+    scan(None, &cache, root);
+    let writer = persist::after_scan(root, &persist).expect("a writer starts");
+    assert!(writer.join().is_err(), "the writer panicked in its sleep");
+    assert!(!persist::writer_state(root).2, "running is cleared");
+
+    let next = persist::after_scan(root, &persist).expect("the next writer starts");
+    next.join().unwrap();
+    let loaded = persist::load(root, &persist);
+    assert!(loaded.get(&docs[0], stamp(&docs[0])).is_some());
+}
+
+#[cfg(unix)]
+#[test]
+fn the_file_and_its_directory_are_owner_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let (tmp, _docs) = docs_root(2);
+    let sandbox = sandbox();
+    assert!(app_scan(tmp.path(), &sandbox.persist).1);
+    let file = sandbox.file(tmp.path());
+    let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode();
+    assert_eq!(mode(&file) & 0o077, 0, "the file is 0600");
+    assert_eq!(
+        mode(file.parent().unwrap()) & 0o077,
+        0,
+        "its directory is 0700"
+    );
+}
+
+#[test]
+fn saves_are_throttled_and_only_follow_a_changed_cache() {
+    let (tmp, docs) = docs_root(4);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    let persist = &sandbox.persist;
+
+    assert!(app_scan(root, persist).1);
+    assert_eq!(persist::writes(root), 1, "a changed cache writes at once");
+    assert!(sandbox.sleeps().is_empty(), "the first write doesn't wait");
+
+    edit(&docs[3]);
+    assert!(app_scan(root, persist).1);
+    assert_eq!(persist::writes(root), 2, "written once");
+    assert_eq!(
+        sandbox.sleeps(),
+        vec![Duration::from_secs(30)],
+        "by the trailing write at the last write plus 30 s"
+    );
+
+    let (_, wrote) = app_scan(root, persist);
+    assert!(!wrote, "an unchanged scan starts no writer");
+    assert_eq!(persist::writes(root), 2);
+}
+
+#[test]
+fn a_load_alone_never_writes() {
+    let (tmp, _docs) = docs_root(4);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, root);
+    persist::save(&cache, root, &sandbox.persist).unwrap();
+    let file = sandbox.file(root);
+    let (bytes, mtime) = (
+        fs::read(&file).unwrap(),
+        fs::metadata(&file).unwrap().modified().unwrap(),
+    );
+
+    let ((_, inline, _), wrote) = app_scan(root, &sandbox.persist);
+    assert_eq!(inline, 0, "the first scan is warm from the file");
+    assert!(!wrote, "an unchanged scan after a load starts no writer");
+    assert_eq!(persist::writes(root), 0);
+    assert_eq!(fs::read(&file).unwrap(), bytes);
+    assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), mtime);
+}
+
+#[test]
+fn a_concurrent_first_load_is_parsed_once_and_memory_wins() {
+    let m = mixed();
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, &m.own);
+    persist::save(&cache, &m.own, &sandbox.persist).unwrap();
+
+    // An entry already in memory before the file loads.
+    let doc = m.own.join("notes/doc-3.md");
+    let mine = Arc::new(EntryParse {
+        fields: Default::default(),
+        parse_error: None,
+        open_tags: Default::default(),
+        mtime: Some(super::super::stamp_mtime(stamp(&doc))),
+    });
+    lock_recover(&scan_cache_for(&m.own)).insert(
+        doc.clone(),
+        stamp(&doc),
+        ScanParse::Entry(Arc::clone(&mine)),
+    );
+
+    let scans: Vec<_> = (0..2)
+        .map(|_| {
+            let (root, persist) = (m.own.clone(), sandbox.persist.clone());
+            std::thread::spawn(move || {
+                let cache = persist::cache_for(&root, Some(&persist));
+                scan(None, &cache, &root).1
+            })
+        })
+        .collect();
+    for scan in scans {
+        let (_, inline, _) = scan.join().unwrap();
+        assert_eq!(inline, 0, "both first scans are warm");
+    }
+    assert_eq!(persist::loads(&m.own), 1, "the file is parsed once");
+    let held = lock_recover(&scan_cache_for(&m.own))
+        .get(&doc, stamp(&doc))
+        .cloned();
+    match held {
+        Some(ScanParse::Entry(held)) => assert!(Arc::ptr_eq(&held, &mine), "memory wins"),
+        other => panic!("expected the in-memory entry, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_cut_short_scan_persists_but_prunes_nothing_on_disk() {
+    let (tmp, docs) = docs_root(12);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    let persist = &sandbox.persist;
+    app_scan(root, persist);
+    let gone = (docs[0].clone(), stamp(&docs[0]));
+    fs::remove_file(&gone.0).unwrap();
+    edit(&docs[5]);
+    edit(&docs[7]);
+
+    seams::set_read_budget(Some(1));
+    let cache = persist::cache_for(root, Some(persist));
+    let cut = scan_full(None, Some(&cache), root, "", &default_summary_headings());
+    seams::set_read_budget(None);
+    assert!(cut.unwrap_err().contains("timed out"));
+    persist::after_scan(root, persist).unwrap().join().unwrap();
+
+    let loaded = persist::load(root, persist);
+    assert!(
+        loaded.get(&gone.0, gone.1).is_some(),
+        "nothing pruned on disk"
+    );
+    let reread = [&docs[5], &docs[7]]
+        .into_iter()
+        .filter(|doc| loaded.get(doc, stamp(doc)).is_some())
+        .count();
+    assert_eq!(reread, 1, "the cut scan's parse reached the file");
+
+    app_scan(root, persist);
+    let loaded = persist::load(root, persist);
+    assert!(
+        loaded.get(&gone.0, gone.1).is_none(),
+        "a complete walk shrinks it"
+    );
+    assert_eq!(loaded.len(), 11);
+}
+
+#[test]
+fn over_the_cap_no_file_is_kept() {
+    let m = mixed();
+    let sandbox = sandbox();
+    assert!(app_scan(&m.own, &sandbox.persist).1);
+    let file = sandbox.file(&m.own);
+    assert!(file.exists());
+
+    let capped = sandbox.persist.clone().with_cap(5);
+    edit(&m.own.join("notes/doc-4.md"));
+    let held = lock_recover(&scan_cache_for(&m.own)).len();
+    assert!(app_scan(&m.own, &capped).1);
+    assert!(!file.exists(), "the file over the cap is deleted");
+    assert_eq!(
+        lock_recover(&scan_cache_for(&m.own)).len(),
+        held,
+        "memory is untouched"
+    );
+
+    let cache = persist::cache_for(&m.own, Some(&capped));
+    let tree = scan_full(None, Some(&cache), &m.own, "", &default_summary_headings()).unwrap();
+    assert_eq!(
+        json(&tree),
+        uncached(None, &m.own),
+        "the next scan is correct"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_path_is_left_out_of_the_file() {
+    use std::os::unix::ffi::OsStrExt;
+
+    let m = mixed();
+    let sandbox = sandbox();
+    let cache = fresh_cache();
+    scan(None, &cache, &m.own);
+    let odd = m
+        .own
+        .join(std::ffi::OsStr::from_bytes(b"notes/odd-\xff.md"));
+    lock_recover(&cache).insert(
+        odd.clone(),
+        FileStamp::new(1, 1),
+        ScanParse::Entry(Arc::new(EntryParse {
+            fields: Default::default(),
+            parse_error: None,
+            open_tags: Default::default(),
+            mtime: Some(1),
+        })),
+    );
+    let saved = persist::save(&cache, &m.own, &sandbox.persist).unwrap();
+    assert_eq!(saved.entries, 21, "the rest are written");
+    let loaded = persist::load(&m.own, &sandbox.persist);
+    assert_eq!(loaded.len(), 21);
+    assert!(loaded.get(&odd, FileStamp::new(1, 1)).is_none());
+}
+
+fn command_scan(
+    persist: Option<&Persist>,
+    root: &Path,
+) -> (
+    Result<DerivedPipelineTree, String>,
+    Option<std::thread::JoinHandle<()>>,
+) {
+    crate::commands::pipeline_scanner::scan_with_persisted_cache(
+        persist,
+        None,
+        root,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        &MetadataValidityConfig::default(),
+    )
+}
+
+#[test]
+fn a_cut_short_command_scan_still_writes_its_parses() {
+    let (tmp, _docs) = docs_root(12);
+    let root = tmp.path();
+    let sandbox = sandbox();
+    seams::set_read_budget(Some(5));
+    let (result, writer) = command_scan(Some(&sandbox.persist), root);
+    seams::set_read_budget(None);
+    assert!(result.unwrap_err().contains("timed out"));
+    writer
+        .expect("an Err scan still starts the writer")
+        .join()
+        .unwrap();
+    assert_eq!(persist::load(root, &sandbox.persist).len(), 5);
+}
+
+#[test]
+fn a_command_scan_with_no_cache_dir_is_memory_only() {
+    let (tmp, _docs) = docs_root(3);
+    let root = tmp.path();
+    let (result, writer) = command_scan(None, root);
+    assert!(result.is_ok());
+    assert!(writer.is_none(), "no writer without a cache dir");
+    assert_eq!(persist::loads(root), 0, "and no load");
+    let (_, (_, inline, _)) = scan(None, &scan_cache_for(root), root);
+    assert_eq!(inline, 0, "the session cache still serves the next scan");
 }
