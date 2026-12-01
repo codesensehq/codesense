@@ -46,7 +46,7 @@ async function nativePlugin(definition, { client = {} } = {}) {
     } }) },
   });
   if (cleanup) cleanups.push(cleanup);
-  return { ...hooks, event: async (events) => {
+  return { ...hooks, dispose: cleanup, event: async (events) => {
     queue.push(...(Array.isArray(events) ? events : [events])); wake?.();
     await new Promise((resolve) => setImmediate(resolve));
   } };
@@ -595,6 +595,7 @@ async function fakeEndpoint({ failFirst = 0, status = 503 } = {}) {
     posts,
     records,
     attrs,
+    attempts: () => attempts,
     close: () => server.close(),
     async settled(count) {
       await until(records, (seen) => seen.length >= count, () => JSON.stringify(posts));
@@ -694,10 +695,17 @@ test("a receiver that is briefly busy is retried within the turn", async () => {
   try {
     const plugin = await CodeSense();
     await plugin.event(message({ id: "m1" }));
-    const started = Date.now();
+    // Disposing the plugin once the receiver has refused the first post cancels the backed-off
+    // timer and stops it scheduling another, so only the quick retry can still deliver the
+    // record. That pins a contract: a quick retry still posts after dispose, since OpenCode may
+    // dispose right after its last message. No elapsed time is asserted; only the file's 5 s
+    // hang guard and the plugin's 3 s per-post timeout bound it, and a retry that times out
+    // makes a third attempt.
+    await until(endpoint.attempts, (attempts) => attempts >= 1, () => "no post");
+    await plugin.dispose();
     const records = await endpoint.settled(1);
     assert.equal(records.length, 1);
-    assert.ok(Date.now() - started < 450, "the quick retry, not the backed-off timer");
+    assert.equal(endpoint.attempts(), 2, "one refusal, then the quick retry");
   } finally {
     endpoint.close();
   }

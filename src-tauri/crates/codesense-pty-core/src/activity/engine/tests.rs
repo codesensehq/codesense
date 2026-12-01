@@ -403,8 +403,8 @@ enum Unnamed {
 
 /// The engine a keeper names on its `stdout`, read whole: the first line, ended by its
 /// newline, whose last word parses as start_engine parses the keeper's line, after the
-/// test harness's own lines. Read to the end on a thread of its own either way, so the keeper (and its harness)
-/// never writes to a closed pipe.
+/// test harness's own lines. Read to the end on a thread of its own either way, so the
+/// keeper (and its harness) never writes to a closed pipe.
 fn engine_named(stdout: impl Read + Send + 'static) -> Result<u32, Unnamed> {
     let (named, engine) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
@@ -436,6 +436,28 @@ fn engine_named(stdout: impl Read + Send + 'static) -> Result<u32, Unnamed> {
     })
 }
 
+/// The pid of the engine a keeper started, named on the keeper's `stdout` once it is
+/// published.
+fn named(stdout: impl Read + Send + 'static) -> u32 {
+    match engine_named(stdout) {
+        Ok(engine) => engine,
+        Err(Unnamed::Exited) => panic!("keeper exited before naming its engine"),
+        Err(Unnamed::Silent) => panic!("keeper never named its engine"),
+    }
+}
+
+/// Waits until a published engine started from `home` serves at `endpoint`, while `running`
+/// says its keeper's CLI still runs: the keeper publishes once its engine runs, which may not
+/// serve yet.
+fn serving(home: &Path, endpoint: &Path, mut running: impl FnMut() -> bool) {
+    let deadline = Instant::now() + LOST;
+    while !home.join("ready").exists() || !is_socket(endpoint) {
+        assert!(running(), "keeper exited before its engine served");
+        assert!(Instant::now() < deadline, "engine never served");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// The pid of the engine a keeper started from `home`, named on the keeper's `stdout` once
 /// it is published at `endpoint`, and returned once the engine serves there, while
 /// `running` says its keeper's CLI still runs.
@@ -443,20 +465,10 @@ fn published(
     stdout: impl Read + Send + 'static,
     home: &Path,
     endpoint: &Path,
-    mut running: impl FnMut() -> bool,
+    running: impl FnMut() -> bool,
 ) -> u32 {
-    let engine = match engine_named(stdout) {
-        Ok(engine) => engine,
-        Err(Unnamed::Exited) => panic!("keeper exited before naming its engine"),
-        Err(Unnamed::Silent) => panic!("keeper never named its engine"),
-    };
-    // The keeper publishes once its engine runs, which may not serve yet.
-    let deadline = Instant::now() + LOST;
-    while !home.join("ready").exists() || !is_socket(endpoint) {
-        assert!(running(), "keeper exited before its engine served");
-        assert!(Instant::now() < deadline, "engine never served");
-        std::thread::sleep(Duration::from_millis(10));
-    }
+    let engine = named(stdout);
+    serving(home, endpoint, running);
     engine
 }
 
@@ -475,6 +487,46 @@ fn end(keeper: &mut std::process::Child, mut watch: impl FnMut()) -> Duration {
         std::thread::sleep(Duration::from_millis(10));
     }
     asked.elapsed()
+}
+
+/// A keeper this test runs, and its engine once found: ended when dropped, should the row
+/// fail before the keeper ends. A keeper still running is stopped as a host stops it, and
+/// killed at [`KEEPER_STOP`]; a stubborn engine outlives a killed keeper, so it is killed
+/// too.
+struct Keeper(std::process::Child, Option<Process>);
+
+impl Drop for Keeper {
+    fn drop(&mut self) {
+        if let Ok(None) = self.0.try_wait() {
+            stop(&mut self.0, KEEPER_STOP);
+        }
+        if let Some(engine) = self.1 {
+            if Process::runs(engine) {
+                // SAFETY: signalling the engine this row's keeper started, checked by its start.
+                unsafe {
+                    libc::kill(engine.pid as i32, libc::SIGKILL);
+                }
+            }
+        }
+    }
+}
+
+/// The real keeper of [`ENGINE`] serving as `kind` from `home` at `endpoint`, run by this
+/// test binary through `env`, which execs it (this process is its CLI), once its engine
+/// serves; and that engine. The guard holds the engine from the moment the keeper names it,
+/// so a row that fails while the engine starts leaves none either.
+fn serving_keeper(home: &Path, kind: &str, stubborn: bool, endpoint: &Path) -> (Keeper, Process) {
+    let child = keeper_run_by(Command::new("/usr/bin/env"), home, kind, stubborn, endpoint)
+        .spawn()
+        .unwrap();
+    let mut keeper = Keeper(child, None);
+    let stdout = keeper.0.stdout.take().unwrap();
+    let engine = Process::inspect(named(stdout)).expect("the engine runs");
+    // The keeper's own child, so the guard never signals a pid reused since it was named.
+    assert_eq!(engine.parent, keeper.0.id());
+    keeper.1 = Some(engine);
+    serving(home, endpoint, || keeper.0.try_wait().unwrap().is_none());
+    (keeper, engine)
 }
 
 /// A keeper's stdout as a pipe hands it over: one chunk per read, and then its end.
@@ -515,37 +567,18 @@ fn a_keepers_engine_is_read_whole_from_its_line_and_an_early_exit_is_told_apart(
 
 #[test]
 fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
-    /// Killed when dropped, should the row fail before it ends.
-    struct Keeper(std::process::Child);
-    impl Drop for Keeper {
-        fn drop(&mut self) {
-            if let Ok(None) = self.0.try_wait() {
-                stop(&mut self.0, KEEPER_STOP);
-            }
-        }
-    }
     // A stubborn engine makes its keeper wait out ENGINE_STOP and kill it: the slowest
     // stop a keeper has.
     for (kind, stubborn) in [("unix", false), ("tcp", false), ("unix", true)] {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let endpoint = dir.path().join("engine-keeper.sock");
-        // `env` execs the keeper: this process is its CLI.
-        let mut keeper = Keeper(
-            keeper_run_by(
-                Command::new("/usr/bin/env"),
-                dir.path(),
-                kind,
-                stubborn,
-                &endpoint,
-            )
-            .spawn()
-            .unwrap(),
-        );
-        let stdout = keeper.0.stdout.take().unwrap();
-        let pid = published(stdout, dir.path(), &endpoint, || {
-            keeper.0.try_wait().unwrap().is_none()
-        });
-        let mut client = peer(&endpoint);
+        let (mut keeper, engine) = serving_keeper(dir.path(), kind, stubborn, &endpoint);
+        let pid = engine.pid;
+        // The echo comes through the keeper's relay, which a loaded runner can hold past peer's
+        // 5 s: only LOST bounds it, as every other wait on the keeper.
+        let mut client: UnixStream = peer(&endpoint);
+        UnixStream::set_read_timeout(&client, Some(LOST)).unwrap();
+        UnixStream::set_write_timeout(&client, Some(LOST)).unwrap();
         client.write_all(b"roundtrip").unwrap();
         let mut answer = [0; 9];
         client.read_exact(&mut answer).unwrap();
@@ -568,6 +601,30 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
         eprintln!("{kind}, stubborn {stubborn}: ended in {took:?} of {KEEPER_STOP:?}");
         assert!(std::fs::symlink_metadata(&endpoint).is_err());
         assert!(Process::inspect(pid).is_none(), "engine outlived keeper");
+    }
+}
+
+#[test]
+fn a_dropped_keeper_leaves_no_engine_when_its_row_fails() {
+    // A row that fails with its stubborn engine serving: the keeper is killed outright, as
+    // the guard's stop kills one still running at KEEPER_STOP, and leaves the engine running.
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let endpoint = dir.path().join("engine-keeper.sock");
+    let (mut keeper, engine) = serving_keeper(dir.path(), "unix", true, &endpoint);
+    std::process::Child::kill(&mut keeper.0).unwrap();
+    std::process::Child::wait(&mut keeper.0).unwrap();
+    // The orphan is real: nothing but the guard ends this engine (stdin null, no parent-death
+    // signal, ignoring SIGTERM, blocked in accept), so without its kill the wait below fails.
+    assert!(Process::runs(engine), "the engine ended with its keeper");
+    drop(keeper);
+    // Killed by the guard, and then reaped by whichever process adopted it.
+    let deadline = Instant::now() + LOST;
+    while Process::runs(engine) {
+        assert!(
+            Instant::now() < deadline,
+            "the engine outlived its dropped keeper"
+        );
+        std::thread::sleep(Duration::from_millis(10));
     }
 }
 
