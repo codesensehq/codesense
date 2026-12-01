@@ -13,13 +13,8 @@ use std::collections::BTreeSet;
 pub(crate) fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> BTreeSet<&'a str> {
     let mut names: Vec<(&str, &'a str)> = members
         .iter()
-        .flat_map(|(handle, name)| {
-            [
-                (handle.as_str(), handle.as_str()),
-                (name.as_str(), handle.as_str()),
-            ]
-        })
-        .filter(|(name, _)| !name.trim().is_empty())
+        .flat_map(|(handle, name)| [(&handle[..], &handle[..]), (&name[..], &handle[..])])
+        .filter(|(name, _)| !str::is_empty(name.trim()))
         .collect();
     names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
     let prose = outside_code(text);
@@ -52,7 +47,7 @@ fn prefix_len(text: &str, name: &str) -> Option<usize> {
     let mut chars = text.char_indices();
     for wanted in name.chars() {
         let (_, got) = chars.next()?;
-        if !got.to_lowercase().eq(wanted.to_lowercase()) {
+        if !Iterator::eq(got.to_lowercase(), wanted.to_lowercase()) {
             return None;
         }
     }
@@ -65,7 +60,7 @@ fn outside_code(text: &str) -> String {
     let mut fence: Option<&str> = None;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_start();
-        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(*m));
+        let marker = Iterator::find(&mut ["```", "~~~"].into_iter(), |m| trimmed.starts_with(*m));
         match (fence, marker) {
             (None, Some(open)) => fence = Some(open),
             (Some(open), Some(close)) if open == close => fence = None,
@@ -81,11 +76,11 @@ fn outside_code(text: &str) -> String {
 fn without_code_spans(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut rest = line;
-    while let Some(open) = rest.find('`') {
+    while let Some(open) = str::find(rest, '`') {
         let ticks = rest[open..].chars().take_while(|c| *c == '`').count();
         let delimiter = &rest[open..open + ticks];
         let after = &rest[open + ticks..];
-        let Some(close) = after.find(delimiter) else {
+        let Some(close) = str::find(after, delimiter) else {
             break;
         };
         out.push_str(&rest[..open]);
