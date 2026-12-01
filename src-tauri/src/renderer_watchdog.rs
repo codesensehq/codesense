@@ -469,7 +469,7 @@ pub fn renderer_heartbeat(
 
 /// The event the watchdog emits at each edge of a memory pressure episode, `{ over: bool }`:
 /// `true` once `main` is seen over [`RENDERER_PRESSURE_BYTES`], `false` when it clears. The
-/// tile host halves its hidden-body cap while it holds. It never reloads anything (SR-10).
+/// tile host halves its hidden-body cap while it holds. It never reloads anything.
 pub const RENDERER_MEMORY_PRESSURE_EVENT: &str = "renderer-memory-pressure";
 
 /// The last memory pressure edge the watchdog emitted, for a listener that mounts, or a
