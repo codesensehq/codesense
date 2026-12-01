@@ -85,6 +85,10 @@
     "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
   },
   {
+    "file": "src/features/shell/lib/use-tile-keep-alive-cap.ts",
+    "what": "listens for the renderer's memory pressure and halves the tile host's hidden-body cap while it holds"
+  },
+  {
     "file": "src-tauri/src/groups/shown_in.rs",
     "fn": "show",
     "what": "shows a group file in the calling window for group_show, refused while another window shows it"

@@ -5,6 +5,7 @@
  * protected one: a pin, a key the caller keeps (a cell's active tab) or a key a registered keep
  * predicate names (a file with an unsaved edit, an agent that needs you). Protected bodies count
  * toward the cap; when they alone exceed it every other hidden body goes and the pass stops.
+ * Under memory pressure the cap halves (`tileKeepAliveCap`).
  *
  * A visible body is never hidden, so it is never a candidate. A hidden body's frames still count
  * against the frame budget, which applies its own cap; this policy adds none to it.
@@ -43,6 +44,14 @@ export function isKeptByPredicate(key: string): boolean {
 /** Forgets every registered predicate, so a test starts with none. */
 export function resetKeepPredicatesForTests(): void {
   predicates.clear();
+}
+
+/** The hidden-body cap: `tileKeepAliveMaxHidden`, halved while the renderer is under memory
+ *  pressure. */
+export function tileKeepAliveCap(underPressure: boolean): number {
+  return underPressure
+    ? VIEWER_PERF.tileKeepAlivePressureMaxHidden
+    : VIEWER_PERF.tileKeepAliveMaxHidden;
 }
 
 /** The hidden bodies to evict, least recent first, in one pass. */
