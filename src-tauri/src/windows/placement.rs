@@ -15,8 +15,9 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::label::MAIN_LABEL;
 use super::persist;
-use super::registry::WindowRegistry;
+use super::registry::{Locked, WindowRegistry};
 use tauri::{
     LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Position, Runtime, Size,
 };
@@ -155,6 +156,8 @@ pub struct Placed {
     pub position: Option<LogicalPosition<f64>>,
     pub size: LogicalSize<f64>,
     pub maximized: bool,
+    // Read by the tests until the rescue notice reads it.
+    #[allow(dead_code)]
     pub rescued: bool,
     pub record: bool,
     pub monitor: Option<MonitorInfo>,
@@ -264,8 +267,8 @@ pub fn place(
         maximized: saved.maximized,
         rescued,
         record: unchanged && !rescued,
-        monitor: Some(MonitorInfo::clone(monitor)),
-        home: Some(Placement::clone(saved)),
+        monitor: Some(monitor.clone()),
+        home: Some(saved.clone()),
     }
 }
 
@@ -309,7 +312,7 @@ fn place_new(anchor: Anchor, monitors: &[MonitorInfo]) -> Placed {
         maximized: false,
         rescued: false,
         record: false,
-        monitor: Some(MonitorInfo::clone(monitor)),
+        monitor: Some(monitor.clone()),
         home: None,
     }
 }
@@ -455,20 +458,88 @@ pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) {
     }
 }
 
+/// Placement's plain copy of tauri's `Monitor`.
+fn monitor_info(m: &tauri::window::Monitor) -> MonitorInfo {
+    let work = tauri::window::Monitor::work_area(m);
+    MonitorInfo {
+        name: Option::cloned(tauri::window::Monitor::name(m)),
+        size: *tauri::window::Monitor::size(m),
+        position: *tauri::window::Monitor::position(m),
+        work_area_position: work.position,
+        work_area_size: work.size,
+        scale: tauri::window::Monitor::scale_factor(m),
+    }
+}
+
+/// The monitor `label`'s window is on, as a new window's anchor. `None` when the window or its
+/// monitor is unknown.
+pub fn window_monitor<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Option<MonitorKey> {
+    let window = tauri::Manager::get_webview_window(app, label)?;
+    match tauri::WebviewWindow::current_monitor(&window) {
+        Ok(Some(monitor)) => Some(MonitorInfo::key(&monitor_info(&monitor))),
+        Ok(None) => None,
+        Err(e) => {
+            log::warn!(target: "windows", "monitor of {label} not read: {e}");
+            None
+        }
+    }
+}
+
+/// The one way a satellite's window is built (`MoveHost::create_window` on the app): hidden, at
+/// Tauri's default size with no size or position on the builder, then placed by
+/// [`apply_placement`], then shown from the main queue after the last setter, so the hook skips
+/// its events while it is hidden.
+pub fn create_satellite_window<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    label: &str,
+    placed: &Placed,
+) -> Result<(), String> {
+    let url = tauri::WebviewUrl::App(format!("index.html?window={label}").into());
+    let builder = tauri::WebviewWindowBuilder::new(app, label, url);
+    let window =
+        tauri::WebviewWindowBuilder::build(tauri::WebviewWindowBuilder::visible(builder, false))
+            .map_err(|e| e.to_string())?;
+    if let Some(placement) = apply_placement(&window, placed, CoordSpace::native()) {
+        let registry = tauri::Manager::state::<WindowRegistry>(app);
+        Locked::set_placement(&mut WindowRegistry::locked(&registry), label, placement);
+    }
+    let shown = window.clone();
+    let label = label.to_owned();
+    tauri::AppHandle::run_on_main_thread(app, move || {
+        if let Err(e) = tauri::WebviewWindow::show(&shown) {
+            log::warn!(target: "windows", "{label} not shown: {e}");
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// `main`'s place at launch, in `.setup()` before its webview can show it: its saved
+/// placement, or `MainDefault` (1024 × 768 where the OS puts it) without one. Tiles on or off.
+pub fn main_placed(
+    saved: Option<&Placement>,
+    monitors: &[MonitorInfo],
+    space: CoordSpace,
+) -> Placed {
+    place(saved, Anchor::MainDefault, monitors, space)
+}
+
+/// Places `main` at launch ([`main_placed`]), with the placement boot loaded, outside the lock.
+pub fn place_main<R: Runtime>(app: &tauri::AppHandle<R>, registry: &WindowRegistry) {
+    let Some(main) = super::label::main_window(app) else {
+        return;
+    };
+    let saved = Locked::placement_of(&WindowRegistry::locked(registry), MAIN_LABEL);
+    let space = CoordSpace::native();
+    let placed = main_placed(saved.as_ref(), &read_monitors(app), space);
+    if let Some(placement) = apply_placement(&main, &placed, space) {
+        Locked::set_placement(&mut WindowRegistry::locked(registry), MAIN_LABEL, placement);
+    }
+}
+
 /// Every attached monitor: the one `available_monitors()` call.
 pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> {
     match tauri::AppHandle::available_monitors(app) {
-        Ok(monitors) => Iterator::collect(monitors.iter().map(|m| {
-            let work = tauri::window::Monitor::work_area(m);
-            MonitorInfo {
-                name: tauri::window::Monitor::name(m).cloned(),
-                size: *tauri::window::Monitor::size(m),
-                position: *tauri::window::Monitor::position(m),
-                work_area_position: work.position,
-                work_area_size: work.size,
-                scale: tauri::window::Monitor::scale_factor(m),
-            }
-        })),
+        Ok(monitors) => Iterator::collect(monitors.iter().map(monitor_info)),
         Err(e) => {
             log::warn!(target: "windows", "monitors not read: {e}");
             Vec::new()
@@ -912,5 +983,54 @@ mod place {
             classify(true, false, false, false),
             Classified::Person { maximized: false }
         );
+    }
+}
+
+#[cfg(test)]
+mod main_boot {
+    use super::fixtures::*;
+    use super::*;
+
+    const P: CoordSpace = CoordSpace::Points;
+
+    #[test]
+    fn main_is_placed_with_its_saved_placement() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = main_placed(Some(&home), &[a(), b()], P);
+        assert_eq!(placed.position, Some(LogicalPosition::new(100.0, 50.0)));
+        assert_eq!(placed.size, LogicalSize::new(1000.0, 700.0));
+        assert_eq!(placed.monitor, Some(b()));
+        assert!(placed.record);
+        assert_eq!(placed.home, Some(home));
+    }
+
+    #[test]
+    fn without_a_saved_placement_main_keeps_today_s_default_and_records_nothing() {
+        let placed = main_placed(None, &[a(), b()], P);
+        assert_eq!(placed.position, None, "the OS places it");
+        assert_eq!(placed.size, MAIN_DEFAULT);
+        assert!(
+            !placed.record,
+            "a first run with no move writes no mainPlacement"
+        );
+        let none = main_placed(None, &[], P);
+        assert_eq!(none.size, MAIN_DEFAULT);
+        assert!(!none.record);
+    }
+
+    #[test]
+    fn main_on_a_missing_monitor_is_rescued_and_its_home_kept() {
+        let gone = monitor(
+            Some("Gone"),
+            (5000, 0),
+            (1920, 1080),
+            ((5000, 0), (1920, 1080)),
+            1.0,
+        );
+        let home = saved(&gone, 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = main_placed(Some(&home), &[a(), b()], P);
+        assert!(placed.rescued);
+        assert!(!placed.record, "the saved home stays as it was");
+        assert_eq!(placed.monitor, Some(a()));
     }
 }

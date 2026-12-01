@@ -762,9 +762,13 @@ pub async fn select_local_profile(
         // … and again after it, so no pass begun before the switch publishes
         // the previous profile's context (its private space included).
         crate::context_query::reset_footprint(&handle);
-        // The new profile's saved windows return to `main`, whose reload opens them.
+        // The new profile's saved windows come back (tiles on) or return to `main`, whose
+        // reload opens them (tiles off).
         if let Some(registry) = handle.try_state::<crate::windows::registry::WindowRegistry>() {
-            crate::windows::lifecycle::after_profile_selected(&registry);
+            let tiles_on = handle
+                .try_state::<crate::flags::TilesFlag>()
+                .is_some_and(|flag| crate::flags::TilesFlag::is_on(&flag));
+            crate::windows::persist::restore_active_section(&handle, &registry, tiles_on);
         }
         state.status()
     })

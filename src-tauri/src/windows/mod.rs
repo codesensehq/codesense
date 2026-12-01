@@ -27,7 +27,6 @@ pub mod moves;
 pub mod open_in_main;
 pub mod pending_timeout;
 pub mod persist;
-#[allow(dead_code)] // wired to restore and the window-event hook in the following commits
 pub mod placement;
 pub mod registry;
 pub mod returns;

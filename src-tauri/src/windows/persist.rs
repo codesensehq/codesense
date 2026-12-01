@@ -48,13 +48,13 @@ use serde_json::{Map, Value};
 use crate::domain::Principal;
 
 use super::item_key::ItemKey;
-use super::label::MAIN_LABEL;
-use super::moves::{self, MoveHost};
-use super::placement::Placement;
-use super::registry::{Frozen, Locked, SatelliteRecord, WindowRegistry};
-use super::returns;
-#[cfg(test)]
-use super::returns::ReturnReason;
+use super::label::{is_satellite_label, MAIN_LABEL};
+use super::lifecycle::{self, LifecycleHost};
+use super::moves::{self, MoveHost, MoveTimer};
+use super::pending_timeout::PENDING_TIMEOUT_MS;
+use super::placement::{self, Anchor, CoordSpace, Placement};
+use super::registry::{Frozen, Locked, SatelliteRecord, Seed, WindowHost, WindowRegistry};
+use super::returns::{self, ReturnReason};
 
 /// The schema this build writes. A newer file keeps its own.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -296,7 +296,7 @@ fn stamp_section(section: &mut ProfileSection, placements: &Placements) -> bool 
             continue;
         };
         if Option::as_ref(&window.placement) != Some(placement) {
-            window.placement = Some(Placement::clone(placement));
+            window.placement = Some(placement.clone());
             changed = true;
         }
     }
@@ -307,7 +307,7 @@ fn stamp_section(section: &mut ProfileSection, placements: &Placements) -> bool 
 fn stamp_main(file: &mut WindowsFile, placements: &Placements) -> bool {
     match &placements.main {
         Some(main) if Option::as_ref(&file.main_placement) != Some(main) => {
-            file.main_placement = Some(Placement::clone(main));
+            file.main_placement = Some(main.clone());
             true
         }
         _ => false,
@@ -953,11 +953,11 @@ pub fn main_flush_confirmed(
 
 // ── Boot ─────────────────────────────────────────────────────────────────────────────────
 
-/// Moves every item of `section`'s window entries under its `returning`, each with the next
-/// seq, keeping each entry with `items: []` (a key already returning is not added twice). A
-/// key that did not parse stays in its entry, as does a key when no seq is left. Returns how
-/// many keys moved.
-fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
+/// Moves every item of `section`'s window entries but `skip`'s under its `returning`, each with
+/// the next seq, keeping each entry with `items: []` (a key already returning is not added
+/// twice). A key that did not parse stays in its entry, as does a key when no seq is left.
+/// Returns how many keys moved.
+fn return_section(section: &mut ProfileSection, seq: &mut u64, skip: &[String]) -> usize {
     let mut returning: BTreeSet<ItemKey> =
         Iterator::collect(section.returning.iter().filter_map(|r| match r {
             Slot::Read(r) => Some(r.key.clone()),
@@ -968,6 +968,9 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
         let Slot::Read(window) = window else {
             continue;
         };
+        if <[String]>::contains(skip, &window.label) {
+            continue;
+        }
         let (keys, raw): (Vec<_>, Vec<_>) =
             Iterator::partition(std::mem::take(&mut window.items).into_iter(), |k| {
                 matches!(k, Slot::Read(_))
@@ -994,7 +997,7 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
 pub fn boot_return(sink: &dyn PersistSink, principal: &Principal) -> io::Result<usize> {
     let mut moved = 0;
     update_section(sink, principal, None, |section, seq| {
-        moved = return_section(section, seq);
+        moved = return_section(section, seq, &[]);
         moved > 0
     })?;
     Ok(moved)
@@ -1047,17 +1050,18 @@ fn section_keys(section: &Slot<ProfileSection>) -> Vec<ItemKey> {
 }
 
 /// At launch, under the registry's lock: sweeps leftover tmps, reads the file (from `.bak` if
-/// it must), drops the sections of profiles that are gone, and moves the active section's
-/// items under its `returning`, in one write. Until windows are restored at launch this runs
-/// with tiles on or off. With no active profile it returns nothing and writes only a
-/// recovery, unchanged, so the session's writes start from a file that parses. A newer
-/// build's file or a read error is left alone: nothing is returned or written.
-pub fn boot(registry: &WindowRegistry) {
+/// it must), loads `main`'s placement, drops the sections of profiles that are gone, and runs
+/// the active section's restore steps 1–2 ([`seed_section`]) with tiles on, or moves its
+/// items under its `returning` with tiles off, in one write. With no active profile it
+/// returns nothing and writes only a recovery, unchanged, so the session's writes start from
+/// a file that parses. A newer build's file or a read error is left alone: nothing is
+/// returned, restored or written.
+pub fn boot(host: &impl WindowHost, registry: &WindowRegistry, tiles_on: bool) {
     let mut locked = WindowRegistry::locked(registry);
-    boot_locked(&mut locked);
+    boot_locked(host, &mut locked, tiles_on);
 }
 
-fn boot_locked(locked: &mut Locked<'_>) {
+fn boot_locked(host: &impl WindowHost, locked: &mut Locked<'_>, tiles_on: bool) {
     let sink = Locked::sink(locked);
     let sink = &*sink;
     let Some(dir) = PersistSink::state_dir(sink) else {
@@ -1077,6 +1081,10 @@ fn boot_locked(locked: &mut Locked<'_>) {
             return;
         }
         ReadSource::Main | ReadSource::Missing => {}
+    }
+    // `main`'s place, whatever the profile and the tiles flag: `.setup()` places `main` with it.
+    if let Some(placement) = Option::clone(&file.main_placement) {
+        Locked::set_placement(locked, MAIN_LABEL, placement);
     }
     // A recovered file is rewritten now, so this session's writes start from a main file
     // that parses, with or without an active profile.
@@ -1111,15 +1119,183 @@ fn boot_locked(locked: &mut Locked<'_>) {
             }
         }
     }
-    if let Some(Slot::Read(section)) = file.profiles.get_mut(Principal::as_str(&principal)) {
-        changed |= return_section(section, &mut file.journal_seq) > 0;
+    let mut seeded = Vec::new();
+    if let Some(Slot::Read(section)) =
+        BTreeMap::get_mut(&mut file.profiles, Principal::as_str(&principal))
+    {
+        if tiles_on {
+            let (labels, rewritten) =
+                seed_section(host, locked, section, &mut file.journal_seq);
+            seeded = labels;
+            changed |= rewritten;
+        } else {
+            changed |= return_section(section, &mut file.journal_seq, &[]) > 0;
+        }
     }
     if changed {
         file.schema_version = u64::max(file.schema_version, SCHEMA_VERSION);
         if let Err(e) = write_windows_file(sink, &dir, &file) {
+            // The file still lists the seeded items in their entries, as the registry holds
+            // them, so nothing opens twice.
             log::warn!(target: "windows", "boot write failed: {e}");
         }
     }
+    Locked::queue_restore(locked, seeded);
+}
+
+// ── Restore ──────────────────────────────────────────────────────────────────────────────
+
+/// Restore's step 2 on `section`, under the registry's lock: each satellite entry with an item
+/// and a satellite's label that is not already a window is seeded into the registry
+/// (`Locked::add_seeded_satellite`, with its items, Layout and home placement); every other
+/// entry's items go under `returning` as `boot_return` moves them, and an entry of a known
+/// kind left with no item is dropped. Returns the labels seeded, and whether the section
+/// changed.
+fn seed_section(
+    host: &impl WindowHost,
+    locked: &mut Locked<'_>,
+    section: &mut ProfileSection,
+    seq: &mut u64,
+) -> (Vec<String>, bool) {
+    let mut seeded = Vec::new();
+    for window in &section.windows {
+        let Slot::Read(window) = window else {
+            continue;
+        };
+        if window_kind(window) != PersistedKind::Satellite {
+            continue;
+        }
+        let items: Vec<ItemKey> =
+            Iterator::collect(window.items.iter().filter_map(|k| match k {
+                Slot::Read(k) => Some(k.clone()),
+                Slot::Raw(_) => None,
+            }));
+        if Vec::is_empty(&items) {
+            continue;
+        }
+        let label = &window.label;
+        if !is_satellite_label(label) || Locked::has_window(locked, label) {
+            log::warn!(target: "windows", "a saved window's label is not a free satellite label: its {} items return to main", items.len());
+            continue;
+        }
+        let seed = Seed {
+            items,
+            layout_ref: Option::clone(&window.layout_ref),
+            placement: Option::clone(&window.placement),
+        };
+        match Locked::add_seeded_satellite(locked, host, label, seed) {
+            Ok(_) => Vec::push(&mut seeded, label.clone()),
+            Err(e) => log::warn!(target: "windows", "{label} not restored: {e}"),
+        }
+    }
+    let moved = return_section(section, seq, &seeded);
+    let before = section.windows.len();
+    Vec::retain(&mut section.windows, |w| match w {
+        Slot::Read(w) => {
+            <[String]>::contains(&seeded, &w.label)
+                || window_kind(w) == PersistedKind::Unknown
+                || !Vec::is_empty(&w.items)
+        }
+        Slot::Raw(_) => true,
+    });
+    let changed = moved > 0 || section.windows.len() != before;
+    (seeded, changed)
+}
+
+/// Restores the active section after a profile switch, steps 1–2 (`select_local_profile` has
+/// flushed the old profile's geometry and returned its satellites): with tiles on the section
+/// is seeded ([`seed_section`]) and its windows build at `main`'s next `window_ready`
+/// ([`build_restored`]); with tiles off its items go under `returning` (`boot_return`). An
+/// error never fails the switch: it is logged, the entries already seeded are taken out, and
+/// the section's items go through `boot_return`, so nothing opens twice.
+pub fn restore_active_section(host: &impl WindowHost, registry: &WindowRegistry, tiles_on: bool) {
+    let mut locked = WindowRegistry::locked(registry);
+    let sink = Locked::sink(&locked);
+    let Some(principal) = PersistSink::principal(&*sink) else {
+        return;
+    };
+    if tiles_on {
+        let mut seeded = Vec::new();
+        let written = update_section(&*sink, &principal, None, |section, seq| {
+            let (labels, changed) = seed_section(host, &mut locked, section, seq);
+            seeded = labels;
+            changed
+        });
+        match written {
+            Ok(_) => {
+                log::info!(target: "windows", "{} saved windows restore after the switch", seeded.len());
+                Locked::queue_restore(&mut locked, seeded);
+                return;
+            }
+            Err(e) => {
+                log::warn!(target: "windows", "saved windows not restored after the switch: {e}");
+                for label in &seeded {
+                    Locked::unseed(&mut locked, host, label);
+                }
+            }
+        }
+    }
+    match boot_return(&*sink, &principal) {
+        Ok(0) => {}
+        Ok(moved) => log::info!(target: "windows", "{moved} saved items return after the switch"),
+        Err(e) => log::warn!(target: "windows", "saved windows not returned after the switch: {e}"),
+    }
+}
+
+/// Restore's step 4, at `main`'s `window_ready`: builds the seeded windows one after another,
+/// each at `place(..)` with its home placement (or next to `main` without one), outside the
+/// lock. Each built window gets its own `MoveTimer::Restore`; one that cannot be built fails
+/// at once ([`fail_restore`]).
+pub fn build_restored(host: &impl LifecycleHost, registry: &WindowRegistry) {
+    let labels = Locked::take_restore_builds(&mut WindowRegistry::locked(registry));
+    for label in labels {
+        let saved = {
+            let locked = WindowRegistry::locked(registry);
+            if !Locked::is_restoring(&locked, &label) {
+                continue;
+            }
+            Locked::placement_of(&locked, &label)
+        };
+        let anchor = Anchor::Monitor(MoveHost::window_monitor(host, MAIN_LABEL));
+        let placed = placement::place(
+            saved.as_ref(),
+            anchor,
+            &MoveHost::monitors(host),
+            CoordSpace::native(),
+        );
+        match MoveHost::create_window(host, &label, &placed) {
+            Ok(()) => MoveHost::schedule(host, PENDING_TIMEOUT_MS, MoveTimer::Restore(label)),
+            Err(e) => {
+                log::warn!(target: "windows", "restored window {label} not built: {e}");
+                fail_restore(host, registry, &label);
+            }
+        }
+    }
+}
+
+/// A restored window's `MoveTimer::Restore` fired: if it has not sent `window_ready`, it fails.
+pub fn restore_timed_out(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
+    let restoring = Locked::is_restoring(&WindowRegistry::locked(registry), label);
+    if restoring {
+        log::warn!(target: "windows", "restored window {label} sent no window_ready in time");
+        fail_restore(host, registry, label);
+    }
+}
+
+/// The failed-restore sequence: `label`'s items return to `main` as `failed_restore`
+/// (journaled), then its entry goes, then its window is destroyed outside the lock, then the
+/// lifecycle hears a satellite left. It leaves the restoring set.
+fn fail_restore(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
+    let mut locked = WindowRegistry::locked(registry);
+    Locked::restored(&mut locked, label);
+    if !Locked::has_window(&locked, label) {
+        return;
+    }
+    let labels = [label.to_owned()];
+    returns::return_and_remove_locked(host, &mut locked, &labels, ReturnReason::FailedRestore);
+    drop(locked);
+    MoveHost::destroy_window(host, label);
+    lifecycle::on_satellite_removed(host, registry);
 }
 
 // ── Main's state applied: the re-send ────────────────────────────────────────────────────
@@ -1430,6 +1606,7 @@ fn write_main_placement(sink: &dyn PersistSink, placements: &Placements) -> io::
 pub(crate) mod bench {
     use super::*;
     use crate::windows::moves::MoveTimer;
+    use crate::windows::placement::{MonitorInfo, Placed};
     use crate::windows::registry::{WindowHost, WindowSlice};
     use std::cell::RefCell;
     use std::sync::Mutex;
@@ -1567,6 +1744,12 @@ pub(crate) mod bench {
     #[derive(Default)]
     pub struct Rec {
         pub fx: RefCell<Vec<Fx>>,
+        /// The monitors the host reports; the labels whose build fails.
+        pub monitors: Vec<MonitorInfo>,
+        pub fail_create: RefCell<BTreeSet<String>>,
+        /// Each window built with the `Placed` it was built at, and each timer scheduled.
+        pub placed: RefCell<Vec<(String, Placed)>>,
+        pub timers: RefCell<Vec<MoveTimer>>,
     }
 
     impl Rec {
@@ -1621,8 +1804,18 @@ pub(crate) mod bench {
             true
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
+        fn monitors(&self) -> Vec<MonitorInfo> {
+            self.monitors.clone()
+        }
+
+        fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
+            if self.fail_create.borrow().contains(label) {
+                return Err("no display".to_owned());
+            }
             self.fx.borrow_mut().push(Fx::Created(label.to_owned()));
+            self.placed
+                .borrow_mut()
+                .push((label.to_owned(), placed.clone()));
             Ok(())
         }
 
@@ -1630,7 +1823,9 @@ pub(crate) mod bench {
             self.fx.borrow_mut().push(Fx::Destroyed(label.to_owned()));
         }
 
-        fn schedule(&self, _: u64, _: MoveTimer) {}
+        fn schedule(&self, _: u64, timer: MoveTimer) {
+            self.timers.borrow_mut().push(timer);
+        }
     }
 
     pub fn key(kind: &str, id: &str) -> ItemKey {
@@ -1735,7 +1930,7 @@ pub(crate) mod bench {
     /// A launch: a fresh registry over `sink`, the boot, and `main` applying its state.
     pub fn launch(sink: &Arc<Fake>) -> (WindowRegistry, Rec, MainStateApplied) {
         let (reg, rec) = reg(sink, &[]);
-        boot(&reg);
+        boot(&rec, &reg, false);
         let applied = main_state_applied(&rec, &reg);
         (reg, rec, applied)
     }
@@ -1892,7 +2087,7 @@ mod writer {
         a_file_with_one_satellite(&sink);
         let before = sink.bytes(WINDOWS_FILE).unwrap();
         let (reg, _) = reg(&sink, &[]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         assert_eq!(sink.bytes(WINDOWS_BAK), Some(before));
     }
 
@@ -1910,7 +2105,7 @@ mod writer {
             Some(good.clone()),
             ".bak kept byte for byte"
         );
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         assert_eq!(
             sink.bytes(WINDOWS_BAK),
             Some(good),
@@ -2093,7 +2288,7 @@ mod writer {
         let before = sink.bytes(WINDOWS_FILE).unwrap();
         *sink.stage_then_die.lock().unwrap() = true;
         let (reg, _) = reg(&sink, &[]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         assert_eq!(
             sink.bytes(WINDOWS_FILE),
             Some(before),
@@ -2144,7 +2339,7 @@ mod writer {
             a_file_with_one_satellite(&sink);
             *sink.kill_at.lock().unwrap() = Some(point);
             let (reg, _) = reg(&sink, &[]);
-            boot(&reg);
+            boot(&Rec::default(), &reg, false);
             let file = sink.file();
             assert_eq!(
                 held(&file, "A")["pane-1"],
@@ -2164,7 +2359,7 @@ mod writer {
         a_file_with_one_satellite(&sink);
         *sink.kill_at.lock().unwrap() = Some(KillPoint::AfterRename);
         let (reg, _) = reg(&sink, &[]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         let file = sink.file();
         assert_eq!(returning(&file, "A"), vec![tab("a.md")]);
         assert_eq!(held(&file, "A")["pane-1"], Vec::<ItemKey>::new());
@@ -2266,8 +2461,12 @@ mod writer {
             MoveHost::window_exists(&self.rec, label)
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
-            MoveHost::create_window(&self.rec, label)
+        fn create_window(
+            &self,
+            label: &str,
+            placed: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
+            MoveHost::create_window(&self.rec, label, placed)
         }
 
         fn destroy_window(&self, label: &str) {
@@ -3946,7 +4145,7 @@ mod resend {
         let sink = Fake::new("A");
         one_outstanding(&sink);
         let (reg, rec) = reg(&sink, &[]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         assert!(rec.returned().is_empty(), "boot itself sends nothing");
         main_state_applied(&rec, &reg);
         assert_eq!(rec.returned().len(), 1);
@@ -3967,7 +4166,7 @@ mod resend {
         let sink = Fake::new("A");
         one_outstanding(&sink);
         let (reg, rec) = reg(&sink, &[]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         reg.add_satellite(&rec, "pane-1").unwrap();
         moves::window_ready(&rec, &reg, MAIN_LABEL).unwrap();
         moves::window_ready(&rec, &reg, "pane-1").unwrap();
@@ -3979,7 +4178,7 @@ mod resend {
         let sink = Fake::new("A");
         one_outstanding(&sink);
         let (reg, rec) = reg(&sink, &[("pane-1", None, &[tab("a.md")])]);
-        boot(&reg);
+        boot(&Rec::default(), &reg, false);
         main_state_applied(&rec, &reg);
         assert!(rec.returned().is_empty());
         assert_eq!(reg.owner(&tab("a.md")), "pane-1");
@@ -4181,7 +4380,7 @@ mod geometry {
         assert_eq!(held(first, "A")["pane-1"], vec![tab("a.md")]);
         assert!(writes.len() > before + 1, "the returns write after the placement");
         *sink.principal.lock().unwrap() = Some(Principal::from("B"));
-        lifecycle::after_profile_selected(&reg);
+        restore_active_section(&host, &reg, false);
         flush_geometry(&reg);
         let file = sink.file();
         assert!(file["profiles"]["B"]["windows"]
@@ -4314,5 +4513,591 @@ mod geometry {
         person_placed(&mut reg.locked(), MAIN_LABEL, false, Some(at(9.0)));
         flush_geometry(&reg);
         assert_eq!(main_placement(&sink.file()), Some(at(9.0)));
+    }
+}
+
+#[cfg(test)]
+mod restore {
+    use super::bench::*;
+    use super::*;
+    use crate::commands::pty_viewer::RestoredLabels;
+    use crate::windows::placement::fixtures::{a, b, saved};
+    use crate::windows::placement::{MonitorInfo, MonitorKey, Placed};
+    use crate::windows::registry::WindowSlice;
+    use std::cell::RefCell;
+
+    const P1: &str = "pane-0b8e4e2a-5b2a-4c1e-9f3a-7d6c5b4a3f21";
+    const P2: &str = "pane-1c9f5f3b-6c3b-4d2f-8a4b-8e7d6c5b4a32";
+    const P3: &str = "pane-2d0a6a4c-7d4c-4e3a-9b5c-9f8e7d6c5b43";
+
+    /// [`Rec`] with the registry, to probe its lock at each host call, and a hidden `main`, so
+    /// the lifecycle's background step shows when the last satellite goes.
+    struct Probe<'a> {
+        rec: Rec,
+        reg: &'a WindowRegistry,
+        locked_at: RefCell<Vec<&'static str>>,
+        app_visible: RefCell<Vec<bool>>,
+    }
+
+    impl<'a> Probe<'a> {
+        fn new(reg: &'a WindowRegistry) -> Self {
+            Self {
+                rec: Rec {
+                    monitors: vec![a(), b()],
+                    ..Rec::default()
+                },
+                reg,
+                locked_at: RefCell::default(),
+                app_visible: RefCell::default(),
+            }
+        }
+
+        fn probe(&self, what: &'static str) {
+            if self.reg.is_locked() {
+                self.locked_at.borrow_mut().push(what);
+            }
+        }
+
+        fn created(&self) -> Vec<String> {
+            self.rec
+                .fx
+                .borrow()
+                .iter()
+                .filter_map(|f| match f {
+                    Fx::Created(label) => Some(label.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn destroyed(&self) -> Vec<String> {
+            self.rec
+                .fx
+                .borrow()
+                .iter()
+                .filter_map(|f| match f {
+                    Fx::Destroyed(label) => Some(label.clone()),
+                    _ => None,
+                })
+                .collect()
+        }
+    }
+
+    impl WindowHost for Probe<'_> {
+        fn send_slice(&self, slice: &WindowSlice) {
+            WindowHost::send_slice(&self.rec, slice);
+        }
+
+        fn focus(&self, label: &str) {
+            WindowHost::focus(&self.rec, label);
+        }
+    }
+
+    impl MoveHost for Probe<'_> {
+        fn send_event(&self, label: &str, event: &str, payload: Value) {
+            MoveHost::send_event(&self.rec, label, event, payload);
+        }
+
+        fn window_exists(&self, label: &str) -> bool {
+            MoveHost::window_exists(&self.rec, label)
+        }
+
+        fn monitors(&self) -> Vec<MonitorInfo> {
+            self.probe("monitors");
+            MoveHost::monitors(&self.rec)
+        }
+
+        fn window_monitor(&self, _: &str) -> Option<MonitorKey> {
+            self.probe("window_monitor");
+            Some(MonitorInfo::key(&b()))
+        }
+
+        fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
+            self.probe("create_window");
+            MoveHost::create_window(&self.rec, label, placed)
+        }
+
+        fn destroy_window(&self, label: &str) {
+            self.probe("destroy_window");
+            MoveHost::destroy_window(&self.rec, label);
+        }
+
+        fn schedule(&self, ms: u64, timer: MoveTimer) {
+            MoveHost::schedule(&self.rec, ms, timer);
+        }
+    }
+
+    impl LifecycleHost for Probe<'_> {
+        fn main_hidden(&self) -> bool {
+            true
+        }
+
+        fn hide_main(&self) {}
+
+        fn show_main_window(&self) {}
+
+        fn set_app_visible(&self, visible: bool) {
+            self.app_visible.borrow_mut().push(visible);
+        }
+
+        fn exit(&self) {}
+    }
+
+    fn registry(sink: &Arc<Fake>) -> WindowRegistry {
+        WindowRegistry::with_persist_sink(Arc::clone(sink) as Arc<dyn PersistSink>)
+    }
+
+    /// `principal`'s section with `windows`, each entry given `placement` when it has one.
+    fn put(
+        sink: &Fake,
+        sections: &[(&str, &[(&str, Option<&str>, &[ItemKey], Option<Placement>)])],
+    ) {
+        let mut profiles = Map::new();
+        for (principal, windows) in sections {
+            let rows: Vec<(&str, Option<&str>, &[ItemKey])> =
+                windows.iter().map(|(l, r, k, _)| (*l, *r, *k)).collect();
+            let mut section = section(&rows, &[]);
+            for (i, (_, _, _, placement)) in windows.iter().enumerate() {
+                if let Some(placement) = placement {
+                    section["windows"][i]["placement"] = serde_json::to_value(placement).unwrap();
+                }
+            }
+            profiles.insert((*principal).to_owned(), section);
+        }
+        sink.put(WINDOWS_FILE, &file_of(0, Value::Object(profiles)));
+    }
+
+    fn home(x: f64) -> Placement {
+        saved(&b(), x, 50.0, 1000.0, 700.0, false)
+    }
+
+    fn slice(reg: &WindowRegistry, label: &str) -> WindowSlice {
+        reg.get_slice(MAIN_LABEL, label).unwrap()
+    }
+
+    /// Boot with tiles on, then `main`'s first `window_ready` and the builds it starts.
+    fn boot_and_build(host: &Probe<'_>, reg: &WindowRegistry) {
+        boot(host, reg, true);
+        moves::window_ready(host, reg, MAIN_LABEL).unwrap();
+        build_restored(host, reg);
+    }
+
+    #[test]
+    fn two_satellites_restore_under_their_labels_with_items_and_layout() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[(
+                "A",
+                &[
+                    (P1, Some("layout-1"), &[tab("a.md")], Some(home(100.0))),
+                    (P2, None, &[tab("b.md"), key("workspace", "ws-1")], None),
+                ],
+            )],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        let one = slice(&reg, P1);
+        assert_eq!(one.items, vec![tab("a.md")]);
+        assert_eq!(one.layout_ref.as_deref(), Some("layout-1"));
+        assert!(one.pending, "pending until the window sends window_ready");
+        assert_eq!(
+            slice(&reg, P2).items,
+            vec![tab("b.md"), key("workspace", "ws-1")]
+        );
+        assert_eq!(reg.owner(&tab("a.md")), P1);
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), P1),
+            Some(home(100.0)),
+            "the saved home is the entry's placement"
+        );
+        let owners = slice(&reg, MAIN_LABEL).owners.unwrap();
+        assert_eq!(owners[&ItemKey::canonical(&tab("a.md"))], P1);
+        let file = sink.file();
+        assert!(returning(&file, "A").is_empty(), "nothing returns to main");
+        assert_eq!(held(&file, "A")[P1], vec![tab("a.md")]);
+        assert!(host.created().is_empty(), "no build before main's window_ready");
+    }
+
+    #[test]
+    fn an_empty_entry_is_dropped() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[(
+                "A",
+                &[(P1, None, &[tab("a.md")], None), (P2, Some("layout-2"), &[], None)],
+            )],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        assert!(!Locked::has_window(&reg.locked(), P2));
+        assert!(!held(&sink.file(), "A").contains_key(P2));
+        assert!(Locked::has_window(&reg.locked(), P1));
+    }
+
+    #[test]
+    fn another_profile_s_section_is_untouched_at_boot() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[
+                ("A", &[(P1, None, &[tab("a.md")], None)]),
+                ("B", &[(P2, None, &[tab("b.md")], Some(home(7.0)))]),
+            ],
+        );
+        let before = sink.file()["profiles"]["B"].clone();
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(sink.file()["profiles"]["B"], before);
+        assert!(!Locked::has_window(&reg.locked(), P2));
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+    }
+
+    #[test]
+    fn restore_refuses_main_label() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(MAIN_LABEL, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(Locked::window_labels(&reg.locked()), vec![MAIN_LABEL]);
+        assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL);
+        assert!(host.created().is_empty());
+    }
+
+    #[test]
+    fn restore_refuses_malformed_label() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[(
+                "A",
+                &[
+                    ("pane-1", None, &[tab("a.md")], None),
+                    ("dashboard", None, &[tab("b.md")], None),
+                ],
+            )],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(Locked::window_labels(&reg.locked()), vec![MAIN_LABEL]);
+        assert_eq!(
+            returning(&sink.file(), "A"),
+            vec![tab("a.md"), tab("b.md")]
+        );
+        assert!(held(&sink.file(), "A").is_empty(), "the emptied entries are dropped");
+    }
+
+    #[test]
+    fn builds_start_at_main_s_window_ready_each_at_place_with_its_own_timeout() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[(
+                "A",
+                &[
+                    (P1, None, &[tab("a.md")], Some(home(100.0))),
+                    (P2, None, &[tab("b.md")], None),
+                    (P3, None, &[tab("c.md")], Some(home(300.0))),
+                ],
+            )],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(host.created(), vec![P1, P2, P3]);
+        let monitors = [a(), b()];
+        let anchor = || Anchor::Monitor(Some(MonitorInfo::key(&b())));
+        let expected = |saved: Option<Placement>| {
+            placement::place(saved.as_ref(), anchor(), &monitors, CoordSpace::native())
+        };
+        assert_eq!(
+            *host.rec.placed.borrow(),
+            vec![
+                (P1.to_owned(), expected(Some(home(100.0)))),
+                (P2.to_owned(), expected(None)),
+                (P3.to_owned(), expected(Some(home(300.0)))),
+            ]
+        );
+        assert_eq!(
+            *host.rec.timers.borrow(),
+            vec![
+                MoveTimer::Restore(P1.to_owned()),
+                MoveTimer::Restore(P2.to_owned()),
+                MoveTimer::Restore(P3.to_owned()),
+            ]
+        );
+        // A second ready of `main` (a reload) builds nothing again.
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(host.created().len(), 3);
+    }
+
+    #[test]
+    fn the_lock_is_free_at_each_monitor_read_and_window_build() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("A", &[(P1, None, &[tab("a.md")], None), (P2, None, &[tab("b.md")], None)])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        host.rec.fail_create.borrow_mut().insert(P2.to_owned());
+        boot_and_build(&host, &reg);
+        restore_timed_out(&host, &reg, P1);
+        assert_eq!(host.destroyed(), vec![P2.to_owned(), P1.to_owned()]);
+        assert!(host.locked_at.borrow().is_empty(), "{:?}", host.locked_at.borrow());
+    }
+
+    #[test]
+    fn a_window_that_fails_to_build_returns_its_items_as_failed_restore() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], Some(home(100.0)))])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        host.rec.fail_create.borrow_mut().insert(P1.to_owned());
+        boot_and_build(&host, &reg);
+        assert!(!Locked::has_window(&reg.locked(), P1));
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL);
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![tab("a.md")], "journaled");
+        assert!(!held(&file, "A").contains_key(P1), "the entry goes after the journal");
+        let returned = host.rec.returned();
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0]["reason"], "failed_restore");
+        assert_eq!(host.destroyed(), vec![P1.to_owned()]);
+        assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
+        assert!(RestoredLabels::labels(&reg).is_empty());
+        assert!(host.rec.timers.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_built_but_silent_window_times_out_as_failed_restore() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+        restore_timed_out(&host, &reg, P1);
+        assert!(!Locked::has_window(&reg.locked(), P1));
+        assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
+        assert_eq!(host.rec.returned()[0]["reason"], "failed_restore");
+        assert_eq!(host.destroyed(), vec![P1.to_owned()]);
+        assert_eq!(*host.app_visible.borrow(), vec![false]);
+        assert!(RestoredLabels::labels(&reg).is_empty());
+    }
+
+    #[test]
+    fn a_window_that_sends_window_ready_does_not_time_out() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        moves::window_ready(&host, &reg, P1).unwrap();
+        assert!(!slice(&reg, P1).pending);
+        restore_timed_out(&host, &reg, P1);
+        assert!(Locked::has_window(&reg.locked(), P1));
+        assert!(host.destroyed().is_empty());
+        assert_eq!(reg.owner(&tab("a.md")), P1);
+    }
+
+    #[test]
+    fn restored_labels_hold_the_seeded_from_step_2_minus_the_failed() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("A", &[(P1, None, &[tab("a.md")], None), (P2, None, &[tab("b.md")], None)])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        host.rec.fail_create.borrow_mut().insert(P2.to_owned());
+        boot(&host, &reg, true);
+        // A host connect between step 2 and the builds keeps both seeded viewers.
+        assert_eq!(RestoredLabels::labels(&reg), vec![P1.to_owned(), P2.to_owned()]);
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(RestoredLabels::labels(&reg), vec![P1.to_owned()]);
+        moves::window_ready(&host, &reg, P1).unwrap();
+        assert!(RestoredLabels::labels(&reg).is_empty(), "a ready window is an open one");
+    }
+
+    #[test]
+    fn a_switch_restores_the_new_profile_at_main_s_next_window_ready() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[
+                ("A", &[]),
+                ("B", &[(P2, Some("layout-b"), &[tab("b.md")], Some(home(7.0)))]),
+            ],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        restore_active_section(&host, &reg, true);
+        assert_eq!(slice(&reg, P2).items, vec![tab("b.md")]);
+        assert!(host.created().is_empty(), "built at main's next window_ready");
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(host.created(), vec![P2.to_owned()]);
+        moves::window_ready(&host, &reg, P2).unwrap();
+        quit_write(&reg);
+        let file = sink.file();
+        assert_eq!(held(&file, "B")[P2], vec![tab("b.md")]);
+        assert_eq!(
+            serde_json::from_value::<Placement>(
+                file["profiles"]["B"]["windows"][0]["placement"].clone()
+            )
+            .unwrap(),
+            home(7.0)
+        );
+    }
+
+    #[test]
+    fn a_first_pick_with_no_earlier_active_profile_restores_and_builds() {
+        let sink = Fake::new("A");
+        *sink.principal.lock().unwrap() = None;
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        assert!(!Locked::has_window(&reg.locked(), P1), "no profile, nothing restored");
+        *sink.principal.lock().unwrap() = Some(Principal::from("A"));
+        restore_active_section(&host, &reg, true);
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+    }
+
+    #[test]
+    fn a_seeded_add_satellite_succeeds_during_the_switch_freeze() {
+        let sink = Fake::new("B");
+        put(&sink, &[("B", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        Locked::freeze_membership(&mut reg.locked(), Frozen::Switch);
+        restore_active_section(&host, &reg, true);
+        assert!(Locked::has_window(&reg.locked(), P1));
+    }
+
+    #[test]
+    fn an_error_in_steps_1_2_does_not_fail_the_switch_and_seeds_nothing() {
+        let sink = Fake::new("A");
+        put(&sink, &[("B", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        *sink.fail_writes.lock().unwrap() = true;
+        restore_active_section(&host, &reg, true);
+        assert_eq!(Locked::window_labels(&reg.locked()), vec![MAIN_LABEL]);
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL, "taken out of the seeded entry");
+        assert!(RestoredLabels::labels(&reg).is_empty());
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert!(host.created().is_empty(), "nothing opens twice");
+        // The file still holds the section as it was, for the next try.
+        assert_eq!(held(&sink.file(), "B")[P1], vec![tab("a.md")]);
+    }
+
+    #[test]
+    fn tiles_off_runs_boot_return() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("A", &[(P1, Some("layout-1"), &[tab("a.md")], Some(home(100.0)))])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, false);
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert_eq!(Locked::window_labels(&reg.locked()), vec![MAIN_LABEL]);
+        assert!(host.created().is_empty());
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![tab("a.md")]);
+        assert_eq!(held(&file, "A")[P1], Vec::<ItemKey>::new(), "emptied, kept until a rewrite");
+        // The switch with tiles off is the same rule.
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        put(&sink, &[("B", &[(P2, None, &[tab("b.md")], None)])]);
+        restore_active_section(&host, &reg, false);
+        assert_eq!(returning(&sink.file(), "B"), vec![tab("b.md")]);
+        assert!(!Locked::has_window(&reg.locked(), P2));
+    }
+
+    #[test]
+    fn close_then_quit_then_boot_does_not_restore_and_quit_with_one_open_does() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("A", &[(P1, None, &[tab("a.md")], None), (P2, None, &[tab("b.md")], None)])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        moves::window_ready(&host, &reg, P1).unwrap();
+        moves::window_ready(&host, &reg, P2).unwrap();
+        // P1 closes: its item returns and its entry goes.
+        let mut locked = reg.locked();
+        returns::return_and_remove_locked(
+            &host,
+            &mut locked,
+            &[P1.to_owned()],
+            ReturnReason::Close,
+        );
+        drop(locked);
+        quit_write(&reg);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(host.created(), vec![P2.to_owned()]);
+        assert!(!Locked::has_window(&reg.locked(), P1));
+    }
+
+    #[test]
+    fn main_boot_flag_off() {
+        let sink = Fake::new("A");
+        let mut file = file_of(0, serde_json::json!({}));
+        file["mainPlacement"] = serde_json::to_value(home(40.0)).unwrap();
+        sink.put(WINDOWS_FILE, &file);
+        for tiles_on in [false, true] {
+            let reg = registry(&sink);
+            let host = Probe::new(&reg);
+            boot(&host, &reg, tiles_on);
+            let saved = Locked::placement_of(&reg.locked(), MAIN_LABEL);
+            assert_eq!(saved, Some(home(40.0)), "tiles {tiles_on}");
+            let placed = placement::main_placed(saved.as_ref(), &[a(), b()], CoordSpace::Points);
+            assert_eq!(placed.home, Some(home(40.0)));
+        }
+    }
+
+    #[test]
+    fn a_first_run_writes_no_main_placement() {
+        let sink = Fake::new("A");
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        let placed = placement::main_placed(
+            Locked::placement_of(&reg.locked(), MAIN_LABEL).as_ref(),
+            &[a(), b()],
+            CoordSpace::Points,
+        );
+        assert!(!placed.record, "apply_placement records nothing");
+        quit_write(&reg);
+        let file = sink
+            .bytes(WINDOWS_FILE)
+            .map_or(Value::Null, |bytes| serde_json::from_slice(&bytes).unwrap());
+        assert!(file.get("mainPlacement").is_none());
     }
 }

@@ -1769,7 +1769,11 @@ mod per_label {
         fn window_exists(&self, _: &str) -> bool {
             true
         }
-        fn create_window(&self, _: &str) -> Result<(), String> {
+        fn create_window(
+            &self,
+            _: &str,
+            _: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
             Ok(())
         }
         fn destroy_window(&self, label: &str) {
