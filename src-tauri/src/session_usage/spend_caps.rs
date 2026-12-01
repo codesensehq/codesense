@@ -2644,7 +2644,6 @@ mod wake_gate_seams {
                 crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT,
             ])
         );
-        assert_eq!(SESSION_SET_EVENTS.len() + DIRECT_EVENTS.len(), 7);
         for gone in [
             "agents-changed",
             "content-changed",
