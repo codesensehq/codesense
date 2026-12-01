@@ -102,6 +102,20 @@ impl ContentAccess {
     /// One git status over this content's repository, narrowed to `pathspec` when given:
     /// each changed file's tint, by its absolute path.
     pub(crate) fn git_tints(&self, pathspec: Option<&Path>) -> Tints {
+        let Ok(repo) = git2::Repository::discover(&self.own) else {
+            return Tints::new();
+        };
+        let Some(workdir) = repo.workdir() else {
+            return Tints::new();
+        };
+        let pathspec = pathspec.and_then(|path| scoped_pathspec(workdir, path));
+        self.status_tints(&repo, workdir, pathspec).0
+    }
+    /// The tints of the logical folder `logical`: one status per layer in this content's
+    /// repository, each scoped to that layer's copy of the folder. A staged-new file may be
+    /// the new side of a move from outside the folder, which a scoped status can't pair, so
+    /// then one whole-repository status tints the folder instead.
+    pub(crate) fn dir_tints(&self, logical: &Path) -> Tints {
         let mut tints = Tints::new();
         let Ok(repo) = git2::Repository::discover(&self.own) else {
             return tints;
@@ -109,16 +123,61 @@ impl ContentAccess {
         let Some(workdir) = repo.workdir() else {
             return tints;
         };
+        let mut staged_new = false;
+        for dir in self.layer_dirs(logical) {
+            let canonical = dir.canonicalize().ok();
+            let pathspec = scoped_pathspec(workdir, &dir)
+                .or_else(|| scoped_pathspec(workdir, canonical.as_deref()?));
+            let Some(pathspec) = pathspec else {
+                continue;
+            };
+            let (scoped, new) = self.status_tints(&repo, workdir, Some(pathspec));
+            staged_new |= new;
+            tints.extend(scoped);
+        }
+        if staged_new {
+            return self.status_tints(&repo, workdir, None).0;
+        }
+        tints
+    }
+    /// Each layer's copy of the logical folder `logical` that exists on disk: the own
+    /// content's first.
+    fn layer_dirs(&self, logical: &Path) -> Vec<PathBuf> {
+        // `join("")` would add a trailing separator, which git reads as a different pathspec.
+        let at = |root: &Path| {
+            root.components()
+                .chain(logical.components())
+                .collect::<PathBuf>()
+        };
+        let dirs = if self.view.is_none() {
+            vec![at(&self.own)]
+        } else {
+            self.layers()
+                .into_iter()
+                .map(|(content, _)| at(content.event_root()))
+                .collect()
+        };
+        dirs.into_iter().filter(|dir| dir.is_dir()).collect()
+    }
+    /// One status, scoped to the work-tree-relative `pathspec` when given: the tints, and
+    /// whether any entry is staged new.
+    fn status_tints(
+        &self,
+        repo: &git2::Repository,
+        workdir: &Path,
+        pathspec: Option<&Path>,
+    ) -> (Tints, bool) {
+        let mut tints = Tints::new();
         let mut options = tint_status_options();
-        let pathspec = pathspec.and_then(|path| scoped_pathspec(workdir, path));
         if let Some(relative) = pathspec {
             options.pathspec(relative);
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "bench-support"))]
         TINT_STATUSES.with_borrow_mut(|calls| calls.push(pathspec.map(Path::to_path_buf)));
         let Ok(statuses) = repo.statuses(Some(&mut options)) else {
-            return tints;
+            return (tints, false);
         };
+        let mut staged_new = false;
         for entry in statuses.iter() {
             let delta = entry.index_to_workdir().or_else(|| entry.head_to_index());
             let path = delta
@@ -132,6 +191,7 @@ impl ContentAccess {
                 continue;
             };
             let status = entry.status();
+            staged_new |= status.contains(git2::Status::INDEX_NEW);
             let state = if status.is_conflicted() {
                 "conflict"
             } else if status.intersects(git2::Status::WT_DELETED | git2::Status::INDEX_DELETED) {
@@ -178,7 +238,7 @@ impl ContentAccess {
             });
             tints.insert(absolute, (state, old));
         }
-        tints
+        (tints, staged_new)
     }
     /// Coordinates shared by all layers; this maps identity, never authorizes a read.
     pub(crate) fn logical_path(&self, path: &Path) -> Result<PathBuf, String> {
@@ -213,20 +273,25 @@ impl ContentAccess {
     }
     pub(crate) fn list_rows(&self, dir: Option<&str>) -> Result<Vec<Value>, String> {
         let mut rows = self.untinted_rows(dir)?;
-        self.tint_rows(&mut rows);
+        let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
+        apply_tints(&self.dir_tints(&relative), rows.iter_mut());
         Ok(rows)
     }
-    /// [`Self::list_rows`] without git tints, for a caller that tints several listings from
-    /// one status.
+    /// [`Self::list_rows`] without git tints: [`Self::lite_rows`] with each folder's summary.
     pub(crate) fn untinted_rows(&self, dir: Option<&str>) -> Result<Vec<Value>, String> {
-        let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
-        let mut rows = self.entries(&relative)?;
-        for row in rows.values_mut().filter(|row| is_folder(row)) {
+        let mut rows = self.lite_rows(dir)?;
+        for row in rows.iter_mut().filter(|row| is_folder(row)) {
             let children =
                 self.entries(Path::new(row["relativePath"].as_str().ok_or(NOT_FOUND)?))?;
             folder_summary(row, children.values());
         }
-        Ok(rows.into_values().collect())
+        Ok(rows)
+    }
+    /// A folder's entries only: no folder summary and no git tint, so it reads only the
+    /// folder's own files. The live view's first paint, which a fill completes.
+    pub(crate) fn lite_rows(&self, dir: Option<&str>) -> Result<Vec<Value>, String> {
+        let relative = self.logical_path(Path::new(dir.unwrap_or("")))?;
+        Ok(self.entries(&relative)?.into_values().collect())
     }
     fn layers(
         &self,
@@ -336,11 +401,14 @@ fn scoped_pathspec<'a>(workdir: &Path, path: &'a Path) -> Option<&'a Path> {
 /// Git tints by absolute file path: the row state and, for a rename, the old file name.
 pub(crate) type Tints = std::collections::HashMap<String, (&'static str, Option<String>)>;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "bench-support"))]
 thread_local! {
     /// Each tint status's pathspec, in call order, so a test can count the statuses a read runs.
     pub(crate) static TINT_STATUSES: std::cell::RefCell<Vec<Option<PathBuf>>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    /// The md/html heads [`row`] has read on this thread, so a test or the scale harness can
+    /// count a listing's reads.
+    pub(crate) static ROW_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// The status a tint reads. Staged renames keep their old name; pairing unstaged moves is
@@ -552,6 +620,8 @@ pub(crate) fn row(path: &Path) -> Result<Value, String> {
             .and_then(super::pipeline_format::detect_format)
         {
             let mut header = Vec::new();
+            #[cfg(any(test, feature = "bench-support"))]
+            ROW_READS.set(ROW_READS.get() + 1);
             if std::fs::File::open(path)
                 .and_then(|f| f.take(65536).read_to_end(&mut header))
                 .is_ok()
@@ -593,8 +663,8 @@ pub(crate) async fn list_with_access<R: tauri::Runtime>(
     list_with(app, access, args, team_key, true).await
 }
 
-/// [`list_with_access`]; `tint: false` leaves git tints to a caller that tints several
-/// listings from one status.
+/// [`list_with_access`]; `tint: false` is the live view's first paint: a folder's entries
+/// only ([`ContentAccess::lite_rows`]), whose summaries and tints the view's fill adds.
 pub(crate) async fn list_with<R: tauri::Runtime>(
     app: tauri::AppHandle<R>,
     access: ContentAccess,
@@ -623,7 +693,7 @@ pub(crate) async fn list_with<R: tauri::Runtime>(
         let rows = if tint {
             access.list_rows(args.dir.as_deref())?
         } else {
-            access.untinted_rows(args.dir.as_deref())?
+            access.lite_rows(args.dir.as_deref())?
         };
         Ok(json!({"rows":rows}))
     })

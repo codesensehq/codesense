@@ -291,7 +291,10 @@ fn lite_rows_read_only_the_listed_folders_own_heads() {
     ROW_READS.take();
     let rows = access.lite_rows(None).unwrap();
     assert_eq!(ROW_READS.take(), 2, "the root's story.md and notes.md");
-    let names: Vec<_> = rows.iter().map(|row| row["name"].as_str().unwrap()).collect();
+    let names: Vec<_> = rows
+        .iter()
+        .map(|row| row["name"].as_str().unwrap())
+        .collect();
     assert_eq!(names, ["e", "notes.md", "plain", "story.md"]);
     for folder in rows.iter().filter(|row| is_folder(row)) {
         assert_eq!(folder["kind"], "dir", "{folder}");
@@ -300,7 +303,11 @@ fn lite_rows_read_only_the_listed_folders_own_heads() {
         }
     }
     access.lite_rows(Some("e")).unwrap();
-    assert_eq!(ROW_READS.take(), 2, "e's README.md and s1.md, never e/n/deep.md");
+    assert_eq!(
+        ROW_READS.take(),
+        2,
+        "e's README.md and s1.md, never e/n/deep.md"
+    );
     // The summaries are what the complete listing reads on top: each child folder's own files.
     access.untinted_rows(None).unwrap();
     assert_eq!(ROW_READS.take(), 5);
@@ -348,11 +355,8 @@ fn the_hubs_listing_is_lite_and_a_direct_listing_stays_complete() {
 
 #[test]
 fn a_folder_listing_scopes_its_status_to_the_folder() {
-    let (_dir, _repo, own) = tests::committed_repo(&[
-        ("sub/x.md", "x"),
-        ("sub/y.md", "y"),
-        ("sib/z.md", "z"),
-    ]);
+    let (_dir, _repo, own) =
+        tests::committed_repo(&[("sub/x.md", "x"), ("sub/y.md", "y"), ("sib/z.md", "z")]);
     std::fs::write(own.join("sub/x.md"), "x, edited").unwrap();
     std::fs::write(own.join("sib/z.md"), "z, edited").unwrap();
     std::fs::write(own.join("sub/fresh.md"), "fresh").unwrap();
