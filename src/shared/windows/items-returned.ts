@@ -28,7 +28,7 @@
  */
 import { toast } from "sonner";
 
-import { openKeyInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { tileKeysOn, tryOpenKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
@@ -59,10 +59,10 @@ function contentOfItem(key: ItemKey) {
 }
 
 /** Opens `key`'s tab now: with tiles on, a file opens as a tile tab where a tab opens;
- *  else pinned, or as the preview tab when it was one. */
+ *  else (or with every tile full) pinned, or as the preview tab when it was one. */
 export function openItemTab(key: ItemKey, repoPath: string, preview = false): void {
   const tileKey = tileKeysOn() ? tileKeyOfItem(key) : null;
-  if (tileKey !== null && openKeyInTiles(key.team, tileKey)) return;
+  if (tileKey !== null && tryOpenKeyInTiles(key.team, tileKey) === "opened") return;
   const store = useViewerStore.getState();
   const open = preview ? store.openFilePreview : store.openFile;
   open(key.team, repoPath, key.id, { keepLayout: true });

@@ -94,6 +94,7 @@ import {
   shiftFocusedTab,
   stepFocusedTab,
   takeTileTabBack,
+  tryOpenKeyInTiles,
 } from "./tile-key-actions";
 
 installTerminalLayoutHarness();
@@ -820,6 +821,11 @@ describe("content opened with the tiles on", () => {
     expect(status.post).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Every tile is full. Close a tab to open spec.md." }),
     );
+    // A caller with somewhere else to open it hears "full", and the status line says nothing.
+    status.post.mockClear();
+    expect(tryOpenKeyInTiles(TEAM, SPEC)).toBe("full");
+    expect(cells()).toBe(before);
+    expect(status.post).not.toHaveBeenCalled();
   });
 });
 

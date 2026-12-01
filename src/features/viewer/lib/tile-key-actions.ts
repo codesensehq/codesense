@@ -296,23 +296,33 @@ export function tileNameOf(teamKey: string, key: string): string {
  * or a tree of workspaces alone, so today's open runs.
  */
 export function openKeyInTiles(teamKey: string, key: string): boolean {
+  const opened = tryOpenKeyInTiles(teamKey, key);
+  if (opened === "full") {
+    const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
+    postStatusLine({ kind: "info", text });
+  }
+  return opened !== "off";
+}
+
+/** What `tryOpenKeyInTiles` did: opened it, found every tile full, or had no tiles to open in. */
+export type TileOpen = "opened" | "full" | "off";
+
+/** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
+ *  to open the key. */
+export function tryOpenKeyInTiles(teamKey: string, key: string): TileOpen {
   const scope = scopeOf(teamKey);
-  if (!scope) return false;
+  if (!scope) return "off";
   const { layout, workspaces } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
   // The last tile that takes tabs: a workspace focused since is passed over.
   const lastFocused = recent.find((c) => leaves.includes(c) && !workspaces.has(c)) ?? null;
   const placed = placeKey(layout, key, { focused: focusedTile(scope), lastFocused }, workspaces);
-  if (!placed) {
-    const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
-    postStatusLine({ kind: "info", text });
-    return true;
-  }
+  if (!placed) return "full";
   const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   focusCell({ ...scope, layout: placed.layout }, placed.cell);
-  return true;
+  return "opened";
 }
 
 /** A tile shows an HTML or Markdown file of its team's content; any other file opens as today. */

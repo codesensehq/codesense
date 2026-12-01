@@ -20,7 +20,6 @@ import { frameOf } from "@/features/dashboard/lib/frame-of";
 import {
   holdsTileTab,
   letTileTabGo,
-  openKeyInTiles,
   takeTileTabBack,
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
@@ -37,15 +36,21 @@ import { canonicalItemKey, type ItemKey } from "./item-key";
 import { openItemTab, openWhenTeamReady, repoPathForItem } from "./items-returned";
 import { markRefusalShown, takeRefusalShown } from "./shown-refusals";
 import { tileKeyOfItem } from "./tile-tab-item";
-import type { AckOutcome, HandOffAck, HandOffRequest, MoveAborted } from "./window-slice";
+import type {
+  AbortReason,
+  AckOutcome,
+  HandOffAck,
+  HandOffRequest,
+  MoveAborted,
+} from "./window-slice";
 
 /** How a window lets an item go and takes it back. `R` is what `record` keeps for a
  *  take-back. */
 export interface HandOffSide<R = unknown> {
   /** Runs when the hand-off arrives, before the flush. */
   record?(key: ItemKey): R;
-  /** Lets the flushed item go; returns whether it is gone. */
-  letGo(key: ItemKey, recorded: R | undefined): boolean;
+  /** Lets the flushed item go: true once it is gone, else why it stays. */
+  letGo(key: ItemKey, recorded: R | undefined): true | AbortReason;
   /** The move aborted after `letGo`: show the item again. */
   takeBack(key: ItemKey, recorded: R | undefined): void;
 }
@@ -83,7 +88,8 @@ export function createHandOff<R>(
       await flushFramesWhere((f) => frameOf(f, key.team, key.id), budgetMs);
       // An abort during the flush ends the move: the item stays.
       if (moves.get(moveId) !== move) return;
-      if (!side.letGo(key, move.recorded)) return answer({ moveId, ok: false, reason: "dirty" });
+      const gone = side.letGo(key, move.recorded);
+      if (gone !== true) return answer({ moveId, ok: false, reason: gone });
       move.released = true;
       return answer({ moveId, ok: true });
     },
@@ -148,22 +154,27 @@ export function mainTabSide(): HandOffSide<TabPlace> {
     },
     letGo(key, place) {
       if (place?.tile) {
+        // The tiles' close asks nothing, so an edit begun during the flush keeps the tab here.
+        if (isItemDirty(key)) return "dirty";
         place.tile.entry = letTileTabGo(key.team, place.tile.key);
-        return place.tile.entry !== null;
+        // No tile holds it now: the user closed it during the flush.
+        return place.tile.entry !== null || "gone";
       }
       const repoPath = place?.repoPath ?? repoPathForItem(key) ?? "";
       useViewerStore.getState().closeTab(key.team, repoPath, key.id);
       const gone = !tabsOf(key.team).some((t) => t.path === key.id);
       // `closeTab` refused the tab, which turned dirty during the flush, with its own toast.
       if (!gone) markRefusalShown(key);
-      return gone;
+      return gone || "dirty";
     },
     takeBack(key, place) {
       if (place?.tile) {
-        const { key: tileKey, entry } = place.tile;
+        const { entry } = place.tile;
         if (entry && takeTileTabBack(key.team, entry)) return;
         // Its place is gone: it opens where a tab opens now.
-        openKeyInTiles(key.team, tileKey);
+        const repoPath = place.repoPath ?? repoPathForItem(key);
+        if (repoPath === null) openWhenTeamReady(key, place.preview);
+        else openItemTab(key, repoPath, place.preview);
         return;
       }
       // `record` always runs on this side. Not open at hand-off (the user closed it during

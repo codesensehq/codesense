@@ -8,10 +8,10 @@
 import "@/test/prefs-state-fixture";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const tiles = vi.hoisted(() => ({ on: false, openKeyInTiles: vi.fn(() => true) }));
+const tiles = vi.hoisted(() => ({ on: false, tryOpenKeyInTiles: vi.fn(() => "opened") }));
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   tileKeysOn: () => tiles.on,
-  openKeyInTiles: tiles.openKeyInTiles,
+  tryOpenKeyInTiles: tiles.tryOpenKeyInTiles,
 }));
 vi.mock("@/tauri/commands", () => ({
   saveAppState: vi.fn().mockResolvedValue(undefined),
@@ -40,7 +40,7 @@ const tabs = () => (useViewerStore.getState().openTabs[TEAM] ?? []).map((t) => t
 
 beforeEach(() => {
   tiles.on = false;
-  tiles.openKeyInTiles.mockClear();
+  tiles.tryOpenKeyInTiles.mockClear();
   resetOwnerMapForTests();
   resetWaitingItemsForTests();
   resetBootReturnForTests();
@@ -86,7 +86,7 @@ describe("a returned tab main has open with an unsaved edit", () => {
   it("opens through the tiles with tiles on, and adds no viewer tab", () => {
     tiles.on = true;
     applyReturnedItems({ items: [KEY], reason: "move", seqs: [null] });
-    expect(tiles.openKeyInTiles).toHaveBeenCalledExactlyOnceWith(TEAM, "doc:acme:docs/guide.md");
+    expect(tiles.tryOpenKeyInTiles).toHaveBeenCalledExactlyOnceWith(TEAM, "doc:acme:docs/guide.md");
     expect(tabs()).toEqual([DOC, OTHER]);
     expect(useViewerStore.getState().editingDirtyPaths[TEAM]).toEqual([DOC]);
   });

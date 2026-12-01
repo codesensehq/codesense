@@ -15,14 +15,14 @@ const tiles = vi.hoisted(() => ({
   backFits: true,
   letTileTabGo: vi.fn(),
   takeTileTabBack: vi.fn(),
-  openKeyInTiles: vi.fn(),
+  tryOpenKeyInTiles: vi.fn(),
 }));
 vi.mock("@/features/viewer/lib/tile-key-actions", () => ({
   tileKeysOn: () => tiles.on,
   holdsTileTab: () => tiles.held,
   letTileTabGo: tiles.letTileTabGo,
   takeTileTabBack: tiles.takeTileTabBack,
-  openKeyInTiles: tiles.openKeyInTiles,
+  tryOpenKeyInTiles: tiles.tryOpenKeyInTiles,
 }));
 vi.mock("@/tauri/commands", () => ({
   saveAppState: vi.fn().mockResolvedValue(undefined),
@@ -35,7 +35,7 @@ vi.mock("@/tauri/commands", () => ({
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
-import { mainTabSide } from "./hand-off";
+import { createHandOff, mainTabSide } from "./hand-off";
 import { openItemTab } from "./items-returned";
 
 const TEAM = "acme:docs";
@@ -51,14 +51,14 @@ beforeEach(() => {
   tiles.backFits = true;
   tiles.letTileTabGo.mockImplementation(() => tiles.entry);
   tiles.takeTileTabBack.mockImplementation(() => tiles.backFits);
-  tiles.openKeyInTiles.mockImplementation(() => true);
+  tiles.tryOpenKeyInTiles.mockImplementation(() => "opened");
   useOrgStore.setState({
     orgs: [{ slug: "acme", org_root: "/home/me/work/acme", teams: [{ name: "docs" }] }] as never,
   });
 });
 afterEach(() => {
   vi.clearAllMocks();
-  useViewerStore.setState({ openTabs: {}, activeTab: {} });
+  useViewerStore.setState({ openTabs: {}, activeTab: {}, editingDirtyPaths: {} });
 });
 
 describe("main lets a file tile's tab go", () => {
@@ -71,7 +71,7 @@ describe("main lets a file tile's tab go", () => {
     expect(close).not.toHaveBeenCalled();
     side.takeBack(ITEM, place);
     expect(tiles.takeTileTabBack).toHaveBeenCalledWith(TEAM, tiles.entry);
-    expect(tiles.openKeyInTiles).not.toHaveBeenCalled();
+    expect(tiles.tryOpenKeyInTiles).not.toHaveBeenCalled();
   });
 
   it("opens it where a tab opens now when its place is gone", () => {
@@ -80,13 +80,37 @@ describe("main lets a file tile's tab go", () => {
     const place = side.record(ITEM);
     side.letGo(ITEM, place);
     side.takeBack(ITEM, place);
-    expect(tiles.openKeyInTiles).toHaveBeenCalledWith(TEAM, PLAN);
+    expect(tiles.tryOpenKeyInTiles).toHaveBeenCalledWith(TEAM, PLAN);
   });
 
-  it("says it did not let go when no tile held it any more", () => {
+  it.each([
+    ["every tile is full", () => tiles.tryOpenKeyInTiles.mockImplementation(() => "full")],
+    ["the tiles were turned off after it let go", () => (tiles.on = false)],
+  ])("opens it as a viewer tab when its place is gone and %s", (_, arrange) => {
+    tiles.backFits = false;
+    const open = vi.spyOn(useViewerStore.getState(), "openFile");
+    const side = mainSide();
+    const place = side.record(ITEM);
+    side.letGo(ITEM, place);
+    arrange();
+    side.takeBack(ITEM, place);
+    expect(open).toHaveBeenCalledWith(TEAM, expect.any(String), ITEM.id, { keepLayout: true });
+  });
+
+  it("says the tab was closed, not that it has an unsaved edit, when no tile holds it any more", async () => {
     tiles.letTileTabGo.mockImplementation(() => null);
     const side = mainSide();
-    expect(side.letGo(ITEM, side.record(ITEM))).toBe(false);
+    expect(side.letGo(ITEM, side.record(ITEM))).toBe("gone");
+    const ack = vi.fn(async () => "aborted" as const);
+    await createHandOff(mainTabSide(), ack).onHandOff({ key: ITEM, moveId: "m1", budgetMs: 0 });
+    expect(ack).toHaveBeenCalledWith({ moveId: "m1", ok: false, reason: "gone" });
+  });
+
+  it("keeps a tab whose edit began during the flush, and says why", () => {
+    useViewerStore.setState({ editingDirtyPaths: { [TEAM]: [ITEM.id] } });
+    const side = mainSide();
+    expect(side.letGo(ITEM, side.record(ITEM))).toBe("dirty");
+    expect(tiles.letTileTabGo).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -106,13 +130,14 @@ describe("an item coming back to main", () => {
   it("opens as a tile tab with tiles on", () => {
     const open = vi.spyOn(useViewerStore.getState(), "openFile");
     openItemTab(ITEM, "repo");
-    expect(tiles.openKeyInTiles).toHaveBeenCalledWith(TEAM, PLAN);
+    expect(tiles.tryOpenKeyInTiles).toHaveBeenCalledWith(TEAM, PLAN);
     expect(open).not.toHaveBeenCalled();
   });
 
   it.each([
     ["with tiles off", () => (tiles.on = false)],
-    ["with no tiles shown", () => tiles.openKeyInTiles.mockImplementation(() => false)],
+    ["with no tiles shown", () => tiles.tryOpenKeyInTiles.mockImplementation(() => "off")],
+    ["with every tile full", () => tiles.tryOpenKeyInTiles.mockImplementation(() => "full")],
   ])("opens as a viewer tab %s", (_, arrange) => {
     arrange();
     const open = vi.spyOn(useViewerStore.getState(), "openFile");
