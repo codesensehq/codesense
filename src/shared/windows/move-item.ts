@@ -15,7 +15,7 @@ import { logger } from "@/shared/lib/logger";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { windowCloseItem } from "@/tauri/commands";
-import { actingTabTileOf, tileLayoutOf } from "@/features/viewer/lib/tile-key-actions";
+import { actingTabTileOf, tileKeysOn, tileLayoutOf } from "@/features/viewer/lib/tile-key-actions";
 
 import { itemKeyForTab, type ItemKey } from "./item-key";
 import {
@@ -44,7 +44,8 @@ export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
   defaultKeystroke: "",
   scope: "global",
   palette: "Windows",
-  available: () => focusedMoveItem() !== null,
+  // Windows come with tiles: with the flag off the palette offers no move.
+  available: () => tileKeysOn() && focusedMoveItem() !== null,
   windowScope: "focused",
   run: () => {
     const key = focusedMoveItem();

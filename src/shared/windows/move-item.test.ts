@@ -7,14 +7,14 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const h = vi.hoisted(() => ({ main: true, acting: null as string | null }));
+const h = vi.hoisted(() => ({ main: true, acting: null as string | null, tiles: true }));
 
 vi.mock("@/shared/lib/current-window", async (importActual) => ({
   ...(await importActual<typeof import("@/shared/lib/current-window")>()),
   isMainWindow: () => h.main,
   currentWebviewWindow: () => ({ listen: vi.fn(async () => () => {}) }),
 }));
-vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => h.tiles }));
 vi.mock("@/features/viewer/lib/tile-key-actions", async (importActual) => ({
   ...(await importActual<typeof import("@/features/viewer/lib/tile-key-actions")>()),
   actingTabTileOf: () => h.acting,
@@ -31,6 +31,8 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import { windowMoveItem } from "@/tauri/commands";
 
+import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
+
 import {
   focusedMoveItem,
   MOVE_ITEM_TO_MAIN_ACTION,
@@ -45,9 +47,12 @@ const ROOT = "/home/me/work/acme/docs/content";
 const PLAN = "doc:acme:docs/pages/plan.md";
 const PLAN_ITEM = { kind: "tab", team: TEAM, id: `${ROOT}/pages/plan.md` };
 
-beforeEach(() => {
+beforeEach(async () => {
   h.main = true;
   h.acting = null;
+  h.tiles = true;
+  resetTileKeysForTests();
+  await readTileKeysFlag();
   useOrgStore.setState({
     orgs: [{ slug: "acme", org_root: "/home/me/work/acme", teams: [{ name: "docs" }] }] as never,
     activeOrgSlug: "acme",
@@ -105,6 +110,14 @@ describe("the palette's moves", () => {
     expect(MOVE_ITEM_TO_NEW_WINDOW_ACTION.available?.()).toBe(true);
     MOVE_ITEM_TO_NEW_WINDOW_ACTION.run();
     await vi.waitFor(() => expect(windowMoveItem).toHaveBeenCalledWith(PLAN_ITEM, "new"));
+  });
+
+  it("offer no Move to New Window with tiles off", async () => {
+    h.tiles = false;
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    useViewerStore.setState({ activeTab: { [TEAM]: PLAN_ITEM.id } });
+    expect(MOVE_ITEM_TO_NEW_WINDOW_ACTION.available?.()).toBe(false);
   });
 
   it("offer nothing for an acting tile showing a shell", () => {
