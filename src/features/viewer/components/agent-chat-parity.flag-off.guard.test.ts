@@ -43,7 +43,7 @@ describe("the agent tile's chat parts have tile-only callers", () => {
       "the agent tab's face",
       /\bAgentTabIcon\b/,
       `${V}/agent-tab-face.tsx`,
-      [`${V}/tile-tab-faces.tsx`],
+      [`${V}/tile-tab-bar.tsx`],
     ],
     [
       "+N's most urgent mark",

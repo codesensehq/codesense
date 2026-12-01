@@ -65,6 +65,7 @@ import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { AgentTabIcon } from "./agent-tab-face";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { InlineRename } from "@/shared/components/inline-rename";
@@ -143,6 +144,16 @@ export const KIND_ICONS: Record<TileKind, typeof FileText> = {
 };
 
 const ICON_SIZE = 12;
+
+/** A tab's icon when it brings none: an agent's face with its marks, else its kind's glyph. The
+ *  agent face is drawn here, not in its tab face, so the faces stay pure. */
+function TabKindIcon({ tab, Icon }: { tab: TileTab; Icon: typeof FileText }) {
+  return tab.kind === "agent" ? (
+    <AgentTabIcon tileKey={tab.key} />
+  ) : (
+    <Icon size={ICON_SIZE} className="opacity-70" />
+  );
+}
 
 const PLUS =
   "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
@@ -406,7 +417,7 @@ export function TileTabBar({
                 }}
               >
                 <span className="flex flex-shrink-0 items-center" aria-hidden>
-                  {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
+                  {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
                 </span>
                 <MiddleTruncate
                   data-tile-tab-name=""
@@ -630,7 +641,7 @@ export function TileRailFace({ tab }: { tab: TileTab }) {
   return (
     <>
       <span className="flex flex-shrink-0 items-center" aria-hidden>
-        {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
+        {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
       </span>
       <span data-tile-rail-name="" title={tab.fullName ?? tab.name} className="min-h-0 truncate">
         {leafName(tab.name)}

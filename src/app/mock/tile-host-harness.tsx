@@ -15,6 +15,9 @@
  * The pinned edge sits at the right, as in the app: `pin` adds a key to it, and a pin opens as
  * the host's overlay rect (`openPin`, or a click on the pin) and collapses (`closePin`, Esc or a
  * click outside).
+ *
+ * `openStory` opens a story's workspace through the app's own open (`openStoryWorkspace`), its
+ * workspace a leaf the spec names and its tiles laid out in the shown tree.
  */
 import {
   useCallback,
@@ -40,6 +43,7 @@ import {
   TileTabsContext,
   type TileTabsView,
 } from "@/features/viewer/components/tile-tab-frame";
+import { openStoryWorkspace } from "@/features/viewer/lib/story-workspace";
 import { menuDropOf, type MoveTarget, type MoveWhat } from "@/features/viewer/lib/tile-menu-drop";
 import {
   appendLeaf,
@@ -140,6 +144,18 @@ const api = {
   grow: (key: string) =>
     set({ root: parseMosaicNode(serializeMosaicNode(appendLeaf(state.root, key))) }),
   sizes: (path: number[], sizes: number[]) => set({ root: setNodeSizes(tree(), path, sizes) }),
+  /** Opens story `storyId`, its workspace the leaf `workspaceId` and no lead; what it laid out. */
+  openStory: async (storyId: string, workspaceId: string) => {
+    const opened = await openStoryWorkspace(storyId, {
+      resolveTeam: async () => ({ org: "acme", team: "core" }),
+      ensureOpen: async () => workspaceId,
+      tree: () => state.root,
+      saved: async () => null,
+      sessions: () => [],
+      commit: (_teamKey, next) => set({ root: next }),
+    });
+    return opened?.laidOut ?? null;
+  },
   zoom: (path: number[] | null) => set({ zoomPath: path }),
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
   drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {

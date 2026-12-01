@@ -657,6 +657,7 @@ pub fn run() {
         // SW-FX-64: renderer-liveness state for the webview watchdog, one entry per window.
         // Written by the `renderer_heartbeat` command (FE ack), read by the watchdog task.
         .manage(<renderer_watchdog::WindowLiveness as Default>::default())
+        .manage(<renderer_watchdog::RendererPressure as Default>::default())
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
         // Every window and the items satellites hold; created with `main`'s entry.
@@ -1918,6 +1919,7 @@ pub fn run() {
             commands::content_engine::write_canvas_library,
             // SW-FX-64: FE liveness ack for the webview renderer watchdog.
             renderer_watchdog::renderer_heartbeat,
+            renderer_watchdog::renderer_memory_pressure_state,
             // SW-WC-1: per-workspace archive flag (one nullable `archivedAtMs`
             // field in `~/.codesense/workspace-registry.json`; SW-WC-2's chat
             // compose reads it to lock the input while active).

@@ -26,7 +26,6 @@ import { basename } from "@/shared/lib/path";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
-import { AgentTabIcon } from "./agent-tab-face";
 import { MiddleTruncate } from "./middle-truncate";
 import type { TileTab } from "./tile-tab-bar";
 
@@ -144,7 +143,6 @@ export function tabFaceOfKey(
         kind,
         name: agent.slice(agent.indexOf("/") + 1),
         fullName: org ? `${agent} · ${org}` : agent,
-        icon: <AgentTabIcon tileKey={key} />,
         chip: elsewhere ? <TeamChip team={team} /> : undefined,
       };
     }

@@ -54,7 +54,8 @@ interface AgentInboxRailState {
   forget: (sessionId: string) => void;
   open: (sessionId: string, opts?: { compose?: boolean }) => void;
   close: (sessionId: string) => void;
-  openGroup: (sessionId: string) => void;
+  /** Show the session's workspace room; asked again on the chat it flips back, unless `show`. */
+  openGroup: (sessionId: string, opts?: { show?: boolean }) => void;
   markGroupHandled: (sessionId: string, n: number) => void;
   /** Record that the rail on `sessionId` acted on compose request `n`. */
   markComposeHandled: (sessionId: string, n: number) => void;
@@ -202,7 +203,7 @@ export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
         bySession: { ...s.bySession, [sessionId]: { ...cur, composeRequest, shown: true } },
       };
     }),
-  openGroup: (sessionId) =>
+  openGroup: (sessionId, opts) =>
     set((s) => {
       if (!isRunningAgent(useAgentStateStore.getState(), sessionId)) return s;
       watchEligibility();
@@ -215,7 +216,7 @@ export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
             ...cur,
             shown: true,
             groupRequest: (cur?.groupRequest ?? 0) + 1,
-            groupOpens: cur?.shown !== true,
+            groupOpens: opts?.show === true || cur?.shown !== true,
           },
         },
       };
