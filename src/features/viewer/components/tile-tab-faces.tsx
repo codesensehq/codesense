@@ -22,7 +22,7 @@ import type { SourceRepo } from "@/features/git-sync/lib/source-redline-source";
 import { worktreeActions } from "@/features/git-sync/lib/use-story-worktrees";
 import { StageRail } from "@/shared/components/stage-rail";
 import { useCopyToClipboard } from "@/shared/hooks/use-copy-to-clipboard";
-import { basename } from "@/shared/lib/path";
+import { basename, dirname } from "@/shared/lib/path";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
@@ -52,9 +52,15 @@ export function storyTabFace({
   };
 }
 
-/** A file in a team's content: its name, its path in full. */
+/** A file in a team's content: its name, its folder muted after it, its path in full. */
 export function fileTabFace({ key, path }: { key: string; path: string }): TileTab {
-  return { key, kind: "file", name: basename(path), fullName: path };
+  return {
+    key,
+    kind: "file",
+    name: basename(path),
+    folder: dirname(path) || undefined,
+    fullName: path,
+  };
 }
 
 /** An HTML file: its title and where it comes from, its team's chip and its unread badge. */

@@ -3,6 +3,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { revealPath } from "@/tauri/commands";
 
 import { TileTabBar, type TileTabBarProps } from "./tile-tab-bar";
@@ -111,6 +113,38 @@ describe("file tab", () => {
   it("names the file and keeps its path in full", () => {
     bar({ tabs: [fileTabFace({ key: "doc:acme:core/guides/setup.md", path: "guides/setup.md" })] });
     expect(screen.getByRole("tab", { name: "guides/setup.md" })).toHaveTextContent("setup.md");
+  });
+
+  it("shows the file icon, then the name, then its folder muted", () => {
+    bar({ tabs: [fileTabFace({ key: "doc:acme:core/guides/setup.md", path: "guides/setup.md" })] });
+    const tab = screen.getByRole("tab", { name: "guides/setup.md" });
+    expect(tab.querySelector("svg.lucide-file-text")).not.toBeNull();
+    const name = tab.querySelector<HTMLElement>("[data-tile-tab-name]")!;
+    const folder = tab.querySelector<HTMLElement>("[data-tile-tab-folder]")!;
+    expect(name).toHaveTextContent(/^setup\.md$/);
+    expect(folder).toHaveTextContent(/^guides$/);
+    expect(folder.className).toContain("text-muted-foreground");
+    expect(name.compareDocumentPosition(folder) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("draws no folder for a file at the top of the team's content", () => {
+    bar({ tabs: [fileTabFace({ key: "doc:acme:core/README.md", path: "README.md" })] });
+    expect(screen.getByRole("tab").querySelector("[data-tile-tab-folder]")).toBeNull();
+  });
+
+  it("drops the folder in a tile under 420 px, as names drop theirs", () => {
+    render(
+      <TabBarFitContext.Provider value={tabBarFit(419)}>
+        <TileTabBar
+          tabs={[fileTabFace({ key: "doc:acme:core/guides/setup.md", path: "guides/setup.md" })]}
+          activeKey="doc:acme:core/guides/setup.md"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </TabBarFitContext.Provider>,
+    );
+    const tab = screen.getByRole("tab", { name: "guides/setup.md" });
+    expect(tab.querySelector("[data-tile-tab-folder]")).toBeNull();
   });
 });
 

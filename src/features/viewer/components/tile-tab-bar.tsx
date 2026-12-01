@@ -82,6 +82,9 @@ export interface TileTab {
   fullName?: string;
   /** In place of the kind's icon (an agent's face, an HTML file's glyph). */
   icon?: ReactNode;
+  /** The folder it is in, muted after the name; dropped with the names' folders in a narrow
+   *  tile. */
+  folder?: string;
   /** The tab's team chip, for a tab from another team. Never shrinks. */
   chip?: ReactNode;
   /** A mark after the name (an unread count, a stage pill). */
@@ -421,6 +424,13 @@ export function TileTabBar({
                       : undefined
                   }
                 />
+                {tab.folder && fit.folders && (
+                  <MiddleTruncate
+                    data-tile-tab-folder=""
+                    text={tab.folder}
+                    className="min-w-0 shrink-[4] font-normal text-muted-foreground"
+                  />
+                )}
                 {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
                 {tab.chip && (
                   <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
