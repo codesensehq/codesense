@@ -7,7 +7,7 @@
  * A terminal moved into a tile mounts its one pane; a workspace leaf mounts its body only when the
  * host draws workspace leaves, and never reads as a terminal tab.
  */
-import { act, render } from "@/test-utils";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { StrictMode } from "react";
@@ -38,6 +38,7 @@ const viewers = vi.hoisted(() => ({
   mounts: [] as string[],
   renders: {} as Record<string, number>,
   badges: {} as Record<string, (badge: { count: number; severity: string } | null) => void>,
+  problems: {} as Record<string, (problem: { kind: string; message: string }) => void>,
 }));
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
@@ -49,13 +50,16 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
       filePath,
       visible,
       onBadge,
+      onDocProblem,
     }: {
       filePath: string;
       visible: boolean;
       onBadge(badge: { count: number; severity: string } | null): void;
+      onDocProblem?(problem: { kind: string; message: string }): void;
     }) => {
       viewers.renders[filePath] = (viewers.renders[filePath] ?? 0) + 1;
       viewers.badges[filePath] = onBadge;
+      if (onDocProblem) viewers.problems[filePath] = onDocProblem;
       useEffect(() => void viewers.mounts.push(filePath), [filePath]);
       return <iframe title={filePath} data-visible={String(visible)} />;
     },
@@ -161,6 +165,7 @@ import {
   openPinOverlay,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -190,6 +195,8 @@ beforeEach(() => {
   viewers.mounts = [];
   viewers.renders = {};
   viewers.badges = {};
+  viewers.problems = {};
+  resetTileProblemsFlagForTests();
   store.roots = { "acme:core": TREE };
   store.state = {
     workspaces: { "acme:core": [{ id: "ws-1" }] },
@@ -217,6 +224,21 @@ describe("the tile host mount", () => {
     const { container } = await mount();
     expect(container.innerHTML).toBe("");
     expect(viewers.mounts).toEqual([]);
+  });
+
+  it("shows a view's failure over its kept frame, and Reload mounts the frame again", async () => {
+    flag.on = true;
+    const { container } = await mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => viewers.problems[BOARD]({ kind: "load", message: "The file couldn't be read." }));
+    const body = container.querySelector('[data-tile-body="doc:acme:core/board.html"]')!;
+    expect(body.querySelector('[data-tile-problem="view-failed"]')).toBeTruthy();
+    expect(body.querySelector("iframe")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(body.querySelector("[data-tile-problem]")).toBeNull();
+    expect(viewers.mounts).toEqual([BOARD, BOARD]);
   });
 
   it("with the flag on, mounts one viewer for the doc leaf and the workspace's own body", async () => {
