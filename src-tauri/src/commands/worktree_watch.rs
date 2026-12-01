@@ -4,13 +4,22 @@
 //! debounce — lives in `codesense_fs_core::watch`; these wrappers run it on the
 //! blocking pool and emit each change as the `worktree-file-change` event.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use codesense_fs_core::watch::{attach, detach, WorktreeFileChange, WorktreeWatchState};
 use log::{debug, warn};
 use tauri::{Emitter, Manager};
 
 use crate::commands::await_blocking;
+
+/// A worktree was opened at `cwd` (its top level or a subfolder): the listing's facts for it are
+/// read again on the next listing, since a worktree with no live session is otherwise trusted
+/// until its stamp moves. Returns the facts key the watch's events invalidate.
+pub(crate) fn note_worktree_opened(cwd: &Path) -> PathBuf {
+    let key = super::worktree_probe::cache_key(&super::worktree_probe::worktree_top(cwd));
+    super::worktree_probe::invalidate_worktree(&key);
+    key
+}
 
 /// AC-1/AC-2/AC-6 — attach a lazy `notify` watcher rooted at the workspace's
 /// worktree `cwd`; relevant changes emit `worktree-file-change { wsId,
@@ -40,8 +49,7 @@ pub async fn lazy_attach_worktree_watch(
         let app_for_emit = app.clone();
         // The listing keys its cache by the worktree's top level, resolved; an inset can be
         // opened on a subfolder, so resolve the top level once here.
-        let facts_key =
-            super::worktree_probe::cache_key(&super::worktree_probe::worktree_top(&cwd_path));
+        let facts_key = note_worktree_opened(&cwd_path);
         let emit = move |change: WorktreeFileChange| {
             // The watch already drops .git, node_modules, target and dist paths before this
             // point, so a build's churn never reaches here.

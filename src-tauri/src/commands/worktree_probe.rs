@@ -17,13 +17,22 @@
 //! when the answer does) is what it was; it is dropped by [`ProbeCache::invalidate`], which the
 //! existing worktree file watch calls for a changed file (an edit to a tracked file does not touch
 //! the index, so the stamp alone would miss it) and the existing clone `worktrees/` watch calls
-//! for a worktree added or removed. The worktree facts also expire after [`MAX_AGE`], so a
-//! worktree no watch covers (one with no editor open) lags by at most that long; the clone lookup
-//! and the clones' worktree lists never expire, because their stamps cover everything that
-//! changes them. A read that timed out is never kept, and neither is one an invalidation
-//! overtook while it ran. Concurrent readers of one path share one read: the others wait for the
-//! first and take its value, kept or not, so a worktree whose git hangs costs one timeout, not
-//! one per waiter (a read an invalidation overtook is not shared, and a waiter then reads again).
+//! for a worktree added or removed. The facts of a worktree with a live session also expire after
+//! [`MAX_AGE`], because something may be writing there that no watch sees; a worktree with no live
+//! session is read again only when its stamp moves, a file event lands, it is opened, or its
+//! session ends (see [`Session`]), so idle reads do not grow with the number of worktrees. The
+//! clone lookup and the clones' worktree lists never expire, because their stamps cover
+//! everything that changes them. A read that timed out is never kept, and neither is one an
+//! invalidation overtook while it ran; its caller gets the last value read for that path, if any.
+//! Concurrent readers of one path share one read: the others wait for the first and take its
+//! value, kept or not, so a worktree whose git hangs costs one timeout, not one per waiter (a read
+//! an invalidation overtook is not shared, and a waiter then reads again).
+//!
+//! Every listing read takes one of [`LISTING_GIT_SLOTS`] app-wide slots while its child runs, so
+//! overlapping listings do not multiply the git children. A read's deadline counts from the
+//! listing's request, slot wait included, and moves forward whenever another listing read comes
+//! back in time: a queue behind healthy reads is served in full, and a queue behind hung ones
+//! gives up when they do, without spawning.
 
 use crate::shared::proc_capture::{spawn_capture, CaptureRequest};
 use std::collections::HashMap;
@@ -37,8 +46,11 @@ pub(crate) const PROBE_TIMEOUT: Duration = Duration::from_secs(3);
 /// A status's output is only tested for being empty, and a worktree list is a few lines a
 /// worktree; a huge untracked tree must not fill memory.
 const MAX_OUTPUT: usize = 1024 * 1024;
-/// How long a worktree's facts are trusted without a changed stamp or a file event.
+/// How long a live worktree's facts are trusted without a changed stamp or a file event.
 const MAX_AGE: Duration = Duration::from_secs(60);
+/// How many listing git children run at once across the whole app. It also sizes the listing's
+/// worker threads, so one listing can use every slot and two overlapping ones share them.
+pub(crate) const LISTING_GIT_SLOTS: usize = 4;
 
 /// The dirty check. Untracked files count as dirty (`normal` is git's default, spelled out so a
 /// user's `status.showUntrackedFiles=no` cannot hide them); a submodule's own state does not,
@@ -70,20 +82,131 @@ impl Git {
     }
 }
 
-/// Run `git --no-optional-locks <args>` in `dir`, bounded by [`PROBE_TIMEOUT`].
+/// The app-wide count of listing git children: a slot is taken around each child and given back
+/// when it ends, however it ends.
+pub(crate) struct Gate {
+    state: Mutex<GateState>,
+    /// Signalled when a slot is given back.
+    freed: Condvar,
+}
+
+struct GateState {
+    busy: usize,
+    /// When a read last came back before its deadline.
+    last_return: Option<Instant>,
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// A slot held while one child runs.
+struct Slot<'a> {
+    gate: &'a Gate,
+    deadline: Instant,
+}
+
+impl Gate {
+    pub(crate) const fn new() -> Self {
+        Self {
+            state: Mutex::new(GateState {
+                busy: 0,
+                last_return: None,
+            }),
+            freed: Condvar::new(),
+        }
+    }
+
+    /// Wait for a slot until the read's deadline: `timeout` after the later of `requested` and the
+    /// last read that came back. `None` once the deadline passes with no slot free.
+    fn enter(&self, requested: Instant, timeout: Duration) -> Option<Slot<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            let since = state.last_return.map_or(requested, |at| at.max(requested));
+            let deadline = since + timeout;
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            if state.busy < LISTING_GIT_SLOTS {
+                state.busy += 1;
+                return Some(Slot {
+                    gate: self,
+                    deadline,
+                });
+            }
+            state = self
+                .freed
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner())
+                .0;
+        }
+    }
+}
+
+impl Slot<'_> {
+    /// The child came back before its deadline, so reads queued behind it may wait longer.
+    fn returned(&self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.last_return = Some(Instant::now());
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.busy -= 1;
+        drop(state);
+        // Every waiter: one whose deadline passed leaves without taking the slot.
+        self.gate.freed.notify_all();
+    }
+}
+
+/// The gate every listing read in the app shares.
+static GATE: Gate = Gate::new();
+
+/// Run `git --no-optional-locks <args>` in `dir`, bounded by [`PROBE_TIMEOUT`] from now.
 pub(crate) fn git(dir: &Path, args: &[&str]) -> Git {
-    let (bin, timeout) = binary_and_timeout(dir);
-    git_with(&bin, dir, args, timeout)
+    git_requested(dir, args, Instant::now())
+}
+
+/// [`git`] for a read the listing asked for at `requested`.
+fn git_requested(dir: &Path, args: &[&str], requested: Instant) -> Git {
+    let (bin, timeout, gate) = reader(dir);
+    git_through(gate, &bin, dir, args, requested, timeout)
 }
 
 #[cfg(not(test))]
-fn binary_and_timeout(_dir: &Path) -> (String, Duration) {
-    (super::worktree::git_bin(), PROBE_TIMEOUT)
+fn reader(_dir: &Path) -> (String, Duration, &'static Gate) {
+    (super::worktree::git_bin(), PROBE_TIMEOUT, &GATE)
 }
 
+/// Run `bin` as git in `dir` through the app-wide gate, bounded by `timeout` from now.
+#[cfg(test)]
 pub(crate) fn git_with(bin: &str, dir: &Path, args: &[&str], timeout: Duration) -> Git {
+    git_through(&GATE, bin, dir, args, Instant::now(), timeout)
+}
+
+fn git_through(
+    gate: &Gate,
+    bin: &str,
+    dir: &Path,
+    args: &[&str],
+    requested: Instant,
+    timeout: Duration,
+) -> Git {
     #[cfg(test)]
     test_hooks::record_spawn(dir, args);
+    // Missed its deadline waiting for a slot: no child, and the caller keeps what it knew.
+    let Some(slot) = Gate::enter(gate, requested, timeout) else {
+        return Git::TimedOut;
+    };
+    let left = slot.deadline.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Git::TimedOut;
+    }
     let mut argv = vec!["--no-optional-locks".to_owned()];
     argv.extend(args.iter().map(|arg| (*arg).to_owned()));
     let request = CaptureRequest {
@@ -93,7 +216,7 @@ pub(crate) fn git_with(bin: &str, dir: &Path, args: &[&str], timeout: Duration) 
         env: Vec::new(),
         env_remove: Vec::new(),
         stdin: None,
-        timeout,
+        timeout: left,
         // Our own child only: never a pattern, never a process group.
         process_group: false,
         pid_sink: None,
@@ -102,7 +225,12 @@ pub(crate) fn git_with(bin: &str, dir: &Path, args: &[&str], timeout: Duration) 
         cancel: None,
         max_output_bytes: Some(MAX_OUTPUT),
     };
-    match spawn_capture(request) {
+    let result = spawn_capture(request);
+    if result.as_ref().is_ok_and(|out| !out.timed_out) {
+        Slot::returned(&slot);
+    }
+    drop(slot);
+    match result {
         Ok(out) if out.timed_out => Git::TimedOut,
         Ok(out) if out.status.is_some_and(|status| status.success()) => {
             // Lossy: a file name that is not UTF-8 must not turn the dirtiest worktree into
@@ -124,13 +252,13 @@ pub(crate) struct GitFacts {
 /// Read a worktree's facts: one status, and one `rev-parse` that answers both the branch and the
 /// parent clone. The second element says whether the answer is complete enough to keep (no probe
 /// timed out and the status gave an answer).
-fn probe_facts(worktree: &Path) -> (GitFacts, bool) {
-    let status = git(worktree, &STATUS_ARGS);
+fn probe_facts(worktree: &Path, requested: Instant) -> (GitFacts, bool) {
+    let status = git_requested(worktree, &STATUS_ARGS, requested);
     let dirty = match &status {
         Git::Out(text) => Some(!text.trim().is_empty()),
         Git::Failed | Git::TimedOut => None,
     };
-    let rev = git(
+    let rev = git_requested(
         worktree,
         &[
             "rev-parse",
@@ -139,6 +267,7 @@ fn probe_facts(worktree: &Path) -> (GitFacts, bool) {
             "--path-format=absolute",
             "--git-common-dir",
         ],
+        requested,
     );
     let mut timed_out = status == Git::TimedOut || rev == Git::TimedOut;
     let (branch, common) = match rev {
@@ -151,9 +280,10 @@ fn probe_facts(worktree: &Path) -> (GitFacts, bool) {
         }
         // A repo with no commit has no HEAD to abbreviate, but still has a parent clone.
         Git::Failed => {
-            let common = git(
+            let common = git_requested(
                 worktree,
                 &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                requested,
             );
             timed_out |= common == Git::TimedOut;
             (None, common.out().map(|text| PathBuf::from(text.trim())))
@@ -250,9 +380,72 @@ pub(crate) fn worktree_top(path: &Path) -> PathBuf {
         .to_path_buf()
 }
 
+/// Whether a worktree may have a live session, as the listing asking for its facts knows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Session {
+    /// A live session works there: its facts age, since an edit it makes that touches neither
+    /// `HEAD` nor the index is seen only by a file watch it may not have.
+    Live,
+    /// Known to have no live session: its facts hold until their stamp moves or something
+    /// invalidates them, except that facts read while it was live (or while liveness was
+    /// unknown) are read once more, so the last minute of a session's edits shows.
+    Idle,
+    /// The terminal hosts could not be asked. Treated as idle for the age (the loaded-Mac case
+    /// must not put every worktree back on a timer), but what it reads is read again once
+    /// liveness is known.
+    Unknown,
+}
+
+impl Session {
+    fn trust(self) -> Trust {
+        match self {
+            Session::Live => Trust {
+                max_age: Some(MAX_AGE),
+                settled: false,
+            },
+            Session::Idle => Trust::STAMP,
+            Session::Unknown => Trust {
+                max_age: None,
+                settled: false,
+            },
+        }
+    }
+}
+
+/// How one read trusts what the cache holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Trust {
+    /// How long an entry is trusted; `None` trusts it until its stamp changes.
+    pub max_age: Option<Duration>,
+    /// A settled read distrusts, once, an entry an unsettled read wrote; what it writes is
+    /// settled.
+    pub settled: bool,
+}
+
+impl Trust {
+    /// Trusted while the stamp holds.
+    pub(crate) const STAMP: Trust = Trust {
+        max_age: None,
+        settled: true,
+    };
+
+    fn trusts<V>(self, entry: &Entry<V>, stamp: u64, now: Instant) -> bool {
+        entry.stamp == stamp
+            && !entry.invalidated
+            && (entry.settled || !self.settled)
+            && self
+                .max_age
+                .is_none_or(|max| now.saturating_duration_since(entry.at) < max)
+    }
+}
+
+/// The last value kept for a path. An invalidated or outdated entry is never served as fresh,
+/// but stays as the value a read that is not kept falls back to.
 struct Entry<V> {
     stamp: u64,
     at: Instant,
+    settled: bool,
+    invalidated: bool,
     value: V,
 }
 
@@ -297,13 +490,11 @@ pub(crate) struct ProbeCache<V> {
     inner: Mutex<Inner<V>>,
     /// Signalled whenever an in-flight read ends.
     done: Condvar,
-    /// How long an entry is trusted; `None` trusts it until its stamp changes.
-    max_age: Option<Duration>,
 }
 
 impl<V> Default for ProbeCache<V> {
     fn default() -> Self {
-        Self::new(None)
+        Self::new()
     }
 }
 
@@ -331,7 +522,7 @@ impl<V> Drop for Flight<'_, V> {
 }
 
 impl<V> ProbeCache<V> {
-    pub(crate) fn new(max_age: Option<Duration>) -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             inner: Mutex::new(Inner {
                 entries: HashMap::new(),
@@ -341,23 +532,24 @@ impl<V> ProbeCache<V> {
                 next_flight: 0,
             }),
             done: Condvar::new(),
-            max_age,
         }
     }
 }
 
 impl<V: Clone> ProbeCache<V> {
-    /// The cached value for `path` while `stamp` holds, else `probe()`, which returns the value
-    /// and whether it may be kept. A path with no stamp is never kept. If another thread is
-    /// already reading `path`, this waits for it and takes its value whether or not it was kept
-    /// (a timed-out read is not kept, and its waiters must not each wait out a timeout of their
-    /// own); it reads itself only if that read left no value for it (it panicked, an invalidation
+    /// The cached value for `path` while `stamp` holds and `trust` accepts it, else `probe()`,
+    /// which returns the value and whether it may be kept; a value that may not be kept is
+    /// replaced by the path's last kept value, if it has one. A path with no stamp is never
+    /// kept. If another thread is already reading `path`, this waits for it and takes its value
+    /// whether or not it was kept (a timed-out read is not kept, and its waiters must not each
+    /// wait out a timeout of their own); it reads itself only if that read left no value for it (it panicked, an invalidation
     /// overtook it, or it ran under another stamp).
     pub(crate) fn get_at(
         &self,
         path: &Path,
         stamp: Option<u64>,
         now: Instant,
+        trust: Trust,
         probe: impl FnOnce() -> (V, bool),
     ) -> V {
         let resolved = cache_key(path);
@@ -365,10 +557,7 @@ impl<V: Clone> ProbeCache<V> {
         let generation = loop {
             if let Some(stamp) = stamp {
                 if let Some(entry) = inner.entries.get(&resolved) {
-                    let fresh = self
-                        .max_age
-                        .is_none_or(|max| now.saturating_duration_since(entry.at) < max);
-                    if entry.stamp == stamp && fresh {
+                    if Trust::trusts(trust, entry, stamp, now) {
                         return entry.value.clone();
                     }
                 }
@@ -400,7 +589,7 @@ impl<V: Clone> ProbeCache<V> {
             id,
         };
         // No lock across the probe: other worktrees read while this one runs.
-        let (value, keep) = probe();
+        let (mut value, keep) = probe();
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let current = inner.generations.get(&flight.path).copied().unwrap_or(0) == generation;
         if let (true, true, Some(stamp)) = (current, keep, stamp) {
@@ -409,9 +598,17 @@ impl<V: Clone> ProbeCache<V> {
                 Entry {
                     stamp,
                     at: now,
+                    settled: trust.settled,
+                    invalidated: false,
                     value: value.clone(),
                 },
             );
+        } else if !keep {
+            // A read that missed its deadline: the row keeps what was last known, and since
+            // nothing was kept the next listing tries again.
+            if let Some(last) = inner.entries.get(&flight.path) {
+                value = last.value.clone();
+            }
         }
         // End the flight here, under the same lock, so a waiter that wakes finds the handoff.
         if let Some(ended) = inner.in_flight.remove(&flight.path) {
@@ -435,14 +632,20 @@ impl<V: Clone> ProbeCache<V> {
     /// changed.
     pub(crate) fn invalidate(&self, path: &Path) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        inner.entries.remove(path);
+        if let Some(entry) = inner.entries.get_mut(path) {
+            entry.invalidated = true;
+        }
         *inner.generations.entry(path.to_path_buf()).or_default() += 1;
     }
 
     /// Forget everything.
     pub(crate) fn invalidate_all(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let paths: Vec<PathBuf> = inner.entries.drain().map(|(path, _)| path).collect();
+        let mut paths = Vec::new();
+        for (path, entry) in inner.entries.iter_mut() {
+            entry.invalidated = true;
+            paths.push(path.clone());
+        }
         for path in paths {
             *inner.generations.entry(path).or_default() += 1;
         }
@@ -451,7 +654,7 @@ impl<V: Clone> ProbeCache<V> {
 
 fn facts_cache() -> &'static ProbeCache<GitFacts> {
     static CACHE: OnceLock<ProbeCache<GitFacts>> = OnceLock::new();
-    CACHE.get_or_init(|| ProbeCache::new(Some(MAX_AGE)))
+    CACHE.get_or_init(ProbeCache::new)
 }
 
 fn clone_cache() -> &'static ProbeCache<Option<PathBuf>> {
@@ -469,35 +672,53 @@ fn clock(_path: &Path) -> Instant {
     Instant::now()
 }
 
-/// The listing's facts for `worktree`.
-pub(crate) fn listing_facts(worktree: &Path) -> GitFacts {
-    facts_cache().get_at(worktree, facts_stamp(worktree), clock(worktree), || {
-        probe_facts(worktree)
-    })
+/// The listing's facts for `worktree`, which has `session` as far as the listing knows, for a
+/// listing that asked at `requested`.
+pub(crate) fn listing_facts(worktree: &Path, session: Session, requested: Instant) -> GitFacts {
+    facts_cache().get_at(
+        worktree,
+        facts_stamp(worktree),
+        clock(worktree),
+        Session::trust(session),
+        || probe_facts(worktree, requested),
+    )
 }
 
 /// The clone a worktree belongs to: its common git dir's parent.
-pub(crate) fn listing_clone_of(worktree: &Path) -> Option<PathBuf> {
-    clone_cache().get_at(worktree, clone_stamp(worktree), clock(worktree), || {
-        let read = git(
-            worktree,
-            &["rev-parse", "--path-format=absolute", "--git-common-dir"],
-        );
-        let keep = read != Git::TimedOut;
-        let clone = read
-            .out()
-            .and_then(|text| PathBuf::from(text.trim()).parent().map(Path::to_path_buf));
-        (clone, keep)
-    })
+pub(crate) fn listing_clone_of(worktree: &Path, requested: Instant) -> Option<PathBuf> {
+    clone_cache().get_at(
+        worktree,
+        clone_stamp(worktree),
+        clock(worktree),
+        Trust::STAMP,
+        || {
+            let read = git_requested(
+                worktree,
+                &["rev-parse", "--path-format=absolute", "--git-common-dir"],
+                requested,
+            );
+            let keep = read != Git::TimedOut;
+            let clone = read
+                .out()
+                .and_then(|text| PathBuf::from(text.trim()).parent().map(Path::to_path_buf));
+            (clone, keep)
+        },
+    )
 }
 
 /// `git worktree list --porcelain` for a clone.
 pub(crate) fn listing_porcelain(clone: &Path) -> Option<String> {
-    porcelain_cache().get_at(clone, porcelain_stamp(clone), clock(clone), || {
-        let read = git(clone, &["worktree", "list", "--porcelain"]);
-        let keep = read != Git::TimedOut;
-        (read.out(), keep)
-    })
+    porcelain_cache().get_at(
+        clone,
+        porcelain_stamp(clone),
+        clock(clone),
+        Trust::STAMP,
+        || {
+            let read = git(clone, &["worktree", "list", "--porcelain"]);
+            let keep = read != Git::TimedOut;
+            (read.out(), keep)
+        },
+    )
 }
 
 /// A file under the worktree at `key` ([`cache_key`] of [`worktree_top`]) changed.
@@ -530,13 +751,15 @@ pub(crate) fn for_each_bounded<T: Sync>(items: &[T], limit: usize, work: impl Fn
 #[cfg(test)]
 pub(crate) mod test_hooks {
     //! Lets a test count the git a listing spawns under its own temp dir, and run its worktrees
-    //! against a fake git with a short timeout, without touching any other test's probes.
+    //! against a fake git with a short timeout and a gate of their own, without touching any
+    //! other test's probes or starving them of slots.
     use super::*;
 
     struct Override {
         prefix: PathBuf,
         bin: String,
         timeout: Duration,
+        gate: &'static Gate,
     }
 
     static SPAWNS: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
@@ -583,22 +806,25 @@ pub(crate) mod test_hooks {
         Instant::now() + by
     }
 
-    /// Probes in directories under `prefix` run `bin` with `timeout` from now on.
+    /// Probes in directories under `prefix` run `bin` with `timeout` from now on, through a
+    /// gate of [`LISTING_GIT_SLOTS`] shared only by those probes, so parallel tests neither
+    /// starve nor lift each other's peak.
     pub(crate) fn use_fake_git(prefix: &Path, bin: &str, timeout: Duration) {
         OVERRIDES.lock().unwrap().push(Override {
             prefix: cache_key(prefix),
             bin: bin.to_owned(),
             timeout,
+            gate: Box::leak(Box::new(Gate::new())),
         });
     }
 
-    pub(super) fn lookup(dir: &Path) -> Option<(String, Duration)> {
+    pub(super) fn lookup(dir: &Path) -> Option<(String, Duration, &'static Gate)> {
         let dir = cache_key(dir);
         let overrides = OVERRIDES.lock().unwrap();
         overrides
             .iter()
             .find(|o| dir.starts_with(&o.prefix))
-            .map(|o| (o.bin.clone(), o.timeout))
+            .map(|o| (o.bin.clone(), o.timeout, o.gate))
     }
 }
 
@@ -608,8 +834,8 @@ fn clock(path: &Path) -> Instant {
 }
 
 #[cfg(test)]
-fn binary_and_timeout(dir: &Path) -> (String, Duration) {
-    test_hooks::lookup(dir).unwrap_or_else(|| (super::worktree::git_bin(), PROBE_TIMEOUT))
+fn reader(dir: &Path) -> (String, Duration, &'static Gate) {
+    test_hooks::lookup(dir).unwrap_or_else(|| (super::worktree::git_bin(), PROBE_TIMEOUT, &GATE))
 }
 
 #[cfg(all(test, unix))]
@@ -727,11 +953,17 @@ mod tests {
         spawns: &Cell<u32>,
         result: (GitFacts, bool),
     ) -> GitFacts {
-        cache.get_at(wt, at(wt), now, || {
+        cache.get_at(wt, at(wt), now, LIVE, || {
             spawns.set(spawns.get() + 1);
             result
         })
     }
+
+    /// What a listing asks for a worktree with a live session: aged after a minute.
+    const LIVE: Trust = Trust {
+        max_age: Some(MAX_AGE),
+        settled: false,
+    };
 
     fn clean() -> (GitFacts, bool) {
         (facts(Some(false)), true)
@@ -741,7 +973,7 @@ mod tests {
     fn a_listing_with_no_changes_spawns_nothing_after_the_first() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         for _ in 0..5 {
             assert_eq!(read(&cache, &wt, now, &spawns, clean()), facts(Some(false)));
         }
@@ -752,7 +984,7 @@ mod tests {
     fn an_index_change_invalidates_the_entry() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         std::fs::write(wt.join(".git/index"), "a longer index").unwrap();
         read(&cache, &wt, now, &spawns, clean());
@@ -764,7 +996,7 @@ mod tests {
     fn a_head_change_invalidates_the_entry() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         std::fs::write(wt.join(".git/HEAD"), "ref: refs/heads/feature/other\n").unwrap();
         read(&cache, &wt, now, &spawns, clean());
@@ -775,7 +1007,7 @@ mod tests {
     fn a_file_event_invalidates_without_an_index_change() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         cache.invalidate(&cache_key(&wt));
         read(&cache, &wt, now, &spawns, clean());
@@ -786,7 +1018,7 @@ mod tests {
     fn a_file_event_under_another_worktree_keeps_the_entry() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         cache.invalidate(&cache_key(&dir.path().join("elsewhere")));
         read(&cache, &wt, now, &spawns, clean());
@@ -797,8 +1029,8 @@ mod tests {
     fn an_invalidation_during_a_read_keeps_the_stale_result_out_of_the_cache() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
-        cache.get_at(&wt, at(&wt), now, || {
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        cache.get_at(&wt, at(&wt), now, LIVE, || {
             // A file event lands while git is still reading the old state.
             cache.invalidate(&cache_key(&wt));
             clean()
@@ -811,7 +1043,7 @@ mod tests {
     fn an_entry_is_read_again_once_it_is_old() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         read(
             &cache,
@@ -829,7 +1061,7 @@ mod tests {
     fn a_read_that_is_not_kept_is_read_again() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         for _ in 0..2 {
             read(&cache, &wt, now, &spawns, (facts(None), false));
         }
@@ -839,7 +1071,7 @@ mod tests {
     #[test]
     fn a_worktree_with_no_gitdir_is_never_kept() {
         let dir = tempfile::tempdir().unwrap();
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         for _ in 0..2 {
             read(&cache, dir.path(), now, &spawns, clean());
         }
@@ -856,7 +1088,7 @@ mod tests {
         let wt = dir.path().join("wt");
         std::fs::create_dir_all(&wt).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         read(&cache, &wt, now, &spawns, clean());
         std::fs::write(gitdir.join("index"), "changed index").unwrap();
@@ -889,7 +1121,7 @@ mod tests {
         let wt = fake_worktree(dir.path());
         let inset = wt.join("src/deep");
         std::fs::create_dir_all(&inset).unwrap();
-        let (cache, spawns, now) = (ProbeCache::new(Some(MAX_AGE)), Cell::new(0), Instant::now());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
         read(&cache, &wt, now, &spawns, clean());
         // The key the watch builds for an inset opened on a subfolder.
         cache.invalidate(&cache_key(&worktree_top(&inset)));
@@ -897,34 +1129,251 @@ mod tests {
         assert_eq!(spawns.get(), 2);
     }
 
+    /// Reads `wt` through `cache` as `trust` says, counting the probes that ran.
+    fn read_as(
+        cache: &ProbeCache<GitFacts>,
+        wt: &Path,
+        now: Instant,
+        trust: Trust,
+        spawns: &Cell<u32>,
+        result: (GitFacts, bool),
+    ) -> GitFacts {
+        cache.get_at(wt, at(wt), now, trust, || {
+            spawns.set(spawns.get() + 1);
+            result
+        })
+    }
+
     #[test]
-    fn a_cache_with_no_max_age_keeps_an_entry_while_its_stamp_holds() {
+    fn a_stamp_only_read_keeps_an_entry_while_its_stamp_holds() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let (cache, spawns, now) = (ProbeCache::new(None), Cell::new(0), Instant::now());
-        read(&cache, &wt, now, &spawns, clean());
-        read(
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        read_as(&cache, &wt, now, Trust::STAMP, &spawns, clean());
+        let later = now + Duration::from_secs(24 * 3600);
+        read_as(&cache, &wt, later, Trust::STAMP, &spawns, clean());
+        assert_eq!(spawns.get(), 1);
+    }
+
+    #[test]
+    fn an_idle_worktree_is_not_aged_and_a_live_one_is() {
+        let dir = tempfile::tempdir().unwrap();
+        let (idle, live) = (dir.path().join("idle"), dir.path().join("live"));
+        let (idle, live) = (fake_worktree(&idle), fake_worktree(&live));
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        let (idle_trust, live_trust) = (Session::Idle.trust(), Session::Live.trust());
+        for minute in 0..11 {
+            let at = now + Duration::from_secs(60 * minute);
+            read_as(&cache, &idle, at, idle_trust, &spawns, clean());
+            read_as(&cache, &live, at, live_trust, &spawns, clean());
+        }
+        assert_eq!(spawns.get(), 1 + 11);
+    }
+
+    #[test]
+    fn unknown_liveness_is_not_aged_but_is_read_once_more_when_known_idle() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = fake_worktree(dir.path());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        for minute in 0..11 {
+            let at = now + Duration::from_secs(60 * minute);
+            read_as(&cache, &wt, at, Session::Unknown.trust(), &spawns, clean());
+        }
+        assert_eq!(spawns.get(), 1, "unknown liveness aged the entry");
+        let known = now + Duration::from_secs(60 * 11);
+        let idle = Session::Idle.trust();
+        read_as(&cache, &wt, known, idle, &spawns, clean());
+        assert_eq!(spawns.get(), 2, "the first known idle read reads again");
+        read_as(
             &cache,
             &wt,
-            now + Duration::from_secs(24 * 3600),
+            known + Duration::from_secs(3600),
+            idle,
             &spawns,
             clean(),
         );
-        assert_eq!(spawns.get(), 1);
+        assert_eq!(spawns.get(), 2, "and then holds");
+    }
+
+    #[test]
+    fn a_live_worktree_that_goes_idle_is_read_once_more() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = fake_worktree(dir.path());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        read_as(&cache, &wt, now, Session::Live.trust(), &spawns, clean());
+        // Within the live age, but the session has ended: its last edits are read.
+        let idle = Session::Idle.trust();
+        let soon = now + Duration::from_secs(5);
+        let dirty = (facts(Some(true)), true);
+        assert_eq!(
+            read_as(&cache, &wt, soon, idle, &spawns, dirty),
+            facts(Some(true))
+        );
+        let later = now + Duration::from_secs(600);
+        read_as(&cache, &wt, later, idle, &spawns, clean());
+        assert_eq!(spawns.get(), 2);
+    }
+
+    #[test]
+    fn a_read_that_is_not_kept_returns_the_last_kept_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = fake_worktree(dir.path());
+        let (cache, spawns, now) = (ProbeCache::new(), Cell::new(0), Instant::now());
+        read(&cache, &wt, now, &spawns, (facts(Some(true)), true));
+        // A file event, then a read that misses its deadline: the row keeps what was known.
+        cache.invalidate(&cache_key(&wt));
+        let missed = read(&cache, &wt, now, &spawns, (facts(None), false));
+        assert_eq!(missed, facts(Some(true)));
+        // A changed stamp, and the same.
+        std::fs::write(wt.join(".git/index"), "a longer index").unwrap();
+        let missed = read(&cache, &wt, now, &spawns, (facts(None), false));
+        assert_eq!(missed, facts(Some(true)));
+        // Nothing was kept, so the next read tries again.
+        read(&cache, &wt, now, &spawns, clean());
+        assert_eq!(spawns.get(), 4);
+        // With no kept value at all, a missed read is unknown.
+        let other = fake_worktree(&dir.path().join("other"));
+        assert_eq!(
+            read(&cache, &other, now, &spawns, (facts(None), false)),
+            facts(None)
+        );
+    }
+
+    /// A fake git that logs `start` and `end` around a sleep of `secs`, then prints nothing.
+    fn logging_git(dir: &Path, log: &Path, secs: &str) -> String {
+        fake_git(
+            dir,
+            &format!(
+                "echo start >> {log}; sleep {secs}; echo end >> {log}",
+                log = log.display()
+            ),
+        )
+    }
+
+    /// The most children the log shows running at once.
+    fn peak(log: &Path) -> usize {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        let (mut running, mut peak) = (0usize, 0usize);
+        for line in text.lines() {
+            match line {
+                "start" => running += 1,
+                "end" => running = running.saturating_sub(1),
+                _ => {}
+            }
+            peak = peak.max(running);
+        }
+        peak
+    }
+
+    #[test]
+    fn the_gate_runs_no_more_than_its_slots_at_once_and_fills_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let bin = logging_git(dir.path(), &log, "0.2");
+        let gate = Gate::new();
+        let requested = Instant::now();
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| {
+                    let out = git_through(
+                        &gate,
+                        &bin,
+                        dir.path(),
+                        &["status"],
+                        requested,
+                        Duration::from_secs(10),
+                    );
+                    assert_eq!(out, Git::Out(String::new()));
+                });
+            }
+        });
+        assert_eq!(peak(&log), LISTING_GIT_SLOTS);
+    }
+
+    #[test]
+    fn a_read_still_waiting_at_its_deadline_gives_up_without_spawning_and_hung_slots_come_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        let hang = fake_git(
+            dir.path(),
+            &format!("echo start >> {}; exec sleep 60", log.display()),
+        );
+        let gate = Gate::new();
+        let timeout = Duration::from_millis(500);
+        let requested = Instant::now();
+        let outs: Vec<Git> = std::thread::scope(|scope| {
+            let reads: Vec<_> = (0..LISTING_GIT_SLOTS * 3)
+                .map(|_| {
+                    scope.spawn(|| {
+                        git_through(&gate, &hang, dir.path(), &["status"], requested, timeout)
+                    })
+                })
+                .collect();
+            reads.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        let took = requested.elapsed();
+        assert!(outs.iter().all(|out| *out == Git::TimedOut));
+        assert!(
+            took < Duration::from_secs(5),
+            "waited past the deadline: {took:?}"
+        );
+        let started = std::fs::read_to_string(&log).unwrap().lines().count();
+        assert_eq!(
+            started, LISTING_GIT_SLOTS,
+            "a read spawned after its deadline"
+        );
+        // Every slot came back: a new read starts at once.
+        let ok_dir = dir.path().join("ok");
+        std::fs::create_dir_all(&ok_dir).unwrap();
+        let ok = fake_git(&ok_dir, "true");
+        let out = git_through(&gate, &ok, dir.path(), &["status"], Instant::now(), timeout);
+        assert_eq!(out, Git::Out(String::new()));
+    }
+
+    #[test]
+    fn reads_queued_behind_healthy_reads_wait_past_their_first_deadline() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("log");
+        // Each read takes 0.2 s; 16 of them at 4 at a time take about 0.8 s, past a 0.5 s
+        // deadline, and every one still runs because reads keep coming back.
+        let bin = logging_git(dir.path(), &log, "0.2");
+        let gate = Gate::new();
+        let requested = Instant::now();
+        let outs: Vec<Git> = std::thread::scope(|scope| {
+            let reads: Vec<_> = (0..16)
+                .map(|_| {
+                    scope.spawn(|| {
+                        git_through(
+                            &gate,
+                            &bin,
+                            dir.path(),
+                            &["status"],
+                            requested,
+                            Duration::from_millis(500),
+                        )
+                    })
+                })
+                .collect();
+            reads.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert!(
+            outs.iter().all(|out| *out == Git::Out(String::new())),
+            "a healthy queue was cut: {outs:?}"
+        );
     }
 
     #[test]
     fn two_concurrent_reads_of_one_path_share_one_probe() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let cache = ProbeCache::new(Some(MAX_AGE));
+        let cache = ProbeCache::new();
         let probes = AtomicUsize::new(0);
         let started = std::sync::atomic::AtomicBool::new(false);
         let stamp = facts_stamp(&wt);
         let now = Instant::now();
         let (first, second) = std::thread::scope(|scope| {
             let leader = scope.spawn(|| {
-                cache.get_at(&wt, stamp, now, || {
+                cache.get_at(&wt, stamp, now, LIVE, || {
                     probes.fetch_add(1, Ordering::SeqCst);
                     started.store(true, Ordering::SeqCst);
                     std::thread::sleep(Duration::from_millis(200));
@@ -936,7 +1385,7 @@ mod tests {
                 std::thread::yield_now();
             }
             let follower = scope.spawn(|| {
-                cache.get_at(&wt, stamp, now, || {
+                cache.get_at(&wt, stamp, now, LIVE, || {
                     probes.fetch_add(1, Ordering::SeqCst);
                     clean()
                 })
@@ -975,13 +1424,13 @@ mod tests {
     fn waiters_take_the_read_they_waited_for_even_when_it_was_not_kept() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let cache = ProbeCache::new(Some(MAX_AGE));
+        let cache = ProbeCache::new();
         let probes = AtomicUsize::new(0);
         let started = std::sync::atomic::AtomicBool::new(false);
         let stamp = facts_stamp(&wt);
         let now = Instant::now();
         let follow = || {
-            cache.get_at(&wt, stamp, now, || {
+            cache.get_at(&wt, stamp, now, LIVE, || {
                 probes.fetch_add(1, Ordering::SeqCst);
                 clean()
             })
@@ -989,7 +1438,7 @@ mod tests {
         let (first, second, third) = std::thread::scope(|scope| {
             // A read that timed out: unknown, and not kept.
             let leader = scope.spawn(|| {
-                cache.get_at(&wt, stamp, now, || {
+                cache.get_at(&wt, stamp, now, LIVE, || {
                     probes.fetch_add(1, Ordering::SeqCst);
                     started.store(true, Ordering::SeqCst);
                     until_waiting(&cache, &wt, 2);
@@ -1021,14 +1470,14 @@ mod tests {
     fn a_read_an_invalidation_overtook_is_not_handed_to_its_waiters() {
         let dir = tempfile::tempdir().unwrap();
         let wt = fake_worktree(dir.path());
-        let cache = ProbeCache::new(Some(MAX_AGE));
+        let cache = ProbeCache::new();
         let probes = AtomicUsize::new(0);
         let started = std::sync::atomic::AtomicBool::new(false);
         let stamp = facts_stamp(&wt);
         let now = Instant::now();
         let followed = std::thread::scope(|scope| {
             let leader = scope.spawn(|| {
-                cache.get_at(&wt, stamp, now, || {
+                cache.get_at(&wt, stamp, now, LIVE, || {
                     probes.fetch_add(1, Ordering::SeqCst);
                     started.store(true, Ordering::SeqCst);
                     until_waiting(&cache, &wt, 1);
@@ -1041,7 +1490,7 @@ mod tests {
                 std::thread::yield_now();
             }
             let follower = scope.spawn(|| {
-                cache.get_at(&wt, stamp, now, || {
+                cache.get_at(&wt, stamp, now, LIVE, || {
                     probes.fetch_add(1, Ordering::SeqCst);
                     (facts(Some(true)), true)
                 })
