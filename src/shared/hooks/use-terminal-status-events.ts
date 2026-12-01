@@ -19,7 +19,7 @@ import {
 } from "@/shared/lib/agent-state";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { SessionListRow } from "@/tauri/commands";
-import { asPermissionAsk } from "@/shared/lib/permission-ask";
+import { asAgentAnswer, asPermissionAsk } from "@/shared/lib/permission-ask";
 import { onPersonInput } from "@/shared/terminal/person-input";
 import { asPhase } from "@/shared/lib/roles";
 import { admitsAgentUpdate, useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -40,6 +40,8 @@ interface TerminalStatusPayload {
   ask?: unknown;
   /** With `hook_event`: the CLI's own session id, when its hook names one. */
   cli_session?: unknown;
+  /** With a clearing `hook_event`: another agent's answer to the ask it cleared. */
+  answered_by?: unknown;
 }
 
 function asClaudeHookEvent(e: string | undefined): ClaudeHookEvent | null {
@@ -187,10 +189,12 @@ export function useTerminalStatusEvents() {
             const ask =
               hookEvent === "PermissionRequest" ? asPermissionAsk(event.payload.ask) : null;
             const cliSession = event.payload.cli_session;
+            const answeredBy = asAgentAnswer(event.payload.answered_by);
             useAgentStateStore.getState().recordAsk(tab_session_id, {
               kind: "hook",
               event: hookEvent,
               ...(ask ? { ask } : {}),
+              ...(answeredBy ? { answeredBy } : {}),
               ...(typeof cliSession === "string" && cliSession ? { cliSession } : {}),
             });
           }

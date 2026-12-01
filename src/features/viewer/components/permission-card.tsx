@@ -121,7 +121,8 @@ function shortAction(ask: PermissionAsk): string {
 }
 
 /** A resolved card's outcome: only what its clearing is known to say. */
-function outcomeOf(by: string): string {
+function outcomeOf(by: string, agent?: { by: string; choice: string }): string {
+  if (agent) return `Answered by ${agent.by} · ${agent.choice}`;
   if (by === "here") return "Answered here";
   return by === "PostToolUse" ? "Allowed in its CLI" : "Answered in its CLI";
 }
@@ -225,7 +226,13 @@ function PermissionStack({
     // An agent that exited takes its card with it.
     if (failed[id] || clear.by === "exit" || superseded(sessions[i], clear.ask)) return;
     const entry = { key: keys[i], sessionId: sessions[i], name: names[i], ask: clear.ask };
-    resolved.push({ id, entry, outcome: outcomeOf(clear.by), atMs: clear.atMs, failed: false });
+    resolved.push({
+      id,
+      entry,
+      outcome: outcomeOf(clear.by, clear.agent),
+      atMs: clear.atMs,
+      failed: false,
+    });
   });
   resolved.sort((a, b) => a.entry.ask.at_ms - b.entry.ask.at_ms);
 
