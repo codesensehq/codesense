@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi } from "vitest";
 
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { buildOps } from "@/shared/stores/layout-store-client";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
+
+import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import {
+  applyStoredAgentTileView,
+  chooseAgentTileView,
+  resetAgentTileViewsForTests,
+} from "../stores/agent-tile-view";
 
 import {
   builtInStoryArrangement,
@@ -220,6 +228,41 @@ describe("openStoryWorkspace", () => {
     expect(read).toHaveBeenCalledWith(storyArrangementTarget(TEAM, "431"));
     expect(opened?.laidOut).toBe("saved");
     expect(trees.get(TEAM)).toEqual(saved);
+  });
+
+  it("restores each agent in its saved arrangement on the Chat or CLI it was left on", async () => {
+    resetAgentTileViewsForTests();
+    const UX_431 = "agent:acme:delivery/ux-431";
+    const sessions = { [LEAD_431]: "s-lead", [UX_431]: "s-ux" };
+    useAgentStateStore.setState({
+      processAgentBySession: { "s-lead": "claude", "s-ux": "claude" },
+    });
+    const saved: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [
+        { kind: "leaf", id: storyPageKey("431") },
+        { kind: "leaf", id: LEAD_431 },
+        { kind: "leaf", id: UX_431 },
+        { kind: "leaf", id: "ws-431" },
+      ],
+      sizes: [25, 25, 25, 25],
+    };
+    // Left as: the lead on its Chat, ux on its CLI; then the app restarts with no chat state.
+    chooseAgentTileView(LEAD_431, sessions[LEAD_431], "chat", "keep");
+    chooseAgentTileView(UX_431, sessions[UX_431], "cli", "keep");
+    useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+    const { deps, trees } = harness({ saved: async () => saved });
+    await openStoryWorkspace("431", deps);
+    const restored = leafWorkspaceIds(trees.get(TEAM) ?? null);
+    expect(restored).toEqual(leafWorkspaceIds(saved));
+    // Each agent tile applies its kept view as it mounts.
+    for (const key of [LEAD_431, UX_431]) applyStoredAgentTileView(key, sessions[key]);
+    const shown = (key: keyof typeof sessions) =>
+      useAgentInboxRailStore.getState().bySession[sessions[key]]?.shown === true;
+    expect(shown(LEAD_431)).toBe(true);
+    expect(shown(UX_431)).toBe(false);
+    resetAgentTileViewsForTests();
   });
 
   it("uses the built-in arrangement when the saved one names another workspace", async () => {
