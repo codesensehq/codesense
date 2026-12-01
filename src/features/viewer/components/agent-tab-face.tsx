@@ -1,0 +1,102 @@
+// SPDX-License-Identifier: MIT
+/**
+ * An agent's tab in a tile's bar: its face from its own team with its status mark on the face's
+ * corner, an accent dot while it has arrived in the background, and a needs-tone rule under the
+ * tab while it waits on the person. Its model, folder and what it is doing now follow its name in
+ * the tab's tooltip (`tile-tab-live.ts`); nothing about them is drawn in the bar.
+ *
+ * Every read is this agent's own (its session's face, mark, progress and needs-you state), so
+ * another agent's change redraws nothing here. An agent of another team keeps its own team's
+ * face; its chip is the tab's (`tabFaceOfKey`), and nothing on the tab switches team.
+ */
+import { Bot } from "lucide-react";
+import { useMemo } from "react";
+
+import { modelLabel, useSessionRecord } from "@/features/inbox/hooks/use-session-record";
+import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
+import {
+  useSessionNeedsYou,
+  useSessionProgress,
+} from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { useActiveTeamKey } from "@/shared/lib/team-key";
+import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+
+import { handleOfAgentKey } from "../lib/session-of-agent-key";
+import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
+import { TabFace } from "./agent-tab-label";
+import { useRunningSessionOfAgentKey } from "./agent-tile-body";
+import { activityLine } from "./agents-tree-view";
+import { SessionStatusMark } from "./session-status-mark";
+import { useTabFace } from "./terminal-tab-bar";
+
+/** Whether `tileKey` is the shown tab of its tile in the team on screen (a tile holding one
+ *  tab shows it). */
+function useAgentTabShown(tileKey: string): boolean {
+  const teamKey = useActiveTeamKey();
+  return useTileCellTabs((s) => {
+    const cells = cellsOfTeam(s.byTeam, teamKey);
+    const cell = cellHoldingTab(cells, tileKey);
+    return cell === null || tabsOf(cells, cell).active === tileKey;
+  });
+}
+
+/** `path` with its home folder as `~`: the tooltip has room for the whole folder. */
+function homeRelative(path: string, home: string | null | undefined): string {
+  if (!home) return path;
+  if (path === home) return "~";
+  return path.startsWith(home) && "/\\".includes(path[home.length])
+    ? `~${path.slice(home.length)}`
+    : path;
+}
+
+/** What follows the agent's name in its tab's tooltip: its model, its folder and what it is
+ *  doing now, each left out while it is not known. */
+function useAgentTabDetail(sessionId: string, handle: string | null): string | null {
+  const facts = useSessionRecord(sessionId ? handle : null, sessionId || null);
+  const prompt = useSessionPrompt(sessionId || undefined);
+  const progress = useSessionProgress(sessionId);
+  const cwd = prompt?.cwd?.trim() ? prompt.cwd : null;
+  const model = facts?.model ? modelLabel(facts.model) : null;
+  const path = cwd ? homeRelative(cwd, prompt?.home) : null;
+  const now = activityLine(progress) || null;
+  return useMemo(() => [model, path, now].filter(Boolean).join(" · ") || null, [model, path, now]);
+}
+
+export function AgentTabIcon({ tileKey }: { tileKey: string }) {
+  const sessionId = useRunningSessionOfAgentKey(tileKey);
+  const face = useTabFace(sessionId);
+  const shown = useAgentTabShown(tileKey);
+  const needs = useSessionNeedsYou(sessionId);
+  const arrived = useTabArrived(tileKey);
+  useReportTileTabDetail(tileKey, useAgentTabDetail(sessionId, handleOfAgentKey(tileKey)));
+  const mark = sessionId ? (
+    <SessionStatusMark sessionId={sessionId} size="sm" data-agent-tab-mark="" />
+  ) : null;
+  return (
+    <>
+      <span className="relative flex items-center">
+        {face ? (
+          <TabFace face={face.face} tag={face.tag} active={shown} status={mark} />
+        ) : (
+          <>
+            <Bot size={14} className="opacity-70" />
+            {mark && <span className="absolute -right-0.5 -bottom-0.5">{mark}</span>}
+          </>
+        )}
+        {arrived && (
+          <span
+            data-tile-tab-arrived=""
+            className="absolute -top-0.5 -right-0.5 h-1.5 w-1.5 rounded-full bg-primary"
+          />
+        )}
+      </span>
+      {needs && (
+        <span
+          data-tile-tab-needs=""
+          className="pointer-events-none absolute right-2 bottom-0 left-2 h-0.5 rounded-full bg-[var(--cs-status-needs)]"
+        />
+      )}
+    </>
+  );
+}

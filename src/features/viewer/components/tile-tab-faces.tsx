@@ -26,6 +26,7 @@ import { basename } from "@/shared/lib/path";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { revealPath, type FrameTeam } from "@/tauri/commands";
 
+import { AgentTabIcon } from "./agent-tab-face";
 import { MiddleTruncate } from "./middle-truncate";
 import type { TileTab } from "./tile-tab-bar";
 
@@ -134,11 +135,17 @@ export function tabFaceOfKey(
       return { key, kind, name: "Inbox", fullName: `Inbox · ${key.slice("inbox:".length)}` };
     case "agent": {
       const [, org = "", agent = key] = /^agent:([^:]+):(.+)$/.exec(key) ?? [];
+      const team = agent.slice(0, Math.max(0, agent.indexOf("/")));
+      // An agent of another team than the one on screen shows its team's chip.
+      const elsewhere =
+        !!seen.onScreen && !!team && (seen.onScreen.org !== org || seen.onScreen.team !== team);
       return {
         key,
         kind,
         name: agent.slice(agent.indexOf("/") + 1),
         fullName: org ? `${agent} · ${org}` : agent,
+        icon: <AgentTabIcon tileKey={key} />,
+        chip: elsewhere ? <TeamChip team={team} /> : undefined,
       };
     }
     case "shell":

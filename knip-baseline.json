@@ -258,7 +258,6 @@
   "exports src/features/viewer/lib/cli-workspace/store/terminal-tab-selectors.ts useActiveWorkspaceActiveTab",
   "exports src/features/viewer/lib/cli-workspace/store/terminal-tab-selectors.ts useActiveWorkspaceTabs",
   "exports src/features/viewer/lib/cli-workspace/store/terminal-tab-selectors.ts useDotSelector",
-  "exports src/features/viewer/lib/cli-workspace/store/terminal-tab-selectors.ts useSessionNeedsYou",
   "exports src/features/viewer/lib/cli-workspace/store/viewer-access.ts TERMINAL_AI_STATUSES",
   "exports src/features/viewer/lib/cli-workspace/transport/terminal-launch-source.ts AGENT_PROVIDERS",
   "exports src/features/viewer/lib/closed-tab-history.ts CLOSED_TAB_HISTORY_LIMIT",

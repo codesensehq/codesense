@@ -65,6 +65,7 @@ import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
@@ -188,6 +189,12 @@ export function TileTabBar({
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // A tab whose words change on its own (an agent's) adds them through its live detail.
+  const details = useTileTabDetails(tabs.map((t) => t.key));
+  useTrackTabArrivals(
+    allTabs.map((t) => t.key),
+    activeKey,
+  );
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // A gap beside the dragged tab's own place moves nothing, so nothing slides.
   const dragFrom =
@@ -334,7 +341,8 @@ export function TileTabBar({
       >
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
-          const full = tab.fullName ?? tab.name;
+          const own = tab.fullName ?? tab.name;
+          const full = details[idx] ? `${own} · ${details[idx]}` : own;
           const Icon = KIND_ICONS[tab.kind];
           const ids = idsOf?.(tab.key);
           const lifted = idx === dragFrom;
