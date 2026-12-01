@@ -89,6 +89,7 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
+import { editFocusedFileTile, openFindInFocusedFileTile } from "../lib/tile-file-focus";
 import { openFileInTiles } from "../lib/tile-key-actions";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
@@ -658,6 +659,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         // NOT a bare `.cm-editor`, so the READ-ONLY code viewer (focusable, no
         // search extension) still gets the viewer FindBar.
         if ((document.activeElement as HTMLElement | null)?.closest?.("[data-cm-search]")) return;
+        // Tiles on: a focused file tile docks find under its own bar, scoped to its file.
+        if (openFindInFocusedFileTile(teamKey)) return;
         setFindVisible(true);
       }
       // SW-EW-33: ⇧⌘K (open/switch workspace palette) moved to the shortcut
@@ -1330,6 +1333,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     if (!editFileRequest || editFileRequest.teamKey !== teamKey) return;
     if (editFileRequest.nonce === handledEditRequestNonceRef.current) return;
     handledEditRequestNonceRef.current = editFileRequest.nonce;
+    // Tiles on: a focused file tile edits its own file.
+    if (editFocusedFileTile(teamKey)) return;
     const entry = editEntryRef.current;
     if (entry.canEnter) entry.enter();
   }, [editFileRequest, teamKey]);

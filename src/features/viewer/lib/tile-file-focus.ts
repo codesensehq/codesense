@@ -1,0 +1,77 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The focused file tile, with the tiles flag on: the file its focused tile shows, which owns find
+ * (⌘F docks find under that tile's bar) and edit (⌘E). A click anywhere in a file tile focuses it:
+ * outside a frame its body takes keyboard focus, which feeds the tile-focus store; inside an HTML
+ * file's frame the frame reports its focus to the host (`codesense:frame-focus`), and the host
+ * focuses the tile holding that frame. Window-local: no kit op and no group-file change.
+ */
+import { useEffect } from "react";
+
+import { isInHiddenTeam } from "@/shared/lib/warm-scopes/hidden-team";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { useTileFocus } from "@/shared/stores/tile-focus";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
+
+import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
+import { setTileFilePanel } from "./tile-file-panels";
+import { focusedTabTileOf } from "./tile-key-actions";
+
+const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
+
+/** The key of the file the focused tile of `teamKey` shows, or null: the flag is off, focus is
+ *  outside the tiles or on a workspace, or the focused tile's shown tab is not a file. */
+export function focusedFileTileKey(teamKey = getActiveTeamKey()): string | null {
+  const cell = focusedTabTileOf(teamKey);
+  if (!cell) return null;
+  const key = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell).active;
+  return tileRefOfKey(key)?.kind === "file" ? key : null;
+}
+
+/** ⌘F with a file tile focused: docks find under its bar. False when no file tile is focused,
+ *  so the caller keeps today's find. */
+export function openFindInFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+  const key = focusedFileTileKey(teamKey);
+  if (!key) return false;
+  setTileFilePanel(key, "find", true);
+  return true;
+}
+
+/** ⌘E with a file tile focused: a markdown file's tile edits (an HTML file has no Edit). False
+ *  when no file tile is focused, so the caller keeps today's edit. */
+export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+  const key = focusedFileTileKey(teamKey);
+  if (!key) return false;
+  const ref = tileRefOfKey(key);
+  if (ref?.kind === "file" && isMarkdown(ref.path) && !isTileFileEditing(key))
+    setTileFileEditing(key, true);
+  return true;
+}
+
+/** The cell of the tile frame holding `el`, or null outside the tiles. */
+function cellOfElement(el: Element): string | null {
+  if (!el.closest("[data-tile-host-mount]")) return null;
+  return el.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame ?? null;
+}
+
+/** Focuses `teamKey`'s tile holding `frame` each time focus moves inside the frame's document,
+ *  which the host never hears as focus of its own. A frame in a warm team hidden behind the one
+ *  on screen focuses nothing. */
+export function useFrameFocusesTile(frame: HTMLIFrameElement | null, teamKey: string | null) {
+  useEffect(() => {
+    if (!frame || !teamKey) return;
+    const onMessage = (event: MessageEvent) => {
+      if (event.source === null || event.source !== frame.contentWindow) return;
+      const data: unknown = event.data;
+      if (typeof data !== "object" || data === null) return;
+      if ((data as { type?: unknown }).type !== "codesense:frame-focus") return;
+      if (isInHiddenTeam(frame)) return;
+      const cell = cellOfElement(frame);
+      if (cell) useTileFocus.getState().focusTile(teamKey, cell);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [frame, teamKey]);
+}

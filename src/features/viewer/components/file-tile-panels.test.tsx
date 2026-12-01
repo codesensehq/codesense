@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
- * A file tile's panels around its body: the Metadata band above it while its ⋯ Metadata is on
- * and the tile isn't editing, and the "Relate a file…" picker its Related ▸ opens.
+ * A file tile's panels around its body: find docked under the tile's bar while ⌘F has it open,
+ * counting in this tile's file alone; the Metadata band above it while its ⋯ Metadata is on and
+ * the tile isn't editing; and the "Relate a file…" picker its Related ▸ opens. The panels take
+ * keyboard focus from a click anywhere in the tile outside a frame, so the click focuses the tile.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -95,6 +97,22 @@ function renderPanels() {
   );
 }
 
+const HANDBOOK = "doc:acme:core/team-handbook.md";
+const HANDBOOK_FILE = { ...FILE, filePath: "/orgs/acme/core/content/team-handbook.md" };
+
+function renderHandbook() {
+  return render(
+    <>
+      <FileTilePanels tileKey={HANDBOOK} file={HANDBOOK_FILE}>
+        <p data-testid="handbook">seat rules: one seat, a seat per story, seat git identity</p>
+      </FileTilePanels>
+      <FileTilePanels tileKey={KEY} file={FILE}>
+        <p data-testid="other">another seat, and a seat again</p>
+      </FileTilePanels>
+    </>,
+  );
+}
+
 describe("a file tile's panels", () => {
   it("draw only the body until a panel opens", () => {
     renderPanels();
@@ -155,5 +173,59 @@ describe("a file tile's panels", () => {
     act(() => setTileFilePanel(KEY, "relate", true));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByTestId("relate-picker")).toBeNull();
+  });
+
+  it("take keyboard focus from a click in the tile, as the viewer's content does", () => {
+    renderPanels();
+    const panels = screen.getByTestId("body").closest<HTMLElement>("[data-file-tile-panels]");
+    expect(panels?.tabIndex).toBe(-1);
+  });
+});
+
+describe("find in a file tile", () => {
+  it("docks under the tile's bar, above the band and the body", () => {
+    renderPanels();
+    act(() => {
+      setTileFilePanel(KEY, "metadata", true);
+      setTileFilePanel(KEY, "find", true);
+    });
+    const input = screen.getByPlaceholderText("Find in document...");
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(input.compareDocumentPosition(screen.getByTestId("metadata-band")) & following).toBe(
+      following,
+    );
+    expect(input.compareDocumentPosition(screen.getByTestId("body")) & following).toBe(following);
+  });
+
+  it("counts '‹i› of ‹n› in ‹file›' in its own tile's file alone", async () => {
+    renderHandbook();
+    act(() => setTileFilePanel(HANDBOOK, "find", true));
+    expect(screen.getAllByPlaceholderText("Find in document...")).toHaveLength(1);
+    fireEvent.change(screen.getByPlaceholderText("Find in document..."), {
+      target: { value: "seat" },
+    });
+    await waitFor(() => expect(screen.getByText("1 of 4 in team-handbook.md")).toBeTruthy());
+    fireEvent.keyDown(screen.getByPlaceholderText("Find in document..."), { key: "Enter" });
+    expect(screen.getByText("2 of 4 in team-handbook.md")).toBeTruthy();
+    expect(screen.getByTestId("other").querySelector("mark")).toBeNull();
+  });
+
+  it("closes on Esc and gives focus back to the tile", () => {
+    renderPanels();
+    act(() => setTileFilePanel(KEY, "find", true));
+    fireEvent.keyDown(screen.getByPlaceholderText("Find in document..."), { key: "Escape" });
+    expect(screen.queryByPlaceholderText("Find in document...")).toBeNull();
+    expect(document.activeElement).toBe(
+      screen.getByTestId("body").closest("[data-file-tile-panels]"),
+    );
+  });
+
+  it("closes when the tile edits: the editor has its own find", () => {
+    renderPanels();
+    act(() => setTileFilePanel(KEY, "find", true));
+    act(() => setTileFileEditing(KEY, true));
+    expect(screen.queryByPlaceholderText("Find in document...")).toBeNull();
+    act(() => setTileFileEditing(KEY, false));
+    expect(screen.queryByPlaceholderText("Find in document...")).toBeNull();
   });
 });

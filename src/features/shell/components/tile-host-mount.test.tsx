@@ -38,6 +38,11 @@ const viewers = vi.hoisted(() => ({
   mounts: [] as string[],
   renders: {} as Record<string, number>,
   badges: {} as Record<string, (badge: { count: number; severity: string } | null) => void>,
+  /** Each viewer's handler for a key pressed inside its frame, by file. */
+  shortcuts: {} as Record<
+    string,
+    (key: { key: string; code: string; metaKey?: boolean }) => boolean
+  >,
 }));
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
@@ -59,15 +64,25 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
       filePath,
       visible,
       onBadge,
+      onFrameElement,
+      onFrameShortcut,
     }: {
       filePath: string;
       visible: boolean;
       onBadge(badge: { count: number; severity: string } | null): void;
+      onFrameElement?(element: HTMLIFrameElement | null): void;
+      onFrameShortcut?(key: { key: string; code: string; metaKey?: boolean }): boolean;
     }) => {
       viewers.renders[filePath] = (viewers.renders[filePath] ?? 0) + 1;
       viewers.badges[filePath] = onBadge;
+      if (onFrameShortcut) viewers.shortcuts[filePath] = onFrameShortcut;
       useEffect(() => void viewers.mounts.push(filePath), [filePath]);
-      return <iframe title={filePath} data-visible={String(visible)} />;
+      // happy-dom gives an unloaded frame no window of its own: each frame here gets one.
+      const frameRef = (el: HTMLIFrameElement | null) => {
+        if (el && !el.contentWindow) Object.defineProperty(el, "contentWindow", { value: {} });
+        onFrameElement?.(el);
+      };
+      return <iframe ref={frameRef} title={filePath} data-visible={String(visible)} />;
     },
   };
 });
@@ -172,6 +187,12 @@ import {
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import {
+  resetTileFilePanelsForTests,
+  useTileFilePanel,
+} from "@/features/viewer/lib/tile-file-panels";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { renderHook } from "@testing-library/react";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -201,6 +222,7 @@ beforeEach(() => {
   viewers.mounts = [];
   viewers.renders = {};
   viewers.badges = {};
+  viewers.shortcuts = {};
   store.roots = { "acme:core": TREE };
   store.state = {
     workspaces: { "acme:core": [{ id: "ws-1" }] },
@@ -612,6 +634,37 @@ describe("the tile host mount", () => {
       `[data-tile-body="${html}"] [data-panels-of="${html}"]`,
     );
     expect(htmlPanels?.querySelector("iframe")).toBeTruthy();
+  });
+
+  it("a click inside an HTML doc's frame focuses its tile through the host", async () => {
+    flag.on = true;
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = treeOf("doc:acme:core/notes/plan.md", html);
+    useTileFocus.setState({ byTeam: {} });
+    const { container } = await mount();
+    const frame = container.querySelector<HTMLIFrameElement>(`iframe[title="${BOARD}"]`);
+    const event = new Event("message");
+    Object.defineProperties(event, {
+      data: { value: { type: "codesense:frame-focus" } },
+      source: { value: frame?.contentWindow },
+    });
+    act(() => void window.dispatchEvent(event));
+    expect(focusOfTeam(useTileFocus.getState().byTeam, "acme:core").focused).toBe(html);
+  });
+
+  it("⌘F inside an HTML doc's frame docks find in its tile; other keys go on to the registry", async () => {
+    flag.on = true;
+    resetTileFilePanelsForTests();
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = treeOf(html);
+    await mount();
+    const press = viewers.shortcuts[BOARD];
+    expect(press({ key: "g", code: "KeyG", metaKey: true })).toBe(false);
+    expect(renderHook(() => useTileFilePanel(html, "find")).result.current).toBe(false);
+    let taken = false;
+    act(() => void (taken = press({ key: "f", code: "KeyF", metaKey: true })));
+    expect(taken).toBe(true);
+    expect(renderHook(() => useTileFilePanel(html, "find")).result.current).toBe(true);
   });
 
   it("swaps a markdown doc's viewer for its editor while the tile edits, in the same body", async () => {
