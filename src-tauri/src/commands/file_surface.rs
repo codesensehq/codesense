@@ -1022,6 +1022,76 @@ pub(crate) mod tests {
         }
         (dir, repo, own)
     }
+    /// A committed tree with a story and a note at the root, an epic folder `e` holding a
+    /// story and a nested folder `e/n` (with its own story), and a plain folder.
+    pub(crate) fn story_tree() -> (tempfile::TempDir, git2::Repository, PathBuf) {
+        committed_repo(&[
+            (
+                "story.md",
+                "---\nstory_id: S-1\ntitle: Root story\nstatus: todo\n---\n",
+            ),
+            ("notes.md", "# Notes"),
+            (
+                "e/README.md",
+                "---\ntype: epic\nstory_id: E-1\ntitle: Epic one\nstatus: review\n---\n",
+            ),
+            ("e/s1.md", "---\nstory_id: E-2\n---\n# First"),
+            ("e/n/deep.md", "---\nstory_id: D-1\n---\n# Deep"),
+            ("plain/x.md", "# Plain"),
+        ])
+    }
+    /// The inheritance fixture with a `docs` folder in the child and a shared one in its
+    /// parent (an epic folder `docs/ep` and `docs/inherited.md`), all committed in one
+    /// repository at the org root. Returns the org root and the child's access.
+    pub(crate) fn inherited_docs() -> (tempfile::TempDir, PathBuf, ContentAccess) {
+        let (tmp, root) = crate::context_repo::inheritance::test_fixture();
+        for (path, text) in [
+            (
+                "parent/content/docs/ep/README.md",
+                "---\ntype: epic\nstory_id: P-1\ntitle: Parent epic\nstatus: review\n---\n",
+            ),
+            (
+                "parent/content/docs/ep/s.md",
+                "---\nstory_id: P-2\n---\n# Parent story",
+            ),
+            ("parent/content/docs/inherited.md", "inherited"),
+            ("child/content/docs/own.md", "own"),
+        ] {
+            let path = root.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+        std::fs::write(
+            root.join("parent/config/sharing.yml"),
+            "share:\n  - content/shared.md\n  - content/docs/**\n",
+        )
+        .unwrap();
+        let repo = git2::Repository::init(&root).unwrap();
+        let mut index = repo.index().unwrap();
+        index
+            .add_all(["*"], git2::IndexAddOption::DEFAULT, None)
+            .unwrap();
+        index.write().unwrap();
+        let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("Test", "test@example.test").unwrap();
+        repo.commit(Some("HEAD"), &sig, &sig, "initial", &tree, &[])
+            .unwrap();
+        let view = crate::context_repo::inheritance::team_view(&root, "acme/ctx", "child");
+        let access = ContentAccess::new(
+            view.own_content().own_path().unwrap().into(),
+            Some(view),
+            crate::context_repo::caller_scope::CallerScope::Human,
+        );
+        (tmp, root, access)
+    }
+    /// A human's access to `own`, with no team view.
+    pub(crate) fn human(own: PathBuf) -> ContentAccess {
+        ContentAccess::new(
+            own,
+            None,
+            crate::context_repo::caller_scope::CallerScope::Human,
+        )
+    }
     /// Stage the move of committed `from` to `to`, both under `content`.
     pub(crate) fn stage_move(repo: &git2::Repository, own: &Path, from: &str, to: &str) {
         std::fs::rename(own.join(from), own.join(to)).unwrap();

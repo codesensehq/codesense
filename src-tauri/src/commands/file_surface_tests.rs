@@ -275,3 +275,146 @@ fn a_staged_rename_edited_since_keeps_its_old_name() {
     assert_eq!(renamed["gitState"], "renamed", "{renamed}");
     assert_eq!(renamed["oldName"], "before.md", "{renamed}");
 }
+
+/// The rows a whole-repository status tints: what each listing showed before its status
+/// was scoped.
+fn whole_repo_rows(access: &ContentAccess, dir: Option<&str>) -> Vec<Value> {
+    let mut rows = access.untinted_rows(dir).unwrap();
+    apply_tints(&access.git_tints(None), rows.iter_mut());
+    rows
+}
+
+#[test]
+fn lite_rows_read_only_the_listed_folders_own_heads() {
+    let (_dir, _repo, own) = tests::story_tree();
+    let access = tests::human(own);
+    ROW_READS.take();
+    let rows = access.lite_rows(None).unwrap();
+    assert_eq!(ROW_READS.take(), 2, "the root's story.md and notes.md");
+    let names: Vec<_> = rows.iter().map(|row| row["name"].as_str().unwrap()).collect();
+    assert_eq!(names, ["e", "notes.md", "plain", "story.md"]);
+    for folder in rows.iter().filter(|row| is_folder(row)) {
+        assert_eq!(folder["kind"], "dir", "{folder}");
+        for field in ["storyCount", "storyId", "title", "status", "epicFilePath"] {
+            assert!(folder.get(field).is_none(), "{field}: {folder}");
+        }
+    }
+    access.lite_rows(Some("e")).unwrap();
+    assert_eq!(ROW_READS.take(), 2, "e's README.md and s1.md, never e/n/deep.md");
+    // The summaries are what the complete listing reads on top: each child folder's own files.
+    access.untinted_rows(None).unwrap();
+    assert_eq!(ROW_READS.take(), 5);
+}
+
+#[test]
+fn the_hubs_listing_is_lite_and_a_direct_listing_stays_complete() {
+    let (_dir, _repo, own) = tests::story_tree();
+    std::fs::write(own.join("notes.md"), "# Notes, edited").unwrap();
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let access = tests::human(own.clone());
+    tauri::async_runtime::block_on(async {
+        let list = |tint| {
+            list_with(
+                app.handle().clone(),
+                access.clone(),
+                ListFiles::default(),
+                "team:acme/a",
+                tint,
+            )
+        };
+        let lite = list(false).await.unwrap();
+        assert_eq!(lite["rows"], json!(access.lite_rows(None).unwrap()));
+        let full = list(true).await.unwrap();
+        assert_eq!(full["rows"], json!(access.list_rows(None).unwrap()));
+        let rows = full["rows"].as_array().unwrap();
+        let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+        let epic = row("e");
+        assert_eq!(epic["kind"], "epic");
+        assert_eq!(epic["storyCount"], 1);
+        assert_eq!(epic["storyId"], "E-1");
+        assert_eq!(epic["title"], "Epic one");
+        assert_eq!(epic["status"], "review");
+        assert_eq!(epic["epicFilePath"], json!(own.join("e/README.md")));
+        assert_eq!(row("plain")["kind"], "dir");
+        assert_eq!(row("plain")["storyCount"], 0);
+        assert_eq!(row("notes.md")["gitState"], "modified");
+        assert_eq!(row("story.md")["kind"], "story");
+        assert!(row("story.md").get("gitState").is_none());
+        assert!(rows.iter().all(|row| row.get("pending").is_none()));
+    });
+}
+
+#[test]
+fn a_folder_listing_scopes_its_status_to_the_folder() {
+    let (_dir, _repo, own) = tests::committed_repo(&[
+        ("sub/x.md", "x"),
+        ("sub/y.md", "y"),
+        ("sib/z.md", "z"),
+    ]);
+    std::fs::write(own.join("sub/x.md"), "x, edited").unwrap();
+    std::fs::write(own.join("sib/z.md"), "z, edited").unwrap();
+    std::fs::write(own.join("sub/fresh.md"), "fresh").unwrap();
+    std::fs::create_dir_all(own.join("sub/nested")).unwrap();
+    std::fs::write(own.join("sub/nested/new.md"), "new").unwrap();
+    let access = tests::human(own);
+    TINT_STATUSES.take();
+    let rows = access.list_rows(Some("sub")).unwrap();
+    let statuses = TINT_STATUSES.take();
+    assert!(!statuses.is_empty());
+    assert_eq!(statuses, vec![Some(PathBuf::from("content/sub"))]);
+    let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(row("x.md")["gitState"], "modified");
+    assert_eq!(row("fresh.md")["gitState"], "added");
+    assert!(row("y.md").get("gitState").is_none());
+    assert!(row("nested").get("gitState").is_none());
+    assert_eq!(rows, whole_repo_rows(&access, Some("sub")));
+    TINT_STATUSES.take();
+    access.list_rows(None).unwrap();
+    assert_eq!(TINT_STATUSES.take(), vec![Some(PathBuf::from("content"))]);
+}
+
+#[test]
+fn an_inherited_layer_in_the_same_repo_keeps_its_tints() {
+    let (_tmp, root, access) = tests::inherited_docs();
+    std::fs::write(root.join("parent/content/docs/inherited.md"), "edited").unwrap();
+    std::fs::write(root.join("child/content/docs/own.md"), "edited").unwrap();
+    TINT_STATUSES.take();
+    let rows = access.list_rows(Some("docs")).unwrap();
+    let statuses = TINT_STATUSES.take();
+    assert!(!statuses.is_empty());
+    assert_eq!(
+        statuses,
+        vec![
+            Some(PathBuf::from("child/content/docs")),
+            Some(PathBuf::from("parent/content/docs"))
+        ]
+    );
+    let row = |name: &str| rows.iter().find(|row| row["name"] == name).unwrap();
+    assert_eq!(row("inherited.md")["inheritedFrom"], "parent");
+    assert_eq!(row("inherited.md")["gitState"], "modified");
+    assert_eq!(row("own.md")["gitState"], "modified");
+    assert_eq!(rows, whole_repo_rows(&access, Some("docs")));
+}
+
+#[test]
+fn a_staged_move_into_the_listed_folder_stays_renamed() {
+    let (_dir, repo, own) = tests::committed_repo(&[
+        ("from/before.md", "identical bytes"),
+        ("sub/other.md", "other"),
+    ]);
+    tests::stage_move(&repo, &own, "from/before.md", "sub/after.md");
+    let access = tests::human(own);
+    TINT_STATUSES.take();
+    let rows = access.list_rows(Some("sub")).unwrap();
+    // The scoped status can't see the old side; one whole status pairs the rename.
+    assert_eq!(
+        TINT_STATUSES.take(),
+        vec![Some(PathBuf::from("content/sub")), None]
+    );
+    let moved = rows.iter().find(|row| row["name"] == "after.md").unwrap();
+    assert_eq!(moved["gitState"], "renamed", "{moved}");
+    assert_eq!(moved["oldName"], "before.md", "{moved}");
+    assert_eq!(rows, whole_repo_rows(&access, Some("sub")));
+}
