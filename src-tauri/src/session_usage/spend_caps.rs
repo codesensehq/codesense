@@ -627,7 +627,13 @@ fn wake() -> &'static tokio::sync::Notify {
     static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
     WAKE.get_or_init(Default::default)
 }
+
+/// Set by anything that can change a cap or spend; the next wake evaluates. A separate
+/// fact from the wake's permit: a session-set event wakes the loop without setting it.
+static DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn changed() {
+    DIRECT.store(true, std::sync::atomic::Ordering::SeqCst);
     wake().notify_one();
 }
 
@@ -1020,6 +1026,66 @@ fn next_refresh(now: chrono::DateTime<chrono::Local>, recheck: bool) -> std::tim
         midnight.min(RECHECK)
     } else {
         midnight
+    }
+}
+
+/// Whether a wake of the evaluation loop evaluates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    Evaluate,
+    Skip,
+}
+
+/// Decides which wakes evaluate: a direct trigger, the deadline, or a changed session
+/// set (a new or restored session of a capped agent needs its hold). Anything else, such
+/// as a layout or activity event that moved no session, skips.
+#[derive(Debug, Default)]
+struct WakeGate {
+    /// Each live session's agent revision at the last evaluation; `None` before the first.
+    sessions: Option<BTreeMap<String, Option<String>>>,
+    /// When the next evaluation is due with no event, fixed by the last evaluation's own
+    /// time so wakes that skip never push it back.
+    due_at: Option<chrono::DateTime<chrono::Local>>,
+}
+
+impl WakeGate {
+    fn decide(
+        &self,
+        direct: bool,
+        sessions: &BTreeMap<String, Option<String>>,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Wake {
+        let evaluate = direct
+            || match (&self.sessions, self.due_at) {
+                (Some(last), Some(due_at)) => now >= due_at || last != sessions,
+                _ => true,
+            };
+        if evaluate {
+            Wake::Evaluate
+        } else {
+            Wake::Skip
+        }
+    }
+
+    /// Records an evaluation that started at `now`; a failed one reports `recheck`.
+    fn evaluated(
+        &mut self,
+        sessions: BTreeMap<String, Option<String>>,
+        recheck: bool,
+        now: chrono::DateTime<chrono::Local>,
+    ) {
+        // A wait chrono can't represent is due at once: the gate errs toward evaluating.
+        self.due_at = Some(
+            chrono::Duration::from_std(next_refresh(now, recheck)).map_or(now, |wait| now + wait),
+        );
+        self.sessions = Some(sessions);
+    }
+
+    /// How long the loop may sleep with no event before the deadline.
+    fn wait(&self, now: chrono::DateTime<chrono::Local>) -> std::time::Duration {
+        self.due_at
+            .and_then(|due_at| (due_at - now).to_std().ok())
+            .unwrap_or_default()
     }
 }
 
