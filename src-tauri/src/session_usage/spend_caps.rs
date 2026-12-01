@@ -2539,4 +2539,68 @@ mod wake_gate_seams {
         assert_eq!(gate.decide(false, &a, t(59)), Wake::Skip);
         assert_eq!(gate.decide(false, &a, t(61)), Wake::Evaluate);
     }
+
+    /// A git move evaluates when it can have rewritten a definition file; a routine event
+    /// when the routine itself changed. Whatever doesn't parse evaluates.
+    #[test]
+    fn payload_filters_set_the_direct_flag_only_for_definition_changes() {
+        let git = crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT;
+        let routine = crate::routines::events::ROUTINES_CHANGED;
+        for (event, payload, direct) in [
+            (git, r#"{"repoPath":"/o","kinds":["head"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["index"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["mergeState"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["fetch","head","refs"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["fetch"]}"#, false),
+            (git, r#"{"repoPath":"/o","kinds":["refs"]}"#, false),
+            (git, r#"{"repoPath":"/o","kinds":["fetch","refs"]}"#, false),
+            (git, r#"{"repoPath":"/o"}"#, true),
+            (git, "null", true),
+            (git, "", true),
+            (git, "{not json", true),
+            (routine, r#"{"routine_key":"r","run_id":null}"#, true),
+            (routine, r#"{"routine_key":"r","run_id":"run-1"}"#, false),
+            (routine, r#"{"routine_key":"r"}"#, true),
+            (routine, "null", true),
+            (routine, "", true),
+            (routine, "{not json", true),
+            ("local-profiles-changed", "null", true),
+        ] {
+            assert_eq!(direct_trigger(event, payload), direct, "{event} {payload}");
+        }
+    }
+
+    /// Exactly these events wake the loop; the four that can't change spend or the session
+    /// set are gone.
+    #[test]
+    fn the_listener_list_is_pinned() {
+        use std::collections::BTreeSet;
+        let set = |names: &[&'static str]| names.iter().copied().collect::<BTreeSet<_>>();
+        assert_eq!(
+            set(&SESSION_SET_EVENTS),
+            set(&[
+                crate::commands::pty_host::TERMINAL_LAYOUT_CHANGED_EVENT,
+                crate::commands::pty_backend::TERMINAL_LAYOUT_RESYNC_EVENT,
+                "sessions-source-changed",
+                crate::commands::dashboard_launch::SESSION_STATE_CHANGED,
+            ])
+        );
+        assert_eq!(
+            set(&DIRECT_EVENTS),
+            set(&[
+                "local-profiles-changed",
+                crate::routines::events::ROUTINES_CHANGED,
+                crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT,
+            ])
+        );
+        assert_eq!(SESSION_SET_EVENTS.len() + DIRECT_EVENTS.len(), 7);
+        for gone in [
+            "agents-changed",
+            "content-changed",
+            "agents:changed",
+            "context-index-changed",
+        ] {
+            assert!(!SESSION_SET_EVENTS.contains(&gone) && !DIRECT_EVENTS.contains(&gone), "{gone}");
+        }
+    }
 }
