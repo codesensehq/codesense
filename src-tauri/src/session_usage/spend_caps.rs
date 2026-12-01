@@ -2563,7 +2563,10 @@ mod wake_gate_seams {
         let a = map_a();
         let mut gate = WakeGate::default();
         gate.evaluated(a.clone(), false, at(15, 23, 59, 57));
-        assert_eq!(gate.wait(at(15, 23, 59, 59)), std::time::Duration::from_secs(1));
+        assert_eq!(
+            gate.wait(at(15, 23, 59, 59)),
+            std::time::Duration::from_secs(1)
+        );
         assert_eq!(gate.decide(false, &a, at(15, 23, 59, 59)), Wake::Skip);
         let after = at(16, 0, 0, 1);
         assert_eq!(gate.wait(after), std::time::Duration::ZERO);
@@ -2591,7 +2594,11 @@ mod wake_gate_seams {
             (git, r#"{"repoPath":"/o","kinds":["head"]}"#, true),
             (git, r#"{"repoPath":"/o","kinds":["index"]}"#, true),
             (git, r#"{"repoPath":"/o","kinds":["mergeState"]}"#, true),
-            (git, r#"{"repoPath":"/o","kinds":["fetch","head","refs"]}"#, true),
+            (
+                git,
+                r#"{"repoPath":"/o","kinds":["fetch","head","refs"]}"#,
+                true,
+            ),
             (git, r#"{"repoPath":"/o","kinds":["fetch"]}"#, false),
             (git, r#"{"repoPath":"/o","kinds":["refs"]}"#, false),
             (git, r#"{"repoPath":"/o","kinds":["fetch","refs"]}"#, false),
@@ -2641,7 +2648,10 @@ mod wake_gate_seams {
             "agents:changed",
             "context-index-changed",
         ] {
-            assert!(!SESSION_SET_EVENTS.contains(&gone) && !DIRECT_EVENTS.contains(&gone), "{gone}");
+            assert!(
+                !SESSION_SET_EVENTS.contains(&gone) && !DIRECT_EVENTS.contains(&gone),
+                "{gone}"
+            );
         }
     }
 }
