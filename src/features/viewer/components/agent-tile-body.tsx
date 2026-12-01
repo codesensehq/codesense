@@ -8,12 +8,19 @@
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
  * as the agent-open timing reads a focused tile's first drawn frame.
  *
+ * The chat reads its tile's state (`AgentChatStateContext`): ■ Interrupt in Send's place while a
+ * turn runs, and "Waiting for you · ‹question›" above the composer while the host's needs-you
+ * set holds the agent (`agent-waiting.ts`), whose body the host then keeps mounted. Under 320 px
+ * wide the tile takes its narrow form, the agent with its Chat | CLI in the one bar; under 360 px
+ * tall its short form, the last three messages and the composer (`useTileSizeClass`).
+ *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -21,16 +28,22 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
 
 import { useCliRepoPath } from "../hooks/use-cli-repo-path";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
+import { useAgentWaiting, useKeepWaitingAgents, waitingLine } from "../lib/agent-waiting";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { AgentRunOutputBody } from "./agent-result-panel";
+import { useAgentTileInterrupt } from "./agent-tile-interrupt";
 import { TerminalTabBody } from "./workspace-terminal-panels";
+
+/** How many of its newest messages a short agent tile's chat keeps. */
+const SHORT_TILE_MESSAGES = 3;
 
 /** The agents list's row for the agent `tileKey` names, or undefined, read now. */
 export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
@@ -88,6 +101,16 @@ export function AgentTileBody({
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
   const [focusWithin, setFocusWithin] = useState(false);
+  const size = useTileSizeClass();
+  const waiting = useAgentWaiting(tabId);
+  const waitingText = waiting ? waitingLine(waiting) : null;
+  const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
+  const lastMessages = size.short ? SHORT_TILE_MESSAGES : null;
+  const chatState = useMemo(
+    () => ({ interrupt, waiting: waitingText, lastMessages }),
+    [interrupt, waitingText, lastMessages],
+  );
+  useKeepWaitingAgents();
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -103,18 +126,22 @@ export function AgentTileBody({
     <div
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
+      data-tile-form={size.xs ? "narrow" : size.short ? "short" : undefined}
+      data-waiting={waiting ? "true" : undefined}
       className="flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
       }}
     >
-      <TerminalTabBody
-        teamKey={teamKey}
-        tabId={tabId}
-        context={context}
-        chatShown={view === "chat"}
-      />
+      <AgentChatStateContext.Provider value={chatState}>
+        <TerminalTabBody
+          teamKey={teamKey}
+          tabId={tabId}
+          context={context}
+          chatShown={view === "chat"}
+        />
+      </AgentChatStateContext.Provider>
     </div>
   );
 }

@@ -5,25 +5,48 @@
  * headless agent, its run output with no composer and no switch. `agentTileSession` gives the
  * permission card the tile's running session.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
 
 const seen = vi.hoisted(() => ({
   terminal: vi.fn((_props: unknown) => null),
   run: vi.fn((_props: unknown) => null),
+  interrupted: vi.fn((_row: unknown, _runtime: unknown) => {}),
+  status: {} as Record<string, string>,
 }));
 vi.mock("./workspace-terminal-panels", async () => {
   const { memo } = await import("react");
+  const { useAgentChatState } = await import("@/features/inbox/components/agent-chat-state");
   return {
-    // Memoized as the real one is, so a render it is asked for counts.
+    // Memoized as the real one is, so a render it is asked for counts. It draws what the chat
+    // reads of its tile's state.
     TerminalTabBody: memo((props: { tabId: string; chatShown?: boolean }) => {
       seen.terminal(props);
-      return <div data-testid="terminal" data-chat={String(props.chatShown)} />;
+      const state = useAgentChatState();
+      return (
+        <div
+          data-testid="terminal"
+          data-chat={String(props.chatShown)}
+          data-waiting={state?.waiting ?? undefined}
+          data-last={state?.lastMessages ?? undefined}
+        >
+          {state?.interrupt && <button onClick={state.interrupt}>Interrupt, Esc</button>}
+        </div>
+      );
     }),
   };
 });
+vi.mock("@/shared/lib/interrupt-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/interrupt-agent")>()),
+  interruptAgent: seen.interrupted,
+}));
+vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
+  useSessionAiStatus: (sessionId: string) => seen.status[sessionId],
+}));
 vi.mock("./agent-result-panel", () => ({
   AgentRunOutputBody: (props: unknown) => {
     seen.run(props);
@@ -49,6 +72,10 @@ import {
   resetAgentTileViewsForTests,
   storeAgentTileView,
 } from "../stores/agent-tile-view";
+import { tileSizeClass } from "@/shared/tiling/size-class";
+import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
+
+import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { AgentTileBody, agentTileSession } from "./agent-tile-body";
 
 const TEAM = "acme:default";
@@ -73,6 +100,9 @@ const body = (place: typeof PLACE = PLACE) =>
 beforeEach(() => {
   seen.terminal.mockClear();
   seen.run.mockClear();
+  seen.interrupted.mockClear();
+  seen.status = {};
+  useAgentWaitingStore.setState({ bySession: new Map() });
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
   useAgentStateStore.setState({
@@ -194,5 +224,117 @@ describe("agentTileSession", () => {
     expect(agentTileSession(DEV)).toBeNull();
     seed(running);
     expect(agentTileSession("term-1")).toBeNull();
+  });
+});
+
+describe("an agent tile's states", () => {
+  const LIVE = {
+    sessionId: "sid-dev",
+    kind: "interactive",
+    hasAgent: true,
+    agentRevision: "builtin/claude@13",
+    detected: { cli: "claude" },
+  } as Partial<AgentSessionRow>;
+  const term = () => screen.getByTestId("terminal");
+  const stop = () => screen.queryByRole("button", { name: "Interrupt, Esc" });
+  const waitOn = (rows: HubRow[]) =>
+    act(() => useAgentWaitingStore.setState({ bySession: waitingBySession(rows) }));
+  const QUESTION = {
+    id: "q",
+    kind: "question",
+    session: "sid-dev",
+    question: "pins per window or per group?",
+  };
+
+  it("working: ■ Interrupt while a turn runs, and a click interrupts that agent once", () => {
+    seed(running, LIVE);
+    seen.status["sid-dev"] = "running";
+    body();
+    fireEvent.click(stop()!);
+    expect(seen.interrupted).toHaveBeenCalledTimes(1);
+    expect(seen.interrupted).toHaveBeenCalledWith(
+      expect.objectContaining({ handle: HANDLE, sessionId: "sid-dev" }),
+      "claude",
+    );
+  });
+
+  it("idle, a remote agent, or one whose CLI has no interrupt key offers no Interrupt", () => {
+    seed(running, LIVE);
+    const { unmount } = body();
+    expect(stop()).toBeNull();
+    unmount();
+    seen.status["sid-dev"] = "running";
+    seed(running, { ...LIVE, machineId: "far-mac" });
+    body().unmount();
+    expect(stop()).toBeNull();
+    seed(running, { ...LIVE, agentRevision: null, detected: undefined });
+    body();
+    expect(stop()).toBeNull();
+  });
+
+  it("a headless agent offers no Interrupt and no Waiting line: it has no composer", () => {
+    seed(running, { ...LIVE, kind: "headless" });
+    seen.status["sid-dev"] = "running";
+    body();
+    waitOn([QUESTION]);
+    expect(screen.queryByTestId("terminal")).toBeNull();
+    expect(stop()).toBeNull();
+  });
+
+  it("waiting: the Waiting line with its question, and Send in place of Interrupt; then back to working", () => {
+    seed(running, LIVE);
+    seen.status["sid-dev"] = "running";
+    body();
+    expect(stop()).not.toBeNull();
+    waitOn([QUESTION]);
+    expect(term().dataset.waiting).toBe("Waiting for you · pins per window or per group?");
+    expect(term().parentElement!.dataset.waiting).toBe("true");
+    expect(stop()).toBeNull();
+    waitOn([]);
+    expect(term().dataset.waiting).toBeUndefined();
+    expect(stop()).not.toBeNull();
+  });
+
+  it("an item about another agent does not render its pane again", () => {
+    seed(running, LIVE);
+    body();
+    const renders = seen.terminal.mock.calls.length;
+    waitOn([{ id: "o", kind: "capped", session: "sid-qa" }]);
+    waitOn([
+      { id: "o", kind: "failed", session: "sid-qa" },
+      { id: "p", kind: "merge", session: "sid-ux" },
+    ]);
+    expect(seen.terminal).toHaveBeenCalledTimes(renders);
+  });
+
+  describe("its forms by size", () => {
+    const at = (width: number, height: number) =>
+      render(
+        <TileSizeClassContext.Provider value={tileSizeClass({ width, height })}>
+          <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+        </TileSizeClassContext.Provider>,
+      );
+    const form = () => term().parentElement!.dataset.tileForm;
+
+    it.each([
+      [250, 600, "narrow"],
+      [319, 600, "narrow"],
+      [320, 600, undefined],
+      [600, 359, "short"],
+      [600, 360, undefined],
+    ])("at %i × %i px it is drawn %s", (width, height, expected) => {
+      seed(running, LIVE);
+      at(width, height);
+      expect(form()).toBe(expected);
+    });
+
+    it("the short form's chat keeps the last three messages and its composer; a full tile keeps all", () => {
+      seed(running, LIVE);
+      const { unmount } = at(600, 359);
+      expect(term().dataset.last).toBe("3");
+      unmount();
+      at(600, 360);
+      expect(term().dataset.last).toBeUndefined();
+    });
   });
 });
