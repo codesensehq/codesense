@@ -48,8 +48,10 @@ pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_VERSION: u32 = 1;
 /// A changed digest is a new row under a bumped version; a pinned row is
 /// never edited.
 #[cfg(test)]
-pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDENS: &[(u32, &str)] =
-    &[(1, "unpinned")];
+pub(in crate::commands::pipeline_scanner) const SCAN_CACHE_GOLDENS: &[(u32, &str)] = &[(
+    1,
+    "b9bdcc5e65da907a07a5d142a616e16cd8c53b66180e11c0840fcd16d9b63b7b",
+)];
 
 /// A file from another app version is an empty cache, so a parser change that
 /// keeps the format never serves an old parse after an update.

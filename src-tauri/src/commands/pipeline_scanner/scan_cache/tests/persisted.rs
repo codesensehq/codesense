@@ -496,7 +496,7 @@ fn headings_key_is_a_pinned_length_prefixed_blake3() {
     assert_ne!(headings_key(&list(&[])), headings_key(&list(&[""])));
 }
 
-const HEADINGS_KEY_PIN: u64 = 0;
+const HEADINGS_KEY_PIN: u64 = 4160017358438837250;
 
 // ----- AC 3: roots are isolated ------------------------------------------
 
