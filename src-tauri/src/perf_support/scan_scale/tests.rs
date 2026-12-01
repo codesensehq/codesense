@@ -445,7 +445,10 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
         (tree.stories().len(), tree.docs().len() + 1, 0)
     );
     assert_eq!(measured.html.dirty, 11, "the dirty count is recorded");
-    assert_eq!(measured.html.first_paint.edit_ms, None, "no edit on the root");
+    assert_eq!(
+        measured.html.first_paint.edit_ms, None,
+        "no edit on the root"
+    );
 
     // The mutation scenarios run on a copy.
     let copy = tmp.path().join("copy");
