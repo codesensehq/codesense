@@ -16,9 +16,9 @@ import {
 import { leaf, split } from "./fixtures/tile-host";
 
 /**
- * An edit typed into a Markdown file tile survives what the tiles do around it: another tile
- * focused, a split, a sibling moved, a sibling closed, and a keep-alive pushed past its hidden
- * cap. After each, the editor still holds the typed text, the tab shows the unsaved dot in place
+ * An edit typed into a Markdown file tile survives what the tiles do around it and to it: another
+ * tile focused, a split, a sibling moved, a sibling closed, the dirty tab itself split off into a
+ * tile of its own and moved into another tile, and a keep-alive pushed past its hidden cap. After each, the editor still holds the typed text, the tab shows the unsaved dot in place
  * of ✕, and both the dot and ⌘W ask before discarding. Each Markdown tile keeps its own scroll.
  *
  * The keep-alive step shows the draft beside 15 other bodies, then hides all 16 at once: past the
@@ -27,6 +27,7 @@ import { leaf, split } from "./fixtures/tile-host";
 
 const DRAFT = docKey("draft.md");
 const SIDE = docKey("side.md");
+const OTHER = docKey("other.md");
 const INBOX = "inbox:codesense/docs";
 const NOTES = "notes:scratch";
 const FILLERS = Array.from({ length: 15 }, (_, i) => `filler-${String(i + 1).padStart(2, "0")}.md`);
@@ -34,6 +35,7 @@ const TYPED = "Freshly typed words";
 const FILES: Record<string, string> = {
   "draft.md": "# Draft\n\nThe first paragraph.\n",
   "side.md": longMarkdown("Side", "kettles", 10),
+  "other.md": "# Other\n\nAnother file.\n",
   ...Object.fromEntries(FILLERS.map((name) => [name, `# ${name}\n\nFiller text.\n`])),
 };
 
@@ -61,20 +63,21 @@ async function focusTab(page: Page, cell: string, name: string | RegExp) {
   await expect.poll(() => focusedCell(page)).toBe(cell);
 }
 
-/** Cancels the unsaved guard, and the file stays open with its edit. */
-async function cancelGuard(page: Page) {
+/** Cancels the unsaved guard, and the file stays open in `cell` with its edit. */
+async function cancelGuard(page: Page, cell: string) {
   const dialog = guard(page);
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
-  await expect.poll(async () => (await tabsOfCell(page, DRAFT)).keys).toContain(DRAFT);
+  await expect.poll(async () => (await tabsOfCell(page, cell)).keys).toContain(DRAFT);
 }
 
-/** The edit survived: its text, the unsaved dot in place of ✕, and the guard on both closes. */
-async function expectEditKept(page: Page, step: string) {
+/** The edit survived, its tab in `cell`: its text, the unsaved dot in place of ✕, and the guard
+ *  on both closes. */
+async function expectEditKept(page: Page, step: string, cell = DRAFT) {
   await test.step(`the edit survives: ${step}`, async () => {
     await expect(editor(page)).toContainText(TYPED);
-    const frame = shownFrame(page, DRAFT);
+    const frame = shownFrame(page, cell);
     const close = frame.locator("[data-tile-controls]").getByRole("button", {
       name: "Unsaved, close",
     });
@@ -86,12 +89,12 @@ async function expectEditKept(page: Page, step: string) {
     expect(Math.round(dot!.height)).toBe(6);
 
     await close.click();
-    await cancelGuard(page);
+    await cancelGuard(page, cell);
 
-    await focusTab(page, DRAFT, "draft.md");
+    await focusTab(page, cell, "draft.md");
     // ⌘W is the Command key on every platform: the app's close chord never takes Ctrl.
     await page.keyboard.press("Meta+w");
-    await cancelGuard(page);
+    await cancelGuard(page, cell);
     await expect(editor(page)).toContainText(TYPED);
   });
 }
@@ -153,6 +156,44 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
     .poll(async () => leavesOf(await shownTree(page), [DRAFT, SIDE, INBOX]))
     .toEqual([DRAFT, INBOX]);
   await expectEditKept(page, "a sibling closed");
+
+  // The dirty tile itself split: with a second tab beside it, the draft's own tab splits off
+  // into a tile of its own, and the tile it left takes the other tab's name.
+  await focusTab(page, DRAFT, "draft.md");
+  expect(await openKey(page, OTHER)).toBe(true);
+  await expect.poll(async () => (await tabsOfCell(page, DRAFT)).keys).toEqual([DRAFT, OTHER]);
+  const draftTab = (cell: string) =>
+    shownFrame(page, cell).locator(`[data-tile-tab="${DRAFT}"] [role="tab"]`);
+  await draftTab(DRAFT).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split Right" }).click();
+  await expect
+    .poll(async () => leavesOf(await shownTree(page), [OTHER, DRAFT, INBOX]))
+    .toEqual([OTHER, DRAFT, INBOX]);
+  await expect.poll(async () => (await tabsOfCell(page, DRAFT)).keys).toEqual([DRAFT]);
+  await expectEditKept(page, "the dirty tile split");
+
+  // The dirty tile itself moved: its only tab joins the inbox's tile, named for the notes tab it
+  // shows, and its tile closes.
+  await draftTab(DRAFT).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Move to" }).click();
+  await page
+    .locator("[data-tile-move-menu]")
+    .getByRole("menuitem", { name: "Notes's tile" })
+    .click();
+  await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).toContain(DRAFT);
+  await expect
+    .poll(async () => leavesOf(await shownTree(page), [OTHER, DRAFT, INBOX]))
+    .toEqual([OTHER, INBOX]);
+  await expectEditKept(page, "the dirty tile moved", INBOX);
+
+  // And split back out of the inbox's tile, for the keep-alive below.
+  await draftTab(INBOX).click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Split Right" }).click();
+  await expect
+    .poll(async () => leavesOf(await shownTree(page), [OTHER, DRAFT, INBOX]))
+    .toEqual([OTHER, DRAFT, INBOX]);
+  await expect.poll(async () => (await tabsOfCell(page, INBOX)).keys).not.toContain(DRAFT);
+  await expectEditKept(page, "the dirty tab split out of another tile");
 
   // Keep-alive past its cap: the draft and 15 other bodies shown, then all hidden at once.
   const fillers = FILLERS.map(docKey);
