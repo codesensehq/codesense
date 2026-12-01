@@ -15,7 +15,7 @@ import {
   useScopeMark,
   useSessionProgress,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { useSessionsNeedingYou } from "@/features/weft/hooks/use-sessions-needing-you";
+import { type NeedsYouItemKind, useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { StatusMark } from "@/shared/components/status-mark";
 import { questionFor } from "@/shared/lib/managed-session";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
@@ -25,33 +25,41 @@ import { openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
 
 type RowState = "working" | "waiting" | "input-needed" | "crashed";
 
+// A question is answered here, in the chat; a permission ask only in the CLI. A cap, a failure
+// or a merge card says so in the mark's own words.
+const ROW_STATE_OF: Record<NeedsYouItemKind, RowState> = {
+  question: "waiting",
+  permission: "input-needed",
+  capped: "working",
+  failed: "working",
+  merge: "working",
+};
+
 /** The agent's mark, its state in words and its state, read for `sessionId` alone. */
 function useAgentActivity(sessionId: string) {
   const scope = useMemo(() => ({ sessionIds: [sessionId] }), [sessionId]);
   const { mark, label } = useScopeMark(scope);
-  // Why it waits on the person, from the one needs-you set every needs-you surface reads.
-  const waiting = useSessionsNeedingYou(null);
-  const kind = waiting.find((w) => w.sessionId === sessionId)?.kind ?? null;
+  // Why it waits on the person, from the host's needs-you set every needs-you surface reads.
+  const needs = useOpenItemOf(sessionId);
   const awaiting = useAgentListProjectionStore(
     (s) =>
       s.sessions?.find((r) => r.sessionId === sessionId)?.effectiveStatus === "awaiting-answer",
   );
-  const question = useManagedSessionStore((s) => questionFor(s.pendingAsks, sessionId));
+  const asked = useManagedSessionStore((s) => questionFor(s.pendingAsks, sessionId));
+  const question = needs.question ?? asked;
   const now = activityLine(useSessionProgress(sessionId));
-  // A question asked through CodeSense is answered here, in the chat; any other ask (a
-  // permission, a startup screen, the CLI's own question) only in the CLI. A failure says so in
-  // its own words.
+  const fromSet = needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
   const state: RowState =
-    mark === "crashed" || kind === "crashed"
+    mark === "crashed"
       ? "crashed"
-      : question && (awaiting || kind === "question")
+      : fromSet === "working" && asked && awaiting
         ? "waiting"
-        : kind && kind !== "failed"
-          ? "input-needed"
-          : "working";
+        : fromSet;
   const words =
     state === "waiting"
-      ? `Waiting for you · ${question}`
+      ? question
+        ? `Waiting for you · ${question}`
+        : "Waiting for you"
       : state === "input-needed"
         ? "Input needed"
         : [label, state === "working" ? now : ""].filter(Boolean).join(" · ");

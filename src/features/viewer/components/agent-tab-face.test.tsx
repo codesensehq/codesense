@@ -29,6 +29,8 @@ vi.mock("@/features/viewer/hooks/use-session-prompt", async (importOriginal) => 
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
+import { resetNeedsYouSetForTests } from "@/features/weft/hooks/use-needs-you-set";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { useAvatarPacksStore } from "@/shared/hooks/use-avatar-packs";
@@ -45,6 +47,9 @@ import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
 installTerminalLayoutHarness();
+
+/** The host's needs-you set, as its topic publishes it. */
+const needsYou: { push: ((rows: Record<string, unknown>[]) => void) | null } = { push: null };
 
 const TEAM_A = "acme:alpha";
 const TEAM_B = "acme:beta";
@@ -149,6 +154,12 @@ beforeEach(() => {
   commits = 0;
   barWidth = null;
   resetTileTabLiveForTests();
+  resetNeedsYouSetForTests();
+  needsYou.push = null;
+  vi.spyOn(liveHub, "watch").mockImplementation((topic, _view, callback) => {
+    if (topic === "needsYou") needsYou.push = (rows) => callback({ snapshot: rows } as HubSnapshot);
+    return () => {};
+  });
   packs.list.mockReset();
   packs.list.mockImplementation((teamKey: string) =>
     Promise.resolve({ packs: [faceSetOf(teamKey)], warnings: [] }),
@@ -208,13 +219,11 @@ describe("an agent's tab", () => {
   it("underlines in the needs tone while it waits on the person", async () => {
     await settle([DEV, QA]);
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
-    act(() =>
-      useManagedSessionStore.setState({
-        pendingAsks: { q1: { sessionId: "sq", question: "Which DB?" } },
-      } as never),
-    );
+    act(() => needsYou.push!([{ id: "agent:sq:permission", kind: "permission", session: "sq" }]));
     expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).not.toBeNull();
     expect(tabEl(DEV).querySelector("[data-tile-tab-needs]")).toBeNull();
+    act(() => needsYou.push!([]));
+    expect(tabEl(QA).querySelector("[data-tile-tab-needs]")).toBeNull();
   });
 
   it("wears an accent dot after it arrives behind the shown tab, until it is shown", async () => {

@@ -16,6 +16,7 @@ const facts = vi.hoisted(() => ({
   mark: "thinking" as string | undefined,
   label: "Working · 2m",
   needs: null as string | null,
+  question: null as string | null,
   progress: undefined as { phase: string; note?: string } | undefined,
 }));
 vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors", async (orig) => ({
@@ -25,8 +26,12 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors", asyn
   useScopeMark: () => ({ mark: facts.mark, label: facts.label, words: facts.label }),
   useSessionProgress: () => facts.progress,
 }));
-vi.mock("@/features/weft/hooks/use-sessions-needing-you", () => ({
-  useSessionsNeedingYou: () => (facts.needs ? [{ sessionId: "sid-dev", kind: facts.needs }] : []),
+// The host's needs-you set, this session's item in it.
+vi.mock("@/features/weft/hooks/use-needs-you-set", () => ({
+  useOpenItemOf: (sessionId: string) =>
+    sessionId === "sid-dev"
+      ? { kind: facts.needs, question: facts.question }
+      : { kind: null, question: null },
 }));
 const actions = vi.hoisted(() => ({ openAgentCli: vi.fn(), restartCrashedAgent: vi.fn() }));
 vi.mock("../lib/agent-tile-actions", () => actions);
@@ -55,6 +60,7 @@ beforeEach(() => {
     mark: "thinking",
     label: "Working · 2m",
     needs: null,
+    question: null,
     progress: undefined,
   });
   seed("running");
@@ -79,6 +85,24 @@ describe("an agent tile's activity row", () => {
     expect(rows()).toHaveLength(1);
     expect(row().dataset.state).toBe("waiting");
     expect(words()).toBe("Waiting for you · Which database should I use?");
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("reads the question from the needs-you set when the set carries it", () => {
+    facts.mark = "question";
+    facts.needs = "question";
+    facts.question = "pins per window or per group?";
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
+    expect(row().dataset.state).toBe("waiting");
+    expect(words()).toBe("Waiting for you · pins per window or per group?");
+  });
+
+  it.each(["capped", "merge"])("on a %s item keeps the mark's words, with no action", (kind) => {
+    facts.label = "Paused at its cap";
+    facts.needs = kind;
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
+    expect(row().dataset.state).toBe("working");
+    expect(words()).toBe("Paused at its cap");
     expect(screen.queryByRole("button")).toBeNull();
   });
 

@@ -17,7 +17,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { modelLabel, useSessionRecord } from "@/features/inbox/hooks/use-session-record";
 import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
 import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { useSessionsNeedingYou } from "@/features/weft/hooks/use-sessions-needing-you";
+import { useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
@@ -68,9 +68,8 @@ export function AgentTabIcon({ tileKey }: { tileKey: string }) {
   );
   const face = useTabFace(sessionId);
   const shown = useAgentTabShown(tileKey);
-  // The one needs-you set, the list every needs-you surface reads.
-  const waiting = useSessionsNeedingYou(null);
-  const needs = !!sessionId && waiting.some((w) => w.sessionId === sessionId);
+  // The one needs-you set, the host's, which every needs-you surface reads.
+  const needs = useOpenItemOf(sessionId).kind !== null;
   const arrived = useTabArrived(tileKey);
   useReportTileTabDetail(tileKey, useAgentTabDetail(sessionId, handleOfAgentKey(tileKey)));
   const mark = sessionId ? (
