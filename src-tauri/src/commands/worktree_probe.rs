@@ -33,11 +33,11 @@
 //! listing's request, slot wait included, and moves forward whenever another listing read comes
 //! back in time: a queue behind healthy reads is served in full, and a queue behind hung ones
 //! gives up when they do, without spawning. A listing reads the paths whose last read hung
-//! after the others (see [`last_read_hung`]), so a few repos that always hang do not starve the
-//! rest of every listing.
+//! after the others, the longest untried first (see [`last_hung_try`]), so a few repos that
+//! always hang do not starve the rest of every listing, and one that recovers is soon tried.
 
 use crate::shared::proc_capture::{spawn_capture, CaptureRequest};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -205,7 +205,8 @@ fn git_through(
     let Some(slot) = Gate::enter(gate, requested, timeout) else {
         return Git::TimedOut;
     };
-    let left = slot.deadline.saturating_duration_since(Instant::now());
+    let tried = Instant::now();
+    let left = slot.deadline.saturating_duration_since(tried);
     if left.is_zero() {
         return Git::TimedOut;
     }
@@ -232,7 +233,7 @@ fn git_through(
         if !out.timed_out {
             Slot::returned(&slot);
         }
-        note_hung(dir, out.timed_out);
+        note_hung(dir, out.timed_out.then_some(tried));
     }
     drop(slot);
     match result {
@@ -246,31 +247,39 @@ fn git_through(
     }
 }
 
-/// The paths whose last listing read was killed at its deadline (a read that gave up waiting
-/// for a slot says nothing about its path, so it changes nothing here).
-fn hung_paths() -> &'static Mutex<HashSet<PathBuf>> {
-    static HUNG: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+/// The paths whose last listing read was killed at its deadline, with when that read got its
+/// slot (a read that gave up waiting for a slot says nothing about its path, so it changes
+/// nothing here).
+fn hung_paths() -> &'static Mutex<HashMap<PathBuf, Instant>> {
+    static HUNG: OnceLock<Mutex<HashMap<PathBuf, Instant>>> = OnceLock::new();
     HUNG.get_or_init(Default::default)
 }
 
-fn note_hung(dir: &Path, hung: bool) {
+/// A child in `dir` that got its slot at `hung` was killed at its deadline, or (`None`) came back.
+fn note_hung(dir: &Path, hung: Option<Instant>) {
     let key = cache_key(dir);
     let mut paths = hung_paths().lock().unwrap_or_else(|e| e.into_inner());
-    if hung {
-        paths.insert(key);
-    } else {
-        HashSet::remove(&mut *paths, &key);
+    match hung {
+        Some(tried) => {
+            paths.insert(key, tried);
+        }
+        None => {
+            HashMap::remove(&mut *paths, &key);
+        }
     }
 }
 
-/// Whether the last listing read in `path` hung. A listing reads such paths last, so the reads
-/// that answer are not queued behind ones that will most likely hang again.
-pub(crate) fn last_read_hung(path: &Path) -> bool {
+/// When the last listing read in `path` got a slot, if that read hung. A listing reads such
+/// paths last, so the reads that answer are not queued behind ones that will most likely hang
+/// again, and the longest untried of them first, so the tail rotates and a path that recovered
+/// is tried again within a few listings even behind more hung paths than there are slots.
+pub(crate) fn last_hung_try(path: &Path) -> Option<Instant> {
     let key = cache_key(path);
     hung_paths()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .contains(&key)
+        .get(&key)
+        .copied()
 }
 
 /// The facts the listing shows for one worktree.
@@ -1304,7 +1313,6 @@ mod tests {
         );
     }
 
-    /// A fake git that logs `start` and `end` around a sleep of `secs`, then prints nothing.
     /// A status that hangs costs one deadline: no `rev-parse` follows it, and the worktree is
     /// marked hung until a read there answers in time.
     #[test]
@@ -1326,16 +1334,20 @@ mod tests {
             }
         );
         assert_eq!(test_hooks::spawned_under(&wt), vec![STATUS_ARGS.join(" ")]);
-        assert!(last_read_hung(&wt));
+        assert!(last_hung_try(&wt).is_some());
 
         fake_git(dir.path(), "echo");
         assert_eq!(
             listing_facts(&wt, Session::Idle, Instant::now()).dirty,
             Some(false)
         );
-        assert!(!last_read_hung(&wt), "a read that answered left the mark");
+        assert!(
+            last_hung_try(&wt).is_none(),
+            "a read that answered left the mark"
+        );
     }
 
+    /// A fake git that logs `start` and `end` around a sleep of `secs`, then prints nothing.
     fn logging_git(dir: &Path, log: &Path, secs: &str) -> String {
         fake_git(
             dir,

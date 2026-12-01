@@ -2489,9 +2489,10 @@ pub(crate) fn distinct_clone_dirs(attached_worktree_paths: &[PathBuf]) -> Vec<Pa
 fn listing_clone_dirs(attached_worktree_paths: &[PathBuf]) -> Vec<PathBuf> {
     let found = Mutex::new(vec![None; attached_worktree_paths.len()]);
     let mut indices: Vec<usize> = (0..attached_worktree_paths.len()).collect();
-    // Worktrees whose last read hung go last, so they cannot starve the ones that answer.
+    // Worktrees whose last read hung go last, the longest untried first, so they cannot starve
+    // the ones that answer and a recovered one is soon tried.
     indices.sort_by_cached_key(|&index| {
-        super::worktree_probe::last_read_hung(&attached_worktree_paths[index])
+        super::worktree_probe::last_hung_try(&attached_worktree_paths[index])
     });
     let requested = std::time::Instant::now();
     let slots = super::worktree_probe::LISTING_GIT_SLOTS;
@@ -3463,10 +3464,10 @@ fn warm_listing_git_facts(paths: Vec<(PathBuf, super::worktree_probe::Session)>)
         }
     }
     let mut paths: Vec<(PathBuf, Session)> = merged.into_iter().collect();
-    // Paths whose last read hung go last, so they cannot starve the ones that answer.
-    paths.sort_by_cached_key(|(path, _)| {
-        (super::worktree_probe::last_read_hung(path), path.clone())
-    });
+    // Paths whose last read hung go last, the longest untried first, so they cannot starve the
+    // ones that answer and a recovered one is soon tried.
+    paths
+        .sort_by_cached_key(|(path, _)| (super::worktree_probe::last_hung_try(path), path.clone()));
     let requested = std::time::Instant::now();
     let read = Mutex::new(HashMap::new());
     let slots = super::worktree_probe::LISTING_GIT_SLOTS;
@@ -6707,6 +6708,56 @@ detached
             "the hung worktrees starved the healthy ones again"
         );
         assert!(hung.iter().all(|wt| second.get(wt).dirty.is_none()));
+    }
+
+    /// More hung worktrees than slots take turns: one that recovers, though its hung read was the
+    /// latest, is read again and loses its mark within ceil(5 / 4) listings.
+    #[cfg(unix)]
+    #[test]
+    fn a_recovered_worktree_behind_more_hung_ones_than_slots_is_soon_read_again() {
+        use super::super::worktree_probe::{last_hung_try, Session, LISTING_GIT_SLOTS};
+        let tmp = TempDir::new().unwrap();
+        let fake = script(
+            &tmp.path().join("fake-git"),
+            "if [ -e hang ]; then exec sleep 60; fi; echo ' M a.txt'",
+        );
+        let wts: Vec<PathBuf> = (0..5)
+            .map(|i| {
+                let wt = stamped_dir(&tmp.path().join(format!("wts/w{i}")));
+                fs::write(wt.join("hang"), "").unwrap();
+                wt
+            })
+            .collect();
+        super::super::worktree_probe::test_hooks::use_fake_git(
+            tmp.path(),
+            &fake,
+            Duration::from_millis(500),
+        );
+        let idle = || -> Vec<(PathBuf, Session)> {
+            wts.iter().map(|wt| (wt.clone(), Session::Idle)).collect()
+        };
+        // Four of five get a slot each listing, so two listings mark them all.
+        warm_listing_git_facts(idle());
+        warm_listing_git_facts(idle());
+        assert!(wts.iter().all(|wt| last_hung_try(wt).is_some()));
+
+        // The one tried last would sort last for good if the tail did not rotate.
+        let latest = wts
+            .iter()
+            .max_by_key(|wt| last_hung_try(wt))
+            .unwrap()
+            .clone();
+        fs::remove_file(latest.join("hang")).unwrap();
+        let listings = wts.len().div_ceil(LISTING_GIT_SLOTS);
+        let mut read = None;
+        for _ in 0..listings {
+            read = warm_listing_git_facts(idle()).get(&latest).dirty;
+            if read.is_some() {
+                break;
+            }
+        }
+        assert_eq!(read, Some(true), "the recovered worktree was never read");
+        assert!(last_hung_try(&latest).is_none(), "its hung mark stayed");
     }
 
     /// A context worktree is aged as live only while a session recorded there is alive, and is
