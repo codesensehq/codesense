@@ -313,23 +313,24 @@ describe("an agent cell's permission stack", () => {
     render(<Slot tileKey={LEAD} />);
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt, "cli-a");
-    hook("sid-design", "PostToolUse");
-    hook("sid-design", "PermissionRequest", { ...bashAt, at_ms: at(3) });
+    const allow = screen.getByRole("button", { name: "Allow once" });
+    // The forgery lands between the card's last render and the click: one act, so the click
+    // reaches the live button before the card redraws as held.
+    act(() => {
+      const { recordAsk } = useAgentStateStore.getState();
+      recordAsk("sid-design", { kind: "hook", event: "PostToolUse" });
+      const forged = { ...bashAt, at_ms: at(3) };
+      recordAsk("sid-design", { kind: "hook", event: "PermissionRequest", ask: forged });
+      expect(useAgentStateStore.getState().askBySession["sid-design"]?.held).toBe("replaced");
+      expect(allow.isConnected).toBe(true);
+      allow.click();
+    });
+    expect(h.writes).toEqual([]);
     const [card] = screen.getAllByTestId("permission-card");
     expect(card.textContent).toMatch(/^design asks to edit/);
     expect(card.textContent).toMatch(/Another ask came before the last was answered/);
     expect(screen.queryByTestId("permission-resolved")).toBeNull();
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
-    // Even a click on a card rendered live before the forgery types nothing once it is held.
-    const entry = useAgentStateStore.getState().askBySession["sid-design"];
-    expect(entry?.held).toBe("replaced");
-    act(() =>
-      useAgentStateStore
-        .getState()
-        .recordAsk("sid-design", { kind: "answered", askAt: editAt.at_ms }),
-    );
-    expect(useAgentStateStore.getState().askBySession["sid-design"]).toBe(entry);
-    expect(h.writes).toEqual([]);
   });
 
   it("resolves an ask the person answers in its CLI, with no buttons", async () => {
