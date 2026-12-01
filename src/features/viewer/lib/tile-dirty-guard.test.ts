@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * Unsaved edits in file tiles: a dirty file's close asks or refuses naming the file, a confirmed
- * close drops the mark, the keep-alive never evicts a dirty body, and a window move reads and
+ * close keeps the mark for the close itself to drop once the tab has left, the keep-alive never evicts a dirty body, and a window move reads and
  * hears a tile's dirty state, a cell's tabs included.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ vi.mock("@/shared/lib/logger", () => ({
 }));
 
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
-import { beforeClose, CLOSED } from "@/shared/tiling/tile-before-close";
+import { beforeClose, CLOSED, registerBeforeClose } from "@/shared/tiling/tile-before-close";
 import { evictHidden } from "@/shared/tiling/tile-keep-alive";
 
 import {
@@ -65,13 +65,25 @@ describe("the close of a dirty file tile", () => {
     expect(isTileClosing(PLAN)).toBe(false);
   });
 
-  it("closes once discarded, or confirmed by a verb, and drops the mark", async () => {
+  it("lets the close through once discarded, or confirmed by a verb, keeping the mark", async () => {
+    // The close drops the mark once the tab has left; until then the dot and keep-alive stay.
     setTileFileDirty(PLAN, true);
     await expect(beforeClose([PLAN], { ask: async () => true })).resolves.toEqual(CLOSED);
-    expect(isTileFileDirty(PLAN)).toBe(false);
-    setTileFileDirty(PLAN, true);
+    expect(isTileFileDirty(PLAN)).toBe(true);
     await expect(beforeClose([PLAN], { confirm: true })).resolves.toEqual(CLOSED);
-    expect(isTileFileDirty(PLAN)).toBe(false);
+    expect(isTileFileDirty(PLAN)).toBe(true);
+  });
+
+  it("keeps the mark when a later check refuses the discarded close", async () => {
+    setTileFileDirty(PLAN, true);
+    const off = registerBeforeClose(() => ({ closed: false, reason: "cancelled", fix: "" }));
+    try {
+      const result = await beforeClose([PLAN], { ask: async () => true });
+      expect(result.closed).toBe(false);
+    } finally {
+      off();
+    }
+    expect(isTileFileDirty(PLAN)).toBe(true);
   });
 
   it("asks once for every dirty tab a closing cell holds", async () => {
@@ -120,8 +132,7 @@ describe("Close Others", () => {
       files: ["plan.md", "setup.md"],
     });
     await expect(beforeClose([PLAN, SETUP], { ask: async () => true })).resolves.toEqual(CLOSED);
-    expect(isTileFileDirty(PLAN)).toBe(false);
-    expect(isTileFileDirty(SETUP)).toBe(false);
+    // Each close drops its own tab's mark once it lands; the kept tab's is never touched.
     expect(isTileFileDirty(HANDBOOK)).toBe(true);
   });
 });

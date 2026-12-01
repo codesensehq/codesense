@@ -19,7 +19,7 @@ import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
 import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview";
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
-import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { closeTabInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import {
   requestNewTabMenu,
   takeNewTabMenuRequest,
@@ -64,9 +64,10 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
   () => {},
 );
 
-/** The window's tabs per cell and the bar's actions on them, for the team on screen. Closing a
- *  cell's last tab leaves the cell as it is: the tree is the team view's to change, except a
- *  terminal's, whose close prunes the tile it empties (`tile-terminal-close.ts`). */
+/** The window's tabs per cell and the bar's actions on them, for the team on screen. A file's
+ *  tab closes as ⌘W does (`closeTabInTiles`): the last tab closes the tile, and ⇧⌘T reopens
+ *  it. A terminal's close prunes the tile it empties (`tile-terminal-close.ts`). Closing the
+ *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change. */
 export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
@@ -134,9 +135,11 @@ export function useCellTabs(teamKey: string | null): {
       },
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
       // A terminal's or a file's tab closes through the one tile close, which asks before it
-      // ends a shell or drops unsaved edits.
+      // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
       onClose: (cell, key) => {
-        if (teamKey && (isTerminalTileKey(key) || tileKindOf(key) === "file")) {
+        const file = tileKindOf(key) === "file";
+        if (teamKey && file && closeTabInTiles(teamKey, cell, key)) return;
+        if (teamKey && (isTerminalTileKey(key) || file)) {
           closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
             logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
           );

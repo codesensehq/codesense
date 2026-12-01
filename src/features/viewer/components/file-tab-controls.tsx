@@ -6,11 +6,9 @@
  */
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
+import { isMarkdownFile } from "../lib/tile-doc-file";
 import { useDirtyTileFiles } from "../lib/tile-dirty-guard";
 import { askTileEditDone, setTileFileEditing, useTileFileEditing } from "../lib/tile-file-edit";
-
-/** The files a tile edits: markdown, as the host's markdown body draws them. */
-const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 const TEXT_BUTTON =
   "flex h-6 items-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
@@ -19,7 +17,7 @@ export function FileTabControls({ tileKey }: { tileKey: string }) {
   const editing = useTileFileEditing(tileKey);
   const unsaved = useDirtyTileFiles().has(tileKey);
   const ref = tileRefOfKey(tileKey);
-  if (ref?.kind !== "file" || !isMarkdown(ref.path)) return null;
+  if (ref?.kind !== "file" || !isMarkdownFile(ref.path)) return null;
   if (!editing)
     return (
       <button

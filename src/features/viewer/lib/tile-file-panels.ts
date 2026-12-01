@@ -29,6 +29,14 @@ export function setTileFilePanel(key: string, panel: Panel, on: boolean): void {
   for (const listener of [...listeners]) listener();
 }
 
+/** Closes every panel of the file tile `key`, as its tab closes. */
+export function closeTileFilePanels(key: string): void {
+  const panels = Object.values(open).filter((keys) => keys.has(key));
+  if (panels.length === 0) return;
+  for (const keys of panels) keys.delete(key);
+  for (const listener of [...listeners]) listener();
+}
+
 /** Whether the file tile `key`'s `panel` is open; a render reading it redraws when that changes. */
 export function useTileFilePanel(key: string, panel: Panel): boolean {
   return useSyncExternalStore(subscribe, () => open[panel].has(key));

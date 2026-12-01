@@ -17,12 +17,10 @@ import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
-import { readTileDocFile } from "./tile-doc-file";
+import { isMarkdownFile, readTileDocFile } from "./tile-doc-file";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
-
-const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 /** The key of the file the focused tile of `teamKey` shows, or null: the flag is off, focus is
  *  outside the tiles or on a workspace, or the focused tile's shown tab is not a file. */
@@ -48,7 +46,7 @@ export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const key = focusedFileTileKey(teamKey);
   if (!key) return false;
   const ref = tileRefOfKey(key);
-  if (ref?.kind === "file" && isMarkdown(ref.path) && !isTileFileEditing(key))
+  if (ref?.kind === "file" && isMarkdownFile(ref.path) && !isTileFileEditing(key))
     setTileFileEditing(key, true);
   return true;
 }

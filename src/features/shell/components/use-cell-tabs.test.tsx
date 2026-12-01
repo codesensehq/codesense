@@ -22,6 +22,12 @@ vi.mock("@/features/viewer/lib/terminal-close", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/viewer/lib/terminal-close")>()),
   confirmEnd: asker.confirmEnd,
 }));
+const tiles = vi.hoisted(() => ({ closeTabInTiles: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>();
+  tiles.closeTabInTiles.mockImplementation(real.closeTabInTiles);
+  return { ...real, closeTabInTiles: tiles.closeTabInTiles };
+});
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
@@ -89,6 +95,7 @@ beforeEach(() => {
   resetTilePrivateOverridesForTests();
   resetTilePreviewsForTests();
   asker.confirmEnd.mockReset().mockResolvedValue(false);
+  tiles.closeTabInTiles.mockClear();
 });
 
 /** The hook mounted, and how many times it has drawn. */
@@ -161,6 +168,28 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
     await settle();
     expect(keys()).not.toContain(NOTES);
     expect(isTileFileDirty(NOTES)).toBe(false);
+  });
+
+  it("closes a file's tab by its ✕ or its unsaved dot as ⌘W does, so ⇧⌘T can reopen it", () => {
+    // The tile keys take the close when the tiles are on screen; the bar's own close is the
+    // fallback. The dot is the ✕'s button while the file is dirty: both call onClose.
+    tiles.closeTabInTiles.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    expect(tiles.closeTabInTiles.mock.calls).toEqual([
+      [TEAM, BOARD, NOTES],
+      [TEAM, BOARD, NOTES],
+    ]);
+    expect(asker.confirmEnd).not.toHaveBeenCalled();
+    expect(keys()).toContain(NOTES);
+  });
+
+  it("leaves a terminal's ✕ to the tile close", () => {
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    expect(tiles.closeTabInTiles).not.toHaveBeenCalledWith(TEAM, BOARD, SHELL);
   });
 
   it("closes a clean file without asking", async () => {

@@ -7,7 +7,9 @@
  * - The close: a check registered with `registerBeforeClose`, so every tile close (a tab's ✕ or
  *   its unsaved dot, ⌘W, Close Others, a verb) asks before the tab leaves its cell. A dirty file
  *   asks through the scope's `ask` ("Discard"); with no asker it refuses, naming the files and
- *   the fix (`confirm`, a verb's `{discard:true}`). A confirmed close drops the edits' mark.
+ *   the fix (`confirm`, a verb's `{discard:true}`). The check drops no mark: the close drops it
+  once the tab has left its cell (`tile-terminal-close.ts`, the tile keys), so a close that a
+  later check refuses, or that fails, keeps the dot and the keep-alive.
  * - The host's keep-alive: a keep predicate, so a dirty file's body is never evicted, even when
  *   its leaf left the shown tree with no close (a rebased group file, a launch read).
  * - A window move: `isTileDirty` and `subscribeTileDirty` say whether a tile, or any tab its cell
@@ -110,7 +112,7 @@ const fileName = (key: string) => {
 };
 
 /** Lets `tileKeys` close when none has unsaved edits, the person discards them, or the caller
- *  confirmed; a cancel clears the tiles' closing mark. */
+ *  confirmed; a cancel clears the tiles' closing mark. The marks stay until the close lands. */
 const confirmClose: BeforeCloseCheck = async (tileKeys, { ask, confirm }) => {
   const unsaved = [...new Set(tileKeys.flatMap(tabsHeldBy))].filter((k) => dirty.has(k));
   if (unsaved.length === 0) return CLOSED;
@@ -135,8 +137,6 @@ const confirmClose: BeforeCloseCheck = async (tileKeys, { ask, confirm }) => {
       files,
     };
   }
-  for (const key of unsaved) dirty.delete(key);
-  notify();
   return CLOSED;
 };
 

@@ -62,7 +62,7 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
-import { useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
+import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
 import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
@@ -123,7 +123,6 @@ interface BodyKind {
 }
 
 const isHtml = (path: string) => /\.html?$/i.test(path);
-const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
 /** ⌘F pressed inside an HTML file's frame docks find under its tile's bar, as it does outside. */
 const isFindKey = (key: KeyboardEventInit & { key: string }) =>
@@ -249,7 +248,7 @@ function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: Tile
 const KINDS: readonly BodyKind[] = [
   { matches: (key) => isHtml(docRef(key)?.path ?? ""), Body: DocBody, skeleton: docSkeleton },
   {
-    matches: (key) => isMarkdown(docRef(key)?.path ?? ""),
+    matches: (key) => isMarkdownFile(docRef(key)?.path ?? ""),
     Body: MarkdownDocBody,
     skeleton: docSkeleton,
   },

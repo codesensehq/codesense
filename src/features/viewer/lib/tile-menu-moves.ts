@@ -26,6 +26,7 @@ import {
   commitTileLayout,
   focusedTabTileOf,
   focusTileCell,
+  forgetFileTileState,
   openKeyInTiles,
   tileLayoutOf,
   tileNameOf,
@@ -140,7 +141,8 @@ function sideDropOf(
  * Right's own split. The open and the split are one commit, so one layout undo step takes both
  * back. A key already open in the tiles is focused where it is and never copied; with no tile
  * with tabs focused, or a focused tile that takes no more tabs, it opens as any key does
- * (`openKeyInTiles`). False with the flag off or no tile on screen, so today's open runs.
+ * (`openKeyInTiles`). A file opened anew starts clean (`forgetFileTileState`). False with the
+ * flag off or no tile on screen, so today's open runs.
  */
 export function openToTheSide(teamKey: string, key: string): boolean {
   const layout = tileLayoutOf(teamKey);
@@ -150,6 +152,7 @@ export function openToTheSide(teamKey: string, key: string): boolean {
   const cell = open ? null : focusedTabTileOf(teamKey);
   const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
   if (!drop) return openKeyInTiles(teamKey, key);
+  forgetFileTileState(key);
   if (!commitTileLayout(teamKey, drop.layout, { gesture: "docTile.openSide" })) return false;
   focusTileCell(teamKey, drop.cell);
   return true;
