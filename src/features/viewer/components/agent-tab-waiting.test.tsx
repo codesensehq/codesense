@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { act, render, renderHook, screen } from "@testing-library/react";
+import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -11,16 +12,23 @@ vi.mock("@/features/dashboard/lib/live-hub", () => ({
 }));
 
 import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
-import { useWaitingTabMarks } from "./agent-tab-waiting";
-import { TileTabBar } from "./tile-tab-bar";
-import type { TileTabsView } from "./tile-tab-frame";
+import { useWaitingTabMark } from "./agent-tab-waiting";
+import { TileTabFrame, TileTabsContext, type TileTabsView } from "./tile-tab-frame";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
 const DEV = "agent:acme:default/dev";
-
+const QA = "agent:acme:default/qa";
 const SHELL = "term-1";
-const cells: CellTabsMap = new Map([["c1", { keys: [SHELL, DEV], active: SHELL }]]);
-const view = { cells, describe: (key: string) => tabFaceOfKey(key) } as unknown as TileTabsView;
+const cells: CellTabsMap = new Map([
+  ["c1", { keys: [SHELL, DEV], active: SHELL }],
+  ["c2", { keys: [QA], active: QA }],
+]);
+const view: TileTabsView = {
+  cells,
+  describe: (key) => tabFaceOfKey(key),
+  onSelect: vi.fn(),
+  onClose: vi.fn(),
+};
 const row = (name: string, sessionId: string) =>
   ({
     handle: `_worker/acme/default/${name}`,
@@ -43,39 +51,49 @@ beforeEach(() => {
 });
 
 describe("a waiting agent's tab mark", () => {
-  it("marks the tab of an agent that waits on you, and only that tab", () => {
-    const { result } = renderHook(() => useWaitingTabMarks(view, cells));
-    expect(result.current).toBe(view);
+  it("marks the face of an agent that waits on you, and only that face", () => {
+    const { result } = renderHook(() => useWaitingTabMark(cells.get("c1")!.keys));
+    const face = tabFaceOfKey(DEV);
+    expect(result.current(face)).toBe(face);
     waitOn("s-dev");
-    expect(result.current.describe(DEV)).toMatchObject({ key: DEV, name: "dev", waiting: true });
-    expect(result.current.describe(SHELL).waiting).toBeUndefined();
-    waitOn();
-    expect(result.current).toBe(view);
+    expect(result.current(face)).toMatchObject({ key: DEV, name: "dev", waiting: true });
+    expect(result.current(tabFaceOfKey(SHELL)).waiting).toBeUndefined();
   });
 
-  it("an item about an agent no tab holds hands the bars the same view", () => {
-    const { result } = renderHook(() => useWaitingTabMarks(view, cells));
-    waitOn("s-dev");
-    const marked = result.current;
-    waitOn("s-dev", "s-qa");
-    expect(result.current).toBe(marked);
-  });
-
-  it("draws the mark after the name and says it in the tab's name", () => {
-    waitOn("s-dev");
-    const { result } = renderHook(() => useWaitingTabMarks(view, cells));
+  it("per bar: an agent's waiting commits only the frame whose bar holds it, and no body", () => {
+    const commits = { c1: 0, c2: 0 };
+    const bodyRendered = vi.fn();
+    const Body = ({ cell }: { cell: "c1" | "c2" }) => {
+      bodyRendered(cell);
+      return <div data-testid={`body-${cell}`} />;
+    };
     render(
-      <TileTabBar
-        tabs={[SHELL, DEV].map((k) => result.current.describe(k))}
-        activeKey={SHELL}
-        onSelect={vi.fn()}
-        onClose={vi.fn()}
-      />,
+      <TileTabsContext.Provider value={view}>
+        <Profiler id="tile:c1" onRender={() => (commits.c1 += 1)}>
+          <TileTabFrame tileKey={SHELL}>
+            <Body cell="c1" />
+          </TileTabFrame>
+        </Profiler>
+        <Profiler id="tile:c2" onRender={() => (commits.c2 += 1)}>
+          <TileTabFrame tileKey={QA}>
+            <Body cell="c2" />
+          </TileTabFrame>
+        </Profiler>
+      </TileTabsContext.Provider>,
     );
-    const tab = screen.getByRole("tab", { name: "default/dev · acme, waiting for you" });
+    const qaBody = screen.getByTestId("body-c2");
+    commits.c1 = commits.c2 = 0;
+    bodyRendered.mockClear();
+    waitOn("s-qa");
+    expect(commits).toEqual({ c1: 0, c2: 1 });
+    expect(bodyRendered).not.toHaveBeenCalled();
+    expect(screen.getByTestId("body-c2")).toBe(qaBody);
+    const frame = qaBody.closest("[data-tile-frame]") as HTMLElement;
+    const tab = within(frame).getByRole("tab", { name: "default/qa · acme, waiting for you" });
     expect(tab.querySelector("[data-tile-tab-waiting]")).not.toBeNull();
-    expect(
-      screen.getByRole("tab", { name: SHELL }).querySelector("[data-tile-tab-waiting]"),
-    ).toBeNull();
+    // An item about an agent neither bar holds commits nothing.
+    commits.c1 = commits.c2 = 0;
+    waitOn("s-qa", "s-ux");
+    expect(commits).toEqual({ c1: 0, c2: 0 });
   });
 });

@@ -100,14 +100,18 @@ describe("what an agent waits on", () => {
     expect(result.current).toEqual([QA]);
   });
 
-  it("watches the set once however many read it, and lets it go with the last", () => {
+  it("watches the set once however many read it, and forgets it with the last", () => {
     const a = renderHook(() => useAgentWaiting("s-dev"));
     const b = renderHook(() => useKeepWaitingAgents());
     expect(hub.watchers).toBe(1);
+    push([{ id: "a", kind: "merge", session: "s-dev" }]);
     a.unmount();
     expect(hub.watchers).toBe(1);
+    expect(useAgentWaitingStore.getState().bySession.size).toBe(1);
     b.unmount();
     expect(hub.watchers).toBe(0);
+    // Unwatched, the set would go stale: it is forgotten.
+    expect(useAgentWaitingStore.getState().bySession.size).toBe(0);
   });
 });
 

@@ -265,9 +265,15 @@ describe("an agent tile's states", () => {
     expect(stop()).toBeNull();
     unmount();
     seen.status["sid-dev"] = "running";
+    seed(running, LIVE);
+    const local = body();
+    // The same agent on this Mac with a turn running offers it, so the cases below can fail.
+    expect(stop()).not.toBeNull();
+    local.unmount();
     seed(running, { ...LIVE, machineId: "far-mac" });
-    body().unmount();
+    const remote = body();
     expect(stop()).toBeNull();
+    remote.unmount();
     seed(running, { ...LIVE, agentRevision: null, detected: undefined });
     body();
     expect(stop()).toBeNull();
@@ -355,18 +361,35 @@ describe("an agent tile's states", () => {
           <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
         </TileSizeClassContext.Provider>,
       );
-    const form = () => term().parentElement!.dataset.tileForm;
+    const tree = (width: number, height: number) => (
+      <TileSizeClassContext.Provider value={tileSizeClass({ width, height })}>
+        <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+      </TileSizeClassContext.Provider>
+    );
 
     it.each([
-      [250, 600, "narrow"],
-      [319, 600, "narrow"],
+      [250, 600, undefined],
+      [319, 600, undefined],
       [320, 600, undefined],
-      [600, 359, "short"],
+      [600, 359, "3"],
       [600, 360, undefined],
-    ])("at %i × %i px it is drawn %s", (width, height, expected) => {
+    ])("at %i × %i px its chat keeps %s of its newest messages", (width, height, kept) => {
       seed(running, LIVE);
       at(width, height);
-      expect(form()).toBe(expected);
+      // Narrow, the agent keeps its whole chat; its Chat | CLI sits in the tile's one bar.
+      expect(term().dataset.last).toBe(kept);
+    });
+
+    it("going full → short → narrow keeps the pane's node: no remount, only its chat's state", () => {
+      seed(running, LIVE);
+      const view = render(tree(600, 600));
+      const node = term();
+      view.rerender(tree(600, 359));
+      expect(term()).toBe(node);
+      expect(term().dataset.last).toBe("3");
+      view.rerender(tree(250, 600));
+      expect(term()).toBe(node);
+      expect(term().dataset.last).toBeUndefined();
     });
 
     it("the short form's chat keeps the last three messages and its composer; a full tile keeps all", () => {

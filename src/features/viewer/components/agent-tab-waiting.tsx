@@ -5,14 +5,10 @@
  * of its tabs keeps a waiting one among them (`tile-tab-bar.tsx`), so its faces-only form still
  * shows it.
  */
-import { useMemo } from "react";
-
-import { tileKindOf } from "@/shared/tiling/tile-kinds";
-import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
+import { useCallback } from "react";
 
 import { useWaitingAgentKeys } from "../lib/agent-waiting";
 import type { TileTab } from "./tile-tab-bar";
-import type { TileTabsView } from "./tile-tab-frame";
 
 const waitingMark = (
   <span
@@ -29,23 +25,12 @@ function waitingTabFace(face: TileTab): TileTab {
   return { ...face, waiting: true, badge: waitingMark };
 }
 
-/** `view` with its waiting agents' tabs marked. The same view while none waits; a new one only
- *  when which tabs wait changes, so an item about an agent no tab holds redraws no bar. */
-export function useWaitingTabMarks(view: TileTabsView, cells: CellTabsMap): TileTabsView {
-  const agents = useMemo(
-    () => [...cells.values()].flatMap(({ keys }) => keys.filter((k) => tileKindOf(k) === "agent")),
-    [cells],
+/** Marks the faces of `keys` (one bar's tabs) whose agent waits on the person. Read per bar, so
+ *  an agent's waiting redraws only the bars that hold its tab, and never a body. */
+export function useWaitingTabMark(keys: readonly string[]): (face: TileTab) => TileTab {
+  const waiting = useWaitingAgentKeys(keys);
+  return useCallback(
+    (face: TileTab) => (waiting.includes(face.key) ? waitingTabFace(face) : face),
+    [waiting],
   );
-  const waiting = useWaitingAgentKeys(agents);
-  return useMemo(() => {
-    if (waiting.length === 0) return view;
-    const marked = new Set(waiting);
-    return {
-      ...view,
-      describe: (key) => {
-        const face = view.describe(key);
-        return marked.has(key) ? waitingTabFace(face) : face;
-      },
-    };
-  }, [view, waiting]);
 }

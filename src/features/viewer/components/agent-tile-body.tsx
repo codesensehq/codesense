@@ -17,11 +17,14 @@
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
+import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
+import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
@@ -33,13 +36,14 @@ import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
 
 import { useCliRepoPath } from "../hooks/use-cli-repo-path";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
+import { useSessionAiStatus } from "../lib/cli-workspace/store/terminal-tab-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
+import { agentKeyOfRevision } from "../lib/agent-rows";
 import { useAgentWaiting, useKeepWaitingAgents, waitingLine } from "../lib/agent-waiting";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { AgentRunOutputBody } from "./agent-result-panel";
-import { useAgentTileInterrupt } from "./agent-tile-interrupt";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
 /** How many of its newest messages a short agent tile's chat keeps. */
@@ -63,6 +67,44 @@ export function useAgentRowFields<T>(
   return useAgentListProjectionStore(
     useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
   );
+}
+
+/**
+ * The agent tile `tileKey`'s Interrupt, or null while it offers none: ■ in its composer, Esc
+ * there and ⋯ Interrupt all run it, through the one interrupt path (`interruptAgent`). Offered
+ * only while `hasInterrupt` holds (a live agent on this Mac whose CLI has an interrupt key, so
+ * never a headless one), a turn is running, and the agent is not `waiting` on the person, who
+ * gets Send instead. It stops the turn and never ends the agent. Its identity holds while it
+ * stays offered, so a holder does not render again.
+ */
+export function useAgentTileInterrupt(tileKey: string, waiting: boolean): (() => void) | null {
+  const row = useAgentRowFields(tileKey, (r) =>
+    r
+      ? {
+          kind: r.kind,
+          sessionId: r.sessionId,
+          alive: r.alive,
+          hasAgent: r.hasAgent,
+          machineId: r.machineId,
+          agentKey: agentKeyOfRevision(r.agentRevision),
+          cli: r.detected?.cli ?? null,
+        }
+      : null,
+  );
+  const agentKey = row?.agentKey ?? null;
+  const defined = useAllAgentRowsStore(
+    (s) => s.rows?.find((agent) => agent.key === agentKey)?.runtime,
+  );
+  // No Claude fallback, as the agents list's Interrupt: an unknown runtime has no interrupt key.
+  const runtime = row ? (defined ?? namedRuntimeOf(agentKey, row.cli)) : undefined;
+  const status = useSessionAiStatus(row?.sessionId ?? "");
+  const turn = status === "running" || status === "thinking";
+  const offered = !!row && !!runtime && hasInterrupt(row, runtime) && turn && !waiting;
+  const interrupt = useCallback(() => {
+    const listed = agentRowOfKey(tileKey);
+    if (listed && runtime) interruptAgent(listed, runtime);
+  }, [tileKey, runtime]);
+  return offered ? interrupt : null;
 }
 
 /** The running session of the agent `tileKey` names, or "" (exited, unknown, not read). */
@@ -101,11 +143,11 @@ export function AgentTileBody({
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
   const [focusWithin, setFocusWithin] = useState(false);
-  const size = useTileSizeClass();
+  const { short } = useTileSizeClass();
   const waiting = useAgentWaiting(tabId);
   const waitingText = waiting ? waitingLine(waiting) : null;
   const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
-  const lastMessages = size.short ? SHORT_TILE_MESSAGES : null;
+  const lastMessages = short ? SHORT_TILE_MESSAGES : null;
   const chatState = useMemo(
     () => ({ interrupt, waiting: waitingText, lastMessages }),
     [interrupt, waitingText, lastMessages],
@@ -126,7 +168,6 @@ export function AgentTileBody({
     <div
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
-      data-tile-form={size.xs ? "narrow" : size.short ? "short" : undefined}
       data-waiting={waiting ? "true" : undefined}
       className="flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}

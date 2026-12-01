@@ -354,24 +354,37 @@ describe("TileTabBar in a narrow tile", () => {
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-4.md"]);
   });
 
-  it("keeps a waiting agent's tab among the tabs it draws, with its mark, before the others", () => {
+  it.each([250, 300])(
+    "at %i px keeps a waiting agent's tab in view beside the active one, past what fits",
+    (width) => {
+      const waiting: TileTab = {
+        key: "agent:acme:core/dev",
+        kind: "agent",
+        name: "dev",
+        waiting: true,
+      };
+      narrow(width, { tabs: [tab(1), tab(2), tab(3), waiting] });
+      expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
+        "docs/plans/tab-1.md",
+        "dev, waiting for you",
+      ]);
+      expect(screen.getByRole("button", { name: "2 more tabs" })).toBeInTheDocument();
+    },
+  );
+
+  it("at 420 px a waiting tab takes a slot ahead of the other tabs", () => {
     const waiting: TileTab = {
       key: "agent:acme:core/dev",
       kind: "agent",
       name: "dev",
       waiting: true,
     };
-    const tabs = [tab(1), tab(2), tab(3), waiting];
-    const { unmount } = narrow(300, { tabs });
-    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-1.md"]);
-    unmount();
-    narrow(420, { tabs });
+    narrow(420, { tabs: [tab(1), tab(2), tab(3), waiting] });
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
       "docs/plans/tab-1.md",
       "docs/plans/tab-2.md",
       "dev, waiting for you",
     ]);
-    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
   });
 
   it("+N lists the folded tabs and picks one through onSelect", async () => {

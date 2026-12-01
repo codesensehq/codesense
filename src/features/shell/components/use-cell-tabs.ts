@@ -5,8 +5,7 @@
  * not the viewer's.
  *
  * A tab's face names its team when it is not the team on screen, and an HTML file's carries the
- * unread badge its frame reports (`DocBadgeContext`). A waiting agent's carries its mark
- * (`agent-tab-waiting.tsx`). Each kind's controls, identity and ⋯ items
+ * unread badge its frame reports (`DocBadgeContext`). Each kind's controls, identity and ⋯ items
  * come from `cell-tab-parts.tsx`. A shell's or an agent's tab shows its label and renames it in
  * place (`tile-tab-rename.ts`). + New tab asks for its tile's menu (`tile-new-tab-request.ts`), the
  * same request ⌥⇧⌘N makes, and the tile's bar opens it.
@@ -15,7 +14,6 @@ import { createContext, useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
-import { useWaitingTabMarks } from "@/features/viewer/components/agent-tab-waiting";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
@@ -164,8 +162,7 @@ export function useCellTabs(teamKey: string | null): {
     }),
     [cells, setCells, badges, labels, orgSlug, teamName, teamKey, onNewTabRequest],
   );
-  const marked = useWaitingTabMarks(view, cells);
-  return { view: marked, reportBadge };
+  return { view, reportBadge };
 }
 
 const sameBadge = (a: DocBadge | undefined, b: DocBadge) =>

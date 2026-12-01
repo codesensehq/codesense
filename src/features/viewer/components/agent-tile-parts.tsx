@@ -45,8 +45,12 @@ import {
 } from "../stores/agent-tile-view";
 import { OFFLINE_STOP_REASON, useAgentStop } from "./agent-stop-dialog";
 import { openAgentResult } from "./agent-result-panel";
-import { agentRowOfKey, useAgentRowFields, useRunningSessionOfAgentKey } from "./agent-tile-body";
-import { useAgentTileInterrupt } from "./agent-tile-interrupt";
+import {
+  agentRowOfKey,
+  useAgentRowFields,
+  useAgentTileInterrupt,
+  useRunningSessionOfAgentKey,
+} from "./agent-tile-body";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 
 /** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile.

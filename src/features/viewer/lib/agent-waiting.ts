@@ -60,6 +60,8 @@ function watch() {
     if (--watchers === 0) {
       stop?.();
       stop = null;
+      // Unwatched, the set goes stale: forget it, so no reader acts on an old snapshot.
+      useAgentWaitingStore.setState({ bySession: new Map() });
     }
   };
 }

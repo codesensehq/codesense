@@ -150,16 +150,16 @@ const PLUS =
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
-/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
- *  first others, in bar order; and the rest, for +N. */
+/** The tabs drawn in a bar that fits `fits`: the active one and every waiting one, even past
+ *  what fits, then the first others in the room left, in bar order; and the rest, for +N. */
 function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
   if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const first = [
-    ...tabs.filter((t) => t.key === activeKey),
-    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
-    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
-  ];
-  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
+  const kept = tabs.filter((t) => t.key === activeKey || t.waiting);
+  const others = tabs.filter((t) => t.key !== activeKey && !t.waiting);
+  const keep = new Set(
+    [...kept, ...others.slice(0, Math.max(0, fits - kept.length))].map((t) => t.key),
+  );
+  if (keep.size === 0 && tabs.length > 0) keep.add(tabs[0].key);
   return {
     shown: tabs.filter((t) => keep.has(t.key)),
     folded: tabs.filter((t) => !keep.has(t.key)),
