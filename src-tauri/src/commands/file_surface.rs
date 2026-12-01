@@ -624,40 +624,85 @@ pub(crate) async fn access_for<R: tauri::Runtime>(
     ))
 }
 
-pub(crate) fn row(path: &Path) -> Result<Value, String> {
-    let meta = std::fs::metadata(path).map_err(|_| NOT_FOUND)?;
-    let mut kind = if meta.is_dir() { "dir" } else { "file" };
-    let mut story_meta = json!({});
-    if !meta.is_dir() {
-        use std::io::Read;
-        if let Some(format) = path
-            .extension()
-            .and_then(|e| e.to_str())
-            .and_then(super::pipeline_format::detect_format)
-        {
-            let mut header = Vec::new();
-            #[cfg(any(test, feature = "bench-support"))]
-            ROW_READS.set(ROW_READS.get() + 1);
-            if std::fs::File::open(path)
-                .and_then(|f| f.take(65536).read_to_end(&mut header))
-                .is_ok()
-            {
-                let fields =
-                    super::pipeline_format::extract_meta(format, &String::from_utf8_lossy(&header));
-                story_meta = json!({"storyId":fields.story_id,"title":super::pipeline_format::extract_meta_title(format, &String::from_utf8_lossy(&header)).or_else(|| super::pipeline_format::extract_title(format, &String::from_utf8_lossy(&header))),"status":fields.status});
-                if fields.document_type.as_deref() == Some("epic") {
-                    kind = "epic";
-                } else if fields.story_id.is_some() {
-                    kind = "story";
-                }
-            }
+/// What a row shows from an md/html file's head: everything but its size and mtime.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RowMeta {
+    kind: RowKind,
+    story_id: Option<String>,
+    title: Option<String>,
+    status: Option<String>,
+}
+
+/// A doc row's `kind`, from its head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RowKind {
+    File,
+    Story,
+    Epic,
+}
+
+impl RowKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::File => "file",
+            Self::Story => "story",
+            Self::Epic => "epic",
         }
     }
+}
+
+/// Read `path`'s head as `format`. `None` when it can't be opened or read.
+fn read_row_meta(
+    path: &Path,
+    format: super::pipeline_format::PipelineFileFormat,
+) -> Option<RowMeta> {
+    use super::pipeline_format::{extract_meta, extract_meta_title, extract_title};
+    use std::io::Read;
+    let mut header = Vec::new();
+    #[cfg(any(test, feature = "bench-support"))]
+    ROW_READS.set(ROW_READS.get() + 1);
+    std::fs::File::open(path)
+        .and_then(|f| f.take(65536).read_to_end(&mut header))
+        .ok()?;
+    let text = String::from_utf8_lossy(&header);
+    let fields = extract_meta(format, &text);
+    let kind = if fields.document_type.as_deref() == Some("epic") {
+        RowKind::Epic
+    } else if fields.story_id.is_some() {
+        RowKind::Story
+    } else {
+        RowKind::File
+    };
+    Some(RowMeta {
+        kind,
+        title: extract_meta_title(format, &text).or_else(|| extract_title(format, &text)),
+        story_id: fields.story_id,
+        status: fields.status,
+    })
+}
+
+pub(crate) fn row(path: &Path) -> Result<Value, String> {
+    let meta = std::fs::metadata(path).map_err(|_| NOT_FOUND)?;
+    let head = if meta.is_dir() {
+        None
+    } else {
+        path.extension()
+            .and_then(|e| e.to_str())
+            .and_then(super::pipeline_format::detect_format)
+            .and_then(|format| read_row_meta(path, format))
+    };
+    let kind = if meta.is_dir() {
+        "dir"
+    } else {
+        head.as_ref()
+            .map_or("file", |head| RowKind::as_str(head.kind))
+    };
     let mut value = json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"kind":kind,"size":(!meta.is_dir()).then_some(meta.len()),"mtime":(!meta.is_dir()).then(||meta.modified().ok()).flatten().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_millis() as u64)});
-    value
-        .as_object_mut()
-        .unwrap()
-        .extend(story_meta.as_object().unwrap().clone());
+    if let Some(head) = head {
+        value["storyId"] = json!(head.story_id);
+        value["title"] = json!(head.title);
+        value["status"] = json!(head.status);
+    }
     Ok(value)
 }
 
