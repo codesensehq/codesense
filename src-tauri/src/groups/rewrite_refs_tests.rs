@@ -655,17 +655,27 @@ fn a_team_rename_reads_path_refs_only_under_the_orgs_folder() {
     }
 }
 
-/// A rename that rewrote pins tells every window, naming the org, so each reloads its pins.
+/// A rename that rewrote pins tells every window, naming the org, so each reloads its pins; a
+/// rename that rewrote none tells no window.
 #[test]
 fn a_pins_rewrite_is_published_with_its_org() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    s.set_window_pins("main", vec!["agent:acme:old/lead".into()])
+        .unwrap();
     let app = tauri::test::mock_app();
     let (send, receive) = std::sync::mpsc::channel();
     tauri::Listener::listen(app.handle(), PINS_CHANGED_EVENT, move |e| {
         let _ = send.send(serde_json::from_str::<serde_json::Value>(e.payload()).unwrap());
     });
-    publish_pins(app.handle(), ORG);
-    let payload = receive
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .unwrap();
-    assert_eq!(payload, serde_json::json!({ "org": ORG }));
+    let wait = std::time::Duration::from_secs(3);
+
+    assert!(rewrite_and_publish(app.handle(), &s, &team("old", "new")).unwrap());
+    assert_eq!(
+        receive.recv_timeout(wait).unwrap(),
+        serde_json::json!({ "org": ORG })
+    );
+
+    assert!(rewrite_and_publish(app.handle(), &s, &team("old", "new")).unwrap());
+    assert!(receive.recv_timeout(wait).is_err());
 }

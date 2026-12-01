@@ -303,21 +303,8 @@ async fn follow<R: tauri::Runtime>(
     let result = crate::commands::async_helpers::await_blocking("rewrite_refs", move || {
         for org in orgs {
             let store = super::commands::store_for(&app, tiles, &org)?;
-            let done = match GroupStore::rewrite_refs(&store, &rewrite) {
-                Ok(done) => done,
-                Err(StoreError::TilesOff) => return Ok(()),
-                Err(error) => return Err(ToString::to_string(&error)),
-            };
-            for (id, why) in &done.skipped {
-                log::warn!(target: "group_store", "a rename left the group {id} as it was: {why}");
-            }
-            for (id, _) in &done.files {
-                if let Err(e) = crate::live_hub::groups::publish_change(&app, &store, id) {
-                    log::warn!(target: "group_store", "could not publish a group change: {e}");
-                }
-            }
-            if done.pins {
-                publish_pins(&app, &org);
+            if !rewrite_and_publish(&app, &store, &rewrite)? {
+                return Ok(());
             }
         }
         Ok(())
@@ -326,6 +313,32 @@ async fn follow<R: tauri::Runtime>(
     if let Err(error) = result {
         log::warn!(target: "group_store", "a rename's group files were not rewritten: {error}");
     }
+}
+
+/// Runs `rewrite` on `store`, then publishes each group it wrote and, once, its pins when it
+/// rewrote any. `Ok(false)` with the tiles flag off: no store is rewritten then.
+fn rewrite_and_publish<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    store: &GroupStore,
+    rewrite: &RefRewrite,
+) -> Result<bool, String> {
+    let done = match GroupStore::rewrite_refs(store, rewrite) {
+        Ok(done) => done,
+        Err(StoreError::TilesOff) => return Ok(false),
+        Err(error) => return Err(ToString::to_string(&error)),
+    };
+    for (id, why) in &done.skipped {
+        log::warn!(target: "group_store", "a rename left the group {id} as it was: {why}");
+    }
+    for (id, _) in &done.files {
+        if let Err(e) = crate::live_hub::groups::publish_change(app, store, id) {
+            log::warn!(target: "group_store", "could not publish a group change: {e}");
+        }
+    }
+    if done.pins {
+        publish_pins(app, GroupStore::org(store));
+    }
+    Ok(true)
 }
 
 /// Tells every window that `org`'s window pins changed, so each window of that org reads its
