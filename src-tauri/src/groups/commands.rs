@@ -180,7 +180,7 @@ fn active_store<R: tauri::Runtime>(
 }
 
 /// The store of the active profile's private layer for the context repo `org`.
-fn store_for<R: tauri::Runtime>(
+pub(super) fn store_for<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
     org: &str,

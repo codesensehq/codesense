@@ -36,6 +36,7 @@
 //!   [`GroupStore::window_pins`] and [`GroupStore::set_window_pins`]. An entry for a window that
 //!   isn't open is kept, and every other key in the file is written back as it was.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -183,12 +184,15 @@ pub struct StoreWrite {
 /// A group's head: its `rev`, its tree, and what closed in it, newest last.
 pub type GroupHeadOf = (u64, Option<SavedNode>, Vec<ClosedEntry>);
 
-/// A write the store placed: its `rev`, its writer and the tile keys its ops touched.
+/// A write the store placed: its `rev`, its writer and the tile keys its ops touched. A rename's
+/// rewrite also records each ref it renamed, old then new, so a person's op on an older base
+/// that names the old ref is rebased onto the new one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub rev: u64,
     pub by: Writer,
     pub keys: Vec<String>,
+    pub renamed: Vec<(String, String)>,
 }
 
 /// A person's rebased op that met an agent's write: the head's `rev`, the person op's
@@ -246,7 +250,7 @@ pub struct GroupStore {
     org: String,
     space: ScratchOrgSpace,
     scratch_root: PathBuf,
-    tiles: bool,
+    pub(super) tiles: bool,
     suppression: Option<crate::content_engine::SuppressionHandle>,
     collision_hook: Option<CollisionHook>,
 }
@@ -414,7 +418,8 @@ impl GroupStore {
 
     /// Runs `write.ops` on the group `id` and writes the tree they leave: the entry for every
     /// writer. At the head `rev` the ops run on the head. On an older `baseRev`, a person's ops
-    /// are rebased onto the head and win; an agent's or the system's write is a
+    /// are rebased onto the head and win, each ref a rename since renamed as that rename wrote
+    /// it; an agent's or the system's write is a
     /// [`StoreError::Conflict`]. A rebased op that can't run is a [`StoreError::Collided`] when an
     /// agent's write since `baseRev` touched one of its tile keys, and a plain conflict otherwise
     /// (or when the store holds no record of every write since `baseRev`). Nothing is written on
@@ -523,22 +528,154 @@ impl GroupStore {
         path: PathBuf,
         plan: impl Fn(&Path, &Head) -> Result<Planned, StoreError>,
     ) -> Result<Planned, StoreError> {
+        let planned = self.transact_if(path, |path, head| Result::map(plan(path, head), Some))?;
+        Option::ok_or_else(planned, || {
+            StoreError::Io("the write planned nothing".into())
+        })
+    }
+
+    /// [`Self::transact`] for a plan that may find nothing to write: `Ok(None)` writes nothing.
+    fn transact_if(
+        &self,
+        path: PathBuf,
+        plan: impl Fn(&Path, &Head) -> Result<Option<Planned>, StoreError>,
+    ) -> Result<Option<Planned>, StoreError> {
         let _write = WRITE
             .lock()
             .map_err(|_| StoreError::Io("the group store is unavailable".into()))?;
         let path = self.checked_path(path)?;
-        plan(&path, &read_head(&path))?;
+        if Option::is_none(&plan(&path, &read_head(&path))?) {
+            return Ok(None);
+        }
         scratch_space::open_group_space(&self.home, &self.principal, &self.org, self.tiles)
             .map_err(|e| StoreError::Io(e.to_string()))?;
         let _folder = self.lock_folder()?;
         let path = self.checked_path(path)?;
-        let planned = plan(&path, &read_head(&path))?;
+        let Some(planned) = plan(&path, &read_head(&path))? else {
+            return Ok(None);
+        };
         match &planned.body {
             Body::File(file) => self.write_json(&path, file)?,
             Body::Tombstone(tombstone) => self.write_json(&path, tombstone)?,
         }
         record(&path, planned.placed.clone());
-        Ok(planned)
+        Ok(Some(planned))
+    }
+
+    /// Maps every tile ref of the group `id`, in its tree and its closed list, through `map`
+    /// (`None` keeps a ref), in one compare-and-set write by `writer` on the head read under the
+    /// lock. A tab that two tiles hold once mapped is dropped from the later one, as a load
+    /// repairs it, and so is a closed tile's later copy of a tab two of its tabs map onto.
+    /// `Ok(None)` when no ref changed or the group is gone; nothing is written then.
+    /// The write is recorded, so a person's write on an older base is rebased across it. It
+    /// doesn't check the tiles flag: its one caller, `rewrite_refs`, does.
+    pub(super) fn map_refs(
+        &self,
+        id: &str,
+        writer: &Writer,
+        map: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Option<Placed>, StoreError> {
+        let path = self.group_file(id)?;
+        let planned = self.transact_if(path, |_, head| {
+            let loaded = match head {
+                Head::Unreadable => return Err(StoreError::Unreadable),
+                Head::Absent | Head::Deleted(_) => return Ok(None),
+                Head::File(loaded) => loaded,
+            };
+            let mut renamed: Vec<(String, String)> = vec![];
+            let mut root: Option<SavedNode> = Option::clone(&loaded.file.root);
+            if let Some(root) = &mut root {
+                map_node_refs(root, map, &mut renamed);
+            }
+            let mut closed: Vec<ClosedEntry> = Vec::clone(&loaded.file.closed);
+            for entry in &mut closed {
+                map_closed_refs(entry, map, &mut renamed);
+            }
+            if Vec::is_empty(&renamed) {
+                return Ok(None);
+            }
+            let mut keys: Vec<String> = vec![];
+            for (_, to) in &renamed {
+                if !<[String]>::contains(&keys, to) {
+                    Vec::push(&mut keys, Clone::clone(to));
+                }
+            }
+            if let Some(root) = &mut root {
+                drop_repeated_tabs(root, &mut vec![]);
+                if let Some(why) = root_problem(root) {
+                    return Err(StoreError::InvalidTree(why));
+                }
+            }
+            for entry in &mut closed {
+                drop_closed_repeats(entry);
+            }
+            Vec::retain(&mut closed, |entry| {
+                Option::is_none(&closed_entry_problem(entry))
+            });
+            let rev = next_rev(loaded.file.rev)?;
+            Ok(Some(Planned {
+                rev,
+                body: Body::File(GroupFile {
+                    version: VERSION,
+                    owner: loaded.file.owner,
+                    rev,
+                    root,
+                    closed,
+                }),
+                placed: Some(Placed {
+                    rev,
+                    by: Writer::clone(writer),
+                    keys,
+                    renamed,
+                }),
+            }))
+        })?;
+        Ok(Option::and_then(planned, |planned| planned.placed))
+    }
+
+    /// Maps every window's pins through `map` (`None` keeps a pin), in one write of the pins
+    /// file. A pin the leaf-id grammar refuses once mapped keeps its old ref, and a pin that maps
+    /// onto one the window already holds is dropped. `Ok(false)` when no pin changed or there is
+    /// no pins file; nothing is written then. Like [`Self::map_refs`], it leaves the tiles flag
+    /// to its caller.
+    pub(super) fn map_pins(
+        &self,
+        map: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<bool, StoreError> {
+        let _write = Result::map_err(Mutex::lock(&WRITE), |_| {
+            StoreError::Io("the group store is unavailable".into())
+        })?;
+        let path = self.index_file()?;
+        if Result::is_err(&std::fs::symlink_metadata(&path)) {
+            return Ok(false);
+        }
+        let _folder = self.lock_folder()?;
+        let path = self.index_file()?;
+        let mut index = read_index(&path)?;
+        let mut changed = false;
+        for entry in BTreeMap::values_mut(&mut index.windows) {
+            let mut pins: Vec<String> = vec![];
+            for pin in std::mem::take(&mut entry.pins) {
+                let pin = match map(&pin) {
+                    Some(to) if Result::is_ok(&tile_key(&to, Layer::Private)) => {
+                        changed = true;
+                        to
+                    }
+                    _ => pin,
+                };
+                if <[String]>::contains(&pins, &pin) {
+                    changed = true;
+                } else {
+                    Vec::push(&mut pins, pin);
+                }
+            }
+            entry.pins = pins;
+        }
+        if !changed {
+            return Ok(false);
+        }
+        self.write_json(&path, &index)?;
+        Ok(true)
     }
 
     /// The group folder's lock file, opened without following a link and locked: held while a
@@ -692,27 +829,44 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             loaded.file.closed.clone(),
         ),
     };
-    if let Some(why) = write.ops.iter().find_map(closed_op_problem) {
+    // A person's write on an older base runs renamed across the renames since, and is checked
+    // as it will run.
+    let since = if write.base_rev < head_rev && matches!(write.writer, Writer::Person { .. }) {
+        placed_since(path, write.base_rev, head_rev)
+    } else {
+        None
+    };
+    let ops: Cow<'_, [KitOp]> = match &since {
+        Some(since)
+            if Iterator::any(&mut <[Placed]>::iter(since), |placed| {
+                !Vec::is_empty(&placed.renamed)
+            }) =>
+        {
+            Cow::Owned(Iterator::collect(Iterator::map(
+                <[KitOp]>::iter(&write.ops),
+                |op| renamed_op(op, since),
+            )))
+        }
+        _ => Cow::Borrowed(Vec::as_slice(&write.ops)),
+    };
+    if let Some(why) = Iterator::find_map(&mut <[KitOp]>::iter(&ops), closed_op_problem) {
         return Err(StoreError::InvalidOp(why));
     }
     let stale = StoreError::Conflict {
         current_revision: head_rev,
     };
     let (root, closed, keys) = if write.base_rev == head_rev {
-        run(root, closed, &write.ops).map_err(|failed| {
+        run(root, closed, &ops).map_err(|failed| {
             StoreError::InvalidOp(format!(
                 "an op can't run on the group: {}",
                 failed.keys.join(", ")
             ))
         })?
     } else {
-        if write.base_rev > head_rev || !matches!(write.writer, Writer::Person { .. }) {
-            return Err(stale);
-        }
-        let Some(since) = placed_since(path, write.base_rev, head_rev) else {
+        let Some(since) = since else {
             return Err(stale);
         };
-        match run(root, closed, &write.ops) {
+        match run(root, closed, &ops) {
             Ok(done) => done,
             Err(failed) => {
                 let agent_keys: BTreeSet<&str> = since
@@ -762,8 +916,166 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             rev,
             by: write.writer.clone(),
             keys,
+            renamed: vec![],
         }),
     })
+}
+
+/// `node` with each ref mapped through `map`, each (old, new) pair pushed to `renamed` once.
+fn map_node_refs(
+    node: &mut SavedNode,
+    map: &dyn Fn(&str) -> Option<String>,
+    renamed: &mut Vec<(String, String)>,
+) {
+    match node {
+        SavedNode::Leaf {
+            id,
+            workspace_id,
+            tabs,
+            active,
+        } => {
+            map_ref(id, map, renamed);
+            map_ref(workspace_id, map, renamed);
+            for tab in <[String]>::iter_mut(tabs) {
+                map_ref(tab, map, renamed);
+            }
+            if !str::is_empty(active) {
+                map_ref(active, map, renamed);
+            }
+        }
+        SavedNode::Split { children, .. } => {
+            for child in children {
+                map_node_refs(child, map, renamed);
+            }
+        }
+    }
+}
+
+/// A closed entry with each ref mapped through `map`, as [`map_node_refs`] maps a tree.
+fn map_closed_refs(
+    entry: &mut ClosedEntry,
+    map: &dyn Fn(&str) -> Option<String>,
+    renamed: &mut Vec<(String, String)>,
+) {
+    match entry {
+        ClosedEntry::Tile {
+            tile_key,
+            tabs,
+            active,
+            ..
+        } => {
+            map_ref(tile_key, map, renamed);
+            for tab in <[String]>::iter_mut(tabs) {
+                map_ref(tab, map, renamed);
+            }
+            map_ref(active, map, renamed);
+        }
+        ClosedEntry::Tab { tile_key, tab, .. } => {
+            map_ref(tile_key, map, renamed);
+            map_ref(tab, map, renamed);
+        }
+    }
+}
+
+/// Keeps the first of a closed tile's tabs that a rewrite mapped onto the same ref, so the entry
+/// stays valid and reopenable.
+fn drop_closed_repeats(entry: &mut ClosedEntry) {
+    if let ClosedEntry::Tile { tabs, .. } = entry {
+        let mut kept: Vec<String> = vec![];
+        for tab in std::mem::take(tabs) {
+            if !<[String]>::contains(&kept, &tab) {
+                Vec::push(&mut kept, tab);
+            }
+        }
+        *tabs = kept;
+    }
+}
+
+/// `leaf` replaced by what `map` maps it to, when that is a ref the leaf-id grammar admits.
+fn map_ref(
+    leaf: &mut String,
+    map: &dyn Fn(&str) -> Option<String>,
+    renamed: &mut Vec<(String, String)>,
+) {
+    let Some(to) = map(leaf) else {
+        return;
+    };
+    if to == *leaf || Option::is_some(&leaf_ref_problem(&to, Layer::Private)) {
+        return;
+    }
+    let pair = (std::mem::replace(leaf, Clone::clone(&to)), to);
+    if !<[(String, String)]>::contains(renamed, &pair) {
+        Vec::push(renamed, pair);
+    }
+}
+
+/// `op` with each ref a rename in `since` wrote renamed, rename by rename in order, so a chain
+/// of renames (a to b, then b to c) reaches its last ref. A closed tile's tabs renamed onto one
+/// keep the first, as [`GroupStore::map_refs`] stored the entry, so a forget or a reopen still
+/// matches it.
+fn renamed_op(op: &KitOp, since: &[Placed]) -> KitOp {
+    let mut op = Clone::clone(op);
+    for placed in since {
+        for named in op_refs_mut(&mut op) {
+            let found = Iterator::find(&mut <[(String, String)]>::iter(&placed.renamed), |pair| {
+                pair.0 == *named
+            });
+            if let Some((_, new)) = found {
+                *named = Clone::clone(new);
+            }
+        }
+    }
+    if let KitOp::Remember { entry } | KitOp::Forget { entry } | KitOp::Reopen { entry, .. } =
+        &mut op
+    {
+        drop_closed_repeats(entry);
+    }
+    op
+}
+
+/// Every ref `op` names, its closed entry's included: what a rename renames in a person's op
+/// rebased across it. It isn't [`touched_keys`], which reads the tree for a resize or an
+/// even-out and leaves a closed entry's refs out.
+fn op_refs_mut(op: &mut KitOp) -> Vec<&mut String> {
+    match op {
+        KitOp::Place { leaf_id }
+        | KitOp::Close { leaf_id }
+        | KitOp::CloseToNeighbour { leaf_id }
+        | KitOp::Pin { leaf_id }
+        | KitOp::Unpin { leaf_id } => vec![leaf_id],
+        KitOp::SplitAt {
+            target_leaf_id,
+            leaf_id,
+            ..
+        } => vec![target_leaf_id, leaf_id],
+        KitOp::Move { leaf_id, target } => vec![leaf_id, &mut target.leaf_id],
+        KitOp::Swap { a, b } => vec![a, b],
+        KitOp::Replace { from, to } => vec![from, to],
+        KitOp::Remember { entry } | KitOp::Forget { entry } => entry_refs_mut(entry),
+        KitOp::Reopen { entry, leaf_id } => {
+            let mut refs = entry_refs_mut(entry);
+            Vec::push(&mut refs, leaf_id);
+            refs
+        }
+        KitOp::Resize { .. } | KitOp::EvenOut { .. } => vec![],
+    }
+}
+
+/// Every ref a closed entry names.
+fn entry_refs_mut(entry: &mut ClosedEntry) -> Vec<&mut String> {
+    match entry {
+        ClosedEntry::Tile {
+            tile_key,
+            tabs,
+            active,
+            ..
+        } => {
+            let mut refs = vec![tile_key, active];
+            Extend::extend(&mut refs, <[String]>::iter_mut(tabs));
+            refs
+        }
+        ClosedEntry::Tab { tile_key, tab, .. } => vec![tile_key, tab],
+    }
 }
 
 /// What a write's tree, closed list and tile keys are.
