@@ -142,10 +142,11 @@ describe("an agent tile's body", () => {
     expect(seen.terminal).toHaveBeenCalledTimes(renders);
   });
 
-  it("over an exited or an unknown agent renders nothing", () => {
+  it("over an exited agent shows its ended placeholder, and over an unknown one nothing", () => {
     seed(exited);
-    const { container, unmount } = body();
-    expect(container.textContent).toBe("");
+    const { unmount } = body();
+    expect(screen.getByTestId("ended-agent-placeholder")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     expect(seen.terminal).not.toHaveBeenCalled();
     unmount();
     seed(null);
