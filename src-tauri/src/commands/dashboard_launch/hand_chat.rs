@@ -14,6 +14,7 @@ use tauri::Manager;
 
 use super::{await_blocking, chat_name_of, chat_workspace_for_entry, DashboardLaunchState};
 use crate::commands::pty_backend::Liveness;
+use crate::commands::workspace_chat::WorkspaceChatStore;
 
 /// How long a member's tab may go without an MCP connection before the member leaves: a
 /// `/mcp` reconnect inside it is neither a leave nor a join.
@@ -41,13 +42,13 @@ impl HandChat {
     pub(crate) fn tag_value(&self) -> Option<String> {
         match self {
             HandChat::None => None,
-            state => serde_json::to_string(state).ok(),
+            state => Result::ok(serde_json::to_string(state)),
         }
     }
 
     pub(crate) fn from_tag(value: Option<&str>) -> Self {
         value
-            .and_then(|value| serde_json::from_str(value).ok())
+            .and_then(|value| Result::ok(serde_json::from_str(value)))
             .unwrap_or_default()
     }
 }
@@ -121,7 +122,7 @@ impl DashboardLaunchState {
             .filter(|(other, e)| {
                 **other != handle && (e.session_id.is_some() || e.remote_shell.is_some())
             })
-            .filter(|(_, e)| chat_workspace_for_entry(e).as_deref() == Some(workspace.as_str()))
+            .filter(|(_, e)| chat_workspace_for_entry(e).as_deref() == Some(&workspace[..]))
             .map(|(other, e)| chat_name_of(other, e).to_lowercase())
             .collect();
         let name = lowest_free_name(label, &taken);
@@ -191,9 +192,8 @@ impl DashboardLaunchState {
 /// `label`, or `"label N"` for the lowest N from 2 no member of the room uses (`taken`,
 /// lowercased): a name is matched case-insensitively, as a mention is.
 fn lowest_free_name(label: &str, taken: &[String]) -> String {
-    std::iter::once(label.to_string())
-        .chain((2..).map(|n| format!("{label} {n}")))
-        .find(|name| !taken.contains(&name.to_lowercase()))
+    let mut names = std::iter::once(label.to_string()).chain((2..).map(|n| format!("{label} {n}")));
+    Iterator::find(&mut names, |name| !taken.contains(&name.to_lowercase()))
         .unwrap_or_else(|| label.to_string())
 }
 
@@ -202,16 +202,13 @@ pub(crate) fn live_tab_descriptor<'a>(
     snapshot: &'a LayoutSnapshot,
     session: &str,
 ) -> Option<&'a WorkspaceDescriptor> {
-    snapshot
-        .workspaces
-        .values()
-        .find(|workspace| {
-            workspace
-                .tabs
-                .iter()
-                .any(|tab| tab.session.as_str() == session && !tab.state.is_exited())
+    Iterator::find(&mut snapshot.workspaces.values(), |workspace| {
+        workspace.tabs.iter().any(|tab| {
+            codesense_pty_core::domain::PtySessionId::as_str(&tab.session) == session
+                && !tab.state.is_exited()
         })
-        .map(|workspace| &workspace.descriptor)
+    })
+    .map(|workspace| &workspace.descriptor)
 }
 
 /// A member's label: its MCP client's, from the closed table; else the CLI the tab's
@@ -242,7 +239,7 @@ pub(crate) async fn join_hand_chat_on_bind(
         return;
     };
     let restoring = Instant::now() + RESTORE_WAIT;
-    while state.handle_for_session(session).is_none()
+    while DashboardLaunchState::handle_for_session(&state, session).is_none()
         && !state.local_restore_caller_gate_settled()
         && Instant::now() < restoring
     {
@@ -281,8 +278,8 @@ pub(crate) async fn join_hand_chat_on_bind(
         session.to_string(),
     );
     let told = await_blocking("chat.hand_join_told", move || {
-        let store = store_app.state::<crate::commands::workspace_chat::WorkspaceChatStore>();
-        if !store.is_installed() {
+        let store = store_app.state::<WorkspaceChatStore>();
+        if !WorkspaceChatStore::is_installed(&store) {
             return Ok(());
         }
         let head = store.head_id(&workspace);
@@ -320,8 +317,8 @@ pub(crate) async fn leave_hand_chat_on_exit(app: &tauri::AppHandle, session: &st
 
 /// Emit `Session <name> left.` into the room the member left. Best-effort.
 pub(crate) fn emit_session_left_system_message(app: &tauri::AppHandle, left: &HandLeave) {
-    let store = app.state::<crate::commands::workspace_chat::WorkspaceChatStore>();
-    if !store.is_installed() {
+    let store = app.state::<WorkspaceChatStore>();
+    if !WorkspaceChatStore::is_installed(&store) {
         return;
     }
     let (app_task, workspace) = (app.clone(), left.workspace.clone());

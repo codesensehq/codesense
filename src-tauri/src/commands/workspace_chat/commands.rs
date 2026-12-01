@@ -139,7 +139,7 @@ pub(crate) fn notify_workspace_members(
     let members = launch.chat_members(workspace);
     let named = (from != HUMAN).then(|| super::mention::mentioned(text, &members));
     for (handle, _) in &members {
-        let woken = named.as_ref().is_none_or(|named| named.contains(handle.as_str()));
+        let woken = named.as_ref().is_none_or(|named| named.contains(&handle[..]));
         if handle != from && woken {
             tell(handle);
         }

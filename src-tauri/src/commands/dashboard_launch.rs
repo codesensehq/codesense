@@ -4100,15 +4100,15 @@ async fn chat_handle_for_session(
         return Some(handle);
     }
     let (app_task, sid) = (app.clone(), session.to_string());
-    let claim = await_blocking("chat.bind_owner", move || {
-        super::pty_backend::capture_local_effect_claim(&app_task, &sid)
-    })
-    .await
-    .ok()?;
-    super::pty_backend::commit_local_effect_claim(app, &claim, || {
+    let claim = Result::ok(
+        await_blocking("chat.bind_owner", move || {
+            super::pty_backend::capture_local_effect_claim(&app_task, &sid)
+        })
+        .await,
+    )?;
+    Result::ok(super::pty_backend::commit_local_effect_claim(app, &claim, || {
         state.register_owned(session, session, None, Some(claim.clone()))
-    })
-    .ok()?;
+    }))?;
     if let (Some(org), Some(team)) = (&descriptor.org, &descriptor.team) {
         state.set_launch_team_if_absent(
             session,
