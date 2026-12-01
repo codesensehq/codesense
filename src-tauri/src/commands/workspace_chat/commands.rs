@@ -518,4 +518,117 @@ mod tests {
         assert_eq!(m.from_name, "System");
         assert!(matches!(m.kind, MessageKind::System));
     }
+
+    use crate::commands::dashboard_launch::{DashboardLaunchState, LaunchMeta, LaunchRecord};
+    use crate::commands::workspace_chat::HUMAN;
+
+    /// A room of launched members, each `(handle, display name)`, plus one in another room.
+    fn room(members: &[(&str, &str)]) -> DashboardLaunchState {
+        let state = DashboardLaunchState::new(8);
+        let launch = |handle: &str, story: &str| {
+            state
+                .begin_with_provenance(
+                    handle,
+                    None,
+                    LaunchRecord {
+                        meta: LaunchMeta {
+                            story: Some(story.into()),
+                            ..Default::default()
+                        },
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            state.bind(handle, &format!("s-{handle}"), None).unwrap();
+        };
+        for (handle, name) in members {
+            launch(handle, "story-a");
+            state.set_display_name(handle, name);
+        }
+        launch("elsewhere", "story-b");
+        state
+    }
+
+    const ROOM: &[(&str, &str)] = &[
+        ("lead", "lead"),
+        ("reviewer", "Reviewer"),
+        ("claude", "Claude"),
+        ("claude-2", "Claude 2"),
+        ("dev", "dev"),
+        ("dev-2", "dev-2"),
+    ];
+
+    fn told(from: &str, text: &str, kind: MessageKind) -> Vec<String> {
+        let state = room(ROOM);
+        let mut told = Vec::new();
+        notify_workspace_members(&state, "story:story-a", kind, from, text, |h| {
+            told.push(h.to_string())
+        });
+        told.sort();
+        told
+    }
+
+    fn chat(from: &str, text: &str) -> Vec<String> {
+        told(from, text, MessageKind::Chat)
+    }
+
+    #[test]
+    fn a_persons_post_tells_every_member() {
+        assert_eq!(
+            chat(HUMAN, "standup?"),
+            ["claude", "claude-2", "dev", "dev-2", "lead", "reviewer"]
+        );
+    }
+
+    #[test]
+    fn an_agents_plain_post_tells_no_one() {
+        assert!(chat("lead", "standup is done").is_empty());
+    }
+
+    #[test]
+    fn an_agents_post_tells_only_the_members_it_mentions() {
+        assert_eq!(chat("lead", "@reviewer please look"), ["reviewer"]);
+        assert_eq!(chat("lead", "@REVIEWER please look"), ["reviewer"]);
+        assert_eq!(chat("lead", "@Claude 2 take this"), ["claude-2"]);
+        assert_eq!(chat("lead", "@Claude take this"), ["claude"]);
+        assert_eq!(chat("lead", "@dev take this"), ["dev"]);
+        assert_eq!(chat("lead", "@dev-2 take this"), ["dev-2"]);
+        assert!(chat("lead", "@Claude 23 there?").is_empty());
+        assert_eq!(chat("lead", "thanks @dev."), ["dev"]);
+        assert_eq!(chat("lead", "@dev, thanks"), ["dev"]);
+        assert!(chat("lead", "see `@dev`").is_empty());
+        assert!(chat("lead", "```\n@dev\n```").is_empty());
+    }
+
+    #[test]
+    fn a_mention_of_a_member_elsewhere_tells_no_one() {
+        assert!(chat("lead", "@elsewhere hi").is_empty());
+    }
+
+    #[test]
+    fn the_poster_is_never_told() {
+        assert!(chat("dev", "@dev note to self").is_empty());
+        assert_eq!(chat("dev", "@dev and @reviewer"), ["reviewer"]);
+    }
+
+    #[test]
+    fn a_system_row_tells_no_one() {
+        assert!(told("system", "@dev joined", MessageKind::System).is_empty());
+        assert!(told(HUMAN, "anything", MessageKind::System).is_empty());
+    }
+
+    #[test]
+    fn with_only_dev_a_member_a_longer_mention_tells_no_one() {
+        let state = room(&[("dev", "dev"), ("lead", "lead")]);
+        let mut told = Vec::new();
+        notify_workspace_members(
+            &state,
+            "story:story-a",
+            MessageKind::Chat,
+            "lead",
+            "@dev-2 take this",
+            |h| told.push(h.to_string()),
+        );
+        assert!(told.is_empty());
+    }
 }
