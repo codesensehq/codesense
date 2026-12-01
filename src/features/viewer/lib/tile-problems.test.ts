@@ -89,7 +89,6 @@ describe("the ⋯ Stop… rule", () => {
 
 describe("which problem an agent tile has", () => {
   const base = {
-    alive: true,
     crashed: false,
     inboxState: "running" as const,
     machine: null,
@@ -118,7 +117,7 @@ describe("which problem an agent tile has", () => {
 
   it("is none for a running agent and for one that ended cleanly", () => {
     expect(agentTileProblem(base)).toBeNull();
-    expect(agentTileProblem({ ...base, alive: false, inboxState: "exited" })).toBeNull();
+    expect(agentTileProblem({ ...base, inboxState: "exited" })).toBeNull();
   });
 });
 

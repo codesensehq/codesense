@@ -104,7 +104,6 @@ export function agentStopRule(
 /** Which problem an agent tile has. An offline machine comes first: what it last said can't be
  *  confirmed until it reconnects. A clean end is no problem (the ended placeholder shows it). */
 export function agentTileProblem(facts: {
-  alive: boolean;
   crashed: boolean;
   inboxState: string | null;
   machine: string | null;

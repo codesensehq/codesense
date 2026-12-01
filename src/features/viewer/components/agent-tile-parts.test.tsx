@@ -2,7 +2,8 @@
 /**
  * An agent tab's parts in its tile's bar: the icon-only Chat | CLI switch, and its ⋯ rows
  * (Summary, Editor, Diff, Agent page, then Stop… last after a separator, which asks first). A
- * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason;
+ * failed agent's ⋯ reads Close tile, as does one the tile shows crashed in a live shell; an offline
+ * machine's keeps Stop… dimmed with its reason;
  * the Foreman's has no Stop…. A click on the switch hands the keyboard to the view, an arrow key
  * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
  * tile.
@@ -49,6 +50,16 @@ vi.mock("@/features/inbox/api", async (importOriginal) => ({
       .sessions,
 }));
 vi.mock("@/shared/hooks/use-detected-editors", () => ({ useDetectedEditors: () => [] }));
+const tileProblem = vi.hoisted(() => ({ value: null as { kind: "crashed" } | null }));
+vi.mock("../lib/agent-tile-problem", () => ({
+  useAgentTileProblem: () => ({
+    problem: tileProblem.value,
+    sessionId: "sid-dev",
+    agent: "dev",
+    machine: null,
+    machineId: null,
+  }),
+}));
 
 import {
   DropdownMenu,
@@ -121,6 +132,7 @@ function seed({ exited = false } = {}) {
 
 beforeEach(() => {
   home.offline = false;
+  tileProblem.value = null;
   stop.end.mockClear();
   opened.result.mockClear();
   opened.page.mockClear();
@@ -260,6 +272,14 @@ describe("an agent tile's ⋯", () => {
 
   it("a failed agent's ⋯ has no Stop…: it reads Close tile", async () => {
     seed({ exited: true });
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();
+    expect(within(list).getByRole("menuitem", { name: "Close tile" })).toBeTruthy();
+  });
+
+  it("an agent that crashed in a shell that still runs has no Stop… either: it reads Close tile", async () => {
+    tileProblem.value = { kind: "crashed" };
     menu();
     const list = await openMenu();
     expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();

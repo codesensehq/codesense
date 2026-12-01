@@ -39,21 +39,15 @@ export function useAgentTileProblem(tileKey: string): AgentTileProblemFacts {
       };
     }),
   );
-  const run = useAgentListProjectionStore(
-    useShallow((s) => {
-      const row = s.sessions?.find((r) => r.handle === handle);
-      return {
-        alive: row?.alive === true,
-        endedInError: !row?.alive && ENDED_IN_ERROR.has(row?.effectiveStatus ?? ""),
-      };
-    }),
-  );
+  const endedInError = useAgentListProjectionStore((s) => {
+    const row = s.sessions?.find((r) => r.handle === handle);
+    return !row?.alive && ENDED_IN_ERROR.has(row?.effectiveStatus ?? "");
+  });
   const crashStands = useAgentStateStore((s) =>
     listed.sessionId ? selectAgentCrashStands(listed.sessionId)(s) : false,
   );
   const problem = agentTileProblem({
-    alive: run.alive,
-    crashed: run.endedInError || crashStands,
+    crashed: endedInError || crashStands,
     inboxState: listed.state,
     machine: listed.machine,
   });
