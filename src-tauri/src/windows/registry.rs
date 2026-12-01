@@ -405,6 +405,9 @@ impl State {
             return Err(format!("window {label:?} is not an empty satellite"));
         }
         self.entries.remove(label);
+        // A seeded satellite removed before it was built is not built, nor waited on.
+        BTreeSet::remove(&mut self.restore.restoring, label);
+        Vec::retain(&mut self.restore.to_build, |l| l != label);
         Ok(())
     }
 }

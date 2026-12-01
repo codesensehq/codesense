@@ -1258,7 +1258,7 @@ pub fn build_restored(host: &impl LifecycleHost, registry: &WindowRegistry) {
     for label in labels {
         let saved = {
             let locked = WindowRegistry::locked(registry);
-            if !Locked::is_restoring(&locked, &label) {
+            if !Locked::is_restoring(&locked, &label) || !Locked::has_window(&locked, &label) {
                 continue;
             }
             Locked::placement_of(&locked, &label)
@@ -1291,13 +1291,15 @@ pub fn restore_timed_out(host: &impl LifecycleHost, registry: &WindowRegistry, l
 
 /// The failed-restore sequence: `label`'s items return to `main` as `failed_restore`
 /// (journaled), then its entry goes, then its window is destroyed outside the lock, then the
-/// lifecycle hears a satellite left. It leaves the restoring set. Before `main` has shown
-/// itself once the app never backgrounds: at launch `main` is hidden until its state is
-/// applied.
+/// lifecycle hears a satellite left. It leaves the restoring set. A window whose entry is
+/// already gone is still destroyed. Before `main` has shown itself once the app never
+/// backgrounds: at launch `main` is hidden until its state is applied.
 fn fail_restore(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
     let mut locked = WindowRegistry::locked(registry);
     Locked::restored(&mut locked, label);
     if !Locked::has_window(&locked, label) {
+        drop(locked);
+        MoveHost::destroy_window(host, label);
         return;
     }
     let labels = [label.to_owned()];
@@ -4906,6 +4908,50 @@ mod restore {
         restore_timed_out(&host, &reg, P1);
         assert_eq!(host.destroyed(), vec![P1.to_owned()]);
         assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
+    }
+
+    #[test]
+    fn a_seeded_window_removed_before_its_build_is_not_built() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        let mut locked = reg.locked();
+        returns::return_and_remove_locked(
+            &host,
+            &mut locked,
+            &[P1.to_owned()],
+            ReturnReason::Close,
+        );
+        assert!(!Locked::is_restoring(&locked, P1), "its restore state goes with it");
+        drop(locked);
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert!(host.created().is_empty(), "no window without an entry");
+        assert!(host.rec.timers.borrow().is_empty());
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL);
+    }
+
+    #[test]
+    fn a_restore_failing_after_its_entry_went_still_destroys_the_window() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+        let mut locked = reg.locked();
+        returns::return_and_remove_locked(
+            &host,
+            &mut locked,
+            &[P1.to_owned()],
+            ReturnReason::Close,
+        );
+        drop(locked);
+        fail_restore(&host, &reg, P1);
+        assert_eq!(host.destroyed(), vec![P1.to_owned()]);
+        assert!(RestoredLabels::labels(&reg).is_empty());
     }
 
     #[test]
