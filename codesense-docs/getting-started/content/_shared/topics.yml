@@ -275,6 +275,7 @@
         "archive_team",
         "delete_team",
         "set_team_parent",
+        "set_team_landing_page",
         "set_team_starter_page",
         "set_private_items_use",
         "add_source_repo",

@@ -48,6 +48,7 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
@@ -88,6 +89,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -496,6 +498,8 @@ function ActiveTeamHost({
                 keepAliveCap={keepAliveCap}
                 overlay={overlay}
                 widthFloor={widthFloor}
+                ownerGate={TILE_OWNER_GATE}
+                renderSurface={renderShowingElsewhere}
               />
             </TileTabsContext.Provider>
           </DocBadgeContext.Provider>

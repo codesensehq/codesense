@@ -7,6 +7,9 @@ import {
   serializeMosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
+import { setTileOwners } from "@/shared/tiling/tile-owners";
+import refusals from "@/shared/tiling/verb-refusals.json";
+import type { GroupFileRef } from "@/tauri/commands";
 
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
@@ -39,6 +42,8 @@ const groupView = (viewKey: string, head: Head | undefined) => ({
  * `window.__mockGroups.write(teamKey, root)` writes a team's foreground file as another writer
  * (an agent) would, and the window hears it through the hub's `group` topic;
  * `window.__mockGroups.rev(teamKey)` reads the file's revision, which every write and commit moves.
+ * `window.__mockGroups.liveIn(tileKey, label, number)` puts a tile's live body in another window,
+ * numbered `number`, as the window registry would once it moves tile bodies.
  */
 export function tilesHandlers(search: string, events: MockEventBus) {
   const on = isTilesWorld(search);
@@ -97,7 +102,50 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
       return heads.get(viewKeyOf(org, file))?.rev ?? 0;
     };
-    Object.assign(window, { __mockGroups: { write, rev } });
+    // Window numbers by label, read through `window_get_slice`; `main` is window 1.
+    const numbers = new Map([["main", 1]]);
+    const bodies: Record<string, string> = {};
+    handlers.window_get_slice = (args) => ({
+      label: String(args.label),
+      kind: args.label === "main" ? "main" : "satellite",
+      version: 1,
+      layoutRef: null,
+      items: [],
+      pending: false,
+      owners: {},
+      number: numbers.get(String(args.label)) ?? null,
+    });
+    const liveIn = (tileKey: string, label: string, number: number) => {
+      numbers.set(label, number);
+      bodies[tileKey] = label;
+      setTileOwners({ ...bodies });
+    };
+    // Each window's `layoutRef`, as the registry holds it. `group_show` reads it as Rust's
+    // `shown_in::show` does: refused, naming the window, while another window shows the file.
+    const layouts = new Map<string, string>();
+    handlers.group_show = (args) => {
+      const layout = `${String(args.org)}:${(args.file as GroupFileRef).id}`;
+      const holder = [...layouts].find(([label, held]) => label !== "main" && held === layout);
+      if (holder) {
+        const number = numbers.get(holder[0]);
+        return {
+          status: "refused",
+          reason: "shownIn",
+          message: refusals.shownIn.text,
+          ...(number === undefined ? {} : { fix: { windows: [number] } }),
+        };
+      }
+      layouts.set("main", layout);
+      return { status: "ok", result: { layoutRef: layout } };
+    };
+    /** Puts `teamKey`'s layout file in the window `label`, numbered `number`; returns its ref. */
+    const showIn = async (teamKey: string, label: string, number: number) => {
+      const ref = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
+      numbers.set(label, number);
+      layouts.set(label, `${ref.org}:${ref.file.id}`);
+      return ref;
+    };
+    Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn } });
   }
 
   return { handlers, subscribe };

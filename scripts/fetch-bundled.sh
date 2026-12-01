@@ -5,18 +5,21 @@
 # starship (the starship from resources/fetched/, which tauri.linux.conf.json ships as
 # resources/starship). Run it before any build or compile of the app, since the build reads
 # those resources.
-# Usage: scripts/fetch-bundled.sh [--dry-run | --print-pin <name> | --print-dest <name>]
+# Usage: scripts/fetch-bundled.sh [--dry-run | --if-missing | --print-pin <name> | --print-dest <name>]
 #   --dry-run            print the URL of each binary it would fetch and exit
+#   --if-missing         the build's precheck (the Tauri configs' before-commands): fetch only the
+#                        binaries that are missing, warn about one that doesn't match its pin, and
+#                        fail fast when offline; a host with no pins has nothing to check
 #   --print-pin <name>   print the pin of this host's <name> (e.g. starship), relative to the
 #                        repository root, and exit; a name this host doesn't ship is refused
 #   --print-dest <name>  print where this host's <name> is fetched to, likewise
 set -euo pipefail
 usage() {
-  printf 'Usage: %s [--dry-run | --print-pin <name> | --print-dest <name>]\n' "$0" >&2
+  printf 'Usage: %s [--dry-run | --if-missing | --print-pin <name> | --print-dest <name>]\n' "$0" >&2
   exit 2
 }
 case "$#:${1:-}" in
-  0:|1:--dry-run) ;;
+  0:|1:--dry-run|1:--if-missing) ;;
   2:--print-pin|2:--print-dest) ;;
   *) usage ;;
 esac
@@ -30,7 +33,11 @@ case "$os:$arch" in
       "starship src-tauri/pins/starship-linux-$arch.pin src-tauri/resources/fetched/starship"
     )
     ;;
-  *) printf 'No pinned binaries for this host: %s %s\n' "$os" "$arch" >&2; exit 1 ;;
+  *)
+    [[ "${1:-}" != --if-missing ]] || exit 0
+    printf 'No pinned binaries for this host: %s %s\n' "$os" "$arch" >&2
+    exit 1
+    ;;
 esac
 case "${1:-}" in
   --print-pin|--print-dest)
@@ -44,6 +51,11 @@ case "${1:-}" in
     exit 1
     ;;
 esac
+if [[ "${1:-}" == --if-missing ]]; then
+  # A retry budget of seconds per pin, not download-retry.sh's minutes: a build waits on this,
+  # and offline it should stop the build soon.
+  export DOWNLOAD_RETRY_BUDGET="${DOWNLOAD_RETRY_BUDGET:-30}"
+fi
 for entry in "${bundled[@]}"; do
   read -r _ pin dest <<<"$entry"
   bash "$(dirname "$0")/fetch-pinned.sh" "$pin" "$dest" "$@"

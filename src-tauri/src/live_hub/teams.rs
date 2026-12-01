@@ -377,6 +377,28 @@ mod tests {
             &team_dir.join("config/agents/reader/agent.yaml"),
         );
         assert_ne!(hub.next_batch().await & TEAMS, 0);
+        // Any agent file of a team, not only its lead's: it changes the default members.
+        super::super::agent_definitions::note_path(
+            app.handle(),
+            &me(),
+            &team_dir,
+            "acme/ctx",
+            "child",
+            &team_dir.join("config/agents/helper/agent.yaml"),
+        );
+        assert_ne!(hub.next_batch().await & TEAMS, 0);
+        // The scratch space is never a team, so its agent files leave the registry alone but
+        // still rebuild the sessions and definitions.
+        let scratch = org_root.join(crate::context_repo::scratch_space::SCRATCH_TEAM);
+        super::super::agent_definitions::note_path(
+            app.handle(),
+            &me(),
+            &scratch,
+            "acme/ctx",
+            crate::context_repo::scratch_space::SCRATCH_TEAM,
+            &scratch.join("config/agents/helper/agent.yaml"),
+        );
+        assert_eq!(hub.next_batch().await, REBUILD | super::super::DEFINITIONS);
 
         for event in [
             "agents:changed",

@@ -423,6 +423,15 @@ export interface OpenWorkspaceRevealPayload {
  *  `AGENT_INBOX_CHANGED_EVENT` literal (`src-tauri/src/commands/agent_inbox.rs`). */
 export const AGENT_INBOX_CHANGED_EVENT = "agent-inbox-changed" as const;
 
+/** A rename rewrote an org's window pins. Payload `{org}`: each window of that org reads its own
+ *  pins again. Must match the Rust `PINS_CHANGED_EVENT` literal
+ *  (`src-tauri/src/groups/rewrite_refs.rs`). */
+export const WINDOW_PINS_CHANGED_EVENT = "window-pins-changed" as const;
+
+export interface WindowPinsChangedPayload {
+  org: string;
+}
+
 /** An agent thread's pin list changed. Payload `{org, team, agentId, storyId}`: the team
  *  whose store holds the list and the thread (saved agent + story, `""` for none). Must
  *  match the Rust `AGENT_PINS_CHANGED_EVENT` literal

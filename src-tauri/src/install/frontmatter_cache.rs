@@ -1256,7 +1256,7 @@ fn build_cache_entry_from_fields(
 /// to `FrontmatterFields` (the lossless metadata view the cache uses).
 /// Drops `title` / `story_text` since the cache does not need body-derived fields.
 ///
-/// R-14: `pub(crate)` so `pipeline_scanner::walk_dir` can reuse it on the
+/// R-14: `pub(crate)` so the pipeline scan can reuse it on the
 /// cache-miss fallback path. Single source of truth for the StoryMeta →
 /// FrontmatterFields projection.
 pub(crate) fn story_meta_to_fields(meta: pipeline_scanner::StoryMeta) -> FrontmatterFields {
