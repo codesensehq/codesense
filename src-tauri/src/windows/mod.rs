@@ -8,7 +8,8 @@
 //! (`router`), the one way items come back to `main` from a window that is going away
 //! (`returns`), the satellites' saved state with its one writer and the quit and boot steps
 //! (`persist`), the one choice of the window an action lands in (`target`), the focused window a
-//! menu click goes to (`focus`), and the one check of whether a window is a person's (`human`).
+//! menu click goes to (`focus`), the one way to bring a window forward (`focus_cmd`), the one
+//! window snapshot (`snapshot`), and the one check of whether a window is a person's (`human`).
 //! Webdriver builds add the two-window e2e driver's commands (`e2e`).
 
 pub mod app_state_patch;
@@ -17,6 +18,7 @@ pub mod commands;
 #[cfg(feature = "e2e-webdriver")]
 pub mod e2e;
 pub mod focus;
+pub mod focus_cmd;
 pub mod human;
 pub mod item_key;
 pub mod label;
@@ -27,6 +29,7 @@ pub mod persist;
 pub mod registry;
 pub mod returns;
 pub mod router;
+pub mod snapshot;
 pub mod target;
 #[allow(dead_code)] // called by the up-front move check once terminal tiles move
 pub mod terminal_refusal;

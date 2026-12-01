@@ -10931,6 +10931,21 @@ export const windowMainCloseAction = () => invoke<MainCloseAction>("window_main_
 /** Shows the app and `main` (View → Show Main Window), from any window. */
 export const windowShowMain = () => invoke<void>("window_show_main");
 
+/** One window in `window_list`: `main` first, then satellites by window number. An empty
+ *  native title reads "Window". */
+export interface WindowRow {
+  label: string;
+  kind: "main" | "satellite";
+  title: string;
+  number: number;
+}
+
+/** Every ready window (Go to Window, Next Window), from any window. */
+export const windowList = () => invoke<WindowRow[]>("window_list");
+
+/** Brings a window forward: unminimized, shown and focused; `main` through Show Main Window. */
+export const windowFocus = (label: string) => invoke<void>("window_focus", { label });
+
 /** Closes the calling window through its close path, which returns its items to `main`. */
 export const windowCloseSelf = () => invoke<void>("window_close_self");
 

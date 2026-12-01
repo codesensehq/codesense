@@ -37,6 +37,7 @@ describe("encode/decode round-trip", () => {
     { kind: "open-setup" },
     { kind: "open-scratch-space" },
     { kind: "add-machine" },
+    { kind: "window", label: "pane-1" },
   ];
   it.each(cases)("survives %o", (sel) => {
     expect(decodeSelection(encodeSelection(sel))).toEqual(sel);
@@ -276,6 +277,7 @@ describe("dispatchSelection", () => {
       openScratchSpace: () => calls.push("openScratchSpace"),
       openForeman: () => calls.push("openForeman"),
       addMachine: () => calls.push("addMachine"),
+      focusWindow: (label) => calls.push(`focusWindow:${label}`),
     };
   }
 
