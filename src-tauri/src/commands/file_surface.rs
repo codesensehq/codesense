@@ -426,6 +426,19 @@ pub(crate) fn tint_status_options() -> git2::StatusOptions {
 }
 
 /// Tint each row whose file `tints` holds.
+/// The fields [`apply_tints`] sets on a row.
+pub(crate) const TINT_FIELDS: [&str; 2] = ["gitState", "oldName"];
+/// The fields [`folder_summary`] sets on a folder row: it always sets the first two and
+/// clears the rest unless the folder is an epic.
+pub(crate) const SUMMARY_FIELDS: [&str; 7] = [
+    "kind",
+    "storyCount",
+    "storyId",
+    "title",
+    "status",
+    "epicFilePath",
+    "isDirectory",
+];
 pub(crate) fn apply_tints<'a>(tints: &Tints, rows: impl IntoIterator<Item = &'a mut Value>) {
     if tints.is_empty() {
         return;
@@ -448,7 +461,7 @@ pub(crate) fn is_folder(row: &Value) -> bool {
 /// Derive snapshots and deltas from the same admitted, shadowed child set.
 pub(crate) fn folder_summary<'a>(row: &mut Value, children: impl Iterator<Item = &'a Value>) {
     row["kind"] = json!("dir");
-    for field in ["storyId", "title", "status", "epicFilePath", "isDirectory"] {
+    for field in &SUMMARY_FIELDS[2..] {
         row.as_object_mut().unwrap().remove(field);
     }
     let mut count = 0;

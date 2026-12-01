@@ -29,6 +29,51 @@ pub(super) struct Files {
     pub inherited: BTreeSet<PathBuf>,
     /// Landed fills by view key, which the next refresh applies.
     pub fills: BTreeMap<String, Fill>,
+    /// The ids of fills still reading.
+    pub in_flight: BTreeSet<u64>,
+}
+
+/// Keep `fill` for the next refresh unless a newer fill of the view landed first.
+fn land(files: &mut Files, key: String, fill: Fill) {
+    files.in_flight.remove(&fill.id);
+    if files
+        .fills
+        .get(&key)
+        .is_none_or(|landed| landed.id < fill.id)
+    {
+        files.fills.insert(key, fill);
+    }
+}
+
+/// Re-arm each view whose running fill can no longer land: it isn't reading and its result
+/// is gone, dropped by a failed refresh or a panic in [`compute`].
+fn rearm(files: &mut Files) {
+    for (key, view) in files.views.iter_mut() {
+        let Some(id) = view.fill.running else {
+            continue;
+        };
+        if !files.in_flight.contains(&id)
+            && files.fills.get(key).is_none_or(|landed| landed.id != id)
+        {
+            view.fill.running = None;
+            view.fill.needed = true;
+        }
+    }
+}
+
+/// A running fill's place in [`Files::in_flight`], given up when its task ends, even by a
+/// panic.
+struct InFlight<R: tauri::Runtime> {
+    app: tauri::AppHandle<R>,
+    id: u64,
+}
+impl<R: tauri::Runtime> Drop for InFlight<R> {
+    fn drop(&mut self) {
+        let hub = self.app.state::<super::LiveHub>();
+        if let Ok(mut model) = hub.model.lock() {
+            model.files.in_flight.remove(&self.id);
+        }
+    }
 }
 
 /// Where a view's fill stands. A painted view lists entries only; its fill adds each folder's
@@ -170,8 +215,9 @@ pub(super) fn apply(view: &mut FileView, fill: Fill) {
 /// Replace `row`'s git tint with what `tints` holds for it: none when the file is clean.
 fn retint(tints: &file_surface::Tints, row: &mut Value) {
     if let Some(fields) = row.as_object_mut() {
-        fields.remove("gitState");
-        fields.remove("oldName");
+        for field in file_surface::TINT_FIELDS {
+            fields.remove(field);
+        }
     }
     file_surface::apply_tints(tints, std::iter::once(row));
 }
@@ -180,12 +226,17 @@ fn retint(tints: &file_surface::Tints, row: &mut Value) {
 /// refresh, the one writer of a view.
 fn start_fill<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &str, view: &mut FileView) {
     let job = begin_fill(view);
-    let app = app.clone();
+    let hub = app.state::<super::LiveHub>();
+    hub.model.lock().unwrap().files.in_flight.insert(job.id);
+    let reading = InFlight {
+        app: app.clone(),
+        id: job.id,
+    };
     let key = key.to_owned();
     tokio::task::spawn_blocking(move || {
         let fill = compute(&job);
-        let hub = app.state::<super::LiveHub>();
-        hub.model.lock().unwrap().files.fills.insert(key, fill);
+        let hub = reading.app.state::<super::LiveHub>();
+        land(&mut hub.model.lock().unwrap().files, key, fill);
         super::LiveHub::invalidate(&hub, super::FILES);
     });
 }
@@ -412,19 +463,6 @@ pub(super) fn start<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
 }
 
-/// The fields a fill adds to a folder row.
-const SUMMARY: [&str; 7] = [
-    "kind",
-    "storyCount",
-    "storyId",
-    "title",
-    "status",
-    "epicFilePath",
-    "isDirectory",
-];
-/// The fields a fill adds to a file row.
-const TINT: [&str; 2] = ["gitState", "oldName"];
-
 /// A row's `id`, its physical path.
 fn row_id(row: &Value) -> Option<&str> {
     match &row["id"] {
@@ -449,7 +487,11 @@ fn reset(view: &mut FileView) {
         if folder != file_surface::is_folder(old) {
             continue;
         }
-        for field in if folder { &SUMMARY[..] } else { &TINT[..] } {
+        for field in if folder {
+            &file_surface::SUMMARY_FIELDS[..]
+        } else {
+            &file_surface::TINT_FIELDS[..]
+        } {
             if let Some(value) = old.get(field) {
                 row[field] = value.clone();
             }
@@ -536,6 +578,7 @@ where
     let (paths, inherited, agents_changed, mut fills, views) = {
         let hub = app.state::<super::LiveHub>();
         let mut model = hub.model.lock().unwrap();
+        rearm(&mut model.files);
         let fills = std::mem::take(&mut model.files.fills);
         // A view with a fill to apply or start is visited before its first subscriber too, so
         // that subscriber's snapshot holds the filled rows.

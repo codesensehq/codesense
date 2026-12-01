@@ -121,9 +121,9 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
     // The root's 3 folders and notes, then 3 review folders, 4 epics and
     // `docs/area-big`.
     assert_eq!(paint.rows, 4 + 3 + 4 + 1);
-    assert!(paint.edit_ms.is_some(), "the notes are edited");
+    assert_eq!(paint.edit_ms, None, "the edits run only on an owned tree");
 
-    let report = measure_html(tree.root(), &[String::new()], 2).unwrap();
+    let report = measure_html(tree.root(), &[String::new()], 2, Some(tree.root())).unwrap();
     assert_eq!(report.first_paint.files_read, 1);
     assert_eq!(report.first_paint.rows, paint.rows);
     assert!(report.first_paint.paint_ms > 0.0);
@@ -139,6 +139,16 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
 }
 
 #[test]
+fn the_edits_use_a_probe_when_the_view_lists_no_file_and_remove_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, _) = shaped(&tmp);
+    let before = snapshot(tree.root());
+    assert!(edit_ms(tree.root(), 2).unwrap() > 0.0);
+    assert!(!tree.root().join(EDIT_PROBE).exists());
+    assert_eq!(snapshot(tree.root()), before);
+}
+
+#[test]
 fn a_scoped_status_returns_only_the_folders_dirty_paths() {
     let tmp = tempfile::tempdir().unwrap();
     let (tree, mix) = shaped(&tmp);
@@ -146,7 +156,7 @@ fn a_scoped_status_returns_only_the_folders_dirty_paths() {
     let wide = mix.wide_folder().unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1).unwrap();
+    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1, None).unwrap();
     // The reported pathspec is the one the scoped status passed git.
     let passed = crate::commands::file_surface::TINT_STATUSES.take();
     assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
@@ -182,7 +192,7 @@ fn a_symlinked_root_still_scopes_its_status() {
     std::os::unix::fs::symlink(tree.root(), &link).unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(&link, &[wide.to_owned()], 1).unwrap();
+    let report = measure_html(&link, &[wide.to_owned()], 1, None).unwrap();
     let folder = &report.folders[0];
     assert_eq!(folder.scoped.pathspec.as_deref(), Some(wide));
     assert_eq!(folder.scoped.paths, 3);
@@ -418,6 +428,8 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     let mix = ShapeMix::measured();
     let tree = ShapedTree::write_with(&tmp.path().join("content"), 500, &mix, 7).unwrap();
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
+    // A file the view lists, which an edit on the root would write.
+    fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 
@@ -425,14 +437,15 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     assert_eq!(snapshot(tree.root()), before, "the root is read only");
     let measured = &report.trees[0];
     assert_eq!(measured.source, "root");
-    assert_eq!(measured.files, 500);
+    assert_eq!(measured.files, 501);
     let names: Vec<_> = measured.classic.iter().map(|s| s.scenario).collect();
     assert_eq!(names, ["cold", "warm"], "no mutation runs on the root");
     assert_eq!(
         counts(&measured.classic[0].runs[0]),
-        (tree.stories().len(), tree.docs().len(), 0)
+        (tree.stories().len(), tree.docs().len() + 1, 0)
     );
-    assert_eq!(measured.html.dirty, 10, "the dirty count is recorded");
+    assert_eq!(measured.html.dirty, 11, "the dirty count is recorded");
+    assert_eq!(measured.html.first_paint.edit_ms, None, "no edit on the root");
 
     // The mutation scenarios run on a copy.
     let copy = tmp.path().join("copy");
@@ -447,6 +460,10 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     .unwrap();
     assert_eq!(snapshot(tree.root()), before, "the root is read only");
     assert_eq!(report.trees[0].classic.len(), 7);
+    assert!(
+        report.trees[0].html.first_paint.edit_ms.is_some(),
+        "the edits run on the copy"
+    );
     assert!(copy.join("docs/area-big").is_dir());
     assert!(!copy.join(".git").exists(), "the copy leaves git out");
 }

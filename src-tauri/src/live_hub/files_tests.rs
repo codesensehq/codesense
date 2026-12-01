@@ -2162,3 +2162,50 @@ async fn a_fill_and_an_edit_through_the_hub_keep_the_edit() {
     assert_eq!(view.rows["docs/folder"]["storyCount"], 0);
     assert_eq!(view.rows, eager(view));
 }
+
+#[test]
+fn an_older_fill_landing_after_a_newer_one_is_dropped() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own);
+    reset(&mut view);
+    // A re-prepared view starts a second fill while the first still reads.
+    let older = begin_fill(&mut view);
+    view.fill.running = None;
+    view.fill.needed = true;
+    let newer = begin_fill(&mut view);
+    let mut files = Files::default();
+    files.in_flight.extend([older.id, newer.id]);
+    land(&mut files, "view".into(), compute(&newer));
+    land(&mut files, "view".into(), compute(&older));
+    assert!(files.in_flight.is_empty());
+    let fill = files.fills.remove("view").unwrap();
+    assert_eq!(fill.id, newer.id, "the newer fill is kept");
+    apply(&mut view, fill);
+    assert_eq!(view.fill.running, None);
+    assert_eq!(view.rows["e"]["storyCount"], 1);
+}
+
+#[test]
+fn a_fill_that_can_no_longer_land_is_rearmed() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own);
+    reset(&mut view);
+    let job = begin_fill(&mut view);
+    let mut files = Files::default();
+    files.views.insert("view".into(), view);
+    // Still reading, then landed: the fill can still land, so the view waits.
+    files.in_flight.insert(job.id);
+    rearm(&mut files);
+    assert_eq!(files.views["view"].fill.running, Some(job.id));
+    land(&mut files, "view".into(), compute(&job));
+    rearm(&mut files);
+    assert_eq!(files.views["view"].fill.running, Some(job.id));
+    // Its result taken by a refresh that then failed: the view fills again.
+    files.fills.clear();
+    rearm(&mut files);
+    let state = &files.views["view"].fill;
+    assert_eq!(state.running, None);
+    assert!(state.startable());
+}
