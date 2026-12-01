@@ -92,6 +92,8 @@ export function InboxSplit({
               visible={runningAgent && shown}
               style={style}
               slot={chatSlot}
+              // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
+              rooms={shownView !== undefined}
             />
           </Suspense>
         </div>

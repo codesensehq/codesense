@@ -44,6 +44,7 @@ import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
 import { HUMAN, formatClock, labelOf, msgKey, sameTeam } from "../model";
 import { InboxViewProvider, type InboxView } from "./inbox-view-context";
+import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
 import { PinPreview, type OwnPinCard } from "./pin-preview";
@@ -64,7 +65,8 @@ const CLI_NEEDS_WORDS = {
  * reads the pane's width and height through {@link overlayLayout}, so one markup serves a
  * 250 × 250 tile and a 900 × 250 strip. Shown, it covers its tab; flipped to the CLI, it stays
  * mounted out of sight (`visible` false). `slot` sits above the conversation, under the chat's
- * chrome lines: a card that answers for the CLI goes there.
+ * chrome lines: a card that answers for the CLI goes there. `rooms` (an agent tile's chat) puts
+ * a Dev | Party switch in the head, between its own chat and its workspace's room.
  */
 export function ChatOverlay({
   tabId,
@@ -75,6 +77,7 @@ export function ChatOverlay({
   visible = true,
   style,
   slot,
+  rooms = false,
 }: {
   tabId: string;
   sessionId: string;
@@ -85,6 +88,7 @@ export function ChatOverlay({
   visible?: boolean;
   style?: React.CSSProperties;
   slot?: React.ReactNode;
+  rooms?: boolean;
 }) {
   const roster = useAgentListProjectionStore((s) => s.sessions);
   const row = roster?.find((r) => r.sessionId === sessionId) ?? null;
@@ -438,6 +442,12 @@ export function ChatOverlay({
             )}
             {layout.record === "in-head" && record}
             <span className="ibx-ov-sp" />
+            {rooms && room && (
+              <ChatOverlayRooms
+                party={groupShown}
+                onChange={(party) => setGroup((g) => ({ ...g, shown: party }))}
+              />
+            )}
             {foreman
               ? button("Full view", Maximize2, openForeman)
               : agentPage &&
@@ -568,7 +578,9 @@ export function ChatOverlay({
             ) : groupShown && room ? (
               <GroupChatPane
                 room={room}
-                onBack={() => setGroup((g) => ({ ...g, shown: false }))}
+                // With rooms, the head's switch is the way back.
+                onBack={rooms ? undefined : () => setGroup((g) => ({ ...g, shown: false }))}
+                team={rooms ? team : undefined}
                 focusRequest={group.focus}
                 visible={visible}
                 human
