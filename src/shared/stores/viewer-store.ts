@@ -1701,25 +1701,21 @@ export interface ViewerSettings {
   // `useTerminalServerMenuBarSetting` → `setTerminalServerMenuBar`. Optional —
   // undefined reads as `false` (off, the shipped default).
   terminalServerMenuBar?: boolean;
-  // OS notifications when a terminal agent needs you (a permission prompt, a
-  // question, a crash) while the window is in the background. The dock badge
-  // counts those tabs either way. Optional — undefined reads as `true` (on).
+  // OS notifications while the window is in the background, only for what blocks
+  // a person: an Ask, a permission prompt in a session they opened, and (with
+  // `needsYouMailNotifications`) needs-you mail. The dock badge counts the tabs
+  // that need you either way. Optional — undefined reads as `true` (on).
   osNotifications?: boolean;
   // Open the Foreman tab whenever CodeSense starts. Optional — undefined reads as `true`.
   openForemanOnStart?: boolean;
-  // An OS notification when an agent finishes a turn of 30s or more that the user
-  // was away for (window in the background, or its tab never in view). Optional —
-  // undefined reads as `true` (on).
-  notifyOnFinish?: boolean;
-  // Whether OS notifications play the system notification sound: "needs-you" for
-  // questions, permission prompts, crashes and errors; "all" also for finished
-  // agents. Optional — undefined reads as "off".
+  // Whether OS notifications play the system notification sound. Every
+  // notification is for something that needs you, so "needs-you" and "all" both
+  // sound. Optional — undefined reads as "off".
   notificationSound?: "off" | "needs-you" | "all";
-  // SLW-TL-4: OS/push notification when a NEW Inbox item (an agent/CLI/trigger post)
-  // arrives while the window is in the background. OPT-IN — undefined reads as
-  // `false` (off). The nav badge + the reveal are the always-on floor; this is the
-  // escape for an away-from-desk human, so it never fires unless explicitly turned on.
-  inboxNotifications?: boolean;
+  // An OS notification when an agent's message to you in the Inbox needs you and
+  // arrives while the window is in the background (under `osNotifications`).
+  // Optional — undefined reads as `true` (on).
+  needsYouMailNotifications?: boolean;
   // SW-AU-34: one-time "the app is still running in the background" explainer gate.
   // Flipped to `true` the first time a close is handled as background so the toast
   // shows exactly once. Optional — undefined reads as "not yet seen".

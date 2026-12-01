@@ -374,7 +374,7 @@ const GENERAL_ROW_SPECS = {
   },
   osNotifications: {
     key: "osNotifications",
-    label: "Notify when an agent needs you",
+    label: "Notify when an agent asks you or needs your permission",
     keywords: [
       "notification",
       "notifications",
@@ -384,22 +384,7 @@ const GENERAL_ROW_SPECS = {
       "badge",
       "permission",
       "question",
-      "crash",
-      "background",
-      "agent",
-    ],
-  },
-  notifyOnFinish: {
-    key: "notifyOnFinish",
-    label: "Notify when an agent finishes while you're away",
-    keywords: [
-      "notification",
-      "notifications",
-      "notify",
-      "finished",
-      "finish",
-      "done",
-      "away",
+      "ask",
       "background",
       "agent",
     ],
@@ -409,17 +394,18 @@ const GENERAL_ROW_SPECS = {
     label: "Notification sound",
     keywords: ["notification", "notifications", "sound", "audio", "chime", "alert", "mute"],
   },
-  inboxNotifications: {
-    key: "inboxNotifications",
-    label: "Notify when a new Inbox item arrives",
+  needsYouMailNotifications: {
+    key: "needsYouMailNotifications",
+    label: "Notify when an agent's message needs you",
     keywords: [
       "inbox",
+      "mail",
+      "message",
       "notification",
       "notifications",
       "notify",
       "alert",
-      "post",
-      "attention",
+      "needs you",
       "background",
       "away",
     ],
@@ -501,9 +487,8 @@ export function GeneralSection({ query }: { query: string }) {
           {visibleSet.has("terminalServerMenuBar") && <TerminalServerMenuBarRow />}
           {visibleSet.has("openForemanOnStart") && <OpenForemanOnStartRow />}
           {visibleSet.has("osNotifications") && <OsNotificationsRow />}
-          {visibleSet.has("notifyOnFinish") && <NotifyOnFinishRow />}
           {visibleSet.has("notificationSound") && <NotificationSoundRow />}
-          {visibleSet.has("inboxNotifications") && <InboxNotificationsRow />}
+          {visibleSet.has("needsYouMailNotifications") && <NeedsYouMailNotificationsRow />}
           {visibleSet.has("fileNavPreview") && (
             <ClassicSurfaceRow
               slot="file-nav"
@@ -1813,7 +1798,7 @@ function OsNotificationsRow() {
   return (
     <RadioGroupRow
       label={GENERAL_ROW_SPECS.osNotifications.label}
-      ariaLabel="Notify when an agent needs you"
+      ariaLabel="Notify when an agent asks you or needs your permission"
       testId="settings-os-notifications"
       value={active ? "on" : "off"}
       options={[
@@ -1827,11 +1812,10 @@ function OsNotificationsRow() {
         <>
           <p className="mt-1 text-[10px] text-muted-foreground">
             While codesense is in the background, a system notification tells you when an agent asks
-            for permission, asks you a question, crashes, or stops on an error, including agents
-            with no tab open, such as one on another machine. Click it right away to go straight to
-            that agent; otherwise a Jump button waits for you in the app. While you're in the app on
-            another tab, the Jump button appears instead of a notification. The dock badge counts
-            those agents either way.
+            you a question, or asks for permission in a session you opened, including agents with no
+            tab open, such as one on another machine. Click it right away to go straight to that
+            agent. Crashes, errors and finished agents show in the app only. The dock badge counts
+            the agents that need you either way.
           </p>
           <TestNotificationButton />
         </>
@@ -1888,34 +1872,6 @@ function TestNotificationButton() {
   );
 }
 
-function NotifyOnFinishRow() {
-  // undefined means "use default (on)".
-  const active = useViewerStore((s) => s.settings.notifyOnFinish) ?? true;
-  const updateSettings = useViewerStore((s) => s.updateSettings);
-  return (
-    <RadioGroupRow
-      label={GENERAL_ROW_SPECS.notifyOnFinish.label}
-      ariaLabel="Notify when an agent finishes while you're away"
-      testId="settings-notify-on-finish"
-      value={active ? "on" : "off"}
-      options={[
-        { value: "on", label: "On" },
-        { value: "off", label: "Off" },
-      ]}
-      onChange={(v) => updateSettings({ notifyOnFinish: v === "on" })}
-      gridClassName="grid-cols-2"
-      buttonPaddingClassName="px-2 py-1.5"
-      footer={
-        <p className="mt-1 text-[10px] text-muted-foreground">
-          When an agent you started finishes work that took 30 seconds or more and you never had its
-          tab in view while it worked: a notification if codesense is in the background, else a Jump
-          pill in the app. It includes the agent&apos;s summary when it left one.
-        </p>
-      }
-    />
-  );
-}
-
 function NotificationSoundRow() {
   // undefined means "use default (off)".
   const active = useViewerStore((s) => s.settings.notificationSound) ?? "off";
@@ -1936,40 +1892,39 @@ function NotificationSoundRow() {
       buttonPaddingClassName="px-2 py-1.5"
       footer={
         <p className="mt-1 text-[10px] text-muted-foreground">
-          Plays your system&apos;s notification sound. Needs you: questions, permission prompts,
-          crashes and errors. All: also when an agent finishes. Focus and Do Not Disturb still
-          silence it.
+          Plays your system&apos;s notification sound with each notification. Every notification is
+          for something that needs you, so Needs you and All both play it. Focus and Do Not Disturb
+          still silence it.
         </p>
       }
     />
   );
 }
 
-// ---------- Inbox arrival notifications (SLW-TL-4, opt-in) ----------
+// ---------- Needs-you mail notifications ----------
 
-function InboxNotificationsRow() {
-  // undefined means "use default (off)" — Inbox notifications are OPT-IN (§2.3).
-  const raw = useViewerStore((s) => s.settings.inboxNotifications);
-  const active = raw === true;
+function NeedsYouMailNotificationsRow() {
+  // undefined means "use default (on)".
+  const active = useViewerStore((s) => s.settings.needsYouMailNotifications) ?? true;
   const updateSettings = useViewerStore((s) => s.updateSettings);
   return (
     <RadioGroupRow
-      label={GENERAL_ROW_SPECS.inboxNotifications.label}
-      ariaLabel="Notify when a new Inbox item arrives"
-      testId="settings-inbox-notifications"
+      label={GENERAL_ROW_SPECS.needsYouMailNotifications.label}
+      ariaLabel="Notify when an agent's message needs you"
+      testId="settings-needs-you-mail-notifications"
       value={active ? "on" : "off"}
       options={[
         { value: "on", label: "On" },
         { value: "off", label: "Off" },
       ]}
-      onChange={(v) => updateSettings({ inboxNotifications: v === "on" })}
+      onChange={(v) => updateSettings({ needsYouMailNotifications: v === "on" })}
       gridClassName="grid-cols-2"
       buttonPaddingClassName="px-2 py-1.5"
       footer={
         <p className="mt-1 text-[10px] text-muted-foreground">
-          Covers AMBIENT Inbox posts only. Blocking items an agent needs you to answer (approve,
-          answer, validate) ALWAYS notify in the background — the system has to tell you. Turn this
-          on to also hear about plain “needs attention” posts; the nav badge counts both either way.
+          Notify when an agent&apos;s message needs you: while codesense is in the background, a
+          system notification names the sender and what they need. Click it to open that thread in
+          the Inbox. Updates never notify, and the Inbox count shows either way.
         </p>
       }
     />

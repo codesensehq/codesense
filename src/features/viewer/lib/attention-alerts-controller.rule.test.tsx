@@ -218,9 +218,9 @@ describe("OS notifications follow the one rule", () => {
     it("needs-you mail to the person, with the switch on by default", async () => {
       setRoster();
       await startAway();
-      setNeedsYouMailUnread([7]);
+      setNeedsYouMailUnread(["7"]);
       reportNeedsYouMail(
-        [{ id: 7, from: "Lead", summary: "Pick a plan", open: () => {} }],
+        [{ id: "7", from: "Lead", summary: "Pick a plan", open: () => {} }],
         () => {},
       );
       await vi.advanceTimersByTimeAsync(BURST_MS);
@@ -291,8 +291,8 @@ describe("OS notifications follow the one rule", () => {
       useViewerStore.getState().updateSettings({ needsYouMailNotifications: false });
       setRoster();
       await startAway();
-      setNeedsYouMailUnread([7]);
-      reportNeedsYouMail([{ id: 7, from: "Lead", summary: "Pick", open: () => {} }], () => {});
+      setNeedsYouMailUnread(["7"]);
+      reportNeedsYouMail([{ id: "7", from: "Lead", summary: "Pick", open: () => {} }], () => {});
       await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
       expect(os.sendNotification).not.toHaveBeenCalled();
     });
@@ -309,8 +309,8 @@ describe("OS notifications follow the one rule", () => {
       setRoster(row("sid-c"));
       await startAway();
       setStatus("sid-c", "needs-permission");
-      setNeedsYouMailUnread([7]);
-      reportNeedsYouMail([{ id: 7, from: "Lead", summary: "Pick", open: () => {} }], () => {});
+      setNeedsYouMailUnread(["7"]);
+      reportNeedsYouMail([{ id: "7", from: "Lead", summary: "Pick", open: () => {} }], () => {});
       await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
       expect(os.sendNotification).not.toHaveBeenCalled();
     });

@@ -1,43 +1,28 @@
 // SPDX-License-Identifier: MIT
-import type { AgentSessionRow, AttentionNeed } from "@/tauri/commands";
+import type { AgentSessionRow } from "@/tauri/commands";
 import type { NeedsYouKind } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import type { SessionNeedingYou } from "@/features/weft/hooks/use-sessions-needing-you";
 
 /**
  * The pure half of the "needs you" alerts: which entries are new enough to
- * notify, and the words a notification and its in-app Jump pill say. Which
+ * notify, and the words a notification says. Which
  * sessions need you is the shared needs-you list (`selectSessionsNeedingYou`) plus
  * the roster's agents with no tab; the controller (`attention-alerts-controller.ts`)
  * owns the timers, the focus rule and the OS calls.
  */
 
-/** An Activity-board item the user owes (a Weft YOU-OWE row). */
-export interface ActivityAlert {
-  kind: "activity";
-  id: number;
+/** A needs-you message to the person in their Inbox. */
+export interface MailAlert {
+  kind: "mail";
+  /** The message, named across teams (a message id is unique within its team). */
+  id: string;
+  /** The sender's name. */
+  from: string;
   summary: string;
-  /** The declared `need` the row carries (SLW-TL-4). `awaiting-answer`,
-   *  `needs-approval` and `awaiting-validation` are BLOCKING — the human must
-   *  act, so they notify at the same floor as a terminal `question` / `permission`
-   *  / `crashed`, regardless of the opt-in Inbox toggle. `needs-attention` (and
-   *  no declared need) stay subject to the opt-in. */
-  need?: AttentionNeed | null;
-  /** Reveal the Inbox. */
+  /** Open this message's Inbox thread. */
   open: () => void;
-}
-
-/** The declared needs that MUST notify (the human is blocked waiting). The opt-in
- *  Inbox toggle gates only ambient `needs-attention` posts. */
-const BLOCKING_ACTIVITY_NEEDS = new Set<AttentionNeed>([
-  "awaiting-answer",
-  "needs-approval",
-  "awaiting-validation",
-]);
-
-/** True when this activity row carries a BLOCKING declared need and must notify
- *  regardless of the opt-in Inbox toggle (the user is waiting to be told). */
-export function isBlockingActivityAlert(item: AlertItem): item is ActivityAlert {
-  return item.kind === "activity" && item.need != null && BLOCKING_ACTIVITY_NEEDS.has(item.need);
+  /** Open the Inbox (for several messages at once). */
+  openInbox: () => void;
 }
 
 /** A terminal tab that needs you: a labelled row of the shared needs-you list. */
@@ -63,33 +48,16 @@ export interface AgentAlert {
   agent: AgentSessionRow;
 }
 
-/** An agent that finished a turn while the user was away. One per turn. */
-export interface FinishedAlert {
-  kind: "finished";
-  sessionId: string;
-  /** When the turn began: tells one turn's entry from the next. */
-  turnStartedAt: number;
-  durationMs: number;
-  label: string;
-  /** Its tab's name, when it has a tab. */
-  tabName?: string;
-  /** The summary it left, when it left one. */
-  detail?: string;
-  /** Its roster row, when it has no tab. */
-  agent?: AgentSessionRow;
-}
-
 /** A session that needs you, with a tab or without one. */
 export type NeedsYouAlert = TerminalAlert | AgentAlert;
 
-export type AlertItem = NeedsYouAlert | FinishedAlert | ActivityAlert;
+export type AlertItem = NeedsYouAlert | MailAlert;
 
 /** Identity of one state entry: the same session re-entering a state (or entering
- *  a different one) is a new entry, and so is each finished turn. A session that
- *  needs you has the same entry whether it is listed by its tab or its roster row. */
+ *  a different one) is a new entry. A session that needs you has the same entry
+ *  whether it is listed by its tab or its roster row. */
 export function entryKey(item: AlertItem): string {
-  if (item.kind === "activity") return `activity:${item.id}`;
-  if (item.kind === "finished") return `${item.sessionId}:finished:${item.turnStartedAt}`;
+  if (item.kind === "mail") return `mail:${item.id}`;
   return `${item.sessionId}:${item.kind}`;
 }
 
@@ -102,9 +70,9 @@ export interface AlertGate {
 
 /**
  * Which entries are new. `known` holds the entries already accounted for
- * (notified, offered in the app, or absorbed because notifications were off or
- * the entry notified too recently). Whether a fresh entry becomes an OS
- * notification or an in-app offer is the controller's call (it knows the focus). Returns the entries that should
+ * (notified, or absorbed because the window was focused, notifications were off
+ * or the entry notified too recently). Whether a fresh entry becomes an OS
+ * notification is the controller's call (it knows the focus and the rule). Returns the entries that should
  * notify now and the next `known` set, rebuilt from the current items so an
  * entry that resolves is forgotten and a later re-entry is considered again.
  */
@@ -145,22 +113,15 @@ function clip(text: string, max: number): string {
 }
 
 /** Where: "SW-1 · Tab 2" for a tab, the agent's name for one without. */
-function placeOf(item: NeedsYouAlert | FinishedAlert): string {
+function placeOf(item: NeedsYouAlert): string {
   const tabName = "tabName" in item ? item.tabName : undefined;
   return tabName ? `${item.label} · ${tabName}` : item.label;
 }
 
 /** One line naming where and what: "SW-1 · Tab 2 needs your permission". */
 export function alertLine(item: AlertItem): string {
-  if (item.kind === "activity") return `Inbox: ${clip(item.summary, MAX_SUMMARY)}`;
-  if (item.kind === "finished") return `${placeOf(item)} finished`;
+  if (item.kind === "mail") return `${item.from}: ${clip(item.summary, MAX_SUMMARY)}`;
   return `${placeOf(item)} ${STATE_WORDS[item.kind]}`;
-}
-
-function workedFor(ms: number): string {
-  if (ms < 60_000) return `Worked for ${Math.round(ms / 1000)} seconds.`;
-  const minutes = Math.round(ms / 60_000);
-  return `Worked for ${minutes} ${minutes === 1 ? "minute" : "minutes"}.`;
 }
 
 function needCount(n: number, agentsOnly: boolean): string {
@@ -175,14 +136,8 @@ function needCount(n: number, agentsOnly: boolean): string {
 export function composeNotification(batch: readonly AlertItem[]): { title: string; body: string } {
   if (batch.length === 1) {
     const item = batch[0];
-    if (item.kind === "activity") return { title: "Something needs you", body: item.summary };
+    if (item.kind === "mail") return { title: item.from, body: item.summary };
     const title = alertLine(item);
-    if (item.kind === "finished") {
-      return {
-        title,
-        body: item.detail ? clip(item.detail, MAX_SUMMARY) : workedFor(item.durationMs),
-      };
-    }
     if (item.kind === "question" && item.detail) {
       return { title, body: `“${clip(item.detail, MAX_QUESTION)}”` };
     }
@@ -222,11 +177,12 @@ export function composeNotification(batch: readonly AlertItem[]): { title: strin
   const lines = batch.slice(0, MAX_SUMMARY_LINES).map(alertLine);
   const more = batch.length - MAX_SUMMARY_LINES;
   if (more > 0) lines.push(`+${more} more`);
-  const needs = batch.filter((i) => i.kind !== "finished");
-  const agentsOnly = needs.every((i) => i.kind !== "activity");
+  const mail = batch.filter((i) => i.kind === "mail").length;
   return {
     title:
-      needs.length === 0 ? `${batch.length} agents finished` : needCount(needs.length, agentsOnly),
+      mail === batch.length
+        ? `${mail} messages need you`
+        : needCount(batch.length, mail === 0),
     body: lines.join("\n"),
   };
 }

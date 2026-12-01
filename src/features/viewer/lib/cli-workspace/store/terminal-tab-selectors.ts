@@ -669,7 +669,7 @@ export interface SessionNeedsYou {
  * Whether a needs-you row is still news: a question or a permission prompt
  * always is (it blocks); a crash or an error only until the user has seen it.
  * A seen crash or error stays on the list (its agent is still stuck), but the
- * jump and the Jump pill move past it.
+ * jump moves past it.
  */
 export function isNeedsYouNews(row: Pick<SessionNeedsYou, "kind" | "seen">): boolean {
   return (

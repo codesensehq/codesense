@@ -4,7 +4,6 @@ import { installUserNavigationCapture } from "@/shared/lib/context-navigation";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, renderHook } from "@testing-library/react";
 import { Toaster } from "sonner";
-import { restorePlatform, setPlatform } from "@/test/platform";
 
 import { hideTab } from "@/features/viewer/lib/terminal-close";
 import { resetDotSinceForTests } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
@@ -30,9 +29,10 @@ import { TILE_QUESTION_ATTR, TILE_QUESTION_ASK_ATTR } from "./tile-question-focu
 
 /**
  * The seam: real stores → the controller → the OS boundary, and the return →
- * landing / Jump pill. Only the Tauri notification plugin and the Tauri window
- * are faked (and the IPC the store's own actions persist through). The pill is
- * the real app toast.
+ * landing. Only the Tauri notification plugin and the Tauri window are faked (and
+ * the IPC the store's own actions persist through). The app's real toaster is
+ * mounted where a test asserts that nothing shows in the app. Which items may
+ * notify at all is pinned by `attention-alerts-controller.rule.test.tsx`.
  */
 
 const os = vi.hoisted(() => ({
@@ -91,7 +91,6 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 const {
   startAttentionAlerts,
   routeToAttention,
-  getPendingAttentionTarget,
   BURST_MS,
   COOLDOWN_MS,
   LAND_WINDOW_MS,
@@ -147,7 +146,7 @@ function seed() {
     settings: {
       ...useViewerStore.getState().settings,
       osNotifications: undefined,
-      notifyOnFinish: undefined,
+      needsYouMailNotifications: undefined,
       notificationSound: undefined,
     },
   });
@@ -156,7 +155,25 @@ function seed() {
   useAgentStateStore.setState({ bySession: {}, exitBySession: {}, stateSince: {}, seenAt: {} });
   resetDotSinceForTests();
   resetManagedSessionStoreForTests();
-  useAgentListProjectionStore.setState({ sessions: null });
+  // The tabs are sessions the person opened: a permission prompt in one may notify.
+  useAgentListProjectionStore.setState({
+    sessions: ["a", "b", "c", "h"].map((x) => personRow(`sid-${x}`)),
+  });
+}
+
+/** A roster row for a session the person opened (no `launchedBy`, no provenance). */
+function personRow(sessionId: string) {
+  return {
+    handle: sessionId,
+    sessionId,
+    kind: "agent" as const,
+    alive: true,
+    backgrounded: false,
+    startedWith: null,
+    startedAtMs: null,
+    launcher: "codesense",
+    lastOutputMs: null,
+  };
 }
 
 /** Hide a seeded tab from its tile (a Background entry of its workspace). */
@@ -228,8 +245,8 @@ async function start() {
   await settle();
 }
 
-describe("OS notifications fire only for needs-you states, unfocused, once per entry", () => {
-  it("notifies a self-reported block with its current reason and clears it on activity", async () => {
+describe("OS notifications fire only for an Ask or a person's permission prompt, unfocused, once per entry", () => {
+  it("a self-reported block counts on the badge, does not notify, and clears on activity", async () => {
     await start();
     setFocused(false);
     useViewerStore
@@ -240,9 +257,7 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
       signal: { kind: "signal-progress", phase: "blocked" },
     });
     await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
-      { title: "W1 · Tab b is blocked", body: "Blocked: Missing credentials" },
-    ]);
+    expect(os.sendNotification).not.toHaveBeenCalled();
     expect(lastBadge()).toBe(1);
     useAgentStateStore.getState().recordSignal("sid-b", {
       tier: 1,
@@ -250,7 +265,7 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
     });
     await vi.advanceTimersByTimeAsync(BURST_MS);
     expect(lastBadge()).toBeUndefined();
-    expect(os.sendNotification).toHaveBeenCalledTimes(1);
+    expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
   it("unfocused + a permission prompt → one notification naming the workspace, tab and state", async () => {
@@ -280,81 +295,45 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
     expect(lastBadge()).toBeUndefined();
   });
 
-  it("a declared failure counts on the badge and notifies that the agent hit an error", async () => {
+  it.each<[string, () => void]>([
+    ["a declared failure", () => setStatus("sid-a", "error")],
+    [
+      "an API error from a StopFailure hook",
+      () =>
+        useAgentStateStore
+          .getState()
+          .recordSignal("sid-a", { tier: 1, signal: { kind: "claude-hook", event: "StopFailure" } }),
+    ],
+    [
+      "an observed API error",
+      () =>
+        useAgentStateStore.getState().recordActivity(
+          {
+            session: "sid-a",
+            identity: { hostBootId: "boot", sessionIncarnation: "inc", invocationId: "run" },
+            revision: 2,
+            turnGeneration: 1,
+            provider: "claude",
+            state: "errored",
+            observed: true,
+            limited: false,
+            exit: null,
+            asks: [],
+            reason: "rate_limit",
+          },
+          Date.now(),
+        ),
+    ],
+  ])("%s counts on the badge and does not notify", async (_label, act_) => {
     await start();
     setFocused(false);
-    setStatus("sid-a", "error");
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
-      { title: "W1 · Tab a hit an error", body: "The agent stopped on an error." },
-    ]);
+    act_();
+    await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+    expect(os.sendNotification).not.toHaveBeenCalled();
     expect(lastBadge()).toBe(1);
   });
 
-  it("an API error from a StopFailure hook notifies once, with its reason", async () => {
-    await start();
-    setFocused(false);
-    useAgentStateStore
-      .getState()
-      .recordSignal("sid-a", { tier: 1, signal: { kind: "claude-hook", event: "StopFailure" } });
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    useViewerStore.setState({ aiStatusBySession: {} }); // an unrelated tick
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
-    expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
-      { title: "W1 · Tab a hit an error", body: "The agent stopped on an error: API error" },
-    ]);
-  });
-
-  it.each([false, true])(
-    "uses only an eligible completion summary for current failure (continued=%s)",
-    async (continued) => {
-      await start();
-      setFocused(false);
-      useManagedSessionStore
-        .getState()
-        .applyDoneStatus("sid-a", "failed", { summary: "Old failure" });
-      if (continued)
-        useAgentStateStore.getState().recordSignal("sid-a", {
-          tier: 1,
-          signal: { kind: "claude-hook", event: "UserPromptSubmit" },
-        });
-      useAgentStateStore
-        .getState()
-        .recordSignal("sid-a", { tier: 1, signal: { kind: "claude-hook", event: "StopFailure" } });
-      await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-      expect(os.sendNotification.mock.calls.map((c) => c[0].body)).toEqual([
-        `The agent stopped on an error: ${continued ? "API error" : "Old failure"}`,
-      ]);
-      expect(useManagedSessionStore.getState().summaries["sid-a"]).toBe("Old failure");
-    },
-  );
-
-  it("an observed API error names its kind", async () => {
-    await start();
-    setFocused(false);
-    useAgentStateStore.getState().recordActivity(
-      {
-        session: "sid-a",
-        identity: { hostBootId: "boot", sessionIncarnation: "inc", invocationId: "run" },
-        revision: 2,
-        turnGeneration: 1,
-        provider: "claude",
-        state: "errored",
-        observed: true,
-        limited: false,
-        exit: null,
-        asks: [],
-        reason: "rate_limit",
-      },
-      Date.now(),
-    );
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
-      { title: "W1 · Tab a hit an error", body: "The agent stopped on an error: Rate limited" },
-    ]);
-  });
-
-  it("an ask_user question and an agent crash each notify, in words", async () => {
+  it("an ask_user question notifies in words; an agent crash does not", async () => {
     await start();
     setFocused(false);
     ask(1, "sid-a", "Merge the PR now?");
@@ -363,8 +342,8 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
     await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
     expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
       { title: "W1 · Tab a has a question for you", body: "“Merge the PR now?”" },
-      { title: "W2 · Tab c crashed", body: "The agent crashed (exit code 139)." },
     ]);
+    expect(lastBadge()).toBe(2);
   });
 
   it("focused → nothing fires (the badge still updates), and leaving later does not replay it", async () => {
@@ -412,7 +391,7 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
     expect(os.sendNotification).toHaveBeenCalledTimes(3);
   });
 
-  it("a burst from several tabs collapses into one summary", async () => {
+  it("a burst from several tabs collapses into one summary of what may notify", async () => {
     await start();
     setFocused(false);
     setStatus("sid-a", "needs-permission");
@@ -423,12 +402,10 @@ describe("OS notifications fire only for needs-you states, unfocused, once per e
     await vi.advanceTimersByTimeAsync(BURST_MS);
     expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
       {
-        title: "3 agents need you",
-        body: [
-          "W1 · Tab a needs your permission",
-          "W1 · Tab b has a question for you",
-          "W2 · Tab c crashed",
-        ].join("\n"),
+        title: "2 agents need you",
+        body: ["W1 · Tab a needs your permission", "W1 · Tab b has a question for you"].join(
+          "\n",
+        ),
       },
     ]);
   });
@@ -685,7 +662,6 @@ describe("the return after a notification", () => {
       await settle();
       await passGrace();
       expect(view()).toEqual({ ws: "w1", tab: "sid-a" });
-      expect(getPendingAttentionTarget()).toBeNull();
     });
 
     it("does nothing when the notification was not shown", async () => {
@@ -699,30 +675,27 @@ describe("the return after a notification", () => {
       setFocused(true);
       await passGrace();
       expect(view()).toEqual({ ws: "w1", tab: "sid-a" });
-      expect(getPendingAttentionTarget()).toBeNull();
     });
   });
 
-  describe("any other return moves nothing and offers a Jump pill", () => {
+  describe("any other return moves nothing and offers nothing in the app", () => {
     beforeEach(() => {
       render(<Toaster />);
     });
-    const PILL = "W2 · Tab c needs your permission";
 
-    async function expectPillNotMoved() {
+    async function expectNothing() {
       await passGrace();
+      await vi.advanceTimersByTimeAsync(BURST_MS);
       expect(view()).toEqual({ ws: "w1", tab: "sid-a" });
-      await eventually(() => expect(screen.getByText(PILL)).toBeInTheDocument());
-      expect(getPendingAttentionTarget()).toBe("sid-c");
+      expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
     }
     const late = LAND_WINDOW_MS + 1;
-    const pillGone = () =>
-      eventually(() => expect(screen.queryByText(PILL)).not.toBeInTheDocument());
 
     it("(a) focus comes back after the land window", async () => {
       mountTile("w2");
       await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
+      await expectNothing();
     });
 
     it("(b) a pointer went down in the window just after focus returned", async () => {
@@ -730,7 +703,7 @@ describe("the return after a notification", () => {
       await notifyThenReturn(() => setStatus("sid-c", "needs-permission"));
       await vi.advanceTimersByTimeAsync(50);
       fireEvent.pointerDown(document.body);
-      await expectPillNotMoved();
+      await expectNothing();
     });
 
     it("(b) a pointer went down just before the focus event (the click that focused)", async () => {
@@ -742,7 +715,7 @@ describe("the return after a notification", () => {
       fireEvent.pointerDown(document.body);
       await vi.advanceTimersByTimeAsync(40);
       setFocused(true);
-      await expectPillNotMoved();
+      await expectNothing();
     });
 
     it("(c) a dialog is open", async () => {
@@ -751,138 +724,18 @@ describe("the return after a notification", () => {
       dialog.setAttribute("role", "dialog");
       document.body.appendChild(dialog);
       await notifyThenReturn(() => setStatus("sid-c", "needs-permission"));
-      await expectPillNotMoved();
+      await expectNothing();
     });
 
-    it("sits bottom-center, clear of the tile controls, with a ⌘⇧J hint", async () => {
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      const toaster = screen.getByText(PILL).closest("[data-sonner-toaster]")!;
-      expect(toaster.getAttribute("data-y-position")).toBe("bottom");
-      expect(toaster.getAttribute("data-x-position")).toBe("center");
-      expect(screen.getByText("Jump there (⌘⇧J)")).toBeInTheDocument();
-    });
-
-    it.each(["Win32", "Linux x86_64"])(
-      "on %s shows no chord, since the terminal's Ctrl+Shift+J toggles the right pane, and keeps Jump",
-      async (platform) => {
-        setPlatform(platform);
-        try {
-          await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-          await expectPillNotMoved();
-          expect(screen.queryByText(/Jump there/)).toBeNull();
-          expect(document.body.textContent).not.toMatch(/[⌘⌥⇧⌃↵]|Ctrl\+/);
-          expect(screen.getByRole("button", { name: "Jump" })).toBeInTheDocument();
-        } finally {
-          restorePlatform();
-        }
-      },
-    );
-
-    it("Jump selects the tab and parks focus on its tile frame, never the terminal", async () => {
-      const { frame, input } = mountTile("w2");
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      fireEvent.click(screen.getByRole("button", { name: "Jump" }));
-      await eventually(() => expect(document.activeElement).toBe(frame));
-      expect(document.activeElement).not.toBe(input);
-      expect(view()).toEqual({ ws: "w2", tab: "sid-c" });
-      expect(getPendingAttentionTarget()).toBeNull();
-    });
-
-    it("Jump on a question parks on the banner, not an answer button", async () => {
-      const { frame } = mountTile("w2", { question: true });
-      await notifyThenReturn(() => ask(1, "sid-c"), late);
-      await passGrace();
-      await eventually(() => screen.getByRole("button", { name: "Jump" }));
-      fireEvent.click(screen.getByRole("button", { name: "Jump" }));
-      await eventually(() => expect(document.activeElement).toBe(bannerOf(frame)));
-    });
-
-    it("Jump restores a Hidden tab", async () => {
-      await hide("w2", "sid-h");
+    it("a crash while away: no notification, so the return moves nothing", async () => {
       mountTile("w2");
-      await notifyThenReturn(() => setStatus("sid-h", "needs-permission"), late);
-      await passGrace();
-      expect(view()).toEqual({ ws: "w1", tab: "sid-a" });
-      await eventually(() => screen.getByRole("button", { name: "Jump" }));
-      fireEvent.click(screen.getByRole("button", { name: "Jump" }));
-      await eventually(() => expect(view()).toEqual({ ws: "w2", tab: "sid-h" }));
-      await eventually(() =>
-        expect(selectHiddenTerminalTabs(useViewerStore.getState(), TEAM, "w2")).toEqual([]),
-      );
-    });
-
-    it("a Hidden tab's pill goes away once that tab is restored and selected another way (the live row, not the offered one)", async () => {
-      await hide("w2", "sid-h");
-      await notifyThenReturn(() => setStatus("sid-h", "needs-permission"), late);
-      await passGrace();
-      await eventually(() => expect(getPendingAttentionTarget()).toBe("sid-h"));
-      useViewerStore.getState().restoreHiddenTerminalTab(TEAM, "w2", "sid-h");
-      await eventually(() => expect(view()).toEqual({ ws: "w2", tab: "sid-h" }));
-      await eventually(() => expect(getPendingAttentionTarget()).toBeNull());
-      await eventually(() =>
-        expect(screen.queryByText("W2 · Tab h needs your permission")).not.toBeInTheDocument(),
-      );
-    });
-
-    it("landing on the offered tab another way (the jump cycle) dismisses the pill", async () => {
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      useViewerStore.getState().setActiveTerminalTab(TEAM, "sid-c", "w2");
-      useViewerStore.getState().switchWorkspace(TEAM, "w2");
-      await settle();
-      expect(getPendingAttentionTarget()).toBeNull();
-      await pillGone();
-    });
-
-    it("the pill goes away once the tab no longer needs the user", async () => {
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      setStatus("sid-c", "running");
-      await settle();
-      expect(getPendingAttentionTarget()).toBeNull();
-      await pillGone();
-    });
-
-    it("a crash's pill goes away once the crash is seen", async () => {
-      await notifyThenReturn(() => crash("sid-c"), late);
-      await passGrace();
-      await eventually(() => expect(getPendingAttentionTarget()).toBe("sid-c"));
-      markSeen("sid-c");
-      await eventually(() => expect(getPendingAttentionTarget()).toBeNull());
-      await eventually(() =>
-        expect(screen.queryByText("W2 · Tab c crashed")).not.toBeInTheDocument(),
-      );
-    });
-
-    it("closing it with its close button clears the offer", async () => {
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      fireEvent.click(screen.getByRole("button", { name: /close/i }));
-      await eventually(() => expect(getPendingAttentionTarget()).toBeNull());
-      await pillGone();
-    });
-
-    it("Escape inside the toasts dismisses it; Escape in a terminal does not", async () => {
-      const { input } = mountTile("w2");
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      input.focus();
-      fireEvent.keyDown(input, { key: "Escape" });
-      expect(getPendingAttentionTarget()).toBe("sid-c");
-      const jump = screen.getByRole("button", { name: "Jump" });
-      jump.focus();
-      fireEvent.keyDown(jump, { key: "Escape" });
-      expect(getPendingAttentionTarget()).toBeNull();
-      await pillGone();
-    });
-
-    it("closing by itself clears the offer", async () => {
-      await notifyThenReturn(() => setStatus("sid-c", "needs-permission"), late);
-      await expectPillNotMoved();
-      await act(() => vi.advanceTimersByTimeAsync(25_000));
-      await eventually(() => expect(getPendingAttentionTarget()).toBeNull());
+      await start();
+      setFocused(false);
+      crash("sid-c");
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      setFocused(true);
+      await expectNothing();
+      expect(os.sendNotification).not.toHaveBeenCalled();
     });
   });
 });
@@ -902,6 +755,8 @@ const rosterAgent = (handle: string, sessionId: string, displayName: string) => 
 });
 const setRoster = (...rows: ReturnType<typeof rosterAgent>[]) =>
   useAgentListProjectionStore.setState({ sessions: rows });
+/** The roster has not loaded yet. */
+const unloadRoster = () => useAgentListProjectionStore.setState({ sessions: null });
 
 describe("an agent with no tab (another machine, a closed workspace) still alerts", () => {
   it("counts on the badge and notifies by the agent's name", async () => {
@@ -928,6 +783,7 @@ describe("an agent with no tab (another machine, a closed workspace) still alert
   });
 
   it("what already needed you when the roster first loads is not news", async () => {
+    unloadRoster();
     setStatus("sid-r", "needs-permission");
     await start();
     setFocused(false);
@@ -946,27 +802,20 @@ describe("an agent with no tab (another machine, a closed workspace) still alert
     expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
-  describe("the return", () => {
-    beforeEach(() => {
-      render(<Toaster />);
-    });
-
-    async function notifyThenReturnLate() {
+  describe("the quick return", () => {
+    async function notifyThenReturn() {
       setRoster(rosterAgent("reviewer", "sid-r", "Reviewer"));
       await start();
       setFocused(false);
       setStatus("sid-r", "needs-permission");
       await vi.advanceTimersByTimeAsync(BURST_MS);
-      await vi.advanceTimersByTimeAsync(LAND_WINDOW_MS + 1);
+      expect(titles()).toEqual(["Reviewer needs your permission"]);
       setFocused(true);
       await vi.advanceTimersByTimeAsync(POINTER_GRACE_MS + 1);
-      await eventually(() => screen.getByRole("button", { name: "Jump" }));
     }
 
-    it("Jump shows the agent the way the Agents pane does", async () => {
-      await notifyThenReturnLate();
-      expect(getPendingAttentionTarget()).toBe("sid-r");
-      fireEvent.click(screen.getByRole("button", { name: "Jump" }));
+    it("shows the agent the way the Agents pane does", async () => {
+      await notifyThenReturn();
       await eventually(() => expect(shown.showAgent).toHaveBeenCalledTimes(1));
       expect(shown.showAgent.mock.calls[0]).toEqual([
         expect.objectContaining({ handle: "reviewer", sessionId: "sid-r" }),
@@ -977,8 +826,7 @@ describe("an agent with no tab (another machine, a closed workspace) still alert
       shown.showAgent.mockResolvedValueOnce({ notShown: "Reviewer is still starting." });
       useViewerStore.getState().setAgentsPaneTeamHidden(TEAM, true);
       useViewerStore.getState().setWorkspacePanelCollapsed(true);
-      await notifyThenReturnLate();
-      fireEvent.click(screen.getByRole("button", { name: "Jump" }));
+      await notifyThenReturn();
       await eventually(() => expect(useViewerStore.getState().workspacePanelCollapsed).toBe(false));
       // The pane opens with the team shown, and without filtering the pane to the one agent.
       expect(useViewerStore.getState().agentsPaneHiddenTeams).not.toContain(TEAM);
@@ -995,12 +843,9 @@ describe("an agent's own signal_done outcome counts the same on the badge as in 
     return rows.filter((r) => isNeedsYouStatus(statusOf(r))).length;
   };
 
-  it.each<["needs-attention" | "failed", string]>([
-    ["needs-attention", "Reviewer needs your attention"],
-    ["failed", "Reviewer hit an error"],
-  ])(
-    "a tabless agent that signals %s: badge, notification and pane agree",
-    async (status, title) => {
+  it.each<["needs-attention" | "failed"]>([["needs-attention"], ["failed"]])(
+    "a tabless agent that signals %s: badge and pane agree, and it does not notify",
+    async (status) => {
       setRoster(rosterAgent("reviewer", "sid-r", "Reviewer"));
       await start();
       setFocused(false);
@@ -1010,11 +855,11 @@ describe("an agent's own signal_done outcome counts the same on the badge as in 
       await vi.advanceTimersByTimeAsync(BURST_MS * 2);
       expect(paneNeedsYou()).toBe(1);
       expect(lastBadge()).toBe(1);
-      expect(titles()).toEqual([title]);
+      expect(os.sendNotification).not.toHaveBeenCalled();
     },
   );
 
-  it("an agent with a tab that signals needs-attention counts once, by its tab", async () => {
+  it("an agent with a tab that signals needs-attention counts once, and does not notify", async () => {
     setRoster(rosterAgent("tab-b", "sid-b", "Builder"));
     await start();
     setFocused(false);
@@ -1023,7 +868,7 @@ describe("an agent's own signal_done outcome counts the same on the badge as in 
     await vi.advanceTimersByTimeAsync(BURST_MS * 2);
     expect(paneNeedsYou()).toBe(1);
     expect(lastBadge()).toBe(1);
-    expect(titles()).toEqual(["W1 · Tab b needs your attention"]);
+    expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
   it("a successful signal_done needs no one, on either surface", async () => {
@@ -1038,213 +883,40 @@ describe("an agent's own signal_done outcome counts the same on the badge as in 
   });
 });
 
-describe("focused: the app shows it, the OS does not", () => {
+describe("focused: nothing interrupts — no pill, no OS notification", () => {
   beforeEach(() => {
     render(<Toaster />);
   });
 
-  it("an agent on another tab → the Jump pill, no OS notification", async () => {
+  const nothingShown = async () => {
+    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
+    expect(document.querySelector("[data-sonner-toast]")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
+    expect(os.sendNotification).not.toHaveBeenCalled();
+  };
+
+  it("an agent on another tab: the badge counts it, nothing else", async () => {
     await start();
     setStatus("sid-c", "needs-permission");
     await settle();
-    await eventually(() =>
-      expect(screen.getByText("W2 · Tab c needs your permission")).toBeInTheDocument(),
-    );
-    expect(getPendingAttentionTarget()).toBe("sid-c");
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-
-  it("the agent on the tab in view → nothing (the user can see it)", async () => {
-    await start();
-    setStatus("sid-a", "needs-permission");
-    await settle();
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(getPendingAttentionTarget()).toBeNull();
-    expect(os.sendNotification).not.toHaveBeenCalled();
+    await nothingShown();
     expect(lastBadge()).toBe(1);
   });
 
-  it("a tabless agent → the Jump pill", async () => {
+  it("the agent on the tab in view", async () => {
+    await start();
+    setStatus("sid-a", "needs-permission");
+    await settle();
+    await nothingShown();
+    expect(lastBadge()).toBe(1);
+  });
+
+  it("a tabless agent's question", async () => {
     setRoster(rosterAgent("reviewer", "sid-r", "Reviewer"));
     await start();
     ask(1, "sid-r");
     await settle();
-    await eventually(() => expect(getPendingAttentionTarget()).toBe("sid-r"));
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-});
-
-describe("finished while you were away", () => {
-  const hook = (sid: string, event: "UserPromptSubmit" | "Stop") =>
-    useAgentStateStore.getState().recordSignal(sid, {
-      tier: 1,
-      signal: { kind: "claude-hook", event },
-    });
-  /** A turn on `sid` that runs `ms`, then stops. */
-  async function turn(sid: string, ms: number) {
-    hook(sid, "UserPromptSubmit");
-    await settle();
-    await vi.advanceTimersByTimeAsync(ms);
-    hook(sid, "Stop");
-    await settle();
-  }
-  const notes = () => os.sendNotification.mock.calls.map((c) => c[0]);
-
-  it("a long turn finishing in the background notifies once, by its tab", async () => {
-    await start();
-    setFocused(false);
-    await turn("sid-b", 45_000);
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    useViewerStore.setState({ aiStatusBySession: {} }); // an unrelated tick
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
-    expect(notes()).toEqual([{ title: "W1 · Tab b finished", body: "Worked for 45 seconds." }]);
-    expect(lastBadge()).toBeUndefined();
-  });
-
-  it("carries the summary the agent left", async () => {
-    await start();
-    setFocused(false);
-    hook("sid-b", "UserPromptSubmit");
-    await settle();
-    await vi.advanceTimersByTimeAsync(40_000);
-    useManagedSessionStore.setState({ summaries: { "sid-b": "Opened PR #12 with the fix." } });
-    hook("sid-b", "Stop");
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(notes()).toEqual([
-      { title: "W1 · Tab b finished", body: "Opened PR #12 with the fix." },
-    ]);
-  });
-
-  it("each turn notifies on its own", async () => {
-    await start();
-    setFocused(false);
-    await turn("sid-b", 40_000);
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    await turn("sid-b", 40_000);
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(titles()).toEqual(["W1 · Tab b finished", "W1 · Tab b finished"]);
-  });
-
-  it("a tabless agent is named from the roster", async () => {
-    setRoster(rosterAgent("reviewer", "sid-r", "Reviewer"));
-    await start();
-    setFocused(false);
-    await turn("sid-r", 40_000);
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(titles()).toEqual(["Reviewer finished"]);
-  });
-
-  it.each<[string, () => Promise<void>]>([
-    [
-      "a short turn",
-      async () => {
-        setFocused(false);
-        await turn("sid-b", 10_000);
-      },
-    ],
-    [
-      "the window is focused when it ends",
-      async () => {
-        setFocused(false);
-        hook("sid-b", "UserPromptSubmit");
-        await settle();
-        await vi.advanceTimersByTimeAsync(40_000);
-        setFocused(true);
-        await settle();
-        hook("sid-b", "Stop");
-        await settle();
-      },
-    ],
-    [
-      "the user watched its tab during the turn",
-      async () => {
-        useViewerStore.getState().setActiveTerminalTab(TEAM, "sid-b", "w1");
-        hook("sid-b", "UserPromptSubmit");
-        await settle();
-        setFocused(false);
-        await vi.advanceTimersByTimeAsync(40_000);
-        hook("sid-b", "Stop");
-        await settle();
-      },
-    ],
-    [
-      "the setting is off",
-      async () => {
-        useViewerStore.getState().updateSettings({ notifyOnFinish: false });
-        setFocused(false);
-        await turn("sid-b", 40_000);
-      },
-    ],
-  ])("no notification when %s", async (_label, run) => {
-    await start();
-    await run();
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-
-  it.each<[string, Partial<ReturnType<typeof rosterAgent>> & Record<string, unknown>]>([
-    ["running in the background", { backgrounded: true }],
-    [
-      "started by a routine",
-      { provenance: { runId: "r1", storyId: "s1", routineKey: "acme/default/nightly" } },
-    ],
-  ])("an agent %s does not notify when it finishes", async (_label, extra) => {
-    useAgentListProjectionStore.setState({
-      sessions: [{ ...rosterAgent("ctl", "sid-r", "Controller"), ...extra }],
-    });
-    await start();
-    setFocused(false);
-    await turn("sid-r", 40_000);
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-
-  describe("focused, on another tab", () => {
-    beforeEach(() => {
-      render(<Toaster />);
-    });
-
-    it("the Jump pill offers it, with no OS notification", async () => {
-      await start();
-      await turn("sid-c", 40_000);
-      await eventually(() => expect(screen.getByText("W2 · Tab c finished")).toBeInTheDocument());
-      expect(getPendingAttentionTarget()).toBe("sid-c");
-      await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-      expect(os.sendNotification).not.toHaveBeenCalled();
-    });
-
-    it("a short turn is not offered", async () => {
-      await start();
-      await turn("sid-c", 10_000);
-      await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-      expect(getPendingAttentionTarget()).toBeNull();
-    });
-
-    it("does not displace a pill for an agent that needs you", async () => {
-      await start();
-      hook("sid-c", "UserPromptSubmit");
-      await settle();
-      await vi.advanceTimersByTimeAsync(40_000);
-      setStatus("sid-b", "needs-permission");
-      await settle();
-      await eventually(() => expect(getPendingAttentionTarget()).toBe("sid-b"));
-      hook("sid-c", "Stop");
-      await settle();
-      await vi.advanceTimersByTimeAsync(BURST_MS);
-      expect(getPendingAttentionTarget()).toBe("sid-b");
-    });
-  });
-
-  it("a long command in a plain shell is not an agent finishing", async () => {
-    await start();
-    setFocused(false);
-    setStatus("sid-b", "running");
-    await settle();
-    await vi.advanceTimersByTimeAsync(40_000);
-    setStatus("sid-b", "done");
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
+    await nothingShown();
   });
 });
 
@@ -1259,40 +931,27 @@ describe("the notification sound", () => {
 
   const sounds = () =>
     os.sendNotification.mock.calls.map((c) => (c[0] as { sound?: string }).sound);
-  async function needsYouThenFinished() {
+  async function permission() {
     await start();
     setFocused(false);
     setStatus("sid-a", "needs-permission");
     await vi.advanceTimersByTimeAsync(BURST_MS);
-    useAgentStateStore.getState().recordSignal("sid-c", {
-      tier: 1,
-      signal: { kind: "claude-hook", event: "UserPromptSubmit" },
-    });
-    await settle();
-    await vi.advanceTimersByTimeAsync(40_000);
-    useAgentStateStore
-      .getState()
-      .recordSignal("sid-c", { tier: 1, signal: { kind: "claude-hook", event: "Stop" } });
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(titles()).toEqual(["W1 · Tab a needs your permission", "W2 · Tab c finished"]);
+    expect(titles()).toEqual(["W1 · Tab a needs your permission"]);
   }
 
   it("is off by default", async () => {
-    await needsYouThenFinished();
-    expect(sounds()).toEqual([undefined, undefined]);
+    await permission();
+    expect(sounds()).toEqual([undefined]);
   });
 
-  it("'Needs you' sounds for a needs-you notification, not a finished one", async () => {
-    useViewerStore.getState().updateSettings({ notificationSound: "needs-you" });
-    await needsYouThenFinished();
-    expect(sounds()).toEqual(["Glass", undefined]);
-  });
-
-  it("'All' sounds for both", async () => {
-    useViewerStore.getState().updateSettings({ notificationSound: "all" });
-    await needsYouThenFinished();
-    expect(sounds()).toEqual(["Glass", "Glass"]);
-  });
+  it.each(["needs-you", "all"] as const)(
+    "'%s' sounds: every notification is for something that needs you",
+    async (mode) => {
+      useViewerStore.getState().updateSettings({ notificationSound: mode });
+      await permission();
+      expect(sounds()).toEqual(["Glass"]);
+    },
+  );
 });
 
 describe("systemNotificationSound", () => {
@@ -1326,7 +985,7 @@ it("notification entry prepares the named workspace before the team changes and 
   });
   try {
     expect(
-      await routeToAttention({ sessionId: "attention-target", kind: "finished" }, {
+      await routeToAttention({ sessionId: "attention-target", kind: "permission" }, {
         bringWindowForward: async () => {},
       } as Parameters<typeof routeToAttention>[1]),
     ).toBe(true);
@@ -1344,7 +1003,7 @@ it("a notification for a same-team Hidden tab records the workspace before resto
   await hide("w2", "sid-h");
   expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("w1");
   expect(
-    await routeToAttention({ sessionId: "sid-h", kind: "finished" }, {
+    await routeToAttention({ sessionId: "sid-h", kind: "permission" }, {
       bringWindowForward: async () => {},
     } as Parameters<typeof routeToAttention>[1]),
   ).toBe(true);
@@ -1375,7 +1034,7 @@ it("a refused notification does not restore or select a hidden background tab", 
   const restore = vi.spyOn(useViewerStore.getState(), "restoreHiddenTerminalTab");
   try {
     expect(
-      await routeToAttention({ sessionId: "refused-attention", kind: "finished" }, {
+      await routeToAttention({ sessionId: "refused-attention", kind: "permission" }, {
         bringWindowForward: async () => {},
       } as Parameters<typeof routeToAttention>[1]),
     ).toBe(false);
@@ -1451,7 +1110,7 @@ it.each([
   },
 );
 
-it.each(["question", "finished"] as const)(
+it.each(["question", "permission"] as const)(
   "notification %s focus uses only the owning team's frame inside the CLI host",
   async (kind) => {
     mountTile("w2", { question: true, outsideCli: true });
@@ -1531,13 +1190,13 @@ it.each(["older-first", "newer-first"] as const)(
   async (order) => {
     let olderReady!: () => void;
     let newerReady!: () => void;
-    const older = routeToAttention({ sessionId: "sid-b", kind: "finished" }, {
+    const older = routeToAttention({ sessionId: "sid-b", kind: "permission" }, {
       bringWindowForward: () =>
         new Promise<void>((resolve) => {
           olderReady = resolve;
         }),
     } as Parameters<typeof routeToAttention>[1]);
-    const newer = routeToAttention({ sessionId: "sid-c", kind: "finished" }, {
+    const newer = routeToAttention({ sessionId: "sid-c", kind: "permission" }, {
       bringWindowForward: () =>
         new Promise<void>((resolve) => {
           newerReady = resolve;

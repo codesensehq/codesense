@@ -25,7 +25,7 @@ export interface SessionNeedingYou {
   hidden: boolean;
   kind: NeedsYouKind;
   seen: boolean;
-  /** The workspace's story id / title (what the HUD tile shows), else its id. */
+  /** The workspace's name ({@link workspaceLabel}). */
   label: string;
   /** The terminal tab's name, for telling two sessions of one workspace apart. */
   tabName: string;
@@ -49,11 +49,19 @@ export function waitingReason(kind: NeedsYouKind, progress: SessionProgress | un
   return note ? `Blocked: ${note}` : "Blocked";
 }
 
-/** A workspace's name as its tile shows it. */
+/** What an alert calls a workspace it cannot name. */
+const UNNAMED_WORKSPACE = "Workspace";
+
+/** A workspace's name as its tile shows it. Never a context workspace's raw `cw_` id:
+ *  an unnamed one, or one no longer open, is "Workspace". */
 export function workspaceLabel(ws: Workspace | undefined, workspaceId: string): string {
+  if (!ws) return UNNAMED_WORKSPACE;
+  if (ws.kind === "context") return ws.contextWorktreeName?.trim() || UNNAMED_WORKSPACE;
   // A plain folder workspace is named like its tile, never by its raw `generic:<dir>` id.
-  if (ws?.kind === "generic") return workspaceDisplayLabel(ws);
-  return ws?.storyId?.trim() || ws?.storyTitle?.trim() || workspaceId;
+  if (ws.kind === "generic") return workspaceDisplayLabel(ws);
+  const named = ws.storyId?.trim() || ws.storyTitle?.trim();
+  if (named) return named;
+  return workspaceId.startsWith("cw_") ? UNNAMED_WORKSPACE : workspaceId;
 }
 
 /** Name the canonical needs-you rows for display: workspace label and tab name. */
