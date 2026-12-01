@@ -202,9 +202,12 @@ fn refusal_table_matches_enum_one_to_one() {
 }
 
 #[test]
-fn refusal_table_seed_is_three_reasons() {
+fn refusal_table_holds_four_reasons() {
     let keys: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.table_key()).collect();
-    assert_eq!(keys, ["noSuchWindow", "windowsUnavailable", "flagOff"]);
+    assert_eq!(
+        keys,
+        ["noSuchWindow", "windowsUnavailable", "flagOff", "shownIn"]
+    );
 }
 
 // ---- AC 3: one shared target.

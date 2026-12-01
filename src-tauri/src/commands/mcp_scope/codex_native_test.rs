@@ -63,6 +63,7 @@ for line in sys.stdin:
         bridge: Some(&bridge),
         version: None,
         attribution_hook_trust: true,
+        inventory: None,
     };
     let scope =
         codesense_pty_core::agent_cli::descriptor(codesense_pty_core::agent_cli::AgentCli::Codex)

@@ -6121,6 +6121,14 @@ export const windowPinsRead = () => invoke<string[]>("window_pins_read");
 /** Replaces the calling window's pins with `keys`, in one write. */
 export const windowPinsWrite = (keys: string[]) =>
   invoke<{ ok: true } | { refused: WindowPinsRefusal }>("window_pins_write", { keys });
+/** `group_show`'s answer, in the tile verbs' reply envelope (`groups::verb::Reply`). */
+export type GroupShowReply =
+  | { status: "ok"; result: { layoutRef: string } }
+  | { status: "refused"; reason: string; message: string; fix?: { windows: number[] } };
+/** Shows the group file `file` of the context repo `org` in the calling window. Refused with
+ *  `shownIn`, naming the window in `fix.windows`, while another window shows it. */
+export const groupShow = (org: string, file: GroupFileRef) =>
+  invoke<GroupShowReply>("group_show", { org, file });
 
 // Platform capabilities
 export interface PlatformCap {
