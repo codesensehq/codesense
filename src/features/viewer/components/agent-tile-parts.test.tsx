@@ -48,6 +48,25 @@ vi.mock("@/features/inbox/api", async (importOriginal) => ({
     (await import("@/features/inbox/hooks/use-inbox-sessions")).useInboxSessionsStore.getState()
       .sessions,
 }));
+const room = vi.hoisted(() => ({
+  unread: {} as Record<string, number>,
+  listeners: new Set<() => void>(),
+}));
+vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (l: () => void) => {
+    room.listeners.add(l);
+    return () => room.listeners.delete(l);
+  };
+  return {
+    useRoomUnreadForYou: (workspace: string | null) =>
+      useSyncExternalStore(subscribe, () => (workspace ? (room.unread[workspace] ?? 0) : 0)),
+  };
+});
+const setRoomUnread = (unread: Record<string, number>) => {
+  room.unread = unread;
+  room.listeners.forEach((l) => l());
+};
 vi.mock("@/shared/hooks/use-detected-editors", () => ({ useDetectedEditors: () => [] }));
 
 import {
@@ -223,18 +242,22 @@ describe("an agent tile's Party badge", () => {
     }));
   const chat = () => screen.getByRole("radio", { name: /^Chat/ });
 
-  it("counts its workspace's Party chat on the Chat icon, apart from its direct mail", () => {
-    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 4 });
+  it("counts the person's unread in its workspace's Party chat on the Chat icon, apart from its direct mail", () => {
+    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 });
+    setRoomUnread({ "story:S-1": 4, "story:S-2": 9 });
     render(<AgentTileSwitch tileKey={DEV} />);
+    // The room's count for the person, not the posts the agent has yet to read (groupUnread).
     expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread, 4 in Party chat");
     expect(chat().querySelector("[data-party-count]")!.textContent).toBe("4");
     // Opening the room reads it: the badge goes with the count.
-    act(() => withMail({ groupUnread: 0 }));
+    act(() => setRoomUnread({ "story:S-1": 0, "story:S-2": 9 }));
     expect(chat().querySelector("[data-party-count]")).toBeNull();
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
   });
 
   it("has no badge for a session in no workspace's chat", () => {
     withMail({ chatWorkspaceId: null, unread: 1, groupUnread: 0 });
+    setRoomUnread({ "story:S-1": 4 });
     render(<AgentTileSwitch tileKey={DEV} />);
     expect(chat().querySelector("[data-party-count]")).toBeNull();
     expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
