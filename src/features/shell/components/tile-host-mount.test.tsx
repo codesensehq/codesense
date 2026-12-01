@@ -134,6 +134,14 @@ vi.mock("@/features/viewer/components/agent-tile-parts", () => ({
   AgentTileMenu: () => null,
   AgentTileStopHost: () => null,
 }));
+// The agent tab's face reads stores this test mocks; `agent-tab-face.test.tsx` covers it.
+vi.mock("@/features/viewer/components/agent-tab-face", () => ({ AgentTabIcon: () => null }));
+// The agent tile's activity row reads them too; `agent-activity-row.test.tsx` covers it.
+vi.mock("@/features/viewer/components/agent-activity-row", () => ({
+  AgentActivityRow: () => null,
+  CrashedComposer: () => null,
+  useAgentCrashed: () => false,
+}));
 /** Each running session's team, and the session list. */
 const terminals = vi.hoisted(() => ({
   teams: {} as Record<string, string>,

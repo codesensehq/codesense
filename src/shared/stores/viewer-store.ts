@@ -2941,6 +2941,11 @@ export interface ViewerState {
    */
   cliShortcutsHintSeen: boolean;
   /**
+   * Whether the one-time tip in an agent tile's chat ("The CLI is one click away · ⌘I") has
+   * been dismissed. Global and persisted additively, as `cliShortcutsHintSeen`.
+   */
+  agentFlipHintSeen: boolean;
+  /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
    * build not in this list. Persisted additively (no schemaVersion bump).
@@ -3168,6 +3173,8 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
+  /** Dismiss the one-time agent tile tip (persisted). */
+  markAgentFlipHintSeen: () => void;
   /** SW-AGR-19: dismiss the out-of-date notice for these `machineId@build`
    *  entries (persisted). */
   dismissTerminalServers: (entries: string[]) => void;
@@ -6225,6 +6232,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     rightPaneRatio,
     workspaceTraySeenCoachmark,
     cliShortcutsHintSeen,
+    agentFlipHintSeen,
     dismissedTerminalServers,
     rightPaneSplitRatio,
     rightPaneLayout,
@@ -6403,6 +6411,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // OC-17: additive global scalar — the one-time CLI shortcuts hint stays
     // dismissed across restarts.
     cliShortcutsHintSeen,
+    agentFlipHintSeen,
     dismissedTerminalServers,
     rightPaneSplitRatio,
     // SW-RP-1: persist the structured layout alongside the legacy scalars
@@ -7565,6 +7574,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
+  agentFlipHintSeen: false,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -8410,6 +8420,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   markCliShortcutsHintSeen: () => {
     if (get().cliShortcutsHintSeen) return;
     set({ cliShortcutsHintSeen: true });
+    get().persistState();
+  },
+
+  markAgentFlipHintSeen: () => {
+    if (get().agentFlipHintSeen) return;
+    set({ agentFlipHintSeen: true });
     get().persistState();
   },
 
@@ -12927,6 +12943,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           scratchNoteOpen: savedScratchNoteOpen,
           workspaceTraySeenCoachmark: savedWorkspaceTraySeenCoachmark,
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
+          agentFlipHintSeen: savedAgentFlipHintSeen,
           dismissedTerminalServers: savedDismissedTerminalServers,
           rightPaneRatio: savedRightPaneRatio,
           scratchNoteWidth: savedScratchNoteWidth,
@@ -13316,6 +13333,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
               : false,
           cliShortcutsHintSeen:
             typeof savedCliShortcutsHintSeen === "boolean" ? savedCliShortcutsHintSeen : false,
+          agentFlipHintSeen:
+            typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",

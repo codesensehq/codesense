@@ -6,7 +6,9 @@
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
- * as the agent-open timing reads a focused tile's first drawn frame.
+ * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
+ * came in under the chat, the caught-up pill offers the first new line. Until dismissed once, a
+ * tip above the activity row says the CLI is one ⌘I away.
  *
  * The chat reads its tile's state (`AgentChatStateContext`): ■ Interrupt in Send's place while a
  * turn runs, and "Waiting for you · ‹question›" above the composer while the host's needs-you
@@ -24,6 +26,7 @@ import { useShallow } from "zustand/react/shallow";
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
 import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
+import { ChatOverlayExtrasContext } from "@/features/inbox/components/chat-overlay-extras";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
 import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
@@ -48,6 +51,9 @@ import { useAgentWaiting, useKeepWaitingAgents, waitingLine } from "../lib/agent
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
+import { AgentCaughtUpPill } from "./agent-caught-up-pill";
+import { AgentFlipHint } from "./agent-flip-hint";
+import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
 import { TerminalTabBody } from "./workspace-terminal-panels";
@@ -159,6 +165,21 @@ export function AgentTileBody({
     [interrupt, waitingText, lastMessages],
   );
   useKeepWaitingAgents();
+  const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");
+  const crashed = useAgentCrashed(tabId);
+  const live = focused || focusWithin;
+  const extras = useMemo(
+    () => ({
+      activity: tabId ? (
+        <>
+          <AgentFlipHint />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} />
+        </>
+      ) : null,
+      composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
+    }),
+    [tileKey, tabId, live, crashed, name],
+  );
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -176,20 +197,23 @@ export function AgentTileBody({
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
       data-waiting={waiting ? "true" : undefined}
-      className="flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
       }}
     >
       <AgentChatStateContext.Provider value={chatState}>
-        <TerminalTabBody
-          teamKey={teamKey}
-          tabId={tabId}
-          context={context}
-          chatShown={view === "chat"}
-        />
+        <ChatOverlayExtrasContext.Provider value={extras}>
+          <TerminalTabBody
+            teamKey={teamKey}
+            tabId={tabId}
+            context={context}
+            chatShown={view === "chat"}
+          />
+        </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
+      <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
     </div>
   );
 }

@@ -538,6 +538,8 @@ export function Conversation({
   avatars = false,
   threadHidden = false,
   compact = false,
+  aboveComposer = null,
+  composerClosed = null,
 }: {
   thread: PaneThread;
   request: ReplyRequest | null;
@@ -559,6 +561,10 @@ export function Conversation({
   threadHidden?: boolean;
   /** The quick composer's one-row form, for a small or short pane. */
   compact?: boolean;
+  /** A row above the composer (an agent tile's activity row). */
+  aboveComposer?: React.ReactNode;
+  /** Stands in the composer's place while the agent cannot take messages. */
+  composerClosed?: React.ReactNode;
 }) {
   const view = useInboxView();
   const { dir } = view;
@@ -669,13 +675,16 @@ export function Conversation({
       </div>
       {pins && <PinLive pins={pins} />}
       <ArrivalsNote note={arrivals} />
-      <Composer
-        defaultTo={defaultTo}
-        scope={thread.key}
-        request={request}
-        quick={quick}
-        compact={compact}
-      />
+      {aboveComposer}
+      {composerClosed ?? (
+        <Composer
+          defaultTo={defaultTo}
+          scope={thread.key}
+          request={request}
+          quick={quick}
+          compact={compact}
+        />
+      )}
     </>
   );
 }

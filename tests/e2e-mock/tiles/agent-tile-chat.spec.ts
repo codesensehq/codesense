@@ -10,8 +10,8 @@ import { T1_ACTIONS } from "./t1-actions";
  * An agent moved into a tile in the app, with tiles on: its chat covers its parked terminal, the
  * tab bar's icon-only Chat | CLI switch and ⌘I flip between them, and neither the flip nor the
  * tile gestures around it re-create the xterm, drop a byte its PTY writes, or move a sibling
- * tile's body. A permission prompt the CLI raises shows "Input needed" in the chat, and is
- * answered in the CLI.
+ * tile's body. A permission prompt the CLI raises shows "Input needed" in the activity row, and
+ * is answered in the CLI.
  */
 
 // The agents world's team, with `?worker=1`'s team worker: its handle is a team worker's, so a
@@ -27,7 +27,6 @@ const TILES = "/src/features/viewer/lib/tile-terminals.ts";
 const TREE = "/src/shared/tiling/mosaic-tree.ts";
 const STORE = "/src/shared/stores/viewer-store.ts";
 const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
-const ROSTER = "/src/features/viewer/lib/agent-list-projection.ts";
 const MANAGER = "/src/shared/terminal/terminal-manager.ts";
 const HELD = "/src/features/viewer/stores/held-output-store.ts";
 const NOTES = "notes:scratch";
@@ -190,19 +189,20 @@ const settledHeld = (page: Page) =>
     [HELD, SESSION] as const,
   );
 
-/** What the CLI needs of the person, as the agents list reads it from the hooks. */
+/** A permission ask on the worker in the host's needs-you set, or none. */
 const setNeeds = (page: Page, kind: "permission" | null) =>
   page.evaluate(
-    async ([module, session, kind]) => {
-      const { useAgentListProjectionStore } = await import(/* @vite-ignore */ module);
-      const { sessions } = useAgentListProjectionStore.getState();
-      useAgentListProjectionStore.setState({
-        sessions: sessions?.map((row: { sessionId: string }) =>
-          row.sessionId === session ? { ...row, needsYouKind: kind } : row,
-        ),
-      });
+    ([session, org, kind]) => {
+      const set = (
+        window as unknown as {
+          __mockNeedsYou: { put(row: unknown): void; remove(id: string): void };
+        }
+      ).__mockNeedsYou;
+      const id = `agent:${session}:permission`;
+      if (kind === null) set.remove(id);
+      else set.put({ id, kind, session, org, team: "default", workItem: null });
     },
-    [ROSTER, SESSION, kind] as const,
+    [SESSION, ORG, kind] as const,
   );
 
 /** The tile shows `view`: its switch says so, and its chat covers the terminal or not. */
@@ -253,7 +253,8 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   // whole thread.
   const group = page.getByTestId(`chat-cli-switch-${SESSION}`);
   await expect(group).toHaveAttribute("role", "radiogroup");
-  await expect(group).toHaveText("");
+  // Icons only: no words, just the Party badge's count of the room's unread posts.
+  await expect(group).toHaveText("2");
   await expect(page.locator(`[data-testid="terminal-grid-caption-${SESSION}"]`)).toHaveCount(0);
   await expectView(page, "chat");
   await expect(tile(page)).toContainText("Map every caller of the token refresh");
@@ -368,19 +369,20 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   await radio(page, "chat").click();
   await expectView(page, "chat");
 
-  // A permission prompt: the chat says the CLI needs input, Show CLI flips to it, and once the
-  // prompt is answered there the chat shows no line.
+  // A permission prompt: the activity row says the CLI needs input, Open its CLI flips to it,
+  // and once the prompt is answered there the row is back to the agent's work.
   await setNeeds(page, "permission");
-  const needs = tile(page).getByTestId("chat-overlay-needs");
-  await expect(needs).toContainText("Input needed");
-  await needs.getByRole("button", { name: "Show CLI" }).click();
+  const row = tile(page).getByTestId("agent-activity-row");
+  await expect(row).toHaveAttribute("data-state", "input-needed");
+  await expect(row).toContainText("Input needed");
+  await row.getByRole("button", { name: "Open its CLI" }).click();
   await expectView(page, "cli");
   await page.locator(XTERM).click();
   await page.keyboard.type("1");
   await setNeeds(page, null);
   await radio(page, "chat").click();
   await expectView(page, "chat");
-  await expect(needs).toHaveCount(0);
+  await expect(row).toHaveAttribute("data-state", "working");
   expect(await same(page, XTERM, "xterm")).toBe(true);
   await expect(agentDisplays(page)).toHaveCount(1);
 });

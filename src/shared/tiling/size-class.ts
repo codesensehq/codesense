@@ -46,19 +46,27 @@ export const TAB_MIN_PX = 96;
 /** What a bar keeps for its own buttons: + New tab, +N, the controls, ⋯ and ✕. */
 export const TAB_BAR_RESERVE_PX = 110;
 
-/** What a tile's tab bar has room for: names with their folders, and how many tabs. */
+/** What a tile's tab bar has room for: names with their folders, the names of agent tabs not
+ *  shown, and how many tabs. */
 export interface TabBarFit {
   readonly folders: boolean;
+  readonly agentNames: boolean;
   readonly fits: number;
 }
 
-export const FULL_BAR: TabBarFit = Object.freeze({ folders: true, fits: Infinity });
+export const FULL_BAR: TabBarFit = Object.freeze({
+  folders: true,
+  agentNames: true,
+  fits: Infinity,
+});
 
-/** A bar `width` px wide: under 420 px names drop their folders, and the tabs past what fits
- *  fold into +N. One tab always shows. */
+/** A bar `width` px wide: under 560 px an agent tab not shown wears its face and mark only,
+ *  under 420 px names drop their folders, and the tabs past what fits fold into +N. One tab
+ *  always shows. */
 export function tabBarFit(width: number): TabBarFit {
   return {
     folders: width >= TAB_FOLDERS_BELOW_PX,
+    agentNames: width >= AGENT_BAR_OVERFLOW_BELOW_PX,
     fits: Math.max(1, Math.floor((width - TAB_BAR_RESERVE_PX) / TAB_MIN_PX)),
   };
 }
