@@ -17,8 +17,10 @@ import {
   SIGNAL_DONE_OUTCOMES,
   type SignalDoneOutcome,
 } from "@/shared/lib/agent-state";
-import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import type { SessionListRow } from "@/tauri/commands";
+import {
+  type SessionListRow,
+  useInboxSessionsStore,
+} from "@/features/inbox/hooks/use-inbox-sessions";
 import { asPermissionAsk } from "@/shared/lib/permission-ask";
 import { onPersonInput } from "@/shared/terminal/person-input";
 import { asPhase } from "@/shared/lib/roles";

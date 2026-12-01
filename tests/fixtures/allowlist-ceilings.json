@@ -3,6 +3,6 @@
   "current": "R0",
   "ceilings": {
     "needsYouPredicates": { "R0": 108, "R1": 108, "R2a": 108, "R2b": 108, "R3a": 108, "R3b": 108 },
-    "needsYouPredicatesHits": { "R0": 405, "R1": 405, "R2a": 405, "R2b": 405, "R3a": 405, "R3b": 405 }
+    "needsYouPredicatesHits": { "R0": 402, "R1": 402, "R2a": 402, "R2b": 402, "R3a": 402, "R3b": 402 }
   }
 }
