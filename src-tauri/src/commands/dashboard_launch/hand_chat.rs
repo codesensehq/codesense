@@ -1,20 +1,26 @@
 // SPDX-License-Identifier: MIT
 //! A CLI started by hand in a CodeSense tab is a member of its workspace's chat while its
-//! MCP connection lasts. It joins when that connection first verifies (or at its first
-//! waiter arm, whichever comes first), keyed only on the tab the connection proved, in the
-//! room of the live layout tab running that session. It leaves a short grace after its
-//! last connection drops, while its tab still runs. Membership is a marker on the tab's
+//! MCP connection lasts. It joins when that connection first verifies (or at a waiter arm
+//! while the connection is open), keyed only on the tab the connection proved, in the room
+//! of the live layout tab running that session. It leaves a short grace after its tab
+//! last had a connection, while its tab still runs. Membership is a marker on the tab's
 //! entry, apart from the binding and name the tab's own registration set, and is restored
-//! from the tab's tags after an app restart, so a join is fresh only once.
-use std::time::{Duration, Instant};
+//! from the tab's tags after an app restart, so a join is fresh only once; a restored
+//! member whose CLI does not reconnect soon after the restart leaves.
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
 
 use codesense_pty_core::layout::{LayoutSnapshot, WorkspaceDescriptor};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
+use tokio::time::Instant;
 
-use super::{await_blocking, chat_name_of, chat_workspace_for_entry, DashboardLaunchState};
+use super::{await_blocking, chat_name_of, chat_room_of, DashboardLaunchState};
 use crate::commands::pty_backend::Liveness;
 use crate::commands::workspace_chat::WorkspaceChatStore;
+use crate::mcp::local_tools::Connections;
 
 /// How long a member's tab may go without an MCP connection before the member leaves: a
 /// `/mcp` reconnect inside it is neither a leave nor a join.
@@ -22,7 +28,7 @@ pub(crate) const HAND_LEAVE_GRACE: Duration = Duration::from_secs(3);
 
 /// How long a join waits for the launch restore after an app restart, so a launched seat's
 /// reconnect is never taken for a hand-started CLI.
-const RESTORE_WAIT: Duration = Duration::from_secs(120);
+pub(crate) const RESTORE_WAIT: Duration = Duration::from_secs(120);
 
 /// A tab's hand-chat state.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,10 +109,6 @@ impl DashboardLaunchState {
         }
         if let HandChat::Joined(member) = &entry.hand_chat {
             let member = member.clone();
-            // Restored after a restart without its binding: the member's own room.
-            if member.bound_by_join && entry.chat_workspace_id.is_none() {
-                entry.chat_workspace_id = Some(member.workspace.clone());
-            }
             return Some(HandJoin {
                 handle,
                 workspace: member.workspace,
@@ -116,14 +118,14 @@ impl DashboardLaunchState {
         }
         let bound_by_join = entry.chat_workspace_id.is_none();
         let workspace = entry.chat_workspace_id.clone().unwrap_or(room);
+        // A mention matches a member's handle as well as its name: neither may be taken.
         let taken: Vec<String> = inner
             .by_handle
             .iter()
             .filter(|(other, e)| {
-                **other != handle && (e.session_id.is_some() || e.remote_shell.is_some())
+                **other != handle && chat_room_of(e).as_deref() == Some(&workspace[..])
             })
-            .filter(|(_, e)| chat_workspace_for_entry(e).as_deref() == Some(&workspace[..]))
-            .map(|(other, e)| chat_name_of(other, e).to_lowercase())
+            .flat_map(|(other, e)| [chat_name_of(other, e).to_lowercase(), other.to_lowercase()])
             .collect();
         let name = lowest_free_name(label, &taken);
         let entry = inner.by_handle.get_mut(&handle)?;
@@ -178,6 +180,16 @@ impl DashboardLaunchState {
         .unwrap_or(false)
     }
 
+    /// Each session whose tab has a hand member now.
+    pub(crate) fn hand_member_sessions(&self) -> Vec<String> {
+        self.lock()
+            .by_handle
+            .values()
+            .filter(|entry| matches!(entry.hand_chat, HandChat::Joined(_)))
+            .filter_map(|entry| entry.session_id.clone())
+            .collect()
+    }
+
     /// The name `handle`'s chat rows show: its hand member's, else its own display name,
     /// else the handle.
     pub(crate) fn chat_name(&self, handle: &str) -> String {
@@ -220,10 +232,112 @@ pub(crate) fn hand_member_label(client: Option<&str>, process: Option<&str>) -> 
         .unwrap_or("Agent")
 }
 
-/// Whether a member leaves at the end of its grace: no connection came back since the
-/// drop (`settled`) and its tab still runs. A tab that exited is `release_for_session`'s.
-pub(crate) fn leaves_after_grace(settled: bool, tab: Liveness<bool>) -> bool {
-    settled && matches!(tab, Liveness::Known(true))
+/// What a hand member's join and leave need from the app around the registry.
+#[async_trait::async_trait]
+pub(crate) trait HandChatHost: Send + Sync {
+    fn launch(&self) -> &DashboardLaunchState;
+    fn connections(&self) -> Option<Arc<Connections>>;
+    /// The launch restore after an app restart settled (or there was none).
+    fn restore_settled(&self) -> bool;
+    /// The descriptor of the workspace whose live tab runs `session`, when it has a chat.
+    async fn descriptor(&self, session: &str) -> Option<WorkspaceDescriptor>;
+    /// The handle `session` is registered under, registering an unregistered tab.
+    async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String>;
+    /// The CLI the tab's process probe found.
+    fn probed_cli(&self, session: &str) -> Option<String>;
+    /// Write the tab's tags from the registry, so a restart restores its marker.
+    async fn write_tags(&self, session: &str);
+    /// Mark the room's backlog told to a fresh member.
+    async fn mark_told(&self, joined: &HandJoin, session: &str);
+    fn post_joined(&self, handle: &str, session: &str);
+    fn post_left(&self, left: &HandLeave);
+    async fn liveness(&self, session: &str) -> Liveness<bool>;
+    fn spawn(&self, task: Pin<Box<dyn Future<Output = ()> + Send>>);
+}
+
+/// [`HandChatHost`] over the running app.
+pub(crate) struct AppHandChat(tauri::AppHandle);
+
+impl AppHandChat {
+    /// `None` before the launch registry is managed.
+    pub(crate) fn new(app: &tauri::AppHandle) -> Option<Arc<dyn HandChatHost>> {
+        app.try_state::<DashboardLaunchState>()?;
+        Some(Arc::new(Self(app.clone())))
+    }
+}
+
+#[async_trait::async_trait]
+impl HandChatHost for AppHandChat {
+    fn launch(&self) -> &DashboardLaunchState {
+        tauri::State::inner(&self.0.state::<DashboardLaunchState>())
+    }
+
+    fn connections(&self) -> Option<Arc<Connections>> {
+        Option::map(self.0.try_state::<Arc<Connections>>(), |c| Arc::clone(&c))
+    }
+
+    fn restore_settled(&self) -> bool {
+        DashboardLaunchState::local_restore_caller_gate_settled(self.launch())
+    }
+
+    async fn descriptor(&self, session: &str) -> Option<WorkspaceDescriptor> {
+        super::chat_descriptor_for_session(&self.0, session).await
+    }
+
+    async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String> {
+        super::chat_handle_for_session(&self.0, self.launch(), session, descriptor).await
+    }
+
+    fn probed_cli(&self, session: &str) -> Option<String> {
+        Option::and_then(self.0.try_state::<crate::live_hub::LiveHub>(), |hub| {
+            crate::live_hub::LiveHub::probed_cli(&hub, session)
+        })
+    }
+
+    async fn write_tags(&self, session: &str) {
+        super::tag_bound_launch(&self.0, session).await;
+    }
+
+    async fn mark_told(&self, joined: &HandJoin, session: &str) {
+        let (app, workspace, handle, sid) = (
+            self.0.clone(),
+            joined.workspace.clone(),
+            joined.handle.clone(),
+            session.to_string(),
+        );
+        let told = await_blocking("chat.hand_join_told", move || {
+            let store = app.state::<WorkspaceChatStore>();
+            if !WorkspaceChatStore::is_installed(&store) {
+                return Ok(());
+            }
+            let head = WorkspaceChatStore::head_id(&store, &workspace);
+            WorkspaceChatStore::note_told(&store, &workspace, &handle, &sid, head)
+                .map_err(|error| format!("{error:?}"))
+        })
+        .await;
+        if let Err(error) = told {
+            log::warn!(
+                target: "workspace_chat",
+                "join backlog not marked told for {session}: {error}"
+            );
+        }
+    }
+
+    fn post_joined(&self, handle: &str, session: &str) {
+        super::emit_session_joined_system_message(&self.0, self.launch(), handle, session);
+    }
+
+    fn post_left(&self, left: &HandLeave) {
+        emit_session_left_system_message(&self.0, left);
+    }
+
+    async fn liveness(&self, session: &str) -> Liveness<bool> {
+        super::session_liveness(&self.0, session).await
+    }
+
+    fn spawn(&self, task: Pin<Box<dyn Future<Output = ()> + Send>>) {
+        tauri::async_runtime::spawn(task);
+    }
 }
 
 /// Join the CLI started by hand in `session`'s tab to its workspace's chat (see the module
@@ -235,84 +349,117 @@ pub(crate) async fn join_hand_chat_on_bind(
     session: &str,
     client: Option<&str>,
 ) {
-    let Some(state) = app.try_state::<DashboardLaunchState>() else {
-        return;
-    };
+    if let Some(host) = AppHandChat::new(app) {
+        join_hand_chat_with(&host, session, client).await;
+    }
+}
+
+/// [`join_hand_chat_on_bind`] through `host`.
+pub(crate) async fn join_hand_chat_with(
+    host: &Arc<dyn HandChatHost>,
+    session: &str,
+    client: Option<&str>,
+) {
+    let state = host.launch();
     let restoring = Instant::now() + RESTORE_WAIT;
-    while DashboardLaunchState::handle_for_session(&state, session).is_none()
-        && !state.local_restore_caller_gate_settled()
+    while DashboardLaunchState::handle_for_session(state, session).is_none()
+        && !host.restore_settled()
         && Instant::now() < restoring
     {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    if state.remote_handle_for_session(session).is_some()
-        || state.is_agent_launch(session)
-        || state.is_hand_member(session)
-    {
+    if state.remote_handle_for_session(session).is_some() || state.is_agent_launch(session) {
         return;
     }
-    let Some(descriptor) = super::chat_descriptor_for_session(app, session).await else {
-        return;
-    };
-    if super::chat_handle_for_session(app, &state, session, &descriptor)
-        .await
-        .is_none()
-    {
-        return;
-    }
-    let process = app
-        .try_state::<crate::live_hub::LiveHub>()
-        .and_then(|hub| hub.probed_cli(session));
-    let label = hand_member_label(client, process.as_deref());
-    let Some(joined) = state.join_hand_chat(session, &descriptor, label) else {
-        return;
-    };
-    super::tag_bound_launch(app, session).await;
-    if !joined.fresh {
-        return;
-    }
-    let (store_app, workspace, handle, sid) = (
-        app.clone(),
-        joined.workspace.clone(),
-        joined.handle.clone(),
-        session.to_string(),
-    );
-    let told = await_blocking("chat.hand_join_told", move || {
-        let store = store_app.state::<WorkspaceChatStore>();
-        if !WorkspaceChatStore::is_installed(&store) {
-            return Ok(());
+    if !state.is_hand_member(session) {
+        let Some(descriptor) = host.descriptor(session).await else {
+            return;
+        };
+        if host.handle(session, &descriptor).await.is_none() {
+            return;
         }
-        let head = store.head_id(&workspace);
-        store
-            .note_told(&workspace, &handle, &sid, head)
-            .map_err(|error| format!("{error:?}"))
-    })
-    .await;
-    if let Err(error) = told {
-        log::warn!(target: "workspace_chat", "join backlog not marked told for {session}: {error}");
+        let process = host.probed_cli(session);
+        let label = hand_member_label(client, process.as_deref());
+        let Some(joined) = state.join_hand_chat(session, &descriptor, label) else {
+            return;
+        };
+        host.write_tags(session).await;
+        if joined.fresh {
+            host.mark_told(&joined, session).await;
+            host.post_joined(&joined.handle, session);
+        }
     }
-    super::emit_session_joined_system_message(app, &state, &joined.handle, session);
+    // The connection is gone already (it dropped while this join waited, or there never
+    // was one): no drop is left to start the member's grace, so start it here.
+    if idle_for(&**host, session).is_some() {
+        let leave = leave_when_gone(host.clone(), session.to_string(), HAND_LEAVE_GRACE);
+        host.spawn(Box::pin(leave));
+    }
 }
 
-/// At the end of the grace after `session`'s last MCP connection dropped: its hand member
-/// leaves when `settled` (no connection came back) and its tab still runs, with one left
-/// row.
-pub(crate) async fn leave_hand_chat_on_exit(app: &tauri::AppHandle, session: &str, settled: bool) {
-    let Some(state) = app.try_state::<DashboardLaunchState>() else {
-        return;
-    };
-    if !settled || !state.is_hand_member(session) {
+/// After the launch restore: each restored member leaves unless its CLI reconnects within
+/// [`RESTORE_WAIT`] of the app starting (a CLI that exited while the app was closed never
+/// does).
+pub(crate) fn leave_restored_members(host: &Arc<dyn HandChatHost>) {
+    for session in host.launch().hand_member_sessions() {
+        host.spawn(Box::pin(leave_when_gone(host.clone(), session, RESTORE_WAIT)));
+    }
+}
+
+/// The longest wait between asks of a tab whose liveness could not be told.
+const UNKNOWN_RETRY_MAX: Duration = Duration::from_secs(60);
+
+/// `session`'s hand member leaves, with one left row, once its tab has had no MCP
+/// connection for `quiet` while the tab still runs. A connection that comes back first,
+/// even while the tab is asked, keeps the member; a tab that exited is
+/// `release_for_session`'s; a tab that cannot be told is asked again.
+pub(crate) async fn leave_when_gone(host: Arc<dyn HandChatHost>, session: String, quiet: Duration) {
+    let mut wait = quiet;
+    let mut retry = Duration::from_secs(1);
+    loop {
+        tokio::time::sleep(wait).await;
+        if !host.launch().is_hand_member(&session) {
+            return;
+        }
+        // Connected: its last drop starts the next grace.
+        let Some(idle) = idle_for(&*host, &session) else {
+            return;
+        };
+        if idle < quiet {
+            wait = quiet - idle;
+            continue;
+        }
+        match host.liveness(&session).await {
+            Liveness::Known(true) => {}
+            Liveness::Known(false) => return,
+            Liveness::Unknown => {
+                wait = retry;
+                retry = Ord::min(retry * 2, UNKNOWN_RETRY_MAX);
+                continue;
+            }
+        }
+        // Checked again under the connections lock: a reconnect during the ask keeps it.
+        let Some(connections) = host.connections() else {
+            return;
+        };
+        let left = connections.while_idle_for(&session, quiet, || {
+            host.launch().leave_hand_chat(&session)
+        });
+        if let Some(Some(left)) = left {
+            host.write_tags(&session).await;
+            host.post_left(&left);
+        }
         return;
     }
-    let tab = super::session_liveness(app, session).await;
-    if !leaves_after_grace(settled, tab) {
-        return;
-    }
-    let Some(left) = state.leave_hand_chat(session) else {
-        return;
-    };
-    super::tag_bound_launch(app, session).await;
-    emit_session_left_system_message(app, &left);
+}
+
+fn idle_for(host: &dyn HandChatHost, session: &str) -> Option<Duration> {
+    host.connections()?.idle_for(session)
+}
+
+/// The row a leaving member's room shows.
+pub(crate) fn session_left_text(left: &HandLeave) -> String {
+    format!("Session {} left.", left.name)
 }
 
 /// Emit `Session <name> left.` into the room the member left. Best-effort.
@@ -322,7 +469,7 @@ pub(crate) fn emit_session_left_system_message(app: &tauri::AppHandle, left: &Ha
         return;
     }
     let (app_task, workspace) = (app.clone(), left.workspace.clone());
-    let text = format!("Session {} left.", left.name);
+    let text = session_left_text(left);
     tauri::async_runtime::spawn(async move {
         if let Err(e) =
             crate::commands::workspace_chat::emit_system_message(&app_task, &workspace, text).await

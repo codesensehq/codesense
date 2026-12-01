@@ -1125,6 +1125,12 @@ fn a_restored_hand_member_is_not_joined_or_announced_again() {
         let after = DashboardLaunchState::new(4);
         assert!(after.restore_launch(&launch, None, None));
         assert_eq!(after.chat_name("s-hand"), "Claude");
+        // In its room from the restore on, its binding tag or not.
+        assert_eq!(
+            after.chat_recipients("story:story-a", None),
+            ["s-hand"],
+            "keep_binding={keep_binding}"
+        );
         // The CLI's reconnect after the restart finds its marker: no second joined row.
         let again = after.join_hand_chat("s-hand", &story, "Codex").unwrap();
         assert!(!again.fresh, "keep_binding={keep_binding}");

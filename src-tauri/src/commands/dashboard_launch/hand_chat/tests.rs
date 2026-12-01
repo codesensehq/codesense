@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::time::Duration;
 
 use codesense_pty_core::domain::{PtySessionId, ServerId, WorkspaceKey};
 use codesense_pty_core::layout::{
@@ -12,6 +16,7 @@ use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
 use crate::commands::pty_backend::Liveness;
 use crate::commands::workspace_chat::commands::notify_workspace_members;
 use crate::commands::workspace_chat::{MessageKind, HUMAN};
+use crate::mcp::local_tools::Connections;
 
 const ROOM: &str = "story:story-a";
 
@@ -87,6 +92,10 @@ fn a_hand_cli_joins_its_tabs_workspace_at_bind_and_is_named_once() {
     // `workspace_chat_send` and `_read` resolve the caller's room through this.
     assert_eq!(state.workspace_for_session("s-1").as_deref(), Some(ROOM));
     assert_eq!(state.chat_name("s-1"), "Claude");
+    assert_eq!(
+        crate::commands::dashboard_launch::session_joined_text(&state, "s-1"),
+        "Session Claude joined."
+    );
     assert_eq!(
         state.chat_members(ROOM),
         [("s-1".to_string(), "Claude".to_string())]
@@ -325,11 +334,300 @@ fn a_member_label_comes_from_the_closed_table_then_the_process_then_agent() {
 }
 
 #[test]
-fn a_member_leaves_only_after_its_grace_settled_while_its_tab_still_runs() {
-    assert!(leaves_after_grace(true, Liveness::Known(true)));
-    // It reconnected inside the grace, or a newer drop owns the leave.
-    assert!(!leaves_after_grace(false, Liveness::Known(true)));
-    // The tab exited: `release_for_session` owns that.
-    assert!(!leaves_after_grace(true, Liveness::Known(false)));
-    assert!(!leaves_after_grace(true, Liveness::Unknown));
+fn a_member_name_skips_another_members_handle() {
+    let state = DashboardLaunchState::new(8);
+    // A tab registered under a handle that reads like a label, named otherwise.
+    state.register("claude", "s-other", Some("codesense"));
+    state.set_display_name("claude", "reviewer");
+    state.bind_chat_descriptor("claude", "s-other", &story("story-a"));
+    hand_tab(&state, "s-1");
+    // "@Claude" already wakes the tab registered as `claude`.
+    assert_eq!(join(&state, "s-1", "Claude").unwrap().name, "Claude 2");
+}
+
+/// The app around the registry, faked: a real [`Connections`], a layout that runs every
+/// session in `story-a`, and a record of every effect.
+struct FakeHandChat {
+    launch: DashboardLaunchState,
+    connections: Arc<Connections>,
+    settled: std::sync::atomic::AtomicBool,
+    calls: std::sync::Mutex<Vec<String>>,
+    /// Asked in order; `Known(true)` once it runs out.
+    liveness: std::sync::Mutex<std::collections::VecDeque<Liveness<bool>>>,
+    /// Runs while the tab is asked, as a reconnect arriving meanwhile would.
+    during_ask: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+}
+
+impl FakeHandChat {
+    fn new() -> Arc<Self> {
+        Arc::new(Self {
+            launch: DashboardLaunchState::new(8),
+            connections: Arc::new(Connections::default()),
+            settled: true.into(),
+            calls: Default::default(),
+            liveness: Default::default(),
+            during_ask: Default::default(),
+        })
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn record(&self, call: String) {
+        self.calls.lock().unwrap().push(call);
+    }
+
+    fn connect(
+        &self,
+        host: &Arc<dyn HandChatHost>,
+        session: &str,
+    ) -> crate::mcp::local_tools::Connection {
+        self.connections.connect_noting_idle(
+            session.into(),
+            Arc::new(|_: Vec<PtySessionId>| {}),
+            crate::mcp::local_tools::hand_leaver(host.clone()),
+        )
+    }
+}
+
+#[async_trait::async_trait]
+impl HandChatHost for FakeHandChat {
+    fn launch(&self) -> &DashboardLaunchState {
+        &self.launch
+    }
+    fn connections(&self) -> Option<Arc<Connections>> {
+        Some(self.connections.clone())
+    }
+    fn restore_settled(&self) -> bool {
+        self.settled.load(std::sync::atomic::Ordering::SeqCst)
+    }
+    async fn descriptor(&self, _session: &str) -> Option<WorkspaceDescriptor> {
+        Some(story("story-a"))
+    }
+    async fn handle(&self, session: &str, _descriptor: &WorkspaceDescriptor) -> Option<String> {
+        if self.launch.handle_for_session(session).is_none() {
+            hand_tab(&self.launch, session);
+        }
+        self.launch.handle_for_session(session)
+    }
+    fn probed_cli(&self, _session: &str) -> Option<String> {
+        None
+    }
+    async fn write_tags(&self, session: &str) {
+        let tag = self.launch.with_entry(session, |entry| entry.hand_chat.tag_value());
+        self.record(format!("tags {session} {:?}", tag.flatten()));
+    }
+    async fn mark_told(&self, joined: &HandJoin, session: &str) {
+        self.record(format!("told {} {} {session}", joined.workspace, joined.handle));
+    }
+    fn post_joined(&self, handle: &str, _session: &str) {
+        self.record(format!("joined {}", self.launch.chat_name(handle)));
+    }
+    fn post_left(&self, left: &HandLeave) {
+        self.record(format!("{} {}", left.workspace, session_left_text(left)));
+    }
+    async fn liveness(&self, _session: &str) -> Liveness<bool> {
+        if let Some(during) = self.during_ask.lock().unwrap().take() {
+            during();
+        }
+        self.liveness
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(Liveness::Known(true))
+    }
+    fn spawn(&self, task: Pin<Box<dyn Future<Output = ()> + Send>>) {
+        tokio::spawn(task);
+    }
+}
+
+fn host_of(fake: &Arc<FakeHandChat>) -> Arc<dyn HandChatHost> {
+    fake.clone()
+}
+
+async fn wait(secs: u64) {
+    tokio::time::sleep(Duration::from_secs(secs)).await;
+}
+
+const JOINED_TAG: &str = concat!(
+    r#"Some("{\"state\":\"joined\",\"workspace\":\"story:story-a\","#,
+    r#"\"name\":\"Claude\",\"boundByJoin\":true}")"#
+);
+const LEFT_TAG: &str = r#"Some("{\"state\":\"left\"}")"#;
+
+#[tokio::test(start_paused = true)]
+async fn a_bind_join_tags_the_tab_marks_the_backlog_told_and_announces_once() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    let _connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    assert_eq!(
+        fake.calls(),
+        [
+            format!("tags s-1 {JOINED_TAG}"),
+            "told story:story-a s-1 s-1".to_string(),
+            "joined Claude".to_string(),
+        ]
+    );
+    // A second connection of the same CLI: the same member, nothing written or posted.
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    assert_eq!(fake.calls().len(), 3);
+    wait(60).await;
+    assert!(fake.launch.is_hand_member("s-1"), "connected: never leaves");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_waits_for_the_launch_restore_so_a_launched_seat_is_never_joined() {
+    let fake = FakeHandChat::new();
+    fake.settled.store(false, std::sync::atomic::Ordering::SeqCst);
+    let host = host_of(&fake);
+    let _connection = fake.connect(&host, "s-dev");
+    let join = tokio::spawn({
+        let host = host.clone();
+        async move { join_hand_chat_with(&host, "s-dev", Some("claude-code")).await }
+    });
+    wait(5).await;
+    assert!(fake.calls().is_empty());
+    // The restore brings the launched seat back under its handle.
+    launched(&fake.launch, "dev", "story-b", "dev");
+    join.await.unwrap();
+    assert!(fake.calls().is_empty());
+    assert!(!fake.launch.is_hand_member("s-dev"));
+    assert_eq!(fake.launch.chat_name("dev"), "dev");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_member_leaves_once_its_grace_after_the_last_drop_ends() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    let connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    drop(connection);
+    wait(2).await;
+    assert!(fake.launch.is_hand_member("s-1"), "inside the grace");
+    wait(2).await;
+    assert!(!fake.launch.is_hand_member("s-1"));
+    assert_eq!(
+        fake.calls()[3..],
+        [
+            format!("tags s-1 {LEFT_TAG}"),
+            "story:story-a Session Claude left.".to_string(),
+        ]
+    );
+    wait(60).await;
+    assert_eq!(fake.calls().len(), 5, "one left row");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_inside_the_grace_keeps_the_member_and_a_stale_timer_leaves_once() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    let connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    drop(connection);
+    wait(1).await;
+    let back = fake.connect(&host, "s-1");
+    wait(10).await;
+    assert!(fake.launch.is_hand_member("s-1"), "a `/mcp` reconnect is no leave");
+    // Two drops a second apart: the first timer finds the tab idle too briefly and waits
+    // out the rest of its grace; the member leaves once.
+    drop(back);
+    let again = fake.connect(&host, "s-1");
+    wait(1).await;
+    drop(again);
+    wait(2).await;
+    assert!(fake.launch.is_hand_member("s-1"), "the newest drop's grace still runs");
+    wait(2).await;
+    assert!(!fake.launch.is_hand_member("s-1"));
+    wait(60).await;
+    let left: Vec<_> = fake.calls().into_iter().filter(|c| c.ends_with("left.")).collect();
+    assert_eq!(left.len(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reconnect_while_the_tab_is_asked_keeps_the_member() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    let connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    let reconnect = Arc::new(std::sync::Mutex::new(None));
+    *fake.during_ask.lock().unwrap() = Some(Box::new({
+        let (fake, host, reconnect) = (fake.clone(), host.clone(), reconnect.clone());
+        move || *reconnect.lock().unwrap() = Some(fake.connect(&host, "s-1"))
+    }));
+    drop(connection);
+    wait(10).await;
+    assert!(reconnect.lock().unwrap().is_some(), "the tab was asked");
+    assert!(fake.launch.is_hand_member("s-1"));
+    assert_eq!(fake.calls().len(), 3, "no left row");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_join_with_no_connection_left_leaves_after_the_grace() {
+    // An arm with no connection, or a bind whose connection dropped (and whose grace
+    // ended with no member to leave) before the join finished.
+    for connected_first in [false, true] {
+        let fake = FakeHandChat::new();
+        let host = host_of(&fake);
+        if connected_first {
+            drop(fake.connect(&host, "s-1"));
+            wait(10).await;
+        }
+        join_hand_chat_with(&host, "s-1", None).await;
+        assert!(fake.launch.is_hand_member("s-1"));
+        wait(4).await;
+        assert!(!fake.launch.is_hand_member("s-1"), "connected_first={connected_first}");
+        assert!(fake.calls().last().unwrap().ends_with("Session Agent left."));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_tab_that_cannot_be_told_is_asked_again_and_an_exited_one_is_not_left() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    fake.liveness
+        .lock()
+        .unwrap()
+        .extend([Liveness::Unknown, Liveness::Unknown]);
+    let connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    drop(connection);
+    wait(4).await;
+    assert!(fake.launch.is_hand_member("s-1"), "unknown: no leave yet");
+    wait(4).await;
+    assert!(!fake.launch.is_hand_member("s-1"), "asked again until known");
+
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    fake.liveness.lock().unwrap().push_back(Liveness::Known(false));
+    let connection = fake.connect(&host, "s-1");
+    join_hand_chat_with(&host, "s-1", Some("claude-code")).await;
+    drop(connection);
+    wait(60).await;
+    assert!(fake.launch.is_hand_member("s-1"), "an exited tab is the release's");
+    assert_eq!(fake.calls().len(), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_restored_member_leaves_unless_its_cli_reconnects_after_the_restart() {
+    let fake = FakeHandChat::new();
+    let host = host_of(&fake);
+    for session in ["s-gone", "s-back"] {
+        hand_tab(&fake.launch, session);
+        join(&fake.launch, session, "Claude").unwrap();
+    }
+    leave_restored_members(&host);
+    wait(30).await;
+    let _back = fake.connect(&host, "s-back");
+    wait(RESTORE_WAIT.as_secs()).await;
+    assert!(!fake.launch.is_hand_member("s-gone"));
+    assert!(fake.launch.is_hand_member("s-back"));
+    assert_eq!(
+        fake.calls(),
+        [
+            format!("tags s-gone {LEFT_TAG}"),
+            "story:story-a Session Claude left.".to_string(),
+        ]
+    );
 }

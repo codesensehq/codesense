@@ -277,6 +277,12 @@ impl DashboardLaunchState {
         );
         entry.chat_workspace_id = launch.chat_workspace_id.clone();
         entry.hand_chat = launch.hand_chat.clone();
+        // A member whose join made the binding is in its own room, its binding tag or not.
+        if let super::HandChat::Joined(member) = &entry.hand_chat {
+            if member.bound_by_join && entry.chat_workspace_id.is_none() {
+                entry.chat_workspace_id = Some(member.workspace.clone());
+            }
+        }
         if let Some(team_key) = launch.team_key.as_deref() {
             let (org, team) = crate::commands::pty_layout::parse_team_key(team_key);
             if !org.is_empty() {
@@ -560,6 +566,7 @@ pub(crate) fn spawn_local_launch_restore(
         for pass in 1..=MAX_RESTORE_PASSES {
             if restore_local_launches(&host, &snapshot).await {
                 app.state::<DashboardLaunchState>().local_restore.settle();
+                leave_restored_members_of(&app);
                 // SV-7: the restored launches are this app's: claim them.
                 let claim_app = app.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -595,7 +602,14 @@ pub(crate) fn spawn_local_launch_restore(
         }
         log::warn!(target: "agents", "local launch restore stopped after {MAX_RESTORE_PASSES} passes; a later layout read retries it");
         app.state::<DashboardLaunchState>().local_restore.give_up();
+        leave_restored_members_of(&app);
     });
+}
+
+fn leave_restored_members_of(app: &tauri::AppHandle) {
+    if let Some(host) = super::AppHandChat::new(app) {
+        super::leave_restored_members(&host);
+    }
 }
 
 /// What a restore needs from the app around the registry.

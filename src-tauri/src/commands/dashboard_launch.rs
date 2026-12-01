@@ -3359,8 +3359,7 @@ impl DashboardLaunchState {
         self.lock()
             .by_handle
             .iter()
-            .filter(|(_, e)| e.session_id.is_some() || e.remote_shell.is_some())
-            .filter(|(_, e)| chat_workspace_for_entry(e).as_deref() == Some(workspace))
+            .filter(|(_, e)| chat_room_of(e).as_deref() == Some(workspace))
             .map(|(handle, entry)| (handle.clone(), chat_name_of(handle, entry)))
             .collect()
     }
@@ -3374,8 +3373,7 @@ impl DashboardLaunchState {
         self.lock()
             .by_handle
             .iter()
-            .filter(|(_, e)| e.session_id.is_some() || e.remote_shell.is_some())
-            .filter_map(|(h, e)| chat_workspace_for_entry(e).map(|room| (h.clone(), room)))
+            .filter_map(|(h, e)| chat_room_of(e).map(|room| (h.clone(), room)))
             .collect()
     }
 
@@ -4027,6 +4025,14 @@ fn chat_name_of(handle: &str, entry: &LaunchEntry) -> String {
         .unwrap_or_else(|| handle.to_string())
 }
 
+/// The chat room `entry` is a member of: its workspace's, while it has a session.
+fn chat_room_of(entry: &LaunchEntry) -> Option<String> {
+    if entry.session_id.is_none() && entry.remote_shell.is_none() {
+        return None;
+    }
+    chat_workspace_for_entry(entry)
+}
+
 fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
     if let Some(remote) = &entry.remote_shell {
         return super::workspace_chat::resolve::remote_workspace_id(
@@ -4585,6 +4591,11 @@ pub(crate) fn bind_supervised(
     Ok(())
 }
 
+/// The joined row of `handle`'s session, under the name its chat rows show.
+pub(crate) fn session_joined_text(state: &DashboardLaunchState, handle: &str) -> String {
+    format!("Session {} joined.", state.chat_name(handle))
+}
+
 /// SW-WC-2: emit a `Session joined` system row into the chat of the workspace
 /// `handle` is bound to. Best-effort — a chat engine failure never fails the
 /// bind path. No-op when the session's binding does not resolve to a
@@ -4599,7 +4610,6 @@ pub(crate) fn emit_session_joined_system_message(
     let Some(workspace_id) = state.workspace_for_session(session_id) else {
         return;
     };
-    let display = state.chat_name(handle);
     let store = app.state::<super::workspace_chat::WorkspaceChatStore>();
     if !store.is_installed() {
         return;
@@ -4617,7 +4627,7 @@ pub(crate) fn emit_session_joined_system_message(
     // the bind path.
     let app_task = app.clone();
     let ws = workspace_id.clone();
-    let text = format!("Session {display} joined.");
+    let text = session_joined_text(state, handle);
     tauri::async_runtime::spawn(async move {
         super::workspace_chat::ensure_chat_started(&app_task, &ws).await;
         if let Err(e) = super::workspace_chat::emit_system_message(&app_task, &ws, text).await {
@@ -7554,7 +7564,8 @@ impl DashboardLaunchState {
 
 mod hand_chat;
 pub(crate) use hand_chat::{
-    join_hand_chat_on_bind, leave_hand_chat_on_exit, HandChat, HAND_LEAVE_GRACE,
+    join_hand_chat_on_bind, leave_restored_members, leave_when_gone, AppHandChat, HandChat,
+    HandChatHost, HAND_LEAVE_GRACE,
 };
 mod local_restore;
 #[cfg(test)]

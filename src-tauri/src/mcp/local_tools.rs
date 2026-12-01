@@ -3,43 +3,65 @@
 //! terminal transport. Publish snapshots on lifecycle events and terminal reconnect.
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use codesense_pty_core::domain::PtySessionId;
 use tauri::{AppHandle, Manager};
+use tokio::time::Instant;
+
+use crate::commands::dashboard_launch::{
+    leave_when_gone, AppHandChat, HandChatHost, HAND_LEAVE_GRACE,
+};
 
 type Publish = Arc<dyn Fn(Vec<PtySessionId>) + Send + Sync>;
-/// Told, outside the connections lock, that a session's last connection dropped, with the
-/// generation [`Connections::settle_idle`] checks once its grace is over.
-type Idle = Arc<dyn Fn(&str, u64) + Send + Sync>;
+/// Told, outside the connections lock, that a session's last connection dropped.
+type Idle = Arc<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 pub(crate) struct Connections(Mutex<Links>);
 
-#[derive(Default)]
 struct Links {
     counts: BTreeMap<String, usize>,
-    /// Each session whose last connection dropped, by the drop's generation; a reconnect
-    /// takes it out.
-    idle: BTreeMap<String, u64>,
-    generation: u64,
+    /// When each session's last connection dropped; a reconnect takes it out.
+    idle_since: BTreeMap<String, Instant>,
+    /// A session that never connected has had no connection since this.
+    started: Instant,
+}
+
+impl Default for Links {
+    fn default() -> Self {
+        Self {
+            counts: BTreeMap::new(),
+            idle_since: BTreeMap::new(),
+            started: Instant::now(),
+        }
+    }
+}
+
+impl Links {
+    fn idle_for(&self, session: &str) -> Option<Duration> {
+        if self.counts.contains_key(session) {
+            return None;
+        }
+        let since = self.idle_since.get(session).copied().unwrap_or(self.started);
+        Some(Instant::elapsed(&since))
+    }
 }
 
 impl Connections {
-    /// The drop's generation when it was `session`'s last connection.
-    fn change(&self, session: &str, connected: bool, publish: &Publish) -> Option<u64> {
+    /// Whether this was `session`'s last connection dropping.
+    fn change(&self, session: &str, connected: bool, publish: &Publish) -> bool {
         let mut links = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        let mut last = None;
+        let mut last = false;
         if connected {
             *links.counts.entry(session.into()).or_default() += 1;
-            links.idle.remove(session);
+            links.idle_since.remove(session);
         } else if let Some(count) = links.counts.get_mut(session) {
             *count -= 1;
             if *count == 0 {
                 links.counts.remove(session);
-                links.generation += 1;
-                let generation = links.generation;
-                links.idle.insert(session.into(), generation);
-                last = Some(generation);
+                links.idle_since.insert(session.into(), Instant::now());
+                last = true;
             }
         }
         // Keep publication ordered with changes and reconnect snapshots.
@@ -49,7 +71,7 @@ impl Connections {
 
     #[cfg(test)]
     pub(crate) fn connect(self: &Arc<Self>, session: String, publish: Publish) -> Connection {
-        self.connect_noting_idle(session, publish, Arc::new(|_: &str, _: u64| {}))
+        self.connect_noting_idle(session, publish, Arc::new(|_: &str| {}))
     }
 
     /// [`Self::connect`], telling `idle` when this was the session's last connection.
@@ -68,15 +90,28 @@ impl Connections {
         }
     }
 
-    /// Whether `session` has had no connection since the drop of `generation`; `true` once
-    /// per drop, so one grace ends in one leave.
-    pub(crate) fn settle_idle(&self, session: &str, generation: u64) -> bool {
-        let mut links = self.0.lock().unwrap_or_else(|p| p.into_inner());
-        if links.idle.get(session) != Some(&generation) {
-            return false;
+    /// How long `session` has had no MCP connection: since its last one dropped, or since
+    /// the app started when it never had one. `None` while one is open.
+    pub(crate) fn idle_for(&self, session: &str) -> Option<Duration> {
+        self.0
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .idle_for(session)
+    }
+
+    /// `f`'s result when `session` has had no connection for `quiet`, run under the
+    /// connections lock so no connection arrives while it runs; `None` otherwise.
+    pub(crate) fn while_idle_for<R>(
+        &self,
+        session: &str,
+        quiet: Duration,
+        f: impl FnOnce() -> R,
+    ) -> Option<R> {
+        let links = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if links.idle_for(session)? < quiet {
+            return None;
         }
-        links.idle.remove(session);
-        true
+        Some(f())
     }
 }
 
@@ -89,8 +124,8 @@ pub(crate) struct Connection {
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        if let Some(generation) = self.connections.change(&self.session, false, &self.publish) {
-            (self.idle)(&self.session, generation);
+        if self.connections.change(&self.session, false, &self.publish) {
+            (self.idle)(&self.session);
         }
     }
 }
@@ -156,29 +191,26 @@ pub(crate) fn initialized(
 }
 
 /// A hand-started CLI's tab leaves its workspace's chat once its last connection has been
-/// gone for the grace: the timer only starts here, and checks the drop's generation, the
+/// gone for the grace: each last drop starts one timer, which checks the connections, the
 /// registry and the tab when it ends.
-fn hand_leaver(app: &AppHandle) -> Idle {
-    let app = app.clone();
-    Arc::new(move |session: &str, generation: u64| {
-        let (app, session) = (app.clone(), session.to_string());
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(crate::commands::dashboard_launch::HAND_LEAVE_GRACE).await;
-            let settled = app
-                .try_state::<Arc<Connections>>()
-                .is_some_and(|connections| connections.settle_idle(&session, generation));
-            crate::commands::dashboard_launch::leave_hand_chat_on_exit(&app, &session, settled)
-                .await;
-        });
+pub(crate) fn hand_leaver(host: Arc<dyn HandChatHost>) -> Idle {
+    Arc::new(move |session: &str| {
+        let leave = leave_when_gone(host.clone(), session.to_string(), HAND_LEAVE_GRACE);
+        host.spawn(Box::pin(leave));
     })
 }
 
 pub(crate) fn connected(app: &AppHandle, session: String) -> Option<Connection> {
+    let connections = app.try_state::<Arc<Connections>>()?;
+    let idle: Idle = match AppHandChat::new(app) {
+        Some(host) => hand_leaver(host),
+        None => Arc::new(|_: &str| {}),
+    };
     Some(Connections::connect_noting_idle(
-        &*app.try_state::<Arc<Connections>>()?,
+        &connections,
         session,
         publisher(app),
-        hand_leaver(app),
+        idle,
     ))
 }
 
@@ -235,34 +267,53 @@ mod tests {
     }
 
     #[test]
-    fn the_last_connection_drop_starts_one_grace_per_generation() {
+    fn connected_starts_the_hand_leaver_on_the_last_drop() {
+        let source = include_str!("local_tools.rs");
+        let body = source
+            .split("pub(crate) fn connected(")
+            .nth(1)
+            .unwrap()
+            .split("pub(crate) fn refresh(")
+            .next()
+            .unwrap();
+        assert!(body.contains("Some(host) => hand_leaver(host)"));
+        assert!(body.contains("connect_noting_idle("));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_last_connection_drop_starts_the_idle_clock_once() {
         let connections = Arc::new(Connections::default());
         let publish: Publish = Arc::new(|_: Vec<PtySessionId>| {});
         let drops = Arc::new(Mutex::new(Vec::new()));
         let (seen, probe) = (drops.clone(), connections.clone());
-        let idle: Idle = Arc::new(move |session: &str, generation: u64| {
+        let idle: Idle = Arc::new(move |session: &str| {
             // Runs outside the connections lock: taking it here does not deadlock.
-            assert!(!probe.settle_idle("unrelated", generation));
-            seen.lock().unwrap().push((session.to_string(), generation));
+            assert_eq!(probe.idle_for(session), Some(Duration::ZERO));
+            seen.lock().unwrap().push(session.to_string());
         });
+        tokio::time::advance(Duration::from_secs(10)).await;
+        // Never connected: idle since the app started.
+        assert_eq!(connections.idle_for("s"), Some(Duration::from_secs(10)));
         let first = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
         let second = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
+        assert_eq!(connections.idle_for("s"), None);
         drop(first);
         assert!(drops.lock().unwrap().is_empty(), "another connection still serves the tab");
+        assert_eq!(connections.idle_for("s"), None);
         drop(second);
-        let first_drop = drops.lock().unwrap()[0].1;
-        // A reconnect inside the grace: the first drop's timer finds the tab connected.
+        assert_eq!(*drops.lock().unwrap(), ["s"]);
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert_eq!(connections.idle_for("s"), Some(Duration::from_secs(2)));
+        assert_eq!(connections.while_idle_for("s", Duration::from_secs(3), || ()), None);
+        // A reconnect stops the clock; its drop restarts it from zero.
         let back = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
-        assert!(!connections.settle_idle("s", first_drop));
+        assert_eq!(connections.while_idle_for("s", Duration::ZERO, || ()), None);
         drop(back);
-        let second_drop = drops.lock().unwrap()[1].1;
-        assert_ne!(first_drop, second_drop);
-        // A stale timer never removes a member that reconnected; the newest drop leaves once.
-        assert!(!connections.settle_idle("s", first_drop));
-        assert!(connections.settle_idle("s", second_drop));
-        assert!(!connections.settle_idle("s", second_drop));
-        // A plain connection starts no grace.
-        drop(connections.connect("s".into(), publish));
         assert_eq!(drops.lock().unwrap().len(), 2);
+        tokio::time::advance(Duration::from_secs(3)).await;
+        assert_eq!(
+            connections.while_idle_for("s", Duration::from_secs(3), || "left"),
+            Some("left")
+        );
     }
 }
