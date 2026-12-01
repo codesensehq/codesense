@@ -537,11 +537,26 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(3);
 /// deadline each was given.
 #[cfg(test)]
 mod probe_stub {
-    use std::{cell::RefCell, time::Duration};
+    use std::{
+        cell::{Cell, RefCell},
+        time::{Duration, Instant},
+    };
 
     type Answer = Box<dyn Fn(&str) -> String>;
     thread_local! {
         static STUB: RefCell<Option<(Answer, Vec<(String, Duration)>)>> = const { RefCell::new(None) };
+        static TIMED: Cell<bool> = const { Cell::new(false) };
+    }
+
+    /// Hold the calling thread's probes to their deadline. A test that has not asked waits
+    /// for its fixture to exit instead, so machine load can slow it but not fail it; a
+    /// fixture that never exits is ended by nextest's slow-timeout (`.config/nextest.toml`).
+    pub(super) fn timed() {
+        TIMED.with(|timed| timed.set(true));
+    }
+
+    pub(super) fn deadline(start: Instant, budget: Duration) -> Option<Instant> {
+        TIMED.with(Cell::get).then(|| start + budget)
     }
 
     /// Answer the calling thread's probes with `answer(label)` from now on.
@@ -611,7 +626,10 @@ fn bounded_output_within(
             return Err("runtime probe output unavailable".into());
         }
     }
-    let deadline = Instant::now() + budget;
+    #[cfg(not(test))]
+    let deadline = Some(Instant::now() + budget);
+    #[cfg(test)]
+    let deadline = probe_stub::deadline(Instant::now(), budget);
     let mut bytes = Vec::new();
     loop {
         let mut buffer = [0; 8192];
@@ -652,7 +670,7 @@ fn bounded_output_within(
             }
             return String::from_utf8(bytes).map_err(|_| format!("{label} output is not UTF8"));
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             return Err(format!(
                 "{label} preflight timed out; check the remote login environment"
             ));
@@ -833,6 +851,7 @@ esac
 
     #[test]
     fn bounded_probe_refuses_timeout_and_oversized_output_and_retires_owned_helpers() {
+        probe_stub::timed();
         for oversized in [false, true] {
             let root = tempfile::tempdir().unwrap();
             let effect = root.path().join("helper-effect");
@@ -1528,6 +1547,46 @@ esac
             .get_argv()
             .iter()
             .any(|arg| arg.to_string_lossy().starts_with("--settings")));
+    }
+
+    /// A loaded machine can start a fixture later than any probe deadline; a test's probe
+    /// waits for the fixture to answer. The fixture answers only once its deadline has
+    /// passed since it began waiting, so a deadline counted from its spawn always lapses.
+    #[test]
+    fn a_probe_slower_than_its_deadline_is_waited_for_in_tests() {
+        use std::os::unix::fs::PermissionsExt;
+        let (root, mut spec, config) = fixture(
+            NativeLaunch::Cli(AgentCli::Claude),
+            "--mcp-config --strict-mcp-config",
+        );
+        let waiting = root.path().join("waiting");
+        let release = root.path().join("release");
+        let binary = root.path().join("bin/claude");
+        std::fs::write(
+            &binary,
+            format!(
+                "#!/bin/sh\nif [ \"$1\" = --help ]; then : > '{}'; while [ ! -e '{}' ]; do sleep 0.05; done; printf '%s\\n' '--mcp-config --strict-mcp-config'; fi\n",
+                waiting.display(),
+                release.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let releaser = std::thread::spawn(move || {
+            while !waiting.exists() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            std::thread::sleep(PROBE_DEADLINE + Duration::from_millis(500));
+            std::fs::write(release, []).unwrap();
+        });
+        prepare(
+            &mut spec,
+            NativeLaunch::Cli(AgentCli::Claude),
+            &config,
+            "test-session",
+        )
+        .unwrap();
+        releaser.join().unwrap();
     }
 
     /// What the remote account's own Codex lists is switched off in the launch's one

@@ -247,7 +247,10 @@ pub fn fold_launch_settings(
     helper: Option<&str>,
 ) -> Result<Vec<String>, String> {
     let descriptor = crate::agent_cli::descriptor(provider);
-    if !matches!(descriptor.launch_settings, LaunchSettings::HomeConfig { .. }) {
+    if !matches!(
+        descriptor.launch_settings,
+        LaunchSettings::HomeConfig { .. }
+    ) {
         return Ok(arguments.to_vec());
     }
     let name = &descriptor.name;
@@ -268,7 +271,9 @@ pub fn fold_launch_settings(
     let (prepared, _) = prepared.arguments.ok_or_else(|| {
         format!(
             "{name} managed configuration could not be prepared: {}",
-            prepared.unqualified_reason.unwrap_or("unsupported CLI release")
+            prepared
+                .unqualified_reason
+                .unwrap_or("unsupported CLI release")
         )
     })?;
     prepared
@@ -609,23 +614,15 @@ mod tests {
                 continue;
             }
             let program = root.path().join(cli.as_str());
-            std::fs::write(
-                &program,
-                "#!/bin/sh\nprintf 'live-version\\n'\nprintf live > \"$0.ran\"\n",
-            )
-            .unwrap();
+            std::fs::write(&program, "#!/bin/sh\nprintf 'live-version\\n'\n").unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
             crate::agent_cli::version_cache::seed_for_test(&program, "cached-version").unwrap();
-            // A generous budget: under full-suite load the 1 s production budget
-            // can kill the shim before it writes its marker.
-            let _ = version_qualified_within(
-                program.as_os_str(),
-                adapter,
-                None,
-                std::time::Duration::from_secs(10),
-            );
-            assert!(
-                program.with_extension("ran").is_file(),
+            // The test answers the probe: one that is asked at all got past the cache.
+            probe_stub::install("live-version");
+            let _ = version_qualified(program.as_os_str(), adapter, None);
+            assert_eq!(
+                probe_stub::budgets(),
+                [adapter.probe().version_budget],
                 "{cli}: the live probe must run"
             );
         }
@@ -653,24 +650,24 @@ mod tests {
                 "Hermes Agent v0.22.6",
             ),
         ] {
-            std::fs::write(
-                &program,
-                format!("#!/bin/sh\nprintf '%s\\n' '{live}'\nprintf live > \"$0.ran\"\n"),
-            )
-            .unwrap();
+            std::fs::write(&program, format!("#!/bin/sh\nprintf '%s\\n' '{live}'\n")).unwrap();
             std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
             crate::agent_cli::version_cache::seed_for_test(&program, cached).unwrap();
             assert_eq!(
                 crate::agent_cli::version_cache::peek_for_test(&program).as_deref(),
                 Some(cached)
             );
+            // The test answers the probe: one that is asked at all got past the cache.
+            probe_stub::install(live);
+            let adapter = crate::agent_cli::adapter(cli);
             assert_eq!(
-                observed_release(crate::agent_cli::adapter(cli), program.as_os_str(), None),
+                observed_release(adapter, program.as_os_str(), None),
                 (None, true)
             );
-            assert!(
-                program.with_extension("ran").exists(),
-                "the live script must run"
+            assert_eq!(
+                probe_stub::budgets(),
+                [adapter.probe().version_budget],
+                "{cli}: the live probe must run"
             );
         }
     }
