@@ -139,7 +139,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   await shownFrame(page, NOTES).locator(`[data-tile-tab="${NOTES}"] [role="tab"]`).click({
     button: "right",
   });
-  await page.getByRole("menuitem", { name: "Move to" }).click();
+  await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
     .getByRole("menuitem", { name: /^Inbox.*'s tile$/ })
@@ -175,7 +175,7 @@ test("an edit in a Markdown tile survives focus, split, move, close and keep-ali
   // The dirty tile itself moved: its only tab joins the inbox's tile, named for the notes tab it
   // shows, and its tile closes.
   await draftTab(DRAFT).click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Move to" }).click();
+  await page.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
     .getByRole("menuitem", { name: "Notes's tile" })
