@@ -574,8 +574,9 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
         let endpoint = dir.path().join("engine-keeper.sock");
         let (mut keeper, engine) = serving_keeper(dir.path(), kind, stubborn, &endpoint);
         let pid = engine.pid;
-        // The echo comes through the keeper's relay, which a loaded runner can hold past peer's
-        // 5 s: only LOST bounds it, as every other wait on the keeper.
+        // The echo comes from the engine, straight through a unix endpoint (a symlink to its
+        // socket) or through the keeper's relay for tcp. A loaded runner can hold either past
+        // peer's 5 s: only LOST bounds it, as every other wait on the keeper.
         let mut client: UnixStream = peer(&endpoint);
         UnixStream::set_read_timeout(&client, Some(LOST)).unwrap();
         UnixStream::set_write_timeout(&client, Some(LOST)).unwrap();
