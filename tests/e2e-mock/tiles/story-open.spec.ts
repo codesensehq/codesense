@@ -1,0 +1,115 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { holdLayout, writeLayout } from "./fixtures/app-layout";
+import { leaf, split } from "./fixtures/tile-host";
+
+/**
+ * Opening a story lays out its arrangement in its workspace's region of the app's tiles
+ * (`?tiles=on`): the story page, the story lead's tile and the workspace's content cell. A tile
+ * already on screen beside it keeps its node and its rect, and a second open lays out nothing.
+ */
+
+// The agents world's team.
+const TEAM_KEY = "acme/widgets:default";
+const STORY = "431";
+const STORY_WS = `story:${STORY}`;
+const NOTES = "notes:scratch";
+const STORY_PAGE = `story-page:${STORY}`;
+
+/** The viewer has read its saved state and the terminal layout. */
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+
+/** Opens story 431 through the app's open, its team and workspace record answered in the page
+ *  (the mock team has no story files); nothing is launched. */
+const openStory = (page: Page) =>
+  page.evaluate(
+    async ([teamKey, story, storyWs]) => {
+      const ws = await import(/* @vite-ignore */ "/src/features/viewer/lib/story-workspace.ts");
+      const day = "/src/features/viewer/lib/story-workspace.test-util.ts";
+      const { sampleDayRows } = await import(/* @vite-ignore */ day);
+      // The app's own store (an import by path can load a second copy of the module).
+      const useViewerStore = window.__stores!.useViewerStore;
+      const viewer = "/src/shared/stores/viewer-store.ts";
+      const { selectForegroundTileRoot } = await import(/* @vite-ignore */ viewer);
+      const [org, team] = teamKey.split(":");
+      const open = await ws.openStoryWorkspace(story, {
+        resolveTeam: async () => ({ org, team }),
+        ensureOpen: async () => storyWs,
+        tree: (tk: string) => selectForegroundTileRoot(useViewerStore.getState(), tk),
+        saved: async () => null,
+        sessions: () => sampleDayRows(),
+        commit: (tk: string, next: unknown) =>
+          useViewerStore
+            .getState()
+            .commitForegroundTileTree(tk, next as never, { gesture: "tile.open" }),
+      });
+      return open ? (open.laidOut ?? "nothing") : "not opened";
+    },
+    [TEAM_KEY, STORY, STORY_WS] as const,
+  );
+
+/** The Notes tile's body node, marked so a remount shows, and its rect. */
+const notesBody = (page: Page, mark?: boolean) =>
+  page.evaluate(
+    ([key, mark]) => {
+      const el = document.querySelector<HTMLElement & { __kept?: boolean }>(
+        `[data-tile-body="${key}"]`,
+      );
+      if (!el) return null;
+      if (mark) el.__kept = true;
+      const { x, y, width, height } = el.getBoundingClientRect();
+      return { kept: el.__kept === true, rect: { x, y, width, height } };
+    },
+    [NOTES, mark ?? false] as const,
+  );
+
+test("opening a story leaves the tile beside its workspace where it was @p0", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 950 });
+  await page.goto("/?agents=team&tiles=on");
+  await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
+  // The story's workspace is open (no shell), alone in the team's tiles beside a Notes tile.
+  await page.evaluate(
+    ([teamKey, story, storyWs]) => {
+      const store = window.__stores!.useViewerStore;
+      store.getState().setTerminalVisible(true);
+      for (const ws of store.getState().workspaces[teamKey] ?? [])
+        store.getState().closeWorkspace(teamKey, ws.id);
+      store.setState((s) => ({
+        workspaces: {
+          ...s.workspaces,
+          [teamKey]: [
+            ...(s.workspaces[teamKey] ?? []),
+            { id: storyWs, kind: "story", storyId: story, name: story, cwd: "" } as never,
+          ],
+        },
+      }));
+    },
+    [TEAM_KEY, STORY, STORY_WS] as const,
+  );
+  await holdLayout(page, TEAM_KEY);
+  await writeLayout(page, TEAM_KEY, split("row", [leaf(STORY_WS), leaf(NOTES)]));
+  await expect(page.locator(`[data-tile-body="${NOTES}"]`)).toHaveCount(1);
+  const before = await notesBody(page, true);
+  expect(before).not.toBeNull();
+
+  expect(await openStory(page)).toBe("built-in");
+  await expect(page.locator(`[data-tile-body="${STORY_PAGE}"]`)).toHaveCount(1);
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  const after = await notesBody(page);
+  expect(after?.kept, "the Notes tile keeps its node").toBe(true);
+  // Within a pixel: the dividers round to half pixels as the story page splits in beside it.
+  for (const side of ["x", "y", "width", "height"] as const)
+    expect(
+      Math.abs(after!.rect[side] - before!.rect[side]),
+      `Notes keeps its ${side}`,
+    ).toBeLessThanOrEqual(1);
+
+  // A second open lays out nothing and makes no second story page.
+  expect(await openStory(page)).toBe("nothing");
+  await expect(page.locator(`[data-tile-body="${STORY_PAGE}"]`)).toHaveCount(1);
+});
