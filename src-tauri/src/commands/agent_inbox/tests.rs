@@ -4690,6 +4690,90 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
     );
 }
 
+/// What a person's chat post does to each kind of member today, pinned before the wake
+/// rule narrows agents' posts: an idle launched agent is pushed a notice, a busy one's
+/// automatic input is held and retried, and a remote tab whose machine is away keeps the
+/// post for its reconnect.
+#[tokio::test]
+async fn a_persons_chat_post_offers_by_host_state() {
+    use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
+    use crate::commands::host_inbox::{offer_once, ttl, Offer, Push};
+    use crate::commands::workspace_chat::{ChatAppend, MessageKind};
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    for (handle, session) in [("idle", "S-idle"), ("busy", "S-busy")] {
+        fake.launch
+            .begin_with_provenance(
+                handle,
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("story-a".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fake.launch.bind(handle, session, None).unwrap();
+    }
+    let mut remote = remote_tab_record("remote", "box", "S-remote", true);
+    remote.workspace_id = "story-a-fix".into();
+    remote.workspace_story_id = Some("story-a".into());
+    fake.launch.reserve_remote_shell(remote).unwrap();
+    let post = fake
+        .chat
+        .append(
+            ChatAppend {
+                workspace_id: "story:story-a".into(),
+                from: HUMAN.into(),
+                from_name: "Person".into(),
+                text: "status?".into(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: None,
+            },
+            1,
+        )
+        .unwrap();
+    let mut told = fake.launch.chat_recipients(&post.workspace_id, Some(HUMAN));
+    told.sort();
+    assert_eq!(told, vec!["busy", "idle", "remote"]);
+
+    let pushed = Mutex::new(None);
+    let again = offer_once(&*host, "S-idle", Offer::New, 0, |notice, _| {
+        *pushed.lock().unwrap() = Some(notice);
+        async { Ok(()) }
+    })
+    .await;
+    assert_eq!(again, Some((ttl(), 0)));
+    assert!(pushed
+        .into_inner()
+        .unwrap()
+        .expect("idle agent pushed")
+        .contains("workspace_chat_read"));
+
+    *fake.automatic_refusal.lock().unwrap() = Some("busy".into());
+    let again = offer_once(&*host, "S-busy", Offer::New, 0, |_, _| async {
+        panic!("a busy host is not pushed")
+    })
+    .await;
+    assert!(again.is_some(), "a held host is checked again");
+    *fake.automatic_refusal.lock().unwrap() = None;
+
+    let again = offer_once(&*host, "S-remote", Offer::New, 0, |_, _| async {
+        Err(Push::Unreachable)
+    })
+    .await;
+    assert_eq!(again, None, "an away machine waits for its reconnect");
+    assert!(matches!(
+        check_for_mail(&*host, "S-remote", true).await,
+        Ok(Check::Offer { .. })
+    ));
+}
+
 #[tokio::test]
 async fn request_id_retries_store_one_message_and_one_reply_across_store_reopens() {
     let host = FakeHost::new();
