@@ -1171,7 +1171,7 @@
     "src-tauri/src/live_hub/agent_list/rows.rs": "86be0bbd951d279e47bd938be31f1f5a4f8c70e24c0fc9e2db4fd9d07fa6dce2",
     "src-tauri/src/live_hub/agent_list/views.rs": "0fbc27242d28517476f53c8395fab13ba460850539003dd7d5bea97b685c5ebf",
     "src-tauri/src/records/projection.rs": "cb55ec6eb89f2f604c3be1bce7438b5bf4e3cc80818954665640adc5794843fd",
-    "src/features/dashboard/lib/live-hub.ts": "343654a185cf2d773e21cd3ed44c41981d22e431363dffcde42565ac139dc416",
+    "src/features/dashboard/lib/live-hub.ts": "6d0ea6f39ef6b57573d54f6e12be315b6507c427d2c6ccee3b03690a1fe91243",
     "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5"
   },
   "untypedTopics": [

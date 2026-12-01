@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * Whether a view tile failed or stopped updating, from its viewer's reports: a load problem
- * (`onDocProblem` with kind "load") fails it until it loads again; the live hub's stale marker
- * (`onDocStale`, with the time it went stale) stops it, shown only while it is on screen and
- * still stale after a grace, so a view that catches up never flickers. Reload clears the problem
+ * (`onDocProblem` with kind "load") fails it until it loads again; the live hub's stale report
+ * (`onDocStale`, with the time the view stopped getting its data, then null once it has read that
+ * data again) stops it, shown only while it is on screen and still stale after a grace, so a view
+ * that catches up never flickers. Reload clears the problem
  * and bumps `attempt`, which the tile keys its frame on.
  */
 import { useCallback, useEffect, useState } from "react";

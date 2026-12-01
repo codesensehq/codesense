@@ -34,6 +34,9 @@ type BadgeDelivery = {
   owner?: string;
   /** What the frame's grant allows, so it is told only changes it could read. */
   grants?: readonly string[];
+  /** Told when the frame stops getting its data (with when), and with null once it has read
+   *  every view it subscribes to again. A frame that subscribes to nothing is never told. */
+  onStale?: (sinceMs: number | null) => void;
 };
 /** The host event a session's assistant prose arrives on (`session_text.rs`). */
 const SESSION_TEXT_EVENT = "session-text";
@@ -141,8 +144,11 @@ type Frame = {
   post: Post;
   visible: boolean;
   stale: boolean;
-  /** When the frame went stale (epoch ms), while it is. */
+  /** When the frame stopped getting its data (epoch ms), until it has read it again. */
   staleSince?: number;
+  /** The views a shown frame was asked to read again and hasn't yet. */
+  behind: Set<string>;
+  onStale?: (sinceMs: number | null) => void;
   defaults: Set<string>;
   scoped: Map<string, ScopedSubscription>;
   pending: HubDelta[];
@@ -841,6 +847,8 @@ export class LiveHub {
       },
       visible,
       stale: false,
+      behind: new Set(),
+      onStale: delivery.onStale,
       defaults: new Set(themeChanged ? ["theme"] : []),
       themeChanged,
       scoped: new Map(),
@@ -860,11 +868,16 @@ export class LiveHub {
       // A view rebind or window move changes the dataset boundary and cannot be folded safely.
       for (const topic of frame.defaults) {
         if (topic === "theme" && frame.themeChanged) frame.themeChanged();
-        else frame.post({ type: "codesense:resync", topic, viewKey: frameKey(frame, topic) });
+        else {
+          frame.behind.add(keyOf(topic, frameKey(frame, topic)));
+          frame.post({ type: "codesense:resync", topic, viewKey: frameKey(frame, topic) });
+        }
       }
       for (const sub of frame.scoped.values())
-        if (sub.viewKey !== undefined)
+        if (sub.viewKey !== undefined) {
+          frame.behind.add(keyOf(sub.topic, sub.viewKey));
           frame.post({ type: "codesense:resync", topic: sub.topic, viewKey: sub.viewKey });
+        }
     };
     const subscribe = async (topic: string, sinceRev?: number, options?: SubscriptionOptions) => {
       const started = frame.generation;
@@ -964,6 +977,7 @@ export class LiveHub {
       if (!frame.disposed && generation !== frame.generation)
         return subscribe(topic, undefined, options);
       if (!canDeliver(frame, result)) throw new Error("unavailable: subscription scope changed");
+      this.caughtUp(frame, keyOf(topic, viewKey ?? frameKey(frame, topic)));
       return result;
     };
     const handle = {
@@ -1055,10 +1069,12 @@ export class LiveHub {
         frame.hiddenTimer = undefined;
         frame.pending = [];
         frame.stale = false;
-        frame.staleSince = undefined;
         for (const message of frame.invalidations.values()) postDeliverable(frame, message);
         frame.invalidations.clear();
+        // The frame stays stale until it has read each view again; with none to read, it's current.
+        frame.behind.clear();
         resyncAll();
+        this.caughtUp(frame);
         frame.waits.splice(0).forEach((resolve) => resolve());
       },
       writeUi: async (topic: string, patch: Record<string, unknown>, requestId?: string) => {
@@ -1237,8 +1253,21 @@ export class LiveHub {
   private stale(frame: Frame) {
     if (frame.stale) return;
     frame.stale = true;
-    frame.staleSince = Date.now();
-    frame.post({ type: "codesense:stale", since: frame.staleSince });
+    const since = frame.staleSince ?? Date.now();
+    const subscribed = frame.scoped.size > 0 || [...frame.defaults].some((t) => t !== "theme");
+    if (subscribed) this.setStaleSince(frame, since);
+    frame.post({ type: "codesense:stale", since });
+  }
+  private setStaleSince(frame: Frame, since: number | undefined) {
+    if (frame.staleSince === since) return;
+    frame.staleSince = since;
+    frame.onStale?.(since ?? null);
+  }
+  /** Frame `frame` read view `key` again (or, with no key, was only checked): once it has read
+   *  every view it was asked to, it is current. */
+  private caughtUp(frame: Frame, key?: string) {
+    if (key !== undefined) frame.behind.delete(key);
+    if (frame.visible && frame.behind.size === 0) this.setStaleSince(frame, undefined);
   }
   /** When frame `id` went stale (epoch ms), or null while it is current or unknown. */
   staleSinceOf(id: string): number | null {
@@ -1345,7 +1374,7 @@ export class LiveHub {
         if (frame.stale) {
           this.queueResync(frame);
           frame.stale = false;
-          frame.staleSince = undefined;
+          this.setStaleSince(frame, undefined);
         }
         frame.waits.splice(0).forEach((resolve) => resolve());
       }
@@ -1598,20 +1627,3 @@ export const liveHub = new LiveHub({
   },
 });
 export type HubFrame = ReturnType<LiveHub["attach"]>;
-
-/** Reads a frame's hub messages for its stale state: the stale marker reports when the frame
- *  went stale, and the next other message reports it current again (null). */
-export function staleReporter(
-  report: (sinceMs: number | null) => void,
-): (message: Record<string, unknown>) => void {
-  let stale = false;
-  return (message) => {
-    if (message.type === "codesense:stale") {
-      stale = true;
-      report(typeof message.since === "number" ? message.since : Date.now());
-    } else if (stale) {
-      stale = false;
-      report(null);
-    }
-  };
-}

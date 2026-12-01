@@ -11,7 +11,6 @@ import {
   orderedRows,
   SESSION_RECORD_EVENTS,
   paneViewKey,
-  staleReporter,
   type HubDelta,
   type HubRow,
   type HubSnapshot,
@@ -713,34 +712,42 @@ it("sends one stale marker and makes no reads for a hidden frame", async () => {
   expect(read).toHaveBeenCalledTimes(1);
 });
 
-it("says since when a frame went stale, and forgets it once the frame shows again", async () => {
+it("says since when a frame went stale, and stays stale once shown until it reads again", async () => {
   vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
   const post = vi.fn();
-  const f = hub.attach("since", "all", post, false);
-  void f.subscribe("sessions");
-  expect(hub.staleSinceOf("since")).toBeNull();
+  const onStale = vi.fn();
+  const f = hub.attach("since", "all", post, true, false, undefined, { onStale });
+  await f.subscribe("sessions");
+  f.visible(false);
   hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
   vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 9));
   hub.receive({ topic: "sessions", viewKey: "all", rev: 2, upserts: [], removes: [] });
+  const since = Date.UTC(2026, 11, 1, 14, 2);
   const marks = post.mock.calls.filter(([p]) => p.type === "codesense:stale");
-  expect(marks).toEqual([[{ type: "codesense:stale", since: Date.UTC(2026, 11, 1, 14, 2) }]]);
-  expect(hub.staleSinceOf("since")).toBe(Date.UTC(2026, 11, 1, 14, 2));
+  expect(marks).toEqual([[{ type: "codesense:stale", since }]]);
+  expect(onStale.mock.calls).toEqual([[since]]);
+  expect(hub.staleSinceOf("since")).toBe(since);
+  // Shown: the hub asks it to read again, which is no data yet.
   f.visible(true);
+  expect(post.mock.calls.filter(([p]) => p.type === "codesense:resync")).toHaveLength(1);
+  expect(hub.staleSinceOf("since")).toBe(since);
+  expect(onStale.mock.calls).toEqual([[since]]);
+  // It reads its view again: current.
+  await f.subscribe("sessions", 2);
   expect(hub.staleSinceOf("since")).toBeNull();
+  expect(onStale.mock.calls).toEqual([[since], [null]]);
   expect(hub.staleSinceOf("no-such-frame")).toBeNull();
 });
 
-it("reports a frame stale from its marker and current again at the next message", () => {
-  const report = vi.fn();
-  const note = staleReporter(report);
-  note({ type: "codesense:delta" });
-  expect(report).not.toHaveBeenCalled();
-  note({ type: "codesense:stale", since: 42 });
-  expect(report).toHaveBeenLastCalledWith(42);
-  note({ type: "codesense:delta" });
-  expect(report).toHaveBeenLastCalledWith(null);
-  note({ type: "codesense:delta" });
-  expect(report).toHaveBeenCalledTimes(2);
+it("never calls a frame that subscribes to nothing stale", () => {
+  const post = vi.fn();
+  const onStale = vi.fn();
+  const f = hub.attach("static", "all", post, false, false, undefined, { onStale });
+  f.rekey("other");
+  expect(post.mock.calls.filter(([p]) => p.type === "codesense:stale")).toHaveLength(1);
+  f.visible(true);
+  expect(onStale).not.toHaveBeenCalled();
+  expect(hub.staleSinceOf("static")).toBeNull();
 });
 
 it("replays all affected context scopes after hidden changes in different orgs", async () => {

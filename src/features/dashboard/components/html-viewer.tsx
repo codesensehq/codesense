@@ -44,7 +44,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { liveHub, paneViewKey, staleReporter, type HubFrame } from "../lib/live-hub";
+import { liveHub, paneViewKey, type HubFrame } from "../lib/live-hub";
 import {
   DOCK_FRAME_PANEL_ID,
   FILE_NAV_FRAME_PANEL_ID,
@@ -198,7 +198,7 @@ type HtmlViewerProps = CommonViewerProps & {
    *  shim runs, so any earlier load problem no longer holds. */
   onDocLoaded?: () => void;
   /** Told when the live hub stops updating the doc (with when it went stale), and with null
-   *  once the doc hears from the hub again. */
+   *  once the doc has read its data again. A doc that subscribes to nothing is never told. */
   onDocStale?: (sinceMs: number | null) => void;
   /** Explicit page readiness, independent of the transport handshake. */
   onDocLive?: () => void;
@@ -1155,7 +1155,6 @@ export function HtmlViewer({
   useEffect(() => {
     if (!live || !frameRecord) return;
     let disposed = false;
-    const noteStale = staleReporter((since) => onDocStaleRef.current?.(since));
     hubFrameReadyRef.current = resolveFrameCall(frameRecord, {
       origin: frameRecord.origin,
       token: frameRecord.token,
@@ -1167,7 +1166,6 @@ export function HtmlViewer({
         grant.frameId,
         viewKey,
         (message) => {
-          if (!disposed) noteStale(message);
           if (!disposed && docReadyRef.current) {
             endpoint()?.contentWindow?.postMessage(
               { ...message, token: frameRecord.token },
@@ -1178,7 +1176,14 @@ export function HtmlViewer({
         visibleRef.current,
         false,
         undefined,
-        { badge: pane?.badge, owner: pane?.panelId, grants: frameRecord.effectiveGrant },
+        {
+          badge: pane?.badge,
+          owner: pane?.panelId,
+          grants: frameRecord.effectiveGrant,
+          onStale: (since) => {
+            if (!disposed) onDocStaleRef.current?.(since);
+          },
+        },
       );
       hubFrameRef.current = subscription;
       return subscription;
