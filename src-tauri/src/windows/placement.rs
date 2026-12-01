@@ -207,7 +207,8 @@ fn centred(monitor: &MonitorInfo, size: LogicalSize<f64>) -> LogicalPosition<f64
     )
 }
 
-/// The fit: shrinks the window to the work area, then slides its outer rectangle inside it.
+/// The fit: shrinks the window to the work area, then slides its outer rectangle inside it. A
+/// work area smaller than the title bar pins the window to its top-left.
 fn fit(
     monitor: &MonitorInfo,
     position: LogicalPosition<f64>,
@@ -216,19 +217,27 @@ fn fit(
     let work = MonitorInfo::work_size(monitor);
     let width = f64::min(size.width, work.width);
     let height = f64::min(size.height, f64::max(work.height - TITLE_BAR, 0.0));
-    let x = f64::clamp(position.x, 0.0, work.width - width);
-    let y = f64::clamp(position.y, 0.0, work.height - height - TITLE_BAR);
+    let x = f64::clamp(position.x, 0.0, f64::max(work.width - width, 0.0));
+    let y = f64::clamp(position.y, 0.0, f64::max(work.height - height - TITLE_BAR, 0.0));
     (LogicalPosition::new(x, y), LogicalSize::new(width, height))
 }
 
+/// Whether a saved placement can be placed: a finite position and a positive, finite size.
+fn readable(saved: &Placement) -> bool {
+    <[f64]>::iter(&[saved.x, saved.y]).all(|v| f64::is_finite(*v))
+        && <[f64]>::iter(&[saved.width, saved.height]).all(|v| f64::is_finite(*v) && *v > 0.0)
+}
+
 /// The only code that computes a window's bounds. `saved` is the window's saved placement,
-/// `anchor` where it goes without one, `monitors` the monitors now attached.
+/// `anchor` where it goes without one, `monitors` the monitors now attached. A saved placement
+/// that is not [`readable`] is placed as none.
 pub fn place(
     saved: Option<&Placement>,
     anchor: Anchor,
     monitors: &[MonitorInfo],
     _space: CoordSpace,
 ) -> Placed {
+    let saved = Option::filter(saved, |s| readable(s));
     if <[MonitorInfo]>::is_empty(monitors) {
         let size = match (saved, &anchor) {
             (None, Anchor::MainDefault) => MAIN_DEFAULT,
@@ -828,6 +837,36 @@ mod place {
         assert_eq!(placed.monitor, Some(twin));
         assert!(placed.rescued);
         assert!(!placed.record);
+    }
+
+    #[test]
+    fn a_work_area_under_the_title_bar_does_not_panic() {
+        let flat = monitor(Some("Flat"), (0, 0), (0, 0), ((0, 0), (0, 0)), 1.0);
+        let home = saved(&flat, 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[flat.clone()], P);
+        assert_eq!(placed.position, at(0.0, 0.0));
+        assert_eq!(placed.size, LogicalSize::new(0.0, 0.0));
+        let placed = place(None, Anchor::Monitor(None), &[flat], P);
+        assert_eq!(placed.position, at(0.0, 0.0));
+    }
+
+    #[test]
+    fn a_zero_or_non_finite_saved_size_is_placed_as_new() {
+        let fresh = place(
+            None,
+            Anchor::Monitor(Some(MonitorInfo::key(&b()))),
+            &[a(), b()],
+            P,
+        );
+        for (width, height) in [(0.0, 700.0), (1000.0, -5.0), (f64::NAN, 700.0)] {
+            let home = saved(&b(), 100.0, 50.0, width, height, false);
+            let anchor = Anchor::Monitor(Some(MonitorInfo::key(&b())));
+            let placed = place(Some(&home), anchor, &[a(), b()], P);
+            assert_eq!(placed.position, fresh.position, "{width} x {height}");
+            assert_eq!(placed.size, fresh.size, "{width} x {height}");
+            assert_eq!(placed.home, None);
+            assert!(!placed.record);
+        }
     }
 
     #[test]
