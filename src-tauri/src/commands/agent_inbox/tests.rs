@@ -4700,10 +4700,11 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
 async fn a_persons_chat_post_offers_by_host_state() {
     use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
     use crate::commands::host_inbox::{offer_once, ttl, Offer, Push};
+    use crate::commands::workspace_chat::commands::notify_workspace_members;
     use crate::commands::workspace_chat::{ChatAppend, MessageKind};
     let fake = FakeHost::new();
     let host = port(&fake);
-    for (handle, session) in [("idle", "S-idle"), ("busy", "S-busy")] {
+    for (handle, session) in [("idle", "S-idle"), ("busy", "S-busy"), ("headless", "S-hl")] {
         fake.launch
             .begin_with_provenance(
                 handle,
@@ -4719,6 +4720,12 @@ async fn a_persons_chat_post_offers_by_host_state() {
             .unwrap();
         fake.launch.bind(handle, session, None).unwrap();
     }
+    fake.launch.mark_headless(
+        "headless",
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
     let mut remote = remote_tab_record("remote", "box", "S-remote", true);
     remote.workspace_id = "story-a-fix".into();
     remote.workspace_story_id = Some("story-a".into());
@@ -4740,9 +4747,17 @@ async fn a_persons_chat_post_offers_by_host_state() {
             1,
         )
         .unwrap();
-    let mut told = fake.launch.chat_recipients(&post.workspace_id, Some(HUMAN));
+    let mut told = Vec::new();
+    notify_workspace_members(
+        &fake.launch,
+        &post.workspace_id,
+        post.kind,
+        &post.from,
+        &post.text,
+        |handle| told.push(handle.to_string()),
+    );
     told.sort();
-    assert_eq!(told, vec!["busy", "idle", "remote"]);
+    assert_eq!(told, vec!["busy", "headless", "idle", "remote"]);
 
     let pushed = Mutex::new(None);
     let again = offer_once(&*host, "S-idle", Offer::New, 0, |notice, _| {
@@ -4774,6 +4789,19 @@ async fn a_persons_chat_post_offers_by_host_state() {
         check_for_mail(&*host, "S-remote", true).await,
         Ok(Check::Offer { .. })
     ));
+    // A headless run is never woken: its notice is pushed for the look its CLI takes.
+    let pushed = Mutex::new(None);
+    let again = offer_once(&*host, "S-hl", Offer::New, 0, |notice, _| {
+        *pushed.lock().unwrap() = Some(notice);
+        async { Ok(()) }
+    })
+    .await;
+    assert_eq!(again, Some((ttl(), 0)));
+    assert!(pushed
+        .into_inner()
+        .unwrap()
+        .expect("headless run pushed")
+        .contains("workspace_chat_read"));
 }
 
 /// An agent's plain post wakes no one, but it is deferred, not lost: a member it did not
