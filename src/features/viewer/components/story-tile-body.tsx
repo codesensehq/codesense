@@ -131,7 +131,7 @@ function StoryTasks({ tasks }: { tasks: StoryTask[] | null }) {
           className="flex items-baseline gap-2 py-0.5"
           style={{ paddingLeft: `${task.depth * 1.25}rem` }}
         >
-          <span className={task.done ? "text-green-600" : "text-muted-foreground"}>
+          <span className={task.done ? "text-foreground" : "text-muted-foreground"}>
             <span aria-hidden>{task.done ? "✓" : "○"}</span>
             <span className="sr-only">{task.done ? "done" : "open"}</span>
           </span>
