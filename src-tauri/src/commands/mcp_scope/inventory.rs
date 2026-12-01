@@ -259,6 +259,10 @@ fn registered(
     // Only configuration selectors affect inventory. Prompts/subcommands and
     // unsafe permission flags must not turn this read into an agent invocation.
     let selectors = inventory.selector_args(launch.args)?;
+    #[cfg(test)]
+    if let Some(listed) = launch.inventory {
+        return McpInventory::names(listed).map_err(str::to_owned);
+    }
     let binary = launch.binary.to_path_buf();
     let cwd = cwd.to_path_buf();
     let home = home.to_path_buf();
@@ -395,14 +399,13 @@ mod tests {
         .unwrap();
         let inventory = scope.inventory.as_ref().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let inherited = registered(
-            inventory,
-            "CODEX_HOME",
-            &fixture.launch(&[]),
-            home.path(),
-            home.path(),
-        )
-        .unwrap();
+        // This test reads the rewritten executable's own answer, so it runs the child.
+        let launch = LaunchCli {
+            inventory: None,
+            ..fixture.launch(&[])
+        };
+        let inherited =
+            registered(inventory, "CODEX_HOME", &launch, home.path(), home.path()).unwrap();
         let entries = override_entries(
             inventory,
             &inherited,
@@ -466,6 +469,7 @@ impl Fixture {
             bridge: Some(&self.binary),
             version: None,
             attribution_hook_trust: true,
+            inventory: Some(b"[]\n"),
         }
     }
     pub(crate) fn launch_with_bridge<'a>(
