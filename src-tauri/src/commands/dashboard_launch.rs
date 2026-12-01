@@ -7538,6 +7538,7 @@ impl DashboardLaunchState {
     }
 }
 
+mod hand_chat;
 mod local_restore;
 #[cfg(test)]
 pub(crate) use local_restore::RestoredLaunch;
