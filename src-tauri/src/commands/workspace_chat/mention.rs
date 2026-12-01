@@ -1,5 +1,100 @@
 // SPDX-License-Identifier: MIT
 //! Which members a chat post @mentions.
+//!
+//! A mention is `@` and a member's handle or name, case-insensitive. Of the names that
+//! follow an `@`, the longest wins, and it counts only when it ends at the end of the text
+//! or at a character that is not a letter, digit, `_`, `-` or `/` (launched handles hold
+//! `-` and `/`, so a word boundary would split them). `@Claude 23` then names neither
+//! "Claude 2" nor "Claude". Text in code spans and fences is not read.
+
+use std::collections::BTreeSet;
+
+/// The handles of the `members` (`(handle, name)`) that `text` @mentions.
+pub(crate) fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> BTreeSet<&'a str> {
+    let mut names: Vec<(&str, &'a str)> = members
+        .iter()
+        .flat_map(|(handle, name)| {
+            [
+                (handle.as_str(), handle.as_str()),
+                (name.as_str(), handle.as_str()),
+            ]
+        })
+        .filter(|(name, _)| !name.trim().is_empty())
+        .collect();
+    names.sort_by_key(|(name, _)| std::cmp::Reverse(name.chars().count()));
+    let prose = outside_code(text);
+    let mut found = BTreeSet::new();
+    let mut previous: Option<char> = None;
+    for (at, c) in prose.char_indices() {
+        if c == '@' && !previous.is_some_and(continues_name) {
+            let rest = &prose[at + 1..];
+            if let Some((len, handle)) = names
+                .iter()
+                .find_map(|(name, handle)| prefix_len(rest, name).map(|len| (len, *handle)))
+            {
+                if !rest[len..].chars().next().is_some_and(continues_name) {
+                    found.insert(handle);
+                }
+            }
+        }
+        previous = Some(c);
+    }
+    found
+}
+
+/// A character a name may go on with past a match: a letter, digit, `_`, `-` or `/`.
+fn continues_name(c: char) -> bool {
+    c.is_alphanumeric() || matches!(c, '_' | '-' | '/')
+}
+
+/// The byte length of `name` at the start of `text`, compared case-insensitively.
+fn prefix_len(text: &str, name: &str) -> Option<usize> {
+    let mut chars = text.char_indices();
+    for wanted in name.chars() {
+        let (_, got) = chars.next()?;
+        if !got.to_lowercase().eq(wanted.to_lowercase()) {
+            return None;
+        }
+    }
+    Some(chars.next().map_or(text.len(), |(at, _)| at))
+}
+
+/// `text` with fenced blocks and inline code spans blanked out.
+fn outside_code(text: &str) -> String {
+    let mut prose = String::with_capacity(text.len());
+    let mut fence: Option<&str> = None;
+    for line in text.split_inclusive('\n') {
+        let trimmed = line.trim_start();
+        let marker = ["```", "~~~"].into_iter().find(|m| trimmed.starts_with(*m));
+        match (fence, marker) {
+            (None, Some(open)) => fence = Some(open),
+            (Some(open), Some(close)) if open == close => fence = None,
+            (None, None) => prose.push_str(&without_code_spans(line)),
+            _ => {}
+        }
+        prose.push(' ');
+    }
+    prose
+}
+
+/// `line` with each backtick-delimited code span replaced by a space.
+fn without_code_spans(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(open) = rest.find('`') {
+        let ticks = rest[open..].chars().take_while(|c| *c == '`').count();
+        let delimiter = &rest[open..open + ticks];
+        let after = &rest[open + ticks..];
+        let Some(close) = after.find(delimiter) else {
+            break;
+        };
+        out.push_str(&rest[..open]);
+        out.push(' ');
+        rest = &after[close + ticks..];
+    }
+    out.push_str(rest);
+    out
+}
 
 #[cfg(test)]
 mod tests {

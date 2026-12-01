@@ -3348,6 +3348,17 @@ impl DashboardLaunchState {
             .map(|(handle, _)| handle)
             .collect()
     }
+    /// Each member of `workspace`'s chat as `(handle, name)`, the name its chat rows show.
+    /// The one membership count: the wake rule matches @mentions against it.
+    pub(crate) fn chat_members(&self, workspace: &str) -> Vec<(String, String)> {
+        self.lock()
+            .by_handle
+            .iter()
+            .filter(|(_, e)| e.session_id.is_some() || e.remote_shell.is_some())
+            .filter(|(_, e)| chat_workspace_for_entry(e).as_deref() == Some(workspace))
+            .map(|(handle, entry)| (handle.clone(), chat_name_of(handle, entry)))
+            .collect()
+    }
     pub(crate) fn chat_workspaces(&self) -> Vec<String> {
         self.chat_bindings()
             .into_iter()
@@ -3996,6 +4007,15 @@ pub(crate) fn audit_release(
         released.kind,
         reason,
     );
+}
+
+/// The name `handle`'s chat rows show: the name its launch or tab recorded, else the handle.
+fn chat_name_of(handle: &str, entry: &LaunchEntry) -> String {
+    entry
+        .meta
+        .display_name
+        .clone()
+        .unwrap_or_else(|| handle.to_string())
 }
 
 fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {

@@ -343,6 +343,7 @@ pub async fn workspace_chat_send(
         message.message_id,
         message.kind,
         &message.from,
+        &message.text,
     );
     // An agent's post in its chat answers the person.
     crate::commands::reply_owed::replies_owed().answered(&message.from);
