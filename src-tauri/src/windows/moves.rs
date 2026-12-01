@@ -27,6 +27,7 @@
 //! `explicit_sync_unattended_writer_guard`'s call graph resolves them.
 
 use std::collections::BTreeMap;
+use std::sync::LazyLock;
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
@@ -77,6 +78,8 @@ pub mod reason {
     pub const PROFILE_SWITCH: &str = "profile_switch";
     /// The move could not be saved (a write error or no active profile), so nothing moved.
     pub const PERSIST_FAILED: &str = "persist_failed";
+    /// A `virtual://` tab whose view needs `main` to render.
+    pub const NOT_REHYDRATABLE: &str = "not_rehydratable";
 }
 
 /// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
@@ -84,7 +87,35 @@ pub mod reason {
 pub type KindCheck = fn(&Locked<'_>, &ItemKey) -> Option<&'static str>;
 
 /// Per-kind checks, by `ItemKey::kind`. Other kinds register theirs here.
-const KIND_CHECKS: &[(&str, KindCheck)] = &[];
+const KIND_CHECKS: &[(&str, KindCheck)] = &[("tab", rehydrate_check)];
+
+/// The one id scheme that needs `main` to render: a `virtual://` tab.
+const VIRTUAL_SCHEME: &str = "virtual://";
+
+/// The `virtual://` prefixes a satellite can render from the path alone. The renderer reads
+/// the same file (`src/shared/windows/rehydratable.ts`); a prefix not on it is refused.
+static REHYDRATABLE_VIRTUAL: LazyLock<Vec<String>> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("fixtures/rehydratable-virtual.json"))
+        .expect("rehydratable-virtual.json parses")
+});
+
+/// Whether a tab with this id renders in another window: a file, a dashboard or a story page
+/// always does, and a `virtual://` tab only when its id is a listed prefix or starts with
+/// one followed by `/`.
+pub fn rehydratable(id: &str) -> bool {
+    if !id.starts_with(VIRTUAL_SCHEME) {
+        return true;
+    }
+    REHYDRATABLE_VIRTUAL.iter().any(|entry| {
+        id.strip_prefix(entry.as_str())
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    })
+}
+
+/// A `tab` that can't render in another window never leaves `main`.
+fn rehydrate_check(_: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
+    (!rehydratable(&key.id)).then_some(reason::NOT_REHYDRATABLE)
+}
 
 /// The refusal, if any, the item's kind gives for a move.
 pub fn kind_check(locked: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
@@ -1069,11 +1100,6 @@ mod call {
             ..tab("a.md")
         };
         assert_eq!(kind_check_in(checks, &locked, &other), None);
-        assert!(
-            std::hint::black_box(KIND_CHECKS).is_empty(),
-            "no kind registers a check yet"
-        );
-        assert_eq!(kind_check(&locked, &tab("a.md")), None);
     }
 
     #[test]
@@ -1113,6 +1139,85 @@ mod call {
             serde_json::to_value(refused(reason::STALE)).unwrap(),
             serde_json::json!({"status": "refused", "reason": "stale"})
         );
+    }
+}
+
+#[cfg(test)]
+mod rehydrate {
+    use super::bench::*;
+    use super::*;
+
+    #[test]
+    fn an_unlisted_virtual_tab_is_refused_and_nothing_is_created() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let before = slice(&reg, MAIN_LABEL);
+        let out = move_item(
+            &rec,
+            &reg,
+            MAIN_LABEL,
+            &tab("virtual://settings"),
+            NEW_WINDOW,
+            true,
+        );
+        assert_eq!(reason_of(out), reason::NOT_REHYDRATABLE);
+        assert_eq!(slice(&reg, MAIN_LABEL), before);
+        assert!(rec.fx.borrow().is_empty(), "{:?}", rec.fx.borrow());
+    }
+
+    #[test]
+    fn an_inbox_message_tab_and_a_file_tab_start() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        for id in [
+            "virtual://inbox-message/acme/mail/7",
+            "content/mockups.html",
+        ] {
+            started(move_item(
+                &rec,
+                &reg,
+                MAIN_LABEL,
+                &tab(id),
+                NEW_WINDOW,
+                true,
+            ));
+        }
+    }
+
+    #[test]
+    fn a_listed_entry_matches_itself_and_its_slash_children_only() {
+        assert!(rehydratable("virtual://inbox-message/acme/mail/7"));
+        assert!(rehydratable("virtual://inbox-message"));
+        for id in [
+            "virtual://inbox-message-search",
+            "virtual://inbox-messages",
+            "virtual://inbox-message?x",
+            "virtual://inbox-message#x",
+            "virtual://agents",
+        ] {
+            assert!(!rehydratable(id), "{id}");
+        }
+        assert!(rehydratable("team/stories/a.md"));
+    }
+
+    #[test]
+    fn every_listed_entry_is_a_bare_virtual_prefix() {
+        assert!(!REHYDRATABLE_VIRTUAL.is_empty());
+        for entry in REHYDRATABLE_VIRTUAL.iter() {
+            assert!(entry.starts_with(VIRTUAL_SCHEME), "{entry}");
+            assert!(!entry.ends_with('/'), "{entry}");
+        }
+    }
+
+    #[test]
+    fn only_a_tab_is_checked() {
+        let reg = WindowRegistry::new();
+        let locked = reg.locked();
+        let other = ItemKey {
+            kind: "tile".to_owned(),
+            ..tab("virtual://settings")
+        };
+        assert_eq!(kind_check(&locked, &other), None);
     }
 }
 
