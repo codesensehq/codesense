@@ -536,9 +536,13 @@ pub fn place_main<R: Runtime>(app: &tauri::AppHandle<R>, registry: &WindowRegist
     }
 }
 
-/// Every attached monitor: the one `available_monitors()` call.
+/// Every attached monitor: the one `available_monitors()` call, read through `main`'s window
+/// (the app's own call is not implemented on tauri's mock runtime). None without `main`.
 pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> {
-    match tauri::AppHandle::available_monitors(app) {
+    let Some(main) = super::label::main_window(app) else {
+        return Vec::new();
+    };
+    match tauri::WebviewWindow::available_monitors(&main) {
         Ok(monitors) => Iterator::collect(monitors.iter().map(monitor_info)),
         Err(e) => {
             log::warn!(target: "windows", "monitors not read: {e}");

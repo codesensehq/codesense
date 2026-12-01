@@ -192,13 +192,10 @@ pub struct WindowsFile {
     pub journal_seq: u64,
     #[serde(default)]
     pub profiles: BTreeMap<String, Slot<ProfileSection>>,
-    /// `main`'s saved place, outside every section: `main` is no profile's.
-    #[serde(
-        default,
-        deserialize_with = "tolerant_placement",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub main_placement: Option<Placement>,
+    /// `main`'s saved place, outside every section: `main` is no profile's. One that does not
+    /// parse reads as none (`placement_of`) and is kept as written.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_placement: Option<Slot<Placement>>,
     #[serde(flatten)]
     pub extras: Map<String, Value>,
 }
@@ -227,13 +224,10 @@ pub struct PersistedWindow {
     /// `null`: kept as written, never read; the window's place is `placement`.
     #[serde(default)]
     pub bounds: Value,
-    /// The window's saved place. Missing or unreadable reads as none.
-    #[serde(
-        default,
-        deserialize_with = "tolerant_placement",
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub placement: Option<Placement>,
+    /// The window's saved place. Missing or unreadable reads as none (`placement_of`); an
+    /// unreadable one is kept as written until a new place replaces it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Slot<Placement>>,
     #[serde(flatten)]
     pub extras: Map<String, Value>,
 }
@@ -271,11 +265,14 @@ fn empty_file() -> WindowsFile {
     }
 }
 
-/// A placement that does not parse (a missing `monitorKey` or `maximized` included) reads as
-/// none, so its entry keeps its items and is placed as a window with no saved place.
-fn tolerant_placement<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Placement>, D::Error> {
-    let raw = Value::deserialize(d)?;
-    Ok(Result::ok(serde_json::from_value::<Placement>(raw)))
+/// A saved placement as this build reads it. One that does not parse (a missing `monitorKey`
+/// or `maximized` included) reads as none, so its entry keeps its items and is placed as a
+/// window with no saved place.
+fn placement_of(slot: &Option<Slot<Placement>>) -> Option<Placement> {
+    match slot {
+        Some(Slot::Read(placement)) => Some(placement.clone()),
+        _ => None,
+    }
 }
 
 /// Every window's placement, as the registry holds them: what each write carries.
@@ -295,8 +292,8 @@ fn stamp_section(section: &mut ProfileSection, placements: &Placements) -> bool 
         let Some(placement) = BTreeMap::get(&placements.windows, &window.label) else {
             continue;
         };
-        if Option::as_ref(&window.placement) != Some(placement) {
-            window.placement = Some(placement.clone());
+        if Option::as_ref(&placement_of(&window.placement)) != Some(placement) {
+            window.placement = Some(Slot::Read(placement.clone()));
             changed = true;
         }
     }
@@ -306,8 +303,8 @@ fn stamp_section(section: &mut ProfileSection, placements: &Placements) -> bool 
 /// Sets `mainPlacement` when the registry holds one. Returns whether it changed.
 fn stamp_main(file: &mut WindowsFile, placements: &Placements) -> bool {
     match &placements.main {
-        Some(main) if Option::as_ref(&file.main_placement) != Some(main) => {
-            file.main_placement = Some(main.clone());
+        Some(main) if Option::as_ref(&placement_of(&file.main_placement)) != Some(main) => {
+            file.main_placement = Some(Slot::Read(main.clone()));
             true
         }
         _ => false,
@@ -1083,7 +1080,7 @@ fn boot_locked(host: &impl WindowHost, locked: &mut Locked<'_>, tiles_on: bool) 
         ReadSource::Main | ReadSource::Missing => {}
     }
     // `main`'s place, whatever the profile and the tiles flag: `.setup()` places `main` with it.
-    if let Some(placement) = Option::clone(&file.main_placement) {
+    if let Some(placement) = placement_of(&file.main_placement) {
         Locked::set_placement(locked, MAIN_LABEL, placement);
     }
     // A recovered file is rewritten now, so this session's writes start from a main file
@@ -1181,7 +1178,7 @@ fn seed_section(
         let seed = Seed {
             items,
             layout_ref: Option::clone(&window.layout_ref),
-            placement: Option::clone(&window.placement),
+            placement: placement_of(&window.placement),
         };
         match Locked::add_seeded_satellite(locked, host, label, seed) {
             Ok(_) => Vec::push(&mut seeded, label.clone()),
@@ -4429,19 +4426,19 @@ mod geometry {
         no_max.as_object_mut().unwrap().remove("maximized");
         for raw in [Value::Null, Value::String("x".into()), no_key, no_max] {
             let window: PersistedWindow = serde_json::from_value(entry(raw)).unwrap();
-            assert_eq!(window.placement, None);
+            assert_eq!(placement_of(&window.placement), None);
             assert_eq!(window.items, vec![Slot::Read(tab("a.md"))]);
         }
         let missing: PersistedWindow = serde_json::from_value(serde_json::json!({
             "label": "pane-1", "kind": "satellite", "items": [tab("a.md")],
         }))
         .unwrap();
-        assert_eq!(missing.placement, None);
+        assert_eq!(placement_of(&missing.placement), None);
         let file: WindowsFile = serde_json::from_value(serde_json::json!({
             "schemaVersion": SCHEMA_VERSION, "mainPlacement": {"x": 1},
         }))
         .unwrap();
-        assert_eq!(file.main_placement, None);
+        assert_eq!(placement_of(&file.main_placement), None);
     }
 
     #[test]
@@ -4994,7 +4991,11 @@ mod restore {
     #[test]
     fn an_error_in_steps_1_2_does_not_fail_the_switch_and_seeds_nothing() {
         let sink = Fake::new("A");
-        put(&sink, &[("B", &[(P1, None, &[tab("a.md")], None)])]);
+        // The empty entry is dropped while seeding, so seeding has a write to fail.
+        put(
+            &sink,
+            &[("B", &[(P1, None, &[tab("a.md")], None), (P2, None, &[], None)])],
+        );
         let reg = registry(&sink);
         let host = Probe::new(&reg);
         boot(&host, &reg, true);
