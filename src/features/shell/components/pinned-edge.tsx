@@ -27,6 +27,7 @@ import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
   chooseUnpin,
   closePinOverlay,
+  followPinRewrites,
   loadPins,
   openPinOverlay,
   PIN_LIMIT,
@@ -391,6 +392,7 @@ export function PinnedEdge() {
     void loadPins()
       .then((pins) => seedDefaults(org, pins))
       .catch(() => {});
+    return followPinRewrites(org);
   }, [shown, org]);
 
   if (!shown) return null;
