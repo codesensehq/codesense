@@ -4,6 +4,7 @@
  * the head's status word and the CLI's Input needed line, and a closed composer stands in the
  * composer's place. Without it the overlay is as it was.
  */
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render, screen } from "@/test-utils";
 import { invoke } from "@tauri-apps/api/core";
@@ -153,5 +154,48 @@ describe("the chat overlay's activity row", () => {
     expect(screen.getByTestId("closed")).toBeTruthy();
     expect(composer()).toBeNull();
     expect(document.querySelector(".ibx-ov-chat textarea")).toBeNull();
+  });
+});
+
+describe("the chat overlay in an agent tile", () => {
+  // Another agent's row, and a fresh copy of this one's, as every roster update brings.
+  const OTHER = { handle: "ops#dev", sessionId: "sess-other", effectiveStatus: "running" };
+  const rebuilt = <T,>(rows: readonly T[] | null) => (rows ?? []).map((r) => ({ ...r }));
+
+  it("reads its own row of the agent roster: another agent's change there commits nothing", async () => {
+    let commits = 0;
+    act(() => openAgentInboxRail(SESSION));
+    render(
+      <Profiler id="chat" onRender={() => void commits++}>
+        <ChatOverlay
+          tabId="tab-1"
+          sessionId={SESSION}
+          teamKey="acme:widgets"
+          composeRequest={0}
+          size={{ width: 600, height: 700 }}
+          activity={ROW}
+        />
+      </Profiler>,
+    );
+    await loaded();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    commits = 0;
+    act(() =>
+      useAgentListProjectionStore.setState((s) => ({
+        sessions: [...rebuilt(s.sessions), OTHER as AgentSessionRow],
+      })),
+    );
+    expect(commits).toBe(0);
+
+    act(() =>
+      useAgentListProjectionStore.setState((s) => ({
+        sessions: rebuilt(s.sessions).map((r) =>
+          r.sessionId === SESSION ? { ...r, displayName: "Renamed lead" } : r,
+        ),
+      })),
+    );
+    expect(commits).toBeGreaterThan(0);
   });
 });

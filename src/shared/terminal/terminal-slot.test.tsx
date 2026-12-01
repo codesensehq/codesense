@@ -585,6 +585,20 @@ describe("the first line held while covered (the caught-up pill)", () => {
     return { view, onCaughtUp };
   }
 
+  it("is not watched for in a slot that is not offered it (every pane but an agent tile's)", async () => {
+    const shown = vi.spyOn(manager, "watchShown");
+    const view = render(
+      <TerminalSlot sessionId="s1" display={DISPLAY} active={false} manager={manager} />,
+    );
+    await nextFrame();
+    const term = manager.terminal("s1");
+    const marks = term ? vi.spyOn(term, "registerMarker") : null;
+    view.rerender(<TerminalSlot sessionId="s1" display={DISPLAY} active manager={manager} />);
+    await nextFrame();
+    expect(shown).not.toHaveBeenCalled();
+    expect(marks?.mock.calls ?? []).toHaveLength(0);
+  });
+
   it("is offered back on screen, scrolls to where the held output starts, and writes nothing", async () => {
     const { onCaughtUp } = await coveredThenShown(lines("new", 60));
     const show = onCaughtUp.mock.calls.at(-1)![0] as () => void;

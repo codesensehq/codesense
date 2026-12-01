@@ -10,15 +10,12 @@
  */
 import { useMemo, type ReactNode } from "react";
 
-import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import {
   useScopeMark,
   useSessionProgress,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { type NeedsYouItemKind, useOpenItemOf } from "@/features/weft/hooks/use-needs-you-set";
 import { StatusMark } from "@/shared/components/status-mark";
-import { questionFor } from "@/shared/lib/managed-session";
-import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 
 import { activityLine } from "../lib/agent-list-search";
 import { openAgentCli, restartCrashedAgent } from "../lib/agent-tile-actions";
@@ -35,35 +32,32 @@ const ROW_STATE_OF: Record<NeedsYouItemKind, RowState> = {
   merge: "working",
 };
 
-/** The agent's mark, its state in words and its state, read for `sessionId` alone. */
+/** The agent's mark, its state and the row's words for it, read for `sessionId` alone. */
 function useAgentActivity(sessionId: string) {
   const scope = useMemo(() => ({ sessionIds: [sessionId] }), [sessionId]);
   const { mark, label } = useScopeMark(scope);
-  // Why it waits on the person, from the host's needs-you set every needs-you surface reads.
+  // Why it waits on the person, from the host's needs-you set every needs-you surface reads,
+  // and from nothing else, so the row and the tab's underline always agree.
   const needs = useOpenItemOf(sessionId);
-  const awaiting = useAgentListProjectionStore(
-    (s) =>
-      s.sessions?.find((r) => r.sessionId === sessionId)?.effectiveStatus === "awaiting-answer",
-  );
-  const asked = useManagedSessionStore((s) => questionFor(s.pendingAsks, sessionId));
-  const question = needs.question ?? asked;
   const now = activityLine(useSessionProgress(sessionId));
-  const fromSet = needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
   const state: RowState =
-    mark === "crashed"
-      ? "crashed"
-      : fromSet === "working" && asked && awaiting
-        ? "waiting"
-        : fromSet;
+    mark === "crashed" ? "crashed" : needs.kind === null ? "working" : ROW_STATE_OF[needs.kind];
   const words =
     state === "waiting"
-      ? question
-        ? `Waiting for you · ${question}`
+      ? needs.question
+        ? `Waiting for you · ${needs.question}`
         : "Waiting for you"
       : state === "input-needed"
         ? "Input needed"
         : [label, state === "working" ? now : ""].filter(Boolean).join(" · ");
-  return { mark, label, state, words };
+  return { mark, state, words };
+}
+
+/** Whether `sessionId`'s CLI waits on the person, from the needs-you set: what the row says is
+ *  Input needed (a permission ask, answered only in the CLI). */
+export function useCliInputNeeded(sessionId: string): boolean {
+  const { kind } = useOpenItemOf(sessionId);
+  return kind !== null && ROW_STATE_OF[kind] === "input-needed";
 }
 
 /** Whether `sessionId`'s agent has crashed (its composer closes). */
@@ -82,7 +76,7 @@ export function AgentActivityRow({
   /** The tile is focused: the row announces its changes. */
   live: boolean;
 }) {
-  const { mark, label, state, words } = useAgentActivity(sessionId);
+  const { mark, state, words } = useAgentActivity(sessionId);
   let action: ReactNode = null;
   if (state === "input-needed")
     action = (
@@ -109,7 +103,7 @@ export function AgentActivityRow({
       aria-live={live ? "polite" : undefined}
     >
       {mark && <StatusMark mark={mark} size="md" />}
-      <span className="ibx-ov-activity-words" title={label}>
+      <span className="ibx-ov-activity-words" title={words}>
         {words}
       </span>
       {action}

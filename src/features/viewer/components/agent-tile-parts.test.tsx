@@ -48,6 +48,14 @@ vi.mock("@/features/inbox/api", async (importOriginal) => ({
     (await import("@/features/inbox/hooks/use-inbox-sessions")).useInboxSessionsStore.getState()
       .sessions,
 }));
+// The host's needs-you set: the dev agent's item in it, or none.
+const openItem = vi.hoisted(() => ({ kind: null as string | null }));
+vi.mock("@/features/weft/hooks/use-needs-you-set", () => ({
+  useOpenItemOf: (sessionId: string) => ({
+    kind: sessionId === "sid-dev" ? openItem.kind : null,
+    question: null,
+  }),
+}));
 const room = vi.hoisted(() => ({
   unread: {} as Record<string, number>,
   listeners: new Set<() => void>(),
@@ -81,6 +89,8 @@ import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import { projectSessionStatus, resetSessionProjection } from "@/test/session-projection-fixture";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
@@ -145,6 +155,7 @@ function seed({ exited = false } = {}) {
 
 beforeEach(() => {
   home.offline = false;
+  openItem.kind = null;
   stop.end.mockClear();
   opened.result.mockClear();
   opened.page.mockClear();
@@ -227,6 +238,31 @@ describe("an agent tile's switch", () => {
     act(() => setAgentTileViewOverride(DEV, null));
     expect(chat.getAttribute("aria-checked")).toBe("true");
     expect((chat as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("flags its covered CLI from the needs-you set, as the activity row reads it", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    const view = render(<AgentTileSwitch tileKey={DEV} />);
+    const cli = () => screen.getByRole("radio", { name: /^CLI/ });
+    expect(cli()).not.toHaveAttribute("data-needs");
+    // A permission ask: the row's Input needed, answered only in the CLI.
+    openItem.kind = "permission";
+    view.rerender(<AgentTileSwitch tileKey={DEV} />);
+    expect(cli()).toHaveAttribute("data-needs", "true");
+    // A question is answered in the chat: the CLI is not flagged.
+    openItem.kind = "question";
+    view.rerender(<AgentTileSwitch tileKey={DEV} />);
+    expect(cli()).not.toHaveAttribute("data-needs");
+  });
+
+  it("is not flagged by what the viewer alone says the CLI needs", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    act(() => {
+      projectSessionStatus("sid-dev", "paused", { needsYouKind: "permission" });
+    });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(screen.getByRole("radio", { name: /^CLI/ })).not.toHaveAttribute("data-needs");
+    resetSessionProjection();
   });
 
   it("draws nothing for an agent that is not running", () => {
@@ -361,8 +397,8 @@ describe("an agent tile's ⋯", () => {
 });
 
 describe("an agent tile's bar under 480 px", () => {
-  // SV-PBF-426 AC 9: Summary, Editor and Diff fold into the tab's ⋯. In a tile they live there at
-  // every width, so a narrow bar holds only the tab, the switch, ⋯ and ✕.
+  // Summary, Editor and Diff fold into the tab's ⋯. In a tile they live there at every width, so a
+  // narrow bar holds only the tab, the switch, ⋯ and ✕.
   it.each([AGENT_BAR_FOLD_BELOW_PX - 1, TILE_FLOOR_PX])(
     "at %i px keeps Summary, Editor and Diff in ⋯ and none in the bar",
     async (width) => {

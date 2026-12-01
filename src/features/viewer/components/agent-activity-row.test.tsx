@@ -76,25 +76,42 @@ describe("an agent tile's activity row", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("reads Waiting for you with the question, and offers no Interrupt", () => {
+  it("reads Waiting for you with the set's question, and offers no Interrupt", () => {
     facts.mark = "question";
     facts.label = "Input needed · 1m";
     facts.needs = "question";
-    seed("awaiting-answer", "Which database should I use?");
+    facts.question = "pins per window or per group?";
     render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
     expect(rows()).toHaveLength(1);
     expect(row().dataset.state).toBe("waiting");
-    expect(words()).toBe("Waiting for you · Which database should I use?");
+    expect(words()).toBe("Waiting for you · pins per window or per group?");
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("reads the question from the needs-you set when the set carries it", () => {
-    facts.mark = "question";
+  it("reads Waiting for you on a question item that carries no text", () => {
     facts.needs = "question";
-    facts.question = "pins per window or per group?";
     render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
     expect(row().dataset.state).toBe("waiting");
-    expect(words()).toBe("Waiting for you · pins per window or per group?");
+    expect(words()).toBe("Waiting for you");
+  });
+
+  it("reads only the needs-you set: an open question outside it leaves the row Working", () => {
+    seed("awaiting-answer", "Which database should I use?");
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
+    expect(row().dataset.state).toBe("working");
+    expect(words()).toBe("Working · 2m");
+  });
+
+  it.each([
+    ["question", "Input needed · 1m", "Waiting for you"],
+    ["permission", "Needs approval · 1m", "Input needed"],
+  ])("on a %s item titles the row in the row's own words", (kind, label, said) => {
+    facts.label = label;
+    facts.needs = kind;
+    render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
+    const span = row().querySelector(".ibx-ov-activity-words")!;
+    expect(span.textContent).toBe(said);
+    expect(span.getAttribute("title")).toBe(said);
   });
 
   it.each(["capped", "merge"])("on a %s item keeps the mark's words, with no action", (kind) => {

@@ -13,12 +13,12 @@ const pill = () => screen.queryByRole("button", { name: "Show first new line" })
 
 describe("the caught-up pill", () => {
   it("shows in the CLI view while the slot offers the first new line, and a click takes it", () => {
-    const report = renderHook(() => useFirstNewLineReporter("sid-1"));
+    const report = renderHook(() => useFirstNewLineReporter("sid-1", true));
     const view = render(<AgentCaughtUpPill sessionId="sid-1" shown />);
     expect(pill()).toBeNull();
 
     const show = vi.fn();
-    act(() => report.result.current(show));
+    act(() => report.result.current!(show));
     fireEvent.click(pill()!);
     expect(show).toHaveBeenCalledTimes(1);
 
@@ -27,14 +27,14 @@ describe("the caught-up pill", () => {
     expect(pill()).toBeNull();
     view.rerender(<AgentCaughtUpPill sessionId="sid-1" shown />);
     expect(pill()).not.toBeNull();
-    act(() => report.result.current(null));
+    act(() => report.result.current!(null));
     expect(pill()).toBeNull();
   });
 
   it("reads its own session's offer only, and goes with its pane", () => {
-    const report = renderHook(() => useFirstNewLineReporter("sid-2"));
+    const report = renderHook(() => useFirstNewLineReporter("sid-2", true));
     render(<AgentCaughtUpPill sessionId="sid-3" shown />);
-    act(() => report.result.current(vi.fn()));
+    act(() => report.result.current!(vi.fn()));
     expect(pill()).toBeNull();
 
     render(<AgentCaughtUpPill sessionId="sid-2" shown />);

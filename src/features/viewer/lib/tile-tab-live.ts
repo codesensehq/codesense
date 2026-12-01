@@ -6,7 +6,7 @@
  * it draws; a bar marks the tabs that join it behind the shown one. Each reader reads its own
  * keys only, so a change for one tab redraws only what shows that tab.
  */
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 
@@ -36,10 +36,32 @@ export function setTileTabDetail(key: string, detail: string | null): void {
   patch(key, { detail: detail || undefined });
 }
 
+// Who reports each tab's detail. A tab's face is drawn in every bar that shows the tab (each tab
+// body has its own), so several mounted faces report one key; the last to report wins, and a face
+// that goes takes only its own report with it.
+const reports = new Map<string, Map<object, string>>();
+
+function publish(key: string): void {
+  const byReporter = reports.get(key);
+  setTileTabDetail(key, byReporter ? ([...byReporter.values()].pop() ?? null) : null);
+}
+
 /** Keeps the tab `key`'s detail at `detail` while the caller is mounted. */
 export function useReportTileTabDetail(key: string, detail: string | null): void {
-  useLayoutEffect(() => setTileTabDetail(key, detail), [key, detail]);
-  useLayoutEffect(() => () => setTileTabDetail(key, null), [key]);
+  // This caller's own token: its report, and only its report, goes when it does.
+  const [me] = useState(() => ({}));
+  useLayoutEffect(() => {
+    if (!detail) return;
+    const byReporter = reports.get(key) ?? new Map<object, string>();
+    reports.set(key, byReporter);
+    byReporter.set(me, detail);
+    publish(key);
+    return () => {
+      byReporter.delete(me);
+      if (byReporter.size === 0) reports.delete(key);
+      publish(key);
+    };
+  }, [me, key, detail]);
 }
 
 /** Each detail of `keys`, in order (undefined where none is set). */
@@ -71,5 +93,6 @@ export function useTabArrived(key: string): boolean {
 }
 
 export function resetTileTabLiveForTests(): void {
+  reports.clear();
   useTileTabLiveStore.setState({ byKey: {} });
 }

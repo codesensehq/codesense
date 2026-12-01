@@ -54,9 +54,17 @@ export function useFirstNewLine(sessionId: string): (() => void) | null {
   return useFirstNewLineStore((s) => s.bySession[sessionId] ?? null);
 }
 
-/** The callback a tab's terminal slot offers its first new line to (`onCaughtUp`). It clears
- *  the tab's offer when the pane goes. */
-export function useFirstNewLineReporter(sessionId: string): (show: (() => void) | null) => void {
-  useEffect(() => () => setFirstNewLine(sessionId, null), [sessionId]);
-  return useCallback((show: (() => void) | null) => setFirstNewLine(sessionId, show), [sessionId]);
+/** The callback a tab's terminal slot offers its first new line to (`onCaughtUp`), for a pane
+ *  that offers it (`on`: an agent tile's); none otherwise. It clears the tab's offer when the
+ *  pane goes. */
+export function useFirstNewLineReporter(
+  sessionId: string,
+  on: boolean,
+): ((show: (() => void) | null) => void) | undefined {
+  useEffect(() => (on ? () => setFirstNewLine(sessionId, null) : undefined), [sessionId, on]);
+  const report = useCallback(
+    (show: (() => void) | null) => setFirstNewLine(sessionId, show),
+    [sessionId],
+  );
+  return on ? report : undefined;
 }

@@ -125,9 +125,9 @@ describe("an agent tile's body", () => {
 
   it("offers the first new line over its CLI, not under its chat", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive" });
-    const report = renderHook(() => useFirstNewLineReporter("sid-dev"));
+    const report = renderHook(() => useFirstNewLineReporter("sid-dev", true));
     body();
-    act(() => report.result.current(vi.fn()));
+    act(() => report.result.current!(vi.fn()));
     const pill = () => screen.queryByRole("button", { name: "Show first new line" });
     expect(pill()).not.toBeNull();
     act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));

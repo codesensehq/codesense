@@ -11,7 +11,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
 
-import { resetTileTabLiveForTests, setTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
+import {
+  resetTileTabLiveForTests,
+  setTileTabDetail,
+  useReportTileTabDetail,
+  useTabArrived,
+} from "../lib/tile-tab-live";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 
 const AGENT: TileTab = { key: "agent:acme:core/dev", kind: "agent", name: "dev" };
@@ -61,6 +66,61 @@ describe("a tab's live detail", () => {
     commits = 0;
     act(() => setTileTabDetail(QA.key, "Thinking"));
     expect(commits).toBe(0);
+  });
+});
+
+describe("a tab's detail reported from several bars", () => {
+  // Each tab body draws its own bar, and each bar draws the agent's face, which reports its
+  // detail. Closing one of those bars must leave the detail the others still report.
+  function Face({ detail }: { detail: string | null }) {
+    useReportTileTabDetail(AGENT.key, detail);
+    return null;
+  }
+  const withFace = (detail: string | null): TileTab => ({
+    ...AGENT,
+    icon: <Face detail={detail} />,
+  });
+  const twoBars = (second: boolean) => (
+    <TooltipProvider>
+      <div data-testid="bar-a">
+        <TileTabBar
+          tabs={[withFace("Opus 5.5 · ~/core"), DOC]}
+          activeKey={AGENT.key}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />
+      </div>
+      {second && (
+        <TileTabBar
+          tabs={[withFace("Opus 5.5 · ~/core"), DOC]}
+          activeKey={DOC.key}
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />
+      )}
+    </TooltipProvider>
+  );
+
+  it("keeps the detail when one of the bars closes", () => {
+    const view = render(twoBars(true));
+    view.rerender(twoBars(false));
+    expect(screen.getByRole("tab", { name: "dev · Opus 5.5 · ~/core" })).toBeTruthy();
+  });
+
+  it("clears it once the last bar that reports it closes", () => {
+    const view = render(twoBars(true));
+    view.rerender(twoBars(false));
+    view.unmount();
+    render(barOf([AGENT, DOC]));
+    expect(screen.getByRole("tab", { name: "dev" })).toBeTruthy();
+  });
+
+  it("clears only what the closing bar set, never a detail set elsewhere", () => {
+    const view = render(twoBars(true));
+    act(() => setTileTabDetail(QA.key, "Thinking"));
+    view.unmount();
+    render(barOf([QA, DOC]));
+    expect(screen.getByRole("tab", { name: "qa · Thinking" })).toBeTruthy();
   });
 });
 

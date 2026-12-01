@@ -12,6 +12,8 @@
  */
 import { create } from "zustand";
 
+import { useViewerStore } from "@/shared/stores/viewer-store";
+
 import {
   closeAgentInboxRail,
   showAgentChat,
@@ -110,7 +112,11 @@ export function chooseAgentTileView(
   if (useAgentTileViewStore.getState().override[tileKey]) return;
   storeAgentTileView(tileKey, view);
   if (view === "chat") showAgentChat(sessionId, how);
-  else showAgentCli(sessionId, how);
+  else {
+    showAgentCli(sessionId, how);
+    // The person has done what the first-run tip teaches, so it has served its turn.
+    useViewerStore.getState().markAgentFlipHintSeen();
+  }
 }
 
 /** ⌘I on the tile: the other view than the one it shows, with the keyboard following. Nothing

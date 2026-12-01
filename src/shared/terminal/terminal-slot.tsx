@@ -247,10 +247,12 @@ export function TerminalSlot({
   }, [manager, sessionId]);
 
   // Where the output held while covered starts: a marker at the cursor as the display is covered,
-  // offered once it is shown again with held lines, until the person types or scrolls.
+  // offered once it is shown again with held lines, until the person types or scrolls. Only a
+  // slot that is offered it (an agent tile's) watches for it.
+  const catchesUp = onCaughtUp !== undefined;
   useEffect(() => {
     const el = ref.current;
-    if (!el) return;
+    if (!el || !catchesUp) return;
     let marker: IMarker | undefined;
     let held = 0;
     let offered = false;
@@ -297,7 +299,7 @@ export function TerminalSlot({
       el.removeEventListener("wheel", moved);
       drop();
     };
-  }, [manager, sessionId]);
+  }, [manager, sessionId, catchesUp]);
 
   // Size owner: a change in the slot's pixels, once quiet for
   // `RESIZE_SETTLE_MS` (or at the end of a CSS transition), resizes the

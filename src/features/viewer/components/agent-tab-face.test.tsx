@@ -3,18 +3,31 @@
  * An agent's tab in a tile's bar: its face from its own team with its status mark, a chip for an
  * agent of another team (the name shrinks first), its model, folder and what it is doing now in
  * the tooltip, a needs-tone rule while it waits on the person and an accent dot while it has
- * arrived in the background. Nothing on it switches team. A `Profiler` around the bar shows that
- * another agent's faces, status, progress or mail commit nothing here.
+ * arrived in the background. Nothing on it switches team. A `Profiler` around the bar, and one
+ * around the tile's activity row and its switch with the Party badge, shows that another agent's
+ * faces, status, progress, mail, needs-you item or room commit nothing here.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const packs = vi.hoisted(() => ({ list: vi.fn() }));
+/** The person's unread posts by room, as `workspace_chat_human_rooms` reads them. */
+const rooms = vi.hoisted(() => ({ unread: {} as Record<string, number> }));
+const events = vi.hoisted(() => new Map<string, () => void>());
+vi.mock("@tauri-apps/api/event", () => ({
+  listen: (name: string, handler: () => void) => {
+    events.set(name, handler);
+    return Promise.resolve(() => {});
+  },
+}));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   sessionsRunningProcesses: vi.fn(() => new Promise(() => {})),
   avatarPacksListForTeam: (teamKey: string) => packs.list(teamKey),
+  workspaceChatHumanRooms: vi.fn(async () =>
+    Object.entries(rooms.unread).map(([workspaceId, unread]) => ({ workspaceId, unread })),
+  ),
   sessionRecord: vi.fn(async ({ handle }: { handle: string }) =>
     handle.endsWith("/dev") ? { model: "claude-opus-5-5", sessionIds: ["sa"] } : null,
   ),
@@ -42,7 +55,12 @@ import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
 
+import { resetRoomUnreadForYou } from "@/features/workspace-chat/hooks/use-room-unread-for-you";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+
 import { resetTileTabLiveForTests } from "../lib/tile-tab-live";
+import { AgentActivityRow } from "./agent-activity-row";
+import { AgentTileSwitch } from "./agent-tile-parts";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 
@@ -279,6 +297,72 @@ describe("an agent's tab redraws for its own agent only", () => {
       }),
     );
     expect(commits).toBe(0);
+  });
+});
+
+describe("an agent tile's activity row and switch redraw for their own agent only", () => {
+  it("commit nothing for another agent's status, progress, mail, needs-you item or room", async () => {
+    resetRoomUnreadForYou();
+    rooms.unread = { "room-a": 2, "room-o": 1 };
+    useAgentStateStore.setState({
+      bySession: {},
+      activityBySession: {},
+      exitBySession: {},
+      processAgentBySession: { sa: "claude", so: "claude" },
+    });
+    useInboxSessionsStore.setState((s) => ({
+      sessions: s.sessions!.map((r) =>
+        r.sessionId === "sa" || r.sessionId === "so"
+          ? { ...r, chatWorkspaceId: r.sessionId === "sa" ? "room-a" : "room-o" }
+          : r,
+      ),
+    }));
+    let tile = 0;
+    render(
+      <Profiler id="tile" onRender={() => void tile++}>
+        <TooltipProvider>
+          <AgentActivityRow tileKey={DEV} sessionId="sa" live={false} />
+          <AgentTileSwitch tileKey={DEV} />
+        </TooltipProvider>
+      </Profiler>,
+    );
+    // The Party badge has read the rooms: this agent's room counts 2.
+    await waitFor(() => expect(screen.getByRole("radio", { name: /^Chat/ }).textContent).toBe("2"));
+    expect(screen.getByTestId("agent-activity-row")).toBeTruthy();
+    await act(async () => new Promise((r) => setTimeout(r, 10)));
+    tile = 0;
+
+    act(() =>
+      useAgentListProjectionStore.setState((s) => ({
+        sessions: s.sessions!.map((r) =>
+          r.sessionId === "so" ? { ...r, effectiveStatus: "awaiting-answer" } : r,
+        ),
+      })),
+    );
+    act(() =>
+      useViewerStore.setState({
+        progressBySession: { so: { phase: "working", note: "Deploying", atMs: 2 } },
+      } as never),
+    );
+    act(() =>
+      useInboxSessionsStore.setState((s) => ({
+        sessions: s.sessions!.map((r) =>
+          r.sessionId === "so" ? ({ ...r, unread: 3, groupUnread: 2 } as SessionListRow) : r,
+        ),
+      })),
+    );
+    act(() => needsYou.push!([{ id: "n1", kind: "permission", session: "so" }]));
+    rooms.unread = { "room-a": 2, "room-o": 6 };
+    await act(async () => {
+      events.get("codesense:workspace-chat-updated")?.();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(tile).toBe(0);
+
+    // Its own agent's item does redraw it.
+    act(() => needsYou.push!([{ id: "n2", kind: "permission", session: "sa" }]));
+    expect(tile).toBeGreaterThan(0);
+    expect(screen.getByTestId("agent-activity-row").dataset.state).toBe("input-needed");
   });
 });
 

@@ -18,7 +18,9 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { StatusMark } from "@/shared/components/status-mark";
+import { useEqualSelector } from "@/shared/hooks/use-equal-selector";
 import { useNow } from "@/shared/hooks/use-now";
+import { structurallyEqual } from "@/shared/lib/structural-equal";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
@@ -96,8 +98,13 @@ export function ChatOverlay({
   activity?: React.ReactNode;
   composerClosed?: React.ReactNode;
 }) {
-  const roster = useAgentListProjectionStore((s) => s.sessions);
-  const row = roster?.find((r) => r.sessionId === sessionId) ?? null;
+  // This session's own row only: in a tile, another agent's roster change redraws no chat.
+  const row = useAgentListProjectionStore(
+    useEqualSelector(
+      (s) => s.sessions?.find((r) => r.sessionId === sessionId) ?? null,
+      structurallyEqual,
+    ),
+  );
   const sessions = useInboxSessions();
   // The thread is the saved agent and story the session was launched with, keyed by the one
   // thread rule the engine keys it by (its pins and its mail): the launch's agent, else the one
@@ -145,8 +152,10 @@ export function ChatOverlay({
   const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
-  const setupRunning =
-    foreman && setupLive.some((h) => roster?.some((r) => r.handle === h && r.alive) ?? false);
+  const setupRunning = useAgentListProjectionStore(
+    (s) =>
+      foreman && setupLive.some((h) => s.sessions?.some((r) => r.handle === h && r.alive) ?? false),
+  );
   const pinTeam = foreman ? FOREMAN_TEAM : (team ?? home);
   const delivery = useMessageDelivery(team ?? home);
   const [tracked, setTracked] = useState({ chatKey, tracker: createDeliveryTracker() });

@@ -2,7 +2,8 @@
 /**
  * With the tiles flag off, none of the agent tile's chat parts mount: the agent tab's face and its
  * folded and live marks, the Party badge on the Chat icon, the Dev | Party rooms, the activity
- * row, the closed composer and the caught-up pill. Each is set or drawn by one tile file only,
+ * row, the closed composer, the caught-up pill and the first-new-line marker under it. Each is set
+ * or drawn by one tile file only,
  * and those files mount only under the tile host, whose one mount site reads the flag
  * (`tile-host-mount.test.tsx`). Today's chat overlay, switch and tab bar without these props are
  * checked as before in their own tests.
@@ -105,6 +106,24 @@ describe("the agent tile's chat parts have tile-only callers", () => {
     expect(usersOf(/\brooms=\{/, "")).toEqual(["src/features/inbox/components/inbox-split.tsx"]);
     const split = FILES.find((f) => f.file === "src/features/inbox/components/inbox-split.tsx")!;
     expect(split.text).toMatch(/rooms=\{shownView !== undefined\}/);
+  });
+
+  it("only a tile's terminal tab marks its first new line: no strip pane watches for it", () => {
+    expect(usersOf(/\bfirstNewLine:/, "")).toEqual([
+      "src/features/viewer/components/workspace-terminal-panels.tsx",
+    ]);
+    const panels = FILES.find(
+      (f) => f.file === "src/features/viewer/components/workspace-terminal-panels.tsx",
+    )!;
+    expect(panels.text.match(/\bfirstNewLine:[^\n]*/g)).toEqual([
+      "firstNewLine: chatShown !== undefined,",
+    ]);
+    expect(
+      usersOf(
+        /\buseFirstNewLineReporter\([^)]*,/,
+        "src/features/viewer/stores/held-output-store.ts",
+      ),
+    ).toEqual([`${V}/remote-terminal-pane.tsx`, `${V}/shell-terminal-panel.tsx`]);
   });
 
   it("the agent tile body mounts only through the tile body kinds, under the tile host", () => {

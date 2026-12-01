@@ -54,6 +54,8 @@ interface RemoteTerminalPaneProps {
   attachGeneration?: number;
   fontSizePx: number;
   themeConfig?: TerminalThemeConfig;
+  /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
+  firstNewLine?: boolean;
 }
 
 type Attachment =
@@ -130,11 +132,12 @@ export function RemoteTerminalPane({
   attachGeneration = 0,
   fontSizePx,
   themeConfig: baseTheme,
+  firstNewLine = false,
 }: RemoteTerminalPaneProps) {
   const origin = tab.origin!;
   const covered = useChatCovers(tab.sessionId);
   const reportHeld = useHeldLinesReporter(tab.sessionId);
-  const reportFirstNewLine = useFirstNewLineReporter(tab.sessionId);
+  const reportFirstNewLine = useFirstNewLineReporter(tab.sessionId, firstNewLine);
   const machine = useMachine(origin.machineId);
   const label = machine?.label ?? origin.machineId;
   // The Machine's color tints the terminal's own background (and every notice
