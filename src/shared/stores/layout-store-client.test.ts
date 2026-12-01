@@ -46,6 +46,14 @@ const hub = vi.hoisted(() => {
 vi.mock("@/tauri/commands", () => commands);
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(flag.on) }));
 vi.mock("@/features/dashboard/lib/live-hub", () => ({ liveHub: { watch: hub.watch } }));
+/** The context index listener the client makes, so a test can say the index changed. */
+const index = vi.hoisted(() => ({ changed: [] as Array<() => void> }));
+vi.mock("@/shared/windows/listen-scoped", () => ({
+  listenScoped: (_event: string, _scope: string, handler: () => void) => {
+    index.changed.push(handler);
+    return Promise.resolve(() => {});
+  },
+}));
 const log = vi.hoisted(() => ({ warn: vi.fn() }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { warn: log.warn, info: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -124,6 +132,7 @@ function emptyState(): LayoutSlices {
 beforeEach(() => {
   flag.on = true;
   resetLayoutClientForTests();
+  index.changed.length = 0;
   hub.watches.length = 0;
   hub.watch.mockClear();
   log.warn.mockClear();
@@ -711,6 +720,40 @@ describe("a group delta", () => {
     expect(notFoundOf(gone.ref)).toBeUndefined();
     await deliver("group", `acme:${fg}`, [{ ...groupRow(fg, 5, NEXT), notFound: [gone] }]);
     expect(notFoundOf(gone.ref)).toEqual(gone);
+  });
+
+  it("re-reads what a file names as not found once the context index settles", async () => {
+    const gone = { ref: "doc:acme:app/old.md", path: "app/old.md" };
+    const { fg, set } = await hydrated();
+    expect(index.changed).toHaveLength(1);
+    expect(notFoundOf(gone.ref)).toBeUndefined();
+    vi.useFakeTimers();
+    commands.groupRead
+      .mockClear()
+      .mockResolvedValue({ rev: 3, tree: wire(TREE), notFound: [gone] });
+    // A burst of changes reads each head once, after the last.
+    index.changed[0]();
+    index.changed[0]();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(commands.groupRead).toHaveBeenCalledTimes(2);
+    expect(commands.groupRead.mock.calls.some(([, file]) => file.id === fg)).toBe(true);
+    expect(notFoundOf(gone.ref)).toEqual(gone);
+    // A head at the rev the window holds changes no layout.
+    expect(set).not.toHaveBeenCalled();
+    // A restore, or a newer index, names it no longer.
+    commands.groupRead.mockResolvedValue({ rev: 3, tree: wire(TREE) });
+    index.changed[0]();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(notFoundOf(gone.ref)).toBeUndefined();
+  });
+
+  it("shows a newer head an index change reads", async () => {
+    const { set } = await hydrated();
+    vi.useFakeTimers();
+    commands.groupRead.mockResolvedValue({ rev: 9, tree: wire(NEXT) });
+    index.changed[0]();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(set).toHaveBeenCalled();
   });
 
   it("at or below the rev the window holds changes nothing", async () => {

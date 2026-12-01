@@ -46,25 +46,40 @@ impl GroupStore {
     }
 }
 
-/// [`GroupStore::not_found`] with each org's folder from `org_root_of`.
+/// [`GroupStore::not_found`] with each org's folder from `org_root_of`, asked once per org. A
+/// snapshot whose first build hasn't finished gives no match: a file it hasn't reached yet
+/// could make another look like the only one of its name.
 pub fn not_found_in(
     root: Option<&SavedNode>,
     org_root_of: &dyn Fn(&str) -> Option<PathBuf>,
     files: Option<&Snapshot>,
 ) -> Vec<NotFound> {
+    let files = Option::filter(files, |files| files.ready);
     let mut refs: Vec<String> = vec![];
     if let Some(root) = root {
         doc_refs(root, &mut refs);
     }
+    let mut roots: Vec<(&str, Option<PathBuf>)> = vec![];
     let mut out: Vec<NotFound> = vec![];
-    for leaf in refs {
-        let Some(rest) = str::strip_prefix(&leaf, DOC_PREFIX) else {
+    for leaf in &refs {
+        let Some(rest) = str::strip_prefix(leaf, DOC_PREFIX) else {
             continue;
         };
         let Some((org, team, path)) = org_team_rest(rest) else {
             continue;
         };
-        let Some(org_root) = org_root_of(org) else {
+        let known = Iterator::find(&mut <[(&str, Option<PathBuf>)]>::iter(&roots), |known| {
+            known.0 == org
+        });
+        let org_root = match known {
+            Some(known) => Clone::clone(&known.1),
+            None => {
+                let resolved = org_root_of(org);
+                Vec::push(&mut roots, (org, Clone::clone(&resolved)));
+                resolved
+            }
+        };
+        let Some(org_root) = org_root else {
             continue;
         };
         let content = crate::context_repo::path_to_team_content_dir(&org_root, team);
@@ -77,7 +92,7 @@ pub fn not_found_in(
         Vec::push(
             &mut out,
             NotFound {
-                leaf: Clone::clone(&leaf),
+                leaf: Clone::clone(leaf),
                 path: place,
                 likely,
             },
@@ -105,7 +120,8 @@ fn doc_refs(node: &SavedNode, out: &mut Vec<String>) {
 }
 
 /// The one file of `files` named as `path`'s last segment in `content`, as a path under it;
-/// `None` when there is none or more than one.
+/// `None` when there is none or more than one. A record at `path` itself, one the index still
+/// holds for the gone file, is never its own match.
 fn likely_match(files: &Snapshot, content: &Path, path: &str) -> Option<String> {
     let name = Option::map_or(str::rsplit_once(path, '/'), path, |(_, name)| name);
     let mut found: Option<String> = None;
@@ -116,16 +132,20 @@ fn likely_match(files: &Snapshot, content: &Path, path: &str) -> Option<String> 
         let Ok(relative) = Path::strip_prefix(Path::new(&record.path), content) else {
             continue;
         };
-        if Option::is_some(&found) {
-            return None;
-        }
         let parts: Vec<String> =
             Iterator::collect(Iterator::map(Path::components(relative), |c| {
                 String::from(std::ffi::OsStr::to_string_lossy(
                     std::path::Component::as_os_str(c),
                 ))
             }));
-        found = Some(<[String]>::join(&parts, "/"));
+        let relative = <[String]>::join(&parts, "/");
+        if relative == path {
+            continue;
+        }
+        if Option::is_some(&found) {
+            return None;
+        }
+        found = Some(relative);
     }
     found
 }

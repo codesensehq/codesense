@@ -63,6 +63,36 @@ fn groups_rows(key: &str, listed: Vec<Listed>) -> Vec<(Option<String>, Value)> {
         .collect()
 }
 
+/// What a change to one group publishes, read from its store: the file with its refs that no
+/// longer resolve, and the list.
+struct GroupRead {
+    org: String,
+    id: String,
+    group: (Result<Loaded, StoreError>, Vec<NotFound>),
+    listed: Result<Vec<Listed>, StoreError>,
+}
+
+/// Reads what a change to the group `id` of `store` publishes. It touches the disk (the file,
+/// the list, and a stat per doc ref), so it runs outside the hub's lock.
+fn read_change(store: &GroupStore, id: &str, files: Option<&Snapshot>) -> GroupRead {
+    let loaded = GroupStore::load(store, id);
+    let not_found = match &loaded {
+        Ok(loaded) => GroupStore::not_found(store, Option::as_ref(&loaded.file.root), files),
+        Err(_) => vec![],
+    };
+    GroupRead {
+        org: ToString::to_string(GroupStore::org(store)),
+        id: ToString::to_string(id),
+        group: (loaded, not_found),
+        listed: GroupStore::list(store),
+    }
+}
+
+/// Puts `read` in the `group` and `groups` views, keyed by its store's own org.
+fn apply_change(registry: &mut TopicRegistry, read: GroupRead) -> Result<Vec<Delta>, String> {
+    replace_views(registry, &read.org, &read.id, read.group, read.listed)
+}
+
 /// Project the group `id` of `store` into the `group` and `groups` views after a change to it,
 /// keyed by the store's own org. With `tiles` off, nothing is read or published.
 pub fn project(
@@ -75,19 +105,7 @@ pub fn project(
     if !tiles {
         return Ok(vec![]);
     }
-    let loaded = GroupStore::load(store, id);
-    let not_found = match &loaded {
-        Ok(loaded) => GroupStore::not_found(store, Option::as_ref(&loaded.file.root), files),
-        Err(_) => vec![],
-    };
-    let listed = GroupStore::list(store);
-    replace_views(
-        registry,
-        GroupStore::org(store),
-        id,
-        (loaded, not_found),
-        listed,
-    )
+    apply_change(registry, read_change(store, id, files))
 }
 
 /// Both views of the group `id` of the context repo `org`, from the file with its refs that no
@@ -117,20 +135,19 @@ pub(crate) fn publish_change<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let tiles = tauri::Manager::try_state::<crate::flags::TilesFlag>(app)
         .is_some_and(|flag| crate::flags::TilesFlag::is_on(&flag));
+    if !tiles {
+        return Ok(());
+    }
     let files = Option::map(
         tauri::Manager::try_state::<ContextIndexService>(app),
         |index| ContextIndexService::snapshot(&index),
     );
+    // Read before the lock: the not-found check stats each doc ref.
+    let read = read_change(store, id, Option::as_deref(&files));
     let hub = tauri::Manager::state::<super::LiveHub>(app);
     let deltas = {
         let mut model = hub.model.lock().map_err(|e| e.to_string())?;
-        project(
-            &mut model.projections,
-            tiles,
-            store,
-            id,
-            Option::as_deref(&files),
-        )?
+        apply_change(&mut model.projections, read)?
     };
     super::publish(app, deltas);
     Ok(())
@@ -225,6 +242,41 @@ mod tests {
             let (_, delta) = sent.iter().find(|(sub, _)| sub == id).unwrap();
             assert_eq!(delta.removes, vec!["focus".to_owned()], "{id}");
         }
+    }
+
+    /// The published row names the file's doc refs whose file is gone, from the store's own
+    /// check, and names none once the file is back.
+    #[test]
+    fn the_published_row_names_the_refs_whose_file_is_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let store = store(home.path());
+        let org_root = crate::context_repo::path_to_managed_org_root(
+            home.path(),
+            &Principal::from(42u64),
+            ORG,
+        );
+        let content = crate::context_repo::path_to_team_content_dir(&org_root, "core");
+        std::fs::create_dir_all(&content).unwrap();
+        let gone = format!("doc:{ORG}:core/gone.md");
+        store.commit("focus", 0, put(&gone)).unwrap();
+        let key = group_view_key(ORG, "focus");
+        let mut registry = TopicRegistry::default();
+        registry
+            .subscribe_window("host-group", GROUP, &key, None, None)
+            .unwrap();
+        let published = |registry: &mut TopicRegistry| {
+            let deltas = project(registry, true, &store, "focus", None).unwrap();
+            let sent = registry.deliver(&deltas);
+            let (_, delta) = sent.iter().find(|(sub, _)| sub == "host-group").unwrap();
+            delta.upserts[0]["notFound"].clone()
+        };
+
+        assert_eq!(
+            published(&mut registry),
+            json!([{"ref": gone, "path": "core/gone.md"}])
+        );
+        std::fs::write(content.join("gone.md"), b"x").unwrap();
+        assert_eq!(published(&mut registry), json!([]));
     }
 
     /// A list that fails changes neither view: the group view keeps the file it showed.

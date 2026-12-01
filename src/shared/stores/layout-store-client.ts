@@ -19,6 +19,8 @@
  * watches each file it shows on the host-only `group` topic and each org's index on `groups`,
  * and applies a newer head to that layout's slice alone, with its pending resizes on top. A
  * head the window already shows changes nothing in the store, so no mounted tile re-renders.
+ * A context index change re-reads the heads, so a file a sync moved, deleted or restored is named
+ * as not found, or no longer, without a group change.
  *
  * Each file also keeps what closed in it (`closedOf`), so ⇧⌘T reopens it where it was. The keys
  * save a close and its reopen with `saveLayout`'s `closes` ops, in the same commit as their tree
@@ -43,7 +45,9 @@ import {
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
-import { groupCommit, groupRead, type GroupFileRef } from "@/tauri/commands";
+import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
+import { CONTEXT_INDEX_CHANGED_EVENT } from "@/tauri/events";
+import { listenScoped } from "@/shared/windows/listen-scoped";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
 import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-found-store";
@@ -66,6 +70,8 @@ type Seed = (update: (s: LayoutSlices) => Partial<LayoutSlices>) => void;
 const COALESCE_MS = 100;
 /** Replays of one gesture on a newer head before it is dropped. */
 const REPLAYS = 3;
+/** How long the context index is let settle before the heads are re-read. */
+const INDEX_SETTLE_MS = 300;
 /** Hex digits of the sha-256 kept in a file id. */
 const ID_HEX = 32;
 
@@ -185,6 +191,9 @@ let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
+/** Stops the context index listener, once it is made. */
+let indexWatch: Promise<() => void> | null = null;
+let indexTimer: ReturnType<typeof setTimeout> | null = null;
 /** Stops each live-hub watch the client holds. */
 let watches: Array<() => void> = [];
 /** The orgs whose `groups` view is watched. */
@@ -251,7 +260,10 @@ function fileKey(f: LayoutFile): string {
 }
 
 async function readHead(f: LayoutFile): Promise<void> {
-  const head = await groupRead(f.org, f.file);
+  takeHead(f, await groupRead(f.org, f.file));
+}
+
+function takeHead(f: LayoutFile, head: GroupHead | null): void {
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
@@ -337,6 +349,38 @@ async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
     await readHead(f);
     reshow(f, before);
   }
+}
+
+/**
+ * Re-reads each file's head once the context index has changed: a sync can move, delete or
+ * restore a file a tile names, and the index's first build brings the matches. The host's rows
+ * are only sent on a group change, so they would keep naming a ref as gone, or miss one. A head
+ * at the rev the window holds updates only what it names as not found; a newer one is shown as
+ * {@link applyIndex} shows it.
+ */
+async function rereadHeads(): Promise<void> {
+  for (const f of files.values()) {
+    const before = f.shown;
+    const held = f.rev;
+    const head = await groupRead(f.org, f.file);
+    const rev = head?.rev ?? 0;
+    if (rev === held) setNotFound(fileKey(f), head?.notFound);
+    if (rev <= held) continue;
+    takeHead(f, head);
+    reshow(f, before);
+  }
+}
+
+/** Listens for context index changes once, re-reading the heads when they settle. */
+function watchIndex(): void {
+  if (indexWatch) return;
+  indexWatch = listenScoped(CONTEXT_INDEX_CHANGED_EVENT, "every-window", () => {
+    if (indexTimer !== null) clearTimeout(indexTimer);
+    indexTimer = setTimeout(() => {
+      indexTimer = null;
+      void inLane(rereadHeads);
+    }, INDEX_SETTLE_MS);
+  });
 }
 
 /** The store's slices with `target` showing `root`. */
@@ -565,6 +609,7 @@ export function hydrateLayouts(
     if (!(await tilesEnabled())) return;
     launchRoots = rootsOf(launch);
     seed = set;
+    watchIndex();
     for (const target of targetsOf(state)) {
       const f = await fileFor(target);
       if (f.tree) show(f);
@@ -578,6 +623,10 @@ export function resetLayoutClientForTests(): void {
   for (const stop of watches) stop();
   watches = [];
   watchedOrgs = new Set();
+  void indexWatch?.then((stop) => stop());
+  indexWatch = null;
+  if (indexTimer !== null) clearTimeout(indexTimer);
+  indexTimer = null;
   files = new Map();
   lane = Promise.resolve();
   seed = null;

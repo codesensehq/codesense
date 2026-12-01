@@ -98,6 +98,74 @@ fn two_files_of_the_name_or_none_give_no_match() {
     );
 }
 
+/// The index can still hold the gone file itself: that record is never its own match, so the
+/// one other file of its name is.
+#[test]
+fn the_gone_files_own_record_is_not_its_match() {
+    let tmp = tempdir().unwrap();
+    org_with(
+        tmp.path(),
+        &["old/pipeline.html", "dashboards/pipeline.html"],
+    );
+    let files = index_of(tmp.path());
+    std::fs::remove_file(tmp.path().join("core/content/old/pipeline.html")).unwrap();
+    let tree = leaf("doc:acme:core/old/pipeline.html");
+    let org_root = tmp.path().to_path_buf();
+    let rows = not_found_in(
+        Some(&tree),
+        &move |_: &str| Some(org_root.clone()),
+        Some(&files),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].likely.as_deref(), Some("dashboards/pipeline.html"));
+}
+
+/// Before the index's first build finishes, a gone file is named with no match.
+#[test]
+fn an_index_still_building_gives_no_match() {
+    let tmp = tempdir().unwrap();
+    org_with(tmp.path(), &["dashboards/pipeline.html"]);
+    let mut files = index_of(tmp.path());
+    files.ready = false;
+    let tree = leaf("doc:acme:core/old/pipeline.html");
+    let org_root = tmp.path().to_path_buf();
+    let rows = not_found_in(
+        Some(&tree),
+        &move |_: &str| Some(org_root.clone()),
+        Some(&files),
+    );
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].likely, None);
+}
+
+/// Each org's folder is asked for once, however many refs name it, and an org with no folder
+/// once too.
+#[test]
+fn each_org_root_is_resolved_once() {
+    let tmp = tempdir().unwrap();
+    org_with(tmp.path(), &["kept.md"]);
+    let tree = row(vec![
+        leaf("doc:acme:core/a.md"),
+        leaf("doc:acme:core/b.md"),
+        leaf("doc:acme:core/kept.md"),
+        leaf("doc:beta:core/a.md"),
+        leaf("doc:beta:core/b.md"),
+    ]);
+    let asked = std::cell::RefCell::new(Vec::<String>::new());
+    let org_root = tmp.path().to_path_buf();
+    let rows = not_found_in(
+        Some(&tree),
+        &|org: &str| {
+            asked.borrow_mut().push(org.to_owned());
+            (org == "acme").then(|| org_root.clone())
+        },
+        None,
+    );
+    assert_eq!(*asked.borrow(), ["acme", "beta"]);
+    let refs: Vec<&str> = rows.iter().map(|n| n.leaf.as_str()).collect();
+    assert_eq!(refs, ["doc:acme:core/a.md", "doc:acme:core/b.md"]);
+}
+
 /// With no index snapshot the gone file is still named, with no match.
 #[test]
 fn no_index_gives_no_match() {
