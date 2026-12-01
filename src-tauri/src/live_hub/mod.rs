@@ -2608,6 +2608,8 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
         removes.extend(inbox.retain_teams(allowed));
         updates.retain(|(scope, _)| scope.as_ref().is_some_and(|key| allowed.contains(key)));
     }
+    // A held row the session list re-projected and a batch then deleted is gone.
+    inbox::drop_removed(&mut updates, &removes);
     inbox.fill_session_fields(&rows);
     // Mail outside the windows whose row changed without a read; a retired team's is gone.
     let rereads = inbox::InboxProjection::take_rereads(&mut inbox);

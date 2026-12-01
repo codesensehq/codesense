@@ -82,6 +82,17 @@ pub(crate) fn delivery_row(team: &LaunchTeam, m: &IndexRecord) -> Option<Value> 
         json!({"id":delivery_key(team,m.id),"messageId":m.id,"team":team,"to":m.to,"state":state,"toldAtMs":m.told_at_ms,"deliveredAtMs":delivered_at}),
     )
 }
+/// Drops the rows of a pass's `inbox` upserts that the same pass removes. A topic patch
+/// applies removes before upserts, so a row both re-projected and deleted would come back.
+pub(crate) fn drop_removed(updates: &mut Vec<(Option<String>, Value)>, removes: &[String]) {
+    if <[String]>::is_empty(removes) {
+        return;
+    }
+    let gone: BTreeSet<&str> = removes.iter().map(String::as_str).collect();
+    Vec::retain(updates, |(_, row)| {
+        Value::as_str(&row["id"]).is_none_or(|id| !BTreeSet::contains(&gone, id))
+    });
+}
 /// How many full rows a team keeps per recipient class: the newest this many messages to the
 /// human and the newest this many to agents, the readers' cap.
 pub(crate) const INBOX_WINDOW: usize = crate::weft::inbox::INBOX_LIST_LIMIT as usize;

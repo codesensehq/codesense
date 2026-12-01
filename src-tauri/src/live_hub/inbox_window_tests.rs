@@ -256,12 +256,13 @@ struct Side {
     topic: BTreeMap<String, Value>,
     deliveries: BTreeMap<String, Value>,
 }
+/// Applies a pass the way `Topic::patch` does: removes first, then upserts.
 fn patch(topic: &mut BTreeMap<String, Value>, rows: Vec<(Option<String>, Value)>, gone: &[String]) {
-    for (_, row) in rows {
-        topic.insert(row["id"].as_str().unwrap().to_string(), row);
-    }
     for key in gone {
         topic.remove(key);
+    }
+    for (_, row) in rows {
+        topic.insert(row["id"].as_str().unwrap().to_string(), row);
     }
 }
 impl Side {
@@ -289,6 +290,7 @@ impl Side {
             removes.extend(self.inbox.retain_teams(allowed));
             updates.retain(|(scope, _)| scope.as_ref().is_some_and(|key| allowed.contains(key)));
         }
+        drop_removed(&mut updates, &removes);
         self.inbox.fill_session_fields(&mail.rows);
         let (deliveries, undelivered) = self.inbox.delivery_patch(&updates, &removes);
         patch(&mut self.topic, updates, &removes);
@@ -779,4 +781,20 @@ fn a_session_that_ends_re_reads_only_the_rows_that_reply_to_it() {
     world.assert_same();
     let row = &world.windowed.topic[&message_key(&acme("web"), 11)];
     assert_eq!(row["message"]["replyTargetEnded"], true);
+}
+
+/// A held row the session list re-projects and the same pass deletes leaves the topic: the
+/// patch applies removes before upserts, so the re-projected row must not be sent.
+#[test]
+fn a_deleted_row_the_session_list_re_projects_leaves_the_topic() {
+    let mut world = World::new();
+    let id = world.newest("web");
+    assert!(world.held("web", id));
+    let key = message_key(&acme("web"), id);
+    assert!(world.windowed.topic.contains_key(&key));
+    world.mail.store("web").mail.remove(&id);
+    world.mail.rows = session_rows(&[("worker-a", "s-a", "Ada L."), ("worker-b", "s-b", "Bo")]);
+    world.step(&[(acme("web"), vec![id])], None);
+    assert!(!world.windowed.topic.contains_key(&key));
+    assert!(!world.unbounded.topic.contains_key(&key));
 }
