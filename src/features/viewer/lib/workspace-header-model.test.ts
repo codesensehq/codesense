@@ -12,6 +12,8 @@ import {
   leadChain,
   mergedLine,
   needsChipText,
+  mergedFacts,
+  spanText,
   storyNeeds,
   storyPr,
 } from "./workspace-header-model";
@@ -149,6 +151,44 @@ describe("the Diff button", () => {
     });
   });
 
+  const source = row({ key: "source:/src/wt-431", kind: "source", path: "/src/wt-431" });
+  const machine = row({
+    key: "machine:ws-remote-431",
+    kind: "source",
+    path: "/home/u/wt-431",
+    machine: { id: "m1", label: "Builder" },
+  });
+  const opens: [string, StoryWorktreeRow[], string][] = [
+    ["a source worktree's changes", [source], "diff:source:wt-431"],
+    ["a machine's changes", [{ ...machine, count: 4 }], "diff:source:ws-remote-431"],
+    [
+      "a changed source row beside an unchanged context row",
+      [row({ count: 0 }), { ...source, count: 5 }],
+      "diff:source:wt-431",
+    ],
+    [
+      "a changed context row before a changed source row",
+      [{ ...source, count: 5 }, row({ count: 1 })],
+      "diff:context:wt-431",
+    ],
+  ];
+  it.each(opens)("opens %s", (_name, rows, key) => {
+    const changed = rows.map((r) => (r === source ? { ...r, count: 3 } : r));
+    const diff = diffState({ rows: changed, merged: false, storyId: "431" });
+    expect(diff).toMatchObject({ state: "changes", worktree: key });
+    expect(diffFace(diff).live).toBe(true);
+  });
+
+  it("does not read live for a machine row it can't count", () => {
+    const offline = { ...machine, state: "Offline", count: undefined };
+    expect(diffState({ rows: [offline], merged: false, storyId: "431" }).state).toBe("clean");
+  });
+
+  it("reads merged but dimmed once the story's worktrees are gone", () => {
+    const face = diffFace(diffState({ rows: [], merged: true, storyId: "431" }));
+    expect(face).toMatchObject({ label: "Diff · merged", live: false });
+  });
+
   it("is no worktree when the lead's diff has a branch for the story", () => {
     const withStory = lead([{ own: true }, { story: "431" }]);
     expect(diffState({ rows: [], merged: false, storyId: "431", lead: withStory }).state).toBe(
@@ -164,6 +204,34 @@ describe("the merged line", () => {
     );
     expect(mergedLine({ pr: 12 })).toBe("Merged in #12");
     expect(mergedLine({})).toBe("Merged");
+  });
+
+  it("reads the span, cost and newest PR from the story's totals", () => {
+    const reply = {
+      stories: {
+        "431": {
+          totals: { wallMs: 3 * 86_400_000, costUsd: 45.4 },
+          prs: [
+            { number: 553, merged: 1 },
+            { number: 540, merged: 0 },
+          ],
+        },
+        "418": { pending: true },
+      },
+    };
+    expect(mergedFacts(reply, "431")).toEqual({ wallMs: 259_200_000, costUsd: 45.4, pr: 553 });
+    expect(mergedFacts(reply, "418")).toEqual({ wallMs: null, costUsd: null, pr: null });
+    expect(mergedFacts(null, "431")).toEqual({ wallMs: null, costUsd: null, pr: null });
+    expect(mergedFacts({ stories: { "431": { totals: { costUsd: null } } } }, "431").costUsd).toBe(
+      null,
+    );
+  });
+
+  it("reads a span in days, hours or minutes", () => {
+    expect(spanText(3 * 86_400_000)).toBe("3d");
+    expect(spanText(5 * 3_600_000)).toBe("5h");
+    expect(spanText(40 * 60_000)).toBe("40m");
+    expect(spanText(0)).toBe("1m");
   });
 
   it("reads the PR from the front matter", () => {

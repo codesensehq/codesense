@@ -9,6 +9,11 @@ const worktrees = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const file = vi.hoisted(() => ({
   text: "---\nstatus: in-progress\ntitle: Pins per window\n---\n",
 }));
+const reads = vi.hoisted(() => ({
+  totals: null as unknown,
+  record: null as unknown,
+  lead: null as unknown,
+}));
 const acts = vi.hoisted(() => ({
   open: vi.fn(() => true),
   goTo: vi.fn(async () => true),
@@ -23,7 +28,8 @@ vi.mock("@/features/dashboard/lib/live-hub", () => ({
     },
   },
 }));
-vi.mock("@/features/git-sync/lib/use-story-worktrees", () => ({
+vi.mock("@/features/git-sync/lib/use-story-worktrees", async (orig) => ({
+  ...(await orig<typeof import("@/features/git-sync/lib/use-story-worktrees")>()),
   useStoryWorktrees: () => ({ rows: worktrees.rows, stale: false, error: null }),
 }));
 vi.mock("@/features/inbox/actions", () => ({ goToSession: acts.goTo }));
@@ -39,9 +45,16 @@ vi.mock("../lib/story-workspace-app", () => ({ closeAndKeepInApp: acts.close }))
 vi.mock("@/tauri/commands", async (orig) => ({
   ...(await orig<typeof import("@/tauri/commands")>()),
   readFile: async () => file.text,
+  storyTotals: async () => reads.totals,
+  sessionRecord: async () => reads.record,
+}));
+vi.mock("@/features/git-sync/lib/publish-set-source", async (orig) => ({
+  ...(await orig<typeof import("@/features/git-sync/lib/publish-set-source")>()),
+  getLeadDiff: async () => reads.lead,
 }));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import type { Workspace } from "@/shared/stores/viewer-store";
 
 import { sampleDayRows } from "../lib/story-workspace.test-util";
@@ -68,6 +81,9 @@ async function renderHeader() {
 beforeEach(() => {
   vi.clearAllMocks();
   hub.rows = [];
+  reads.totals = null;
+  reads.record = null;
+  reads.lead = null;
   worktrees.rows = [];
   file.text = "---\nstatus: in-progress\ntitle: Pins per window\n---\n";
   useInboxSessionsStore.setState({ sessions: sampleDayRows() });
@@ -125,6 +141,90 @@ describe("WorkspaceHeader", () => {
     fireEvent.click(diff);
     if (live) expect(acts.open).toHaveBeenCalledWith(TEAM, "diff:context:wt-431");
     else expect(acts.open).not.toHaveBeenCalled();
+  });
+
+  it("Diff (c) the lead's worktree with nothing for this story, read through its work item", async () => {
+    reads.record = { workItem: "wi_00000000000000a1" };
+    reads.lead = {
+      workItem: "wi_00000000000000a1",
+      lead: null,
+      branches: [
+        {
+          worktree: "w",
+          branch: "b",
+          story: "sprint-3",
+          own: true,
+          deleted: false,
+          error: null,
+          files: [],
+        },
+      ],
+    };
+    await renderHeader();
+    await act(async () => {});
+    const diff = screen.getByTestId("workspace-header-diff");
+    expect(diff.getAttribute("data-state")).toBe("lead-only");
+    expect(diff.textContent).toBe("Diff");
+    expect(diff.getAttribute("aria-disabled")).toBe("true");
+  });
+
+  it("Diff stays No worktree yet when the lead's record names no work item", async () => {
+    reads.record = { workItem: null };
+    await renderHeader();
+    await act(async () => {});
+    expect(screen.getByTestId("workspace-header-diff").getAttribute("data-state")).toBe("none");
+  });
+
+  it("reads the merged line's PR, span and cost from the story's totals", async () => {
+    file.text = "---\nstatus: done\n---\n";
+    reads.totals = {
+      stories: {
+        "431": { totals: { wallMs: 3 * 86_400_000, costUsd: 45.4 }, prs: [{ number: 553 }] },
+      },
+    };
+    await renderHeader();
+    await act(async () => {});
+    expect(screen.getByTestId("workspace-header-merged").textContent).toBe(
+      "Merged in #553 after 3d, $45.40",
+    );
+  });
+
+  it("names the agents closing ends before anything is refused", async () => {
+    file.text = "---\nstatus: done\n---\n";
+    await renderHeader();
+    expect(screen.getByTestId("workspace-header-closing-ends").textContent).toBe(
+      "Closing ends 431 story lead, ux, design, architect",
+    );
+    expect(acts.close).not.toHaveBeenCalled();
+  });
+
+  it("says why a merged close did not close when the agent list is unloaded", async () => {
+    file.text = "---\nstatus: done\n---\n";
+    acts.close.mockResolvedValueOnce({ closed: false, reason: "sessionsUnknown" });
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
+    });
+    expect(screen.getByTestId("workspace-header-close-error").textContent).toContain(
+      "hasn't loaded",
+    );
+  });
+
+  it("names an agent that would not end", async () => {
+    file.text = "---\nstatus: done\n---\n";
+    acts.close.mockResolvedValueOnce({
+      closed: false,
+      reason: "notEnded",
+      ended: [],
+      failed: [{ handle: "_worker/acme/delivery/story-431", name: "431 story lead", error: "x" }],
+    });
+    await renderHeader();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Close and keep the workspace" }));
+    });
+    expect(screen.getByTestId("workspace-header-close-error").textContent).toBe(
+      "Couldn't end 431 story lead; the workspace stays open.",
+    );
   });
 
   it("reads Done and offers Close and keep once merged", async () => {
@@ -191,6 +291,32 @@ describe("WorkspaceHeader", () => {
       merged: true,
       endBusy: false,
     });
+  });
+
+  it("opens the story's own thread: the lead's tile, then its room in the chat's group pane", async () => {
+    const openGroup = vi.spyOn(useAgentInboxRailStore.getState(), "openGroup");
+    await renderHeader();
+    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    await act(async () => {});
+    fireEvent.click(await screen.findByTestId("workspace-header-threads"));
+    const lead = sampleDayRows().find((r) => r.handle === "_worker/acme/delivery/story-431")!;
+    expect(acts.open).toHaveBeenCalledWith(TEAM, "agent:acme:delivery/story-431");
+    expect(openGroup).toHaveBeenCalledWith(lead.sessionId, { show: true });
+  });
+
+  it("dims Story threads while no live lead holds the room", async () => {
+    useInboxSessionsStore.setState({ sessions: [] });
+    await renderHeader();
+    fireEvent.pointerDown(screen.getByTestId("workspace-header-more"), {
+      button: 0,
+      pointerType: "mouse",
+    });
+    await act(async () => {});
+    const item = await screen.findByTestId("workspace-header-threads");
+    expect(item.getAttribute("data-disabled")).not.toBeNull();
   });
 
   it("shows the story's own team and its threads under ⋯", async () => {

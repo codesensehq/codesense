@@ -5,7 +5,12 @@
  * The header component draws them; these never read a store.
  */
 import type { LeadDiff } from "@/features/git-sync/lib/types";
-import type { StoryWorktreeRow } from "@/features/git-sync/lib/use-story-worktrees";
+import {
+  diffWorktreeOfRow,
+  type StoryWorktreeRow,
+} from "@/features/git-sync/lib/use-story-worktrees";
+import { extractFrontmatterBlock } from "@/shared/lib/worktree/resolve";
+import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import type { SessionListRow } from "@/tauri/commands";
 
 /**
@@ -68,16 +73,21 @@ export function needsChipText(items: readonly NeedsYouRow[]): string | null {
  * worktree with nothing for this story, (d) merged, (e) no worktree yet. Only (a) and (d) act.
  */
 export type DiffState =
-  | { state: "changes"; count: number; worktree: string | null }
+  | { state: "changes"; count: number; worktree: string }
   | { state: "clean" }
   | { state: "lead-only" }
   | { state: "merged"; worktree: string | null }
   | { state: "none" };
 
-/** The Diff tile key a story worktree row opens: a context worktree's, else none. */
-function diffKeyOf(row: StoryWorktreeRow | undefined): string | null {
-  return row?.kind === "context" ? `diff:${row.key}` : null;
-}
+/** The Diff tile key a story worktree row opens, as the diff tile names its worktree. */
+const diffKeyOf = (row: StoryWorktreeRow) =>
+  tileKeyOf({ kind: "diff", worktree: diffWorktreeOfRow(row) });
+
+/** Context worktrees before source ones, keeping each kind's order. */
+const contextFirst = (rows: readonly StoryWorktreeRow[]) => [
+  ...rows.filter((row) => row.kind === "context"),
+  ...rows.filter((row) => row.kind !== "context"),
+];
 
 export function diffState(input: {
   rows: readonly StoryWorktreeRow[];
@@ -87,16 +97,13 @@ export function diffState(input: {
   lead?: LeadDiff | null;
 }): DiffState {
   const { rows, merged, storyId, lead } = input;
-  const context = rows.find((row) => row.kind === "context");
-  if (merged) return { state: "merged", worktree: diffKeyOf(context) };
-  const changed = rows.filter((row) => (row.count ?? 0) > 0);
+  const ordered = contextFirst(rows);
+  if (merged) return { state: "merged", worktree: ordered[0] ? diffKeyOf(ordered[0]) : null };
+  // The Diff opens a changed worktree, never an unchanged one beside it.
+  const changed = ordered.filter((row) => (row.count ?? 0) > 0);
   if (changed.length > 0) {
     const count = changed.reduce((sum, row) => sum + (row.count ?? 0), 0);
-    return {
-      state: "changes",
-      count,
-      worktree: diffKeyOf(changed.find((r) => r.kind === "context") ?? context),
-    };
+    return { state: "changes", count, worktree: diffKeyOf(changed[0]) };
   }
   if (rows.length > 0) return { state: "clean" };
   const branches = lead?.branches ?? [];
@@ -123,7 +130,9 @@ export function diffFace(diff: DiffState): { label: string; tip: string; live: b
         live: false,
       };
     case "merged":
-      return { label: "Diff · merged", tip: "The story merged", live: true };
+      return diff.worktree
+        ? { label: "Diff · merged", tip: "The story merged", live: true }
+        : { label: "Diff · merged", tip: "The story merged and its worktree is gone", live: false };
     case "none":
       return { label: "No worktree yet", tip: "The story has no worktree yet", live: false };
   }
@@ -131,7 +140,7 @@ export function diffFace(diff: DiffState): { label: string; tip: string; live: b
 
 /** The PR a story file's front matter names in `pr` (`#12`, `12` or a pull URL), or null. */
 export function storyPr(text: string): number | null {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
+  const front = extractFrontmatterBlock(text) ?? "";
   const value = /^pr:[ \t]*["']?([^"'\n]*?)["']?[ \t]*$/m.exec(front)?.[1] ?? "";
   const n = /(?:^#?|\/pull\/)(\d+)$/.exec(value.trim())?.[1];
   return n ? Number(n) : null;
@@ -148,4 +157,33 @@ export function mergedLine(m: {
   if (m.duration) line += ` after ${m.duration}`;
   if (m.cost != null) line += `, $${m.cost.toFixed(2)}`;
   return line;
+}
+
+/** A merged story's figures from `story_totals`: its span, its cost and its newest merged PR. */
+export interface MergedFacts {
+  wallMs: number | null;
+  costUsd: number | null;
+  pr: number | null;
+}
+
+/** The figures `story_totals` gives `storyId`; each null when the reply has none (pending, an
+ *  error, or a reason in place of the figure). */
+export function mergedFacts(reply: unknown, storyId: string): MergedFacts {
+  const story = (reply as { stories?: Record<string, unknown> } | null)?.stories?.[storyId] as
+    | { totals?: { wallMs?: unknown; costUsd?: unknown }; prs?: { number?: unknown }[] }
+    | undefined;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  return {
+    wallMs: num(story?.totals?.wallMs),
+    costUsd: num(story?.totals?.costUsd),
+    pr: num(story?.prs?.[0]?.number),
+  };
+}
+
+/** A span as the merged line reads it: "3d", "5h" or "40m" (at least "1m"). */
+export function spanText(ms: number): string {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  if (minutes >= 24 * 60) return `${Math.round(minutes / (24 * 60))}d`;
+  if (minutes >= 60) return `${Math.round(minutes / 60)}h`;
+  return `${minutes}m`;
 }

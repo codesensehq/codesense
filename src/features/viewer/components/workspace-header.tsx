@@ -34,21 +34,24 @@ import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import { readFile } from "@/tauri/commands";
 
+import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
-import { isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
-import { storyLead } from "../lib/story-workspace";
+import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
+import { agentKeyOfHandle } from "../lib/session-of-agent-key";
+import { ENDED, storyLead } from "../lib/story-workspace";
+import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { storySummary } from "../lib/story-summary";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import {
   leadChain,
   mergedLine,
   needsChipText,
+  spanText,
   storyPr,
   storyNeeds,
   type NeedsYouRow,
@@ -138,7 +141,7 @@ export function WorkspaceHeader({
       <NeedsChip teamKey={teamKey} storyId={storyId} />
       <span className="ml-auto" />
       <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
-      <HeaderMenu teamKey={teamKey} workspaceId={workspace.id} />
+      <HeaderMenu teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
       {merged && (
         <MergedClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} pr={facts.pr} />
       )}
@@ -265,9 +268,17 @@ const DiffButton = memo(function DiffButton({
 });
 
 /** ⋯: "Team: ‹team›" (the story's own team) and "Story threads (N)". */
-function HeaderMenu({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) {
+function HeaderMenu({
+  teamKey,
+  storyId,
+  workspaceId,
+}: {
+  teamKey: string;
+  storyId: string;
+  workspaceId: string;
+}) {
   const [open, setOpen] = useState(false);
-  const { orgSlug, teamName } = parseTeamKey(teamKey);
+  const { teamName } = parseTeamKey(teamKey);
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
@@ -284,33 +295,50 @@ function HeaderMenu({ teamKey, workspaceId }: { teamKey: string; workspaceId: st
         <DropdownMenuLabel data-testid="workspace-header-team">
           Team: {teamName ?? "none"}
         </DropdownMenuLabel>
-        {open && <StoryThreadsItem teamKey={teamKey} org={orgSlug} workspaceId={workspaceId} />}
+        {open && <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspaceId} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
 }
 
-/** "Story threads (N)": the workspace's chat, read only while ⋯ is open. Opens the Inbox. */
+/** "Story threads (N)": the story's own thread, read only while ⋯ is open. It shows the story
+ *  lead's tile and opens the room it shares with the story's workspace there, in its chat's
+ *  group pane. Dimmed while no live lead holds the room. */
 function StoryThreadsItem({
   teamKey,
-  org,
+  storyId,
   workspaceId,
 }: {
   teamKey: string;
-  org: string;
+  storyId: string;
   workspaceId: string;
 }) {
-  const chat = useWorkspaceChat(workspaceId);
+  const lead = useInboxSessionsStore(
+    useShallow((s) => {
+      const row = storyLead(storyId, s.sessions);
+      return row?.sessionId && !ENDED.has(row.state)
+        ? { handle: row.handle, sessionId: row.sessionId, room: row.chatWorkspaceId ?? null }
+        : null;
+    }),
+  );
+  const chat = useWorkspaceChat(lead?.room ?? workspaceId);
+  const open = () => {
+    if (!lead) return;
+    const key = agentKeyOfHandle(lead.handle);
+    if (key) openKeyInTiles(teamKey, key);
+    useAgentInboxRailStore.getState().openGroup(lead.sessionId, { show: true });
+  };
   return (
-    <DropdownMenuItem onSelect={() => openKeyInTiles(teamKey, tileKeyOf({ kind: "inbox", org }))}>
+    <DropdownMenuItem disabled={!lead} onSelect={open} data-testid="workspace-header-threads">
       Story threads ({chat.messages?.length ?? 0})
     </DropdownMenuItem>
   );
 }
 
-/** Once merged: the merged line, and "Close and keep the workspace", which ends the story's
- *  agents and keeps the arrangement. A working agent is never ended silently: the closing line
- *  names it and asks, and "Close when ‹agent› is done" closes once none of them is working. */
+/** Once merged: "Merged in #‹n› after ‹duration›, $‹cost›", the agents closing ends, and "Close
+ *  and keep the workspace", which ends them and keeps the arrangement. A working agent is never
+ *  ended silently: the closing line names it and asks, and "Close when ‹agent› is done" closes
+ *  once none of them is working. */
 function MergedClose({
   teamKey,
   workspaceId,
@@ -326,11 +354,14 @@ function MergedClose({
     null,
   );
   const [waiting, setWaiting] = useState(false);
+  const facts = useMergedFacts(storyId, true);
+  const ending = useInboxSessionsStore(
+    useShallow((s) => agentsClosingEnds(storyId, s.sessions).map((row) => row.displayName)),
+  );
+  const busy = refused?.reason === "busyAgent" ? refused.busy : null;
   const busyNow = useInboxSessionsStore((s) =>
-    refused
-      ? refused.busy.some(
-          (b) => s.sessions?.find((r) => r.handle === b.handle)?.state === "running",
-        )
+    busy
+      ? busy.some((b) => s.sessions?.find((r) => r.handle === b.handle)?.state === "running")
       : false,
   );
   const close = async (endBusy: boolean) => {
@@ -348,11 +379,15 @@ function MergedClose({
   }, [waiting, busyNow]);
   const line = (
     <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-merged">
-      {mergedLine({ pr })}
+      {mergedLine({
+        pr: pr ?? facts.pr,
+        duration: facts.wallMs === null ? null : spanText(facts.wallMs),
+        cost: facts.costUsd,
+      })}
     </span>
   );
-  if (refused) {
-    const names = refused.busy.map((b) => b.name).join(", ");
+  if (busy) {
+    const names = busy.map((b) => b.name).join(", ");
     return (
       <span className="flex shrink-0 items-center gap-1" data-testid="workspace-header-closing">
         {line}
@@ -378,9 +413,31 @@ function MergedClose({
   return (
     <span className="flex shrink-0 items-center gap-1">
       {line}
+      {ending.length > 0 && (
+        <span className="text-muted-foreground" data-testid="workspace-header-closing-ends">
+          Closing ends {ending.join(", ")}
+        </span>
+      )}
+      {refused && (
+        <span role="status" className="text-destructive" data-testid="workspace-header-close-error">
+          {closeRefusalText(refused)}
+        </span>
+      )}
       <Button size="sm" variant="outline" onClick={() => void close(false)}>
         Close and keep the workspace
       </Button>
     </span>
   );
+}
+
+/** Why a merged close did not close, for a refusal other than a working agent. */
+function closeRefusalText(refused: Extract<CloseAndKeepResult, { closed: false }>): string {
+  switch (refused.reason) {
+    case "sessionsUnknown":
+      return "The agent list hasn't loaded yet, so nothing was closed. Try again.";
+    case "notEnded":
+      return `Couldn't end ${refused.failed.map((f) => f.name).join(", ")}; the workspace stays open.`;
+    case "busyAgent":
+      return "";
+  }
 }

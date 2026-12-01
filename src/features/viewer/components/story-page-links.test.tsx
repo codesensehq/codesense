@@ -7,7 +7,8 @@ import type { StoryWorktreeRow } from "@/features/git-sync/lib/use-story-worktre
 const worktrees = vi.hoisted(() => ({ rows: [] as unknown[] }));
 const acts = vi.hoisted(() => ({ open: vi.fn(() => true), goTo: vi.fn(async () => true) }));
 
-vi.mock("@/features/git-sync/lib/use-story-worktrees", () => ({
+vi.mock("@/features/git-sync/lib/use-story-worktrees", async (orig) => ({
+  ...(await orig<typeof import("@/features/git-sync/lib/use-story-worktrees")>()),
   useStoryWorktrees: () => ({ rows: worktrees.rows, stale: false, error: null }),
 }));
 vi.mock("@/features/inbox/actions", () => ({ goToSession: acts.goTo }));

@@ -5,6 +5,7 @@ import { describeMachineStatus } from "@/features/machines/lib/machine-status";
 import { useMachine } from "@/features/machines/stores/machines-store";
 import { useRemoteWatchNonce } from "@/features/viewer/lib/use-remote-worktree-watch";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
+import { basename } from "@/shared/lib/path";
 import { isRemoteWorkspace } from "@/shared/lib/workspace-location";
 import { rootWatchKey } from "@/shared/lib/worktree-watch-key";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -32,6 +33,17 @@ export interface StoryWorktreeRow {
   count: number | undefined;
   /** This row's count read failed; the other rows keep theirs. */
   error: string | null;
+}
+
+/** The worktree a row's diff names: a context worktree's id, a source worktree's folder name, or
+ *  a machine's story workspace id (a machine's row is a source worktree). */
+export function diffWorktreeOfRow(row: StoryWorktreeRow): {
+  kind: "context" | "source";
+  id: string;
+} {
+  if (row.machine) return { kind: "source", id: row.key.slice("machine:".length) };
+  if (row.kind === "context") return { kind: "context", id: row.key.slice("context:".length) };
+  return { kind: "source", id: basename(row.path) };
 }
 
 export interface StoryWorktrees {
