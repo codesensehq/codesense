@@ -3933,15 +3933,18 @@ async fn has_more_sits_at_the_exact_boundary_and_a_sparse_filter_reads_only_its_
         assert_eq!(rows, seeded.missing(&seeded.demo8[..limit]));
         assert!(rows <= limit);
         assert_eq!(pages, 0);
-        let answer = agent_answer(
-            &host,
-            serde_json::json!({"story": "DEMO-8", "limit": limit}),
-        )
+        let args = serde_json::json!({"story": "DEMO-8", "limit": limit});
+        let [(windowed, _), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+            let (host, args) = (host.clone(), args.clone());
+            async move { agent_answer(&host, args).await }
+        })
         .await;
+        assert_eq!(windowed, whole, "limit {limit}");
         assert_eq!(
-            (answer["total"].clone(), answer["hasMore"].clone()),
+            (windowed["total"].clone(), windowed["hasMore"].clone()),
             (serde_json::json!(n), serde_json::json!(has_more))
         );
+        assert_eq!(windowed["messages"].as_array().unwrap().len(), limit);
     }
 }
 
@@ -3952,9 +3955,11 @@ async fn has_more_sits_at_the_exact_boundary_and_a_sparse_filter_reads_only_its_
 async fn a_row_read_from_the_store_equals_the_projections_row() {
     let host = FakeHost::new();
     let seeded = seeded(&host).await;
+    // Through `old_reply`: every row but `parent`, the oldest of its window, is older than
+    // its window.
     let query = InboxQuery {
         scope: Some(InboxScope::All),
-        before: Some(seeded.parent),
+        before: Some(seeded.old_reply + 1),
         ..Default::default()
     };
     let [(windowed, (rows, _)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
@@ -3966,11 +3971,8 @@ async fn a_row_read_from_the_store_equals_the_projections_row() {
         }
     })
     .await;
-    assert_eq!(
-        rows,
-        windowed.messages.len(),
-        "every row is older than its window"
-    );
+    assert_eq!(rows, seeded.missing(&ids(&windowed)));
+    assert_eq!(rows, windowed.messages.len() - 1);
     let row = |id: i64| {
         windowed
             .messages
@@ -4003,7 +4005,7 @@ async fn a_row_read_from_the_store_equals_the_projections_row() {
         keys.sort();
         keys
     };
-    let args = serde_json::json!({"scope": "all", "before": seeded.parent, "limit": 500});
+    let args = serde_json::json!({"scope": "all", "before": seeded.old_reply + 1, "limit": 500});
     let [(windowed, _), (whole, _)] = reads_on_both(&host, &seeded.views, || {
         let (host, args) = (host.clone(), args.clone());
         async move { agent_answer(&host, args).await }
@@ -4093,4 +4095,48 @@ async fn a_short_window_reads_only_the_rows_it_lacks() {
     assert_eq!((rows, pages), (lacked(&rolled), 0));
     *host.projected.lock().unwrap() = None;
     assert_eq!(inbox_rollup(&*host).await.unwrap(), windowed);
+}
+
+/// Human-only keeps the mail from or to the human and nothing else, inside the window and out
+/// of it, as over the whole history; the views a read returns let the projection's index go.
+#[tokio::test]
+async fn a_human_only_read_keeps_only_the_humans_mail_and_returns_no_index() {
+    let host = FakeHost::new();
+    let seeded = seeded(&host).await;
+    let human = |m: &crate::commands::agent_inbox::InboxRow| m.from == HUMAN || m.to == HUMAN;
+    let query = InboxQuery {
+        scope: Some(InboxScope::All),
+        ..Default::default()
+    };
+    for human_only in [false, true] {
+        let [(windowed, (rows, pages)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+            let (host, query) = (host.clone(), query.clone());
+            async move {
+                inbox_matching(&*host, &team("default"), &query, &listed(), human_only)
+                    .await
+                    .unwrap()
+            }
+        })
+        .await;
+        assert!(!windowed.index.is_some() && !whole.index.is_some());
+        assert_eq!(
+            windowed.messages, whole.messages,
+            "human only: {human_only}"
+        );
+        let expected: Vec<i64> = seeded.views[1]
+            .messages
+            .iter()
+            .filter(|m| !human_only || human(*m))
+            .map(|m| m.message_id)
+            .collect();
+        assert_eq!(ids(&windowed), expected, "human only: {human_only}");
+        assert_eq!(windowed.messages.iter().all(human), human_only);
+        // Old mail to the human is read from the store; an old agent-to-agent root only
+        // without the filter.
+        for old in [seeded.card, seeded.old_h1, seeded.old_reply] {
+            assert!(ids(&windowed).contains(&old), "{old}");
+        }
+        assert_eq!(ids(&windowed).contains(&seeded.chain[0]), !human_only);
+        assert!(rows > 0 && pages == 0, "human only: {human_only}");
+    }
 }

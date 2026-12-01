@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! The reads a class window cannot answer: one selection over the index of a team's whole
 //! history, then the rows it selects, from the window or read from the store by id.
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{InboxIndex, IndexRecord};
 use crate::commands::agent_inbox::{InboxHost, InboxRow, InboxScope, KnownSessions};
@@ -23,7 +23,7 @@ pub(crate) struct InboxFilter {
     pub before: Option<i64>,
     /// Only mail from or to the human.
     pub human_only: bool,
-    /// Only messages carrying this image hash.
+    /// Only messages carrying this image hash as a cached image.
     pub media: Option<String>,
 }
 
@@ -36,7 +36,7 @@ pub(crate) struct Fields<'a> {
     kind: MessageKind,
     story: Option<&'a str>,
     conversation: &'a str,
-    /// It carries the filter's image hash, or the filter names none.
+    /// It carries the filter's image hash as a cached image, or the filter names none.
     media: bool,
 }
 
@@ -67,11 +67,10 @@ impl InboxFilter {
             kind: row.kind,
             story: row.story_id.as_deref(),
             conversation: &row.conversation,
-            media: self.media.as_deref().is_none_or(|sha| {
-                row.attachments
-                    .iter()
-                    .any(|a| a.sha256.as_deref() == Some(sha))
-            }),
+            media: self
+                .media
+                .as_deref()
+                .is_none_or(|sha| crate::media::cached_attachment(&row.attachments, sha).is_some()),
         }
     }
     fn of_record<'a>(&self, record: &'a IndexRecord) -> Fields<'a> {
@@ -92,6 +91,10 @@ impl InboxFilter {
     /// The ids of `messages` (ascending by id) it admits, newest first: every one, never cut
     /// at a limit, so their count is the read's `matched`.
     pub(crate) fn select(&self, messages: &[Fields]) -> Vec<i64> {
+        // Addresses that name nothing admit nothing: no need to walk the history.
+        if self.addresses.as_ref().is_some_and(Vec::is_empty) {
+            return Vec::new();
+        }
         let thread = self.addresses.as_deref().map(|a| thread(messages, a));
         messages
             .iter()
@@ -157,34 +160,66 @@ impl InboxIndex {
             .collect();
         Some(filter.select(&fields))
     }
-    /// The rows of `ids`, read from the store at `path` by id in one batch, as the
-    /// projection holds a row: its kind from the index's role holders, its conversation key
-    /// from the index, its reactions and its media presented. Nothing read is kept.
+    /// What reading `ids` from the store needs of the index, taken from it: the role holders
+    /// and each id's conversation key. The read then holds no reference to the projection,
+    /// whose next pass would otherwise copy it. An id the index lacks is not read.
+    pub(crate) fn continuation(&self, ids: &[i64]) -> Continuation {
+        let Some(state) = self.0.as_ref() else {
+            return Continuation::default();
+        };
+        Continuation {
+            holders: state.holders.clone(),
+            conversations: ids
+                .iter()
+                .filter_map(|id| Some((*id, state.records.get(id)?.conversation.clone())))
+                .collect(),
+        }
+    }
+}
+
+/// The rows a read takes from the store by id, and what the index says of them.
+#[derive(Default)]
+pub(crate) struct Continuation {
+    holders: crate::weft::inbox::RoleHolders,
+    conversations: BTreeMap<i64, String>,
+}
+
+impl Continuation {
+    /// The rows, read from the store at `path` by id in one batch, as the projection holds a
+    /// row: its kind from the index's role holders, its conversation key from the index, its
+    /// reactions and its media presented. Nothing read is kept, and no ids read nothing.
     pub(crate) async fn read_rows(
-        &self,
+        self,
         host: &dyn InboxHost,
         sessions: &KnownSessions,
         team: &LaunchTeam,
         path: std::path::PathBuf,
-        ids: Vec<i64>,
     ) -> Result<BTreeMap<i64, InboxRow>, String> {
-        let Some(state) = self.0.as_ref().filter(|_| !Vec::is_empty(&ids)) else {
+        let Continuation {
+            holders,
+            mut conversations,
+        } = self;
+        if BTreeMap::is_empty(&conversations) {
             return Ok(BTreeMap::new());
-        };
+        }
+        let ids = conversations.keys().copied().collect();
         let batch = super::read_batch(path, false, ids).await?;
+        let mut reactions: HashMap<i64, Vec<_>> = HashMap::new();
+        for reaction in &batch.reactions {
+            reactions
+                .entry(reaction.message_id)
+                .or_default()
+                .push(reaction);
+        }
         let mut rows = BTreeMap::new();
         for message in batch.messages {
-            let Some(record) = state.records.get(&message.id) else {
+            let Some(conversation) = conversations.remove(&message.id) else {
                 continue;
             };
-            let reactions: Vec<_> = batch
-                .reactions
-                .iter()
-                .filter(|r| r.message_id == message.id)
-                .collect();
-            let mut row = super::message_row(host, sessions, &state.holders, team, message);
-            row.conversation = record.conversation.clone();
-            row.reactions = crate::weft::reactions::group_reactions(&reactions);
+            let reacted = reactions.remove(&message.id).unwrap_or_default();
+            let mut row = super::message_row(host, sessions, &holders, team, message);
+            row.conversation = conversation;
+            row.reactions = crate::weft::reactions::group_reactions(&reacted);
             rows.insert(row.message_id, row);
         }
         Ok(rows)

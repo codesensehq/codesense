@@ -552,11 +552,22 @@ async fn inbox_total_counts_matches_before_a_size_cut() {
 #[tokio::test]
 async fn a_windowed_team_answers_as_its_whole_history_reading_at_most_limit_rows() {
     let (host, ctx, call) = fixture();
+    // An image and a reaction on a row older than every window and on one inside it.
+    let sha = host.cache_media(&gif(64));
+    let painted = |text: &str| {
+        let id = host.insert_from("emea", "painter", "human", text);
+        host.attach("emea", id, &[image(&sha, "cached")]);
+        let store = WeftStore::open(host.path("emea")).unwrap();
+        crate::weft::reactions::reaction_react(&store, id, "human", "👍", None).unwrap();
+        id
+    };
+    let old = painted("an old picture");
     for i in 0..120 {
         host.insert_from("emea", "agent", "human", &format!("to the human {i}"));
         host.insert_from("emea", "human", "agent", &format!("from the human {i}"));
         host.insert_from("emea", "agent", "foreign", &format!("agent to agent {i}"));
     }
+    let recent = painted("a recent picture");
     let path = host.path("emea");
     let fields = vec![
         "text".into(),
@@ -568,6 +579,7 @@ async fn a_windowed_team_answers_as_its_whole_history_reading_at_most_limit_rows
         json!({"scope": "human", "limit": 30}),
         json!({"scope": "all", "limit": 30}),
         json!({"scope": "all", "agentId": "foreign", "limit": 40}),
+        json!({"scope": "all", "agentId": "painter", "limit": 5}),
     ] {
         let limit = args["limit"].as_u64().unwrap() as usize;
         let read = Call {
@@ -591,6 +603,19 @@ async fn a_windowed_team_answers_as_its_whole_history_reading_at_most_limit_rows
             keys
         };
         assert!(rows.iter().all(|row| keys(row) == keys(&rows[0])), "{args}");
+        if args["agentId"] == "painter" {
+            // The recent row from the window, the old one from the store: the same image and
+            // reaction keys.
+            assert_eq!(
+                (rows[0]["messageId"].clone(), rows[1]["messageId"].clone()),
+                (json!(recent), json!(old))
+            );
+            for key in ["attachments", "reactions"] {
+                let (window, store) = (&rows[0][key][0], &rows[1][key][0]);
+                assert!(store.is_object(), "{key}");
+                assert_eq!(keys(store), keys(window), "{key}");
+            }
+        }
     }
 }
 

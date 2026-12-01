@@ -58,8 +58,9 @@ async fn serve(
 }
 
 /// The first of `teams` with a message carrying `sha` as a cached image, and that attachment
-/// as presented. Only those teams' messages authorize: of the messages that carry `sha`,
-/// the rows a window holds, and the rest read by id. A hash no message carries reads nothing.
+/// as presented. Only those teams' messages authorize: a row a window holds first, and only
+/// when no window holds one, the newest older carrier, read by id. A hash no message carries
+/// reads nothing.
 async fn authorizing_attachment(
     host: &dyn crate::commands::agent_inbox::InboxHost,
     teams: Vec<crate::commands::dashboard_launch::LaunchTeam>,
@@ -74,16 +75,11 @@ async fn authorizing_attachment(
         ..Default::default()
     };
     for team in teams {
-        let limit = crate::live_hub::inbox::INBOX_WINDOW;
-        let Ok(view) = crate::commands::agent_inbox::read_inbox(host, &team, &filter, limit).await
+        let Ok(Some(row)) = crate::commands::agent_inbox::read_carrier(host, &team, &filter).await
         else {
             continue;
         };
-        if let Some(attachment) = view
-            .messages
-            .iter()
-            .find_map(|m| crate::media::cached_attachment(&m.attachments, sha))
-        {
+        if let Some(attachment) = crate::media::cached_attachment(&row.attachments, sha) {
             return Some((team, attachment.clone()));
         }
     }
@@ -388,6 +384,7 @@ mod tests {
         fn display_name(&self, _handle: &str) -> Option<String> {
             None
         }
+        /// A team it never projected has no projection: the read projects its store.
         fn projected_inbox(
             &self,
             team: &Team,
@@ -398,10 +395,11 @@ mod tests {
     }
 
     /// Only a message in a granted team that carries the hash as a cached image authorizes
-    /// it. An image older than every window is found through the index, reading only the rows
-    /// that carry it; a hash no message carries reads nothing.
+    /// it. A window row that carries it authorizes with no store read; an image older than
+    /// every window is found through the index, reading one row that carries it; a hash no
+    /// message carries reads nothing.
     #[tokio::test]
-    async fn the_index_authorizes_an_old_image_and_reads_only_the_rows_that_carry_it() {
+    async fn the_window_authorizes_first_and_the_index_reads_one_older_carrier() {
         let host = MediaHost {
             dir: tempfile::tempdir().unwrap(),
             views: Default::default(),
@@ -409,16 +407,23 @@ mod tests {
         let sha = |c: char| c.to_string().repeat(64);
         host.carrying("a", &sha('1'), "cached");
         host.carrying("a", &sha('2'), "pending");
+        host.carrying("a", &sha('6'), "cached");
         host.plain("a", 2 * W);
         host.carrying("a", &sha('3'), "cached");
+        host.carrying("a", &sha('6'), "cached");
         host.carrying("b", &sha('4'), "cached");
         host.plain("b", 2 * W);
+        // `c` is shorter than its window; `d` is never projected.
+        host.carrying("c", &sha('7'), "cached");
+        host.carrying("d", &sha('8'), "cached");
         host.project("a").await;
         host.project("b").await;
+        host.project("c").await;
         let reads = || {
-            let a = crate::live_hub::inbox::store_reads(&host.path("a"));
-            let b = crate::live_hub::inbox::store_reads(&host.path("b"));
-            (a.0 + b.0, a.1 + b.1)
+            ["a", "b", "c", "d"]
+                .map(|t| crate::live_hub::inbox::store_reads(&host.path(t)))
+                .iter()
+                .fold((0, 0), |(rows, pages), r| (rows + r.0, pages + r.1))
         };
         let authorize = |teams: &[&str], sha: String| {
             let teams = teams.iter().copied().map(team).collect();
@@ -453,5 +458,21 @@ mod tests {
         );
         // Stored, but not as a cached image.
         assert_eq!(authorize(&["a"], sha('2')).await, (None, (0, 0)));
+        // Carried by a window row and by an older one: the window row, with no store read.
+        assert_eq!(
+            authorize(&["a"], sha('6')).await,
+            (Some(("a".into(), sha('6'))), (0, 0))
+        );
+        // A team whose window holds its whole history.
+        assert_eq!(
+            authorize(&["c"], sha('7')).await,
+            (Some(("c".into(), sha('7'))), (0, 0))
+        );
+        // A host with no projection projects the team's store, and still only that team's.
+        assert_eq!(
+            authorize(&["d"], sha('8')).await,
+            (Some(("d".into(), sha('8'))), (0, 1))
+        );
+        assert_eq!(authorize(&["d"], sha('7')).await, (None, (0, 1)));
     }
 }

@@ -692,8 +692,9 @@ pub(crate) struct InboxView {
     #[serde(skip)]
     pub class_counts: InboxClassCounts,
     /// The projection's index the view was built from, under the same lock as its rows: a
-    /// read its window cannot answer selects from it. A view built from the store has none.
-    /// Not part of the serialized view.
+    /// read its window cannot answer selects from it. Every view a projection builds carries
+    /// one, `fresh_projection`'s too; a read takes it off the view before any store read, and
+    /// the views it returns carry none. Not part of the serialized view.
     #[serde(skip)]
     pub index: crate::live_hub::inbox::InboxIndex,
 }
@@ -2643,22 +2644,34 @@ pub(crate) async fn needs_you_count(host: &dyn InboxHost, team: &LaunchTeam) -> 
     }
 }
 
+/// `team`'s projected view and the index it was built from, taken off the view: no view a
+/// read returns pins the projection, whose next pass would otherwise copy it. A host with no
+/// projection projects the store.
+async fn projected_view(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+) -> Result<(InboxView, crate::live_hub::inbox::InboxIndex), String> {
+    let mut view = match InboxHost::projected_inbox(host, team) {
+        Some(view) => view?,
+        None => fresh_projection(host, team).await?.view_parts(team).build(),
+    };
+    let index = std::mem::take(&mut view.index);
+    Ok((view, index))
+}
+
 /// `team`'s inbox as `filter` admits it: the newest `limit` rows, newest first, with `matched`
 /// over the whole history and `has_more`. A read of the scope alone whose window holds its
 /// newest rows reads no store rows, and a view keeps `truncated` only then. Any other read of
 /// a team with older history than the window selects over the projection's index and reads
 /// the selected rows the window lacks by id, at most `limit` of them. Only a host with no
-/// projection projects the whole store.
+/// projection projects the whole store. The view it returns carries no index.
 pub(crate) async fn read_inbox(
     host: &dyn InboxHost,
     team: &LaunchTeam,
     filter: &InboxFilter,
     limit: usize,
 ) -> Result<InboxView, String> {
-    let mut view = match host.projected_inbox(team) {
-        Some(view) => view?,
-        None => fresh_projection(host, team).await?.view_parts(team).build(),
-    };
+    let (mut view, mut index) = projected_view(host, team).await?;
     if view.truncated
         && InboxFilter::is_scope_only(filter)
         && InboxView::holds_newest(&view, filter.scope, limit)
@@ -2668,11 +2681,11 @@ pub(crate) async fn read_inbox(
         });
         view.matched = view.in_scope(filter.scope);
     } else {
-        if view.truncated && !view.index.is_some() {
-            view = fresh_projection(host, team).await?.view_parts(team).build();
+        if view.truncated && !index.is_some() {
+            (view, index) = whole_view(host, team).await?;
         }
         let mut ids = if view.truncated {
-            view.index.select(filter).unwrap_or_default()
+            index.select(filter).unwrap_or_default()
         } else {
             let fields: Vec<_> = view
                 .messages
@@ -2694,15 +2707,7 @@ pub(crate) async fn read_inbox(
             .filter(|id| !held.contains_key(id))
             .copied()
             .collect();
-        let mut read = if Vec::is_empty(&missing) {
-            Default::default()
-        } else {
-            let sessions = InboxHost::sessions(host).await?;
-            let path = InboxHost::team_store(host, team).await?;
-            view.index
-                .read_rows(host, &sessions, team, path, missing)
-                .await?
-        };
+        let mut read = read_missing(host, team, index, &missing).await?;
         view.messages = ids
             .iter()
             .filter_map(|id| held.remove(id).or_else(|| read.remove(id)))
@@ -2715,6 +2720,74 @@ pub(crate) async fn read_inbox(
         host.present_media(team, &mut row.attachments);
     }
     Ok(view)
+}
+
+/// The newest row of `team`'s inbox that `filter` admits, a row the window holds first: the
+/// store is read only when the window holds none, and then for one row, by id.
+pub(crate) async fn read_carrier(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+    filter: &InboxFilter,
+) -> Result<Option<InboxRow>, String> {
+    let (mut view, mut index) = projected_view(host, team).await?;
+    if view.truncated && !index.is_some() {
+        (view, index) = whole_view(host, team).await?;
+    }
+    let held = {
+        let fields: Vec<_> = view
+            .messages
+            .iter()
+            .rev()
+            .map(|m| InboxFilter::of_row(filter, m))
+            .collect();
+        InboxFilter::select(filter, &fields).first().copied()
+    };
+    let mut row = match held {
+        Some(id) => Iterator::find(
+            &mut Vec::into_iter(std::mem::take(&mut view.messages)),
+            |m| m.message_id == id,
+        ),
+        None if view.truncated => {
+            let newest = index.select(filter).and_then(|ids| ids.first().copied());
+            match newest {
+                Some(id) => read_missing(host, team, index, &[id]).await?.remove(&id),
+                None => None,
+            }
+        }
+        None => None,
+    };
+    if let Some(row) = &mut row {
+        host.present_media(team, &mut row.attachments);
+    }
+    Ok(row)
+}
+
+/// `team`'s whole history projected from its store, as [`projected_view`] gives it.
+async fn whole_view(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+) -> Result<(InboxView, crate::live_hub::inbox::InboxIndex), String> {
+    let mut view = fresh_projection(host, team).await?.view_parts(team).build();
+    let index = std::mem::take(&mut view.index);
+    Ok((view, index))
+}
+
+/// The rows `missing` names, read from `team`'s store by id. `index` is let go before the
+/// read: only what the read needs of it is kept.
+async fn read_missing(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+    index: crate::live_hub::inbox::InboxIndex,
+    missing: &[i64],
+) -> Result<std::collections::BTreeMap<i64, InboxRow>, String> {
+    if <[i64]>::is_empty(missing) {
+        return Ok(Default::default());
+    }
+    let continuation = index.continuation(missing);
+    drop(index);
+    let sessions = InboxHost::sessions(host).await?;
+    let path = InboxHost::team_store(host, team).await?;
+    continuation.read_rows(host, &sessions, team, path).await
 }
 
 /// The human read message `message_id` of `team`'s inbox in the app. Only a message
