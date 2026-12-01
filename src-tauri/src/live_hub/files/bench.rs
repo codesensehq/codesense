@@ -33,7 +33,7 @@ pub(crate) fn paint(access: &ContentAccess) -> View {
         root: PathBuf::new(),
         rows: BTreeMap::new(),
         folder_rows: BTreeMap::new(),
-        fill: FillState::default(),
+        fill: FillState::needing(false),
     };
     reset(&mut view);
     View(view)
@@ -56,8 +56,10 @@ pub(crate) fn a_listed_file(view: &View) -> Option<PathBuf> {
         .flat_map(BTreeMap::values)
         .chain(view.0.rows.values())
         .find(|row| !file_surface::is_folder(row))
-        .and_then(|row| row["path"].as_str())
-        .map(PathBuf::from)
+        .and_then(|row| match &row["path"] {
+            serde_json::Value::String(path) => Some(PathBuf::from(path)),
+            _ => None,
+        })
 }
 
 /// Apply an event on `physical`, a file under the view's root.

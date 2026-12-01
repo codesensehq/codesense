@@ -125,9 +125,11 @@ impl ContentAccess {
         };
         let mut staged_new = false;
         for dir in self.layer_dirs(logical) {
-            let canonical = dir.canonicalize().ok();
-            let pathspec = scoped_pathspec(workdir, &dir)
-                .or_else(|| scoped_pathspec(workdir, canonical.as_deref()?));
+            let Ok(canonical) = dir.canonicalize() else {
+                continue;
+            };
+            let pathspec =
+                scoped_pathspec(workdir, &dir).or_else(|| scoped_pathspec(workdir, &canonical));
             let Some(pathspec) = pathspec else {
                 continue;
             };

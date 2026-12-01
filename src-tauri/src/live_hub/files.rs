@@ -47,11 +47,20 @@ pub(super) struct FillState {
     touched: BTreeMap<String, u64>,
 }
 impl FillState {
-    fn touch(&mut self, key: &str) {
+    fn needing(needed: bool) -> Self {
+        Self {
+            needed,
+            running: None,
+            events: 0,
+            reset_at: 0,
+            touched: BTreeMap::new(),
+        }
+    }
+    fn stamp_event(&mut self, key: &str) {
         self.events += 1;
         self.touched.insert(key.to_owned(), self.events);
     }
-    fn reset(&mut self) {
+    fn mark_relisted(&mut self) {
         self.events += 1;
         self.reset_at = self.events;
         self.touched.clear();
@@ -69,7 +78,6 @@ pub(super) struct FillJob {
     access: ContentAccess,
     root: PathBuf,
     folders: Vec<String>,
-    tint: bool,
 }
 
 /// A fill's result: the root's tints and each child folder's entries, untinted.
@@ -93,11 +101,10 @@ pub(super) fn begin_fill(view: &mut FileView) -> FillJob {
         root: view.root.clone(),
         folders: view
             .rows
-            .values()
-            .filter(|row| file_surface::is_folder(row))
-            .filter_map(|row| row["relativePath"].as_str().map(str::to_owned))
+            .iter()
+            .filter(|(_, row)| file_surface::is_folder(row))
+            .map(|(key, _)| key.clone())
             .collect(),
-        tint: !view.rows.is_empty(),
     }
 }
 
@@ -107,11 +114,7 @@ pub(super) fn compute(job: &FillJob) -> Fill {
     Fill {
         id: job.id,
         start: job.start,
-        tints: if job.tint {
-            job.access.dir_tints(&job.root)
-        } else {
-            file_surface::Tints::new()
-        },
+        tints: job.access.dir_tints(&job.root),
         folders: job
             .folders
             .iter()
@@ -183,7 +186,7 @@ fn start_fill<R: tauri::Runtime>(app: &tauri::AppHandle<R>, key: &str, view: &mu
         let fill = compute(&job);
         let hub = app.state::<super::LiveHub>();
         hub.model.lock().unwrap().files.fills.insert(key, fill);
-        hub.invalidate(super::FILES);
+        super::LiveHub::invalidate(&hub, super::FILES);
     });
 }
 fn rows(value: Value) -> BTreeMap<String, Value> {
@@ -326,14 +329,11 @@ pub async fn file_surface_prepare_view<R: tauri::Runtime>(
             root,
             rows,
             folder_rows: BTreeMap::new(),
-            fill: FillState {
-                needed: !scoped && !installed,
-                ..FillState::default()
-            },
+            fill: FillState::needing(!scoped && !installed),
         },
     );
     drop(model);
-    hub.invalidate(super::FILES);
+    super::LiveHub::invalidate(&hub, super::FILES);
     Ok(key)
 }
 
@@ -425,16 +425,24 @@ const SUMMARY: [&str; 7] = [
 /// The fields a fill adds to a file row.
 const TINT: [&str; 2] = ["gitState", "oldName"];
 
+/// A row's `id`, its physical path.
+fn row_id(row: &Value) -> Option<&str> {
+    match &row["id"] {
+        Value::String(id) => Some(&id[..]),
+        _ => None,
+    }
+}
+
 /// Relist a view's entries, for a fill to complete. Until it lands, each row keeps what the
 /// fill added to the previous row of its `id`, so counts and tints never flash off.
 fn reset(view: &mut FileView) {
     let previous: BTreeMap<String, Value> = std::mem::take(&mut view.rows)
         .into_values()
-        .filter_map(|row| Some((row["id"].as_str()?.to_owned(), row)))
+        .filter_map(|row| Some((row_id(&row)?.to_owned(), row)))
         .collect();
     view.rows = rows(json!({"rows":view.access.lite_rows(view.root.to_str()).unwrap_or_default()}));
     for row in view.rows.values_mut() {
-        let Some(old) = row["id"].as_str().and_then(|id| previous.get(id)) else {
+        let Some(old) = row_id(row).and_then(|id| previous.get(id)) else {
             continue;
         };
         let folder = file_surface::is_folder(row);
@@ -448,7 +456,7 @@ fn reset(view: &mut FileView) {
         }
     }
     view.folder_rows.clear();
-    view.fill.reset();
+    view.fill.mark_relisted();
 }
 
 /// Roots and child keys are logical. Physical paths only admit and identify files.
@@ -463,15 +471,15 @@ fn update(view: &mut FileView, paths: &BTreeMap<PathBuf, PathBuf>) {
         };
         let key = logical.to_string_lossy().into_owned();
         let children = if std::path::Path::new(parent) == view.root {
-            view.fill.touch(&key);
+            view.fill.stamp_event(&key);
             &mut view.rows
         } else if let Some(children) = view.folder_rows.get_mut(parent) {
-            view.fill.touch(parent);
+            view.fill.stamp_event(parent);
             children
         } else {
             // A child folder the fill hasn't listed yet: the fill reads it fresh.
             if view.rows.get(parent).is_some_and(file_surface::is_folder) {
-                view.fill.touch(parent);
+                view.fill.stamp_event(parent);
                 view.fill.needed = true;
             }
             continue;
