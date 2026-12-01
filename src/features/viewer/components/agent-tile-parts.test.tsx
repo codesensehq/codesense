@@ -49,6 +49,15 @@ vi.mock("@/features/inbox/api", async (importOriginal) => ({
       .sessions,
 }));
 vi.mock("@/shared/hooks/use-detected-editors", () => ({ useDetectedEditors: () => [] }));
+const turn = vi.hoisted(() => ({ status: undefined as string | undefined, interrupted: vi.fn() }));
+vi.mock("@/shared/lib/interrupt-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/interrupt-agent")>()),
+  interruptAgent: turn.interrupted,
+}));
+vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
+  useSessionAiStatus: (sessionId: string) => (sessionId === "sid-dev" ? turn.status : undefined),
+}));
 
 import {
   DropdownMenu,
@@ -71,6 +80,7 @@ import {
   storedAgentTileView,
 } from "../stores/agent-tile-view";
 import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
+import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
 
 const TEAM = "acme:default";
@@ -122,6 +132,9 @@ function seed({ exited = false } = {}) {
 
 beforeEach(() => {
   home.offline = false;
+  turn.status = undefined;
+  turn.interrupted.mockClear();
+  useAgentWaitingStore.setState({ bySession: new Map() });
   stop.end.mockClear();
   opened.result.mockClear();
   opened.page.mockClear();
@@ -225,6 +238,36 @@ describe("an agent tile's ⋯", () => {
     const children = [...list.children];
     const separator = children.findIndex((el) => el.getAttribute("role") === "separator");
     expect(separator).toBe(children.length - 2);
+  });
+
+  it("while a turn runs, lists Interrupt first, before Summary; it interrupts and never stops", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [agentRow({ hasAgent: true, agentRevision: "builtin/claude@13" })],
+    });
+    turn.status = "thinking";
+    menu();
+    const list = await openMenu();
+    const items = within(list)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(items.slice(0, 2)).toEqual(["Interrupt", "Summary"]);
+    fireEvent.click(within(list).getByRole("menuitem", { name: "Interrupt" }));
+    expect(turn.interrupted).toHaveBeenCalledTimes(1);
+    expect(turn.interrupted.mock.calls[0]?.[0]).toMatchObject({ handle: HANDLE });
+    expect(stop.end).not.toHaveBeenCalled();
+  });
+
+  it("has no Interrupt while the agent waits on you", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [agentRow({ hasAgent: true, agentRevision: "builtin/claude@13" })],
+    });
+    turn.status = "running";
+    useAgentWaitingStore.setState({
+      bySession: waitingBySession([{ id: "p", kind: "permission", session: "sid-dev" }]),
+    });
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitem", { name: "Interrupt" })).toBeNull();
   });
 
   it("Summary opens the run's result; Agent page opens the team's page; Diff opens beside", async () => {

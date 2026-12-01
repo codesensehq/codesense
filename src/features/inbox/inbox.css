@@ -2208,6 +2208,26 @@ button.ibx-chip::after,
 .ibx-send.quick[aria-busy="true"] .ibx-ico {
   animation: ibx-spin 0.9s linear infinite;
 }
+/* Interrupt in Send's place while a turn runs: a plain button with a small square, the same
+   26 px button. */
+.ibx .ibx-send.quick.stop {
+  background: none;
+  border: 1px solid var(--ibx-border);
+  color: var(--ibx-fg);
+}
+.ibx .ibx-send.quick.stop:hover {
+  background: var(--ibx-raise);
+}
+/* An agent tile's Waiting line, above its composer. */
+.ibx-comp-wait {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--cs-status-needs);
+}
 @keyframes ibx-spin {
   to {
     transform: rotate(360deg);

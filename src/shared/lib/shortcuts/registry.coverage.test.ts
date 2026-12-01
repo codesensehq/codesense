@@ -374,6 +374,19 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(findConflict("CmdOrCtrl+Shift+O", {}, "nav.goto-heading")).toBeNull();
   });
 
+  it("⌘T keeps its one action, chord, scope and menu row, tiles on or off", () => {
+    // With tiles on its run opens a shell tab in a focused agent tile (registry.tile-menus.test.ts);
+    // no second action takes ⌘T for it, so Settings and the menu show the one row.
+    const ids = SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === "CmdOrCtrl+T").map(
+      (a) => a.id,
+    );
+    expect(ids).toEqual(["viewer.new-terminal-tab"]);
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.new-terminal-tab");
+    expect(action?.scope).toBe("workspace");
+    expect(action?.menuPath).toEqual(["File", "New Terminal Tab"]);
+    expect(action?.available).toBeUndefined();
+  });
+
   it("includes the terminal tab verbs at their default keys and scopes, conflict-free", () => {
     const expected: Record<string, [string, "workspace" | "team"]> = {
       "viewer.new-terminal-tab": ["CmdOrCtrl+T", "workspace"],

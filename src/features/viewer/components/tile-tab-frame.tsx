@@ -21,6 +21,7 @@ import {
 import { useTileDragKey, useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { useWaitingTabMark } from "./agent-tab-waiting";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
@@ -119,6 +120,8 @@ function CellFrame({
   const dragKey = useTileDragKey(cell);
   const { onNewTab, onDragPress, onRename, onNewTabRequest } = view;
   const shownAs = overlay ? view.describe(tileKey) : null;
+  // A waiting agent's tab carries its mark, read for this bar's tabs alone.
+  const mark = useWaitingTabMark(tabs.keys);
   // Each tab's body has a frame of its own; only the shown one's bar edits a name or opens + New
   // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
   const shown = !overlay && tabs.active === tileKey;
@@ -136,7 +139,7 @@ function CellFrame({
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
       {shownAs ? null : (
         <TileTabBar
-          tabs={tabs.keys.map((key) => view.describe(key))}
+          tabs={tabs.keys.map((key) => mark(view.describe(key)))}
           activeKey={tabs.active}
           onSelect={(key) => view.onSelect(cell, key)}
           onClose={(key) => view.onClose(cell, key)}

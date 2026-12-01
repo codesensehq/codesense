@@ -82,6 +82,9 @@ export interface TileTab {
   fullName?: string;
   /** In place of the kind's icon (an agent's face, an HTML file's glyph). */
   icon?: ReactNode;
+  /** An agent waiting on the person, and said so: a narrow bar keeps it ahead of the other
+   *  tabs after the active one, and folds it into +N with a mark when there is no room. */
+  waiting?: boolean;
   /** The folder it is in, muted after the name; dropped with the names' folders in a narrow
    *  tile. */
   folder?: string;
@@ -160,15 +163,16 @@ const PLUS =
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
-/** The tabs drawn in a bar that fits `fits`: the first ones, with the active one always among
- *  them, in bar order; and the rest, for +N. */
+/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
+ *  first others, as many as fit (always the active one), in bar order; and the rest, for +N. */
 function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
   if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const keep = new Set(tabs.slice(0, fits).map((t) => t.key));
-  if (!keep.has(activeKey) && tabs.some((t) => t.key === activeKey)) {
-    keep.delete(tabs[fits - 1].key);
-    keep.add(activeKey);
-  }
+  const first = [
+    ...tabs.filter((t) => t.key === activeKey),
+    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
+    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
+  ];
+  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
   return {
     shown: tabs.filter((t) => keep.has(t.key)),
     folded: tabs.filter((t) => !keep.has(t.key)),
@@ -200,6 +204,8 @@ export function TileTabBar({
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // Waiting tabs past what fits fold into +N, which says so.
+  const foldedWaiting = folded.filter((t) => t.waiting).length;
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // A gap beside the dragged tab's own place moves nothing, so nothing slides.
   const dragFrom =
@@ -382,7 +388,7 @@ export function TileTabBar({
                 id={ids?.tab}
                 aria-controls={ids?.panel}
                 aria-selected={isActive}
-                aria-label={full}
+                aria-label={tab.waiting ? `${full}, waiting for you` : full}
                 aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
                 title={full}
                 tabIndex={tab.key === stopKey ? 0 : -1}
@@ -462,11 +468,22 @@ export function TileTabBar({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label={`${folded.length} more tabs`}
+              aria-label={
+                foldedWaiting > 0
+                  ? `${folded.length} more tabs, ${foldedWaiting} waiting for you`
+                  : `${folded.length} more tabs`
+              }
               data-tile-tab-more=""
-              className="mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              className="mb-0.5 flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
               +{folded.length}
+              {foldedWaiting > 0 && (
+                <span
+                  data-tile-tab-more-waiting=""
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
+                />
+              )}
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -474,9 +491,15 @@ export function TileTabBar({
               <DropdownMenuItem
                 key={tab.key}
                 title={tab.fullName ?? tab.name}
+                aria-label={
+                  tab.waiting
+                    ? `${fit.folders ? tab.name : leafName(tab.name)}, waiting for you`
+                    : undefined
+                }
                 onSelect={() => onSelect(tab.key)}
               >
                 {fit.folders ? tab.name : leafName(tab.name)}
+                {tab.waiting && tab.badge}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>

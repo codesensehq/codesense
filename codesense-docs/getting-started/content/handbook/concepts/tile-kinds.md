@@ -48,6 +48,14 @@ A terminal that no tile shows any more goes back to its workspace's Hidden tabs,
 
 To move a terminal into a tile, drag it by its caption in its workspace's tile: see [Dragging tabs and tiles](tile-drag.md).
 
+## An agent in a tile
+
+An agent's tile shows its chat over its terminal. While a turn is running, **■** takes Send's place in the composer: it interrupts the turn, as Esc in the composer and **Interrupt** at the top of the tile's ⋯ do. Interrupt stops the turn and leaves the agent running; Stop… ends it, and asks first. A headless agent, an agent on another machine, or one whose CLI has no interrupt key shows none of them.
+
+When the agent waits on you, the line above its composer reads "Waiting for you" with its question, or with what it waits on, such as a permission or a PR to merge. Send is back in the composer, and its tab carries a **?** mark. Once you answer, the line goes and the tab's mark with it. A waiting agent's tile stays loaded while it is out of sight, so it is ready when you come back.
+
+In a narrow tile the agent keeps its Chat | CLI switch in its one tab bar. In a short tile its chat shows its last three messages above the composer. A tab bar too narrow for every tab gives a waiting agent's tab room ahead of the other tabs, after the active tab, and draws the tabs it keeps in their usual order. A waiting tab that still doesn't fit folds into **+N**, which then carries a dot, and its row in the menu carries the **?** mark.
+
 ## Narrow and short tiles
 
 A tile switches to a smaller form when its cell gets small, and back when it grows. It never reloads to do so: the content keeps its place, its scroll and anything you typed.
@@ -74,6 +82,7 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 - **Pick a tab.** <kbd>⌥⌘1</kbd> to <kbd>⌥⌘8</kbd> pick that tab in the focused tile, and <kbd>⌥⌘9</kbd> the last. <kbd>⇧⌘[</kbd> and <kbd>⇧⌘]</kbd> step to the previous and next tab, wrapping at the ends.
 - **Move a tab.** <kbd>⌥⇧⌘</kbd> with an arrow moves the selected tab into the nearest tile that way, or into a new tile of its own when there is none. A tile closes when its last tab leaves, and its neighbour takes the space. <kbd>⌥⇧⌘,</kbd> and <kbd>⌥⇧⌘.</kbd> move the tab earlier or later in its bar.
 - **Split.** <kbd>⌘D</kbd> opens a new shell in a new tile right of the focused tile, with focus in it, as one step for layout undo. With focus in a workspace's own terminals, it splits there as before.
+- **New shell tab.** <kbd>⌘T</kbd> in a focused tile that holds an agent opens a new shell tab in that tile, in front and focused, and pressing it again opens another there. The shell starts on this Mac, even for an agent on another machine. Anywhere else, <kbd>⌘T</kbd> opens a new terminal tab in the workspace as before.
 - **Rename.** <kbd>F2</kbd> renames the selected shell or agent tab in place.
 - **New tab.** <kbd>⌥⇧⌘N</kbd> opens the focused tile's + New tab menu.
 - **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
