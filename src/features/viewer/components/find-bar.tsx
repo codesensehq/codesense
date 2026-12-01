@@ -24,6 +24,11 @@ interface FindBarProps {
    * `fileRefreshKey` used to force MarkdownViewer re-reads.
    */
   contentVersion?: number;
+  /**
+   * The file a file tile's find searches, with the tiles flag on: the count then reads
+   * "‹i› of ‹n› in ‹file›". Without it the count reads "‹i›/‹n›", as on the flag-off view.
+   */
+  scopeName?: string;
 }
 
 export function FindBar({
@@ -32,6 +37,7 @@ export function FindBar({
   containerRef,
   containerKey,
   contentVersion,
+  scopeName,
 }: FindBarProps) {
   const [query, setQuery] = useState("");
   const [matchCount, setMatchCount] = useState(0);
@@ -194,7 +200,13 @@ export function FindBar({
         className="h-7 w-64 text-xs"
       />
       <span className="text-xs text-muted-foreground min-w-[60px]">
-        {matchCount > 0 ? `${currentMatch}/${matchCount}` : query.length >= 2 ? "No matches" : ""}
+        {matchCount > 0
+          ? scopeName
+            ? `${currentMatch} of ${matchCount} in ${scopeName}`
+            : `${currentMatch}/${matchCount}`
+          : query.length >= 2
+            ? "No matches"
+            : ""}
       </span>
       <Button
         variant="ghost"

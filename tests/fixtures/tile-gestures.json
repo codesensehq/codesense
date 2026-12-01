@@ -155,8 +155,7 @@
     "gesture": "Open a doc to the side",
     "verb": "tile_open",
     "owner": "read-and-open",
-    "pending": true,
-    "gestureWork": "docs-tile"
+    "pending": true
   },
   {
     "id": "docTile.close",

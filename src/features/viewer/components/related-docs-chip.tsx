@@ -1,24 +1,16 @@
 // SPDX-License-Identifier: MIT
-import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import { HEADER_BTN } from "./header-button";
 import { useCallback, useState } from "react";
 import { FileStack, StickyNote, FilePlus2, Loader2, Link2, X } from "lucide-react";
-import { toast } from "sonner";
 
 import { DOC_TYPE_ICON } from "@/shared/lib/pipeline-graph/doc-type-icon";
 import type { ResolvedSupportingDoc } from "@/shared/lib/pipeline-graph";
-import { basename } from "@/shared/lib/path";
-import { useViewerStore } from "@/shared/stores/viewer-store";
 import { FloatingMenu } from "@/shared/components/floating-menu";
 
 import { useDocBacklinks } from "./use-doc-backlinks";
+import { useDocNoteActions } from "./use-doc-note-actions";
 import { QuickOpenDialog } from "./quick-open-dialog";
-import {
-  buildCsLinkToDoc,
-  formatCsHref,
-  type CsLinkResolveContext,
-  type DocIdentity,
-} from "../lib/note-links";
+import type { CsLinkResolveContext, DocIdentity } from "../lib/note-links";
 
 /** A candidate file offered in the "Relate a file…" picker (capability 1). */
 export interface RelatableFile {
@@ -90,41 +82,15 @@ export function RelatedDocsChip({
   // On-demand, non-blocking: the scan only runs while the popover is open.
   const { backlinks, loading } = useDocBacklinks({ enabled: open, activeTabPath, resolveCtx });
 
-  const createNote = useViewerStore((s) => s.createNote);
-  const setActiveNote = useViewerStore((s) => s.setActiveNote);
-
-  const openNote = useCallback(
-    (id: string) => {
-      setOpen(false);
-      // Reveal the notes pane FIRST (setActiveNote alone won't open a closed
-      // pane), then focus the note (SN-3 reveal seam + SN-2 rail auto-lands it).
-      revealSlot("right-pane", { surface: "notes", intent: { noteId: id } });
-      void setActiveNote(id);
-    },
-    [setActiveNote],
-  );
-
-  const handleNewNote = useCallback(async () => {
+  const noteActions = useDocNoteActions(activeTabPath, docIdentity);
+  const openNote = (id: string) => {
     setOpen(false);
-    const docName = basename(activeTabPath);
-    const link = buildCsLinkToDoc(docIdentity);
-    // Seed a body with a forward link back to this doc so the note is reachable
-    // from the doc next time (via the backlink scan). If the identity can't build
-    // a link (shouldn't happen for a resolvable doc), leave the body unset so the
-    // note keeps its blank template rather than being clobbered with "".
-    const body = link ? `[${docName}](${formatCsHref(link)})\n\n` : undefined;
-    try {
-      const id = await createNote(`Note about ${docName}`, body);
-      revealSlot("right-pane", { surface: "notes", intent: { noteId: id } });
-      // createNote already activated the new note; re-assert defensively in case a
-      // concurrent switch superseded it (setActiveNote no-ops when already active).
-      void setActiveNote(id);
-    } catch {
-      // createNote logs+rethrows on IO failure; surface it rather than leaving an
-      // unhandled rejection and a silently-closed popover.
-      toast.error("Couldn't create the note");
-    }
-  }, [activeTabPath, docIdentity, createNote, setActiveNote]);
+    noteActions.openNote(id);
+  };
+  const handleNewNote = () => {
+    setOpen(false);
+    return noteActions.newNote();
+  };
 
   const supportingCount = supportingDocs.length;
   const accessibleName = `Related documents and notes${supportingCount > 0 ? `, ${supportingCount}` : ""}`;

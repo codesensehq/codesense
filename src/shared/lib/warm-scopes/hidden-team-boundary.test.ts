@@ -185,6 +185,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "Gated: the focusin listener returns when its target is in a hidden team (isInHiddenTeam); it only records which tile of the team on screen has focus.",
   },
+  "src/features/viewer/lib/tile-file-focus.ts": {
+    count: 1,
+    reason:
+      "Gated: the window message listener answers only its own frame's window (event.source) and returns when that frame is in a hidden team (isInHiddenTeam).",
+  },
   "src/features/viewer/lib/tile-question-focus.ts": {
     count: 3,
     reason: "Gated: every lookup filters its matches through isInHiddenTeam.",

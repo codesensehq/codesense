@@ -25,7 +25,7 @@ A shell's or an agent's tab can be renamed in place: double-click its name, pres
 ## What each kind shows
 
 - **Dashboard.** The page, with no caption of its own.
-- **File.** Its name on the tab, with its path in the tooltip. An HTML file opens in its frame and shows where it comes from, and its unread count when it reports one. A Markdown file opens in the Markdown viewer.
+- **File.** Its name on the tab, with its path in the tooltip. An HTML file opens in its frame and shows where it comes from, and its unread count when it reports one. A Markdown file opens in the Markdown viewer. Editing, find and preview tabs are in [Files in tiles](file-tiles.md).
 - **Story page.** The owning team's story page, named by its story id.
 - **Diff.** One of the story's worktrees against its base. The worktree picker and ‹ › (previous and next change) are in the bar. ⋯ holds Open in Finder and Copy path for the picked worktree. For a worktree on another machine, Copy path says "On ‹machine›" and copies that machine's path.
 - **Notes** and **Inbox.** The same Notes and Inbox as the right pane. An Inbox tile shows its own org's Inbox.

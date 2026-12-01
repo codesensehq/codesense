@@ -7325,10 +7325,14 @@ function focusOwner(key: ItemKey): void {
 /** An open from outside the store (the tiles') of `path` in `teamKey`: when a satellite holds
  *  it, focuses that window, as the guard does for a deliberate tab open, and returns true. */
 export function focusSatelliteHolding(teamKey: string, path: string): boolean {
-  if (ownerMapSize() === 0) return false;
-  if (!heldBySatellite(useViewerStore.getState(), teamKey, path)) return false;
+  if (!satelliteHolds(teamKey, path)) return false;
   focusOwner(itemKeyForTab(teamKey, { path }));
   return true;
+}
+
+/** Whether a satellite holds `path` in `teamKey`, as `focusSatelliteHolding` asks, focusing none. */
+export function satelliteHolds(teamKey: string, path: string): boolean {
+  return ownerMapSize() > 0 && heldBySatellite(useViewerStore.getState(), teamKey, path);
 }
 
 type ViewerSet = StoreApi<ViewerState>["setState"];

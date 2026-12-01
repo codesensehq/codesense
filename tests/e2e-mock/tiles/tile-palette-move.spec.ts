@@ -107,7 +107,7 @@ test("the palette moves the acting tile's tab: Move Tab to… and Split Tab Righ
   await runFromPalette(page, "Move Tab to…");
   const menu = page.locator(`[data-tile-tab-menu="${NOTES}"]`);
   await expect(menu).toBeVisible();
-  await menu.getByRole("menuitem", { name: "Move to" }).click();
+  await menu.getByRole("menuitem", { name: "Move to", exact: true }).click();
   await page
     .locator("[data-tile-move-menu]")
     .getByRole("menuitem", { name: /'s tile$/ })

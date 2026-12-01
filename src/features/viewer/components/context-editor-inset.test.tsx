@@ -469,6 +469,26 @@ describe("ContextEditorInset — exit safety (AC-5)", () => {
     expect(onExit).toHaveBeenCalledTimes(1);
   });
 
+  it("a new exit ask from outside leaves as Done does, once per ask", async () => {
+    const onExit = vi.fn();
+    const props = { filePath: PATH, scope: OWN_SCOPE, onExit, refreshKey: 0, changedPaths: null };
+    const { rerender } = render(<ContextEditorInset {...props} exitAsk={0} />);
+    const textarea = await screen.findByTestId("editor-textarea");
+    expect(onExit).not.toHaveBeenCalled();
+
+    rerender(<ContextEditorInset {...props} exitAsk={1} />);
+    expect(onExit).toHaveBeenCalledTimes(1);
+
+    fireEvent.change(textarea, { target: { value: "key: v2\n" } });
+    rerender(<ContextEditorInset {...props} exitAsk={2} />);
+    expect(screen.getByTestId("context-editor-discard-confirm")).toBeInTheDocument();
+    expect(onExit).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByTestId("context-editor-discard-confirm-no"));
+    rerender(<ContextEditorInset {...props} exitAsk={2} />);
+    expect(screen.queryByTestId("context-editor-discard-confirm")).not.toBeInTheDocument();
+  });
+
   it("exiting a clean buffer leaves immediately (no confirm)", async () => {
     const onExit = vi.fn();
     renderInset({ onExit });
