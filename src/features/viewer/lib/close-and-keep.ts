@@ -46,14 +46,15 @@ export type CloseAndKeepResult =
   | { closed: true; ended: string[] }
   | { closed: false; reason: "busyAgent"; busy: BusyAgent[] };
 
-const ENDS = new Set<SessionListRow["state"]>(["running", "idle", "needs-you"]);
+/** The states of a session that has ended or is not known to run. */
+const ENDED = new Set<SessionListRow["state"]>(["exited", "offline", "unknown"]);
 
 /** The story's agents that closing a merged workspace ends: its live sessions. */
 export function agentsClosingEnds(
   storyId: string,
   rows: readonly SessionListRow[] | null,
 ): SessionListRow[] {
-  return (rows ?? []).filter((row) => row.story === storyId && ENDS.has(row.state));
+  return (rows ?? []).filter((row) => row.story === storyId && !ENDED.has(row.state));
 }
 
 /** Whether a story's stage reads merged: done derives from the stage, never a stored flag. */

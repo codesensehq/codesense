@@ -36,7 +36,8 @@ export function storyArrangementTarget(teamKey: string, storyId: string): Layout
   return { kind: "tabGrid", workspaceKey: workspaceKey(teamKey, { id: `arrangement:${storyId}` }) };
 }
 
-const LIVE = new Set<SessionListRow["state"]>(["running", "idle", "needs-you"]);
+/** The states of a session that has ended or is not known to run. */
+const ENDED = new Set<SessionListRow["state"]>(["exited", "offline", "unknown"]);
 
 /**
  * The story's lead: of the sessions working on the story, the one no other session on the story
@@ -49,7 +50,7 @@ export function storyLead(
   const onStory = (rows ?? []).filter((row) => row.story === storyId);
   const ids = new Set(onStory.flatMap((row) => [row.handle, row.sessionId ?? ""]));
   const tops = onStory.filter((row) => !row.launchedBy || !ids.has(row.launchedBy));
-  return tops.find((row) => LIVE.has(row.state)) ?? tops[0] ?? null;
+  return tops.find((row) => !ENDED.has(row.state)) ?? tops[0] ?? null;
 }
 
 /** The lead's agent tile key, or null for a lead no agent key names (a hand-started shell). */
