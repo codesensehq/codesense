@@ -954,18 +954,18 @@ pub fn main_flush_confirmed(
 /// the next seq, keeping each entry with `items: []` (a key already returning is not added
 /// twice). A key that did not parse stays in its entry, as does a key when no seq is left.
 /// Returns how many keys moved.
-fn return_section(section: &mut ProfileSection, seq: &mut u64, skip: &[String]) -> usize {
+fn return_section(section: &mut ProfileSection, seq: &mut u64, skip: &BTreeSet<usize>) -> usize {
     let mut returning: BTreeSet<ItemKey> =
         Iterator::collect(section.returning.iter().filter_map(|r| match r {
             Slot::Read(r) => Some(r.key.clone()),
             Slot::Raw(_) => None,
         }));
     let mut moved = 0;
-    for window in &mut section.windows {
+    for (index, window) in Iterator::enumerate(section.windows.iter_mut()) {
         let Slot::Read(window) = window else {
             continue;
         };
-        if <[String]>::contains(skip, &window.label) {
+        if BTreeSet::contains(skip, &index) {
             continue;
         }
         let (keys, raw): (Vec<_>, Vec<_>) =
@@ -994,7 +994,7 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64, skip: &[String]) 
 pub fn boot_return(sink: &dyn PersistSink, principal: &Principal) -> io::Result<usize> {
     let mut moved = 0;
     update_section(sink, principal, None, |section, seq| {
-        moved = return_section(section, seq, &[]);
+        moved = return_section(section, seq, &BTreeSet::new());
         moved > 0
     })?;
     Ok(moved)
@@ -1126,7 +1126,7 @@ fn boot_locked(host: &impl WindowHost, locked: &mut Locked<'_>, tiles_on: bool) 
             seeded = labels;
             changed |= rewritten;
         } else {
-            changed |= return_section(section, &mut file.journal_seq, &[]) > 0;
+            changed |= return_section(section, &mut file.journal_seq, &BTreeSet::new()) > 0;
         }
     }
     if changed {
@@ -1146,7 +1146,8 @@ fn boot_locked(host: &impl WindowHost, locked: &mut Locked<'_>, tiles_on: bool) 
 /// and a satellite's label that is not already a window is seeded into the registry
 /// (`Locked::add_seeded_satellite`, with its items, Layout and home placement); every other
 /// entry's items go under `returning` as `boot_return` moves them, and an entry of a known
-/// kind left with no item is dropped. Returns the labels seeded, and whether the section
+/// kind left with no item is dropped. Entries are told apart by index, so a second entry with a
+/// seeded entry's label returns its items. Returns the labels seeded, and whether the section
 /// changed.
 fn seed_section(
     host: &impl WindowHost,
@@ -1155,7 +1156,8 @@ fn seed_section(
     seq: &mut u64,
 ) -> (Vec<String>, bool) {
     let mut seeded = Vec::new();
-    for window in &section.windows {
+    let mut seeded_at = BTreeSet::new();
+    for (index, window) in Iterator::enumerate(section.windows.iter()) {
         let Slot::Read(window) = window else {
             continue;
         };
@@ -1181,19 +1183,27 @@ fn seed_section(
             placement: placement_of(&window.placement),
         };
         match Locked::add_seeded_satellite(locked, host, label, seed) {
-            Ok(_) => Vec::push(&mut seeded, label.clone()),
+            Ok(_) => {
+                Vec::push(&mut seeded, label.clone());
+                BTreeSet::insert(&mut seeded_at, index);
+            }
             Err(e) => log::warn!(target: "windows", "{label} not restored: {e}"),
         }
     }
-    let moved = return_section(section, seq, &seeded);
+    let moved = return_section(section, seq, &seeded_at);
     let before = section.windows.len();
-    Vec::retain(&mut section.windows, |w| match w {
-        Slot::Read(w) => {
-            <[String]>::contains(&seeded, &w.label)
-                || window_kind(w) == PersistedKind::Unknown
-                || !Vec::is_empty(&w.items)
-        }
-        Slot::Raw(_) => true,
+    let mut index = 0;
+    Vec::retain(&mut section.windows, |w| {
+        let keep = match w {
+            Slot::Read(w) => {
+                BTreeSet::contains(&seeded_at, &index)
+                    || window_kind(w) == PersistedKind::Unknown
+                    || !Vec::is_empty(&w.items)
+            }
+            Slot::Raw(_) => true,
+        };
+        index += 1;
+        keep
     });
     let changed = moved > 0 || section.windows.len() != before;
     (seeded, changed)
@@ -4874,6 +4884,29 @@ mod restore {
         assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
         assert!(RestoredLabels::labels(&reg).is_empty());
         assert!(host.rec.timers.borrow().is_empty());
+    }
+
+    #[test]
+    fn restore_refuses_duplicate_label() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("A", &[(P1, None, &[tab("a.md")], None), (P1, None, &[tab("b.md")], None)])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+        assert_eq!(slice(&reg, P1).items, vec![tab("a.md")]);
+        assert_eq!(reg.owner(&tab("b.md")), MAIN_LABEL);
+        let file = sink.file();
+        assert_eq!(returning(&file, "A"), vec![tab("b.md")], "the second entry's items return");
+        assert_eq!(file["profiles"]["A"]["windows"].as_array().unwrap().len(), 1);
+        moves::window_ready(&host, &reg, P1).unwrap();
+        quit_write(&reg);
+        let file = sink.file();
+        assert_eq!(held(&file, "A")[P1], vec![tab("a.md")]);
+        assert_eq!(returning(&file, "A"), vec![tab("b.md")], "they survive the quit rewrite");
     }
 
     #[test]
