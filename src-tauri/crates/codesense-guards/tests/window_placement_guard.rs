@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Only `windows/placement.rs` moves, sizes or maximizes a window.
 //!
-//! - **Builders.** No `*WindowBuilder::new(..)` chain calls [`BUILDER`]: a window opens at the
-//!   size and place `placement::place` gives it, applied by `apply_placement`.
+//! - **Builders.** No `*WindowBuilder::new(..)` chain calls [`BUILDER`], and no path call
+//!   `*WindowBuilder::<name>(..)` names one: a window opens at the size and place
+//!   `placement::place` gives it, applied by `apply_placement`. [`ANY_RECEIVER`] fail with
+//!   arguments on any receiver, so a builder held in a variable is caught too.
 //! - **Setters.** No file under `src/` or a `crates/*/src/` other than [`OWNER`] calls
 //!   [`SETTERS`], as a method or a path call, unless `window_placement_allowlist.txt` lists the
 //!   file with its reason (a `tar` header's `set_size` is not a window's).
@@ -30,6 +32,10 @@ const BUILDER: [&str; 5] = [
     "maximized",
     "fullscreen",
 ];
+
+/// The [`BUILDER`] names no other type uses with arguments: they fail on any receiver. A
+/// window's `inner_size()` getter takes none.
+const ANY_RECEIVER: [&str; 3] = ["inner_size", "maximized", "fullscreen"];
 
 /// Window calls that move, size or maximize a window.
 const SETTERS: [&str; 7] = [
@@ -89,7 +95,8 @@ impl<'ast> Visit<'ast> for Scan {
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
         let name = call.method.to_string();
         let line = call.method.span().start().line;
-        if BUILDER.contains(&name.as_str()) && builder_chain(&call.receiver) {
+        let any_receiver = ANY_RECEIVER.contains(&name.as_str()) && !call.args.is_empty();
+        if any_receiver || BUILDER.contains(&name.as_str()) && builder_chain(&call.receiver) {
             self.builder.push((line, name.clone()));
         }
         if SETTERS.contains(&name.as_str()) {
@@ -100,6 +107,15 @@ impl<'ast> Visit<'ast> for Scan {
 
     fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
         if let syn::Expr::Path(path) = &*call.func {
+            let segments: Vec<_> = path.path.segments.iter().collect();
+            if let [.., owner, last] = segments[..] {
+                let name = last.ident.to_string();
+                if BUILDER.contains(&name.as_str())
+                    && owner.ident.to_string().ends_with("WindowBuilder")
+                {
+                    self.builder.push((last.ident.span().start().line, name.clone()));
+                }
+            }
             if let Some(last) = path.path.segments.last() {
                 let name = last.ident.to_string();
                 if SETTERS.contains(&name.as_str()) {
@@ -304,6 +320,23 @@ fn a_builder_with_inner_size_fails() {
     let found = seeded("windows/moves.rs", "builder_inner_size.rs", &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains(".inner_size("), "{found:?}");
+}
+
+#[test]
+fn a_builder_call_by_path_fails() {
+    let found = seeded("windows/moves.rs", "builder_ufcs.rs", &[]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found[0].contains(".inner_size("), "{found:?}");
+    assert!(found[1].contains(".position("), "{found:?}");
+}
+
+#[test]
+fn a_builder_held_in_a_variable_fails() {
+    let found = seeded("windows/moves.rs", "builder_held.rs", &[]);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains(".inner_size("), "{found:?}");
+    assert!(found[1].contains(".maximized("), "{found:?}");
+    assert!(found[2].contains(".fullscreen("), "{found:?}");
 }
 
 #[test]
