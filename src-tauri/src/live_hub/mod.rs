@@ -206,6 +206,8 @@ struct Model {
     spend_rows: Vec<serde_json::Value>,
     /// Each live handle's work item, read from the launch registry with `rows`.
     work_items: BTreeMap<String, String>,
+    /// Whether a rebuild has landed `rows`: until then the `teams` topic projects nothing.
+    sessions_landed: bool,
     /// Whether the needs-you set's last recompute published: until then it reads as an error,
     /// never as nobody waiting.
     needs_you_projected: bool,
@@ -901,7 +903,7 @@ pub fn start(app: &tauri::AppHandle) {
                 refresh_definitions(&handle).await;
             }
             if flags & TEAMS != 0 {
-                teams::refresh(&handle).await;
+                teams::refresh_and_project(&handle).await;
             }
             if flags & REBUILD != 0 {
                 if let Err(e) = rebuild(&handle, cause).await {
@@ -1889,6 +1891,7 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         model.agent_definitions.sessions(&rows);
         model.work_items = work_items;
         model.rows = rows;
+        model.sessions_landed = true;
         model.active_team = active.clone();
         model.agent_ready = durable_ready
             && viewer["workspaces"].is_object()
@@ -1907,17 +1910,11 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
         deltas.extend(project_agent_views(&mut model)?);
         let Model {
             agent_definitions,
-            teams,
-            rows,
-            work_items,
             projections,
             ..
         } = &mut *model;
         deltas.extend(agent_definitions.project(projections)?);
-        let sessions = crate::mcp::team_registry_tools::sessions_from_rows(rows, |handle| {
-            work_items.get(handle).cloned()
-        });
-        deltas.extend(teams::Registry::project(teams, projections, &sessions)?);
+        deltas.extend(teams::project_teams(&mut model)?);
         deltas
     };
     // Committed revisions must reach subscribers even when best-effort cleanup fails.

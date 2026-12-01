@@ -4,8 +4,9 @@
 //! `all`. The hub re-reads the declarations when a team's `config/team.yaml` ([`note_path`])
 //! or the org's `teams.yml` ([`registry_file_handler`]) changes, by edit or pull, and when a
 //! lead is saved or archived or an org's membership changes (`teams_event`), and projects the
-//! rows on each rebuild, so a lead that starts or ends shows with no re-read. An unchanged set
-//! publishes nothing.
+//! rows on each rebuild, so a lead that starts or ends shows with no re-read. A re-read
+//! publishes on its own, so a failed rebuild after it still delivers the new rows. An
+//! unchanged set publishes nothing.
 
 use std::path::Path;
 
@@ -57,6 +58,23 @@ impl Registry {
         };
         TopicRegistry::replace(projections, TOPIC, rows(entries, sessions), None)
     }
+}
+
+/// The topic's deltas from the last read and the hub's sessions, each with the work item the
+/// launch registry gave its handle. Called under the `model` lock; the caller publishes the
+/// deltas after releasing it.
+pub(super) fn project_teams(model: &mut super::Model) -> Result<Vec<Delta>, String> {
+    let super::Model {
+        teams,
+        rows,
+        work_items,
+        projections,
+        ..
+    } = model;
+    let sessions = crate::mcp::team_registry_tools::sessions_from_rows(rows, |handle| {
+        work_items.get(handle).cloned()
+    });
+    teams.project(projections, &sessions)
 }
 
 /// The topic's rows: each team's `agent_team_list` row with an `id`, in its team's view.
@@ -114,7 +132,7 @@ pub(crate) fn registry_file_handler<R: tauri::Runtime>(
 
 /// Read every synced team, as the human sees them, into the hub. A failed read keeps the
 /// last one; a read that a profile switch overtook is dropped.
-pub(super) async fn refresh<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+async fn refresh<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     let Ok((home, user_id)) = crate::commands::route_to_context::resolve_ambient(app).await else {
         return;
     };
@@ -132,6 +150,25 @@ pub(super) async fn refresh<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
     }
     match read {
         Ok(entries) => hub.model.lock().unwrap().teams.set(principal, entries),
+        Err(error) => log::warn!(target: "live_hub", "teams: {error}"),
+    }
+}
+
+/// Re-read the registry and publish the topic from the hub's current sessions, so the read
+/// reaches subscribers even when the rebuild after it fails. Nothing projects before a
+/// rebuild has landed sessions: until then every lead would read as not running.
+pub(super) async fn refresh_and_project<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    refresh(app).await;
+    let hub = app.state::<super::LiveHub>();
+    let deltas = {
+        let mut model = hub.model.lock().unwrap();
+        if !model.sessions_landed {
+            return;
+        }
+        project_teams(&mut model)
+    };
+    match deltas {
+        Ok(deltas) => super::publish(app, deltas),
         Err(error) => log::warn!(target: "live_hub", "teams: {error}"),
     }
 }
