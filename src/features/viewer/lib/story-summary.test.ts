@@ -53,7 +53,17 @@ describe("storySummary", () => {
       stage: null,
       purpose: null,
       nextStep: null,
+      tasks: [],
     });
+  });
+
+  it("reads every task with its tick and depth, without its AC list", () => {
+    expect(storySummary(STORY).tasks).toEqual([
+      { text: "1. Failing tests first", done: true, depth: 0 },
+      { text: "1.1 Kit tests", done: true, depth: 1 },
+      { text: "1.2 Component tests per kind", done: false, depth: 1 },
+      { text: "2. The forms", done: false, depth: 0 },
+    ]);
   });
 
   it("has no next step when every task is ticked", () => {

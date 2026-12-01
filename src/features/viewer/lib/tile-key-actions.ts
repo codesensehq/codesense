@@ -407,10 +407,11 @@ const TILE_FILE = /\.(html?|md|markdown)$/i;
  * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
  * Markdown file in that team's content, showing the team's file. A private file that replaces
  * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
- * (`tile-private-override.ts`), unless another window holds the team file. A tile that is editing keeps the file it edits and is only
- * focused. `preview` opens it as a preview tab (`openKeyInTiles`). False with the flag off and
- * for any other file, a private one included, so today's open runs. The override is noted only
- * once the file is in the tiles: when every tile is full nothing is.
+ * (`tile-private-override.ts`), unless another window holds the team file. A tile that is
+ * editing keeps the file it edits and is only focused. `preview` opens it as a preview tab
+ * (`openKeyInTiles`). False with the flag off and for any other file, a private one included, so
+ * today's open runs. The override is noted only once the file is in the tiles: when every tile is
+ * full nothing is.
  */
 export function openFileInTiles(
   teamKey: string,
@@ -573,6 +574,26 @@ export function closeTabInTiles(teamKey: string, cell: string, key: string): boo
   const scope = scopeOf(teamKey);
   if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
   void closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
+  return true;
+}
+
+/** Whether `key` is open in a tile of `teamKey`'s tiles. */
+export function isKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  const { tree, cells } = scope.layout;
+  return leafWorkspaceIds(tree).some((leaf) => tabsOf(cells, leaf).keys.includes(key));
+}
+
+/** Closes `key` wherever it is in `teamKey`'s tiles, after the same close checks as ⌘W. False
+ *  when no tile holds it. */
+export function closeKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  const { tree, cells } = scope.layout;
+  const cell = leafWorkspaceIds(tree).find((leaf) => tabsOf(cells, leaf).keys.includes(key));
+  if (!cell) return false;
+  void closeTabOf(scope, cell, key);
   return true;
 }
 

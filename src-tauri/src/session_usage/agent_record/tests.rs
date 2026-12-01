@@ -19,6 +19,7 @@ fn launched(dir: &Path, cli: AgentCli, handle: &str, model: &str, run: Option<&s
     record.model = Some(model.into());
     record.run_id = run.map(str::to_owned);
     record.worktree = Some(format!("/work/{handle}"));
+    record.work_item = Some("wi_00000000000000a1".into());
     store.write_session_record(&record).unwrap();
     let mut call = event(
         &format!("e-{handle}"),
@@ -73,6 +74,7 @@ fn claude_codex_and_opencode_records_equal_session_usage() {
         assert_eq!(record["firstAtMs"], row.first_at_ms);
         assert_eq!(record["lastAtMs"], row.last_at_ms);
         assert_eq!(record["worktree"], format!("/work/{handle}"));
+        assert_eq!(record["workItem"], "wi_00000000000000a1");
         // No story: no story link and an honest reason, not an empty panel.
         assert_eq!(record["story"], Value::Null);
         assert_eq!(record["files"], json!([]));

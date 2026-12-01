@@ -23,6 +23,7 @@ import { clientBootId } from "@/shared/lib/terminal-layout";
 import { REMOTE_TERMINAL_REVEAL_EVENT, type RemoteTerminalRevealPayload } from "@/tauri/events";
 import { workspaceKey } from "@/shared/lib/workspace-key";
 import { machineWorkspace } from "@/features/machines/stores/machine-projection-selectors";
+import { keepWorkspaceClosedInApp } from "@/features/viewer/lib/story-workspace-app";
 import { type RetiredWorkspace, retiredWorkspaceIds } from "./retired-workspace";
 
 /** The tab an MCP reveal names, revalidated against the authorized projection:
@@ -323,8 +324,16 @@ export function useMcpActions() {
       },
     );
 
+    // close_workspace {keepSessions:true}: the row closes and its sessions keep running.
+    const unlistenKept = listenScoped<RetiredWorkspace>(
+      "mcp:workspace-close-keep",
+      "main-only",
+      (event) => void keepWorkspaceClosedInApp(event.payload),
+    );
+
     return () => {
       unlisten.then(safeUnlisten).catch(() => {});
+      unlistenKept.then(safeUnlisten).catch(() => {});
     };
   }, []);
 }

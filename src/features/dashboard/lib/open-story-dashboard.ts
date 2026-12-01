@@ -1,8 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { toast } from "sonner";
 
+import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
 import type { ActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
 import { parseTeamKey } from "@/shared/lib/team-key";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { parseStoryIdFromFrontmatter } from "@/shared/lib/worktree/resolve";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org } from "@/shared/types/domain";
@@ -27,6 +30,8 @@ export interface StoryDashboardDeps {
   open: (path: string) => void;
   /** Tell the person why nothing, or not the page, opened. */
   tell: (message: string) => void;
+  /** With tiles on, opens the story workspace of story file `path`; false when it did not. */
+  openStoryWorkspace?: (path: string) => Promise<boolean>;
 }
 
 /**
@@ -52,6 +57,7 @@ export async function openStoryDashboard(deps: StoryDashboardDeps): Promise<void
     deps.tell(NO_STORY_IN_FOCUS);
     return;
   }
+  if (deps.openStoryWorkspace && (await deps.openStoryWorkspace(file))) return;
   deps.open(file);
   // A shell is its own page; an md draws the team's story page, or says it has none.
   const team = parseTeamKey(deps.teamKey);
@@ -73,5 +79,10 @@ export function liveStoryDashboardDeps({
     read: readFile,
     open: (path) => store.openStoryDocForTeam(teamKey, path),
     tell: (message) => void toast.info(message),
+    openStoryWorkspace: async (path) => {
+      if (!(await tilesEnabled()) || !path.toLowerCase().endsWith(".md")) return false;
+      const storyId = parseStoryIdFromFrontmatter(await readFile(path).catch(() => ""));
+      return !!storyId && !!(await openStoryWorkspaceInApp(storyId));
+    },
   };
 }

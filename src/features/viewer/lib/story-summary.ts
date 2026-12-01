@@ -2,7 +2,8 @@
 /**
  * What a story page's small forms show, read from its markdown: the title and stage from the
  * front matter (the title falls back to the first heading), the Purpose section, and the next
- * step, which is the first unticked task under `## Tasks / Subtasks` without its AC list.
+ * step, which is the first unticked task under `## Tasks / Subtasks` without its AC list, and
+ * every task there with its tick and depth.
  */
 
 export interface StorySummary {
@@ -10,6 +11,14 @@ export interface StorySummary {
   stage: string | null;
   purpose: string | null;
   nextStep: string | null;
+  tasks: StoryTask[];
+}
+
+/** A task line under `## Tasks / Subtasks`, its AC list dropped; depth 0 is a top-level task. */
+export interface StoryTask {
+  text: string;
+  done: boolean;
+  depth: number;
 }
 
 const FRONT_MATTER = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/;
@@ -24,6 +33,7 @@ export function storySummary(text: string): StorySummary {
     stage: fields.get("status") || null,
     purpose: paragraphs(section(body, "Purpose")),
     nextStep: nextStepOf(section(body, "Tasks / Subtasks")),
+    tasks: tasksOf(section(body, "Tasks / Subtasks")),
   };
 }
 
@@ -81,8 +91,25 @@ function paragraphs(text: string | null): string | null {
   return blocks.length ? blocks.join("\n\n") : null;
 }
 
+const withoutAcs = (text: string) => text.replace(/\s*\(AC:[^)]*\)\s*$/, "").trim();
+
 function nextStepOf(tasks: string | null): string | null {
   if (tasks === null) return null;
   const open = /^\s*[-*]\s+\[ \]\s+(.+)$/m.exec(tasks)?.[1];
-  return open ? open.replace(/\s*\(AC:[^)]*\)\s*$/, "").trim() : null;
+  return open ? withoutAcs(open) : null;
+}
+
+function tasksOf(tasks: string | null): StoryTask[] {
+  if (tasks === null) return [];
+  const out: StoryTask[] = [];
+  const indents: number[] = [];
+  for (const line of tasks.split("\n")) {
+    const m = /^(\s*)[-*]\s+\[([ xX])\]\s+(.+)$/.exec(line);
+    if (!m) continue;
+    const indent = m[1].length;
+    while (indents.length && indents[indents.length - 1] >= indent) indents.pop();
+    out.push({ text: withoutAcs(m[3]), done: m[2] !== " ", depth: indents.length });
+    indents.push(indent);
+  }
+  return out;
 }
