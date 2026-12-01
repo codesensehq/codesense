@@ -76,7 +76,8 @@ export type SignalDoneOutcome = (typeof SIGNAL_DONE_OUTCOMES)[number];
 
 /** Tier-1 — the agent DECLARED its state (authoritative). */
 export type ExplicitSignal =
-  | { kind: "claude-hook"; event: ClaudeHookEvent }
+  /** `tool` is the tool a `PermissionRequest` asks to run, when its hook named it. */
+  | { kind: "claude-hook"; event: ClaudeHookEvent; tool?: string }
   | { kind: "signal-done"; outcome: SignalDoneOutcome }
   /** A blocking `ask_user` elicitation is open. */
   | { kind: "ask-user" }
@@ -440,14 +441,27 @@ export function hookClearsPermission(event: ClaudeHookEvent): boolean {
   return event !== "PreToolUse";
 }
 
-/** True while a hook approval is open in the record, in `t1` or beneath an ask. */
+/** Whether `signal` is the approval of an `ask_user` call itself, which its ask answers. */
+function isAskOwnApproval(signal: ExplicitSignal): boolean {
+  return (
+    signal.kind === "claude-hook" &&
+    signal.event === "PermissionRequest" &&
+    signal.tool?.endsWith("__ask_user") === true
+  );
+}
+
+/**
+ * True while a hook approval is open in the record, in `t1` or beneath an ask. The approval of
+ * the `ask_user` call itself is not one: the ask it raises is that same need.
+ */
 function approvalOpen(rec: SessionAgentRecord): boolean {
   if (rec.approvalBeneathAsk === true) return true;
   const signal = rec.t1?.signal;
   return (
     rec.state === "needs-permission" &&
     signal?.kind === "claude-hook" &&
-    signal.event === "PermissionRequest"
+    signal.event === "PermissionRequest" &&
+    !isAskOwnApproval(signal)
   );
 }
 
@@ -629,6 +643,10 @@ export function advanceSessionAgent(
     input.signal.kind === "claude-hook" &&
     !hookClearsPermission(input.signal.event)
   ) {
+    return { ...prev, openTools };
+  }
+  // The ask_user call's own approval arriving after its ask: the ask already holds that need.
+  if (input.tier === 1 && isAskOwnApproval(input.signal) && prev?.t1?.signal.kind === "ask-user") {
     return { ...prev, openTools };
   }
   if (
