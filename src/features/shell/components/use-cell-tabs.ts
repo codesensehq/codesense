@@ -17,6 +17,7 @@ import type { DocBadge } from "@/features/dashboard/components/html-viewer";
 import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
 import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
+import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview";
 import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
 import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import {
@@ -81,6 +82,7 @@ export function useCellTabs(teamKey: string | null): {
   const [badges, setBadges] = useState(NO_BADGES);
   const dirtyFiles = useDirtyTileFiles();
   const privateShown = usePrivateShownTiles();
+  const previews = useTilePreviews();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
   // sessions those tabs run, then their labels, so a change to any other session, or to the
@@ -123,9 +125,9 @@ export function useCellTabs(teamKey: string | null): {
           badge: badges.get(key) ?? null,
         });
         const label = labels[key];
-        if (privateShown.has(key))
-          return { ...withPrivateOverride(face), dirty: dirtyFiles.has(key) };
-        if (!label || label === face.name) return { ...face, dirty: dirtyFiles.has(key) };
+        const file = { dirty: dirtyFiles.has(key), preview: isPreviewIn(cells, previews, key) };
+        if (privateShown.has(key)) return { ...withPrivateOverride(face), ...file };
+        if (!label || label === face.name) return { ...face, ...file };
         // A renamed agent keeps its own name in the tooltip.
         const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
         return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
@@ -174,6 +176,7 @@ export function useCellTabs(teamKey: string | null): {
       badges,
       dirtyFiles,
       privateShown,
+      previews,
       labels,
       orgSlug,
       teamName,

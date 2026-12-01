@@ -580,18 +580,20 @@ describe("team content with no source repository", () => {
       return (await screen.findAllByText("team-handbook"))[0];
     };
 
-    it("from a nav click", async () => {
+    it("from a nav click, as a preview", async () => {
       const row = await renderView();
       tiles.openFileInTiles.mockReturnValue(true);
       fireEvent.click(row);
-      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook, undefined);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook, undefined, {
+        preview: true,
+      });
       expect(shown()).toBeUndefined();
       tiles.openFileInTiles.mockReturnValue(false);
       fireEvent.click(row);
       await waitFor(() => expect(shown()).toBe(handbook));
     });
 
-    it("from a nav double-click", async () => {
+    it("from a nav double-click, to keep", async () => {
       const row = await renderView();
       tiles.openFileInTiles.mockReturnValue(true);
       fireEvent.doubleClick(row);

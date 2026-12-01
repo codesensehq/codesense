@@ -845,12 +845,14 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       filePath: string,
       options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
     ) => {
-      // With tiles on, a person's open lands in the tiles; an anchor or an open they didn't ask
-      // for stays in the viewer.
+      // With tiles on, a person's open lands in the tiles, a preview as it is here; an anchor or
+      // an open they didn't ask for stays in the viewer.
       if (
         !options?.hash &&
         !options?.keepLayout &&
-        openFileInTiles(teamKey, filePath, privateFiles.get(filePath))
+        openFileInTiles(teamKey, filePath, privateFiles.get(filePath), {
+          preview: !options?.openInNewTab,
+        })
       )
         return;
       const store = useViewerStore.getState();

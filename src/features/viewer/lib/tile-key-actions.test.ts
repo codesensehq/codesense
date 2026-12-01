@@ -93,6 +93,7 @@ import {
   stepFocusedTab,
 } from "./tile-key-actions";
 import { setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
+import { isPreviewIn, resetTilePreviewsForTests, tilePreviews } from "./tile-preview";
 import { resetTilePrivateOverridesForTests, tilePrivateOverrideOf } from "./tile-private-override";
 
 installTerminalLayoutHarness();
@@ -196,6 +197,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  resetTilePreviewsForTests();
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
 });
@@ -775,6 +777,61 @@ describe("content opened with the tiles on", () => {
     expect(status.post).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Every tile is full. Close a tab to open spec.md." }),
     );
+  });
+});
+
+describe("a preview opened with the tiles on", () => {
+  const preview = (key: string) => isPreviewIn(cells(), tilePreviews(), key);
+
+  it("opens as the focused tile's preview, and the next preview replaces it there", () => {
+    seed();
+    expect(openKeyInTiles(TEAM, SPEC, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, SPEC], active: SPEC });
+    expect(preview(SPEC)).toBe(true);
+    const next = "doc:acme:default/other.md";
+    expect(openKeyInTiles(TEAM, next, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, next], active: next });
+    expect(preview(next)).toBe(true);
+    expect(tilePreviews().has(SPEC)).toBe(false);
+  });
+
+  it("replaces only the focused tile's preview", () => {
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    useTileFocus.getState().focusTile(TEAM, PLAN);
+    const next = "doc:acme:default/other.md";
+    openKeyInTiles(TEAM, next, { preview: true });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES, SPEC]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, next], active: next });
+    expect([preview(SPEC), preview(next)]).toEqual([true, true]);
+  });
+
+  it("focuses a file already open as it is: a pinned tab stays pinned", () => {
+    seed(TREE, PLAN);
+    expect(openKeyInTiles(TEAM, NOTES, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(focused()).toBe(BOARD);
+    expect(preview(NOTES)).toBe(false);
+  });
+
+  it("is pinned by an open to keep, a move to another tile and an edit", () => {
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(preview(SPEC)).toBe(false);
+
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    expect(moveFocusedTabToward("right")).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain(SPEC);
+    expect(preview(SPEC)).toBe(false);
+
+    resetTilePreviewsForTests();
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    setTileFileEditing(SPEC, true);
+    expect(preview(SPEC)).toBe(false);
+    setTileFileEditing(SPEC, false);
   });
 });
 

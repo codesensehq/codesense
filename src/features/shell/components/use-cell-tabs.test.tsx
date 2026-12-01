@@ -34,6 +34,11 @@ import {
   setTileFileDirty,
 } from "@/features/viewer/lib/tile-dirty-guard";
 import {
+  pinTilePreview,
+  resetTilePreviewsForTests,
+  setTilePreview,
+} from "@/features/viewer/lib/tile-preview";
+import {
   resetTilePrivateOverridesForTests,
   setTilePrivateOverride,
   showTilePrivateVersion,
@@ -82,6 +87,7 @@ beforeEach(() => {
     .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT, NOTES], active: SHELL }]]));
   resetTileDirtyForTests();
   resetTilePrivateOverridesForTests();
+  resetTilePreviewsForTests();
   asker.confirmEnd.mockReset().mockResolvedValue(false);
 });
 
@@ -182,5 +188,22 @@ describe("a file tab's private override in the cell tabs", () => {
     expect(face.fullName).toContain("Private override");
     act(() => showTilePrivateVersion(NOTES, false));
     expect(hook.result.current.view.describe(NOTES).chip).toBeUndefined();
+  });
+});
+
+describe("a file tab's preview in the cell tabs", () => {
+  it("is a preview while it is in the cell it opened in, until it is pinned", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
+    act(() => setTilePreview(NOTES, BOARD));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(true);
+    act(() => pinTilePreview(NOTES));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
+  });
+
+  it("is pinned once its tab is in another cell", () => {
+    const { hook } = mount();
+    act(() => setTilePreview(NOTES, "elsewhere"));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
   });
 });

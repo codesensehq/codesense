@@ -60,6 +60,7 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { isTileFileEditing } from "./tile-file-edit";
+import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from "./tile-preview";
 import {
   setTilePrivateOverride,
   showTilePrivateVersion,
@@ -301,8 +302,15 @@ export function tileNameOf(teamKey: string, key: string): string {
  * first with room, never in a workspace, and records once for layout undo. Keyboard focus goes to
  * it. When every tile is full the status line says so. False with the flag off, no tile on screen
  * or a tree of workspaces alone, so today's open runs.
+ *
+ * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
+ * focused tile's preview when it has one (`tile-preview.ts`); any other open of a preview pins it.
  */
-export function openKeyInTiles(teamKey: string, key: string): boolean {
+export function openKeyInTiles(
+  teamKey: string,
+  key: string,
+  { preview = false }: { preview?: boolean } = {},
+): boolean {
   const scope = scopeOf(teamKey);
   if (!scope) return false;
   const { layout, workspaces } = scope;
@@ -310,16 +318,45 @@ export function openKeyInTiles(teamKey: string, key: string): boolean {
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
   // The last tile that takes tabs: a workspace focused since is passed over.
   const lastFocused = recent.find((c) => leaves.includes(c) && !workspaces.has(c)) ?? null;
-  const placed = placeKey(layout, key, { focused: focusedTile(scope), lastFocused }, workspaces);
+  const focus = { focused: focusedTile(scope), lastFocused };
+  const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
+  const asPreview = preview && !open;
+  const placed: { layout: TileLayout; cell: string; replaced?: string | null } | null =
+    asPreview && leaves.length > 0
+      ? previewPlacement(layout, key, focus, workspaces)
+      : placeKey(layout, key, focus, workspaces);
   if (!placed) {
     const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
     postStatusLine({ kind: "info", text });
     return true;
   }
-  const open = leaves.some((cell) => tabsOf(layout.cells, cell).keys.includes(key));
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
+  if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
+  else if (!preview) pinTilePreview(key);
   focusCell({ ...scope, layout: placed.layout }, placed.cell);
   return true;
+}
+
+/** Where a preview open of `key` lands in `layout`, as `placeKey` tries cells: the focused tile,
+ *  the one focused last, then the rest, never a workspace. */
+function previewPlacement(
+  layout: TileLayout,
+  key: string,
+  focus: { focused: string | null; lastFocused: string | null },
+  workspaces: ReadonlySet<string>,
+): { layout: TileLayout; cell: string; replaced: string | null } | null {
+  const leaves = leafWorkspaceIds(layout.tree);
+  const order = [focus.focused, focus.lastFocused, ...leaves].filter(
+    (c, i, all): c is string =>
+      !!c && leaves.includes(c) && !workspaces.has(c) && all.indexOf(c) === i,
+  );
+  const placed = placePreviewKey(layout.cells, tilePreviews(), key, order);
+  if (!placed) return null;
+  return {
+    layout: { ...layout, cells: placed.cells },
+    cell: placed.cell,
+    replaced: placed.replaced,
+  };
 }
 
 /** A tile shows an HTML or Markdown file of its team's content; any other file opens as today. */
@@ -330,12 +367,14 @@ const TILE_FILE = /\.(html?|md|markdown)$/i;
  * Markdown file in that team's content, showing the team's file. A private file that replaces
  * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
  * (`tile-private-override.ts`). A tile that is editing keeps the file it edits and is only
- * focused. False for any other file, a private one included, so today's open runs.
+ * focused. `preview` opens it as a preview tab (`openKeyInTiles`). False for any other file, a
+ * private one included, so today's open runs.
  */
 export function openFileInTiles(
   teamKey: string,
   filePath: string,
   scratch?: { replacesTeam: boolean },
+  options?: { preview?: boolean },
 ): boolean {
   const mine = privateFile(filePath);
   const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
@@ -349,7 +388,7 @@ export function openFileInTiles(
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
     else showTilePrivateVersion(key, false);
   }
-  if (openKeyInTiles(teamKey, key)) return true;
+  if (openKeyInTiles(teamKey, key, options)) return true;
   setTilePrivateOverride(key, before);
   return false;
 }
