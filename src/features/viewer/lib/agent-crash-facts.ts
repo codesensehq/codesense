@@ -8,12 +8,13 @@
  * known, as the ended bar's Relaunch does; otherwise it opens the launch sheet filled in from the
  * ended run, as the ended placeholder's Resume does.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { toast } from "sonner";
 import { useShallow } from "zustand/react/shallow";
 
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { loadSessionInbox } from "@/features/inbox/api";
+import { useInboxRead } from "@/features/inbox/hooks/use-inbox-read";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { relaunchAgentInLiveShell } from "@/shared/lib/agent-session-launcher";
 import { buildTeamKey } from "@/shared/lib/team-key";
@@ -75,23 +76,18 @@ export interface AgentCrashFacts {
 
 const nameOfHandle = (handle: string) => handle.split("/").pop() || handle;
 
-/** When the crash notice reached `lead`, read once per crash from its inbox. */
-function useToldAt(lead: string | null, session: string, sinceMs: number | null): number | null {
-  const [told, setTold] = useState<{ key: string; at: number | null } | null>(null);
-  const key = `${lead}\n${session}\n${sinceMs}`;
-  useEffect(() => {
-    if (!lead) return;
-    let live = true;
-    loadSessionInbox(lead)
-      .then(({ dto }) => {
-        if (live) setTold({ key, at: crashNoticeTime(dto.messages, { lead, session, sinceMs }) });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [key, lead, session, sinceMs]);
-  return told?.key === key ? told.at : null;
+/** When the crash notice reached `lead`, read from its inbox and read again as it changes: the
+ *  notice is often sent after the tile first shows the crash. */
+export function useCrashToldAt(
+  lead: string | null,
+  session: string,
+  sinceMs: number | null,
+): number | null {
+  const { data } = useInboxRead(lead, loadSessionInbox);
+  return useMemo(
+    () => (lead && data ? crashNoticeTime(data.messages, { lead, session, sinceMs }) : null),
+    [data, lead, session, sinceMs],
+  );
 }
 
 /** The crash facts of the agent `tileKey` names, running (or last run) as `sessionId`. */
@@ -116,7 +112,7 @@ export function useAgentCrashFacts(tileKey: string, sessionId: string): AgentCra
   const launch = useAgentStateStore((s) => s.launchBySession[sessionId]);
   const lastLines = useTerminalLastLines(sessionId || null);
   const sinceMs = row?.statusSinceMs ?? null;
-  const toldAtMs = useToldAt(leadHandle ?? null, sessionId, sinceMs);
+  const toldAtMs = useCrashToldAt(leadHandle ?? null, sessionId, sinceMs);
 
   const agent = listed.name ?? row?.displayName ?? launch?.agent ?? nameOfHandle(handle);
   const how = exit ?? layoutExit ?? null;
