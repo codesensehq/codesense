@@ -630,3 +630,42 @@ fn with_the_flag_off_a_rename_reads_and_writes_nothing() {
     );
     assert_eq!(snapshot(home.path()), before);
 }
+
+/// The team rule reads only the part under the org's folder: a folder whose own path holds the
+/// old team name and a team folder is never rewritten, and a path outside the folder is left.
+#[test]
+fn a_team_rename_reads_path_refs_only_under_the_orgs_folder() {
+    let rewrite = RefRewrite::Team {
+        org: ORG.into(),
+        org_root: PathBuf::from("/srv/old/content/acme"),
+        old: "old".into(),
+        new: "new".into(),
+    };
+    let rows: [(&str, Option<&str>); 4] = [
+        (
+            "generic:/srv/old/content/acme/old/repos/app",
+            Some("generic:/srv/old/content/acme/new/repos/app"),
+        ),
+        ("generic:/srv/old/content/acme/other/content/a", None),
+        ("generic:/srv/old/content/acme-2/old/content/a", None),
+        ("integration:/srv/old/content/b", None),
+    ];
+    for (leaf, want) in rows {
+        assert_eq!(rewrite_ref(leaf, &rewrite).as_deref(), want, "{leaf}");
+    }
+}
+
+/// A rename that rewrote pins tells every window, naming the org, so each reloads its pins.
+#[test]
+fn a_pins_rewrite_is_published_with_its_org() {
+    let app = tauri::test::mock_app();
+    let (send, receive) = std::sync::mpsc::channel();
+    tauri::Listener::listen(app.handle(), PINS_CHANGED_EVENT, move |e| {
+        let _ = send.send(serde_json::from_str::<serde_json::Value>(e.payload()).unwrap());
+    });
+    publish_pins(app.handle(), ORG);
+    let payload = receive
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(payload, serde_json::json!({ "org": ORG }));
+}

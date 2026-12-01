@@ -1394,7 +1394,11 @@ pub async fn move_content_file<R: tauri::Runtime>(
         Ok(crate::install::story_linker::StructuralChange::Rename { from, to, is_dir })
     })
     .await?;
-    crate::groups::rewrite_refs::follow_move(&follow_app, moved.0, moved.1).await;
+    if let Some((from, to)) =
+        crate::groups::rewrite_refs::active_org_ends(&follow_app, moved.0, moved.1)
+    {
+        crate::groups::rewrite_refs::follow_move(&follow_app, from, to).await;
+    }
     Ok(())
 }
 

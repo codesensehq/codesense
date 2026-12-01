@@ -45,6 +45,7 @@ use crate::commands::content_engine::DestPrecondition;
 use crate::content_engine::{content_layer_root, is_safe_logical_name, LayerId, ResolverContext};
 use crate::context_repo::scratch_space;
 use crate::domain::{Principal, SourceRepoSlug};
+use crate::groups::rewrite_refs::{moved_end, MovedEnd};
 
 use super::async_helpers::await_blocking;
 use super::paths::codesense_home_dir;
@@ -204,30 +205,55 @@ fn ends_to_follow(
     active_org: Option<&str>,
     params: &MoveBetweenContextsParams,
     outcome: &MoveBetweenContextsOutcome,
-) -> Option<(PathBuf, PathBuf)> {
+) -> Option<(MovedEnd, MovedEnd)> {
     if *outcome != MoveBetweenContextsOutcome::Moved {
         return None;
     }
     moved_ends(home, active_org, params)
 }
 
-/// Where a move's item was and where it went, as absolute paths, or `None` when either context
-/// has no backing path.
+/// Where a move's item was and where it went, each in the org its endpoint names, or `None`
+/// when either context has no backing path or names no org (the all-orgs scratch folder).
 fn moved_ends(
     home: &Path,
     active_org: Option<&str>,
     params: &MoveBetweenContextsParams,
-) -> Option<(PathBuf, PathBuf)> {
+) -> Option<(MovedEnd, MovedEnd)> {
     let to_logical = Option::unwrap_or(
         Option::as_deref(&params.to_logical_name),
         &params.logical_name,
     );
+    let principal = Principal::from(params.user_id);
     let from = resolve_endpoint_root(home, params.user_id, active_org, &params.from)?;
     let to = resolve_endpoint_root(home, params.user_id, active_org, &params.to)?;
     Some((
-        Path::join(&from, &params.logical_name),
-        Path::join(&to, to_logical),
+        moved_end(
+            home,
+            &principal,
+            endpoint_org(active_org, &params.from)?,
+            Path::join(&from, &params.logical_name),
+        )?,
+        moved_end(
+            home,
+            &principal,
+            endpoint_org(active_org, &params.to)?,
+            Path::join(&to, to_logical),
+        )?,
     ))
+}
+
+/// The org `endpoint` names, as its path is resolved: a team's, a scratch space's own or the
+/// active org, and none for the all-orgs scratch folder.
+fn endpoint_org<'a>(active_org: Option<&'a str>, endpoint: &'a ContextEndpoint) -> Option<&'a str> {
+    match endpoint {
+        ContextEndpoint::TeamAll { org_slug, .. } | ContextEndpoint::TeamRepo { org_slug, .. } => {
+            Some(String::as_str(org_slug))
+        }
+        ContextEndpoint::Personal { org_slug } => {
+            Option::or(Option::as_deref(org_slug), active_org)
+        }
+        ContextEndpoint::ScratchAllOrgs => None,
+    }
 }
 
 /// Who is sharing, and today's date: what a file that leaves the scratch space
@@ -1031,9 +1057,16 @@ mod tests {
         );
         moved.to_logical_name = Some("b.md".to_string());
 
+        let ends = ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved)
+            .map(|(from, to)| (from.path, from.org, to.path, to.org));
         assert_eq!(
-            ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved),
-            Some((team.join("docs/a.md"), other.join("b.md")))
+            ends,
+            Some((
+                team.join("docs/a.md"),
+                ORG.to_string(),
+                other.join("b.md"),
+                "acme/other".to_string()
+            ))
         );
         for outcome in [
             MoveBetweenContextsOutcome::Copied,
@@ -1049,6 +1082,47 @@ mod tests {
                 "{outcome:?}"
             );
         }
+    }
+
+    /// A move names its org from the endpoint it was resolved by, never from the repo's own
+    /// `org.yml`: a repo whose slug names another org rewrites no ref of that org.
+    #[test]
+    fn a_moves_org_is_its_endpoints_never_the_repos_org_yml() {
+        let tmp = tempdir().unwrap();
+        let home = tmp.path();
+        sync_org(home, ORG);
+        sync_org(home, "acme/other");
+        let other_root =
+            crate::context_repo::path_to_org_root(home, &Principal::from(UID), "acme/other")
+                .unwrap();
+        // A member of acme/other points its slug at acme/repo.
+        std::fs::write(
+            other_root.join("org.yml"),
+            format!("slug: {ORG}\ndisplay_name: Test\ncreated_at: \"2026-01-01T00:00:00Z\"\n"),
+        )
+        .unwrap();
+        let mut moved = params(
+            team_all("acme/other", "default"),
+            team_all("acme/other", "default"),
+            "docs/a.md",
+        );
+        moved.to_logical_name = Some("b.md".to_string());
+
+        let (from, to) =
+            ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved).unwrap();
+        for end in [&from, &to] {
+            let place = crate::groups::rewrite_refs::place_of(end).unwrap();
+            assert_eq!(place.org, "acme/other");
+        }
+        // Named in acme/repo, a path in acme/other's checkout has no place.
+        let repo_root =
+            crate::context_repo::path_to_org_root(home, &Principal::from(UID), ORG).unwrap();
+        let misnamed = MovedEnd {
+            path: from.path.clone(),
+            org: ORG.to_string(),
+            org_root: repo_root,
+        };
+        assert_eq!(crate::groups::rewrite_refs::place_of(&misnamed), None);
     }
 
     #[test]

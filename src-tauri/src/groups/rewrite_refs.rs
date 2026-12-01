@@ -23,6 +23,10 @@ use std::path::{Path, PathBuf};
 use super::store::{GroupStore, StoreError, Writer, UNREADABLE};
 use crate::windows::item_key::rewrite_team_segment;
 
+/// Sent with `{org}` once a rename rewrote that org's window pins
+/// (`WINDOW_PINS_CHANGED_EVENT` in `src/tauri/events.ts`).
+pub(crate) const PINS_CHANGED_EVENT: &str = "window-pins-changed";
+
 /// The system writer a rewrite is recorded as.
 const REWRITE_KIND: &str = "rewrite_refs";
 
@@ -112,25 +116,29 @@ pub fn rewrite_ref(leaf: &str, rewrite: &RefRewrite) -> Option<String> {
                 let Some(path) = str::strip_prefix(leaf, prefix) else {
                     continue;
                 };
-                if !is_under(path, org_root) {
-                    return None;
-                }
-                let moved = rewrite_team_segment(path, old, new);
-                return bool::then(moved != path, || format!("{prefix}{moved}"));
+                // The rule runs on the part under the org's folder only, so a segment of the
+                // folder's own path is never taken for the team.
+                let tail = tail_under(path, org_root)?;
+                let head = &path[..path.len() - tail.len()];
+                let moved = rewrite_team_segment(tail, old, new);
+                return bool::then(moved != tail, || format!("{prefix}{head}{moved}"));
             }
             None
         }
     }
 }
 
-/// Whether the absolute `path` is inside `root`.
-fn is_under(path: &str, root: &Path) -> bool {
+/// The part of the absolute `path` under `root`, from the separator after it; `None` when
+/// `path` is not inside `root`.
+fn tail_under<'a>(path: &'a str, root: &Path) -> Option<&'a str> {
     let root = Path::to_string_lossy(root);
     let root = str::trim_end_matches(&root, ['/', '\\']);
-    !str::is_empty(root)
-        && Option::is_some_and(str::strip_prefix(path, root), |tail| {
-            str::starts_with(tail, ['/', '\\'])
-        })
+    if str::is_empty(root) {
+        return None;
+    }
+    Option::filter(str::strip_prefix(path, root), |tail| {
+        str::starts_with(tail, ['/', '\\'])
+    })
 }
 
 impl GroupStore {
@@ -172,13 +180,58 @@ impl GroupStore {
     }
 }
 
-/// The team content place of the absolute path `path`, or `None` when it is not in a team's
-/// `content/` folder of a context repo.
-pub(crate) fn place_of(path: &Path) -> Option<DocPlace> {
-    let (org_root, team) = crate::context_repo::inheritance::content_owner(path)?;
-    let org = crate::context_repo::inheritance::org_slug_of(&org_root)?;
+/// One end of a move: its absolute path, the org the move names it in and that org's checkout,
+/// as the caller resolved them. The org never comes from the repo's own `org.yml`, whose slug
+/// any member of the repo can edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct MovedEnd {
+    pub path: PathBuf,
+    pub org: String,
+    pub org_root: PathBuf,
+}
+
+/// The end of a move at `path` in `org`, with `org`'s checkout for `principal`; `None` when it
+/// can't be resolved.
+pub(crate) fn moved_end(
+    home: &Path,
+    principal: &crate::domain::Principal,
+    org: &str,
+    path: PathBuf,
+) -> Option<MovedEnd> {
+    let org_root = Result::ok(crate::context_repo::path_to_org_root(home, principal, org))?;
+    Some(MovedEnd {
+        path,
+        org: String::from(org),
+        org_root,
+    })
+}
+
+/// The ends of a move by `move_content_file`, named in the active org: `None` with no active
+/// org. A move in another org's checkout then follows nothing, as [`place_of`] finds its path
+/// outside the active org's.
+pub(crate) fn active_org_ends<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    from: PathBuf,
+    to: PathBuf,
+) -> Option<(MovedEnd, MovedEnd)> {
+    let home = crate::commands::paths::codesense_home_dir()?;
+    let org = crate::context_repo::scratch_space::active_org(&home)?;
+    let principal = Result::ok(crate::commands::local_profile::active(app))?.principal;
+    Some((
+        moved_end(&home, &principal, &org, from)?,
+        moved_end(&home, &principal, &org, to)?,
+    ))
+}
+
+/// The team content place of a move's end, or `None` when its path is not in a team's
+/// `content/` folder of its org's checkout.
+pub(crate) fn place_of(end: &MovedEnd) -> Option<DocPlace> {
+    let (org_root, team) = crate::context_repo::inheritance::content_owner(&end.path)?;
+    if org_root != crate::context_repo::inheritance::normalize(&end.org_root) {
+        return None;
+    }
     let content = crate::context_repo::path_to_team_content_dir(&org_root, &team);
-    let normalized = crate::context_repo::inheritance::normalize(path);
+    let normalized = crate::context_repo::inheritance::normalize(&end.path);
     let relative = Result::ok(Path::strip_prefix(&normalized, &content))?;
     let parts: Vec<String> = Iterator::collect(Iterator::map(Path::components(relative), |part| {
         String::from(std::ffi::OsStr::to_string_lossy(
@@ -189,7 +242,7 @@ pub(crate) fn place_of(path: &Path) -> Option<DocPlace> {
         return None;
     }
     Some(DocPlace {
-        org,
+        org: Clone::clone(&end.org),
         team,
         path: <[String]>::join(&parts, "/"),
     })
@@ -200,8 +253,8 @@ pub(crate) fn place_of(path: &Path) -> Option<DocPlace> {
 /// file that left team content reads "Not found" when it loads.
 pub(crate) async fn follow_move<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
-    from: PathBuf,
-    to: PathBuf,
+    from: MovedEnd,
+    to: MovedEnd,
 ) {
     let (Some(from), Some(to)) = (place_of(&from), place_of(&to)) else {
         return;
@@ -263,12 +316,24 @@ async fn follow<R: tauri::Runtime>(
                     log::warn!(target: "group_store", "could not publish a group change: {e}");
                 }
             }
+            if done.pins {
+                publish_pins(&app, &org);
+            }
         }
         Ok(())
     })
     .await;
     if let Err(error) = result {
         log::warn!(target: "group_store", "a rename's group files were not rewritten: {error}");
+    }
+}
+
+/// Tells every window that `org`'s window pins changed, so each window of that org reads its
+/// own pins again: the pins file holds every window's, and a window keeps its list in memory.
+fn publish_pins<R: tauri::Runtime>(app: &tauri::AppHandle<R>, org: &str) {
+    let payload = serde_json::json!({ "org": org });
+    if let Err(e) = tauri::Emitter::emit(app, PINS_CHANGED_EVENT, payload) {
+        log::warn!(target: "group_store", "could not publish a pins change: {e}");
     }
 }
 
