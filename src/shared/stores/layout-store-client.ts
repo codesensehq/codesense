@@ -575,3 +575,5 @@ export function resetLayoutClientForTests(): void {
   seed = null;
   launchRoots = null;
 }
+/** The tree `target`'s group file holds, read once and then kept (undefined when unread). */
+export const readLayout = (t: LayoutTarget) => inLane(async () => (await fileFor(t)).tree);
