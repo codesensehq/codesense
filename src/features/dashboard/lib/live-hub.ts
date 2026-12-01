@@ -1598,3 +1598,20 @@ export const liveHub = new LiveHub({
   },
 });
 export type HubFrame = ReturnType<LiveHub["attach"]>;
+
+/** Reads a frame's hub messages for its stale state: the stale marker reports when the frame
+ *  went stale, and the next other message reports it current again (null). */
+export function staleReporter(
+  report: (sinceMs: number | null) => void,
+): (message: Record<string, unknown>) => void {
+  let stale = false;
+  return (message) => {
+    if (message.type === "codesense:stale") {
+      stale = true;
+      report(typeof message.since === "number" ? message.since : Date.now());
+    } else if (stale) {
+      stale = false;
+      report(null);
+    }
+  };
+}

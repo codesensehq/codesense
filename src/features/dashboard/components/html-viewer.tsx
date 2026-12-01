@@ -44,7 +44,7 @@ import {
   useRef,
   type ReactNode,
 } from "react";
-import { liveHub, paneViewKey, type HubFrame } from "../lib/live-hub";
+import { liveHub, paneViewKey, staleReporter, type HubFrame } from "../lib/live-hub";
 import {
   DOCK_FRAME_PANEL_ID,
   FILE_NAV_FRAME_PANEL_ID,
@@ -1155,16 +1155,7 @@ export function HtmlViewer({
   useEffect(() => {
     if (!live || !frameRecord) return;
     let disposed = false;
-    let stale = false;
-    const noteStale = (message: Record<string, unknown>) => {
-      if (message.type === "codesense:stale") {
-        stale = true;
-        onDocStaleRef.current?.(typeof message.since === "number" ? message.since : Date.now());
-      } else if (stale) {
-        stale = false;
-        onDocStaleRef.current?.(null);
-      }
-    };
+    const noteStale = staleReporter((since) => onDocStaleRef.current?.(since));
     hubFrameReadyRef.current = resolveFrameCall(frameRecord, {
       origin: frameRecord.origin,
       token: frameRecord.token,

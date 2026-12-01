@@ -11,6 +11,7 @@ import {
   orderedRows,
   SESSION_RECORD_EVENTS,
   paneViewKey,
+  staleReporter,
   type HubDelta,
   type HubRow,
   type HubSnapshot,
@@ -727,6 +728,19 @@ it("says since when a frame went stale, and forgets it once the frame shows agai
   f.visible(true);
   expect(hub.staleSinceOf("since")).toBeNull();
   expect(hub.staleSinceOf("no-such-frame")).toBeNull();
+});
+
+it("reports a frame stale from its marker and current again at the next message", () => {
+  const report = vi.fn();
+  const note = staleReporter(report);
+  note({ type: "codesense:delta" });
+  expect(report).not.toHaveBeenCalled();
+  note({ type: "codesense:stale", since: 42 });
+  expect(report).toHaveBeenLastCalledWith(42);
+  note({ type: "codesense:delta" });
+  expect(report).toHaveBeenLastCalledWith(null);
+  note({ type: "codesense:delta" });
+  expect(report).toHaveBeenCalledTimes(2);
 });
 
 it("replays all affected context scopes after hidden changes in different orgs", async () => {
