@@ -9,7 +9,9 @@
 #   --dry-run            print the URL of each binary it would fetch and exit
 #   --if-missing         the build's precheck (the Tauri configs' before-commands): fetch only the
 #                        binaries that are missing, warn about one that doesn't match its pin, and
-#                        fail fast when offline; a host with no pins has nothing to check
+#                        fail fast when offline. A starship is checked by the pin stamp beside it
+#                        and fetched again when that differs, or kept with a warning that it may
+#                        be stale when offline. A host with no pins has nothing to check
 #   --print-pin <name>   print the pin of this host's <name> (e.g. starship), relative to the
 #                        repository root, and exit; a name this host doesn't ship is refused
 #   --print-dest <name>  print where this host's <name> is fetched to, likewise

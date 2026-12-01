@@ -50,12 +50,21 @@ function packed(f, asset, name, pack) {
 const tarGz = (src, file) => execFileSync("tar", ["-czf", file, "-C", src, ...fs.readdirSync(src)]);
 const zip = (src, file) => execFileSync("zip", ["-qry", file, "."], { cwd: src });
 
-function assertInstalled(f, run) {
+const stampOf = (f) => path.join(path.dirname(f.dest), `.${path.basename(f.dest)}.pin-sha256`);
+
+// An archive pin's install leaves its member and a stamp holding the pin's sha256 (`stamp`); a
+// raw pin's leaves only the binary. Neither leaves a temp file.
+function assertInstalled(f, run, stamp) {
   assert.equal(run.status, 0, run.stderr);
   assert.equal(fs.readFileSync(f.dest, "utf8"), binary);
   assert.equal(fs.statSync(f.dest).mode & 0o777, 0o755);
   assert.equal(execFileSync(f.dest, { encoding: "utf8" }), "pinned-tool 1.0.0\n");
-  assert.deepEqual(fs.readdirSync(path.dirname(f.dest)), ["tool"]);
+  const name = path.basename(f.dest);
+  assert.deepEqual(
+    fs.readdirSync(path.dirname(f.dest)).sort(),
+    stamp === undefined ? [name] : [`.${name}.pin-sha256`, name],
+  );
+  if (stamp !== undefined) assert.equal(fs.readFileSync(stampOf(f), "utf8"), `${stamp}\n`);
 }
 
 test("a raw binary from the git-ai repository installs as is", (t) => {
@@ -81,7 +90,7 @@ test("a tar.gz installs only its member", (t) => {
     archive: "tar.gz",
     member: "tool",
   });
-  assertInstalled(f, f.run(pin, f.dest, "--from", file));
+  assertInstalled(f, f.run(pin, f.dest, "--from", file), f.sha256(file));
 });
 
 test("a zip installs only its member, from a subdirectory too", (t) => {
@@ -94,7 +103,7 @@ test("a zip installs only its member, from a subdirectory too", (t) => {
     archive: "zip",
     member: "bin/tool.exe",
   });
-  assertInstalled(f, f.run(pin, f.dest, "--from", file));
+  assertInstalled(f, f.run(pin, f.dest, "--from", file), f.sha256(file));
 });
 
 test("a wrong checksum is refused and nothing is installed", (t) => {
@@ -190,19 +199,125 @@ test("--if-missing warns about a binary that does not match its pin and keeps it
   assertInstalled(f, f.run(pin, f.dest, "--from", file));
 });
 
-test("--if-missing keeps a present member of an archive pin, whose hash the pin does not hold", (t) => {
+// A tar.gz pin of the tool, and a present member that isn't it (an older starship, say) with the
+// given stamp, or none.
+function staleMember(f, stamp) {
+  const file = packed(f, "tool.tar.gz", "tool", tarGz);
+  const sha256 = f.sha256(file);
+  const pin = f.pin({ asset: "tool.tar.gz", sha256, archive: "tar.gz", member: "tool" });
+  fs.mkdirSync(path.dirname(f.dest));
+  fs.writeFileSync(f.dest, "an older build\n", { mode: 0o755 });
+  if (stamp !== undefined) fs.writeFileSync(stampOf(f), `${stamp}\n`);
+  return { file, sha256, pin };
+}
+const noStamp = "it has no pin stamp";
+const otherStamp = "its pin stamp names another SHA-256";
+
+test("--if-missing keeps an archive member whose pin stamp matches, and fetches nothing", (t) => {
   const f = fixture(t);
-  const pin = f.pin({
+  const file = packed(f, "tool.tar.gz", "tool", tarGz);
+  const sha256 = f.sha256(file);
+  const pin = f.pin({ asset: "tool.tar.gz", sha256, archive: "tar.gz", member: "tool" });
+  assertInstalled(f, f.run(pin, f.dest, "--if-missing", "--from", file), sha256);
+  const before = fs.statSync(f.dest);
+  fs.rmSync(file);
+  const run = f.run(pin, f.dest, "--if-missing", "--from", file);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout + run.stderr, "");
+  assert.equal(fs.statSync(f.dest).ino, before.ino);
+  assertInstalled(f, run, sha256);
+});
+
+test("--if-missing fetches an archive member again when its pin stamp is missing or another pin's", (t) => {
+  // A missing stamp is also what a crash between the member's rename and the stamp's leaves.
+  for (const [stamp, reason] of [
+    [undefined, noStamp],
+    ["0".repeat(64), otherStamp],
+  ]) {
+    const f = fixture(t);
+    const { file, sha256, pin } = staleMember(f, stamp);
+    const run = f.run(pin, f.dest, "--if-missing", "--from", file);
+    assertInstalled(f, run, sha256);
+    assert.equal(
+      run.stdout,
+      `Replaced tool at ${f.dest} (${reason}, pin ${pin} 1.0.0)\nBundled tool 1.0.0 verified at ${f.dest}\n`,
+    );
+    assert.equal(run.stderr, "");
+  }
+});
+
+test("--if-missing keeps a stale archive member, warning, when fetching it again fails", (t) => {
+  for (const [stamp, reason] of [
+    [undefined, noStamp],
+    ["0".repeat(64), otherStamp],
+  ]) {
+    const f = fixture(t);
+    const { pin } = staleMember(f, stamp);
+    const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent.tar.gz"));
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "");
+    assert.ok(
+      run.stderr.endsWith(
+        `warning: tool at ${f.dest} may be stale (${reason}, pin ${pin} 1.0.0) and fetching it ` +
+          "again failed; building with it anyway. Run scripts/fetch-bundled.sh once the download can succeed.\n",
+      ),
+      run.stderr,
+    );
+    assert.equal(fs.readFileSync(f.dest, "utf8"), "an older build\n");
+    assert.equal(fs.existsSync(stampOf(f)), stamp !== undefined);
+    if (stamp !== undefined) assert.equal(fs.readFileSync(stampOf(f), "utf8"), `${stamp}\n`);
+    assert.equal(fs.readdirSync(path.dirname(f.dest)).length, stamp === undefined ? 1 : 2);
+  }
+});
+
+test("--if-missing leaves a stale archive member and its stamp alone when the new one fails its checks", (t) => {
+  const oldStamp = "0".repeat(64);
+  const untouched = (f) => {
+    assert.equal(fs.readFileSync(f.dest, "utf8"), "an older build\n");
+    assert.equal(fs.readFileSync(stampOf(f), "utf8"), `${oldStamp}\n`);
+    assert.deepEqual(fs.readdirSync(path.dirname(f.dest)).sort(), [".tool.pin-sha256", "tool"]);
+  };
+  // The download doesn't match the pin.
+  const f = fixture(t);
+  const { file } = staleMember(f, oldStamp);
+  const wrong = f.pin({
     asset: "tool.tar.gz",
-    sha256: "0".repeat(64),
+    sha256: "1".repeat(64),
     archive: "tar.gz",
     member: "tool",
   });
-  fs.mkdirSync(path.dirname(f.dest));
-  fs.writeFileSync(f.dest, binary, { mode: 0o755 });
-  const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent.tar.gz"));
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(fs.readFileSync(f.dest, "utf8"), binary);
+  const run = f.run(wrong, f.dest, "--if-missing", "--from", file);
+  assert.equal(run.status, 1);
+  assert.match(run.stderr, /SHA-256 mismatch/);
+  assert.doesNotMatch(run.stderr, /warning:/);
+  untouched(f);
+  // It matches, but its member is a directory.
+  const g = fixture(t);
+  staleMember(g, oldStamp);
+  const src = path.join(g.dir, "bad");
+  fs.mkdirSync(path.join(src, "tool"), { recursive: true });
+  const bad = path.join(g.dir, "bad.tar.gz");
+  tarGz(src, bad);
+  const pin = g.pin({
+    asset: "tool.tar.gz",
+    sha256: g.sha256(bad),
+    archive: "tar.gz",
+    member: "tool",
+  });
+  const badRun = g.run(pin, g.dest, "--if-missing", "--from", bad);
+  assert.equal(badRun.status, 1);
+  assert.match(badRun.stderr, /not a regular file/);
+  untouched(g);
+});
+
+test("a raw pin writes no stamp, with or without --if-missing", (t) => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "tool-linux");
+  fs.writeFileSync(file, binary);
+  const pin = f.pin({ asset: "tool-linux", sha256: f.sha256(file) });
+  assertInstalled(f, f.run(pin, f.dest, "--from", file));
+  fs.rmSync(path.dirname(f.dest), { recursive: true });
+  assertInstalled(f, f.run(pin, f.dest, "--if-missing", "--from", file));
 });
 
 test("a member that is not a regular file is refused", (t) => {
