@@ -45,6 +45,7 @@ import {
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
@@ -356,11 +357,10 @@ async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
   }
 }
 
-/** The org of the doc ref `key` (`doc:<org>:<team>/<path>`), or null for any other key. */
+/** The org of the doc ref `key`, or null for any other key. */
 function docOrgOf(key: unknown): string | null {
-  if (typeof key !== "string" || !key.startsWith("doc:")) return null;
-  const end = key.indexOf(":", 4);
-  return end > 4 ? key.slice(4, end) : null;
+  const ref = typeof key === "string" ? tileRefOfKey(key) : null;
+  return ref?.kind === "file" ? ref.org : null;
 }
 
 /** The orgs of the doc refs in the saved tree `root`, its tiles and their tabs. */
