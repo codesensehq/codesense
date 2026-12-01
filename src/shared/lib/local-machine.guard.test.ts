@@ -12,12 +12,21 @@
 import { join, relative, resolve } from "path";
 import { describe, expect, it } from "vitest";
 
-import { copyStrings, sourceFiles } from "./__test-utils__/copy-strings";
+import {
+  copyStrings,
+  filesDropped,
+  filesMentioning,
+  keptByNeedle,
+} from "./__test-utils__/copy-strings";
 
 const ROOT = resolve(__dirname, "../../..");
 const HELPER = join(ROOT, "src/shared/lib/local-machine.ts");
 const THIS_MAC = /\bthis mac\b/i;
 const MAC_NOUN = /\bMac\b/;
+// Both bans hold the word "mac" whole, with the bans' own word bounds: a template's parts join
+// with a space, and a quote, `>`, `}` or `$` beside a copy string is not a word character.
+const NEEDLE = (text: string) => /\bmac\b/i.test(text);
+const inScope = (path: string) => path !== HELPER && !path.endsWith(".generated.ts");
 
 /**
  * Copy that keeps the word on purpose, by file and text, each with its reason.
@@ -34,25 +43,42 @@ function macHits(path: string, text?: string): string[] {
 }
 
 describe("the local machine is named only through local-machine.ts", () => {
+  // The needle can't tell copy from code or comments, so this still parses the ~100 files
+  // whose text holds the word "Mac", viewer-store.ts and commands.ts among them: ~300 ms
+  // alone, past 5 s when many suites share the CPU.
   it('no app copy outside the helper says "this Mac" or "Mac"', () => {
-    const hits = sourceFiles(join(ROOT, "src"))
-      .filter((path) => path !== HELPER && !path.endsWith(".generated.ts"))
-      .flatMap((path) => macHits(path));
+    const hits = filesMentioning(join(ROOT, "src"), NEEDLE)
+      .filter(({ path }) => inScope(path))
+      .flatMap(({ path, text }) => macHits(path, text));
     expect(hits).toEqual([]);
-  });
+  }, 15_000);
 
   it('catches "this Mac" in any case and the noun "Mac", but not a comment or another word', () => {
-    const planted = [
-      "// kept on this Mac (a comment)",
+    // Each planted hit, escaped and line-continued forms included, passes the needle on its own.
+    const hits = [
       'const a = "Kept on This Mac";',
       "const b = `runs on each teammate's Mac`;",
       "const c = <span>THIS MAC</span>;",
+      String.raw`const e = "kept on this M\x61c";`,
+      'const f = "kept on this Ma\\\nc";',
+    ];
+    for (const hit of hits) expect(keptByNeedle(hit, NEEDLE)).toBe(hit);
+    const planted = [
+      "// kept on this Mac (a comment)",
+      ...hits,
       'const d = "this machine, macOS, isMac, each_mac, Macintosh, MAC address";',
     ].join("\n");
     expect(macHits(join(ROOT, "src/planted.tsx"), planted)).toEqual([
       "src/planted.tsx:2: Kept on This Mac",
       "src/planted.tsx:3: runs on each teammate's Mac",
       "src/planted.tsx:4: THIS MAC",
+      "src/planted.tsx:5: kept on this Mac",
+      "src/planted.tsx:6: kept on this Mac",
     ]);
+  });
+
+  it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {
+    const dropped = filesDropped(join(ROOT, "src"), NEEDLE).filter(inScope);
+    expect(dropped.flatMap((path) => macHits(path))).toEqual([]);
   });
 });
