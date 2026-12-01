@@ -6117,7 +6117,7 @@ export const groupRead = (org: string, file: GroupFileRef) =>
 export const groupCommit = (org: string, file: GroupFileRef, baseRev: number, ops: KitOp[]) =>
   invoke<GroupCommitReply>("group_commit", { org, file, baseRev, ops });
 /** Why a window's pins write wrote nothing. */
-export type WindowPinsRefusal = "fourth" | "flag-off" | "no-org";
+export type WindowPinsRefusal = "full" | "flag-off" | "no-org";
 /** The calling window's pins, from the active org's group folder. The host keys them by the
  *  window that calls, never by a label the page passes. */
 export const windowPinsRead = () => invoke<string[]>("window_pins_read");
