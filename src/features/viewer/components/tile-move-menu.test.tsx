@@ -217,7 +217,9 @@ describe("the tab menu's Move to New Window", () => {
   ])("shows disabled for %s, with why, and moves nothing", (_, key) => {
     menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={key} />);
     expect(newWindow().getAttribute("aria-disabled")).toBe("true");
-    expect(newWindow()).toHaveAccessibleDescription("This tab can’t be reopened in another window");
+    expect(newWindow()).toHaveAccessibleDescription(
+      "Agents and terminals move with their workspace (Open in New Window on the workspace)",
+    );
     fireEvent.click(newWindow());
     expect(windows.move).not.toHaveBeenCalled();
   });

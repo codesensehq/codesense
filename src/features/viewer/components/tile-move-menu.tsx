@@ -127,6 +127,9 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
   );
 }
 
+const MOVES_WITH_WORKSPACE_TEXT =
+  "Agents and terminals move with their workspace (Open in New Window on the workspace)";
+
 /** Move to New Window for a file's tab; a shell's or an agent's shows it disabled, with why.
  *  Nothing for any other kind. A file that can't move now (an unsaved edit) shows it disabled,
  *  with the refusal's text. */
@@ -135,7 +138,8 @@ function MoveToNewWindowItem({ teamKey, tabKey }: { teamKey: string; tabKey: str
   const kind = tileRefOfKey(tabKey)?.kind;
   if (kind !== "file" && kind !== "agent" && kind !== "shell") return null;
   const item = kind === "file" ? itemKeyOfTileTab(teamKey, tabKey) : null;
-  const refusal = item ? moveRefusal(item) : NOT_REHYDRATABLE_TEXT;
+  const refusal =
+    kind !== "file" ? MOVES_WITH_WORKSPACE_TEXT : item ? moveRefusal(item) : NOT_REHYDRATABLE_TEXT;
   return (
     <DropdownMenuItem
       disabled={refusal !== null}
