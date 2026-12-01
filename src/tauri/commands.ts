@@ -10931,6 +10931,24 @@ export const windowMainCloseAction = () => invoke<MainCloseAction>("window_main_
 /** Shows the app and `main` (View → Show Main Window), from any window. */
 export const windowShowMain = () => invoke<void>("window_show_main");
 
+/** An open a satellite sends to `main`: `path` is relative to `team`'s content root. */
+export interface OpenInMainRequest {
+  team: string;
+  path: string;
+  edit?: boolean;
+  openInNewTab?: boolean;
+  hash?: string;
+}
+
+/** Opens `request` in `main` and shows it; Rust checks the team and the path. */
+export const windowOpenInMain = (request: OpenInMainRequest) =>
+  invoke<void>("window_open_in_main", { request });
+
+/** The content root of the team key `team`; rejects `unknown_team`. A satellite has no org
+ *  list to find it in. */
+export const windowTeamContentRoot = (team: string) =>
+  invoke<string>("window_team_content_root", { team });
+
 /** One window in `window_list`: `main` first, then satellites by window number. An empty
  *  native title reads "Window". */
 export interface WindowRow {

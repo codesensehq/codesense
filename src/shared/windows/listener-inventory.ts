@@ -44,6 +44,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "app/App.tsx", event: "local-profiles-changed", scope: "every-window", why: "profile event: each window re-reads auth" },
   { file: "shared/windows/quit-flush.ts", event: "QUIT_FLUSH_EVENT", scope: "every-window", why: "Rust waits for every window's flush ack" },
   { file: "shared/windows/main-close.ts", event: "QUIT_REFUSED_EVENT", scope: "main-only", why: "Rust tells main why its close did not quit" },
+  { file: "shared/windows/open-in-main.ts", event: "OPEN_IN_MAIN_EVENT", scope: "main-only", why: "Rust sends a satellite's open to the main window, which opens it" },
   { file: "shared/windows/return-check.ts", event: "RETURN_CHECK_EVENT", scope: "every-window", why: "Rust asks the satellite it closes; only a satellite mounts it" },
   { file: "shared/windows/return-check.ts", event: "RETURN_CHECK_CANCEL_EVENT", scope: "every-window", why: "ends the round Rust asked this satellite" },
   { file: "app/App.tsx", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
