@@ -1612,15 +1612,11 @@ pub(crate) async fn inbox_rollup_for(
         } else {
             None
         };
-        // The view lets go of the projection's index: it outlives store reads below.
-        let projected = Option::map(projected, |mut view| {
-            view.index = Default::default();
-            view
-        });
         // A window short of the newest messages (one of them was deleted) reads the ones it
         // lacks by id. The team's store read below counts it once; only a failure counts here.
         let projected = match projected {
             Some(view) if !InboxView::holds_newest(&view, InboxScope::All, INBOX_WINDOW) => {
+                drop(view);
                 let filter = InboxFilter::scope(InboxScope::All);
                 match read_inbox(host, &team, &filter, INBOX_WINDOW).await {
                     Ok(view) => Some(view),
@@ -1631,7 +1627,12 @@ pub(crate) async fn inbox_rollup_for(
                     }
                 }
             }
-            projected => projected,
+            // The view lets go of the projection's index: it outlives the store reads below.
+            Some(mut view) => {
+                view.index = Default::default();
+                Some(view)
+            }
+            None => None,
         };
         let cached = projected.is_some();
         let (rows, mut roles, holders, reactions) = if path.exists() {

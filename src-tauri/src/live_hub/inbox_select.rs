@@ -93,7 +93,7 @@ impl InboxFilter {
     pub(crate) fn select(&self, messages: &[Fields]) -> Vec<i64> {
         // Addresses that name nothing admit nothing: no need to walk the history.
         if self.addresses.as_ref().is_some_and(Vec::is_empty) {
-            return Vec::new();
+            return Default::default();
         }
         let thread = self.addresses.as_deref().map(|a| thread(messages, a));
         messages
@@ -165,7 +165,7 @@ impl InboxIndex {
     /// whose next pass would otherwise copy it. An id the index lacks is not read.
     pub(crate) fn continuation(&self, ids: &[i64]) -> Continuation {
         let Some(state) = self.0.as_ref() else {
-            return Continuation::default();
+            return Default::default();
         };
         Continuation {
             holders: state.holders.clone(),
@@ -199,19 +199,19 @@ impl Continuation {
             holders,
             mut conversations,
         } = self;
-        if BTreeMap::is_empty(&conversations) {
-            return Ok(BTreeMap::new());
+        if conversations.first_key_value().is_none() {
+            return Ok(Default::default());
         }
         let ids = conversations.keys().copied().collect();
         let batch = super::read_batch(path, false, ids).await?;
-        let mut reactions: HashMap<i64, Vec<_>> = HashMap::new();
+        let mut reactions: HashMap<i64, Vec<_>> = Default::default();
         for reaction in &batch.reactions {
             reactions
                 .entry(reaction.message_id)
                 .or_default()
                 .push(reaction);
         }
-        let mut rows = BTreeMap::new();
+        let mut rows: BTreeMap<i64, InboxRow> = Default::default();
         for message in batch.messages {
             let Some(conversation) = conversations.remove(&message.id) else {
                 continue;

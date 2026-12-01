@@ -2743,10 +2743,9 @@ pub(crate) async fn read_carrier(
         InboxFilter::select(filter, &fields).first().copied()
     };
     let mut row = match held {
-        Some(id) => Iterator::find(
-            &mut Vec::into_iter(std::mem::take(&mut view.messages)),
-            |m| m.message_id == id,
-        ),
+        Some(id) => Iterator::find(&mut std::mem::take(&mut view.messages).into_iter(), |m| {
+            m.message_id == id
+        }),
         None if view.truncated => {
             let newest = index.select(filter).and_then(|ids| ids.first().copied());
             match newest {
