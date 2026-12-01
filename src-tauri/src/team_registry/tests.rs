@@ -340,11 +340,13 @@ fn a_team_with_only_its_teams_yml_row_is_derived_and_marked() {
 }
 
 /// The rows come from the org load's tolerant parse of `teams.yml`, so an org that doesn't
-/// load as a whole (no `people.yml`, a parent that names no team) keeps them.
+/// load as a whole (no `people.yml`, a parent that names no team) keeps them. Built through
+/// `entry()`: the read lists no team of an org that doesn't load, since none syncs.
 #[test]
 fn an_org_without_people_yml_keeps_its_team_rows() {
     let f = Fixture::new();
     f.agent("child", "reader");
+    let agents = agents(&f);
     declare(&f, "child", VALID);
     std::fs::remove_file(f.root.join("people.yml")).unwrap();
     std::fs::write(
@@ -355,8 +357,8 @@ fn an_org_without_people_yml_keeps_its_team_rows() {
     assert!(crate::domain::load_org("acme/ctx", &f.root, None)
         .org
         .is_none());
-    let entries = read_all(&f);
-    let sibling = team(&entries, "sibling");
+    let read = |name: &str| entry(ORG, name, &f.root, &agents);
+    let sibling = read("sibling");
     assert_eq!(sibling.source_repos, vec!["codesensehq/docs".to_string()]);
     assert_eq!(sibling.parent.as_deref(), Some("grand"));
     assert_eq!(
@@ -365,11 +367,11 @@ fn an_org_without_people_yml_keeps_its_team_rows() {
     );
     assert_eq!(sibling.views_base, ViewsBase::ContentRoot);
     assert_eq!(sibling.views.landing_page.as_deref(), Some("README.md"));
-    let parent = team(&entries, "parent");
+    let parent = read("parent");
     assert_eq!(parent.parent.as_deref(), Some("nowhere"));
     assert_eq!(parent.mark.as_deref(), Some("No team file yet"));
     // A declared team keeps its teams.yml fields beside its declaration.
-    let child = team(&entries, "child");
+    let child = read("child");
     assert!(child.declared);
     assert_eq!(child.source_repos, vec!["acme/app".to_string()]);
     assert_eq!(child.parent.as_deref(), Some("parent"));
