@@ -1,0 +1,870 @@
+// SPDX-License-Identifier: MIT
+//! Where a window goes: the one function that computes a window's bounds ([`place`]), the one
+//! that turns what a window reports back into a saved [`Placement`] ([`to_placement`]), and the
+//! one that moves or sizes a window ([`apply_placement`]).
+//!
+//! A saved placement is the window's **outer** top-left relative to its monitor's work area and
+//! its **inner** size, in logical units, plus the monitor it was on ([`MonitorKey`]). A monitor
+//! matches on its full key; else on its name alone (a rescue on that monitor, home kept); else
+//! the window is centred on the primary monitor (a rescue). Every result is then fitted so the
+//! window's outer rectangle lies inside the chosen work area.
+//!
+//! Units differ per platform: tao sets and reports a macOS window in points scaled by the
+//! window's own backing scale, and everywhere else in physical virtual-desktop pixels.
+//! [`CoordSpace::native`] picks one at runtime, so both arms compile and test on every OS.
+
+use serde::{Deserialize, Serialize};
+use tauri::{
+    LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Position, Runtime, Size,
+};
+
+/// The strip above a window's inner area, in logical units: the fit keeps it on screen.
+pub const TITLE_BAR: f64 = 28.0;
+
+/// `main`'s size when it has no saved placement (`tauri.conf.json`).
+pub const MAIN_DEFAULT: LogicalSize<f64> = LogicalSize {
+    width: 1024.0,
+    height: 768.0,
+};
+
+/// Tauri's default window size, used when no monitor is known.
+pub const NO_MONITOR_DEFAULT: LogicalSize<f64> = LogicalSize {
+    width: 800.0,
+    height: 600.0,
+};
+
+/// A new window's share of its anchor monitor's work area, and its smallest size.
+const NEW_WINDOW_SHARE: f64 = 0.6;
+const NEW_WINDOW_MIN: LogicalSize<f64> = LogicalSize {
+    width: 640.0,
+    height: 480.0,
+};
+
+/// A monitor as tauri reports it: its name (absent for some displays), physical size and
+/// physical position. Saved with each placement and matched at the next launch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorKey {
+    pub name: Option<String>,
+    pub size: PhysicalSize<u32>,
+    pub position: PhysicalPosition<i32>,
+}
+
+/// A window's saved place. `x, y` is the outer top-left relative to the monitor's work area and
+/// `width, height` the inner size, all logical. A placement missing a field reads as none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Placement {
+    pub monitor_key: MonitorKey,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub maximized: bool,
+}
+
+/// A monitor as placement reads it, built from tauri's `Monitor` by [`read_monitors`] (or by
+/// hand in tests). Sizes and positions are physical, as tauri reports them.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MonitorInfo {
+    pub name: Option<String>,
+    pub size: PhysicalSize<u32>,
+    pub position: PhysicalPosition<i32>,
+    pub work_area_position: PhysicalPosition<i32>,
+    pub work_area_size: PhysicalSize<u32>,
+    pub scale: f64,
+}
+
+impl MonitorInfo {
+    pub fn key(&self) -> MonitorKey {
+        MonitorKey {
+            name: Option::clone(&self.name),
+            size: self.size,
+            position: self.position,
+        }
+    }
+
+    /// The work area's top-left in the space's desktop coordinates.
+    fn work_origin(&self, space: CoordSpace) -> (f64, f64) {
+        let p = self.work_area_position;
+        match space {
+            CoordSpace::Points => (f64::from(p.x) / self.scale, f64::from(p.y) / self.scale),
+            CoordSpace::Physical => (f64::from(p.x), f64::from(p.y)),
+        }
+    }
+
+    /// The work area's logical size.
+    fn work_size(&self) -> LogicalSize<f64> {
+        self.work_area_size.to_logical(self.scale)
+    }
+
+    /// The monitor's whole rectangle in the space's desktop coordinates.
+    fn bounds(&self, space: CoordSpace) -> (f64, f64, f64, f64) {
+        let (x, y) = (f64::from(self.position.x), f64::from(self.position.y));
+        let (w, h) = (f64::from(self.size.width), f64::from(self.size.height));
+        match space {
+            CoordSpace::Points => (
+                x / self.scale,
+                y / self.scale,
+                w / self.scale,
+                h / self.scale,
+            ),
+            CoordSpace::Physical => (x, y, w, h),
+        }
+    }
+}
+
+/// The coordinates the platform's window setters take and its window events report: points on
+/// macOS, physical pixels elsewhere.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CoordSpace {
+    Points,
+    Physical,
+}
+
+impl CoordSpace {
+    /// This build's space. A runtime read, not a `#[cfg]`, so every arm compiles and is tested
+    /// on every OS; the only `consts::OS` read in `windows/`.
+    pub fn native() -> CoordSpace {
+        if std::env::consts::OS == "macos" {
+            CoordSpace::Points
+        } else {
+            CoordSpace::Physical
+        }
+    }
+}
+
+/// Where a window with no saved placement goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Anchor {
+    /// Centred on this monitor (a new window's source monitor), at a share of its work area;
+    /// the primary monitor when the key is not present.
+    Monitor(Option<MonitorKey>),
+    /// `main` with no saved place: its default size where the OS puts a new window.
+    MainDefault,
+}
+
+/// What [`place`] decided. `position` is logical and relative to `monitor`'s work area; `None`
+/// leaves the position to the OS. `home` is recorded as the window's placement only when
+/// `record` is true.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Placed {
+    pub position: Option<LogicalPosition<f64>>,
+    pub size: LogicalSize<f64>,
+    pub maximized: bool,
+    pub rescued: bool,
+    pub record: bool,
+    pub monitor: Option<MonitorInfo>,
+    pub home: Option<Placement>,
+}
+
+/// The primary monitor: the one at the desktop's origin, else the first listed.
+fn primary(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
+    Iterator::find(&mut monitors.iter(), |m| {
+        m.position == PhysicalPosition::new(0, 0)
+    })
+    .or_else(|| <[MonitorInfo]>::first(monitors))
+}
+
+fn distance(a: PhysicalPosition<i32>, b: PhysicalPosition<i32>) -> f64 {
+    let dx = f64::from(a.x) - f64::from(b.x);
+    let dy = f64::from(a.y) - f64::from(b.y);
+    (dx * dx + dy * dy).sqrt()
+}
+
+/// The monitor a saved key matches, and whether the match was the full key. A `None` name
+/// matches only inside the full key; position alone never matches.
+fn match_monitor<'m>(
+    key: &MonitorKey,
+    monitors: &'m [MonitorInfo],
+) -> Option<(&'m MonitorInfo, bool)> {
+    if let Some(full) = Iterator::find(&mut monitors.iter(), |m| &MonitorInfo::key(m) == key) {
+        return Some((full, true));
+    }
+    let name = key.name.as_ref()?;
+    let same_name = monitors.iter().filter(|m| m.name.as_ref() == Some(name));
+    let nearest = Iterator::min_by(same_name, |a, b| {
+        f64::total_cmp(
+            &distance(a.position, key.position),
+            &distance(b.position, key.position),
+        )
+    })?;
+    Some((nearest, false))
+}
+
+/// Centres a window of `size` (inner, logical) in `monitor`'s work area.
+fn centred(monitor: &MonitorInfo, size: LogicalSize<f64>) -> LogicalPosition<f64> {
+    let work = MonitorInfo::work_size(monitor);
+    LogicalPosition::new(
+        ((work.width - size.width) / 2.0).floor(),
+        ((work.height - size.height - TITLE_BAR) / 2.0).floor(),
+    )
+}
+
+/// The fit: shrinks the window to the work area, then slides its outer rectangle inside it.
+fn fit(
+    monitor: &MonitorInfo,
+    position: LogicalPosition<f64>,
+    size: LogicalSize<f64>,
+) -> (LogicalPosition<f64>, LogicalSize<f64>) {
+    let work = MonitorInfo::work_size(monitor);
+    let width = f64::min(size.width, work.width);
+    let height = f64::min(size.height, f64::max(work.height - TITLE_BAR, 0.0));
+    let x = f64::clamp(position.x, 0.0, work.width - width);
+    let y = f64::clamp(position.y, 0.0, work.height - height - TITLE_BAR);
+    (LogicalPosition::new(x, y), LogicalSize::new(width, height))
+}
+
+/// The only code that computes a window's bounds. `saved` is the window's saved placement,
+/// `anchor` where it goes without one, `monitors` the monitors now attached.
+pub fn place(
+    saved: Option<&Placement>,
+    anchor: Anchor,
+    monitors: &[MonitorInfo],
+    _space: CoordSpace,
+) -> Placed {
+    if <[MonitorInfo]>::is_empty(monitors) {
+        let size = match (saved, &anchor) {
+            (None, Anchor::MainDefault) => MAIN_DEFAULT,
+            _ => NO_MONITOR_DEFAULT,
+        };
+        return Placed {
+            position: None,
+            size,
+            maximized: false,
+            rescued: saved.is_some() || anchor != Anchor::MainDefault,
+            record: false,
+            monitor: None,
+            home: None,
+        };
+    }
+    let Some(saved) = saved else {
+        return place_new(anchor, monitors);
+    };
+    let size = LogicalSize::new(saved.width, saved.height);
+    let (monitor, wanted, rescued) = match match_monitor(&saved.monitor_key, monitors) {
+        Some((m, full)) => (m, LogicalPosition::new(saved.x, saved.y), !full),
+        None => {
+            // Non-empty, so a primary exists.
+            let Some(m) = primary(monitors) else {
+                unreachable!("a non-empty monitor list has a primary")
+            };
+            let (_, fitted) = fit(m, LogicalPosition::new(0.0, 0.0), size);
+            (m, centred(m, fitted), true)
+        }
+    };
+    let (position, fitted) = fit(monitor, wanted, size);
+    let unchanged = position == wanted && fitted == size;
+    Placed {
+        position: Some(position),
+        size: fitted,
+        maximized: saved.maximized,
+        rescued,
+        record: unchanged && !rescued,
+        monitor: Some(MonitorInfo::clone(monitor)),
+        home: Some(Placement::clone(saved)),
+    }
+}
+
+/// A window with no saved placement on a non-empty monitor list.
+fn place_new(anchor: Anchor, monitors: &[MonitorInfo]) -> Placed {
+    let key = match anchor {
+        Anchor::MainDefault => {
+            return Placed {
+                position: None,
+                size: MAIN_DEFAULT,
+                maximized: false,
+                rescued: false,
+                record: false,
+                monitor: None,
+                home: None,
+            }
+        }
+        Anchor::Monitor(key) => key,
+    };
+    let found = key
+        .as_ref()
+        .and_then(|k| Iterator::find(&mut monitors.iter(), |m| &MonitorInfo::key(m) == k));
+    let Some(monitor) = found.or_else(|| primary(monitors)) else {
+        unreachable!("a non-empty monitor list has a primary")
+    };
+    let work = MonitorInfo::work_size(monitor);
+    let size = LogicalSize::new(
+        f64::max(
+            (work.width * NEW_WINDOW_SHARE).round(),
+            NEW_WINDOW_MIN.width,
+        ),
+        f64::max(
+            (work.height * NEW_WINDOW_SHARE).round(),
+            NEW_WINDOW_MIN.height,
+        ),
+    );
+    let (position, size) = fit(monitor, centred(monitor, size), size);
+    Placed {
+        position: Some(position),
+        size,
+        maximized: false,
+        rescued: false,
+        record: false,
+        monitor: Some(MonitorInfo::clone(monitor)),
+        home: None,
+    }
+}
+
+/// The values [`apply_placement`] passes to the setters: the outer position (when the OS is
+/// not left to place the window) and the inner size, in the units `space` takes.
+pub fn native_bounds(placed: &Placed, space: CoordSpace) -> (Option<Position>, Size) {
+    let scale = placed.monitor.as_ref().map_or(1.0, |m| m.scale);
+    let position = Option::zip(placed.position, placed.monitor.as_ref()).map(|(p, m)| {
+        let (ox, oy) = MonitorInfo::work_origin(m, space);
+        match space {
+            CoordSpace::Points => Position::Logical(LogicalPosition::new(ox + p.x, oy + p.y)),
+            CoordSpace::Physical => Position::Physical(PhysicalPosition::new(
+                (ox + p.x * scale).round() as i32,
+                (oy + p.y * scale).round() as i32,
+            )),
+        }
+    });
+    let size = match space {
+        CoordSpace::Points => Size::Logical(placed.size),
+        CoordSpace::Physical => Size::Physical(placed.size.to_physical(scale)),
+    };
+    (position, size)
+}
+
+/// The monitor a window reported at `(x, y, w, h)` (desktop coordinates in `space`) is on: the
+/// one containing its centre, else the nearest.
+fn monitor_of(
+    monitors: &[MonitorInfo],
+    space: CoordSpace,
+    rect: (f64, f64, f64, f64),
+) -> Option<&MonitorInfo> {
+    let (cx, cy) = (rect.0 + rect.2 / 2.0, rect.1 + rect.3 / 2.0);
+    let gap = |m: &MonitorInfo| {
+        let (x, y, w, h) = MonitorInfo::bounds(m, space);
+        let dx = f64::max(f64::max(x - cx, cx - (x + w)), 0.0);
+        let dy = f64::max(f64::max(y - cy, cy - (y + h)), 0.0);
+        dx * dx + dy * dy
+    };
+    Iterator::min_by(monitors.iter(), |a, b| f64::total_cmp(&gap(*a), &gap(*b)))
+}
+
+/// The one reverse conversion: what a window reported (`outer` position, `inner` size, both
+/// physical as tao gives them, and the window's own scale) as a [`Placement`] on the monitor it
+/// is on. `None` with no monitor known.
+pub fn to_placement(
+    outer: PhysicalPosition<i32>,
+    inner: PhysicalSize<u32>,
+    window_scale: f64,
+    space: CoordSpace,
+    monitors: &[MonitorInfo],
+) -> Option<Placement> {
+    let size: LogicalSize<f64> = inner.to_logical(window_scale);
+    let (gx, gy) = match space {
+        // tao reports a macOS position as points × the window's backing scale.
+        CoordSpace::Points => (
+            f64::from(outer.x) / window_scale,
+            f64::from(outer.y) / window_scale,
+        ),
+        CoordSpace::Physical => (f64::from(outer.x), f64::from(outer.y)),
+    };
+    let extent = match space {
+        CoordSpace::Points => (size.width, size.height + TITLE_BAR),
+        CoordSpace::Physical => (
+            f64::from(inner.width),
+            f64::from(inner.height) + TITLE_BAR * window_scale,
+        ),
+    };
+    let monitor = monitor_of(monitors, space, (gx, gy, extent.0, extent.1))?;
+    let (ox, oy) = MonitorInfo::work_origin(monitor, space);
+    let per = match space {
+        CoordSpace::Points => 1.0,
+        CoordSpace::Physical => monitor.scale,
+    };
+    Some(Placement {
+        monitor_key: MonitorInfo::key(monitor),
+        x: ((gx - ox) / per).round(),
+        y: ((gy - oy) / per).round(),
+        width: size.width.round(),
+        height: size.height.round(),
+        maximized: false,
+    })
+}
+
+/// Whose a window event is, from the state the hook read before taking the registry lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Classified {
+    /// Not the person's: a hidden window (every move made by code applies while hidden), a
+    /// minimized one (Windows reports -32000) or a full-screen one (its frame is the screen).
+    Skip,
+    /// The person's. When `maximized`, the normal bounds already saved are kept.
+    Person { maximized: bool },
+}
+
+pub fn classify(visible: bool, minimized: bool, fullscreen: bool, maximized: bool) -> Classified {
+    if !visible || minimized || fullscreen {
+        Classified::Skip
+    } else {
+        Classified::Person { maximized }
+    }
+}
+
+/// Every attached monitor: the one `available_monitors()` call.
+pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> {
+    match tauri::AppHandle::available_monitors(app) {
+        Ok(monitors) => Iterator::collect(monitors.iter().map(|m| {
+            let work = m.work_area();
+            MonitorInfo {
+                name: m.name().cloned(),
+                size: *m.size(),
+                position: *m.position(),
+                work_area_position: work.position,
+                work_area_size: work.size,
+                scale: m.scale_factor(),
+            }
+        })),
+        Err(e) => {
+            log::warn!(target: "windows", "monitors not read: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// The only code that moves or sizes a window: position, size, then position again (macOS keeps
+/// the bottom-left origin on a size change), then maximize. Never reads the window back.
+/// Returns the placement to record as the window's home (`placed.record`), for the caller to
+/// store once it holds the registry lock.
+pub fn apply_placement<R: Runtime>(
+    window: &tauri::WebviewWindow<R>,
+    placed: &Placed,
+    space: CoordSpace,
+) -> Option<Placement> {
+    let label = tauri::WebviewWindow::label(window);
+    let (position, size) = native_bounds(placed, space);
+    let set_position = |p: &Position| {
+        if let Err(e) = tauri::WebviewWindow::set_position(window, p.clone()) {
+            log::warn!(target: "windows", "{label} not positioned: {e}");
+        }
+    };
+    if let Some(p) = &position {
+        set_position(p);
+    }
+    if let Err(e) = tauri::WebviewWindow::set_size(window, size) {
+        log::warn!(target: "windows", "{label} not sized: {e}");
+    }
+    if let Some(p) = &position {
+        set_position(p);
+    }
+    if placed.maximized {
+        if let Err(e) = tauri::WebviewWindow::maximize(window) {
+            log::warn!(target: "windows", "{label} not maximized: {e}");
+        }
+    }
+    if placed.record {
+        Option::clone(&placed.home)
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    pub fn monitor(
+        name: Option<&str>,
+        position: (i32, i32),
+        size: (u32, u32),
+        work: ((i32, i32), (u32, u32)),
+        scale: f64,
+    ) -> MonitorInfo {
+        MonitorInfo {
+            name: name.map(str::to_owned),
+            size: PhysicalSize::new(size.0, size.1),
+            position: PhysicalPosition::new(position.0, position.1),
+            work_area_position: PhysicalPosition::new(work.0 .0, work.0 .1),
+            work_area_size: PhysicalSize::new(work.1 .0, work.1 .1),
+            scale,
+        }
+    }
+
+    /// "Built-in", scale 2, primary: 1440 × 900 points, a 25 pt menu bar, so a 1440 × 875 work area.
+    pub fn a() -> MonitorInfo {
+        monitor(
+            Some("Built-in"),
+            (0, 0),
+            (2880, 1800),
+            ((0, 50), (2880, 1750)),
+            2.0,
+        )
+    }
+
+    /// "DELL", scale 1, to the right of `A`: 1920 × 1080 with the whole screen as work area.
+    pub fn b() -> MonitorInfo {
+        monitor(
+            Some("DELL"),
+            (1440, 0),
+            (1920, 1080),
+            ((1440, 0), (1920, 1080)),
+            1.0,
+        )
+    }
+
+    pub fn saved(
+        on: &MonitorInfo,
+        x: f64,
+        y: f64,
+        width: f64,
+        height: f64,
+        maximized: bool,
+    ) -> Placement {
+        Placement {
+            monitor_key: MonitorInfo::key(on),
+            x,
+            y,
+            width,
+            height,
+            maximized,
+        }
+    }
+}
+
+#[cfg(test)]
+mod place {
+    use super::fixtures::*;
+    use super::*;
+
+    const P: CoordSpace = CoordSpace::Points;
+
+    fn at(x: f64, y: f64) -> Option<LogicalPosition<f64>> {
+        Some(LogicalPosition::new(x, y))
+    }
+
+    #[test]
+    fn same_monitor() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+        assert_eq!(placed.position, at(100.0, 50.0));
+        assert_eq!(placed.size, LogicalSize::new(1000.0, 700.0));
+        assert!(!placed.rescued);
+        assert!(placed.record);
+        assert_eq!(placed.monitor, Some(b()));
+        assert_eq!(placed.home, Some(home));
+    }
+
+    #[test]
+    fn resolution_changed_is_a_name_match_rescued_with_home_kept() {
+        // A saved window larger than the new work area: the fit shrinks and slides it.
+        let home = saved(&b(), 100.0, 50.0, 1800.0, 1000.0, false);
+        let smaller = monitor(
+            Some("DELL"),
+            (1440, 0),
+            (1280, 720),
+            ((1440, 0), (1280, 720)),
+            1.0,
+        );
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), smaller.clone()], P);
+        assert_eq!(placed.position, at(0.0, 0.0));
+        assert_eq!(placed.size, LogicalSize::new(1280.0, 692.0));
+        assert!(placed.rescued);
+        assert!(!placed.record);
+        assert_eq!(placed.monitor, Some(smaller));
+        assert_eq!(placed.home, Some(home), "home is kept");
+    }
+
+    #[test]
+    fn title_bar_off_screen_is_clamped_not_rescued() {
+        let home = saved(&b(), 1900.0, 1070.0, 400.0, 300.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+        assert_eq!(placed.position, at(1520.0, 752.0));
+        assert_eq!(placed.size, LogicalSize::new(400.0, 300.0));
+        assert!(!placed.rescued);
+        assert!(!placed.record);
+
+        let minimized = saved(&b(), -32000.0, -32000.0, 400.0, 300.0, false);
+        let placed = place(Some(&minimized), Anchor::MainDefault, &[a(), b()], P);
+        assert_eq!(placed.position, at(0.0, 0.0));
+        assert!(!placed.rescued);
+        assert!(!placed.record);
+    }
+
+    #[test]
+    fn monitor_missing_is_centred_on_the_primary() {
+        let gone = monitor(
+            Some("LG"),
+            (1440, 0),
+            (2560, 1440),
+            ((1440, 0), (2560, 1440)),
+            1.0,
+        );
+        let home = saved(&gone, 10.0, 10.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+        assert_eq!(placed.position, at(220.0, 73.0));
+        assert_eq!(placed.size, LogicalSize::new(1000.0, 700.0));
+        assert!(placed.rescued);
+        assert!(!placed.record);
+        assert_eq!(placed.monitor, Some(a()));
+        assert_eq!(placed.home, Some(home));
+    }
+
+    #[test]
+    fn name_absent_but_a_monitor_at_its_position_is_rescued() {
+        let gone = monitor(
+            Some("LG"),
+            (1440, 0),
+            (1920, 1080),
+            ((1440, 0), (1920, 1080)),
+            1.0,
+        );
+        let home = saved(&gone, 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+        assert!(placed.rescued);
+        assert_eq!(placed.monitor, Some(a()), "position alone never matches");
+        assert_eq!(placed.position, at(220.0, 73.0));
+        assert_eq!(placed.home, Some(home));
+    }
+
+    #[test]
+    fn unnamed_saved_monitor_never_matches_another_unnamed_one() {
+        let unnamed_then = monitor(
+            None,
+            (1440, 0),
+            (1920, 1080),
+            ((1440, 0), (1920, 1080)),
+            1.0,
+        );
+        let unnamed_now = monitor(
+            None,
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        );
+        let home = saved(&unnamed_then, 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), unnamed_now], P);
+        assert!(placed.rescued);
+        assert_eq!(placed.monitor, Some(a()));
+        assert_eq!(placed.position, at(220.0, 73.0));
+    }
+
+    #[test]
+    fn unnamed_monitor_matches_on_its_full_key() {
+        let unnamed = monitor(
+            None,
+            (1440, 0),
+            (1920, 1080),
+            ((1440, 0), (1920, 1080)),
+            1.0,
+        );
+        let home = saved(&unnamed, 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), unnamed.clone()], P);
+        assert!(!placed.rescued);
+        assert!(placed.record);
+        assert_eq!(placed.monitor, Some(unnamed));
+    }
+
+    #[test]
+    fn two_monitors_with_one_name_nearest_wins() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, false);
+        let near = monitor(
+            Some("DELL"),
+            (1440, 100),
+            (1920, 1080),
+            ((1440, 100), (1920, 1080)),
+            1.0,
+        );
+        let far = monitor(
+            Some("DELL"),
+            (3360, 0),
+            (1920, 1080),
+            ((3360, 0), (1920, 1080)),
+            1.0,
+        );
+        let placed = place(
+            Some(&home),
+            Anchor::MainDefault,
+            &[a(), far, near.clone()],
+            P,
+        );
+        assert_eq!(placed.monitor, Some(near));
+        assert!(placed.rescued, "a name-alone match is a rescue");
+        assert_eq!(placed.position, at(100.0, 50.0));
+        assert_eq!(placed.home, Some(home));
+    }
+
+    #[test]
+    fn name_alone_onto_the_other_of_two_identical_monitors_is_a_rescue() {
+        // The saved DELL is gone; an identical DELL sits elsewhere.
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, false);
+        let twin = monitor(
+            Some("DELL"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        );
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), twin.clone()], P);
+        assert_eq!(placed.monitor, Some(twin));
+        assert!(placed.rescued);
+        assert!(!placed.record);
+    }
+
+    #[test]
+    fn empty_list_gives_the_default_bounds() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, false);
+        let placed = place(Some(&home), Anchor::MainDefault, &[], P);
+        assert_eq!(placed.position, None);
+        assert_eq!(placed.size, LogicalSize::new(800.0, 600.0));
+        assert!(placed.rescued);
+        assert!(!placed.record);
+    }
+
+    #[test]
+    fn new_window_next_to_its_source() {
+        let placed = place(
+            None,
+            Anchor::Monitor(Some(MonitorInfo::key(&b()))),
+            &[a(), b()],
+            P,
+        );
+        assert_eq!(placed.position, at(384.0, 202.0));
+        assert_eq!(placed.size, LogicalSize::new(1152.0, 648.0));
+        assert!(!placed.rescued);
+        assert!(!placed.record);
+        assert_eq!(placed.monitor, Some(b()));
+    }
+
+    #[test]
+    fn new_window_is_at_least_640_by_480() {
+        let small = monitor(Some("Small"), (0, 0), (800, 700), ((0, 0), (800, 700)), 1.0);
+        let placed = place(None, Anchor::Monitor(None), &[small], P);
+        assert_eq!(placed.size, LogicalSize::new(640.0, 480.0));
+    }
+
+    #[test]
+    fn main_default_leaves_the_position_to_the_os_and_records_nothing() {
+        let placed = place(None, Anchor::MainDefault, &[a(), b()], P);
+        assert_eq!(placed.position, None);
+        assert_eq!(placed.size, LogicalSize::new(1024.0, 768.0));
+        assert!(!placed.rescued);
+        assert!(!placed.record);
+        assert_eq!(placed.home, None);
+    }
+
+    #[test]
+    fn maximized_is_carried() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, true);
+        let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+        assert!(placed.maximized);
+        assert!(placed.record);
+    }
+
+    /// What tao reports for a window set to `(position, size)` with `window_scale`.
+    fn reported(
+        position: Position,
+        size: Size,
+        window_scale: f64,
+    ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
+        (
+            position.to_physical(window_scale),
+            size.to_physical(window_scale),
+        )
+    }
+
+    #[test]
+    fn round_trip_in_points_on_mixed_scales() {
+        for (on, scale) in [(b(), 1.0), (a(), 2.0)] {
+            let home = saved(&on, 120.0, 40.0, 900.0, 600.0, false);
+            let placed = place(Some(&home), Anchor::MainDefault, &[a(), b()], P);
+            let (position, size) = native_bounds(&placed, P);
+            let Some(position) = position else {
+                panic!("a saved placement has a position")
+            };
+            let (outer, inner) = reported(position, size, scale);
+            let back = to_placement(outer, inner, scale, P, &[a(), b()]);
+            assert_eq!(back, Some(home));
+        }
+    }
+
+    #[test]
+    fn round_trip_in_physical() {
+        let left = monitor(
+            Some("Left"),
+            (0, 0),
+            (3840, 2160),
+            ((0, 0), (3840, 2100)),
+            2.0,
+        );
+        let right = monitor(
+            Some("Right"),
+            (3840, 0),
+            (1920, 1080),
+            ((3840, 0), (1920, 1040)),
+            1.0,
+        );
+        let monitors = [left.clone(), right.clone()];
+        for on in [left, right] {
+            let scale = on.scale;
+            let home = saved(&on, 120.0, 40.0, 900.0, 600.0, false);
+            let placed = place(
+                Some(&home),
+                Anchor::MainDefault,
+                &monitors,
+                CoordSpace::Physical,
+            );
+            let (position, size) = native_bounds(&placed, CoordSpace::Physical);
+            let Some(position) = position else {
+                panic!("a saved placement has a position")
+            };
+            let (outer, inner) = reported(position, size, scale);
+            let back = to_placement(outer, inner, scale, CoordSpace::Physical, &monitors);
+            assert_eq!(back, Some(home));
+        }
+    }
+
+    #[test]
+    fn no_monitor_reads_as_no_placement() {
+        let back = to_placement(
+            PhysicalPosition::new(0, 0),
+            PhysicalSize::new(800, 600),
+            1.0,
+            P,
+            &[],
+        );
+        assert_eq!(back, None);
+    }
+
+    #[test]
+    fn main_default_with_no_monitors_keeps_its_size() {
+        let placed = place(None, Anchor::MainDefault, &[], P);
+        assert_eq!(placed.position, None);
+        assert_eq!(placed.size, MAIN_DEFAULT);
+        assert!(!placed.rescued);
+        assert!(!placed.record);
+    }
+
+    #[test]
+    fn coord_space_native() {
+        let expected = if std::env::consts::OS == "macos" {
+            CoordSpace::Points
+        } else {
+            CoordSpace::Physical
+        };
+        assert_eq!(CoordSpace::native(), expected);
+    }
+
+    #[test]
+    fn classify_skips_what_is_not_the_persons() {
+        assert_eq!(classify(false, false, false, false), Classified::Skip);
+        assert_eq!(classify(true, true, false, false), Classified::Skip);
+        assert_eq!(classify(true, false, true, false), Classified::Skip);
+        assert_eq!(
+            classify(true, false, false, true),
+            Classified::Person { maximized: true }
+        );
+        assert_eq!(
+            classify(true, false, false, false),
+            Classified::Person { maximized: false }
+        );
+    }
+}
