@@ -422,3 +422,209 @@ fn a_staged_move_into_the_listed_folder_stays_renamed() {
     assert_eq!(moved["oldName"], "before.md", "{moved}");
     assert_eq!(rows, whole_repo_rows(&access, Some("sub")));
 }
+
+/// The md/html heads `f` reads on this thread, with what it returns.
+fn counting<T>(f: impl FnOnce() -> T) -> (T, usize) {
+    ROW_READS.take();
+    let value = f();
+    (value, ROW_READS.take())
+}
+
+const STORY: &str = "---\nstory_id: S-1\ntitle: Root story\nstatus: todo\n---\n";
+const EPIC: &str = "---\ntype: epic\nstory_id: E-1\ntitle: Epic one\nstatus: review\n---\n";
+const NOTES: &str = "# Notes\n";
+const PAGE: &str =
+    "<html><head><meta name=\"cs:story-id\" content=\"H-1\"><meta name=\"cs:status\" \
+                    content=\"draft\"><title>Html page</title></head></html>\n";
+/// The mtime every [`doc_folder`] file gets, in the milliseconds a row carries.
+const DOC_MTIME_MS: u64 = 1_700_000_000_123;
+
+/// Set `path`'s mtime to `ms` past the epoch, so a test never relies on the clock's tick.
+fn set_mtime(path: &Path, ms: u64) {
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_millis(ms))
+        .unwrap();
+}
+
+/// A folder of one file per row kind (a story, an epic, a plain md, an html story and a
+/// non-doc file), each at [`DOC_MTIME_MS`], and an empty folder. Returns it canonical, as
+/// rows spell it.
+fn doc_folder() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    for (name, text) in [
+        ("story.md", STORY),
+        ("epic.md", EPIC),
+        ("notes.md", NOTES),
+        ("page.html", PAGE),
+        ("data.txt", "plain text\n"),
+    ] {
+        std::fs::write(own.join(name), text).unwrap();
+        set_mtime(&own.join(name), DOC_MTIME_MS);
+    }
+    std::fs::create_dir(own.join("folder")).unwrap();
+    (tmp, own)
+}
+
+#[test]
+fn rows_pin_their_json_for_each_kind() {
+    let (_tmp, own) = doc_folder();
+    let path = |name: &str| own.join(name).to_string_lossy().into_owned();
+    let golden = |name: &str| match name {
+        "story.md" => json!({"id":path(name),"path":path(name),"name":name,"kind":"story",
+            "size":53,"mtime":DOC_MTIME_MS,"storyId":"S-1","title":"Root story","status":"todo"}),
+        "epic.md" => json!({"id":path(name),"path":path(name),"name":name,"kind":"epic",
+            "size":64,"mtime":DOC_MTIME_MS,"storyId":"E-1","title":"Epic one","status":"review"}),
+        "notes.md" => json!({"id":path(name),"path":path(name),"name":name,"kind":"file",
+            "size":8,"mtime":DOC_MTIME_MS,"storyId":null,"title":"Notes","status":null}),
+        "page.html" => json!({"id":path(name),"path":path(name),"name":name,"kind":"story",
+            "size":129,"mtime":DOC_MTIME_MS,"storyId":"H-1","title":"Html page","status":"draft"}),
+        "data.txt" => json!({"id":path(name),"path":path(name),"name":name,"kind":"file",
+            "size":11,"mtime":DOC_MTIME_MS}),
+        "folder" => json!({"id":path(name),"path":path(name),"name":name,"kind":"dir",
+            "size":null,"mtime":null}),
+        _ => unreachable!(),
+    };
+    // The first pass reads each head, the second may serve it from memory: both give the golden.
+    for pass in ["first", "second"] {
+        for name in [
+            "story.md",
+            "epic.md",
+            "notes.md",
+            "page.html",
+            "data.txt",
+            "folder",
+        ] {
+            assert_eq!(
+                row(&own.join(name)).unwrap(),
+                golden(name),
+                "{pass}: {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn warm_listing_reads_no_heads() {
+    let (_tmp, own) = doc_folder();
+    let access = tests::human(own.clone());
+    let (cold, reads) = counting(|| access.lite_rows(None).unwrap());
+    assert_eq!(reads, 4, "the story, the epic, the notes and the html page");
+    let (warm, reads) = counting(|| access.lite_rows(None).unwrap());
+    assert_eq!(reads, 0, "an unchanged folder reads no head");
+    assert_eq!(warm, cold);
+    // A new length moves the stamp: the next listing reads that one file and shows its head.
+    std::fs::write(
+        own.join("story.md"),
+        "---\ntype: epic\nstory_id: S-1\ntitle: Now an epic\nstatus: done\n---\n",
+    )
+    .unwrap();
+    let (edited, reads) = counting(|| access.lite_rows(None).unwrap());
+    assert_eq!(reads, 1);
+    let story = edited.iter().find(|row| row["name"] == "story.md").unwrap();
+    assert_eq!(
+        (&story["kind"], &story["title"], &story["status"]),
+        (&json!("epic"), &json!("Now an epic"), &json!("done"))
+    );
+}
+
+#[test]
+fn listing_a_never_evicts_b() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    for folder in ["a", "b"] {
+        std::fs::create_dir(own.join(folder)).unwrap();
+        std::fs::write(own.join(folder).join("one.md"), "# One").unwrap();
+        std::fs::write(own.join(folder).join("two.md"), STORY).unwrap();
+    }
+    let access = tests::human(own);
+    assert_eq!(counting(|| access.lite_rows(Some("a")).unwrap()).1, 2);
+    assert_eq!(counting(|| access.lite_rows(Some("b")).unwrap()).1, 2);
+    assert_eq!(counting(|| access.lite_rows(Some("a")).unwrap()).1, 0);
+}
+
+#[test]
+fn changed_stamp_rereads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    let file = own.join("doc.md");
+    let title = |text: &str| {
+        let (row, reads) = counting(|| row(&file).unwrap());
+        assert_eq!(row["title"], text);
+        reads
+    };
+    std::fs::write(&file, "# Title A").unwrap();
+    set_mtime(&file, DOC_MTIME_MS);
+    assert_eq!(title("Title A"), 1);
+    assert_eq!(title("Title A"), 0, "unchanged");
+    // A size change.
+    std::fs::write(&file, "# Title A, longer").unwrap();
+    set_mtime(&file, DOC_MTIME_MS);
+    assert_eq!(title("Title A, longer"), 1, "a new size");
+    assert_eq!(title("Title A, longer"), 0);
+    // The same length, so only the mtime moves.
+    std::fs::write(&file, "# Title B, longer").unwrap();
+    set_mtime(&file, DOC_MTIME_MS + 1_000);
+    assert_eq!(title("Title B, longer"), 1, "a new mtime");
+    assert_eq!(title("Title B, longer"), 0);
+    // Deleted and recreated with the same size, at an explicit new mtime.
+    std::fs::remove_file(&file).unwrap();
+    std::fs::write(&file, "# Title C, longer").unwrap();
+    set_mtime(&file, DOC_MTIME_MS + 2_000);
+    assert_eq!(title("Title C, longer"), 1, "recreated");
+    assert_eq!(title("Title C, longer"), 0);
+}
+
+#[test]
+fn an_unadmitted_path_reads_no_head() {
+    let outside = tempfile::tempdir().unwrap();
+    let secret = outside.path().canonicalize().unwrap().join("secret.md");
+    std::fs::write(&secret, STORY).unwrap();
+    let (_tmp, own) = doc_folder();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&secret, own.join("link.md")).unwrap();
+    let access = tests::human(own.clone());
+    let (refused, reads) = counting(|| access.row_for_path(&secret));
+    assert_eq!(refused.unwrap_err(), NOT_FOUND);
+    assert_eq!(reads, 0);
+    #[cfg(unix)]
+    {
+        let (refused, reads) = counting(|| access.row_for_path(&own.join("link.md")));
+        assert_eq!(refused.unwrap_err(), NOT_FOUND, "a link out of the root");
+        assert_eq!(reads, 0);
+    }
+    // Nothing was kept for it: a direct row reads its head.
+    assert_eq!(counting(|| row(&secret).unwrap()).1, 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_failed_read_lists_plain_and_is_not_kept() {
+    use std::os::unix::fs::PermissionsExt;
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    std::fs::set_permissions(&story, std::fs::Permissions::from_mode(0o000)).unwrap();
+    if std::fs::File::open(&story).is_ok() {
+        // A privileged run reads it anyway, so it can't fail a read.
+        return;
+    }
+    let access = tests::human(own);
+    for pass in ["first", "second"] {
+        let (rows, reads) = counting(|| access.lite_rows(None).unwrap());
+        assert_eq!(reads, 4, "{pass}: the unreadable story is tried each time");
+        let row = rows.iter().find(|row| row["name"] == "story.md").unwrap();
+        assert_eq!(row["kind"], "file", "{pass}: {row}");
+        assert!(row.get("storyId").is_none(), "{pass}: {row}");
+    }
+    std::fs::set_permissions(&story, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let (rows, reads) = counting(|| access.lite_rows(None).unwrap());
+    assert_eq!(reads, 1, "only the story, now readable");
+    let row = rows.iter().find(|row| row["name"] == "story.md").unwrap();
+    assert_eq!(
+        (&row["kind"], &row["storyId"]),
+        (&json!("story"), &json!("S-1"))
+    );
+}
