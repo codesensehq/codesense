@@ -8718,7 +8718,7 @@ impl CodesenseHandler {
     // reload does not bring the pill back.
     // -----------------------------------------------------------------
     #[tool(
-        description = "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. {keepSessions: true} closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized, returning { closed: true, keptSessions: true, tabsClosed: [], workspaceRetired: false, worktreeRemoved: false }. A WORKING AGENT IS NEVER ENDED SILENTLY: without keepSessions, an agent in the workspace that is working now refuses the close with { closed: false, reason: \"busyAgent\", busy: [{handle, name}] }, and {confirm: true} ends it (the same as the closing line's \"End <agent> now\"); idle agents and shells end as before. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier."
+        description = "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. {keepSessions: true} closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized, returning { closed: true, keptSessions: true, tabsClosed: [], workspaceRetired: false, worktreeRemoved: false }. A WORKING AGENT IS NEVER ENDED SILENTLY: without keepSessions, an agent in the workspace that is working now refuses the close with { closed: false, reason: \"busyAgent\", busy: [{handle, name}] }, and {confirm: true} ends it (the same as the closing line's \"End <agent> now\"); idle agents and shells end as before When the session list cannot be read, whether an agent is working is not known, so the close refuses with { closed: false, reason: \"sessionListUnread\" } unless {confirm: true}. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier."
     )]
     async fn close_workspace(
         &self,
@@ -8831,31 +8831,27 @@ impl CodesenseHandler {
 
         // A working agent is never ended silently: without {confirm} it refuses the close.
         if !params.confirm.unwrap_or(false) {
-            let rows = super::session_list::read_session_list(&self.app_handle, None)
+            let running = super::session_list::read_session_list(&self.app_handle, None)
                 .await
-                .unwrap_or_else(|error| {
-                    log::warn!("close_workspace: the session list was not read: {error}");
-                    Vec::new()
+                .map(|rows| {
+                    rows.iter()
+                        .filter(|row| row.state == super::session_list::SessionState::Running)
+                        .filter_map(|row| {
+                            let session = std::option::Option::clone(&row.session)?;
+                            Some((
+                                session,
+                                std::string::String::clone(&row.handle),
+                                std::string::String::clone(&row.display_name),
+                            ))
+                        })
+                        .collect::<Vec<_>>()
                 });
-            let running: Vec<(&str, &str, &str)> = rows
-                .iter()
-                .filter(|row| row.state == super::session_list::SessionState::Running)
-                .filter_map(|row| {
-                    let session = row.session.as_deref()?;
-                    Some((
-                        session,
-                        std::string::String::as_str(&row.handle),
-                        std::string::String::as_str(&row.display_name),
-                    ))
-                })
-                .collect();
             let sessions: Vec<&str> = tab_indices
                 .iter()
                 .map(|&i| std::string::String::as_str(&live.tabs[i].session))
                 .collect();
-            let busy = busy_agents(&sessions, &running);
-            if !std::vec::Vec::is_empty(&busy) {
-                return ok_json(busy_agent_refusal(busy));
+            if let Some(refusal) = busy_guard(running, &sessions) {
+                return ok_json(refusal);
             }
         }
 
@@ -12731,6 +12727,39 @@ fn busy_agents(sessions: &[&str], running: &[(&str, &str, &str)]) -> Vec<serde_j
         .collect()
 }
 
+/// The refusal a close without `confirm` meets before ending anything: `busyAgent` when
+/// one of `sessions` is a working agent, and `sessionListUnread` when the session list
+/// could not be read, since then no one can tell whether an agent is working.
+/// `running` is each running agent's (session id, handle, name).
+fn busy_guard(
+    running: Result<Vec<(String, String, String)>, String>,
+    sessions: &[&str],
+) -> Option<serde_json::Value> {
+    let running = match running {
+        Ok(running) => running,
+        Err(error) => {
+            log::warn!("close_workspace: the session list was not read: {error}");
+            return Some(close_refusal("sessionListUnread"));
+        }
+    };
+    let running: Vec<(&str, &str, &str)> = running
+        .iter()
+        .map(|(id, handle, name)| {
+            (
+                std::string::String::as_str(id),
+                std::string::String::as_str(handle),
+                std::string::String::as_str(name),
+            )
+        })
+        .collect();
+    let busy = busy_agents(sessions, &running);
+    if std::vec::Vec::is_empty(&busy) {
+        None
+    } else {
+        Some(busy_agent_refusal(busy))
+    }
+}
+
 /// The refusal for a close that would end a working agent, naming each one.
 fn busy_agent_refusal(busy: Vec<serde_json::Value>) -> serde_json::Value {
     let mut reply = close_refusal("busyAgent");
@@ -12762,6 +12791,11 @@ fn close_refusal(reason: &str) -> serde_json::Value {
         "busyAgent" => {
             "an agent in this workspace is working: pass {confirm:true} to end it, or \
              {keepSessions:true} to close the workspace and keep its agents"
+        }
+        "sessionListUnread" => {
+            "the session list could not be read, so whether an agent here is working is not \
+             known: pass {confirm:true} to end the workspace's agents anyway, or \
+             {keepSessions:true} to close the workspace and keep them"
         }
         _ => "",
     };
@@ -19599,6 +19633,25 @@ pub(crate) mod tests {
         assert_eq!(refusal["worktreeRemoved"], json!(false));
     }
 
+    #[test]
+    fn an_unread_session_list_refuses_the_close_rather_than_ending_agents() {
+        let refusal = super::busy_guard(Err("store offline".into()), &["sess-1"]).unwrap();
+        assert_eq!(refusal["closed"], json!(false));
+        assert_eq!(refusal["reason"], json!("sessionListUnread"));
+        assert!(refusal["message"]
+            .as_str()
+            .unwrap()
+            .contains("{confirm:true}"));
+        let running = vec![(
+            "sess-1".to_string(),
+            "_worker/a".to_string(),
+            "Lead".to_string(),
+        )];
+        let busy = super::busy_guard(Ok(running.clone()), &["sess-1"]).unwrap();
+        assert_eq!(busy["reason"], json!("busyAgent"));
+        assert!(super::busy_guard(Ok(running), &["sess-shell"]).is_none());
+    }
+
     /// A kept close returns before any session ends, and the busy refusal is checked
     /// before the first session ends; `confirm` skips it.
     #[test]
@@ -19609,9 +19662,7 @@ pub(crate) mod tests {
         let body = &source[at..end];
         let teardown = body.find("close_tab_as(").unwrap();
         let kept = body.find("return ok_json(close_kept_reply())").unwrap();
-        let refused = body
-            .find("return ok_json(busy_agent_refusal(busy))")
-            .unwrap();
+        let refused = body.find("return ok_json(refusal)").unwrap();
         assert!(kept < teardown && refused < teardown);
         assert!(body.contains("if !params.confirm.unwrap_or(false)"));
     }
