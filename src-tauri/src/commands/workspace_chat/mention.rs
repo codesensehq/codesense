@@ -2,9 +2,10 @@
 //! Which members a chat post @mentions.
 //!
 //! A mention is `@` and a member's handle or name, case-insensitive. Of the names that
-//! follow an `@`, the longest wins, and it counts only when it ends at the end of the text
-//! or at a character that is not a letter, digit, `_`, `-` or `/` (launched handles hold
-//! `-` and `/`, so a word boundary would split them). `@Claude 23` then names neither
+//! follow an `@`, the longest wins, naming every member it is the name or handle of, and
+//! it counts only when it ends at the end of the text or at a character that is not a
+//! letter, digit, `_`, `-` or `/` (launched handles hold `-` and `/`, so a word boundary
+//! would split them). `@Claude 23` then names neither
 //! "Claude 2" nor "Claude". Text in code spans and fences is not read.
 
 use std::collections::BTreeSet;
@@ -23,12 +24,22 @@ pub(crate) fn mentioned<'a>(text: &str, members: &'a [(String, String)]) -> BTre
     for (at, c) in prose.char_indices() {
         if c == '@' && !previous.is_some_and(continues_name) {
             let rest = &prose[at + 1..];
-            if let Some((len, handle)) = names
-                .iter()
-                .find_map(|(name, handle)| prefix_len(rest, name).map(|len| (len, *handle)))
-            {
+            // Every member the longest matching name names: a name or handle two members
+            // share wakes both.
+            let mut longest: Option<usize> = None;
+            let mut named = Vec::new();
+            for (name, handle) in &names {
+                let Some(len) = prefix_len(rest, name) else {
+                    continue;
+                };
+                if longest.is_none_or(|longest| len == longest) {
+                    longest = Some(len);
+                    named.push(*handle);
+                }
+            }
+            if let Some(len) = longest {
                 if !rest[len..].chars().next().is_some_and(continues_name) {
-                    found.insert(handle);
+                    found.extend(named);
                 }
             }
         }
@@ -139,6 +150,16 @@ mod tests {
         assert_eq!(told("@Claude can you check", ROOM), ["s-claude"]);
         assert_eq!(told("@dev take this", ROOM), ["dev"]);
         assert_eq!(told("@dev-2 take this", ROOM), ["dev-2"]);
+    }
+
+    #[test]
+    fn a_name_or_handle_two_members_share_names_both() {
+        let twins = &[("s-1", "Claude"), ("s-2", "claude"), ("s-3", "Claude 2")];
+        assert_eq!(told("@Claude look", twins), ["s-1", "s-2"]);
+        assert_eq!(told("@claude 2 look", twins), ["s-3"]);
+        // A member named as another's handle: both, not the first one found.
+        let named_as_handle = &[("dev", "dev"), ("s-9", "Dev")];
+        assert_eq!(told("@dev take this", named_as_handle), ["dev", "s-9"]);
     }
 
     #[test]
