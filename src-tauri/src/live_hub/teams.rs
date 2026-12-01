@@ -91,7 +91,7 @@ pub(super) fn project_teams(model: &mut super::Model) -> Result<Vec<Delta>, Stri
     let sessions = crate::mcp::team_registry_tools::sessions_from_rows(rows, |handle| {
         work_items.get(handle).cloned()
     });
-    teams.project(projections, &sessions)
+    Registry::project(teams, projections, &sessions)
 }
 
 /// The topic's rows: each team's `agent_team_list` row with an `id`, in its team's view.

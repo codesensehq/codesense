@@ -1913,7 +1913,10 @@ async fn rebuild(app: &tauri::AppHandle, cause: u8) -> Result<(), String> {
             projections,
             ..
         } = &mut *model;
-        deltas.extend(agent_definitions.project(projections)?);
+        deltas.extend(agent_definitions::Registry::project(
+            agent_definitions,
+            projections,
+        )?);
         deltas.extend(teams::project_teams(&mut model)?);
         deltas
     };
