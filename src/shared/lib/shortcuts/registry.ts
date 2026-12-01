@@ -72,6 +72,7 @@ import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinn
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
+import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
   clearFocusedTerminal,
   findInFocusedTerminal,
@@ -1091,6 +1092,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     capability: "pdf-export",
     run: () => {
+      // Tiles on: a focused file tile exports its own file.
+      if (exportFocusedFileTile()) return;
       const { teamKey, workspace, sourceRepoSlug, repoPath } = getActiveWorkspaceContext();
       if (!workspace) return;
       // T.4 Phase 5: activeTab is team-keyed.

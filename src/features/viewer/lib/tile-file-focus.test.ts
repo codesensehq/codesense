@@ -3,20 +3,27 @@
  * The focused file tile owns find and edit with tiles on: ⌘F docks find in the file its focused
  * tile shows and ⌘E edits a markdown file there; with no file tile focused (flag off, focus
  * outside the tiles, or a tile showing another kind) both return false and today's find and edit
- * run. A frame's focus message focuses the tile holding that frame, and only that frame's.
+ * run. ⌘⇧E exports the focused tile's file, never another. A frame's focus message focuses the tile holding that frame, and only that frame's.
  */
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const tile = vi.hoisted(() => ({ focused: null as string | null }));
 vi.mock("./tile-key-actions", () => ({ focusedTabTileOf: () => tile.focused }));
+const pdf = vi.hoisted(() => ({ exportViewerToPdf: vi.fn(async () => {}) }));
+vi.mock("./export-pdf", () => ({
+  canExportToPdf: (path: string) => /\.(md|markdown|html?)$/i.test(path),
+  exportViewerToPdf: pdf.exportViewerToPdf,
+}));
 
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 
 import { isTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
 import {
   editFocusedFileTile,
+  exportFocusedFileTile,
   focusedFileTileKey,
   openFindInFocusedFileTile,
   useFrameFocusesTile,
@@ -36,6 +43,7 @@ beforeEach(() => {
   useTileFocus.setState({ byTeam: {} });
   resetTileFilePanelsForTests();
   resetTileFileEditForTests();
+  pdf.exportViewerToPdf.mockClear();
 });
 afterEach(() => {
   document.body.innerHTML = "";
@@ -81,6 +89,36 @@ describe("⌘F and ⌘E with a file tile focused", () => {
     tile.focused = HTML;
     expect(editFocusedFileTile(TEAM)).toBe(true);
     expect(isTileFileEditing(HTML)).toBe(false);
+  });
+});
+
+describe("⌘⇧E with a file tile focused", () => {
+  const orgs = (org_root: string) =>
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root }] } as never);
+  afterEach(() => useOrgStore.setState({ orgs: [] } as never));
+
+  it("exports the focused tile's file, as its ⋯ Export to PDF does", () => {
+    orgs("/orgs/acme");
+    tile.focused = MD;
+    expect(exportFocusedFileTile(TEAM)).toBe(true);
+    expect(pdf.exportViewerToPdf).toHaveBeenCalledTimes(1);
+    const [filePath, contentPath] = pdf.exportViewerToPdf.mock.calls[0] as unknown as string[];
+    expect(filePath).toMatch(/^\/orgs\/acme\/.*team-handbook\.md$/);
+    expect(filePath.startsWith(contentPath)).toBe(true);
+  });
+
+  it("is taken but exports nothing until the tile's file is known, never another file", () => {
+    tile.focused = MD;
+    expect(exportFocusedFileTile(TEAM)).toBe(true);
+    expect(pdf.exportViewerToPdf).not.toHaveBeenCalled();
+  });
+
+  it("returns false with no file tile focused, so today's export runs", () => {
+    orgs("/orgs/acme");
+    expect(exportFocusedFileTile(TEAM)).toBe(false);
+    tile.focused = SHELL;
+    expect(exportFocusedFileTile(TEAM)).toBe(false);
+    expect(pdf.exportViewerToPdf).not.toHaveBeenCalled();
   });
 });
 

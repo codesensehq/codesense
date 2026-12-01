@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 /**
  * The focused file tile, with the tiles flag on: the file its focused tile shows, which owns find
- * (⌘F docks find under that tile's bar) and edit (⌘E). A click anywhere in a file tile focuses it:
- * outside a frame its body takes keyboard focus, which feeds the tile-focus store; inside an HTML
- * file's frame the frame reports its focus to the host (`codesense:frame-focus`), and the host
- * focuses the tile holding that frame. Window-local: no kit op and no group-file change.
+ * (⌘F docks find under that tile's bar), edit (⌘E) and export (⌘⇧E). A click anywhere in a file
+ * tile focuses it: outside a frame its body takes keyboard focus, which feeds the tile-focus
+ * store; inside an HTML file's frame the frame reports its focus to the host
+ * (`codesense:frame-focus`), and the host focuses the tile holding that frame. Window-local: no
+ * kit op and no group-file change.
  */
 import { useEffect } from "react";
 
@@ -15,6 +16,8 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
+import { canExportToPdf, exportViewerToPdf } from "./export-pdf";
+import { readTileDocFile } from "./tile-doc-file";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { setTileFilePanel } from "./tile-file-panels";
 import { focusedTabTileOf } from "./tile-key-actions";
@@ -47,6 +50,18 @@ export function editFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
   const ref = tileRefOfKey(key);
   if (ref?.kind === "file" && isMarkdown(ref.path) && !isTileFileEditing(key))
     setTileFileEditing(key, true);
+  return true;
+}
+
+/** ⌘⇧E with a file tile focused: exports that tile's file, as its ⋯ Export to PDF does, or
+ *  nothing when it can't be exported, never another file. False when no file tile is focused, so
+ *  the caller keeps today's export. */
+export function exportFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
+  const key = focusedFileTileKey(teamKey);
+  if (!key) return false;
+  const file = readTileDocFile(key);
+  if (file && canExportToPdf(file.filePath))
+    void exportViewerToPdf(file.filePath, file.teamContentPath);
   return true;
 }
 

@@ -5,7 +5,11 @@ import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 
-import { useTilePrivateOverride } from "./tile-private-override";
+import {
+  tilePrivateOverrideOf,
+  useTilePrivateOverride,
+  type PrivateOverride,
+} from "./tile-private-override";
 
 /** A file tile's file, the content folder its links resolve from, and its team. */
 export interface TileDocFile {
@@ -24,6 +28,23 @@ export function useTileDocFile(tileKey: string): TileDocFile | null {
   const org = ref?.kind === "file" ? ref.org : null;
   const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === org)?.org_root ?? "");
   const mine = useTilePrivateOverride(tileKey);
+  return docFileOf(tileKey, orgRoot, mine);
+}
+
+/** `useTileDocFile` read once, outside a render: for a key an action acts on. */
+export function readTileDocFile(tileKey: string): TileDocFile | null {
+  const ref = tileRefOfKey(tileKey);
+  if (ref?.kind !== "file") return null;
+  const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === ref.org)?.org_root ?? "";
+  return docFileOf(tileKey, orgRoot, tilePrivateOverrideOf(tileKey));
+}
+
+function docFileOf(
+  tileKey: string,
+  orgRoot: string,
+  mine: PrivateOverride | null,
+): TileDocFile | null {
+  const ref = tileRefOfKey(tileKey);
   if (ref?.kind !== "file" || !orgRoot) return null;
   const teamKey = buildTeamKey(ref.org, ref.team);
   if (mine?.shown)
