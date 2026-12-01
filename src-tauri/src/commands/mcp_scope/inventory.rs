@@ -261,6 +261,9 @@ fn registered(
     let selectors = inventory.selector_args(launch.args)?;
     #[cfg(test)]
     if let Some(listed) = launch.inventory {
+        // Block on the runtime as the real read does, so a projection called on an
+        // async runtime thread still panics here.
+        tauri::async_runtime::block_on(async {});
         return McpInventory::names(listed).map_err(str::to_owned);
     }
     let binary = launch.binary.to_path_buf();
@@ -430,7 +433,8 @@ mod tests {
         );
     }
     /// The fixture answers its inventory without running a child, so a loaded machine
-    /// cannot run out the inventory timeout: with its executable gone it still lists.
+    /// cannot run out the inventory timeout: with its executable gone it still lists,
+    /// and it still refuses the flags a real read refuses.
     #[test]
     fn the_fixture_lists_its_inventory_without_running_a_child() {
         let fixture = Fixture::new();
@@ -441,16 +445,21 @@ mod tests {
         .mcp_scope
         .as_ref()
         .unwrap();
+        let inventory = scope.inventory.as_ref().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let inherited = registered(
-            scope.inventory.as_ref().unwrap(),
-            "CODEX_HOME",
-            &fixture.launch(&[]),
-            home.path(),
-            home.path(),
-        )
-        .unwrap();
+        let read = |args: &[String]| {
+            registered(
+                inventory,
+                "CODEX_HOME",
+                &fixture.launch(args),
+                home.path(),
+                home.path(),
+            )
+        };
+        let inherited = read(&[]).unwrap();
         assert!(inherited.is_empty(), "{inherited:?}");
+        let refused = read(&["--remote=ws://x".to_owned()]).unwrap_err();
+        assert!(refused.contains("remote app server"), "{refused}");
     }
     #[test]
     fn unsupported_native_fields_cannot_be_dropped_from_canonical_scope() {
@@ -464,8 +473,8 @@ mod tests {
     }
 }
 
-/// The inventory the fixture CLI lists: its script prints it, and [`Fixture::launch`]
-/// answers with it without running the script.
+/// The inventory the fixture CLI lists: its script prints it (plus a newline), and
+/// [`Fixture::launch`] answers with it without running the script.
 #[cfg(test)]
 const FIXTURE_INVENTORY: &str = "[]";
 
@@ -482,7 +491,7 @@ impl Fixture {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("codex");
-        std::fs::write(&binary, format!("#!/bin/sh\ncase \"$*\" in *--version*) echo 'codex-cli 0.162.1';; *) printf '{FIXTURE_INVENTORY}\\n';; esac\n")).unwrap();
+        std::fs::write(&binary, format!("#!/bin/sh\ncase \"$*\" in *--version*) echo 'codex-cli 0.162.1';; *) printf '%s\\n' '{FIXTURE_INVENTORY}';; esac\n")).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         Self {
             _root: root,
