@@ -54,6 +54,7 @@ import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts
 import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
 import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
@@ -81,6 +82,7 @@ import {
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
+import { useNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
@@ -561,6 +563,7 @@ function renderBody(key: string, context: TileBodyContext) {
 
 function LeafBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
+  if (useNotFound(tileKey)) return <NotFoundBody tileKey={tileKey} />;
   if (!kind) return null;
   return (
     <div data-tile-kind="" className="h-full w-full">

@@ -289,6 +289,11 @@ impl GroupStore {
         &self.org
     }
 
+    /// The home folder and the person the store's private layer belongs to.
+    pub(super) fn owner(&self) -> (&Path, &Principal) {
+        (&*self.home, &self.principal)
+    }
+
     /// Whether this store runs with tiles on.
     pub fn tiles(&self) -> bool {
         self.tiles

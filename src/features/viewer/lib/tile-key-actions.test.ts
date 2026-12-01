@@ -91,6 +91,7 @@ import {
   actingTabTileOf,
   closeFocusedTab,
   closeTabInTiles,
+  closeTabIn,
   commitTileLayout,
   focusedTileOf,
   focusTileToward,
@@ -513,6 +514,20 @@ describe("close and reopen", () => {
     await settle();
     expect(status.post).toHaveBeenCalledTimes(1);
     expect(status.post.mock.calls[0][0].text).toMatch(said);
+  });
+
+  it("closes a named tab under its own cause, remembered for ⇧⌘T", async () => {
+    seed(TREE, PLAN);
+    focusIn(BOARD);
+    expect(await closeTabIn(TEAM, PLAN, PLAN, { gesture: "notFound.remove" })).toBe(true);
+    const entry = client.closed.at(-1);
+    expect(entry).toMatchObject({ kind: "tile", tileKey: PLAN, tabs: [PLAN] });
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2)).toEqual([
+      { gesture: "notFound.remove" },
+      { op: "closeToNeighbour", leafId: PLAN },
+      [{ op: "remember", entry }],
+    ]);
+    expect(await closeTabIn(TEAM, PLAN, PLAN, { gesture: "notFound.remove" })).toBe(false);
   });
 
   it("closes the tile with its last tab, and reopens it where it was", async () => {

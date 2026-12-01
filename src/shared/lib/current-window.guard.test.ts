@@ -14,7 +14,7 @@ import { join, relative, resolve, sep } from "path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { sourceFiles } from "./__test-utils__/copy-strings";
+import { filesDropped, filesMentioning, keptByNeedle } from "./__test-utils__/copy-strings";
 
 const SRC = resolve(__dirname, "../..");
 const TAURI_MODULES = new Set([
@@ -35,6 +35,12 @@ const HANDLE_CLASSES = new Set(["Window", "Webview", "WebviewWindow"]);
 const HANDLE_STATICS = new Set(["getCurrent", "getAll", "getByLabel"]);
 const ALLOWED = (file: string) =>
   file === "shared/lib/current-window.ts" || /^app\/e2e-[^/]*-control\.ts$/.test(file);
+// A hit spells a handle function or static, written or escaped: an aliased import still spells
+// the name it imports. Built from the two sets, so the needle widens with them.
+const HANDLE_NAMES = new RegExp([...HANDLE_FUNCTIONS, ...HANDLE_STATICS].join("|"));
+const NEEDLE = (text: string) => HANDLE_NAMES.test(text);
+const appFile = (path: string) => relative(SRC, path).split(sep).join("/");
+const inScope = (file: string) => !file.startsWith("app/mock/") && !ALLOWED(file);
 
 /** The text of an identifier or the last name of a property access, else null. */
 function lastName(node: ts.Expression): string | null {
@@ -95,10 +101,10 @@ function handleUses(file: string, text: string): string[] {
 
 describe("window handles come from current-window.ts", () => {
   it("no other app file takes a window, webview or webview-window handle", () => {
-    const hits = sourceFiles(SRC, [])
-      .map((path) => relative(SRC, path).split(sep).join("/"))
-      .filter((file) => !file.startsWith("app/mock/") && !ALLOWED(file))
-      .flatMap((file) => handleUses(file, readFileSync(resolve(SRC, file), "utf8")));
+    const hits = filesMentioning(SRC, NEEDLE, [])
+      .map(({ path, text }) => ({ file: appFile(path), text }))
+      .filter(({ file }) => inScope(file))
+      .flatMap(({ file, text }) => handleUses(file, text));
     expect(hits).toEqual([]);
   });
 
@@ -106,12 +112,12 @@ describe("window handles come from current-window.ts", () => {
     const dir = mkdtempSync(join(tmpdir(), "handles-"));
     for (const name of ["mock", "fixtures", "__tests__"]) {
       mkdirSync(join(dir, name));
-      writeFileSync(join(dir, name, "a.ts"), "");
+      writeFileSync(join(dir, name, "a.ts"), "getCurrentWindow();");
     }
     try {
       const names = (skip?: readonly string[]) =>
-        sourceFiles(dir, skip)
-          .map((path) => relative(dir, path).split(sep).join("/"))
+        filesMentioning(dir, NEEDLE, skip)
+          .map(({ path }) => relative(dir, path).split(sep).join("/"))
           .sort();
       expect(names()).toEqual([]);
       expect(names([])).toEqual(["__tests__/a.ts", "fixtures/a.ts", "mock/a.ts"]);
@@ -134,7 +140,15 @@ describe("window handles come from current-window.ts", () => {
       "const every = all();",
       "const pass = getCurrentWindow;",
       "const other = Thing.getCurrent();",
+      String.raw`void api.\u0067etCurrentWindow();`,
     ].join("\n");
+    // The file passes the needle, and so does each line that is a hit with no import, the
+    // escaped call included.
+    expect(keptByNeedle(planted, NEEDLE, "planted.ts")).toBe(planted);
+    for (const line of planted.split("\n").filter((line) => /^(void|const found)/.test(line))) {
+      expect(handleUses("line.ts", line)).toHaveLength(1);
+      expect(keptByNeedle(line, NEEDLE, "line.ts")).toBe(line);
+    }
     expect(handleUses("planted.ts", planted)).toEqual([
       "planted.ts:5: getCurrentWindow",
       "planted.ts:6: getCurrentWebview",
@@ -143,6 +157,14 @@ describe("window handles come from current-window.ts", () => {
       "planted.ts:9: WebviewWindow.getByLabel",
       "planted.ts:10: getAllWindows",
       "planted.ts:11: getCurrentWindow",
+      "planted.ts:13: getCurrentWindow",
     ]);
+  });
+
+  it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {
+    const hits = filesDropped(SRC, NEEDLE, [])
+      .filter((path) => inScope(appFile(path)))
+      .flatMap((path) => handleUses(appFile(path), readFileSync(path, "utf8")));
+    expect(hits).toEqual([]);
   });
 });

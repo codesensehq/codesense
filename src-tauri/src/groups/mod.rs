@@ -8,6 +8,7 @@
 pub mod commands;
 pub mod file_id;
 pub mod leaf_id;
+pub mod not_found;
 pub mod ops;
 pub mod rewrite_refs;
 pub mod shape;

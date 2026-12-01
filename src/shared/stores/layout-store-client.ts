@@ -19,6 +19,8 @@
  * watches each file it shows on the host-only `group` topic and each org's index on `groups`,
  * and applies a newer head to that layout's slice alone, with its pending resizes on top. A
  * head the window already shows changes nothing in the store, so no mounted tile re-renders.
+ * A context index change re-reads the heads, so a file a sync moved, deleted or restored is named
+ * as not found, or no longer, without a group change.
  *
  * Each file also keeps what closed in it (`closedOf`), so ⇧⌘T reopens it where it was. The keys
  * save a close and its reopen with `saveLayout`'s `closes` ops, in the same commit as their tree
@@ -43,9 +45,13 @@ import {
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
-import { groupCommit, groupRead, type GroupFileRef } from "@/tauri/commands";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
+import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
+import { listenScoped } from "@/shared/windows/listen-scoped";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
+import { resetNotFoundForTests, setNotFound, type NotFoundRow } from "./not-found-store";
 
 /** The layout a group file holds: a team's foreground (`railKey` null when flat, else the
  *  rail's key) or the tab grid of the workspace with that store key. */
@@ -65,6 +71,8 @@ type Seed = (update: (s: LayoutSlices) => Partial<LayoutSlices>) => void;
 const COALESCE_MS = 100;
 /** Replays of one gesture on a newer head before it is dropped. */
 const REPLAYS = 3;
+/** How long the context index is let settle before the heads are re-read. */
+const INDEX_SETTLE_MS = 300;
 /** Hex digits of the sha-256 kept in a file id. */
 const ID_HEX = 32;
 
@@ -184,6 +192,12 @@ let lane: Promise<void> = Promise.resolve();
 let seed: Seed | null = null;
 /** The roots `app-state.json` held at launch, by `slotKey`; set once the flag reads on. */
 let launchRoots: Map<string, unknown> | null = null;
+/** Stops the context index listener, once it is made. */
+let indexWatch: Promise<() => void> | null = null;
+let indexTimer: ReturnType<typeof setTimeout> | null = null;
+let indexChange: IndexChange | null = null;
+/** The orgs of the doc refs in the head each file was read at, by `fileKey`. */
+let headDocOrgs = new Map<string, Set<string>>();
 /** Stops each live-hub watch the client holds. */
 let watches: Array<() => void> = [];
 /** The orgs whose `groups` view is watched. */
@@ -244,12 +258,22 @@ function inLane<T>(step: () => Promise<T>): Promise<T | undefined> {
 const targetKey = (t: LayoutTarget) =>
   t.kind === "foreground" ? `fg\n${t.teamKey}\n${t.railKey ?? "\0"}` : `ws\n${t.workspaceKey}`;
 
+/** The key `f`'s not-found rows are kept by. */
+function fileKey(f: LayoutFile): string {
+  return `${f.org}:${f.file.id}`;
+}
+
 async function readHead(f: LayoutFile): Promise<void> {
-  const head = await groupRead(f.org, f.file);
+  takeHead(f, await groupRead(f.org, f.file));
+}
+
+function takeHead(f: LayoutFile, head: GroupHead | null): void {
+  headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
   f.closed = closedOfHead(head?.closed);
+  setNotFound(fileKey(f), head?.notFound);
 }
 
 async function fileFor(target: LayoutTarget): Promise<LayoutFile> {
@@ -307,11 +331,13 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
   if (row && "unreadable" in row) return;
   const before = f.shown;
   const file = row?.file as { rev: number; root: unknown; closed?: unknown } | undefined;
+  if (file) setNotFound(fileKey(f), row?.notFound as NotFoundRow[] | undefined);
   if (!file) {
     if (f.rev === 0) return;
     await readHead(f);
   } else {
     if (file.rev <= f.rev) return;
+    headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
     f.closed = closedOfHead(file.closed);
@@ -329,6 +355,93 @@ async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
     await readHead(f);
     reshow(f, before);
   }
+}
+
+/** The org of the doc ref `key`, or null for any other key. */
+function docOrgOf(key: unknown): string | null {
+  const ref = typeof key === "string" ? tileRefOfKey(key) : null;
+  return ref?.kind === "file" ? ref.org : null;
+}
+
+/** The orgs of the doc refs in the saved tree `root`, its tiles and their tabs. */
+function docOrgsOfSaved(root: unknown, into = new Set<string>()): Set<string> {
+  if (!root || typeof root !== "object") return into;
+  const node = root as { id?: unknown; tabs?: unknown; children?: unknown };
+  for (const key of [node.id, ...(Array.isArray(node.tabs) ? node.tabs : [])]) {
+    const org = docOrgOf(key);
+    if (org) into.add(org);
+  }
+  if (Array.isArray(node.children)) for (const child of node.children) docOrgsOfSaved(child, into);
+  return into;
+}
+
+/** The orgs of the doc refs `f` holds: in the head it read last, tabs too, and on screen. */
+function docOrgsOf(f: LayoutFile): Set<string> {
+  const orgs = new Set(headDocOrgs.get(fileKey(f)));
+  for (const key of f.shown ? leafIds(f.shown) : []) {
+    const org = docOrgOf(key);
+    if (org) orgs.add(org);
+  }
+  return orgs;
+}
+
+/** What changed in the context index since the heads were last re-read. */
+interface IndexChange {
+  orgs: Set<string>;
+  /** Every org may have changed: the change list was capped, or all-orgs content changed. */
+  all: boolean;
+}
+
+/**
+ * Re-reads the heads of the files a context index change can touch: a sync can move, delete or
+ * restore a file a tile names, and the index's first build brings the matches. The host's rows
+ * are only sent on a group change, so they would keep naming a ref as gone, or miss one. A file
+ * is re-read only when it holds a doc ref of a changed org. A head at the rev the window holds
+ * updates only what it names as not found; a newer one is shown as {@link applyIndex} shows it.
+ * A read that fails leaves its file as it was and the others are still read.
+ */
+async function rereadHeads(change: IndexChange): Promise<void> {
+  for (const f of files.values()) {
+    const orgs = docOrgsOf(f);
+    if (orgs.size === 0) continue;
+    if (!change.all && ![...orgs].some((org) => change.orgs.has(org))) continue;
+    try {
+      const before = f.shown;
+      const held = f.rev;
+      const head = await groupRead(f.org, f.file);
+      const rev = head?.rev ?? 0;
+      if (rev === held) setNotFound(fileKey(f), head?.notFound);
+      if (rev <= held) continue;
+      takeHead(f, head);
+      reshow(f, before);
+    } catch (error) {
+      logger.warn("tiling", `A layout's file couldn't be read again: ${String(error)}`);
+    }
+  }
+}
+
+/** Listens for context index changes once, re-reading the heads when they settle. */
+function watchIndex(): void {
+  if (indexWatch) return;
+  indexWatch = listenScoped<ContextIndexChangedPayload>(
+    CONTEXT_INDEX_CHANGED_EVENT,
+    "every-window",
+    ({ payload }) => {
+      const change = (indexChange ??= { orgs: new Set(), all: false });
+      for (const org of payload.orgs) change.orgs.add(org);
+      if (payload.truncated || payload.allOrgs) change.all = true;
+      if (indexTimer !== null) clearTimeout(indexTimer);
+      indexTimer = setTimeout(() => {
+        indexTimer = null;
+        const settled = indexChange;
+        indexChange = null;
+        if (settled) void inLane(() => rereadHeads(settled));
+      }, INDEX_SETTLE_MS);
+    },
+  ).catch((error) => {
+    logger.warn("tiling", `Context index changes can't be heard: ${String(error)}`);
+    return () => {};
+  });
 }
 
 /** The store's slices with `target` showing `root`. */
@@ -557,6 +670,7 @@ export function hydrateLayouts(
     if (!(await tilesEnabled())) return;
     launchRoots = rootsOf(launch);
     seed = set;
+    watchIndex();
     for (const target of targetsOf(state)) {
       const f = await fileFor(target);
       if (f.tree) show(f);
@@ -570,10 +684,17 @@ export function resetLayoutClientForTests(): void {
   for (const stop of watches) stop();
   watches = [];
   watchedOrgs = new Set();
+  void indexWatch?.then((stop) => stop());
+  indexWatch = null;
+  if (indexTimer !== null) clearTimeout(indexTimer);
+  indexTimer = null;
+  indexChange = null;
+  headDocOrgs = new Map();
   files = new Map();
   lane = Promise.resolve();
   seed = null;
   launchRoots = null;
+  resetNotFoundForTests();
 }
 /** The tree `target`'s group file holds, read once and then kept (undefined when unread). */
 export const readLayout = (t: LayoutTarget) => inLane(async () => (await fileFor(t)).tree);

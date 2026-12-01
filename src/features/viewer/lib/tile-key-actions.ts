@@ -573,8 +573,23 @@ export function closeFocusedTab(): boolean {
 export function closeTabInTiles(teamKey: string, cell: string, key: string): boolean {
   const scope = scopeOf(teamKey);
   if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
-  void closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
+  void closeTabOf(scope, cell, key, undefined, { refocus: scope.focused === cell });
   return true;
+}
+
+/**
+ * Closes `key`'s tab in `teamKey`'s tile `cell` as ⌘W closes the shown tab: the close checks, a
+ * remembered entry for ⇧⌘T, and focus to the tile that took its space, recorded under `cause`.
+ * Resolves false when the tiles don't hold it or the close was declined.
+ */
+export async function closeTabIn(
+  teamKey: string,
+  cell: string,
+  key: string,
+  cause: LayoutCause,
+): Promise<boolean> {
+  const scope = scopeOf(teamKey);
+  return !!scope && closeTabOf(scope, cell, key, cause);
 }
 
 /** Whether `key` is open in a tile of `teamKey`'s tiles. */
@@ -601,9 +616,10 @@ async function closeTabOf(
   scope: TileScope,
   cell: string,
   key: string,
+  cause: LayoutCause = { gesture: "tile.closeKey" },
   { refocus = true }: { refocus?: boolean } = {},
-): Promise<void> {
-  if (!closeKey(scope.layout, cell, key)) return;
+): Promise<boolean> {
+  if (!closeKey(scope.layout, cell, key)) return false;
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: TileScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
@@ -613,7 +629,7 @@ async function closeTabOf(
     const gesture: KitOp | undefined =
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
     const closes: KitOp[] = reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
-    commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, { record, closes });
+    commit(now, closed.layout, cause, gesture, { record, closes });
     // The ask discarded its edits: the mark goes once the tab has left, then its tab state.
     if (tileKindOf(key) === "file") setTileFileDirty(key, false);
     forgetFileTileState(key);
@@ -627,16 +643,18 @@ async function closeTabOf(
       ask: confirmEnd,
       leave: () => leave(record),
     });
-    if (!result.closed) return;
+    if (!result.closed) return false;
   } else {
     const asked = await beforeClose([key], { ask: confirmEnd });
-    if (!asked.closed || !leave(true)) return;
+    if (!asked.closed || !leave(true)) return false;
   }
-  if (!left || !refocus) return;
+  if (!left) return false;
+  if (!refocus) return true;
   const { scope: now, closed } = left;
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
   if (next) focusCell({ ...now, layout: closed.layout }, next);
+  return true;
 }
 
 /** Whether a tile of `teamKey`'s tiles holds `key` as a tab, with tiles on. */

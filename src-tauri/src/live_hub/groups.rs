@@ -13,6 +13,9 @@
 use serde_json::{json, Value};
 
 use super::projection::{Delta, TopicRegistry};
+use crate::context_query::index::Snapshot;
+use crate::context_query::service::ContextIndexService;
+use crate::groups::not_found::NotFound;
 use crate::groups::store::{GroupStore, Listed, Loaded, StoreError, UNREADABLE};
 
 pub const GROUP: &str = "group";
@@ -24,14 +27,21 @@ pub fn group_view_key(org: &str, id: &str) -> String {
     format!("{org}:{id}")
 }
 
-/// The `group` view's rows: the file, or nothing once the group is gone.
+/// The `group` view's rows: the file with its refs that no longer resolve, or nothing once the
+/// group is gone.
 fn group_rows(
     key: &str,
     id: &str,
     loaded: Result<Loaded, StoreError>,
+    not_found: Vec<NotFound>,
 ) -> Result<Vec<(Option<String>, Value)>, String> {
     let row = match loaded {
-        Ok(loaded) => json!({ "id": id, "file": loaded.file, "dropped": loaded.dropped }),
+        Ok(loaded) => json!({
+            "id": id,
+            "file": loaded.file,
+            "dropped": loaded.dropped,
+            "notFound": not_found,
+        }),
         Err(StoreError::Unreadable) => json!({ "id": id, "unreadable": UNREADABLE }),
         Err(StoreError::NotFound) => return Ok(vec![]),
         Err(e) => return Err(e.to_string()),
@@ -53,33 +63,77 @@ fn groups_rows(key: &str, listed: Vec<Listed>) -> Vec<(Option<String>, Value)> {
         .collect()
 }
 
-/// Project the group `id` of `store` into the `group` and `groups` views after a change to it,
-/// keyed by the store's own org. With `tiles` off, nothing is read or published.
-pub fn project(
-    registry: &mut TopicRegistry,
+/// The refs that no longer resolve in the file of one group, checked at the rev they were
+/// read from (`None` when there was no file to read).
+struct NotFoundRead {
+    rev: Option<u64>,
+    not_found: Vec<NotFound>,
+}
+
+/// Checks which doc refs of the group `id` of `store` no longer resolve. It stats each one, so
+/// it runs outside the hub's lock. With `tiles` off, nothing is read and nothing will be
+/// published.
+fn read_not_found(
     tiles: bool,
     store: &GroupStore,
     id: &str,
-) -> Result<Vec<Delta>, String> {
+    files: Option<&Snapshot>,
+) -> Option<NotFoundRead> {
     if !tiles {
-        return Ok(vec![]);
+        return None;
     }
-    let loaded = GroupStore::load(store, id);
-    let listed = GroupStore::list(store);
-    replace_views(registry, GroupStore::org(store), id, loaded, listed)
+    let read = match GroupStore::load(store, id) {
+        Ok(loaded) => NotFoundRead {
+            rev: Some(loaded.file.rev),
+            not_found: GroupStore::not_found(store, Option::as_ref(&loaded.file.root), files),
+        },
+        Err(_) => NotFoundRead {
+            rev: None,
+            not_found: vec![],
+        },
+    };
+    Some(read)
 }
 
-/// Both views of the group `id` of the context repo `org`, from the file and the list as read.
+/// Puts the group `id` of `store` in the `group` and `groups` views, keyed by its store's own
+/// org. It runs under the hub's lock and reads the file and the list there, so two changes
+/// publish in the order they take the lock and the view always shows what is on disk. When the
+/// file is at a rev other than the one `checked` stats, it publishes nothing: the write that
+/// placed that rev publishes it with its own check.
+fn apply_change(
+    registry: &mut TopicRegistry,
+    store: &GroupStore,
+    id: &str,
+    checked: NotFoundRead,
+) -> Result<Vec<Delta>, String> {
+    let loaded = GroupStore::load(store, id);
+    if let Ok(loaded) = &loaded {
+        if checked.rev != Some(loaded.file.rev) {
+            return Ok(vec![]);
+        }
+    }
+    let listed = GroupStore::list(store);
+    replace_views(
+        registry,
+        GroupStore::org(store),
+        id,
+        (loaded, checked.not_found),
+        listed,
+    )
+}
+
+/// Both views of the group `id` of the context repo `org`, from the file with its refs that no
+/// longer resolve and the list, as read.
 /// Each is built before either view changes, so a failed read leaves both as they were.
 fn replace_views(
     registry: &mut TopicRegistry,
     org: &str,
     id: &str,
-    loaded: Result<Loaded, StoreError>,
+    (loaded, not_found): (Result<Loaded, StoreError>, Vec<NotFound>),
     listed: Result<Vec<Listed>, StoreError>,
 ) -> Result<Vec<Delta>, String> {
     let key = group_view_key(org, id);
-    let group = group_rows(&key, id, loaded)?;
+    let group = group_rows(&key, id, loaded, not_found)?;
     let groups = groups_rows(org, listed.map_err(|e| e.to_string())?);
     let mut deltas = TopicRegistry::replace_view(registry, GROUP, &key, group)?;
     deltas.extend(TopicRegistry::replace_view(registry, GROUPS, org, groups)?);
@@ -95,10 +149,18 @@ pub(crate) fn publish_change<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let tiles = tauri::Manager::try_state::<crate::flags::TilesFlag>(app)
         .is_some_and(|flag| crate::flags::TilesFlag::is_on(&flag));
+    let files = Option::map(
+        tauri::Manager::try_state::<ContextIndexService>(app),
+        |index| ContextIndexService::snapshot(&index),
+    );
+    // Check before the lock: the not-found check stats each doc ref.
+    let Some(checked) = read_not_found(tiles, store, id, Option::as_deref(&files)) else {
+        return Ok(());
+    };
     let hub = tauri::Manager::state::<super::LiveHub>(app);
     let deltas = {
         let mut model = hub.model.lock().map_err(|e| e.to_string())?;
-        project(&mut model.projections, tiles, store, id)?
+        apply_change(&mut model.projections, store, id, checked)?
     };
     super::publish(app, deltas);
     Ok(())
@@ -115,6 +177,20 @@ mod tests {
     use tauri::Manager;
 
     const ORG: &str = "acme/ctx";
+
+    /// A change to the group `id` of `store`, checked and applied at once.
+    fn project(
+        registry: &mut TopicRegistry,
+        tiles: bool,
+        store: &GroupStore,
+        id: &str,
+        files: Option<&Snapshot>,
+    ) -> Result<Vec<Delta>, String> {
+        match read_not_found(tiles, store, id, files) {
+            Some(checked) => apply_change(registry, store, id, checked),
+            None => Ok(vec![]),
+        }
+    }
 
     fn store(home: &std::path::Path) -> GroupStore {
         GroupStore::at(home, &Principal::from(42u64), ORG, true).unwrap()
@@ -159,7 +235,7 @@ mod tests {
         let rev = store
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
-        let deltas = project(&mut registry, true, &store, "focus").unwrap();
+        let deltas = project(&mut registry, true, &store, "focus", None).unwrap();
         let sent = registry.deliver(&deltas);
         let to = |id: &str| {
             sent.iter()
@@ -187,12 +263,121 @@ mod tests {
 
         // A delete removes the group from both views.
         store.commit("focus", rev, Change::Delete).unwrap();
-        let deltas = project(&mut registry, true, &store, "focus").unwrap();
+        let deltas = project(&mut registry, true, &store, "focus", None).unwrap();
         let sent = registry.deliver(&deltas);
         for id in ["host-group", "host-groups"] {
             let (_, delta) = sent.iter().find(|(sub, _)| sub == id).unwrap();
             assert_eq!(delta.removes, vec!["focus".to_owned()], "{id}");
         }
+    }
+
+    /// The published row names the file's doc refs whose file is gone, from the store's own
+    /// check, and names none once the file is back.
+    #[test]
+    fn the_published_row_names_the_refs_whose_file_is_gone() {
+        let home = tempfile::tempdir().unwrap();
+        let store = store(home.path());
+        let org_root = crate::context_repo::path_to_managed_org_root(
+            home.path(),
+            &Principal::from(42u64),
+            ORG,
+        );
+        let content = crate::context_repo::path_to_team_content_dir(&org_root, "core");
+        std::fs::create_dir_all(&content).unwrap();
+        let gone = format!("doc:{ORG}:core/gone.md");
+        store.commit("focus", 0, put(&gone)).unwrap();
+        let key = group_view_key(ORG, "focus");
+        let mut registry = TopicRegistry::default();
+        registry
+            .subscribe_window("host-group", GROUP, &key, None, None)
+            .unwrap();
+        let published = |registry: &mut TopicRegistry| {
+            let deltas = project(registry, true, &store, "focus", None).unwrap();
+            let sent = registry.deliver(&deltas);
+            let (_, delta) = sent.iter().find(|(sub, _)| sub == "host-group").unwrap();
+            delta.upserts[0]["notFound"].clone()
+        };
+
+        assert_eq!(
+            published(&mut registry),
+            json!([{"ref": gone, "path": "core/gone.md"}])
+        );
+        std::fs::write(content.join("gone.md"), b"x").unwrap();
+        assert_eq!(published(&mut registry), json!([]));
+    }
+
+    /// A check is taken outside the hub's lock and applied under it, so a check of an older
+    /// file can be applied after a newer one: it publishes nothing, and the view keeps the newer
+    /// file. A check at the rev on disk publishes even when the view shows that rev already.
+    #[test]
+    fn a_check_older_than_the_file_publishes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let store = store(home.path());
+        let org_root = crate::context_repo::path_to_managed_org_root(
+            home.path(),
+            &Principal::from(42u64),
+            ORG,
+        );
+        std::fs::create_dir_all(crate::context_repo::path_to_team_content_dir(
+            &org_root, "core",
+        ))
+        .unwrap();
+        let rev = store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
+        let stale = read_not_found(true, &store, "focus", None).unwrap();
+        let gone = format!("doc:{ORG}:core/gone.md");
+        store.commit("focus", rev, put(&gone)).unwrap();
+        let mut registry = TopicRegistry::default();
+        let newer = NotFoundRead {
+            rev: Some(rev + 1),
+            not_found: vec![],
+        };
+        assert!(!apply_change(&mut registry, &store, "focus", newer)
+            .unwrap()
+            .is_empty());
+
+        assert!(apply_change(&mut registry, &store, "focus", stale)
+            .unwrap()
+            .is_empty());
+        let key = group_view_key(ORG, "focus");
+        let shown = TopicRegistry::snapshot(&mut registry, GROUP, &key).unwrap();
+        assert_eq!(shown.snapshot[0]["file"]["rev"], rev + 1);
+        assert_eq!(shown.snapshot[0]["file"]["root"]["workspaceId"], gone);
+        assert_eq!(shown.snapshot[0]["notFound"], json!([]));
+        // A check at the rev the view shows, naming what it named not, publishes the change.
+        let again = read_not_found(true, &store, "focus", None).unwrap();
+        assert_eq!(again.rev, Some(rev + 1));
+        let deltas = apply_change(&mut registry, &store, "focus", again).unwrap();
+        assert!(!deltas.is_empty());
+        assert_eq!(
+            deltas[0].upserts[0]["notFound"],
+            json!([{"ref": gone, "path": "core/gone.md"}])
+        );
+    }
+
+    /// A check of a file since deleted, applied after the delete, keeps both views empty.
+    #[test]
+    fn a_check_applied_after_a_delete_shows_no_file() {
+        let home = tempfile::tempdir().unwrap();
+        let store = store(home.path());
+        let rev = store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
+        let mut registry = TopicRegistry::default();
+        project(&mut registry, true, &store, "focus", None).unwrap();
+        let stale = read_not_found(true, &store, "focus", None).unwrap();
+        store.commit("focus", rev, Change::Delete).unwrap();
+        project(&mut registry, true, &store, "focus", None).unwrap();
+
+        assert!(apply_change(&mut registry, &store, "focus", stale)
+            .unwrap()
+            .is_empty());
+        let key = group_view_key(ORG, "focus");
+        let shown = TopicRegistry::snapshot(&mut registry, GROUP, &key).unwrap();
+        assert!(shown.snapshot.is_empty());
+        let listed = TopicRegistry::snapshot(&mut registry, GROUPS, ORG).unwrap();
+        assert!(listed.snapshot.is_empty());
     }
 
     /// A list that fails changes neither view: the group view keeps the file it showed.
@@ -204,7 +389,7 @@ mod tests {
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
         let mut registry = TopicRegistry::default();
-        project(&mut registry, true, &store, "focus").unwrap();
+        project(&mut registry, true, &store, "focus", None).unwrap();
         let key = group_view_key(ORG, "focus");
         let before = (
             serde_json::to_value(TopicRegistry::snapshot(&mut registry, GROUP, &key).unwrap())
@@ -220,7 +405,7 @@ mod tests {
             &mut registry,
             ORG,
             "focus",
-            GroupStore::load(&store, "focus"),
+            (GroupStore::load(&store, "focus"), vec![]),
             Err(StoreError::Io("the folder can't be listed".into())),
         );
         assert!(failed.is_err());
@@ -247,7 +432,7 @@ mod tests {
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
         let mut registry = TopicRegistry::default();
-        project(&mut registry, true, &other, "focus").unwrap();
+        project(&mut registry, true, &other, "focus", None).unwrap();
         assert!(registry.has_view(GROUP, &group_view_key("other/repo", "focus")));
         assert!(registry.has_view(GROUPS, "other/repo"));
         assert!(!registry.has_view(GROUP, &group_view_key(ORG, "focus")));
@@ -262,8 +447,9 @@ mod tests {
         store
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
+        assert!(read_not_found(false, &store, "focus", None).is_none());
         let mut registry = TopicRegistry::default();
-        let deltas = project(&mut registry, false, &store, "focus").unwrap();
+        let deltas = project(&mut registry, false, &store, "focus", None).unwrap();
         assert!(deltas.is_empty());
         assert!(!registry.has_view(GROUP, &group_view_key(ORG, "focus")));
         assert!(!registry.has_view(GROUPS, ORG));
