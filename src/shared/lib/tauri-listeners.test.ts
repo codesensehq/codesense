@@ -13,6 +13,12 @@ const tauri = vi.hoisted(() => ({
   event: "",
   unlisten: vi.fn(),
   state: Promise.resolve(false),
+  main: true,
+  reads: 0,
+}));
+vi.mock("@/shared/lib/current-window", () => ({
+  isMainWindow: () => tauri.main,
+  currentWindowLabel: () => (tauri.main ? "main" : "satellite-1"),
 }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (event: string, handler: (e: { payload: { over: boolean } }) => void) => {
@@ -22,7 +28,10 @@ vi.mock("@tauri-apps/api/event", () => ({
   }),
 }));
 vi.mock("@/tauri/commands", () => ({
-  rendererMemoryPressureState: () => tauri.state,
+  rendererMemoryPressureState: () => {
+    tauri.reads += 1;
+    return tauri.state;
+  },
 }));
 
 describe("safeUnlisten", () => {
@@ -93,6 +102,8 @@ describe("subscribeRendererMemoryPressure", () => {
     tauri.event = "";
     tauri.unlisten = vi.fn();
     tauri.state = Promise.resolve(false);
+    tauri.main = true;
+    tauri.reads = 0;
   });
 
   const flush = async () => {
@@ -145,5 +156,17 @@ describe("subscribeRendererMemoryPressure", () => {
     tauri.handler!({ payload: { over: true } });
     await flush();
     expect(seen).toEqual([]);
+  });
+
+  it("subscribes to nothing in a satellite: the watchdog measures main's renderer", async () => {
+    tauri.main = false;
+    tauri.state = Promise.resolve(true);
+    const seen: boolean[] = [];
+    const off = subscribeRendererMemoryPressure((over) => seen.push(over));
+    await flush();
+    expect(tauri.event).toBe("");
+    expect(tauri.reads).toBe(0);
+    expect(seen).toEqual([]);
+    off();
   });
 });
