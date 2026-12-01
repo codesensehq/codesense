@@ -187,7 +187,7 @@ export function pinTitleOf(m,sender){
  return pinFirstSentence(String((m&&m.text)||''))||`Message from ${sender}`;
 }
 // What a permission card shows before Allow, from the ask the hook route carries ({runtime, tool, preview:{kind, text, cut, path?, lines}, choices}).
-// A diff shows its first 6 lines, then how many more, with its path whole; a command shows whole up to 4 lines and 400 characters, and past either is cut and offers only "Open its CLI". cutBy says why: 'lines', 'chars', or 'hidden'.
+// A diff shows its first 6 lines, then how many more, with its path whole, and offers Allow only when that is all of it: one with more lines or cut by the hook offers only "Open its CLI". A command shows whole up to 4 lines and 400 characters, and past either is cut and offers only "Open its CLI". cutBy says why: 'lines', 'chars', or 'hidden'.
 // Text that can read differently from what runs is 'hidden', by Unicode property rather than a list: controls other than a newline and a tab (Cc), format characters such as bidi controls, zero-width characters, soft hyphens and tags (Cf), line and paragraph separators (Zl, Zp), private-use and unassigned code points (Co, Cn), and the default-ignorable ones such as variation selectors and Hangul fillers. Its peek shows each as [U+XXXX] and offers only "Open its CLI", diff or command; so does an emoji written with a variation selector or a joiner. \r, \r\n, U+2028 and U+2029 count as line breaks.
 // Allow is offered only beside a peek: never on a path alone, a preview the card can't show, a Codex ask (its hooks carry no ask text yet) or an ask with no choices.
 const PEEK_DIFF_LINES=6,PEEK_COMMAND_LINES=4,PEEK_COMMAND_CHARS=400;
@@ -206,7 +206,7 @@ export function permissionPeek(ask){
   const all=p.text?peekLines(p.text):[];
   const lines=all.slice(0,PEEK_DIFF_LINES).map(peekEscape),whole=Math.max(Number(p.lines)||0,all.length);
   const path=rawPath===null?null:peekEscape(rawPath);
-  return {kind:'diff',lines,moreLines:whole-lines.length,path,cut:Boolean(p.cut)||hidden,cutBy:hidden?'hidden':null,allowOffered:!hidden&&Boolean(path)&&lines.length>0};
+  return {kind:'diff',lines,moreLines:whole-lines.length,path,cut:Boolean(p.cut)||hidden,cutBy:hidden?'hidden':null,allowOffered:!hidden&&!p.cut&&Boolean(path)&&lines.length>0&&whole===lines.length};
  }
  if(p.kind==='command'){
   const all=peekLines(p.text.slice(0,PEEK_COMMAND_CHARS));

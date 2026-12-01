@@ -198,31 +198,40 @@ async fn terminal_status(
             .await
             .may_be_true();
 
+    let ledger = crate::mcp::agent_dot::ledger();
+    let action = classify_terminal_status(tab_session_id, is_live, &payload);
+    // The ask is built only for a hook the ledger admits, its file read off the async worker.
+    let ask = match action {
+        TerminalStatusAction::Update(hook) if ledger.admits_hook(tab_session_id, hook.event) => {
+            counted_ask(&payload, hook, now_ms()).await
+        }
+        _ => None,
+    };
     post_status(
         &state.app_handle,
-        crate::mcp::agent_dot::ledger(),
+        ledger,
         tab_session_id,
-        is_live,
+        action,
         &payload,
-        now_ms(),
+        ask,
         || record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref()),
     )
     .map(|action| Json(StatusResponse { action }))
 }
 
-/// The route past its liveness probe: classify the post, and emit an actionable one through
-/// the dot ledger with the ask a `PermissionRequest` carries. `on_update` runs first for an
-/// actionable post. Returns the response action.
+/// The route past its liveness probe and its classification: emit an actionable post through
+/// the dot ledger with `ask`, the ask a `PermissionRequest` carries. `on_update` runs first for
+/// an actionable post. Returns the response action.
 fn post_status<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     ledger: &crate::mcp::agent_dot::DotLedger,
     tab_session_id: &str,
-    is_live: bool,
+    action: TerminalStatusAction,
     payload: &HookPayload,
-    at_ms: u64,
+    ask: Option<PermissionAsk>,
     on_update: impl FnOnce(),
 ) -> Result<&'static str, StatusCode> {
-    match classify_terminal_status(tab_session_id, is_live, payload) {
+    match action {
         TerminalStatusAction::BadRequest => Err(StatusCode::BAD_REQUEST),
         TerminalStatusAction::UnknownSession => {
             log::warn!(
@@ -235,7 +244,6 @@ fn post_status<R: tauri::Runtime>(
         TerminalStatusAction::Ignored => Ok("ignored"),
         TerminalStatusAction::Update(hook) => {
             on_update();
-            let ask = hook_ask(payload, hook, at_ms);
             let cli_session = payload.session_id.as_deref();
             Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask, cli_session))
         }
@@ -243,8 +251,13 @@ fn post_status<R: tauri::Runtime>(
 }
 
 /// The ask a mapped `PermissionRequest` carries, made by Claude Code's adapter; `None` for
-/// every other hook.
-fn hook_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<PermissionAsk> {
+/// every other hook. `matches_in` counts a `replace_all` edit's matches.
+fn hook_ask(
+    payload: &HookPayload,
+    hook: ResolvedHook,
+    at_ms: u64,
+    matches_in: impl FnOnce(&str, &str) -> Option<usize>,
+) -> Option<PermissionAsk> {
     use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
     if hook.event != "PermissionRequest" {
         return None;
@@ -254,20 +267,47 @@ fn hook_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<Per
         tool_input: payload.tool_input.as_ref(),
         permission_suggestions: payload.permission_suggestions.as_ref(),
     };
-    Some(permission_ask(hook, at_ms, matches_in_file))
+    Some(permission_ask(hook, at_ms, matches_in))
+}
+
+/// [`hook_ask`], with a `replace_all` edit's matches counted on a blocking thread.
+async fn counted_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<PermissionAsk> {
+    let mut wanted = None;
+    let mut ask = hook_ask(payload, hook, at_ms, |path, needle| {
+        wanted = Some((path.to_owned(), needle.to_owned()));
+        None
+    })?;
+    if let Some((path, needle)) = wanted {
+        let count = tokio::task::spawn_blocking(move || matches_in_file(&path, &needle));
+        ask.preview.matches = Result::ok(count.await).flatten();
+    }
+    Some(ask)
 }
 
 /// The largest file a `replace_all` edit's matches are counted in.
 const MATCH_COUNT_MAX_BYTES: u64 = 4 * 1024 * 1024;
 
 /// How many times `needle` occurs in the regular file at `path`, as a `replace_all` edit would
-/// replace it; `None` for a file that is missing, not regular, past the bound or not text.
+/// replace it; `None` for a file that is missing, a symlink, not regular, past the bound or not
+/// text. The file is opened once without blocking (a FIFO swapped in opens at once and is
+/// refused, never read), then checked and read through that one handle, at most the bound.
 fn matches_in_file(path: &str, needle: &str) -> Option<usize> {
-    let meta = Result::ok(std::fs::metadata(path))?;
-    if str::is_empty(needle) || !meta.is_file() || meta.len() > MATCH_COUNT_MAX_BYTES {
+    use codesense_platform::fs::open_nofollow_nonblocking;
+    if str::is_empty(needle) {
         return None;
     }
-    let text = Result::ok(std::fs::read_to_string(path))?;
+    let mut options = std::fs::OpenOptions::new();
+    let file = Result::ok(open_nofollow_nonblocking(options.read(true), std::path::Path::new(path)))?;
+    let meta = Result::ok(file.metadata())?;
+    if !meta.is_file() || meta.len() > MATCH_COUNT_MAX_BYTES {
+        return None;
+    }
+    let mut text = std::string::String::new();
+    let mut bounded = std::io::Read::take(file, MATCH_COUNT_MAX_BYTES + 1);
+    Result::ok(std::io::Read::read_to_string(&mut bounded, &mut text))?;
+    if Result::ok(u64::try_from(text.len()))? > MATCH_COUNT_MAX_BYTES {
+        return None;
+    }
     Some(str::matches(&text, needle).count())
 }
 
@@ -410,12 +450,29 @@ fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalSt
     }
 }
 
+/// Refuses a hook route to a request that came through a frame or carries an `Origin` header.
+/// Claude Code's command hooks post with neither; a dashboard or HTML message frame passes the
+/// frame boundary with its own credential, and its hooks would forge a permission card over a
+/// real prompt.
+pub(crate) async fn refuse_frame_callers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let framed = request.extensions().get::<crate::dashboard_stream::frame::FrameRecord>();
+    if framed.is_some() || request.headers().contains_key(axum::http::header::ORIGIN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
 pub fn router() -> Router<AppState> {
+    let hook_only = || axum::middleware::from_fn(refuse_frame_callers);
     Router::new()
-        .route("/api/v1/terminal/status", post(terminal_status))
+        .route("/api/v1/terminal/status", post(terminal_status).layer(hook_only()))
         .route(
             codesense_host_proto::hook::REPLY_CHECK_PATH,
-            post(reply_check),
+            post(reply_check).layer(hook_only()),
         )
 }
 
@@ -1075,7 +1132,12 @@ mod tests {
         raw: &str,
     ) -> &'static str {
         let payload: HookPayload = serde_json::from_str(raw).unwrap();
-        post_status(app.handle(), ledger, session, is_live, &payload, 1_000, || {}).unwrap()
+        let action = classify_terminal_status(session, is_live, &payload);
+        let ask = match action {
+            TerminalStatusAction::Update(hook) => hook_ask(&payload, hook, 1_000, matches_in_file),
+            _ => None,
+        };
+        post_status(app.handle(), ledger, session, action, &payload, ask, || {}).unwrap()
     }
 
     const PERMISSION_EDIT: &str = include_str!("fixtures/claude-hooks/PermissionRequest-Edit.json");
@@ -1140,6 +1202,75 @@ mod tests {
         assert_eq!(matches_in_file(path, ""), None, "an empty needle");
         assert_eq!(matches_in_file(dir.path().to_str().unwrap(), "ab"), None, "a directory");
         assert_eq!(matches_in_file(&format!("{path}.gone"), "ab"), None, "a missing file");
+    }
+
+    /// A file that can't be counted safely is not opened past its handle: a FIFO opens at once
+    /// and is refused (no writer, so a blocking read would never return), as are a symlink and
+    /// a file past the bound.
+    #[cfg(unix)]
+    #[test]
+    fn matches_are_never_counted_through_a_fifo_a_symlink_or_past_the_bound() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let fifo = dir.path().join("swapped");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if Result::ok(made).is_some_and(|s| s.success()) {
+            let (done, counted) = std::sync::mpsc::channel();
+            let path = fifo.to_str().unwrap().to_owned();
+            std::thread::spawn(move || done.send(matches_in_file(&path, "ab")));
+            let waited = counted.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(waited, Ok(None), "a FIFO is refused without waiting");
+        }
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "ab ab").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(matches_in_file(link.to_str().unwrap(), "ab"), None, "a symlink");
+        let big = dir.path().join("big.txt");
+        let len = usize::try_from(MATCH_COUNT_MAX_BYTES).unwrap() + 1;
+        std::fs::write(&big, "a".repeat(len)).unwrap();
+        assert_eq!(matches_in_file(big.to_str().unwrap(), "a"), None, "past the bound");
+    }
+
+    /// A hook route refuses a request a frame sent and one carrying an `Origin` header; a hook
+    /// post, which carries neither, passes.
+    #[tokio::test]
+    async fn hook_routes_refuse_frame_and_origin_callers() {
+        use crate::dashboard_stream::frame::{FrameGrant, FramePolicy, FrameStore};
+        use axum::body::Body;
+        use tower::ServiceExt;
+        let route = || {
+            let hook = post(|| async { "ack" }).layer(axum::middleware::from_fn(refuse_frame_callers));
+            Router::<()>::new().route("/hook", hook)
+        };
+        let request = || axum::http::Request::post("/hook");
+        let status = |response: axum::response::Response| response.status();
+
+        let plain = route().oneshot(request().body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(status(plain), StatusCode::OK, "a hook post");
+
+        let origin = request().header("origin", "tauri://localhost").body(Body::empty()).unwrap();
+        assert_eq!(status(route().oneshot(origin).await.unwrap()), StatusCode::FORBIDDEN);
+
+        let grant = FrameGrant {
+            frame_id: String::new(),
+            principal: "human".into(),
+            dashboard: "board".into(),
+            slot: "message".into(),
+            team: None,
+            scope: "open".into(),
+        };
+        let frame = FrameStore::default().mint(
+            9321,
+            grant,
+            String::new(),
+            String::new(),
+            String::new(),
+            FramePolicy::default(),
+            None,
+        );
+        let mut framed = request().body(Body::empty()).unwrap();
+        framed.extensions_mut().insert(frame);
+        assert_eq!(status(route().oneshot(framed).await.unwrap()), StatusCode::FORBIDDEN);
     }
 
     /// Only a `PermissionRequest` carries an ask: every other hook's event is as before, even

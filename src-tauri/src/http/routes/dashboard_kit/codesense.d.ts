@@ -513,7 +513,7 @@ declare namespace CodesenseSdk {
     cut: boolean;
     /** Why it was cut: hidden characters (controls, format characters such as bidi and zero-width, separators, private-use, unassigned or default-ignorable code points), past 400 characters, past 4 lines, or not cut. */
     cutBy: "hidden" | "chars" | "lines" | null;
-    /** Allow may be offered: only beside a peek it shows. */
+    /** Allow may be offered: only beside a peek it shows whole, so never for a diff with `moreLines` or cut. */
     allowOffered: boolean;
   }
   /** A message's trailing `Next:` line: the text above it and the suggested prompts. */

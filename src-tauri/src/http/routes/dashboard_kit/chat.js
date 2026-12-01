@@ -329,7 +329,7 @@
       const all = p.text ? peekLines(p.text) : [];
       const lines = all.slice(0, PEEK_DIFF_LINES).map(peekEscape), whole = Math.max(Number(p.lines) || 0, all.length);
       const path = rawPath === null ? null : peekEscape(rawPath);
-      return { kind: "diff", lines, moreLines: whole - lines.length, path, cut: Boolean(p.cut) || hidden, cutBy: hidden ? "hidden" : null, allowOffered: !hidden && Boolean(path) && lines.length > 0 };
+      return { kind: "diff", lines, moreLines: whole - lines.length, path, cut: Boolean(p.cut) || hidden, cutBy: hidden ? "hidden" : null, allowOffered: !hidden && !p.cut && Boolean(path) && lines.length > 0 && whole === lines.length };
     }
     if (p.kind === "command") {
       const all = peekLines(p.text.slice(0, PEEK_COMMAND_CHARS));

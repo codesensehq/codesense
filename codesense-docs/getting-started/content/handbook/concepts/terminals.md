@@ -78,6 +78,7 @@ When a Claude Code agent asks for permission, its chat shows a card in place of 
 
 Some asks offer only **Open its CLI**, so nothing is allowed unseen:
 
+- An edit longer than the 6 lines the card shows, or one too long for the hook to carry whole. The card says **Only part of the change shows here**.
 - A command longer than 400 characters or 4 lines. The card says which: **Cut at 400 characters** or **Cut at 4 lines**. A carriage return and a Unicode line or paragraph separator count as line breaks.
 - A command, edit or path with hidden characters: control characters other than newline and tab, format characters such as bidirectional controls, zero-width characters, soft hyphens and tags, line separators, private-use and unassigned characters, and characters that are ignored when shown, such as variation selectors and Hangul fillers. The card shows each one as `[U+XXXX]`. An emoji written with a variation selector or a joiner counts too.
 - An ask that comes while the agent's last ask is still open, with nothing between that answered it, or, once the tab is bound to the first CLI session a hook names, one that names another CLI session or none. The card says why.

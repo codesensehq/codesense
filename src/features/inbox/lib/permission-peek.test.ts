@@ -71,7 +71,7 @@ describe("permissionPeek", () => {
     expect(permissionPeek(pathOnly).allowOffered).toBe(false);
   });
 
-  it("shows the first 6 diff lines, then how many more, with the path whole", () => {
+  it("shows the first 6 diff lines, then how many more, with the path whole and no Allow", () => {
     const peek = permissionPeek({
       ...diff(44),
       preview: { ...diff(44).preview, path: `/${"deep/".repeat(60)}mockups.html` },
@@ -79,12 +79,19 @@ describe("permissionPeek", () => {
     expect(peek.lines).toEqual(["+line 1", "+line 2", "+line 3", "+line 4", "+line 5", "+line 6"]);
     expect(peek.moreLines).toBe(38);
     expect(peek.path).toBe(`/${"deep/".repeat(60)}mockups.html`);
-    expect(peek.allowOffered).toBe(true);
+    expect(peek.allowOffered).toBe(false);
   });
 
-  it("counts a diff cut to the carried bound from its whole length, still with Allow", () => {
+  it("offers Allow on a diff only when it shows whole", () => {
+    expect(permissionPeek(diff(6))).toMatchObject({ moreLines: 0, cut: false, allowOffered: true });
+    expect(permissionPeek(diff(7))).toMatchObject({ moreLines: 1, allowOffered: false });
+  });
+
+  it("counts a diff cut to the carried bound from its whole length, with no Allow", () => {
     const cut = { ...diff(80, true), preview: { ...diff(80, true).preview, lines: 401 } };
-    expect(permissionPeek(cut)).toMatchObject({ moreLines: 395, cut: true, allowOffered: true });
+    expect(permissionPeek(cut)).toMatchObject({ moreLines: 395, cut: true, allowOffered: false });
+    const short = { ...diff(3, true), preview: { ...diff(3, true).preview, lines: 3 } };
+    expect(permissionPeek(short)).toMatchObject({ moreLines: 0, cut: true, allowOffered: false });
   });
 
   it("shows a command of up to 4 lines and 400 characters whole, with Allow", () => {

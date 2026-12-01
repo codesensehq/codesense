@@ -39,7 +39,7 @@ import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { resetAgentTileViewsForTests, storedAgentTileView } from "../stores/agent-tile-view";
-import { AskCard, usePermissionStackSlot } from "./permission-card";
+import { ASK_ARM_MS, AskCard, usePermissionStackSlot } from "./permission-card";
 
 const TEAM = "acme:default";
 const LEAD = "agent:acme:default/lead";
@@ -64,6 +64,10 @@ function cell(keys: string[], active: string) {
   useTileCellTabs.setState({ byTeam: { [TEAM]: new Map([["cell-1", { keys, active }]]) } });
 }
 
+/** Past the arming delay of every card on screen. */
+const arm = () => act(() => vi.advanceTimersByTime(ASK_ARM_MS));
+
+/** `event` on `sessionId`'s carried ask, then past the arming delay of the card it shows. */
 function hook(sessionId: string, event: ClaudeHookEvent, ask?: PermissionAsk, cliSession?: string) {
   act(() =>
     useAgentStateStore.getState().recordAsk(sessionId, {
@@ -73,7 +77,10 @@ function hook(sessionId: string, event: ClaudeHookEvent, ask?: PermissionAsk, cl
       ...(cliSession ? { cliSession } : {}),
     }),
   );
+  arm();
 }
+
+const user = () => userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
 
 /** A write that fails when `fail` is called. */
 function failingWrite(): () => Promise<void> {
@@ -91,9 +98,13 @@ function Slot({ tileKey }: { tileKey: string }) {
 
 const flagRead = () => act(async () => {});
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"], shouldAdvanceTime: true });
   h.tiles = true;
   h.writes = [];
   h.failWrite = null;
@@ -122,9 +133,13 @@ describe("the permission card", () => {
         onOpenCli={() => {}}
       />,
     );
+  const armed = (ask: PermissionAsk | null) => {
+    card(ask);
+    arm();
+  };
 
   it("mirrors the runtime's choices, after the peek region in reading and focus order", async () => {
-    card(editAt);
+    armed(editAt);
     const region = screen.getByRole("region", { name: "What design wants to change" });
     expect(region.textContent).toBe("-hello+goodbye");
     const buttons = screen.getAllByRole("button").map((b) => b.textContent);
@@ -135,9 +150,9 @@ describe("the permission card", () => {
       "Open its CLI",
     ]);
     expect(screen.getByText("/tmp/claude-hook-capture/notes.txt").tagName).toBe("CODE");
-    await userEvent.tab();
+    await user().tab();
     expect(document.activeElement).toBe(region);
-    await userEvent.tab();
+    await user().tab();
     expect(document.activeElement?.textContent).toBe("Allow once");
   });
 
@@ -150,11 +165,27 @@ describe("the permission card", () => {
     expect(screen.getByText("· 14:02")).toBeTruthy();
   });
 
-  it("shows the first 6 diff lines and how many more", () => {
+  it("shows the first 6 diff lines and how many more, and offers only Open its CLI", () => {
     const text = Array.from({ length: 44 }, (_, i) => `+${i}`).join("\n");
-    card({ ...editAt, preview: { ...editAt.preview, text, lines: 44 } });
-    expect(screen.getByRole("region").children).toHaveLength(7);
+    armed({ ...editAt, preview: { ...editAt.preview, text, lines: 44 } });
+    expect(screen.getByRole("region").children).toHaveLength(8);
     expect(screen.getByText("+38 more lines")).toBeTruthy();
+    expect(
+      screen.getByText("Only part of the change shows here. Answer it in its CLI."),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
+  });
+
+  it("offers Allow on a diff shown whole, and only Open its CLI on one the hook cut", () => {
+    const text = Array.from({ length: 6 }, (_, i) => `+${i}`).join("\n");
+    armed({ ...editAt, preview: { ...editAt.preview, text, lines: 6 } });
+    expect(screen.queryByText("+0 more lines")).toBeNull();
+    expect(screen.queryByText(/Only part of the change/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+    cleanup();
+    armed({ ...editAt, preview: { ...editAt.preview, text, lines: 6, cut: true } });
+    expect(screen.getByText(/Only part of the change shows here/)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
   });
 
   it.each([
@@ -219,7 +250,7 @@ describe("an agent cell's permission stack", () => {
       const view = render(<Slot tileKey={LEAD} />);
       await flagRead();
       hook("sid-design", "PermissionRequest", editAt);
-      await userEvent.click(screen.getByRole("button", { name: choice.label }));
+      await user().click(screen.getByRole("button", { name: choice.label }));
       expect(h.writes).toEqual([["sid-design", choice.keys]]);
       expect(screen.getByTestId("permission-resolved").textContent).toMatch(
         /^design asked to edit notes\.txt\. Answered here · \d\d:\d\d$/,
@@ -234,9 +265,14 @@ describe("an agent cell's permission stack", () => {
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt);
     const allow = screen.getByRole("button", { name: "Allow once" });
-    // The CLI answered between the card's last render and the click.
-    useAgentStateStore.getState().recordAsk("sid-design", { kind: "hook", event: "PostToolUse" });
-    await userEvent.click(allow);
+    // The CLI answered between the card's last render and the click: one act, so the click
+    // reaches the live button before the card redraws as resolved.
+    act(() => {
+      useAgentStateStore.getState().recordAsk("sid-design", { kind: "hook", event: "PostToolUse" });
+      expect(useAgentStateStore.getState().askBySession["sid-design"]?.ask).toBeUndefined();
+      expect(allow.isConnected).toBe(true);
+      allow.click();
+    });
     expect(h.writes).toEqual([]);
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
   });
@@ -253,7 +289,7 @@ describe("an agent cell's permission stack", () => {
     );
     const more = screen.getByRole("button", { name: /\+1 more/ });
     expect(more.textContent).toBe("+1 more: ux asks to run touch created.txt ▾");
-    await userEvent.click(more);
+    await user().click(more);
     expect(screen.getAllByTestId("permission-card").map((c) => c.textContent?.slice(0, 2))).toEqual(
       ["de", "ux"],
     );
@@ -264,11 +300,33 @@ describe("an agent cell's permission stack", () => {
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt);
     hook("sid-ux", "PermissionRequest", bashAt);
-    await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await user().click(screen.getByRole("button", { name: "Allow once" }));
     expect(h.writes).toEqual([["sid-design", "1"]]);
     const [next] = screen.getAllByTestId("permission-card");
     expect(next.textContent).toMatch(/^ux asks to run/);
     expect(screen.queryByRole("button", { name: /more/ })).toBeNull();
+  });
+
+  it("takes no click or Enter on the next card until it arms, nor focuses its Allow", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    hook("sid-ux", "PermissionRequest", bashAt);
+    await user().click(screen.getByRole("button", { name: "Allow once" }));
+    expect(h.writes).toEqual([["sid-design", "1"]]);
+    const next = screen.getByRole("button", { name: "Allow once" });
+    expect(next.closest("[role=group]")?.textContent).toMatch(/^ux asks to run/);
+    expect(document.activeElement).not.toBe(next);
+    // A double click or a held Enter meant for the first card lands on the next at once.
+    await user().keyboard("{Enter}");
+    act(() => next.click());
+    expect(h.writes).toEqual([["sid-design", "1"]]);
+    arm();
+    await user().click(next);
+    expect(h.writes).toEqual([
+      ["sid-design", "1"],
+      ["sid-ux", "1"],
+    ]);
   });
 
   it.each<[ClaudeHookEvent, string]>([
@@ -350,7 +408,7 @@ describe("an agent cell's permission stack", () => {
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt);
     const fail = failingWrite();
-    await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await user().click(screen.getByRole("button", { name: "Allow once" }));
     expect(screen.getByTestId("permission-resolved").textContent).toMatch(/Answered here/);
     await fail();
     expect(screen.queryByTestId("permission-resolved")).toBeNull();
@@ -362,14 +420,14 @@ describe("an agent cell's permission stack", () => {
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt);
     const fail = failingWrite();
-    await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    await user().click(screen.getByRole("button", { name: "Allow once" }));
     hook("sid-design", "PermissionRequest", { ...bashAt, at_ms: at(3) });
     await fail();
     expect(screen.getByTestId("permission-resolved").textContent).toMatch(
       /^design asked to edit notes\.txt\. Couldn't answer — open its CLI · \d\d:\d\d Open its CLI$/,
     );
     h.failWrite = null;
-    await userEvent.click(
+    await user().click(
       screen
         .getAllByRole("button", { name: "Open its CLI" })
         .find((b) => !b.closest("[role=group]"))!,
@@ -438,7 +496,7 @@ describe("an agent cell's permission stack", () => {
     render(<Slot tileKey={LEAD} />);
     await flagRead();
     hook("sid-design", "PermissionRequest", editAt);
-    await userEvent.click(screen.getByRole("button", { name: "Open its CLI" }));
+    await user().click(screen.getByRole("button", { name: "Open its CLI" }));
     expect(useTileCellTabs.getState().byTeam[TEAM].get("cell-1")?.active).toBe(DESIGN);
     expect(storedAgentTileView(DESIGN)).toBe("cli");
     expect(h.writes).toEqual([]);

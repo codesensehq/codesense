@@ -77,6 +77,7 @@ describe("the carried permission ask", () => {
   });
 
   it("is replaced by a later PermissionRequest's that is held, answered only in its CLI", () => {
+    // A third keeps the held second: no hook vouches for either.
     const next = { ...ASK, tool: "Edit", at_ms: 2_000 };
     expect(run(...asked(), hook("PermissionRequest", next))).toEqual({
       ask: next,
@@ -86,7 +87,7 @@ describe("the carried permission ask", () => {
     const third = { ...ASK, at_ms: 3_000 };
     expect(
       run(...asked(), hook("PermissionRequest", next), hook("PermissionRequest", third)),
-    ).toMatchObject({ ask: third, held: "replaced" });
+    ).toMatchObject({ ask: next, held: "replaced" });
   });
 
   it("is not held once something answered the one before", () => {
@@ -122,11 +123,13 @@ describe("the carried permission ask", () => {
     expect(named).toEqual({ cliSession: "cli-a" });
     expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK, "cli-a"), 20)).toEqual({
       ask: ASK,
+      askCli: "cli-a",
       cliSession: "cli-a",
     });
     expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK, "cli-b"), 20)).toEqual({
       ask: ASK,
       held: "other-session",
+      askCli: "cli-b",
       cliSession: "cli-a",
     });
     expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK), 20), "names none").toEqual({
@@ -175,7 +178,44 @@ describe("the carried permission ask", () => {
     expect(cleared).toEqual({ cliSession: "cli-b" });
     expect(advanceCarriedAsk(cleared, hook("PermissionRequest", ASK, "cli-b"), 40)).toEqual({
       ask: ASK,
+      askCli: "cli-b",
       cliSession: "cli-b",
+    });
+  });
+
+  it.each<[string, CarriedAskInput[]]>([
+    ["a forged hook bound the tab first", []],
+    ["a forged hook relearned it", [hook("Stop", undefined, "cli-a"), { kind: "input" }]],
+  ])("holds the real ask when %s, against a forged clear and a forged ask", (_name, before) => {
+    const forged = { ...ASK, preview: { ...ASK.preview, text: "ls" }, at_ms: 2_000 };
+    const real = run(
+      ...before,
+      hook("UserPromptSubmit", undefined, "cli-x"),
+      hook("PermissionRequest", ASK, "cli-a"),
+    );
+    expect(real).toEqual({ ask: ASK, held: "other-session", askCli: "cli-a", cliSession: "cli-x" });
+    const cleared = advanceCarriedAsk(real, hook("PostToolUse", undefined, "cli-x"), 30);
+    expect(cleared, "the forged clear names the binding, not the ask").toBe(real);
+    const entry = advanceCarriedAsk(cleared, hook("PermissionRequest", forged, "cli-x"), 40);
+    expect(entry).toEqual({ ask: ASK, held: "replaced", cliSession: "cli-x" });
+    expect(advanceCarriedAsk(entry, { kind: "answered", askAt: ASK.at_ms }, 50)).toBe(entry);
+    expect(advanceCarriedAsk(entry, hook("PostToolUse", undefined, "cli-x"), 50)).toBe(entry);
+    expect(advanceCarriedAsk(entry, { kind: "input" }, 50)).toMatchObject({
+      cleared: { ask: ASK, by: "input" },
+    });
+    expect(advanceCarriedAsk(entry, { kind: "exit" }, 50)).toMatchObject({
+      cleared: { ask: ASK, by: "exit" },
+    });
+  });
+
+  it("clears a held ask on its own session's hook, though the tab is bound to another", () => {
+    const real = run(
+      hook("UserPromptSubmit", undefined, "cli-x"),
+      hook("PermissionRequest", ASK, "cli-a"),
+    );
+    expect(advanceCarriedAsk(real, hook("PostToolUse", undefined, "cli-a"), 30)).toEqual({
+      cliSession: "cli-x",
+      cleared: { ask: ASK, by: "PostToolUse", atMs: 30, cli: "cli-a" },
     });
   });
 

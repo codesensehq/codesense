@@ -812,15 +812,20 @@ export type AskHeld = "replaced" | "other-session";
  * rule that clears the record's approval ({@link hookClearsPermission}).
  *
  * Once the tab is bound to a CLI session, only that session's hooks move it: a hook that names no
- * session or another clears nothing, and its ask opens no live card.
+ * session or another clears nothing, and its ask opens no live card. An open ask clears on a hook
+ * only when that hook names the CLI session the ask came from, and a replaced one only on the
+ * person's input or the session's end, so a hook that bound the tab first can't clear a real ask.
  */
 export interface CarriedAsk {
   /** The open ask, while its approval is open (an `ask_user` over it keeps it). */
   ask?: PermissionAsk;
   /** Set when the open ask can't be answered from its card. */
   held?: AskHeld;
+  /** The CLI session the open ask named; only a hook naming it clears the ask. Unset on a replaced
+   *  ask, which no hook clears. */
+  askCli?: string;
   /** The last ask that cleared, what cleared it, and when (ms). */
-  cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number };
+  cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number; cli?: string };
   /** The CLI's own session id, from the first of the tab's hooks to name one. */
   cliSession?: string;
   /** The bound CLI ended its turn, so it waits at its own prompt with no permission prompt. */
@@ -865,7 +870,8 @@ export function advanceCarriedAsk(
     ...prev,
     ask: undefined,
     held: undefined,
-    cleared: open && { ask: open, by, atMs },
+    askCli: undefined,
+    cleared: open && { ask: open, by, atMs, cli: prev?.askCli },
   });
   switch (input.kind) {
     case "hook": {
@@ -874,28 +880,40 @@ export function advanceCarriedAsk(
       const named = input.cliSession || undefined;
       const bound = prev?.cliSession;
       const learns = !!named && named !== bound && (!bound || (!!prev?.relearn && !open && !isAsk));
+      // Whether this hook names the session the open ask came from, and so may clear it.
+      const owns = !!open && prev?.held !== "replaced" && named === prev?.askCli;
       if (bound && !learns && named !== bound) {
-        // Not the bound CLI's hook: it clears nothing, and its ask opens no live card. One over
-        // an open ask holds that too, since the card can no longer vouch for what it answers.
-        if (!isAsk || !input.ask) return prev;
-        if (open) return settled(prev, { ...prev, held: "replaced" });
-        return settled(prev, { ...prev, ask: input.ask, held: "other-session" });
+        // Not the bound CLI's hook: its ask opens no live card, and it clears only an ask its own
+        // session raised. One over an open ask holds that too, since the card can no longer vouch
+        // for what it answers.
+        if (!isAsk || !input.ask) {
+          return owns && hookClearsPermission(event) ? settled(prev, clear(event)) : prev;
+        }
+        if (open) return settled(prev, { ...prev, held: "replaced", askCli: undefined });
+        return settled(prev, { ...prev, ask: input.ask, held: "other-session", askCli: named });
       }
       const binding: CarriedAsk = {
         cliSession: learns ? named : bound,
         idle: (learns || bound) && TURN_ENDS.includes(event) ? true : undefined,
         relearn: undefined,
       };
+      if (isAsk && open && !owns) {
+        // An ask over one this hook may not clear holds the open one, which only the person's
+        // input or the session's end clears from then on.
+        if (!input.ask) return settled(prev, { ...prev, ...binding });
+        return settled(prev, { ...prev, ...binding, held: "replaced", askCli: undefined });
+      }
       if (isAsk && (open || input.ask)) {
         return settled(prev, {
           ...prev,
           ...binding,
           ask: input.ask,
           held: open && input.ask ? "replaced" : undefined,
+          askCli: !open && input.ask ? named : undefined,
           cleared: open ? { ask: open, by: event, atMs } : prev?.cleared,
         });
       }
-      const next = open && hookClearsPermission(event) ? clear(event) : { ...prev };
+      const next = owns && hookClearsPermission(event) ? clear(event) : { ...prev };
       return settled(prev, { ...next, ...binding });
     }
     case "input":
@@ -910,7 +928,12 @@ export function advanceCarriedAsk(
     case "answer-failed": {
       const answered = prev?.cleared;
       if (open || answered?.by !== "here" || answered.ask.at_ms !== input.askAt) return prev;
-      return settled(prev, { ...prev, ask: answered.ask, cleared: undefined });
+      return settled(prev, {
+        ...prev,
+        ask: answered.ask,
+        askCli: answered.cli,
+        cleared: undefined,
+      });
     }
     case "exit":
       if (!open) return prev;

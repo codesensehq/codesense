@@ -196,7 +196,7 @@ export interface ChatPermissionPeek {
   cut: boolean;
   /** Why it was cut: hidden characters (controls, format characters such as bidi and zero-width, separators, private-use, unassigned or default-ignorable code points), past 400 characters, past 4 lines, or not cut. */
   cutBy: "hidden" | "chars" | "lines" | null;
-  /** Allow may be offered: only beside a peek it shows. */
+  /** Allow may be offered: only beside a peek it shows whole, so never for a diff with `moreLines` or cut. */
   allowOffered: boolean;
 }
 /** What a permission card shows before Allow: a diff's first lines with its path, or a command; anything else offers only "Open its CLI". */

@@ -154,7 +154,7 @@ describe("the ask a PermissionRequest carries", () => {
     hook("UserPromptSubmit", { cli_session: "cli-a" });
     expect(entry()).toEqual({ cliSession: "cli-a" });
     hook("PermissionRequest", { ask, cli_session: "cli-b" });
-    expect(entry()).toEqual({ ask, held: "other-session", cliSession: "cli-a" });
+    expect(entry()).toEqual({ ask, held: "other-session", askCli: "cli-b", cliSession: "cli-a" });
   });
 
   it("answers the open ask in its CLI when the person types there, not on a terminal report", () => {

@@ -135,6 +135,9 @@ const HELD_NOTE: Readonly<Record<AskHeld, string>> = {
 };
 
 /** Why the peek is not whole, when it is cut. */
+/** Why an edit shown in part offers only "Open its CLI". */
+const PART_NOTE = "Only part of the change shows here. Answer it in its CLI.";
+
 const CUT_NOTE = {
   chars: "Cut at 400 characters",
   lines: "Cut at 4 lines",
@@ -257,7 +260,9 @@ function PermissionStack({
   return (
     <div className="ibx-asks" data-testid="permission-stack">
       {first && (
+        // Keyed by ask, so the next one mounts afresh: unarmed, and with no button focused.
         <AskCard
+          key={askId(first.sessionId, first.ask)}
           entry={first}
           onAnswer={(c) => answer(first, c)}
           onOpenCli={() => openCli(first)}
@@ -299,8 +304,12 @@ function PermissionStack({
   );
 }
 
+/** How long a card shows before its choices take a click or a key: a click or Enter meant for
+ *  the card before it answers nothing. */
+export const ASK_ARM_MS = 500;
+
 /** One ask: who asks to do what and when, the peek, then the runtime's choices (none for an ask
- *  held, with why). */
+ *  held, with why), armed {@link ASK_ARM_MS} after it mounts. */
 export function AskCard({
   entry,
   onAnswer,
@@ -315,6 +324,11 @@ export function AskCard({
   const { verb, object } = askAction(ask);
   const wants = peek.kind === "command" ? "run" : "change";
   const note = peek.kind === "diff" ? editNote(ask) : null;
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setArmed(true), ASK_ARM_MS);
+    return () => clearTimeout(timer);
+  }, []);
   return (
     <div
       role="group"
@@ -350,6 +364,9 @@ export function AskCard({
           {peek.moreLines > 0 && <div className="ibx-ask-note">+{peek.moreLines} more lines</div>}
           {note && <div className="ibx-ask-note">{note}</div>}
           {peek.cutBy && <div className="ibx-ask-note">{CUT_NOTE[peek.cutBy]}</div>}
+          {peek.kind === "diff" && !peek.cutBy && (peek.moreLines > 0 || peek.cut) && (
+            <div className="ibx-ask-note">{PART_NOTE}</div>
+          )}
         </div>
       )}
       {held && <div className="ibx-ask-note">{HELD_NOTE[held]}</div>}
@@ -361,7 +378,8 @@ export function AskCard({
               key={choice.id}
               type="button"
               className={i === 0 ? "ibx-gobtn ibx-ask-pri" : "ibx-gobtn"}
-              onClick={() => onAnswer(choice)}
+              disabled={!armed}
+              onClick={() => armed && onAnswer(choice)}
             >
               {choice.label}
             </button>
