@@ -13,29 +13,31 @@
 //! answer there must not read as "no branch", "clean" or "not a clone".
 //!
 //! [`ProbeCache`] keeps what a listing read, so a listing where nothing changed spawns no git at
-//! all. An entry is good while its stamp (the mtimes and sizes of the gitdir files that change
-//! when the answer does) is what it was; it is dropped by [`ProbeCache::invalidate`], which the
+//! all. An entry is good while its stamp (the mtimes and sizes of the gitdir files that change when
+//! the answer does) is what it was; it is marked stale by [`ProbeCache::invalidate`], which the
 //! existing worktree file watch calls for a changed file (an edit to a tracked file does not touch
-//! the index, so the stamp alone would miss it) and the existing clone `worktrees/` watch calls
-//! for a worktree added or removed. The facts of a worktree with a live session also expire after
+//! the index, so the stamp alone would miss it) and the existing clone `worktrees/` watch calls for
+//! a worktree added or removed. The facts of a worktree with a live session also expire after
 //! [`MAX_AGE`], because something may be writing there that no watch sees; a worktree with no live
 //! session is read again only when its stamp moves, a file event lands, it is opened, or its
 //! session ends (see [`Session`]), so idle reads do not grow with the number of worktrees. The
-//! clone lookup and the clones' worktree lists never expire, because their stamps cover
-//! everything that changes them. A read that timed out is never kept, and neither is one an
-//! invalidation overtook while it ran; its caller gets the last value read for that path, if any.
-//! Concurrent readers of one path share one read: the others wait for the first and take its
-//! value, kept or not, so a worktree whose git hangs costs one timeout, not one per waiter (a read
-//! an invalidation overtook is not shared, and a waiter then reads again).
+//! clone lookup and the clones' worktree lists never expire, because their stamps cover everything
+//! that changes them. A read that timed out is never kept, and neither is one an invalidation
+//! overtook while it ran; its caller gets the last value read for that path, if any. Concurrent
+//! readers of one path share one read: the others wait for the first and take its value, kept or
+//! not, so a worktree whose git hangs costs one timeout, not one per waiter (a read an invalidation
+//! overtook is not shared, and a waiter then reads again).
 //!
 //! Every listing read takes one of [`LISTING_GIT_SLOTS`] app-wide slots while its child runs, so
 //! overlapping listings do not multiply the git children. A read's deadline counts from the
 //! listing's request, slot wait included, and moves forward whenever another listing read comes
 //! back in time: a queue behind healthy reads is served in full, and a queue behind hung ones
-//! gives up when they do, without spawning.
+//! gives up when they do, without spawning. A listing reads the paths whose last read hung
+//! after the others (see [`last_read_hung`]), so a few repos that always hang do not starve the
+//! rest of every listing.
 
 use crate::shared::proc_capture::{spawn_capture, CaptureRequest};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, OnceLock};
@@ -226,8 +228,11 @@ fn git_through(
         max_output_bytes: Some(MAX_OUTPUT),
     };
     let result = spawn_capture(request);
-    if result.as_ref().is_ok_and(|out| !out.timed_out) {
-        Slot::returned(&slot);
+    if let Ok(out) = &result {
+        if !out.timed_out {
+            Slot::returned(&slot);
+        }
+        note_hung(dir, out.timed_out);
     }
     drop(slot);
     match result {
@@ -241,6 +246,33 @@ fn git_through(
     }
 }
 
+/// The paths whose last listing read was killed at its deadline (a read that gave up waiting
+/// for a slot says nothing about its path, so it changes nothing here).
+fn hung_paths() -> &'static Mutex<HashSet<PathBuf>> {
+    static HUNG: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    HUNG.get_or_init(Default::default)
+}
+
+fn note_hung(dir: &Path, hung: bool) {
+    let key = cache_key(dir);
+    let mut paths = hung_paths().lock().unwrap_or_else(|e| e.into_inner());
+    if hung {
+        paths.insert(key);
+    } else {
+        HashSet::remove(&mut *paths, &key);
+    }
+}
+
+/// Whether the last listing read in `path` hung. A listing reads such paths last, so the reads
+/// that answer are not queued behind ones that will most likely hang again.
+pub(crate) fn last_read_hung(path: &Path) -> bool {
+    let key = cache_key(path);
+    hung_paths()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&key)
+}
+
 /// The facts the listing shows for one worktree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct GitFacts {
@@ -251,12 +283,21 @@ pub(crate) struct GitFacts {
 
 /// Read a worktree's facts: one status, and one `rev-parse` that answers both the branch and the
 /// parent clone. The second element says whether the answer is complete enough to keep (no probe
-/// timed out and the status gave an answer).
+/// timed out and the status gave an answer). A status that timed out ends the read: the
+/// `rev-parse` would get a deadline of its own and double what one hung worktree costs.
 fn probe_facts(worktree: &Path, requested: Instant) -> (GitFacts, bool) {
     let status = git_requested(worktree, &STATUS_ARGS, requested);
     let dirty = match &status {
         Git::Out(text) => Some(!text.trim().is_empty()),
-        Git::Failed | Git::TimedOut => None,
+        Git::Failed => None,
+        Git::TimedOut => {
+            let unknown = GitFacts {
+                branch: None,
+                dirty: None,
+                repo_path: None,
+            };
+            return (unknown, false);
+        }
     };
     let rev = git_requested(
         worktree,
@@ -269,7 +310,7 @@ fn probe_facts(worktree: &Path, requested: Instant) -> (GitFacts, bool) {
         ],
         requested,
     );
-    let mut timed_out = status == Git::TimedOut || rev == Git::TimedOut;
+    let mut timed_out = rev == Git::TimedOut;
     let (branch, common) = match rev {
         Git::Out(text) => {
             let mut lines = text.lines();
@@ -381,11 +422,9 @@ pub(crate) fn worktree_top(path: &Path) -> PathBuf {
 }
 
 /// Whether a worktree may have a live session, as the listing asking for its facts knows it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// Ordered from least to most lively, so a path listed twice is read as its liveliest listing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Session {
-    /// A live session works there: its facts age, since an edit it makes that touches neither
-    /// `HEAD` nor the index is seen only by a file watch it may not have.
-    Live,
     /// Known to have no live session: its facts hold until their stamp moves or something
     /// invalidates them, except that facts read while it was live (or while liveness was
     /// unknown) are read once more, so the last minute of a session's edits shows.
@@ -394,6 +433,9 @@ pub(crate) enum Session {
     /// must not put every worktree back on a timer), but what it reads is read again once
     /// liveness is known.
     Unknown,
+    /// A live session works there: its facts age, since an edit it makes that touches neither
+    /// `HEAD` nor the index is seen only by a file watch it may not have.
+    Live,
 }
 
 impl Session {
@@ -628,8 +670,9 @@ impl<V: Clone> ProbeCache<V> {
         value
     }
 
-    /// Forget a path (the [`cache_key`] of a worktree top level) because something under it
-    /// changed.
+    /// Mark a path's entry (the [`cache_key`] of a worktree top level) stale because something
+    /// under it changed. The entry is never served again, but stays as the last known value a
+    /// read that is not kept falls back to.
     pub(crate) fn invalidate(&self, path: &Path) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = inner.entries.get_mut(path) {
@@ -638,7 +681,7 @@ impl<V: Clone> ProbeCache<V> {
         *inner.generations.entry(path.to_path_buf()).or_default() += 1;
     }
 
-    /// Forget everything.
+    /// Mark every entry stale, as [`ProbeCache::invalidate`] does one.
     pub(crate) fn invalidate_all(&self) {
         let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut paths = Vec::new();
@@ -818,6 +861,31 @@ pub(crate) mod test_hooks {
         });
     }
 
+    /// An executable `sh` script at `path` standing in for git.
+    #[cfg(unix)]
+    pub(crate) fn script(path: &Path, body: &str) -> String {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    /// The most children a log of `start` and `end` lines shows running at once.
+    #[cfg(unix)]
+    pub(crate) fn peak(log: &Path) -> usize {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        let (mut running, mut peak) = (0usize, 0usize);
+        for line in text.lines() {
+            match line {
+                "start" => running += 1,
+                "end" => running = running.saturating_sub(1),
+                _ => {}
+            }
+            peak = peak.max(running);
+        }
+        peak
+    }
+
     pub(super) fn lookup(dir: &Path) -> Option<(String, Duration, &'static Gate)> {
         let dir = cache_key(dir);
         let overrides = OVERRIDES.lock().unwrap();
@@ -840,17 +908,14 @@ fn reader(dir: &Path) -> (String, Duration, &'static Gate) {
 
 #[cfg(all(test, unix))]
 mod tests {
+    use super::test_hooks::peak;
     use super::*;
     use std::cell::Cell;
-    use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// An executable `sh` script standing in for git.
+    /// An executable `sh` script in `dir` standing in for git.
     fn fake_git(dir: &Path, body: &str) -> String {
-        let path = dir.join("fake-git");
-        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
+        test_hooks::script(&dir.join("fake-git"), body)
     }
 
     #[test]
@@ -1240,6 +1305,37 @@ mod tests {
     }
 
     /// A fake git that logs `start` and `end` around a sleep of `secs`, then prints nothing.
+    /// A status that hangs costs one deadline: no `rev-parse` follows it, and the worktree is
+    /// marked hung until a read there answers in time.
+    #[test]
+    fn a_status_that_hangs_ends_the_read_and_marks_the_worktree_until_one_answers() {
+        let dir = tempfile::tempdir().unwrap();
+        let wt = fake_worktree(dir.path());
+        let bin = fake_git(dir.path(), "exec sleep 60");
+        test_hooks::use_fake_git(dir.path(), &bin, Duration::from_millis(300));
+
+        let started = Instant::now();
+        let facts = listing_facts(&wt, Session::Idle, Instant::now());
+        assert!(started.elapsed() < Duration::from_secs(2), "waited twice");
+        assert_eq!(
+            facts,
+            GitFacts {
+                branch: None,
+                dirty: None,
+                repo_path: None,
+            }
+        );
+        assert_eq!(test_hooks::spawned_under(&wt), vec![STATUS_ARGS.join(" ")]);
+        assert!(last_read_hung(&wt));
+
+        fake_git(dir.path(), "echo");
+        assert_eq!(
+            listing_facts(&wt, Session::Idle, Instant::now()).dirty,
+            Some(false)
+        );
+        assert!(!last_read_hung(&wt), "a read that answered left the mark");
+    }
+
     fn logging_git(dir: &Path, log: &Path, secs: &str) -> String {
         fake_git(
             dir,
@@ -1248,21 +1344,6 @@ mod tests {
                 log = log.display()
             ),
         )
-    }
-
-    /// The most children the log shows running at once.
-    fn peak(log: &Path) -> usize {
-        let text = std::fs::read_to_string(log).unwrap_or_default();
-        let (mut running, mut peak) = (0usize, 0usize);
-        for line in text.lines() {
-            match line {
-                "start" => running += 1,
-                "end" => running = running.saturating_sub(1),
-                _ => {}
-            }
-            peak = peak.max(running);
-        }
-        peak
     }
 
     #[test]

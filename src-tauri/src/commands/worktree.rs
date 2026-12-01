@@ -2488,7 +2488,11 @@ pub(crate) fn distinct_clone_dirs(attached_worktree_paths: &[PathBuf]) -> Vec<Pa
 /// costs one timeout, not a serial queue of them.
 fn listing_clone_dirs(attached_worktree_paths: &[PathBuf]) -> Vec<PathBuf> {
     let found = Mutex::new(vec![None; attached_worktree_paths.len()]);
-    let indices: Vec<usize> = (0..attached_worktree_paths.len()).collect();
+    let mut indices: Vec<usize> = (0..attached_worktree_paths.len()).collect();
+    // Worktrees whose last read hung go last, so they cannot starve the ones that answer.
+    indices.sort_by_cached_key(|&index| {
+        super::worktree_probe::last_read_hung(&attached_worktree_paths[index])
+    });
     let requested = std::time::Instant::now();
     let slots = super::worktree_probe::LISTING_GIT_SLOTS;
     super::worktree_probe::for_each_bounded(&indices, slots, |&index| {
@@ -3130,27 +3134,20 @@ pub async fn list_managed_worktrees(
         )
         .map_err(|e| e.to_string())?;
         let live_at = |launch_cwd: &PathBuf, s: &super::dashboard_launch::SessionSnapshot| {
-            s.worktree_dir.as_ref() == Some(launch_cwd)
-                && s.session_id.as_ref().is_some_and(|sid| match &alive {
-                    Liveness::Known(ids) => ids.contains(sid),
-                    Liveness::Unknown => false,
-                })
+            session_live_at(
+                launch_cwd,
+                s.worktree_dir.as_deref(),
+                s.session_id.as_deref(),
+                &alive,
+            )
         };
         let context_facts = warm_listing_git_facts(
             context_records
                 .iter()
                 .filter(|record| record.launch_cwd.is_dir())
                 .map(|record| {
-                    let session = match &alive {
-                        Liveness::Unknown => super::worktree_probe::Session::Unknown,
-                        Liveness::Known(_)
-                            if sessions.iter().any(|s| live_at(&record.launch_cwd, s)) =>
-                        {
-                            super::worktree_probe::Session::Live
-                        }
-                        Liveness::Known(_) => super::worktree_probe::Session::Idle,
-                    };
-                    (record.root.clone(), session)
+                    let live_there = sessions.iter().any(|s| live_at(&record.launch_cwd, s));
+                    (record.root.clone(), context_session(&alive, live_there))
                 })
                 .collect(),
         );
@@ -3196,6 +3193,35 @@ pub async fn list_managed_worktrees(
         Ok(listing)
     })
     .await
+}
+
+/// Whether a launched session, recorded at `worktree_dir` as `session_id`, is alive at
+/// `launch_cwd` (not when the hosts could not be asked).
+fn session_live_at(
+    launch_cwd: &Path,
+    worktree_dir: Option<&Path>,
+    session_id: Option<&str>,
+    alive: &Liveness<HashSet<String>>,
+) -> bool {
+    worktree_dir == Some(launch_cwd)
+        && session_id.is_some_and(|sid| match alive {
+            Liveness::Known(ids) => ids.contains(sid),
+            Liveness::Unknown => false,
+        })
+}
+
+/// How a context worktree's facts are aged: unknown while the hosts are, else live while some
+/// session is alive there.
+fn context_session(
+    alive: &Liveness<HashSet<String>>,
+    live_there: bool,
+) -> super::worktree_probe::Session {
+    use super::worktree_probe::Session;
+    match alive {
+        Liveness::Unknown => Session::Unknown,
+        Liveness::Known(_) if live_there => Session::Live,
+        Liveness::Known(_) => Session::Idle,
+    }
 }
 
 /// The blocking core of [`list_managed_worktrees`]: reconcile the records against
@@ -3429,20 +3455,18 @@ fn listing_sessions(
 fn warm_listing_git_facts(paths: Vec<(PathBuf, super::worktree_probe::Session)>) -> FactsMap {
     use super::worktree_probe::Session;
     // A path listed twice is read as its liveliest listing says.
-    let rank = |session: Session| match session {
-        Session::Live => 2,
-        Session::Unknown => 1,
-        Session::Idle => 0,
-    };
     let mut merged: HashMap<PathBuf, Session> = HashMap::new();
     for (path, session) in paths {
         let slot = merged.entry(path).or_insert(session);
-        if rank(session) > rank(*slot) {
+        if session > *slot {
             *slot = session;
         }
     }
     let mut paths: Vec<(PathBuf, Session)> = merged.into_iter().collect();
-    paths.sort_by(|a, b| a.0.cmp(&b.0));
+    // Paths whose last read hung go last, so they cannot starve the ones that answer.
+    paths.sort_by_cached_key(|(path, _)| {
+        (super::worktree_probe::last_read_hung(path), path.clone())
+    });
     let requested = std::time::Instant::now();
     let read = Mutex::new(HashMap::new());
     let slots = super::worktree_probe::LISTING_GIT_SLOTS;
@@ -6464,14 +6488,8 @@ detached
         path.to_path_buf()
     }
 
-    /// An executable `sh` script at `path` standing in for git.
     #[cfg(unix)]
-    fn script(path: &Path, body: &str) -> String {
-        use std::os::unix::fs::PermissionsExt;
-        fs::write(path, format!("#!/bin/sh\n{body}\n")).unwrap();
-        fs::set_permissions(path, fs::Permissions::from_mode(0o755)).unwrap();
-        path.to_string_lossy().into_owned()
-    }
+    use super::super::worktree_probe::test_hooks::script;
 
     /// AC 3 and AC 4: two listings over 60 worktrees at once, with the clones' worktree lists
     /// read beside them, never run more than the gate's slots of git at once and do fill
@@ -6510,17 +6528,11 @@ detached
             });
         });
 
-        let text = fs::read_to_string(&log).unwrap();
-        let (mut running, mut peak) = (0usize, 0usize);
-        for line in text.lines() {
-            running = if line == "start" {
-                running + 1
-            } else {
-                running - 1
-            };
-            peak = peak.max(running);
-        }
-        assert_eq!(peak, LISTING_GIT_SLOTS, "peak git children at once");
+        assert_eq!(
+            super::super::worktree_probe::test_hooks::peak(&log),
+            LISTING_GIT_SLOTS,
+            "peak git children at once"
+        );
         assert_eq!(
             statuses_under(&tmp.path().join("wts")).len(),
             60,
@@ -6653,6 +6665,74 @@ detached
             spawns_under(&tmp.path().join("wts")) > before,
             "missed reads were not tried again"
         );
+    }
+
+    /// Worktrees that always hang, as many as the slots and sorted first, cost the first listing
+    /// its queue, but a listing after that reads the healthy worktrees before them.
+    #[cfg(unix)]
+    #[test]
+    fn worktrees_whose_reads_hang_are_read_after_the_healthy_ones() {
+        use super::super::worktree_probe::{Session, LISTING_GIT_SLOTS};
+        let tmp = TempDir::new().unwrap();
+        let fake = script(
+            &tmp.path().join("fake-git"),
+            "case \"$PWD\" in */hung*) exec sleep 60;; esac; echo ' M a.txt'",
+        );
+        let hung: Vec<PathBuf> = (0..LISTING_GIT_SLOTS)
+            .map(|i| stamped_dir(&tmp.path().join(format!("wts/hung{i}"))))
+            .collect();
+        let healthy: Vec<PathBuf> = (0..8)
+            .map(|i| stamped_dir(&tmp.path().join(format!("wts/w{i}"))))
+            .collect();
+        super::super::worktree_probe::test_hooks::use_fake_git(
+            tmp.path(),
+            &fake,
+            Duration::from_millis(500),
+        );
+        let idle = || -> Vec<(PathBuf, Session)> {
+            hung.iter()
+                .chain(&healthy)
+                .map(|wt| (wt.clone(), Session::Idle))
+                .collect()
+        };
+
+        let first = warm_listing_git_facts(idle());
+        assert!(
+            healthy.iter().all(|wt| first.get(wt).dirty.is_none()),
+            "the hung reads, sorted first, did not hold every slot to the deadline"
+        );
+        let second = warm_listing_git_facts(idle());
+        assert!(
+            healthy.iter().all(|wt| second.get(wt).dirty == Some(true)),
+            "the hung worktrees starved the healthy ones again"
+        );
+        assert!(hung.iter().all(|wt| second.get(wt).dirty.is_none()));
+    }
+
+    /// A context worktree is aged as live only while a session recorded there is alive, and is
+    /// unknown whenever the hosts could not be asked.
+    #[test]
+    fn a_context_worktree_is_live_only_while_its_recorded_session_is_alive() {
+        use super::super::worktree_probe::Session;
+        let here = Path::new("/wt/here");
+        let alive = Liveness::Known(HashSet::from(["s1".to_owned()]));
+        let session_at = |dir: &str, sid: Option<&str>, alive: &Liveness<HashSet<String>>| {
+            let live = session_live_at(here, Some(Path::new(dir)), sid, alive);
+            context_session(alive, live)
+        };
+        assert_eq!(session_at("/wt/here", Some("s1"), &alive), Session::Live);
+        assert_eq!(session_at("/wt/here", Some("s2"), &alive), Session::Idle);
+        assert_eq!(
+            session_at("/wt/elsewhere", Some("s1"), &alive),
+            Session::Idle
+        );
+        assert_eq!(session_at("/wt/here", None, &alive), Session::Idle);
+        assert!(!session_live_at(here, None, Some("s1"), &alive));
+        assert_eq!(
+            session_at("/wt/here", Some("s1"), &Liveness::Unknown),
+            Session::Unknown
+        );
+        assert_eq!(context_session(&alive, false), Session::Idle);
     }
 
     /// AC 5: untracked files count as dirty for the listing and for the teardown gate even when
