@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { ChatCliSwitch, type ChatCliMode } from "@/features/inbox/components/chat-cli-switch";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useTabInboxCounts } from "@/features/inbox/hooks/use-tab-inbox-unread";
 import { useCliNeedsYou } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
 import { cliLabel } from "@/features/viewer/lib/hand-agents";
@@ -21,6 +22,7 @@ export function SessionChatCliSwitch({
   width = 0,
   iconOnly = false,
   disabledReason = null,
+  party = false,
 }: {
   tabId: string;
   sessionId: string;
@@ -29,10 +31,17 @@ export function SessionChatCliSwitch({
   width?: number;
   iconOnly?: boolean;
   disabledReason?: string | null;
+  /** Count the Party chat apart, on its own badge (a tile's switch). Only a session in a
+   *  workspace's chat has one. */
+  party?: boolean;
 }) {
   const { running, pendingCover } = useTabAgentCli(sessionId);
   const counts = useTabInboxCounts(sessionId);
   const heldLines = useHeldLines(sessionId);
+  const inRoom = useInboxSessionsStore(
+    (s) => !!s.sessions?.find((r) => r.sessionId === sessionId)?.chatWorkspaceId,
+  );
+  const apart = party && inRoom;
   const needs = useCliNeedsYou(sessionId);
   const shortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-agent-inbox"));
   if (!running) return null;
@@ -44,8 +53,9 @@ export function SessionChatCliSwitch({
       width={width}
       iconOnly={iconOnly}
       disabledReason={disabledReason}
-      unread={counts.direct + counts.group}
-      unreadDetail={`${counts.direct} messages · ${counts.group} in group chat`}
+      unread={apart ? counts.direct : counts.direct + counts.group}
+      unreadDetail={apart ? undefined : `${counts.direct} messages · ${counts.group} in group chat`}
+      party={apart ? counts.group : undefined}
       heldLines={heldLines}
       needs={needs}
       shortcut={shortcut}

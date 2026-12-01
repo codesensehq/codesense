@@ -276,6 +276,22 @@
   line-height: 1;
   font-variant-numeric: tabular-nums;
 }
+/* The Party chat's count beside the direct one: a rounded square in the Party colour. */
+.ibx-sw-party {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--theme-chat-party-bg);
+  color: var(--theme-chat-party-fg);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
 .ibx-sw-kbd {
   margin-left: 2px;
   padding: 0;

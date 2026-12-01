@@ -214,6 +214,33 @@ describe("an agent tile's switch", () => {
   });
 });
 
+describe("an agent tile's Party badge", () => {
+  const withMail = (row: Partial<SessionListRow>) =>
+    useInboxSessionsStore.setState((s) => ({
+      sessions: s.sessions!.map((r) =>
+        r.sessionId === "sid-dev" ? ({ ...r, ...row } as SessionListRow) : r,
+      ),
+    }));
+  const chat = () => screen.getByRole("radio", { name: /^Chat/ });
+
+  it("counts its workspace's Party chat on the Chat icon, apart from its direct mail", () => {
+    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 4 });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread, 4 in Party chat");
+    expect(chat().querySelector("[data-party-count]")!.textContent).toBe("4");
+    // Opening the room reads it: the badge goes with the count.
+    act(() => withMail({ groupUnread: 0 }));
+    expect(chat().querySelector("[data-party-count]")).toBeNull();
+  });
+
+  it("has no badge for a session in no workspace's chat", () => {
+    withMail({ chatWorkspaceId: null, unread: 1, groupUnread: 0 });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(chat().querySelector("[data-party-count]")).toBeNull();
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
+  });
+});
+
 describe("an agent tile's ⋯", () => {
   it("lists Summary, Editor, Diff and Agent page, then Stop… last after a separator", async () => {
     menu();

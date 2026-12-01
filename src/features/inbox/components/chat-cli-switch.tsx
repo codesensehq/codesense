@@ -34,6 +34,9 @@ export interface ChatCliSwitchProps {
   unread: number;
   /** What the unread count is made of, for the tooltip ("2 messages · 1 in group chat"). */
   unreadDetail?: string;
+  /** Party chat messages not yet read, set where the switch counts them apart (a tile's tab
+   *  bar): a rounded-square count beside Chat's, which then counts the direct messages only. */
+  party?: number;
   /** Lines of output the CLI held back while the chat covered it. */
   heldLines: number;
   /** What the CLI is waiting on (a permission prompt, a startup screen, a question). */
@@ -64,6 +67,7 @@ export function ChatCliSwitch({
   width,
   unread,
   unreadDetail,
+  party = 0,
   heldLines,
   needs,
   shortcut,
@@ -113,7 +117,10 @@ export function ChatCliSwitch({
     choose(next, "keyboard");
   };
 
-  const chatName = unread > 0 ? `Chat, ${unread} unread` : "Chat";
+  const partyWords = party > 0 ? `${party} in Party chat` : "";
+  const chatName = ["Chat", unread > 0 ? `${unread} unread` : "", partyWords]
+    .filter(Boolean)
+    .join(", ");
   const cliName = flagged
     ? "CLI, input needed"
     : held > 0
@@ -144,7 +151,7 @@ export function ChatCliSwitch({
           ? "CLI"
           : `Show CLI${keys}`;
   const reasoned = (tip: string) => (disabledReason ? `${tip}. ${disabledReason}` : tip);
-  const chatTip = reasoned(chatTipBase);
+  const chatTip = reasoned(partyWords ? `${chatTipBase}. ${partyWords}` : chatTipBase);
   const cliTip = reasoned(cliTipBase);
 
   return (
@@ -199,6 +206,11 @@ export function ChatCliSwitch({
           {unread > 0 && (
             <span className="ibx-sw-count" aria-hidden="true">
               {unread > 99 ? "99+" : unread}
+            </span>
+          )}
+          {party > 0 && (
+            <span className="ibx-sw-party" data-party-count="" aria-hidden="true">
+              {party > 99 ? "99+" : party}
             </span>
           )}
           {hint && mode === "cli" && <kbd className="ibx-sw-kbd">{shortcut}</kbd>}
