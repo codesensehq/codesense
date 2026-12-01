@@ -140,14 +140,17 @@ pub enum RefusalReason {
     WindowsUnavailable,
     /// The tiles flag is off.
     FlagOff,
+    /// Another window shows the workspace or group; the fix names it.
+    ShownIn,
 }
 
 impl RefusalReason {
     /// Every reason, in the table's order.
-    pub const ALL: [RefusalReason; 3] = [
+    pub const ALL: [RefusalReason; 4] = [
         RefusalReason::NoSuchWindow,
         RefusalReason::WindowsUnavailable,
         RefusalReason::FlagOff,
+        RefusalReason::ShownIn,
     ];
 
     /// The reason's key in the refusals table.
@@ -156,13 +159,14 @@ impl RefusalReason {
             RefusalReason::NoSuchWindow => "noSuchWindow",
             RefusalReason::WindowsUnavailable => "windowsUnavailable",
             RefusalReason::FlagOff => "flagOff",
+            RefusalReason::ShownIn => "shownIn",
         }
     }
 
     /// The kind of [`Fix`] a refusal for this reason carries, if any: `"confirm"` or `"windows"`.
     pub fn fix_kind(self) -> Option<&'static str> {
         match self {
-            RefusalReason::NoSuchWindow => Some("windows"),
+            RefusalReason::NoSuchWindow | RefusalReason::ShownIn => Some("windows"),
             RefusalReason::WindowsUnavailable | RefusalReason::FlagOff => None,
         }
     }
