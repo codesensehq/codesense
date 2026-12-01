@@ -156,7 +156,10 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
-  useInboxSessionsStore: (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+  useInboxSessionsStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+    { getState: () => ({ sessions: terminals.rows }) },
+  ),
 }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => void (terminals.reconciles += 1),
