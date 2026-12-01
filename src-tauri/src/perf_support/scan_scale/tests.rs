@@ -6,6 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde_json::Value;
+
 use super::*;
 
 /// Every entry under `root`, relative, with a file's bytes.
@@ -97,35 +99,53 @@ fn a_scan_past_the_deadline_still_reports_its_counts() {
 // ----- the file view ------------------------------------------------------
 
 #[test]
-fn first_paint_reads_the_root_and_each_child_folder() {
+fn first_paint_reads_the_root_and_its_fill_one_level_below() {
     let tmp = tempfile::tempdir().unwrap();
     let (tree, mix) = shaped(&tmp);
     assert_eq!(
         commit_and_dirty(&tree, mix.wide_folder()).unwrap(),
         DIRTY_FILES
     );
+    fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
     let access = ContentAccess::new(
         tree.root().canonicalize().unwrap(),
         None,
         CallerScope::Human,
     );
 
-    // Every file sits two folders below the root: the root's listing opens
-    // none, and its child folders' listings open each file once, for their
-    // folders' summaries.
-    let (rows, files_read) = first_paint(&access).unwrap();
-    assert_eq!(files_read, 2_000);
-    // The root's 3 folders, then 3 review folders, 4 epics and `docs/area-big`.
-    assert_eq!(rows, 3 + 3 + 4 + 1);
+    // Every generated file sits two folders below the root: the paint opens
+    // only the root's notes, and the fill, which lists each child folder's
+    // entries, opens none.
+    let paint = first_paint(&access, 2).unwrap();
+    assert_eq!(paint.files_read, 1);
+    // The root's 3 folders and notes, then 3 review folders, 4 epics and
+    // `docs/area-big`.
+    assert_eq!(paint.rows, 4 + 3 + 4 + 1);
+    assert_eq!(paint.edit_ms, None, "the edits run only on an owned tree");
 
-    let report = measure_html(tree.root(), &[String::new()], 2).unwrap();
-    assert_eq!(report.first_paint.files_read, 2_000);
-    assert_eq!(report.first_paint.rows, rows);
-    assert!(report.first_paint.cold_ms > 0.0);
+    let report = measure_html(tree.root(), &[String::new()], 2, Some(tree.root())).unwrap();
+    assert_eq!(report.first_paint.files_read, 1);
+    assert_eq!(report.first_paint.rows, paint.rows);
+    assert!(report.first_paint.paint_ms > 0.0);
+    assert!(report.first_paint.fill_ms > 0.0);
+    assert!(report.first_paint.edit_ms.unwrap() > 0.0);
     assert!(
         report.first_paint.warm_p50_ms > 0.0,
         "a second run is timed warm"
     );
+    // The root's eager listing opens the same: its files and its child
+    // folders' own files.
+    assert_eq!(report.folders[0].files_read, 1);
+}
+
+#[test]
+fn the_edits_use_a_probe_when_the_view_lists_no_file_and_remove_it() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (tree, _) = shaped(&tmp);
+    let before = snapshot(tree.root());
+    assert!(edit_ms(tree.root(), 2).unwrap() > 0.0);
+    assert!(!tree.root().join(EDIT_PROBE).exists());
+    assert_eq!(snapshot(tree.root()), before);
 }
 
 #[test]
@@ -136,7 +156,7 @@ fn a_scoped_status_returns_only_the_folders_dirty_paths() {
     let wide = mix.wide_folder().unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1).unwrap();
+    let report = measure_html(tree.root(), &[String::new(), wide.to_owned()], 1, None).unwrap();
     // The reported pathspec is the one the scoped status passed git.
     let passed = crate::commands::file_surface::TINT_STATUSES.take();
     assert!(passed.contains(&Some(PathBuf::from(wide))), "{passed:?}");
@@ -172,7 +192,7 @@ fn a_symlinked_root_still_scopes_its_status() {
     std::os::unix::fs::symlink(tree.root(), &link).unwrap();
 
     crate::commands::file_surface::TINT_STATUSES.with_borrow_mut(Vec::clear);
-    let report = measure_html(&link, &[wide.to_owned()], 1).unwrap();
+    let report = measure_html(&link, &[wide.to_owned()], 1, None).unwrap();
     let folder = &report.folders[0];
     assert_eq!(folder.scoped.pathspec.as_deref(), Some(wide));
     assert_eq!(folder.scoped.paths, 3);
@@ -242,7 +262,11 @@ fn the_listing_walk_lists_what_the_file_view_lists_and_ends_on_a_link_loop() {
     );
     // Listing `a` reads its two files, `b`'s file and, through the link, the
     // root's listed files (none: its only file is a secret).
-    assert_eq!(listing_reads(&root.join("a")), 3);
+    crate::commands::file_surface::ROW_READS.take();
+    ContentAccess::new(root.canonicalize().unwrap(), None, CallerScope::Human)
+        .untinted_rows(Some("a"))
+        .unwrap();
+    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 3);
 }
 
 #[cfg(unix)]
@@ -368,8 +392,10 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     assert_eq!(
         keys(&tree["html"]["first_paint"]),
         [
-            "cold_ms",
+            "edit_ms",
             "files_read",
+            "fill_ms",
+            "paint_ms",
             "rows",
             "warm_p50_ms",
             "warm_p95_ms"
@@ -402,6 +428,8 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     let mix = ShapeMix::measured();
     let tree = ShapedTree::write_with(&tmp.path().join("content"), 500, &mix, 7).unwrap();
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
+    // A file the view lists, which an edit on the root would write.
+    fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 
@@ -409,14 +437,18 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     assert_eq!(snapshot(tree.root()), before, "the root is read only");
     let measured = &report.trees[0];
     assert_eq!(measured.source, "root");
-    assert_eq!(measured.files, 500);
+    assert_eq!(measured.files, 501);
     let names: Vec<_> = measured.classic.iter().map(|s| s.scenario).collect();
     assert_eq!(names, ["cold", "warm"], "no mutation runs on the root");
     assert_eq!(
         counts(&measured.classic[0].runs[0]),
-        (tree.stories().len(), tree.docs().len(), 0)
+        (tree.stories().len(), tree.docs().len() + 1, 0)
     );
-    assert_eq!(measured.html.dirty, 10, "the dirty count is recorded");
+    assert_eq!(measured.html.dirty, 11, "the dirty count is recorded");
+    assert_eq!(
+        measured.html.first_paint.edit_ms, None,
+        "no edit on the root"
+    );
 
     // The mutation scenarios run on a copy.
     let copy = tmp.path().join("copy");
@@ -431,6 +463,10 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     .unwrap();
     assert_eq!(snapshot(tree.root()), before, "the root is read only");
     assert_eq!(report.trees[0].classic.len(), 7);
+    assert!(
+        report.trees[0].html.first_paint.edit_ms.is_some(),
+        "the edits run on the copy"
+    );
     assert!(copy.join("docs/area-big").is_dir());
     assert!(!copy.join(".git").exists(), "the copy leaves git out");
 }
@@ -445,13 +481,12 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
 
     let out = tmp.path().join("out");
     let through_parent = out.join("new/../../content/x");
-    for inside in [
+    for copy in [
         tree.root().join("new/copy"),
         tree.root().join("docs"),
         through_parent,
     ] {
-        let copy = inside;
-        let inside = copy.display();
+        let shown = copy.display();
         let refused = run(&args(&[
             "--root",
             root,
@@ -463,12 +498,12 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
         assert_eq!(
             refused.err().as_deref(),
             Some("--mutate-copy must be outside --root"),
-            "{inside}"
+            "{shown}"
         );
         assert_eq!(
             snapshot(tree.root()),
             before,
-            "{inside}: the root is unchanged"
+            "{shown}: the root is unchanged"
         );
     }
     assert!(!out.exists(), "nothing is created on the way");

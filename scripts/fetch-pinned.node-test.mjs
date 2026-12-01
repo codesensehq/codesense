@@ -102,10 +102,107 @@ test("a wrong checksum is refused and nothing is installed", (t) => {
   const file = path.join(f.dir, "tool-linux");
   fs.writeFileSync(file, binary);
   const pin = f.pin({ asset: "tool-linux", sha256: "0".repeat(64) });
-  const run = f.run(pin, f.dest, "--from", file);
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /SHA-256 mismatch/);
-  assert.equal(fs.existsSync(path.dirname(f.dest)), false);
+  for (const flags of [[], ["--if-missing"]]) {
+    const run = f.run(pin, f.dest, ...flags, "--from", file);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /SHA-256 mismatch/);
+    // Fetching again would not help, so the precheck's hint is left out.
+    assert.doesNotMatch(run.stderr, /fetch-bundled/);
+    assert.equal(fs.existsSync(path.dirname(f.dest)), false);
+  }
+});
+
+test("--if-missing refuses a destination that is not a regular file", (t) => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "tool-linux");
+  fs.writeFileSync(file, binary);
+  const pin = f.pin({ asset: "tool-linux", sha256: f.sha256(file) });
+  fs.mkdirSync(f.dest, { recursive: true });
+  fs.symlinkSync(path.join(f.dir, "absent"), path.join(f.dir, "dangling"));
+  for (const dest of [f.dest, path.join(f.dir, "dangling")]) {
+    const run = f.run(pin, dest, "--if-missing", "--from", file);
+    assert.equal(run.status, 1, dest);
+    assert.equal(run.stderr, `${path.basename(dest)} at ${dest} is not a regular file\n`);
+  }
+  assert.deepEqual(fs.readdirSync(f.dest), []);
+});
+
+test(
+  "--if-missing stops when the present binary cannot be hashed",
+  { skip: process.getuid?.() === 0 },
+  (t) => {
+    const f = fixture(t);
+    const pin = f.pin({ asset: "tool-linux", sha256: "0".repeat(64) });
+    fs.mkdirSync(path.dirname(f.dest));
+    fs.writeFileSync(f.dest, binary, { mode: 0o000 });
+    const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent"));
+    assert.equal(run.status, 1);
+    assert.doesNotMatch(run.stderr, /warning:/);
+  },
+);
+
+test("--if-missing fetches a missing binary and keeps one that matches its pin", (t) => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "tool-linux");
+  fs.writeFileSync(file, binary);
+  const pin = f.pin({ asset: "tool-linux", sha256: f.sha256(file) });
+  assertInstalled(f, f.run(pin, f.dest, "--if-missing", "--from", file));
+  // Present and matching: nothing is fetched (the --from file is gone) and the file is untouched.
+  const before = fs.statSync(f.dest);
+  fs.rmSync(file);
+  for (const args of [
+    ["--if-missing", "--from", file],
+    ["--from", file, "--if-missing"],
+  ]) {
+    const run = f.run(pin, f.dest, ...args);
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout, "");
+    assert.equal(run.stderr, "");
+  }
+  const after = fs.statSync(f.dest);
+  assert.equal(after.ino, before.ino);
+  assert.equal(after.mtimeMs, before.mtimeMs);
+});
+
+test("--if-missing warns about a binary that does not match its pin and keeps it", (t) => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "tool-linux");
+  fs.writeFileSync(file, binary);
+  const expected = f.sha256(file);
+  const pin = f.pin({ asset: "tool-linux", sha256: expected });
+  fs.mkdirSync(path.dirname(f.dest));
+  fs.writeFileSync(f.dest, "a local build\n", { mode: 0o755 });
+  const actual = f.sha256(f.dest);
+  // A local build, or one from before a pin bump: the build goes on with it, and is told how to
+  // replace it.
+  fs.rmSync(file);
+  const run = f.run(pin, f.dest, "--if-missing", "--from", file);
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, "");
+  assert.equal(
+    run.stderr,
+    `warning: tool at ${f.dest} does not match its pin (SHA-256 expected ${expected}, got ${actual}); ` +
+      "building with it anyway. Run scripts/fetch-bundled.sh to replace it with the pinned one.\n",
+  );
+  assert.equal(fs.readFileSync(f.dest, "utf8"), "a local build\n");
+  // Without the flag the fetch replaces it, as before.
+  fs.writeFileSync(file, binary);
+  assertInstalled(f, f.run(pin, f.dest, "--from", file));
+});
+
+test("--if-missing keeps a present member of an archive pin, whose hash the pin does not hold", (t) => {
+  const f = fixture(t);
+  const pin = f.pin({
+    asset: "tool.tar.gz",
+    sha256: "0".repeat(64),
+    archive: "tar.gz",
+    member: "tool",
+  });
+  fs.mkdirSync(path.dirname(f.dest));
+  fs.writeFileSync(f.dest, binary, { mode: 0o755 });
+  const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent.tar.gz"));
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(fs.readFileSync(f.dest, "utf8"), binary);
 });
 
 test("a member that is not a regular file is refused", (t) => {
@@ -178,7 +275,17 @@ test("every supported platform is accepted", (t) => {
 
 test("bad arguments print the usage", (t) => {
   const f = fixture(t);
-  for (const args of [[], ["a.pin"], ["a.pin", "dest", "--from"], ["a.pin", "dest", "--force"]]) {
+  for (const args of [
+    [],
+    ["a.pin"],
+    ["a.pin", "dest", "--from"],
+    ["a.pin", "dest", "--force"],
+    ["a.pin", "dest", "--if-missing", "--dry-run"],
+    ["a.pin", "dest", "--dry-run", "--if-missing"],
+    ["a.pin", "dest", "--if-missing", "--if-missing"],
+    ["a.pin", "dest", "--from", "a", "--from", "b"],
+    ["a.pin", "dest", "--if-missing", "--from"],
+  ]) {
     const run = f.run(...args);
     assert.equal(run.status, 2, args.join(" "));
     assert.match(run.stderr, /^Usage: /);
@@ -318,13 +425,134 @@ test("fetch-bundled maps each host to its pins", (t) => {
     assert.equal(run.status, 1);
     assert.equal(run.stderr, `No pinned binaries for this host: ${os} ${arch}\n`);
     assert.equal(host(os, arch, "--print-pin", "starship").status, 1);
+    // The build's precheck: a host with no pins has nothing to fetch, so it builds as before.
+    const precheck = host(os, arch, "--if-missing");
+    assert.equal(precheck.status, 0, precheck.stderr);
+    assert.equal(precheck.stdout + precheck.stderr, "");
   }
   // A print flag needs exactly one name.
-  for (const flags of [["--print"], ["--print-pin"], ["--print-dest", "starship", "git-ai"]]) {
+  for (const flags of [
+    ["--print"],
+    ["--print-pin"],
+    ["--print-dest", "starship", "git-ai"],
+    ["--if-missing", "--dry-run"],
+    ["--if-missing", "--print-pin", "git-ai"],
+    ["--print-dest", "git-ai", "--if-missing"],
+  ]) {
     const bad = host("Linux", "x86_64", ...flags);
     assert.equal(bad.status, 2, flags.join(" "));
     assert.match(bad.stderr, /^Usage: /);
   }
+});
+
+test("the build's precheck fails fast, naming the fetch script, when a missing binary cannot be fetched", (t) => {
+  const f = fixture(t);
+  // A copy of the scripts and pins, so the fetch writes into the fixture and never this checkout.
+  const tree = path.join(f.dir, "tree");
+  for (const file of [
+    "scripts/fetch-bundled.sh",
+    "scripts/fetch-pinned.sh",
+    "scripts/lib/download-retry.sh",
+    "src-tauri/pins/git-ai-macos-arm64.pin",
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(tree, file)), { recursive: true });
+    fs.copyFileSync(path.join(root, file), path.join(tree, file));
+  }
+  const bin = path.join(f.dir, "bin");
+  fs.mkdirSync(bin);
+  fs.writeFileSync(
+    path.join(bin, "uname"),
+    '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo arm64 ;; esac\n',
+    { mode: 0o755 },
+  );
+  // Offline: curl cannot resolve the host. Each call leaves a line, so the test counts attempts.
+  // With CURL_SERVE set it answers 200 with a file that isn't the pinned binary instead.
+  const calls = path.join(f.dir, "curl-calls");
+  fs.writeFileSync(
+    path.join(bin, "curl"),
+    [
+      "#!/bin/sh",
+      `echo curl >>"${calls}"`,
+      '[ -n "$CURL_SERVE" ] || exit 6',
+      'while [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done',
+      'echo "not the pinned binary" >"$out"',
+      "printf 200",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const precheck = (env) => {
+    fs.rmSync(calls, { force: true });
+    const {
+      DOWNLOAD_RETRY_BUDGET: _budget,
+      DOWNLOAD_DEADLINE: _deadline,
+      DOWNLOAD_RETRY_DELAYS: _delays,
+      ...base
+    } = process.env;
+    const started = Date.now();
+    const run = spawnSync("bash", [path.join(tree, "scripts/fetch-bundled.sh"), "--if-missing"], {
+      cwd: f.dir,
+      encoding: "utf8",
+      env: { ...base, PATH: `${bin}:${process.env.PATH}`, ...env },
+      timeout: 30_000,
+    });
+    const attempts = fs.existsSync(calls)
+      ? fs.readFileSync(calls, "utf8").split("\n").length - 1
+      : 0;
+    return { run, attempts, seconds: (Date.now() - started) / 1000 };
+  };
+  // download-retry.sh's own pauses (5 s, 10 s, 20 s, ...) against the precheck's 30 s budget: an
+  // attempt, 5 s, an attempt, 10 s, an attempt, then the 20 s pause would cross the deadline.
+  // Without that budget (the default is 360 s) the run sleeps on and hits the timeout.
+  const { run, attempts, seconds } = precheck({});
+  assert.equal(run.status, 1, run.error?.message ?? run.stderr);
+  assert.equal(attempts, 3);
+  assert.ok(seconds >= 14 && seconds < 25, `${seconds} s`);
+  assert.match(run.stderr, /download: retry budget spent: /);
+  assert.match(run.stderr, /git-ai download failed \(curl exit 6/);
+  assert.match(
+    run.stderr,
+    /The app bundle needs src-tauri\/resources\/git-ai; run scripts\/fetch-bundled\.sh once the download can succeed\.\n$/,
+  );
+  assert.equal(fs.existsSync(path.join(tree, "src-tauri/resources")), false);
+  // A budget the caller set is kept: none at all means no attempt.
+  const kept = precheck({ DOWNLOAD_RETRY_BUDGET: "0" });
+  assert.equal(kept.run.status, 1, kept.run.stderr);
+  assert.equal(kept.attempts, 0);
+  assert.match(kept.run.stderr, /download: retry budget spent: /);
+  // A download that arrives but fails its checksum is not a failed download: no hint to retry it.
+  const wrong = precheck({ CURL_SERVE: "1" });
+  assert.equal(wrong.run.status, 1, wrong.run.stderr);
+  assert.equal(wrong.attempts, 1);
+  assert.match(wrong.run.stderr, /git-ai SHA-256 mismatch: expected /);
+  assert.doesNotMatch(wrong.run.stderr, /fetch-bundled/);
+  assert.equal(fs.existsSync(path.join(tree, "src-tauri/resources")), false);
+});
+
+test("every Tauri build and dev path runs the precheck before anything else", () => {
+  const precheck = "bash scripts/fetch-bundled.sh --if-missing && ";
+  const commands = {};
+  // The base config, and every config that replaces one of its before-commands (the webdriver
+  // e2e build's tauri.e2e-windows.conf.json among them).
+  for (const name of fs.readdirSync(path.join(root, "src-tauri"))) {
+    if (!/^tauri(\..+)?\.conf\.json$/.test(name)) continue;
+    const build = JSON.parse(fs.readFileSync(path.join(root, "src-tauri", name), "utf8")).build;
+    for (const key of ["beforeBuildCommand", "beforeDevCommand"]) {
+      if (build?.[key] !== undefined) commands[`${name} ${key}`] = build[key];
+    }
+  }
+  for (const where of [
+    "tauri.conf.json beforeBuildCommand",
+    "tauri.conf.json beforeDevCommand",
+    "tauri.e2e-windows.conf.json beforeBuildCommand",
+  ]) {
+    assert.ok(where in commands, where);
+  }
+  for (const [where, command] of Object.entries(commands)) {
+    assert.ok(command.startsWith(precheck), `${where}: ${command}`);
+  }
+  // dev-worktree.sh replaces beforeDevCommand inline, so it runs the precheck itself before Tauri
+  // starts; scripts/dev-worktree.test.sh checks that.
 });
 
 test("the checksum uses sha256sum or shasum, whichever the host has, and needs one", (t) => {

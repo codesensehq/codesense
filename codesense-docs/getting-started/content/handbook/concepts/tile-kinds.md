@@ -84,6 +84,20 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.
 
+## One window at a time
+
+A workspace or group shows in one window at a time, and a tile's content runs in one window at a time. CodeSense keeps track of which window shows each one; neither is copied into a second window.
+
+## What happens when you rename or move
+
+With the tiles preview on, a tile follows what it shows when you rename or move it in CodeSense:
+
+- **A file or folder.** Renaming or moving a team's file or folder in the file list, from an agent, or to another team or context repo, updates every tile and tab that shows it or anything in that folder, in every layout of the context repo it left and the one it moved to. Closed tiles you can still reopen follow too.
+- **A team.** Renaming a team updates the tiles of its agents, its files and its team dashboards to the new name. The agents stay that team's.
+- **Window pins.** A window's pinned tiles follow the same way.
+
+Story pages, diffs, Notes, the Inbox, workspaces and terminals don't name a file or a team, so a rename leaves them as they are, as it does tiles from other teams. If a file moves without CodeSense seeing it, for example in a sync, its tile is kept where it was. Nothing is closed for you.
+
 ## What a dashboard tile may do
 
 A dashboard in a tile has the same access as one in the right pane: the same grants, content security policy, theme and bridge. It is still a dashboard tile, though, not the right pane:

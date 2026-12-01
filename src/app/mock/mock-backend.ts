@@ -83,7 +83,7 @@ export function createMockBackend(
   const contentFiles = contentFileHandlers(state);
   const tiles = tilesHandlers(search, events);
   const handlers: HandlerRegistry = {
-    ...bootHandlers(scenario),
+    ...bootHandlers(scenario, search),
     ...verbHandlers,
     ...teamHandlers(),
     ...setupHandlers(),

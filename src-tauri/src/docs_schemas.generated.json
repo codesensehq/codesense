@@ -1994,6 +1994,10 @@
               "$ref": "#/$defs/OverlapPolicy",
               "default": "coalesce"
             },
+            "runs_while_team_paused": {
+              "description": "Whether an agent fire still runs while the routine's team is paused (its\n`team-control` records). For a routine a pause must not stop, such as a health\ncheck. Set in routine.yml only; the routine tools neither set nor clear it.",
+              "type": "boolean"
+            },
             "visible": {
               "default": false,
               "type": "boolean"
@@ -2392,23 +2396,229 @@
       ],
       "title": "RoutineDef",
       "type": "object"
+    },
+    "team-yaml": {
+      "$defs": {
+        "LeadExclusive": {
+          "description": "How many leads may run at once.",
+          "oneOf": [
+            {
+              "const": "team",
+              "description": "One lead for the whole team.",
+              "type": "string"
+            },
+            {
+              "const": "per-sprint",
+              "description": "One lead for each sprint.",
+              "type": "string"
+            },
+            {
+              "const": "shared",
+              "description": "Any number of leads.",
+              "type": "string"
+            }
+          ]
+        },
+        "TeamLead": {
+          "additionalProperties": true,
+          "description": "The team's lead.",
+          "properties": {
+            "agent": {
+              "description": "The lead agent's id in this team, or a full agent key (`<org>/<team>/<id>`).",
+              "type": "string"
+            },
+            "exclusive": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/LeadExclusive"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "How many leads may run at once."
+            },
+            "launch": {
+              "additionalProperties": true,
+              "description": "How the lead is launched: the fields `open_workspace` takes.",
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "role": {
+              "description": "The role the lead is launched with.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "agent"
+          ],
+          "type": "object"
+        },
+        "TeamOrigin": {
+          "description": "Where a team came from.",
+          "oneOf": [
+            {
+              "const": "shipped",
+              "description": "Shipped with CodeSense.",
+              "type": "string"
+            },
+            {
+              "const": "pack",
+              "description": "Installed from a pack.",
+              "type": "string"
+            },
+            {
+              "const": "user",
+              "description": "Made by the user.",
+              "type": "string"
+            }
+          ]
+        },
+        "TeamViews": {
+          "additionalProperties": true,
+          "description": "The pages a team's work opens in. Each is a pane id (`<team>/panes/<id>.html`) or a\npath relative to the team folder, and stays inside the team folder. A team with no\ndeclaration carries its `teams.yml` pages here instead, relative to its content folder\n(see [`ViewsBase`]).",
+          "properties": {
+            "agent_page": {
+              "description": "The page an agent's full view opens.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "landing_page": {
+              "description": "The team's home page.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "lead": {
+              "description": "The lead's views. The pane id `pipeline` is reserved for the lead's Pipeline view.",
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "story_page": {
+              "description": "The page a story opens in.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        }
+      },
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "additionalProperties": true,
+      "description": "One team's `config/team.yaml`. Keys this build doesn't know are kept in `extra`, so a\nnewer writer's fields survive a read.",
+      "properties": {
+        "does": {
+          "default": "",
+          "description": "One line on what the team does.",
+          "type": "string"
+        },
+        "handles": {
+          "default": [],
+          "description": "The kinds of work the team takes (for example `story`, `bug`). At least one.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "handoff": {
+          "description": "Where the team's handoff notes are, relative to the team folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lead": {
+          "$ref": "#/$defs/TeamLead",
+          "description": "The agent that leads the team's work."
+        },
+        "members": {
+          "description": "The team's agents by id. Absent means every agent saved in the team.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "origin": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TeamOrigin"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Where the team came from."
+        },
+        "revision": {
+          "default": 0,
+          "description": "Raised by each change to the declaration.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "runs": {
+          "description": "Where the team's runbook is, relative to the team folder.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "The team's display title.",
+          "type": "string"
+        },
+        "version": {
+          "default": 1,
+          "description": "The declaration schema version. Absent means 1; a version above 1 is not read.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "views": {
+          "$ref": "#/$defs/TeamViews",
+          "default": {},
+          "description": "The pages the team's work opens in."
+        }
+      },
+      "required": [
+        "title",
+        "lead"
+      ],
+      "title": "TeamDeclaration",
+      "type": "object"
     }
   },
   "sources": {
     "src-tauri/crates/codesense-host-proto/src/agent_cli.rs": "347a6af97cd7ffa3206fc00c7972bbb89a04e954f679269182674f86a4c54ef5",
-    "src-tauri/src/agents/adapter.rs": "80003db03796f5c1698e79530b23f818e24e44e9ce8f02a138539bc514a7ad04",
-    "src-tauri/src/agents/adapter/claude.rs": "9a8b87f64686f2b5fe20025aa52318cc4491bbec24fbe17d2ec411c7bfaf7f02",
-    "src-tauri/src/agents/adapter/codex.rs": "cd69dd05bb20827e1fcddfb0f43770560db24234bf0521d9a95bf6989ed36925",
-    "src-tauri/src/agents/adapter/hermes.rs": "ed95d203f9bd490f79b195e14f179c53b4cee51afc5cbf236985de03356ba70c",
-    "src-tauri/src/agents/adapter/opencode.rs": "b9ba44a57607c0539213f6960d9a6f79bb9c35dcd2a0ed51477fc85db11ff685",
+    "src-tauri/src/agents/adapter.rs": "10d8c50d348345b40aa3bc2ba736dc1dab7c5d2a2b95226b432079c8d2e04333",
+    "src-tauri/src/agents/adapter/claude.rs": "619766703f1845e23c03b1f9c7b3db9cd64935d23f63808406f274b9c8d59325",
+    "src-tauri/src/agents/adapter/codex.rs": "c70e6f3191823dae3d0fde46d684bddb6048fa57850c61593bdac7931e304cdd",
+    "src-tauri/src/agents/adapter/hermes.rs": "d9202dcc38723fbc4bacd15d3d844095c728ce0915e7d352d3b2ce9bd3ed1ec5",
+    "src-tauri/src/agents/adapter/opencode.rs": "0e50d5648e3ebbd53025aaf60d83bdff20eb85b57b65e142a147303dbf62304b",
     "src-tauri/src/agents/context.rs": "9b2215e069a9c9d859ebbd39f60f12357adb856db393768788ad77fa9fa3d32e",
-    "src-tauri/src/agents/model.rs": "e750b783875bd284aca22628c1b3778f0cd0bde3cb12b89350b05023417b95b6",
+    "src-tauri/src/agents/model.rs": "9ddda042c3b36d6d4c7191b4f07743f85c53e023d8232518481d942d227ef853",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345",
-    "src-tauri/src/docs_schemas.rs": "6abd956406c31a5d20cd2fe57a903f9845ac300c5b923e7e37893bfbffaec487",
+    "src-tauri/src/docs_schemas.rs": "e8a6d0363948894ef6d39d9518757b5a43a9abe31c08af8736e200ac8c46a185",
     "src-tauri/src/packs/lock.rs": "11d8c045d499420318d3a487b92be97234b63c6172ac1e29b56028b74d04b66c",
     "src-tauri/src/packs/manifest.rs": "cbefe924e32f030e301da71b9162d7d5bff7e98894d1782f7a43bd7a45b35a62",
-    "src-tauri/src/queue_roles.rs": "b69b94aa10d5d0fc39d123858ea4cd42fe0d22b5af0c00b5479a3f9e8921b7ff",
-    "src-tauri/src/routines/model.rs": "2286a158c87e3fc4687840fe7a4767b1966cc625db2a383e15f97ba042d42350",
-    "src-tauri/src/session_usage/spend_caps.rs": "f0fdcc1b2d50cdd71becea9baff2da595dc24e79ba5670b734259093a359e5db"
+    "src-tauri/src/queue_roles.rs": "6fc6f267cb42bcb9fd9cb2080d4164f63ba0b3d9830a721b986677e818ac6aa8",
+    "src-tauri/src/routines/model.rs": "7e58ebd53b3cd85bbbca9e4b3dea4de90c2a5432c64d9a903e7f6c31a795c60e",
+    "src-tauri/src/session_usage/spend_caps.rs": "d93e86963f2e8ee7354a56935ec19e2f33cde17005d16966ebada13716dcf0c1",
+    "src-tauri/src/team_registry.rs": "77fbac2e867a84414192d52d81eea6db5766f0e881efbdadd0c8b7ec35e40a38"
   }
 }

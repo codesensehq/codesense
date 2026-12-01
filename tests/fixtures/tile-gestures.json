@@ -708,5 +708,13 @@
     "owner": null,
     "pending": false,
     "gestureWork": "split-and-move"
+  },
+  {
+    "id": "workspace.closeAndKeep",
+    "gesture": "Close and keep a story workspace",
+    "verb": "close_workspace",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "story-workspace"
   }
 ]

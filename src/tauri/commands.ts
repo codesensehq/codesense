@@ -69,6 +69,9 @@ export const rendererHeartbeat = (
     rootEmpty,
   });
 
+/** Whether the renderer is in a memory pressure episode, as the watchdog last emitted. */
+export const rendererMemoryPressureState = () => invoke<boolean>("renderer_memory_pressure_state");
+
 // === SS-4c: content-engine wave triggers ===
 
 export type SourceRepoSlug = DomainSourceRepoSlug;
@@ -6119,6 +6122,14 @@ export const windowPinsRead = () => invoke<string[]>("window_pins_read");
 /** Replaces the calling window's pins with `keys`, in one write. */
 export const windowPinsWrite = (keys: string[]) =>
   invoke<{ ok: true } | { refused: WindowPinsRefusal }>("window_pins_write", { keys });
+/** `group_show`'s answer, in the tile verbs' reply envelope (`groups::verb::Reply`). */
+export type GroupShowReply =
+  | { status: "ok"; result: { layoutRef: string } }
+  | { status: "refused"; reason: string; message: string; fix?: { windows: number[] } };
+/** Shows the group file `file` of the context repo `org` in the calling window. Refused with
+ *  `shownIn`, naming the window in `fix.windows`, while another window shows it. */
+export const groupShow = (org: string, file: GroupFileRef) =>
+  invoke<GroupShowReply>("group_show", { org, file });
 
 // Platform capabilities
 export interface PlatformCap {
@@ -10922,6 +10933,24 @@ export const windowMainCloseAction = () => invoke<MainCloseAction>("window_main_
 
 /** Shows the app and `main` (View → Show Main Window), from any window. */
 export const windowShowMain = () => invoke<void>("window_show_main");
+
+/** An open a satellite sends to `main`: `path` is relative to `team`'s content root. */
+export interface OpenInMainRequest {
+  team: string;
+  path: string;
+  edit?: boolean;
+  openInNewTab?: boolean;
+  hash?: string;
+}
+
+/** Opens `request` in `main` and shows it; Rust checks the team and the path. */
+export const windowOpenInMain = (request: OpenInMainRequest) =>
+  invoke<void>("window_open_in_main", { request });
+
+/** The content root of the team key `team`; rejects `unknown_team`. A satellite has no org
+ *  list to find it in. */
+export const windowTeamContentRoot = (team: string) =>
+  invoke<string>("window_team_content_root", { team });
 
 /** One window in `window_list`: `main` first, then satellites by window number. An empty
  *  native title reads "Window". */

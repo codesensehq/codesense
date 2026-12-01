@@ -108,10 +108,12 @@
         <h2>Workspaces</h2>
         <h3 id="tool-close_workspace"><code>close_workspace</code></h3>
         <p>Ends every live terminal session in a workspace, on every machine that holds it, and removes its pill from the workspace tray. Address it by <code>story_id</code> or by the raw viewer <code>workspace_id</code>. It keeps files: the worktree, its files and git registration are never removed. <code>discardUnsaved</code> is always refused (<code>discardUnsavedRefused</code>) and <code>machine_id</code> is accepted but ignored. Other refusals: <code>selfClose</code>, <code>ambiguousWorkspace</code> (a bare <code>story_id</code> live in more than one team), <code>unknownWorkspace</code> and <code>tabsNotClosed</code>. Idempotent. It does not archive the agent definition (<code>agent_delete</code> does) or touch chat history or documents.</p>
+        <p><code>keepSessions: true</code> closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized (<code>{closed:true, keptSessions:true, tabsClosed:[]}</code>). Without it, a working agent is never ended silently: the close is refused with <code>{closed:false, reason:&quot;busyAgent&quot;, busy:[{handle, name}]}</code>, and <code>confirm: true</code> ends it. When the session list can't be read the close is refused with <code>reason:&quot;sessionListUnread&quot;</code> rather than end agents it can't see; <code>confirm: true</code> or <code>keepSessions: true</code> goes ahead. Idle agents and shells end as before.</p>
         <pre data-tool-example="close_workspace"><code>{
   &quot;tool&quot;: &quot;close_workspace&quot;,
   &quot;arguments&quot;: {
-    &quot;story_id&quot;: &quot;DEMO-13&quot;
+    &quot;story_id&quot;: &quot;DEMO-13&quot;,
+    &quot;keepSessions&quot;: true
   }
 }</code></pre>
         <h3 id="tool-rename_workspace"><code>rename_workspace</code></h3>

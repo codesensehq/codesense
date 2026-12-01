@@ -4,9 +4,12 @@
  * its one item full-window, with no tab strip of other items.
  *
  * The host draws no item itself. Each item kind registers its renderer here once, and an
- * item whose kind has none is not mounted. No kind is registered yet.
+ * item whose kind has none is not mounted; the satellite root registers the `tab` kind.
+ *
+ * Keyboard focus moves into the item when it mounts, so a committed move lands with the
+ * keys in it. `[data-satellite-item]` is a size container (`styles/satellite-item.css`).
  */
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 
 import type { ItemKey } from "./item-key";
 
@@ -34,9 +37,18 @@ export function SatelliteItemHost({ layoutRef, item }: SatelliteItemHostProps): 
   if (layoutRef !== null || !item) return null;
   const render = renderers.get(item.kind);
   if (!render) return null;
+  return <ItemFrame>{render(item)}</ItemFrame>;
+}
+
+function ItemFrame({ children }: { children: ReactNode }): ReactNode {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // Into the item, unless something inside it took focus as it mounted.
+    if (!ref.current?.contains(document.activeElement)) ref.current?.focus({ preventScroll: true });
+  }, []);
   return (
-    <div data-satellite-item className="h-full w-full">
-      {render(item)}
+    <div ref={ref} data-satellite-item tabIndex={-1} className="h-full w-full outline-none">
+      {children}
     </div>
   );
 }

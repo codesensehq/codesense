@@ -488,7 +488,7 @@ const BOX = {
 } as unknown as MachineSummary;
 
 describe("crewsFor", () => {
-  it("counts a workspace's agents and how many of them wait on a person", () => {
+  it("counts a workspace's agents and how many of them the needs-you set holds an item about", () => {
     const live = [
       projectSessionStatus("sid-lead", "thinking", row("lead")),
       projectSessionStatus("sid-worker", "awaiting-answer", row("worker", { launchedBy: "lead" })),
@@ -520,21 +520,26 @@ describe("crewsFor", () => {
       statusOf,
       machines: {},
     });
-    const crew = crewsFor({
-      teamKey: TEAM,
-      workspaces: crewWorkspaces,
-      tabIndex,
-      live,
-      statusOf,
-      machines: {},
-      choices: {},
-      faces: BUILTIN_FACE_SOURCE,
-      tags: new Map(),
-      memberMarks,
-      qualifiers: {},
-    }).get("ws-a");
+    const crewWith = (waiting: ReadonlySet<string>) =>
+      crewsFor({
+        teamKey: TEAM,
+        workspaces: crewWorkspaces,
+        tabIndex,
+        live,
+        statusOf,
+        machines: {},
+        choices: {},
+        faces: BUILTIN_FACE_SOURCE,
+        tags: new Map(),
+        memberMarks,
+        qualifiers: {},
+        waiting,
+      }).get("ws-a");
+    const crew = crewWith(new Set(["sid-worker"]));
     expect(crew).toMatchObject({ count: 2, needCount: 1, leadLabel: "Manager · launched 1" });
     expect(crew?.crew.map((m) => m.key)).toEqual(["worker"]);
+    // The count is the set's: a status alone, with no item in the set, counts nothing.
+    expect(crewWith(new Set())?.needCount).toBe(0);
   });
 });
 

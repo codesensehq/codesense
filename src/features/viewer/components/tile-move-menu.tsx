@@ -5,7 +5,9 @@
  * slot is registered (never on a tab's menu: a tab is not a tile). Move to ▸ lists every other
  * tile by name and a new tile on each side (`moveRowsOf`). A row the ⌥⇧⌘+arrow keys also do
  * shows that key, drawn after its label and announced with `aria-keyshortcuts`. Each row runs its
- * move through `tile-menu-moves.ts`. A shell's or an agent's tab menu also has Rename…, which edits
+ * move through `tile-menu-moves.ts`. A file's tab menu ends its moves with Move to New Window
+ * (a shell's and an agent's show it disabled: a terminal doesn't move to a window yet). A
+ * shell's or an agent's tab menu also has Rename…, which edits
  * its name in place (`tile-tab-rename.ts`).
  */
 import { useId } from "react";
@@ -30,6 +32,14 @@ import {
   splitTileTab,
   type MoveWhat,
 } from "@/features/viewer/lib/tile-menu-moves";
+import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import {
+  MOVE_TO_NEW_WINDOW,
+  moveItemToNewWindow,
+  moveRefusal,
+} from "@/shared/windows/move-commands";
+import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
+import { NOT_REHYDRATABLE_TEXT } from "@/shared/windows/rehydratable";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
@@ -90,8 +100,8 @@ function MoveToSub(props: MoveMenuProps & { what: MoveWhat }) {
   );
 }
 
-/** A tab's move rows: Split Right, Split Down and Move to ▸. Never the Pinned edge row: a tab is
- *  not a tile. */
+/** A tab's move rows: Split Right, Split Down, Move to ▸ and Move to New Window. Never the
+ *  Pinned edge row: a tab is not a tile. */
 export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey: string }) {
   const rows = moveRowsOf(teamKey, cell, { kind: "tab", key: tabKey });
   // A split that changes nothing (a one-tab tile's own tab) is disabled, as its Move to row is.
@@ -112,7 +122,39 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
         Split Down
       </DropdownMenuItem>
       <MoveToSub teamKey={teamKey} cell={cell} what={{ kind: "tab", key: tabKey }} />
+      <MoveToNewWindowItem teamKey={teamKey} tabKey={tabKey} />
     </>
+  );
+}
+
+const MOVES_WITH_WORKSPACE_TEXT =
+  "Agents and terminals move with their workspace (Open in New Window on the workspace)";
+
+/** Move to New Window for a file's tab; a shell's or an agent's shows it disabled, with why.
+ *  Nothing for any other kind. A file that can't move now (an unsaved edit) shows it disabled,
+ *  with the refusal's text. */
+function MoveToNewWindowItem({ teamKey, tabKey }: { teamKey: string; tabKey: string }) {
+  const id = useId();
+  const kind = tileRefOfKey(tabKey)?.kind;
+  if (kind !== "file" && kind !== "agent" && kind !== "shell") return null;
+  const item = kind === "file" ? itemKeyOfTileTab(teamKey, tabKey) : null;
+  const refusal =
+    kind !== "file" ? MOVES_WITH_WORKSPACE_TEXT : item ? moveRefusal(item) : NOT_REHYDRATABLE_TEXT;
+  return (
+    <DropdownMenuItem
+      disabled={refusal !== null}
+      aria-labelledby={`${id}-name`}
+      aria-describedby={refusal ? `${id}-text` : undefined}
+      className={refusal ? "flex-col items-start gap-0.5" : undefined}
+      onSelect={() => item && void moveItemToNewWindow(item)}
+    >
+      <span id={`${id}-name`}>{MOVE_TO_NEW_WINDOW}</span>
+      {refusal && (
+        <span id={`${id}-text`} className="line-clamp-2 max-w-64 text-xs text-muted-foreground">
+          {refusal}
+        </span>
+      )}
+    </DropdownMenuItem>
   );
 }
 

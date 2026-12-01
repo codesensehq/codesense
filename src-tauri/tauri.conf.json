@@ -4,9 +4,9 @@
   "version": "0.1.1",
   "identifier": "ai.codesense",
   "build": {
-    "beforeDevCommand": "bash scripts/build-bridge.sh && bash scripts/build-session-server.sh && pnpm run dev",
+    "beforeDevCommand": "bash scripts/fetch-bundled.sh --if-missing && bash scripts/build-bridge.sh && bash scripts/build-session-server.sh && pnpm run dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "node scripts/generate-mcp-reference.mjs --check --build-script --allow-stale-export && bash scripts/build-bridge.sh --release && bash scripts/build-session-server.sh --release && pnpm run build",
+    "beforeBuildCommand": "bash scripts/fetch-bundled.sh --if-missing && node scripts/generate-mcp-reference.mjs --check --build-script --allow-stale-export && bash scripts/build-bridge.sh --release && bash scripts/build-session-server.sh --release && pnpm run build",
     "frontendDist": "../dist"
   },
   "app": {

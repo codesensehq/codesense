@@ -64,6 +64,10 @@ vi.mock("./agent-result-panel", () => ({
     return <div data-testid="run-output" />;
   },
 }));
+vi.mock("@/tauri/commands", async (orig) => ({
+  ...(await orig<typeof import("@/tauri/commands")>()),
+  storyTotals: async () => ({ stories: { "431": { totals: {}, prs: [{ number: 553 }] } } }),
+}));
 vi.mock("../hooks/use-cli-repo-path", () => ({ useCliRepoPath: () => "/repo" }));
 vi.mock("../lib/cli-workspace/store/terminal-selectors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-selectors")>()),
@@ -78,6 +82,7 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import {
   chooseAgentTileView,
   resetAgentTileViewsForTests,
@@ -183,15 +188,42 @@ describe("an agent tile's body", () => {
     expect(seen.terminal).toHaveBeenCalledTimes(renders);
   });
 
-  it("over an exited or an unknown agent renders nothing", () => {
+  it("over an exited agent shows its ended placeholder, and over an unknown one nothing", () => {
     seed(exited);
-    const { container, unmount } = body();
-    expect(container.textContent).toBe("");
+    const { unmount } = body();
+    expect(screen.getByTestId("ended-agent-placeholder")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Remove" })).toBeTruthy();
     expect(seen.terminal).not.toHaveBeenCalled();
     unmount();
     seed(null);
     expect(body().container.textContent).toBe("");
     expect(seen.terminal).not.toHaveBeenCalled();
+  });
+
+  const storyAgent = { ...exited, story: "431" } as SessionListRow;
+  const rosters: [string, Partial<{ rows: []; error: string }>][] = [
+    ["while the worktree list loads", { rows: undefined, error: undefined }],
+    ["after the worktree list failed", { rows: [], error: "roster down" }],
+  ];
+  it.each(rosters)("keeps Resume and claims nothing %s", async (_name, roster) => {
+    useWorktreeRosterStore.setState({ rows: roster.rows ?? null, error: roster.error ?? null });
+    seed(storyAgent);
+    body();
+    await act(async () => {});
+    expect(screen.getByRole("button", { name: "Resume" })).toBeTruthy();
+    expect(screen.queryByTestId("ended-agent-reason")).toBeNull();
+  });
+
+  it("names the merged PR once the loaded worktree list holds none for the story", async () => {
+    useWorktreeRosterStore.setState({ rows: [], error: null });
+    seed(storyAgent);
+    body();
+    await act(async () => {});
+    expect(screen.getByTestId("ended-agent-reason").textContent).toBe(
+      "Ended: the story merged in #553",
+    );
+    expect(screen.queryByRole("button", { name: "Resume" })).toBeNull();
+    useWorktreeRosterStore.setState({ rows: null, error: null });
   });
 
   it("never shows another team's agent: a tile placed in another team stays empty", () => {

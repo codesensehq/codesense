@@ -27,6 +27,9 @@ export const OTHER_AGENT = fixtureRefs("agent:").find(
 /** A pin on the edge: its body mounts for the overlay only, and opens over the tiles. */
 export const PIN_KEY = "notes:scratch";
 
+/** The story pages the workspace-switch row lays out. */
+export const STORY_PAGES = ["story-page:t1a", "story-page:t1b"];
+
 /** The tree every walk starts from. */
 export const T1_TREE: SavedNode = split("row", [
   leaf("ws-a"),
@@ -225,6 +228,20 @@ export const T1_ACTIONS: TileAction[] = [
       await host.call("closePin");
       await host.call("openPin", PIN_KEY);
       await host.call("closePin");
+    },
+  },
+  {
+    // Through the app's own open: story A's workspace is ws-b, story B's ws-d. Switching back to
+    // A lays out nothing, as its page is already on screen.
+    name: "switch to another story workspace and back",
+    adds: STORY_PAGES,
+    run: async (host) => {
+      const [pageA, pageB] = STORY_PAGES;
+      if ((await host.call("openStory", "t1a", "ws-b")) !== "built-in") throw new Error("A");
+      await host.loaded(pageA);
+      if ((await host.call("openStory", "t1b", "ws-d")) !== "built-in") throw new Error("B");
+      await host.loaded(pageB);
+      if ((await host.call("openStory", "t1a", "ws-b")) !== null) throw new Error("back to A");
     },
   },
 ];
