@@ -15,10 +15,12 @@ import { rootWatchKey } from "@/shared/lib/worktree-watch-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
+import type { FrameTeam } from "@/tauri/commands";
 
 import { useRemoteWatchNonce } from "../lib/use-remote-worktree-watch";
 import { useRepoWorktreeWatch } from "../lib/use-repo-worktree-watch";
 import { useSourceChangeset, useSourceFileRedline } from "../lib/use-source-diff";
+import { DiffMissingBody } from "./diff-gone-body";
 import { SourceDiffPane } from "./source-diff-overlay";
 import { diffKeyOfRow, useDiffWorktrees } from "./tile-tab-faces";
 
@@ -32,7 +34,15 @@ export function diffNavigatorOf(tileKey: string): DiffNavigator | null {
 
 const STATUS_NOTE = "flex h-full items-center justify-center p-6 text-sm text-muted-foreground";
 
-export function DiffTileBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
+export function DiffTileBody({
+  tileKey,
+  context,
+  place,
+}: {
+  tileKey: string;
+  context: TileBodyContext;
+  place: { team: FrameTeam | null };
+}) {
   const row = useDiffWorktrees().find((r) => diffKeyOfRow(r) === tileKey);
   const repo = row?.repo ?? "";
   // Its own watch key: a worktree's change ticks the nonce, and a tick reads again.
@@ -66,9 +76,15 @@ export function DiffTileBody({ tileKey, context }: { tileKey: string; context: T
 
   if (!row)
     return (
-      <div role="status" className={STATUS_NOTE}>
-        This worktree isn't one of the story's.
-      </div>
+      <DiffMissingBody
+        tileKey={tileKey}
+        place={place}
+        fallback={
+          <div role="status" className={STATUS_NOTE}>
+            This worktree isn't one of the story's.
+          </div>
+        }
+      />
     );
   if (error)
     return (

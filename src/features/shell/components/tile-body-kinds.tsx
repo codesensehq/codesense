@@ -6,7 +6,7 @@
  */
 import type { ReactNode } from "react";
 
-import { AgentTileBody } from "@/features/viewer/components/agent-tile-body";
+import { AgentProblemGate } from "@/features/viewer/components/agent-problem-gate";
 import { DiffTileBody } from "@/features/viewer/components/diff-tile-body";
 import { StoryTileBody } from "@/features/viewer/components/story-tile-body";
 import { tileKindOf, type TileKind } from "@/shared/tiling/tile-kinds";
@@ -53,5 +53,5 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   },
   { kind: "inbox", matches: ofKind("inbox"), Body: InboxTileBody, skeleton: skeleton("inbox") },
   // An agent's chat over its parked terminal, or a headless agent's run output.
-  { kind: "agent", matches: ofKind("agent"), Body: AgentTileBody, skeleton: skeleton("agent") },
+  { kind: "agent", matches: ofKind("agent"), Body: AgentProblemGate, skeleton: skeleton("agent") },
 ];
