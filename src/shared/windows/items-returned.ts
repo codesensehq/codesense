@@ -6,8 +6,9 @@
  * - a tab opens in its origin team, through `openFile` with `keepLayout`, so the active
  *   team and the layout stay as they are. `openFile`'s exact-path match dedupes a tab
  *   that is already open. With tiles on, a file opens as a tile tab where a tab opens
- *   (`openKeyInTiles`), and with no tiles shown as a viewer tab. An item whose team is not ready yet is queued and opens when
- *   the team is;
+ *   (`tryOpenKeyInTiles`); one another window holds focuses that window and opens nothing here,
+ *   and with every tile full or no tiles shown it opens as a viewer tab. An item whose team is
+ *   not ready yet is queued and opens when the team is;
  * - a kind this build does not know (a newer version's) opens nothing, and one notice
  *   lists how many; a move posts none, since the item was live a moment ago;
  * - an item whose team was removed (`removed_team`) is closed, with one "team was removed"
