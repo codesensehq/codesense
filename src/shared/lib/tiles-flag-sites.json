@@ -49,8 +49,8 @@
   },
   {
     "file": "src-tauri/src/live_hub/groups.rs",
-    "fn": "read_change",
-    "what": "reads a group change to publish on the group and groups topics"
+    "fn": "read_not_found",
+    "what": "checks a group's doc refs for gone files before publishing it on the group and groups topics"
   },
   {
     "file": "src/shared/stores/layout-store-client.ts",
