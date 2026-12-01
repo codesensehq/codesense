@@ -5,8 +5,8 @@
 //! or the org's `teams.yml` ([`registry_file_handler`]) changes, by edit or pull, and when a
 //! lead is saved or archived or an org's membership changes (`teams_event`), and projects the
 //! rows on each rebuild, so a lead that starts or ends shows with no re-read. A re-read
-//! publishes on its own, so a failed rebuild after it still delivers the new rows. An
-//! unchanged set publishes nothing.
+//! publishes on its own, so a failed rebuild after it still delivers the new rows. Rows equal
+//! to the last projection skip the diff, and an unchanged set publishes nothing.
 
 use std::path::Path;
 
@@ -29,6 +29,12 @@ const TEAMS_YML: &str = "teams.yml";
 #[derive(Default)]
 pub(crate) struct Registry {
     entries: Option<(Principal, Vec<TeamEntry>)>,
+    /// The rows the topic was last replaced with: a projection that builds the same rows
+    /// skips the per-view diff.
+    last_rows: Option<Vec<(Option<String>, Value)>>,
+    /// How many projections reached the topic's diff.
+    #[cfg(test)]
+    projected: usize,
 }
 
 impl Registry {
@@ -47,16 +53,27 @@ impl Registry {
         }
     }
 
-    /// Replace the topic's rows with the last read and `sessions`' running leads.
+    /// Replace the topic's rows with the last read and `sessions`' running leads, unless they
+    /// equal the rows it last replaced them with.
     pub(crate) fn project(
-        &self,
+        &mut self,
         projections: &mut TopicRegistry,
         sessions: &[LiveSession],
     ) -> Result<Vec<Delta>, String> {
         let Some((_, entries)) = &self.entries else {
             return Ok(Vec::new());
         };
-        TopicRegistry::replace(projections, TOPIC, rows(entries, sessions), None)
+        let rows = rows(entries, sessions);
+        if self.last_rows.as_ref() == Some(&rows) {
+            return Ok(Vec::new());
+        }
+        #[cfg(test)]
+        {
+            self.projected += 1;
+        }
+        let deltas = TopicRegistry::replace(projections, TOPIC, rows.clone(), None)?;
+        self.last_rows = Some(rows);
+        Ok(deltas)
     }
 }
 
