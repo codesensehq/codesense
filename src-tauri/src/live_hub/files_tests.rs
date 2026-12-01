@@ -249,6 +249,7 @@ async fn own_folder_inherited_epic_matches_first_paint_fixture() {
         )
         .await
         .unwrap();
+        filled(fixture.app.handle()).await;
         let hub = fixture.app.state::<super::super::LiveHub>();
         let model = hub.model.lock().unwrap();
         let folder = model.files.views[&key]
@@ -351,6 +352,7 @@ async fn prepared_fixture(
         .projections
         .subscribe_window("regression", "files", &key, None, None)
         .unwrap();
+    filled(fixture.app.handle()).await;
     (fixture, key, changed)
 }
 async fn saved(
@@ -442,6 +444,7 @@ async fn absolute_inherited_directory_keeps_merged_summaries_equal_to_snapshot()
     let key = file_surface_prepare_view(fixture.app.handle().clone(), frame.frame_id, args)
         .await
         .unwrap();
+    filled(fixture.app.handle()).await;
     let before = fixture
         .app
         .state::<super::super::LiveHub>()
@@ -510,6 +513,7 @@ async fn save_preserves_siblings(nested: bool, child_override: bool) {
         .projections
         .subscribe_window("regression", "files", &key, None, None)
         .unwrap();
+    filled(fixture.app.handle()).await;
     let logical = format!("{relative}/a.md");
     let sibling_key = format!("{relative}/b.md");
     let child_rows = |view: &FileView| {
@@ -610,6 +614,8 @@ async fn file_replaced_by_folder_rebuilds_parent_summary() {
                 .unwrap();
         }
         saved(&fixture, &folder).await;
+        // The folder replaced a file row, so the view relists and its fill reads the folder.
+        filled(fixture.app.handle()).await;
         {
             let hub = fixture.app.state::<super::super::LiveHub>();
             let model = hub.model.lock().unwrap();
@@ -703,6 +709,7 @@ async fn inherited_by_refreshes_the_childs_gated_rows() {
                 root: PathBuf::new(),
                 rows: initial,
                 folder_rows: BTreeMap::new(),
+                fill: Default::default(),
             },
         );
     }
@@ -749,6 +756,7 @@ async fn watcher_batch_publishes_rename_and_clears_deleted_roots_without_cross_t
         team_key: "team:acme/a".into(),
         root: PathBuf::from("folder"),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
         rows: rows(
             json!({"rows":ContentAccess::new(temporary.path().canonicalize().unwrap(), None, crate::context_repo::caller_scope::CallerScope::Human).list_rows(Some("folder")).unwrap()}),
         ),
@@ -891,6 +899,7 @@ async fn agent_definition_event_refreshes_want_set_without_a_content_event() {
                 team_key: "team:acme/a".into(),
                 root: PathBuf::new(),
                 folder_rows: BTreeMap::new(),
+                fill: Default::default(),
                 rows: [("old".into(), json!({"id":"old","relativePath":"old"}))].into(),
             },
         );
@@ -970,6 +979,7 @@ fn watcher_rename_is_one_remove_and_one_upsert_and_does_not_reach_another_team()
         team_key: "team:acme/a".into(),
         root: PathBuf::new(),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
         rows: ContentAccess::new(
             dir.clone(),
             None,
@@ -1651,6 +1661,7 @@ fn plain_view(own: PathBuf) -> FileView {
         root: PathBuf::new(),
         rows: BTreeMap::new(),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
     }
 }
 
@@ -1680,7 +1691,7 @@ fn tinted_folders(folder_rows: &BTreeMap<String, BTreeMap<String, Value>>) -> us
 }
 
 #[tokio::test]
-async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
+async fn one_fill_runs_one_git_status_whatever_the_folder_count() {
     use crate::commands::file_surface::{tests::committed_repo, TINT_STATUSES};
     use crate::routines::test_support::TEAM;
     for folders in [1, 5, 12] {
@@ -1689,7 +1700,9 @@ async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
         let mut view = plain_view(own);
         TINT_STATUSES.take();
         reset(&mut view);
-        assert_eq!(TINT_STATUSES.take().len(), 1, "reset at {folders} folders");
+        assert_eq!(TINT_STATUSES.take().len(), 0, "reset at {folders} folders");
+        settle(&mut view);
+        assert_eq!(TINT_STATUSES.take().len(), 1, "fill at {folders} folders");
         assert_eq!(view.folder_rows.len(), folders);
         assert_eq!(
             tinted_folders(&view.folder_rows),
@@ -1706,30 +1719,34 @@ async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
             dir: Some("docs".into()),
             ..Default::default()
         };
-        TINT_STATUSES.take();
         let key = file_surface_prepare_view(fixture.app.handle().clone(), frame.frame_id, args)
             .await
             .unwrap();
-        assert_eq!(
-            TINT_STATUSES.take().len(),
-            1,
-            "first paint at {folders} folders"
-        );
         let hub = fixture.app.state::<super::super::LiveHub>();
+        {
+            let model = hub.model.lock().unwrap();
+            let view = &model.files.views[&key];
+            assert!(
+                view.folder_rows.is_empty(),
+                "first paint at {folders} folders"
+            );
+            assert!(view.rows["docs/a.md"].get("gitState").is_none());
+        }
+        filled(fixture.app.handle()).await;
         let model = hub.model.lock().unwrap();
         let view = &model.files.views[&key];
         assert_eq!(view.folder_rows.len(), folders);
         assert_eq!(
             tinted_folders(&view.folder_rows),
             folders,
-            "first paint at {folders} folders"
+            "fill at {folders} folders"
         );
         assert_eq!(view.rows["docs/a.md"]["gitState"], "added");
     }
 }
 
 #[test]
-fn reset_tints_match_the_per_listing_result() {
+fn fill_tints_match_the_per_listing_result() {
     use crate::commands::file_surface::tests::{committed_repo, stage_move};
     let (_dir, repo, own) = committed_repo(&[
         ("tracked.md", "first"),
@@ -1743,7 +1760,8 @@ fn reset_tints_match_the_per_listing_result() {
     stage_move(&repo, &own, "before.md", "after.md");
     let mut view = plain_view(own);
     reset(&mut view);
-    // What the per-listing tint gave before one status fed the whole reset.
+    settle(&mut view);
+    // What the per-listing tint gave before one status fed the whole fill.
     assert_eq!(view.rows["tracked.md"]["gitState"], "modified");
     assert_eq!(view.rows["untracked.md"]["gitState"], "added");
     assert_eq!(view.rows["after.md"]["gitState"], "renamed");
@@ -1761,8 +1779,10 @@ fn reset_tints_match_the_per_listing_result() {
     );
     for (folder, children) in &view.folder_rows {
         assert_eq!(
-            children,
-            &rows(json!({"rows":view.access.list_rows(Some(folder)).unwrap()})),
+            file_rows(children),
+            file_rows(&rows(
+                json!({"rows":view.access.list_rows(Some(folder)).unwrap()})
+            )),
             "{folder}"
         );
     }
@@ -1856,7 +1876,11 @@ fn the_settled_view_equals_the_eager_listing() {
     use crate::commands::file_surface::tests::story_tree;
     let (_dir, _repo, own) = story_tree();
     std::fs::write(own.join("notes.md"), "# Notes, edited").unwrap();
-    std::fs::write(own.join("e/s1.md"), "---\nstory_id: E-2\n---\n# First, edited").unwrap();
+    std::fs::write(
+        own.join("e/s1.md"),
+        "---\nstory_id: E-2\n---\n# First, edited",
+    )
+    .unwrap();
     std::fs::write(own.join("plain/new.md"), "new").unwrap();
     let mut view = plain_view(own.clone());
     reset(&mut view);
@@ -1878,7 +1902,10 @@ fn the_settled_view_equals_the_eager_listing() {
     assert_eq!(view.rows["story.md"]["title"], "Root story");
     assert!(view.rows["story.md"].get("gitState").is_none());
     assert_eq!(view.folder_rows["e"]["e/s1.md"]["gitState"], "modified");
-    assert_eq!(view.folder_rows["plain"]["plain/new.md"]["gitState"], "added");
+    assert_eq!(
+        view.folder_rows["plain"]["plain/new.md"]["gitState"],
+        "added"
+    );
     assert!(view.folder_rows["plain"]["plain/x.md"]
         .get("gitState")
         .is_none());
@@ -1925,7 +1952,10 @@ fn a_reset_carries_summaries_and_tints_over_until_its_fill_lands() {
     assert_eq!(settled["notes.md"]["gitState"], "modified");
     reset(&mut view);
     assert!(view.fill.needed);
-    assert_eq!(view.rows, settled, "no settled field goes missing before the fill");
+    assert_eq!(
+        view.rows, settled,
+        "no settled field goes missing before the fill"
+    );
     settle(&mut view);
     assert_eq!(view.rows, settled);
 }
@@ -1987,7 +2017,10 @@ fn an_edit_between_compute_and_apply_is_kept() {
         "# Notes, edited mid-fill".len()
     );
     assert_eq!(view.rows["notes.md"]["gitState"], "modified");
-    assert_eq!(view.rows["e"]["storyCount"], 1, "the rest of the fill lands");
+    assert_eq!(
+        view.rows["e"]["storyCount"], 1,
+        "the rest of the fill lands"
+    );
     settle(&mut view);
     assert_eq!(view.rows, eager(&view));
 }
@@ -2122,7 +2155,10 @@ async fn a_fill_and_an_edit_through_the_hub_keep_the_edit() {
     filled(fixture.app.handle()).await;
     let model = hub.model.lock().unwrap();
     let view = &model.files.views[&key];
-    assert_eq!(view.rows["docs/a.md"]["size"], "saved during the fill".len());
+    assert_eq!(
+        view.rows["docs/a.md"]["size"],
+        "saved during the fill".len()
+    );
     assert_eq!(view.rows["docs/folder"]["storyCount"], 0);
     assert_eq!(view.rows, eager(view));
 }
