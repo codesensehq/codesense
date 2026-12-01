@@ -912,20 +912,61 @@ fn evaluate_sessions(
     Ok(result)
 }
 
+/// Events that can only change which sessions are live. They wake the loop, which
+/// evaluates when the session set differs from the last evaluation's.
+const SESSION_SET_EVENTS: [&str; 4] = [
+    crate::commands::pty_host::TERMINAL_LAYOUT_CHANGED_EVENT,
+    crate::commands::pty_backend::TERMINAL_LAYOUT_RESYNC_EVENT,
+    // Emitted on terminal activity (commands/pty_host.rs) and at webview boot
+    // (commands/pty_layout.rs).
+    "sessions-source-changed",
+    crate::commands::dashboard_launch::SESSION_STATE_CHANGED,
+];
+
+/// Events that can change a cap or spend, so they evaluate, filtered by [`direct_trigger`].
+/// Agent writes, usage ingest and routine commits call [`changed`] themselves.
+const DIRECT_EVENTS: [&str; 3] = [
+    // Emitted by commands/local_profile.rs.
+    "local-profiles-changed",
+    crate::routines::events::ROUTINES_CHANGED,
+    crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT,
+];
+
+/// Whether a [`DIRECT_EVENTS`] event can have changed a cap: a routine definition or local
+/// state write (an archive doesn't reach [`changed`]), or a git move that can rewrite a
+/// definition file. A payload that doesn't parse counts.
+fn direct_trigger(event: &str, payload: &str) -> bool {
+    #[derive(Deserialize)]
+    struct RoutineChanged {
+        run_id: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct GitMoved {
+        kinds: Vec<String>,
+    }
+    if event == crate::routines::events::ROUTINES_CHANGED {
+        serde_json::from_str::<RoutineChanged>(payload).map_or(true, |c| c.run_id.is_none())
+    } else if event == crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT {
+        // A fetch or a ref update alone moves no working-tree file.
+        serde_json::from_str::<GitMoved>(payload).map_or(true, |m| {
+            m.kinds.is_empty() || m.kinds.iter().any(|k| k != "fetch" && k != "refs")
+        })
+    } else {
+        true
+    }
+}
+
 pub fn install(app: tauri::AppHandle) {
     use tauri::Listener;
-    for name in [
-        "routines:changed",
-        "agents-changed",
-        "agents:changed",
-        "context-index-changed",
-        "content-changed",
-        "terminal-layout-changed",
-        "terminal-layout-resync",
-        "sessions-source-changed",
-        "local-profiles-changed",
-    ] {
-        app.listen(name, |_| changed());
+    for name in SESSION_SET_EVENTS {
+        app.listen(name, |_| wake().notify_one());
+    }
+    for name in DIRECT_EVENTS {
+        app.listen(name, move |event| {
+            if direct_trigger(name, event.payload()) {
+                changed();
+            }
+        });
     }
     if let Some(host) = crate::commands::pty_backend::in_process_host_handle(&app) {
         host.activity().inbox().require_wake_holds();
