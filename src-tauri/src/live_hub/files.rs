@@ -70,9 +70,10 @@ struct InFlight<R: tauri::Runtime> {
 impl<R: tauri::Runtime> Drop for InFlight<R> {
     fn drop(&mut self) {
         let hub = self.app.state::<super::LiveHub>();
-        if let Ok(mut model) = hub.model.lock() {
-            model.files.in_flight.remove(&self.id);
-        }
+        let Ok(mut model) = hub.model.lock() else {
+            return;
+        };
+        model.files.in_flight.remove(&self.id);
     }
 }
 
@@ -492,8 +493,8 @@ fn reset(view: &mut FileView) {
         } else {
             &file_surface::TINT_FIELDS[..]
         } {
-            if let Some(value) = old.get(field) {
-                row[field] = value.clone();
+            if let Some(value) = old.get(*field) {
+                row[*field] = value.clone();
             }
         }
     }

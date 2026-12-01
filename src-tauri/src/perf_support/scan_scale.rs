@@ -185,7 +185,8 @@ pub struct FirstPaint {
     pub fill_ms: f64,
     /// p50 of one edit to a file the settled view lists, through the hub's update, on a tree
     /// the harness may write: the generated tree or the `--mutate-copy` copy. `None` on a
-    /// read-only `--root` run.
+    /// read-only `--root` run. The copy has no `.git`, so its edits run no git status:
+    /// the edit-latency target reads the generated tree's number.
     pub edit_ms: Option<f64>,
     /// Rows the settled view holds: the root's and its child folders'.
     pub rows: usize,

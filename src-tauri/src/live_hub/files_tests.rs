@@ -2209,3 +2209,18 @@ fn a_fill_that_can_no_longer_land_is_rearmed() {
     assert_eq!(state.running, None);
     assert!(state.startable());
 }
+
+#[test]
+fn a_dropped_in_flight_guard_gives_up_its_place() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(super::super::LiveHub::default());
+    let hub = app.state::<super::super::LiveHub>();
+    hub.model.lock().unwrap().files.in_flight.insert(7);
+    drop(InFlight {
+        app: app.handle().clone(),
+        id: 7,
+    });
+    assert!(hub.model.lock().unwrap().files.in_flight.is_empty());
+}

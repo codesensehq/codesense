@@ -8,7 +8,9 @@
 //! `cargo run -p codesense --release --features bench-support --example scan_scale_harness -- --generate 10000,100000 --runs 3 --json scan-scale.json`
 //!
 //! Run on an existing content dir, read-only (`--mutate-copy <empty dir>` adds
-//! the mutation scenarios, run on a copy outside the root):
+//! the mutation scenarios and the file view's edits, run on a copy outside the
+//! root; the copy has no `.git`, so its `edit_ms` runs no git status and the
+//! generated trees' `edit_ms` is the one to read for edit latency):
 //! `... --example scan_scale_harness -- --root <content dir> --runs 3`
 //!
 //! The `scan-scale-harness.yml` workflow uploads a macOS build. A downloaded
