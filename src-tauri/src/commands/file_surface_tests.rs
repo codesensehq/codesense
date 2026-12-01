@@ -613,9 +613,13 @@ fn a_failed_read_lists_plain_and_is_not_kept() {
         return;
     }
     let access = tests::human(own);
-    for pass in ["first", "second"] {
+    // The first pass reads all four heads; the second rereads only the story, as it was not kept.
+    for (pass, want) in [("first", 4), ("second", 1)] {
         let (rows, reads) = counting(|| access.lite_rows(None).unwrap());
-        assert_eq!(reads, 4, "{pass}: the unreadable story is tried each time");
+        assert_eq!(
+            reads, want,
+            "{pass}: the unreadable story is tried each time"
+        );
         let row = rows.iter().find(|row| row["name"] == "story.md").unwrap();
         assert_eq!(row["kind"], "file", "{pass}: {row}");
         assert!(row.get("storyId").is_none(), "{pass}: {row}");
@@ -650,8 +654,10 @@ fn cached_rows_equal_uncached() {
         for name in names {
             let path = own.join(name);
             row(&path).unwrap();
+            let (hit, reads) = counting(|| row(&path).unwrap());
+            assert_eq!(reads, 0, "{when}: {name} is served from memory");
             assert_eq!(
-                row(&path).unwrap(),
+                hit,
                 row_with(&RowMetaCache::new(ROW_META_CAP), &path).unwrap(),
                 "{when}: {name}"
             );
