@@ -2,6 +2,7 @@
 import { act, render, renderHook, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { projectSessionStatus, resetSessionProjection } from "@/test/session-projection-fixture";
 import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
@@ -9,7 +10,8 @@ import type { SessionListRow } from "@/tauri/commands";
 
 const flag = vi.hoisted(() => ({ on: true }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => flag.on }));
-vi.mock("@/features/dashboard/lib/live-hub", () => ({
+vi.mock("@/features/dashboard/lib/live-hub", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/dashboard/lib/live-hub")>()),
   liveHub: { watch: () => () => {} },
 }));
 
@@ -71,18 +73,35 @@ describe("an agent tab's problem mark", () => {
     expect(result.current(shell)).toBe(shell);
   });
 
-  it("draws the mark on the tab, with the state in its name", async () => {
+  it("draws one mark per tab: the face's while it has a session, else its own", async () => {
     crash("dev");
+    act(() => useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa", "offline")] }));
     render(
-      <TileTabsContext.Provider value={view}>
-        <TileTabFrame tileKey={SHELL}>
-          <div data-testid="body" />
-        </TileTabFrame>
-      </TileTabsContext.Provider>,
+      <TooltipProvider>
+        <TileTabsContext.Provider value={view}>
+          <TileTabFrame tileKey={SHELL}>
+            <div data-testid="body" />
+          </TileTabFrame>
+        </TileTabsContext.Provider>
+      </TooltipProvider>,
     );
     const frame = screen.getByTestId("body").closest("[data-tile-frame]") as HTMLElement;
-    const tab = await within(frame).findByRole("tab", { name: "default/dev · acme, crashed" });
-    expect(tab.querySelector('[data-tile-tab-problem="crashed"]')).not.toBeNull();
+    const marks = (tab: HTMLElement) =>
+      [...tab.querySelectorAll("[data-mark]")].map((el) => el.getAttribute("data-mark"));
+    // A crashed agent whose session is still listed: its face says crashed, and the tab adds none.
+    const dev = await within(frame).findByRole("tab", { name: "default/dev · acme, crashed" });
+    await waitFor(() => expect(marks(dev)).toEqual(["crashed"]));
+    expect(dev.querySelector("[data-tile-tab-problem]")).toBeNull();
+    // An offline machine's agent still has its session, so its face carries the mark; the tab
+    // adds the words alone.
+    const qa = within(frame).getByRole("tab", { name: "default/qa · acme, machine offline" });
+    expect(qa.querySelector("[data-tile-tab-problem]")).toBeNull();
+    // Once the crashed agent's session has exited, its face has none to mark: the tab's says so.
+    act(() =>
+      useInboxSessionsStore.setState({ sessions: [row("dev", "exited"), row("qa", "offline")] }),
+    );
+    await waitFor(() => expect(marks(dev)).toEqual(["crashed"]));
+    expect(dev.querySelector('[data-tile-tab-problem="crashed"]')).not.toBeNull();
   });
 
   it("gives way to the waiting mark", async () => {
@@ -93,11 +112,13 @@ describe("an agent tab's problem mark", () => {
     );
     act(() => useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa", "offline")] }));
     render(
-      <TileTabsContext.Provider value={view}>
-        <TileTabFrame tileKey={SHELL}>
-          <div data-testid="body" />
-        </TileTabFrame>
-      </TileTabsContext.Provider>,
+      <TooltipProvider>
+        <TileTabsContext.Provider value={view}>
+          <TileTabFrame tileKey={SHELL}>
+            <div data-testid="body" />
+          </TileTabFrame>
+        </TileTabsContext.Provider>
+      </TooltipProvider>,
     );
     const frame = screen.getByTestId("body").closest("[data-tile-frame]") as HTMLElement;
     const tab = await within(frame).findByRole("tab", {
