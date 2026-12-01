@@ -274,13 +274,14 @@ fn the_listing_walk_lists_what_the_file_view_lists_and_ends_on_a_link_loop() {
             (String::from("a/b"), 1)
         ]
     );
-    // Listing `a` reads its two files, `b`'s file and, through the link, the
-    // root's listed files (none: its only file is a secret).
+    // Listing `a` reads `one.md` and `b`'s file; `linked.md` resolves to `one.md`, so its head
+    // is the one just kept. Through the link, the root has no listed files (its only file is a
+    // secret).
     crate::commands::file_surface::ROW_READS.take();
     ContentAccess::new(root.canonicalize().unwrap(), None, CallerScope::Human)
         .untinted_rows(Some("a"))
         .unwrap();
-    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 3);
+    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 2);
 }
 
 #[cfg(unix)]
