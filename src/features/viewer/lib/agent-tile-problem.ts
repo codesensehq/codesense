@@ -12,7 +12,7 @@ import { selectAgentCrashStands, useAgentStateStore } from "@/shared/stores/agen
 
 import { useAgentListProjectionStore } from "./agent-list-projection";
 import { handleOfAgentKey } from "./session-of-agent-key";
-import { agentTileProblem, type AgentTileProblem } from "./tile-problems";
+import { agentTabMark, agentTileProblem, type AgentTileProblem } from "./tile-problems";
 
 export interface AgentTileProblemFacts {
   problem: AgentTileProblem | null;
@@ -24,6 +24,14 @@ export interface AgentTileProblemFacts {
 }
 
 const ENDED_IN_ERROR = new Set(["crashed", "failed", "errored"]);
+
+type ProjectionRows = ReturnType<typeof useAgentListProjectionStore.getState>["sessions"];
+
+/** Whether `handle`'s last run ended with an error. */
+function endedInError(rows: ProjectionRows, handle: string): boolean {
+  const row = rows?.find((r) => r.handle === handle);
+  return !row?.alive && ENDED_IN_ERROR.has(row?.effectiveStatus ?? "");
+}
 
 export function useAgentTileProblem(tileKey: string): AgentTileProblemFacts {
   const handle = handleOfAgentKey(tileKey) ?? "";
@@ -39,15 +47,12 @@ export function useAgentTileProblem(tileKey: string): AgentTileProblemFacts {
       };
     }),
   );
-  const endedInError = useAgentListProjectionStore((s) => {
-    const row = s.sessions?.find((r) => r.handle === handle);
-    return !row?.alive && ENDED_IN_ERROR.has(row?.effectiveStatus ?? "");
-  });
+  const ended = useAgentListProjectionStore((s) => endedInError(s.sessions, handle));
   const crashStands = useAgentStateStore((s) =>
     listed.sessionId ? selectAgentCrashStands(listed.sessionId)(s) : false,
   );
   const problem = agentTileProblem({
-    crashed: endedInError || crashStands,
+    crashed: ended || crashStands,
     inboxState: listed.state,
     machine: listed.machine,
   });
@@ -58,4 +63,38 @@ export function useAgentTileProblem(tileKey: string): AgentTileProblemFacts {
     machine: listed.machine,
     machineId: listed.machineId,
   };
+}
+
+/** The tab mark of each of `keys` (one bar's tabs): its agent's problem, else null. Read per
+ *  bar, as the waiting mark is, so only the bars that hold an agent's tab redraw. */
+export function useAgentTabMarks(keys: readonly string[]): ReturnType<typeof agentTabMark>[] {
+  const handles = keys.map((key) => handleOfAgentKey(key) ?? "");
+  // Three primitives per key: its state, its session, its machine.
+  const listed = useInboxSessionsStore(
+    useShallow((s) =>
+      handles.flatMap((handle) => {
+        const row = handle ? s.sessions?.find((r) => r.handle === handle) : undefined;
+        return [row?.state ?? null, row?.sessionId ?? "", row?.machine ?? null];
+      }),
+    ),
+  );
+  const ended = useAgentListProjectionStore(
+    useShallow((s) => handles.map((handle) => !!handle && endedInError(s.sessions, handle))),
+  );
+  const stands = useAgentStateStore(
+    useShallow((s) =>
+      handles.map((_, i) => !!listed[i * 3 + 1] && selectAgentCrashStands(listed[i * 3 + 1]!)(s)),
+    ),
+  );
+  return handles.map((handle, i) =>
+    handle
+      ? agentTabMark(
+          agentTileProblem({
+            crashed: ended[i] || stands[i],
+            inboxState: listed[i * 3],
+            machine: listed[i * 3 + 2],
+          }),
+        )
+      : null,
+  );
 }

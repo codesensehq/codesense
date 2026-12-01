@@ -12,13 +12,13 @@ When an agent's run ends with an error, its tile shows "‹agent› exited with 
 
 Its buttons are **Ask ‹lead›** (opens a message to the lead that launched it), **Restart**, **Open CLI** and **Close tile**. With no lead, Restart comes first. Restart runs the agent again in its shell when the shell still runs; otherwise it opens the launch sheet filled in from the run that crashed. Open CLI shows the agent's terminal in the tile until it crashes again.
 
-The tile's ⋯ has no Stop… while the agent has crashed: nothing is running.
+The tile's ⋯ has no Stop… while the agent has crashed: nothing is running. Its tab carries the same red mark, so you can spot it with another tab showing.
 
 ## An agent whose machine is offline
 
 When the machine an agent runs on goes offline, its tile says "‹machine› is offline. It may still be running there." The agent may well be fine: CodeSense just can't reach it. The tile keeps the last lines it read before the machine went away, greyed.
 
-Its buttons are **Retry** and **Machine settings**, which opens Machines with that machine picked. Stop… in the ⋯ is dimmed until the machine reconnects.
+Its buttons are **Retry** and **Machine settings**, which opens Machines with that machine picked. Stop… in the ⋯ is dimmed until the machine reconnects, and its tab carries the offline mark.
 
 ## A view that failed or stopped updating
 
