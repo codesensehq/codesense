@@ -15,7 +15,9 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useInboxProjectionStore } from "../hooks/use-inbox-projection";
 import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
+import type { InboxCounts } from "../projection";
 
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<typeof import("@tauri-apps/api/core")>()),
@@ -196,6 +198,49 @@ describe("the chat overlay in an agent tile", () => {
         ),
       })),
     );
+    expect(commits).toBeGreaterThan(0);
+  });
+
+  it("reads its own inbox counts: another agent's unread change commits nothing", async () => {
+    // The team's counts row, with this session's and another's unread, as the hub sends it.
+    const counts = (other: number, mine: number): InboxCounts[] => [
+      {
+        rowType: "counts",
+        team: TEAM,
+        humanUnread: 0,
+        recipients: {},
+        needsYouBySender: {},
+        sessions: {
+          [LEAD]: { groupUnread: mine, groupReadId: 0 },
+          [OTHER.handle]: { groupUnread: other, groupReadId: 0 },
+        },
+      } as unknown as InboxCounts,
+    ];
+    act(() => useInboxProjectionStore.setState({ counts: counts(0, 0) }));
+    let commits = 0;
+    act(() => openAgentInboxRail(SESSION));
+    render(
+      <Profiler id="chat" onRender={() => void commits++}>
+        <ChatOverlay
+          tabId="tab-1"
+          sessionId={SESSION}
+          teamKey="acme:widgets"
+          composeRequest={0}
+          size={{ width: 600, height: 700 }}
+          activity={ROW}
+        />
+      </Profiler>,
+    );
+    await loaded();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    commits = 0;
+    act(() => useInboxProjectionStore.setState({ counts: counts(3, 0) }));
+    act(() => useInboxProjectionStore.setState({ counts: counts(4, 0) }));
+    expect(commits).toBe(0);
+
+    act(() => useInboxProjectionStore.setState({ counts: counts(4, 2) }));
     expect(commits).toBeGreaterThan(0);
   });
 });

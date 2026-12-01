@@ -8,7 +8,7 @@ import type { SessionInboxDto } from "../api";
 import { useAgentConversation } from "./use-agent-conversation";
 
 vi.mock("@/shared/lib/get-current-user", () => ({ useCurrentUser: () => null }));
-vi.mock("./use-inbox-sessions", () => ({ useInboxSessions: () => null }));
+vi.mock("./use-inbox-sessions", () => ({ useInboxSessionList: () => null }));
 
 const HANDLE = "BUG-1#lead";
 const WIDGETS = { org: "acme", team: "widgets" };

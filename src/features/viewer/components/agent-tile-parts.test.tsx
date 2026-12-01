@@ -265,6 +265,16 @@ describe("an agent tile's switch", () => {
     resetSessionProjection();
   });
 
+  it("flags a CLI the host lists as stuck on a startup screen, which the needs-you set leaves out", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    act(() => {
+      projectSessionStatus("sid-dev", "dropped", { needsYouKind: "startup" });
+    });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(screen.getByRole("radio", { name: /^CLI/ })).toHaveAttribute("data-needs", "true");
+    resetSessionProjection();
+  });
+
   it("draws nothing for an agent that is not running", () => {
     seed({ exited: true });
     const { container } = render(<AgentTileSwitch tileKey={DEV} />);

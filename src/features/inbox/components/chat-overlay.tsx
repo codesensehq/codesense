@@ -36,7 +36,7 @@ import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
 import { capLabel, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
-import { useInboxSessions } from "../hooks/use-inbox-sessions";
+import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { useMessageDelivery } from "../hooks/use-message-delivery";
 import { useAgentInbox } from "../hooks/use-session-inbox";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
@@ -105,12 +105,11 @@ export function ChatOverlay({
       structurallyEqual,
     ),
   );
-  const sessions = useInboxSessions();
   // The thread is the saved agent and story the session was launched with, keyed by the one
   // thread rule the engine keys it by (its pins and its mail): the launch's agent, else the one
   // its tab says it runs. It is known before any mail is read, so a successor opens on its
   // predecessor's mail.
-  const launched = sessions?.find((s) => s.handle === row?.handle) ?? null;
+  const launched = useInboxSessionOf(row?.handle);
   const pinThread = threadOf(launched?.agent ?? row?.agentRevision, row?.story ?? launched?.story);
   const pinAgent = pinThread.agentId || null;
   const pinStory = pinThread.storyId || null;
@@ -148,7 +147,8 @@ export function ChatOverlay({
     });
   // Queued or Delivered on what you send here, by the kit's rule: each message's own
   // messageDelivery row where the host pushes it, else the lead's sessions() row.
-  const lead = sessions?.find((s) => s.handle === handle) ?? null;
+  // Its own session's row and counts only: another agent's unread redraws no chat.
+  const lead = useInboxSessionOf(handle);
   const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
@@ -242,7 +242,7 @@ export function ChatOverlay({
   const groupRequest = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupRequest ?? 0);
   const groupHandled = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupHandled ?? 0);
   const groupOpens = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupOpens === true);
-  const roomKnown = sessions !== null;
+  const roomKnown = useInboxSessionsStore((s) => s.sessions !== null);
   const hasRoom = room !== null;
   useEffect(() => {
     if (groupRequest <= groupHandled || !loaded || !roomKnown) return;
