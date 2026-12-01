@@ -35,6 +35,7 @@ import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
 import { sessionOfAgentKey } from "../lib/session-of-agent-key";
 import { confirmEnd } from "../lib/terminal-close";
+import { agentStopRule } from "../lib/tile-problems";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
   chooseAgentTileView,
@@ -42,7 +43,7 @@ import {
   useAgentTileView,
   useAgentTileViewOverride,
 } from "../stores/agent-tile-view";
-import { OFFLINE_STOP_REASON, useAgentStop } from "./agent-stop-dialog";
+import { useAgentStop } from "./agent-stop-dialog";
 import { openAgentResult } from "./agent-result-panel";
 import { agentRowOfKey, useAgentRowFields, useRunningSessionOfAgentKey } from "./agent-tile-body";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
@@ -123,6 +124,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         handle: at.state === "unknown" ? "" : at.handle,
         sessionId: at.state === "running" ? at.sessionId : "",
         foreman: isForemanAgent(row?.agent),
+        machine: row?.machine ?? null,
       };
     }),
   );
@@ -147,6 +149,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
   const { runId } = row;
   // The Foreman's tile has no Stop…, and then no separator before it.
   const ends = failed || !found.foreman;
+  const stopRule = agentStopRule(offline, found.machine);
   const diffKey = diffKeyOfWorkspace(ws);
   const cellOfTab = () =>
     cellHoldingTab(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), tileKey);
@@ -205,8 +208,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         </DropdownMenuItem>
       ) : found.foreman ? null : (
         <DropdownMenuItem
-          disabled={offline || !row.listed}
-          title={offline ? OFFLINE_STOP_REASON : undefined}
+          disabled={stopRule.disabled || !row.listed}
+          title={stopRule.reason ?? undefined}
           onSelect={() => {
             const listed = agentRowOfKey(tileKey);
             if (listed) requestTileStop?.(listed);
@@ -214,8 +217,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         >
           <span className="flex flex-col">
             <span>Stop…</span>
-            {offline && (
-              <span className="text-xs text-muted-foreground">{OFFLINE_STOP_REASON}</span>
+            {stopRule.reason && (
+              <span className="text-xs text-muted-foreground">{stopRule.reason}</span>
             )}
           </span>
         </DropdownMenuItem>

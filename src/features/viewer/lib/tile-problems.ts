@@ -71,6 +71,9 @@ export function offlineStopReason(machine: string): string {
 /** What an agent tile can't do: run (it crashed) or be reached (its machine is offline). */
 export type AgentTileProblem = { kind: "crashed" } | { kind: "offline"; machine: string };
 
+/** The name an offline machine goes by when its label is unknown. */
+const UNKNOWN_MACHINE = "Its machine";
+
 export type StopItemRule =
   | { shown: false }
   | { shown: true; disabled: boolean; reason: string | null };
@@ -88,8 +91,15 @@ export function stopItemRule(state: AgentTileProblem | { kind: "running" }): Sto
   }
 }
 
-/** The name an offline machine goes by when its label is unknown. */
-const UNKNOWN_MACHINE = "Its machine";
+/** The ⋯ Stop… item of a running agent tile, dimmed while `machine` is offline. */
+export function agentStopRule(
+  offline: boolean,
+  machine: string | null,
+): Extract<StopItemRule, { shown: true }> {
+  return offline
+    ? { shown: true, disabled: true, reason: offlineStopReason(machine ?? UNKNOWN_MACHINE) }
+    : { shown: true, disabled: false, reason: null };
+}
 
 /** Which problem an agent tile has. An offline machine comes first: what it last said can't be
  *  confirmed until it reconnects. A clean end is no problem (the ended placeholder shows it). */

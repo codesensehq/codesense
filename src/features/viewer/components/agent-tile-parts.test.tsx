@@ -70,7 +70,6 @@ import {
   setAgentTileViewOverride,
   storedAgentTileView,
 } from "../stores/agent-tile-view";
-import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
 
 const TEAM = "acme:default";
@@ -285,14 +284,18 @@ describe("an agent tile's ⋯", () => {
     expect(within(list).getByRole("menuitem", { name: "Agent page" })).toBeTruthy();
   });
 
-  it("on an offline machine keeps Stop… dimmed with today's reason", async () => {
+  it("on an offline machine keeps Stop… dimmed, naming the machine", async () => {
     home.offline = true;
+    useInboxSessionsStore.setState((st) => ({
+      sessions: st.sessions?.map((r) => (r.handle === HANDLE ? { ...r, machine: "studio" } : r)),
+    }));
     menu();
     const list = await openMenu();
     const item = within(list).getByRole("menuitem", { name: /Stop…/ });
+    const reason = "studio is offline: it can be stopped once it reconnects.";
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(item.textContent).toContain("can be stopped once it reconnects");
-    expect(item.title).toBe(OFFLINE_STOP_REASON);
+    expect(item.textContent).toContain(reason);
+    expect(item.title).toBe(reason);
   });
 
   it("opening it re-renders no other tile", async () => {

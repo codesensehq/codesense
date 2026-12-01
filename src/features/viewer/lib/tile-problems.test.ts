@@ -13,6 +13,7 @@ import {
   offlineCaption,
   offlineHeadline,
   offlineStopReason,
+  agentStopRule,
   stopItemRule,
   toldLine,
   viewProblemCopy,
@@ -76,6 +77,13 @@ describe("the ⋯ Stop… rule", () => {
       disabled: false,
       reason: null,
     });
+  });
+
+  it("names an offline machine whose label is unknown as its machine", () => {
+    expect(agentStopRule(true, null).reason).toBe(
+      "Its machine is offline: it can be stopped once it reconnects.",
+    );
+    expect(agentStopRule(false, "studio")).toEqual({ shown: true, disabled: false, reason: null });
   });
 });
 
