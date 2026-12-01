@@ -140,7 +140,7 @@ export function CommandPaletteMount() {
       ? []
       : SHORTCUT_ACTIONS.filter((a) => a.palette && a.available?.() !== false).map((a) => ({
           actionId: a.id,
-          label: a.label,
+          label: a.paletteLabel?.() ?? a.label,
           dashboardTitle: a.palette!,
           chord: chord(a.id),
         }));
