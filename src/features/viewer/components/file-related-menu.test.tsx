@@ -59,7 +59,7 @@ vi.mock("@/features/shell/slots/reveal-slot", () => ({ revealSlot: reveal.reveal
 
 import { FileRelatedMenu } from "./file-related-menu";
 
-const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core" };
+const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core", private: false };
 const KEY = "doc:acme:core/epic-a/SW-1.md";
 
 let createNote: ReturnType<typeof vi.fn>;

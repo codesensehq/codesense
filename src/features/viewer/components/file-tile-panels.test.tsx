@@ -74,7 +74,7 @@ vi.mock("@/shared/hooks/use-team-pipeline-repo-path", () => ({
 import { FileTilePanels } from "./file-tile-panels";
 
 const KEY = "doc:acme:core/epic-a/SW-1.md";
-const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core" };
+const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core", private: false };
 
 beforeEach(() => {
   resetTileFilePanelsForTests();

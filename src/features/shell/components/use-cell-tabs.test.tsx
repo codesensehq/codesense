@@ -33,6 +33,11 @@ import {
   resetTileDirtyForTests,
   setTileFileDirty,
 } from "@/features/viewer/lib/tile-dirty-guard";
+import {
+  resetTilePrivateOverridesForTests,
+  setTilePrivateOverride,
+  showTilePrivateVersion,
+} from "@/features/viewer/lib/tile-private-override";
 import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
@@ -76,6 +81,7 @@ beforeEach(() => {
     .getState()
     .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT, NOTES], active: SHELL }]]));
   resetTileDirtyForTests();
+  resetTilePrivateOverridesForTests();
   asker.confirmEnd.mockReset().mockResolvedValue(false);
 });
 
@@ -157,5 +163,24 @@ describe("a file tab's unsaved edits in the cell tabs", () => {
     await settle();
     expect(asker.confirmEnd).not.toHaveBeenCalled();
     expect(keys()).not.toContain(NOTES);
+  });
+});
+
+describe("a file tab's private override in the cell tabs", () => {
+  const MINE = {
+    path: "/h/users/42/scratch/orgs/acme/default/content/notes.md",
+    contentRoot: "/h/users/42/scratch/orgs/acme/default/content",
+    shown: true,
+  };
+
+  it("shows the Private override chip while the tile shows the private file", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).chip).toBeUndefined();
+    act(() => setTilePrivateOverride(NOTES, MINE));
+    const face = hook.result.current.view.describe(NOTES);
+    expect(face.chip).toBeTruthy();
+    expect(face.fullName).toContain("Private override");
+    act(() => showTilePrivateVersion(NOTES, false));
+    expect(hook.result.current.view.describe(NOTES).chip).toBeUndefined();
   });
 });

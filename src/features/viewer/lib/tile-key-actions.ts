@@ -12,6 +12,7 @@
  * caller then runs today's action, so with the flag off every key does what it did before.
  */
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
+import { privateFile } from "@/shared/lib/private-file";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -58,6 +59,12 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import { isTileFileEditing } from "./tile-file-edit";
+import {
+  setTilePrivateOverride,
+  showTilePrivateVersion,
+  tilePrivateOverrideOf,
+} from "./tile-private-override";
 import { confirmEnd } from "./terminal-close";
 import { closeTileTab, isTerminalTileKey } from "./tile-terminal-close";
 
@@ -320,11 +327,40 @@ const TILE_FILE = /\.(html?|md|markdown)$/i;
 
 /**
  * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
- * Markdown file in that team's content. False for any other file, so today's open runs.
+ * Markdown file in that team's content, showing the team's file. A private file that replaces
+ * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
+ * (`tile-private-override.ts`). A tile that is editing keeps the file it edits and is only
+ * focused. False for any other file, a private one included, so today's open runs.
  */
-export function openFileInTiles(teamKey: string, filePath: string): boolean {
-  const key = fileTileKeyOf(teamKey, filePath);
-  return key !== null && openKeyInTiles(teamKey, key);
+export function openFileInTiles(
+  teamKey: string,
+  filePath: string,
+  scratch?: { replacesTeam: boolean },
+): boolean {
+  const mine = privateFile(filePath);
+  const contentRoot = scratch?.replacesTeam ? mine?.contentRoot : null;
+  if (mine && !contentRoot) return false;
+  const key = contentRoot
+    ? teamFileKeyOfPrivate(teamKey, filePath, contentRoot)
+    : fileTileKeyOf(teamKey, filePath);
+  if (key === null) return false;
+  const before = tilePrivateOverrideOf(key);
+  if (!isTileFileEditing(key)) {
+    if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
+    else showTilePrivateVersion(key, false);
+  }
+  if (openKeyInTiles(teamKey, key)) return true;
+  setTilePrivateOverride(key, before);
+  return false;
+}
+
+/** The tile key of the team file a private file at `filePath`, under `contentRoot`, replaces. */
+function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: string) {
+  const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
+  const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
+  if (!team || !orgRoot || !filePath.startsWith(`${contentRoot}/`)) return null;
+  const relative = filePath.slice(contentRoot.length + 1);
+  return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
 /** The tile key of an HTML or Markdown file in `teamKey`'s content; null for any other file. */

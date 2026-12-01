@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
@@ -40,6 +40,11 @@ vi.mock("./file-related-menu", async () => {
 
 import { resetTileFileEditForTests, setTileFileEditing } from "../lib/tile-file-edit";
 import { resetTileFilePanelsForTests, useTileFilePanel } from "../lib/tile-file-panels";
+import {
+  resetTilePrivateOverridesForTests,
+  setTilePrivateOverride,
+  tilePrivateOverrideOf,
+} from "../lib/tile-private-override";
 import { FileTabMenu } from "./file-tab-menu";
 
 const NOTES = "doc:acme:core/notes/plan.md";
@@ -50,7 +55,14 @@ beforeEach(() => {
   cap.on = true;
   resetTileFileEditForTests();
   resetTileFilePanelsForTests();
+  resetTilePrivateOverridesForTests();
 });
+
+const MINE = {
+  path: "/h/users/42/scratch/orgs/acme/core/content/notes/plan.md",
+  contentRoot: "/h/users/42/scratch/orgs/acme/core/content",
+  shown: true,
+};
 
 function MetadataPanel({ tileKey }: { tileKey: string }) {
   return <output data-testid="metadata">{String(useTileFilePanel(tileKey, "metadata"))}</output>;
@@ -139,5 +151,31 @@ describe("a file tab's ⋯ items", () => {
     expect(exportItem.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(exportItem);
     expect(pdf.exportViewerToPdf).not.toHaveBeenCalled();
+  });
+
+  it("end with Show team version while the tile shows a private override", async () => {
+    setTilePrivateOverride(NOTES, MINE);
+    const items = await openMenu(NOTES);
+    expect(items.at(-1)?.textContent).toBe("Show team version");
+    fireEvent.click(items.at(-1)!);
+    expect(tilePrivateOverrideOf(NOTES)?.shown).toBe(false);
+  });
+
+  it("end with Show private version once the team's file shows", async () => {
+    setTilePrivateOverride(NOTES, { ...MINE, shown: false });
+    const items = await openMenu(NOTES);
+    expect(items.at(-1)?.textContent).toBe("Show private version");
+    fireEvent.click(items.at(-1)!);
+    expect(tilePrivateOverrideOf(NOTES)?.shown).toBe(true);
+  });
+
+  it("have neither version item for a team file, nor while the tile edits", async () => {
+    let labels = (await openMenu(NOTES)).map((item) => item.textContent);
+    expect(labels.some((label) => label?.startsWith("Show "))).toBe(false);
+    cleanup();
+    setTilePrivateOverride(NOTES, MINE);
+    setTileFileEditing(NOTES, true);
+    labels = (await openMenu(NOTES)).map((item) => item.textContent);
+    expect(labels.some((label) => label?.startsWith("Show "))).toBe(false);
   });
 });

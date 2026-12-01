@@ -93,10 +93,7 @@ import {
   stepFocusedTab,
 } from "./tile-key-actions";
 import { setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
-import {
-  resetTilePrivateOverridesForTests,
-  tilePrivateOverrideOf,
-} from "./tile-private-override";
+import { resetTilePrivateOverridesForTests, tilePrivateOverrideOf } from "./tile-private-override";
 
 installTerminalLayoutHarness();
 
@@ -852,7 +849,12 @@ describe("a private file opened with the tiles on", () => {
     expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
   });
 
-  it("notes nothing with no tile on screen", () => {
+  it("notes nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed(TREE, PLAN);
     expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(false);
     expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
   });

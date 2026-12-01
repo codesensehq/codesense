@@ -8,7 +8,7 @@
  * Faces are pure: the window reads a tab's data and hands it in.
  */
 import { createContext, useContext } from "react";
-import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight, Lock } from "lucide-react";
 
 import {
   DropdownMenu,
@@ -169,6 +169,28 @@ function UnreadBadge({ badge }: { badge: DocBadge }) {
       {badge.count > 99 ? "99+" : badge.count}
     </span>
   );
+}
+
+/** A file tab whose tile shows a private file over the team's: its "Private override" chip,
+ *  after any team chip, and the words in its full name. */
+export function withPrivateOverride(face: TileTab): TileTab {
+  return {
+    ...face,
+    fullName: `${face.fullName ?? face.name} · Private override`,
+    chip: (
+      <>
+        {face.chip}
+        <span
+          aria-hidden
+          data-private-override=""
+          className="ml-1 inline-flex items-center gap-0.5 rounded bg-foreground/5 px-1 text-[0.65rem] text-muted-foreground ring-1 ring-inset ring-border"
+        >
+          <Lock size={9} />
+          Private override
+        </span>
+      </>
+    ),
+  };
 }
 
 function TeamChip({ team }: { team: string }) {
