@@ -2394,10 +2394,11 @@ async fn projected_rollup_uses_the_same_message_presentation_as_the_store() {
     )
     .await
     .unwrap();
-    let root = insert(&store, HUMAN, "H1", "root", None);
+    // The root and its reply are both to the human, so a window of one row per class holds the
+    // reply and leaves its root out.
+    let root = insert(&store, "H1", HUMAN, "root", None);
     let reply = insert(&store, "H2", HUMAN, "reply from another worker", Some(root));
     let stored = inbox_rollup(&*host).await.unwrap();
-    // One row per class: the reply and its root are held, the older mail to sessions is not.
     let mut projection = crate::live_hub::inbox::InboxProjection::with_window(1);
     let batch = crate::live_hub::inbox::read_batch(host.path("default"), true, vec![])
         .await
@@ -2412,6 +2413,7 @@ async fn projected_rollup_uses_the_same_message_presentation_as_the_store() {
     let view = projection.view_parts(&team("default")).build();
     assert!(view.truncated);
     assert!(view.messages.iter().any(|m| m.message_id == reply));
+    assert!(!view.messages.iter().any(|m| m.message_id == root));
     assert!(!view.messages.iter().any(|m| m.message_id == direct));
     // The window's summaries and its rows' keys are the store's, over the whole history.
     let sorted = |summaries: &mut Vec<ConversationSummary>| {
@@ -3131,7 +3133,8 @@ async fn deep_history(host: &Arc<FakeHost>) -> DeepHistory {
         to_human.push(insert(&store, "H2", HUMAN, &format!("to human {n}"), None));
         insert(&store, HUMAN, "H2", &format!("to H2 {n}"), None);
     }
-    let recent_reply = insert(&store, "H1", "H2", "recent reply", Some(old_agent));
+    // From H3 to H2: only its reply to `old_agent` ties it to H1's thread.
+    let recent_reply = insert(&store, "H3", "H2", "recent reply", Some(old_agent));
     let sessions = host.sessions().await.unwrap();
     let mut views = Vec::new();
     for window in [INBOX_WINDOW, usize::MAX] {
@@ -3236,7 +3239,8 @@ async fn readers_answer_from_the_window_as_from_the_whole_history() {
             }
         }
     }
-    // The thread crossing the window: the old message and the recent reply to it.
+    // The thread crossing the window: the old message and the recent reply to it, which names
+    // neither H1 nor its session.
     *host.projected.lock().unwrap() = Some(deep.views[0].clone());
     let thread = inbox(
         &*host,
@@ -3285,44 +3289,6 @@ async fn readers_answer_from_the_window_as_from_the_whole_history() {
         for key in ["messages", "total", "hasMore"] {
             assert_eq!(windowed[key], whole[key], "{args}: {key}");
         }
-    }
-    // `live.inbox`: what its read hands `bounded_rows`, with and without `human`.
-    let human_only =
-        |row: &crate::commands::agent_inbox::InboxRow| row.from == HUMAN || row.to == HUMAN;
-    for human in [false, true] {
-        let [(windowed, reads), (whole, _)] = on_both(&host, &deep.views, || {
-            let host = host.clone();
-            async move {
-                let keep: Option<
-                    &(dyn Fn(&crate::commands::agent_inbox::InboxRow) -> bool + Sync),
-                > = if human { Some(&human_only) } else { None };
-                let view = inbox_matching(
-                    &*host,
-                    &team("default"),
-                    &InboxQuery::default(),
-                    &listed(),
-                    keep,
-                )
-                .await
-                .unwrap();
-                let rows = view
-                    .messages
-                    .iter()
-                    .map(|m| serde_json::json!({"messageId": m.message_id}));
-                let mut answer = serde_json::json!({"messages": []});
-                crate::dashboard_publish::catalog::bounded_rows(
-                    rows,
-                    view.matched,
-                    crate::dashboard_publish::catalog::MAX_ROWS,
-                    &answer.clone(),
-                )
-                .put_in(&mut answer, "messages");
-                answer
-            }
-        })
-        .await;
-        assert_eq!(windowed, whole, "human: {human}");
-        assert_eq!(reads == 0, !human, "human: {human}");
     }
     // The rollup: the newest 500 rows of the team, oldest first, and every conversation.
     let [(windowed, _), (whole, _)] = on_both(&host, &deep.views, || {
@@ -3456,4 +3422,50 @@ fn a_windowed_inbox_view_serializes_its_usual_keys() {
         keys,
         ["conversations", "hasMore", "humanUnread", "messages"]
     );
+}
+
+/// `live.inbox` answers over the window as over the whole history: what its read hands
+/// `bounded_rows`, with and without `human`.
+#[cfg(feature = "dashboard-publish")]
+#[tokio::test]
+async fn live_inbox_answers_from_the_window_as_from_the_whole_history() {
+    let host = FakeHost::new();
+    let deep = deep_history(&host).await;
+    let human_only =
+        |row: &crate::commands::agent_inbox::InboxRow| row.from == HUMAN || row.to == HUMAN;
+    for human in [false, true] {
+        let [(windowed, reads), (whole, _)] = on_both(&host, &deep.views, || {
+            let host = host.clone();
+            async move {
+                let keep: Option<
+                    &(dyn Fn(&crate::commands::agent_inbox::InboxRow) -> bool + Sync),
+                > = if human { Some(&human_only) } else { None };
+                let view = inbox_matching(
+                    &*host,
+                    &team("default"),
+                    &InboxQuery::default(),
+                    &listed(),
+                    keep,
+                )
+                .await
+                .unwrap();
+                let rows = view
+                    .messages
+                    .iter()
+                    .map(|m| serde_json::json!({"messageId": m.message_id}));
+                let mut answer = serde_json::json!({"messages": []});
+                crate::dashboard_publish::catalog::bounded_rows(
+                    rows,
+                    view.matched,
+                    crate::dashboard_publish::catalog::MAX_ROWS,
+                    &answer.clone(),
+                )
+                .put_in(&mut answer, "messages");
+                answer
+            }
+        })
+        .await;
+        assert_eq!(windowed, whole, "human: {human}");
+        assert_eq!(reads == 0, !human, "human: {human}");
+    }
 }

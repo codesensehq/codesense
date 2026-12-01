@@ -2861,6 +2861,41 @@ pub(crate) fn resolved_kind(
     })
 }
 
+/// What an inbox row shows of the session list: its names, and whether its reply target has
+/// ended. A change to the list that leaves this alone leaves the row alone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RosterView {
+    pub from_name: String,
+    pub to_name: String,
+    pub reply_to_name: Option<String>,
+    pub reply_target_ended: bool,
+}
+
+impl RosterView {
+    /// The view of a message from `from` to `to`, with its Reply-To as [`shown_reply_to`]
+    /// shows it.
+    pub(crate) fn of(
+        host: &dyn InboxHost,
+        sessions: &KnownSessions,
+        from: &str,
+        to: &str,
+        reply_to: Option<&str>,
+    ) -> Self {
+        RosterView {
+            from_name: address_name(host, sessions, from),
+            to_name: address_name(host, sessions, to),
+            reply_to_name: reply_to.map(|r| match ReplyTo::parse(r) {
+                ReplyTo::Role(role) => role.to_string(),
+                ReplyTo::Address(address) => address_name(host, sessions, address),
+            }),
+            reply_target_ended: match ReplyTo::parse(reply_to.unwrap_or(from)) {
+                ReplyTo::Role(_) | ReplyTo::Address(HUMAN) => false,
+                ReplyTo::Address(address) => !sessions.find(address).is_some_and(|s| s.running),
+            },
+        }
+    }
+}
+
 pub(crate) fn inbox_row(
     host: &dyn InboxHost,
     sessions: &KnownSessions,
@@ -2869,22 +2904,20 @@ pub(crate) fn inbox_row(
 ) -> InboxRow {
     let kind = message_kind(&m, holders, sessions);
     m.reply_to = shown_reply_to(m.reply_to);
-    let reply_to_name = m.reply_to.as_deref().map(|r| match ReplyTo::parse(r) {
-        ReplyTo::Role(role) => role.to_string(),
-        ReplyTo::Address(address) => address_name(host, sessions, address),
-    });
-    let reply_target_ended = match ReplyTo::parse(m.reply_to.as_deref().unwrap_or(&m.from)) {
-        ReplyTo::Role(_) | ReplyTo::Address(HUMAN) => false,
-        ReplyTo::Address(address) => !sessions.find(address).is_some_and(|s| s.running),
-    };
+    let RosterView {
+        from_name,
+        to_name,
+        reply_to_name,
+        reply_target_ended,
+    } = RosterView::of(host, sessions, &m.from, &m.to, m.reply_to.as_deref());
     InboxRow {
         conversation: super::agent_read_model::conversation_key(&m, &Default::default()),
         to_role: m.role,
         reply_to_name,
         reply_target_ended,
         message_id: m.id,
-        from_name: address_name(host, sessions, &m.from),
-        to_name: address_name(host, sessions, &m.to),
+        from_name,
+        to_name,
         to_human: m.to == HUMAN,
         unread: m.read_at_ms.is_none() && m.withdrawn_at_ms.is_none(),
         from: m.from,

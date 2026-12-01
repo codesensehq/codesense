@@ -63,7 +63,7 @@ pub fn delivery_key(team: &LaunchTeam, id: i64) -> String {
 /// `deliveredAtMs` (when told, else when read: mail read before any notice still has a
 /// delivered time). `None` for any other message; role mail and withdrawn mail carry their
 /// own `delivery`.
-pub fn delivery_row(team: &LaunchTeam, m: &IndexRecord) -> Option<Value> {
+pub(crate) fn delivery_row(team: &LaunchTeam, m: &IndexRecord) -> Option<Value> {
     if m.from != HUMAN
         || m.to == HUMAN
         || Option::is_some(&m.delivery)
@@ -156,6 +156,21 @@ impl IndexRecord {
             self.via.as_deref(),
             holders,
             sessions,
+        )
+    }
+    /// The [`crate::commands::agent_inbox::RosterView`] of the message it records.
+    fn roster_view(
+        &self,
+        host: &dyn crate::commands::agent_inbox::InboxHost,
+        sessions: &crate::commands::agent_inbox::KnownSessions,
+    ) -> crate::commands::agent_inbox::RosterView {
+        let reply_to = crate::commands::agent_inbox::shown_reply_to(self.reply_to.clone());
+        crate::commands::agent_inbox::RosterView::of(
+            host,
+            sessions,
+            &self.from,
+            &self.to,
+            reply_to.as_deref(),
         )
     }
 }
@@ -591,7 +606,8 @@ impl InboxProjection {
                 Arc::make_mut(rows).remove(&old);
             }
         }
-        held
+        // A message older than every row of a full window is admitted and evicted at once.
+        held && evicted != Some(id)
     }
     pub fn remove(&mut self, team: &LaunchTeam, id: i64) {
         if let Some(rows) = self.bridge_rows.get_mut(&team_key(team)) {
@@ -760,6 +776,14 @@ impl InboxProjection {
         for (id, _) in rekinded {
             self.reread(team, id);
         }
+        // A message this batch read is projected now; a re-read queued for it is done.
+        let key = team_key(team);
+        if let Some((_, queued)) = self.rereads.get_mut(&key) {
+            BTreeSet::retain(queued, |id| !found.contains(id));
+            if BTreeSet::is_empty(queued) {
+                self.rereads.remove(&key);
+            }
+        }
         let reactions = batch.reactions;
         let mut updates: Vec<(Option<String>, Value)> = messages
             .into_values()
@@ -862,10 +886,11 @@ impl InboxProjection {
             })
             .flat_map(|s| std::iter::once(s.handle.clone()).chain(s.session.clone()))
             .collect();
-        self.known_sessions = next.clone();
+        let before = KnownSessions::new(std::mem::replace(&mut self.known_sessions, next.clone()));
         let sessions = KnownSessions::new(next);
-        // A held message is reprojected; one outside the windows changes kind in the index
-        // now, and its row is read again.
+        // A held message is reprojected. One outside the windows changes kind in the index
+        // now, and its row is read again only when its kind or what it shows of the session
+        // list changes: a session that starts or ends changes only the rows that reply to it.
         let mut affected = Vec::new();
         let mut outside = Vec::new();
         for (team, state) in self.teams.values() {
@@ -876,11 +901,15 @@ impl InboxProjection {
             }) {
                 match TeamInbox::held(state, record.id) {
                     Some((m, _)) => affected.push((team.clone(), state.holders.clone(), m.clone())),
-                    None => outside.push((
-                        team.clone(),
-                        record.id,
-                        IndexRecord::kind_for(record, &state.holders, &sessions),
-                    )),
+                    None => {
+                        let kind = IndexRecord::kind_for(record, &state.holders, &sessions);
+                        if kind != record.resolved
+                            || IndexRecord::roster_view(record, host, &before)
+                                != IndexRecord::roster_view(record, host, &sessions)
+                        {
+                            outside.push((team.clone(), record.id, kind));
+                        }
+                    }
                 }
             }
         }

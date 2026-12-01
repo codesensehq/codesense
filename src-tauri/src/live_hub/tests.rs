@@ -3948,3 +3948,90 @@ fn start_spawns_the_files_refresh() {
     assert!(files.contains("spawn_files_refresh("), "{files}");
     assert!(!start.contains("files::refresh(&handle).await"), "{start}");
 }
+
+/// A pass whose topic patch fails keeps the re-reads it queued: a card re-kinded outside the
+/// window gets its text from the next pass.
+#[tokio::test]
+async fn a_failed_patch_keeps_the_queued_re_reads() {
+    use super::*;
+    use crate::weft::{inbox as ledger, role_inbox, WeftStore};
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(LiveHub::default());
+    let hub = app.state::<LiveHub>();
+    hub.model.lock().unwrap().inbox = std::sync::Arc::new(inbox::InboxProjection::with_window(1));
+    let host = FootprintHost {
+        dir: tempfile::tempdir().unwrap(),
+        teams: Mutex::new(vec![FootprintHost::team("active")]),
+        discovery_failed: Default::default(),
+        store_failed: Default::default(),
+        committed: Default::default(),
+        presentation_gate: Default::default(),
+    };
+    let team = FootprintHost::team("active");
+    let key = inbox::team_key(&team);
+    let store = WeftStore::open(host.path("active")).unwrap();
+    let held = role_inbox::register_role(&store, "reviewer", "lead", 1_000).unwrap();
+    // It asks the human unless its sender holds `reviewer`; a window of one leaves it out.
+    let ask = ledger::inbox_insert_with_reply_to(
+        &store,
+        "lead",
+        "human",
+        "decide the release",
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some("role:reviewer"),
+        None,
+        None,
+    )
+    .unwrap();
+    let newest = ledger::inbox_insert(
+        &store, "worker", "human", "note", None, None, None, None, None,
+    )
+    .unwrap();
+    refresh_inbox_with_host(app.handle(), &host, false)
+        .await
+        .unwrap();
+    let card = || {
+        hub.model
+            .lock()
+            .unwrap()
+            .inbox
+            .needs_you_cards()
+            .into_iter()
+            .find(|c| c.message_id == ask)
+    };
+    assert!(card().is_none(), "its sender holds the role");
+
+    // The sender lets the role go: the next batch re-kinds the old message outside the window
+    // and queues its re-read, and then the topic patch fails.
+    role_inbox::release_role(&store, "reviewer", &held.instance_id, held.generation).unwrap();
+    {
+        let mut model = hub.model.lock().unwrap();
+        model
+            .inbox_pending
+            .insert(key.clone(), (team.clone(), BTreeSet::from([newest])));
+        model.projections.forget_topic("inbox");
+    }
+    assert!(refresh_inbox_with_host(app.handle(), &host, false)
+        .await
+        .is_err());
+    assert!(
+        hub.model.lock().unwrap().inbox_pending[&key]
+            .1
+            .contains(&ask),
+        "the re-read survives the failed pass"
+    );
+    assert!(card().is_none(), "no text until the re-read");
+
+    hub.model.lock().unwrap().projections = Default::default();
+    refresh_inbox_with_host(app.handle(), &host, false)
+        .await
+        .unwrap();
+    assert!(!hub.model.lock().unwrap().inbox_pending.contains_key(&key));
+    assert_eq!(card().unwrap().text, "decide the release");
+}

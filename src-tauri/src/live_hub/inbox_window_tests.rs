@@ -3,7 +3,7 @@
 //! projection keeping `W` full rows per class and to one keeping every row, through
 //! `apply_batch` the way the hub's pass does, and compares what each derives and emits.
 use super::*;
-use crate::commands::agent_inbox::{KnownSession, KnownSessions};
+use crate::commands::agent_inbox::{InboxScope, InboxView, KnownSession, KnownSessions};
 use crate::mcp::session_list::SessionListRow;
 use crate::weft::inbox::{InboxDelivery, InboxDeliveryState, RoleHolders, INBOX_LIST_LIMIT};
 use crate::weft::reactions::Reaction;
@@ -275,6 +275,7 @@ impl Side {
     ) -> BTreeMap<String, (LaunchTeam, BTreeSet<i64>)> {
         let sessions = KnownSessions::new(mail.rows.iter().map(KnownSession::from).collect());
         let (mut updates, mut removes) = (Vec::new(), Vec::new());
+        updates.extend(self.inbox.refresh_sessions(&TestHost, &mail.rows));
         for (team, ids) in writes {
             let initial = !self.inbox.contains_team(team);
             let batch = mail.batch(team, (!initial).then_some(ids.as_slice()));
@@ -284,7 +285,6 @@ impl Side {
             updates.extend(changed);
             removes.extend(deleted);
         }
-        updates.extend(self.inbox.refresh_sessions(&TestHost, &mail.rows));
         if let Some(allowed) = allowed {
             removes.extend(self.inbox.retain_teams(allowed));
             updates.retain(|(scope, _)| scope.as_ref().is_some_and(|key| allowed.contains(key)));
@@ -676,4 +676,107 @@ fn a_rename_re_emits_the_same_rows_after_the_re_read() {
     world.assert_same();
     let row = &world.windowed.topic[&message_key(&acme("web"), REPLY)];
     assert_eq!(row["message"]["fromName"], "Ada L.");
+}
+
+/// One team, `web`, holding `messages`, with no session rows.
+fn one_team(messages: impl IntoIterator<Item = InboxMessage>) -> Mail {
+    Mail {
+        stores: vec![Store {
+            team: acme("web"),
+            mail: messages.into_iter().map(|m| (m.id, m)).collect(),
+            reactions: Vec::new(),
+        }],
+        holders: RoleHolders::default(),
+        rows: Vec::new(),
+    }
+}
+
+/// A message older than every row of a full window is evicted as it is admitted: it is not
+/// held and leaves no row behind, so the view does not count it as held.
+#[test]
+fn a_message_evicted_on_admission_leaves_no_row() {
+    let store = one_team((1..=3).map(|id| mail(id, "worker-a", HUMAN)));
+    let mut side = Side {
+        inbox: InboxProjection::with_window(2),
+        topic: BTreeMap::new(),
+        deliveries: BTreeMap::new(),
+    };
+    // Hydration reads newest first: 3 and 2 fill the window, then 1 is admitted and evicted.
+    side.pass(&store, &[(acme("web"), vec![])], None);
+    let key = team_key(&acme("web"));
+    let state = &side.inbox.teams[&key].1;
+    assert_eq!(
+        state.windows[0].keys().copied().collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    assert_eq!(state.left_out[0], Some(1));
+    assert_eq!(
+        side.inbox.bridge_rows[&key]
+            .keys()
+            .copied()
+            .collect::<Vec<_>>(),
+        vec![2, 3]
+    );
+    let view = side.inbox.view_parts(&acme("web")).build();
+    assert!(view.truncated);
+    assert_eq!(view.messages.len(), 2);
+    assert!(InboxView::holds_newest(&view, InboxScope::ToHuman, 2));
+    assert!(!InboxView::holds_newest(&view, InboxScope::ToHuman, 3));
+}
+
+/// A session list that arrives with a hydration reads nothing again, and a session that ends
+/// reads again only the old rows that reply to it: what it shows changes for them alone.
+#[test]
+fn a_session_that_ends_re_reads_only_the_rows_that_reply_to_it() {
+    let mut world = World::new();
+    let mut fresh = Side {
+        inbox: InboxProjection::with_window(W),
+        topic: BTreeMap::new(),
+        deliveries: BTreeMap::new(),
+    };
+    let all = [(acme("web"), vec![]), (acme("ops"), vec![])];
+    assert!(fresh.pass(&world.mail, &all, None).is_empty());
+
+    for row in &mut world.mail.rows {
+        if row.handle == "worker-a" {
+            row.state = crate::mcp::session_list::SessionState::Exited;
+        }
+    }
+    let mut rereads = world.windowed.pass(&world.mail, &[], None);
+    assert!(world.unbounded.pass(&world.mail, &[], None).is_empty());
+    for team in ["web", "ops"] {
+        let state = world.state(team);
+        let outside = || {
+            state
+                .records
+                .values()
+                .filter(|r| TeamInbox::held(state, r.id).is_none())
+        };
+        let replying: BTreeSet<i64> = outside()
+            .filter(|r| {
+                crate::commands::agent_inbox::shown_reply_to(r.reply_to.clone())
+                    .unwrap_or_else(|| r.from.clone())
+                    == "worker-a"
+            })
+            .map(|r| r.id)
+            .collect();
+        let naming = outside()
+            .filter(|r| r.from == "worker-a" || r.to == "worker-a")
+            .count();
+        assert_eq!(rereads[&team_key(&acme(team))].1, replying, "{team}");
+        assert!(
+            replying.len() < naming,
+            "{team}: mail to the session is not read again"
+        );
+    }
+    while !rereads.is_empty() {
+        let writes: Vec<_> = rereads
+            .into_values()
+            .map(|(team, ids)| (team, ids.into_iter().collect()))
+            .collect();
+        rereads = world.windowed.pass(&world.mail, &writes, None);
+    }
+    world.assert_same();
+    let row = &world.windowed.topic[&message_key(&acme("web"), 11)];
+    assert_eq!(row["message"]["replyTargetEnded"], true);
 }
