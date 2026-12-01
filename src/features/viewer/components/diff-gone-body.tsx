@@ -22,10 +22,10 @@ import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import type { FrameTeam } from "@/tauri/commands";
 
 import { diffTileState, rememberedDiffStory, useMergedPr, type MergedPr } from "../lib/diff-gone";
+import { showInGonePlace } from "../lib/not-found-actions";
 import { useTileProblemsFlag } from "../lib/tile-problems-flag";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
-import { replaceKeyInTiles } from "../lib/tile-key-replace";
 import { diffGoneCopy } from "../lib/tile-problems";
 import { TileProblemButton, TileProblemFrame } from "./tile-problem-frame";
 import { diffKeyOfRow, useDiffWorktrees, type DiffWorktreeRow } from "./tile-tab-faces";
@@ -121,7 +121,7 @@ export function DiffGoneTile({
             logger.warn("tiles", `opening the PR failed: ${getErrorMessage(e)}`),
           );
       }}
-      onPick={(row) => replaceKeyInTiles(teamKey, tileKey, diffKeyOfRow(row))}
+      onPick={(row) => showInGonePlace(teamKey, tileKey, diffKeyOfRow(row))}
       onRemove={() => closeKeyInTiles(teamKey, tileKey)}
     />
   );

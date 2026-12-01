@@ -8,7 +8,7 @@ const spies = vi.hoisted(() => ({
   openUrl: vi.fn(async () => {}),
 }));
 vi.mock("../lib/tile-key-actions", () => ({ closeKeyInTiles: spies.close }));
-vi.mock("../lib/tile-key-replace", () => ({ replaceKeyInTiles: spies.replace }));
+vi.mock("../lib/not-found-actions", () => ({ showInGonePlace: spies.replace }));
 vi.mock("@tauri-apps/plugin-opener", () => ({ openUrl: spies.openUrl }));
 vi.mock("../lib/diff-gone", async (orig) => ({
   ...(await orig<typeof import("../lib/diff-gone")>()),
