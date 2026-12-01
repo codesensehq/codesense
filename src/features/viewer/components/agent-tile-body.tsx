@@ -6,16 +6,19 @@
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
- * as the agent-open timing reads a focused tile's first drawn frame.
+ * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
+ * came in under the chat, the caught-up pill offers the first new line. Until dismissed once, a
+ * tip above the activity row says the CLI is one ⌘I away.
  *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
  * workspace never launches one; one the session list does not know yet renders nothing.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
+import { ChatOverlayExtrasContext } from "@/features/inbox/components/chat-overlay-extras";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -34,6 +37,9 @@ import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
+import { AgentCaughtUpPill } from "./agent-caught-up-pill";
+import { AgentFlipHint } from "./agent-flip-hint";
+import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
 import { TerminalTabBody } from "./workspace-terminal-panels";
@@ -94,6 +100,21 @@ export function AgentTileBody({
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
   const [focusWithin, setFocusWithin] = useState(false);
+  const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");
+  const crashed = useAgentCrashed(tabId);
+  const live = focused || focusWithin;
+  const extras = useMemo(
+    () => ({
+      activity: tabId ? (
+        <>
+          <AgentFlipHint />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} />
+        </>
+      ) : null,
+      composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
+    }),
+    [tileKey, tabId, live, crashed, name],
+  );
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -110,18 +131,21 @@ export function AgentTileBody({
     <div
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
-      className="flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
       }}
     >
-      <TerminalTabBody
-        teamKey={teamKey}
-        tabId={tabId}
-        context={context}
-        chatShown={view === "chat"}
-      />
+      <ChatOverlayExtrasContext.Provider value={extras}>
+        <TerminalTabBody
+          teamKey={teamKey}
+          tabId={tabId}
+          context={context}
+          chatShown={view === "chat"}
+        />
+      </ChatOverlayExtrasContext.Provider>
+      <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
     </div>
   );
 }

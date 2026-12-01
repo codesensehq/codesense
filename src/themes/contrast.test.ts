@@ -46,3 +46,18 @@ it.each(themes)("%s/%s the caption's Chat | CLI switch reads on the caption grou
   ).toBeGreaterThanOrEqual(text);
   // The needs tone shows only on the CLI segment while the chat covers it: never on the selected fill.
 });
+
+/** The Party chat's count on the switch's Chat icon (inbox.css `.ibx-sw-party`). */
+it.each(themes)("%s/%s the Party badge reads and stands out on its grounds", (id, mode) => {
+  const t = themeTokens(id, mode);
+  const fill = t["--theme-chat-party-bg"];
+  // Its digits on its fill.
+  expect(contrastRatio(t["--theme-chat-party-fg"], fill), "digits on fill").toBeGreaterThanOrEqual(
+    CONTRAST_THRESHOLDS.text,
+  );
+  // The fill on a strip tab's caption (the terminal surface) and on a tile's bar (the canvas).
+  for (const ground of ["--theme-surface-terminal-bg", "--theme-surface-canvas-bg"])
+    expect(contrastRatio(fill, t[ground]), `fill on ${ground}`).toBeGreaterThanOrEqual(
+      CONTRAST_THRESHOLDS.nonText,
+    );
+});

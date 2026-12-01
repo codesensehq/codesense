@@ -332,6 +332,8 @@
   --theme-status-overlay-done: #066500;
   --theme-status-overlay-idle: #7d8287;
   --theme-status-overlay-text: #1f2328;
+  --theme-chat-party-bg: #8b5cf6;
+  --theme-chat-party-fg: #000000;
   --theme-runtime-hermes-canvas-bg: #f5f1fc;
   --theme-runtime-hermes-canvas-text: #7249c2;
   --theme-runtime-hermes-sidebar-bg: #edebf8;
@@ -650,6 +652,8 @@
   --theme-status-overlay-done: #cfef46;
   --theme-status-overlay-idle: #aab0b7;
   --theme-status-overlay-text: #e6edf3;
+  --theme-chat-party-bg: #a78bfa;
+  --theme-chat-party-fg: #0d1117;
   --theme-runtime-hermes-canvas-bg: #1d1d2a;
   --theme-runtime-hermes-canvas-text: #d5b3fd;
   --theme-runtime-hermes-sidebar-bg: #252634;

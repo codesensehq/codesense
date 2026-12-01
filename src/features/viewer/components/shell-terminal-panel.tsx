@@ -35,7 +35,10 @@ import { holdForTerminalServer } from "@/features/shell/lib/terminal-server";
 import { isFreshOpen } from "@/shared/lib/terminal-open";
 import { TerminalSlot } from "@/shared/terminal/terminal-slot";
 import { useChatCovers } from "@/features/viewer/stores/agent-inbox-rail-store";
-import { useHeldLinesReporter } from "@/features/viewer/stores/held-output-store";
+import {
+  useFirstNewLineReporter,
+  useHeldLinesReporter,
+} from "@/features/viewer/stores/held-output-store";
 
 /** Under "Couldn't restore this terminal.": the session is not lost. */
 const RESTORE_FAILED_DETAIL = "The session is still running.";
@@ -97,6 +100,8 @@ interface ShellTerminalPanelProps {
   onContextHoldDropped?: () => void;
   /** SW-LN-29: a held command ran without context because the hold timed out. */
   onContextHoldTimeout?: () => void;
+  /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
+  firstNewLine?: boolean;
 }
 
 /**
@@ -161,6 +166,7 @@ function ShellTerminalPanelBody({
   onContextHold,
   onContextHoldDropped,
   onContextHoldTimeout,
+  firstNewLine = false,
 }: ShellTerminalPanelProps & { onRetry: () => void }) {
   // Webdriver-only harness seams key off this (see the registry effect below).
   const seamKey = harnessPaneKey ?? workspaceId;
@@ -217,6 +223,7 @@ function ShellTerminalPanelBody({
   // A covered pane is parked and draws no frame, so its startup is timed from when it shows.
   const startup = usePaneStartup(visible && !covered);
   const reportHeld = useHeldLinesReporter(sessionId);
+  const reportFirstNewLine = useFirstNewLineReporter(sessionId, firstNewLine);
   const { markReady, markRendered, markFailed } = startup;
 
   // The process exited: the pane is read-only (no input, no resize).
@@ -599,6 +606,7 @@ function ShellTerminalPanelBody({
         // and the context menu.
         active={visible && !covered}
         onHeldChange={reportHeld}
+        onCaughtUp={reportFirstNewLine}
         focusOnReveal={mayFocusOnReveal}
         onEnsured={onEnsured}
         onMeasured={onMeasured}

@@ -65,6 +65,9 @@ import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { AgentTabIcon } from "./agent-tab-face";
+import { FoldedTabsMark } from "./tile-tab-folded-mark";
+import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
@@ -142,6 +145,16 @@ export const KIND_ICONS: Record<TileKind, typeof FileText> = {
 
 const ICON_SIZE = 12;
 
+/** A tab's icon when it brings none: an agent's face with its marks, else its kind's glyph. The
+ *  agent face is drawn here, not in its tab face, so the faces stay pure. */
+function TabKindIcon({ tab, Icon }: { tab: TileTab; Icon: typeof FileText }) {
+  return tab.kind === "agent" ? (
+    <AgentTabIcon tileKey={tab.key} />
+  ) : (
+    <Icon size={ICON_SIZE} className="opacity-70" />
+  );
+}
+
 const PLUS =
   "mb-0.5 flex h-6 w-6 flex-shrink-0 items-center justify-center self-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground";
 
@@ -188,6 +201,12 @@ export function TileTabBar({
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // A tab whose words change on its own (an agent's) adds them through its live detail.
+  const details = useTileTabDetails(tabs.map((t) => t.key));
+  useTrackTabArrivals(
+    allTabs.map((t) => t.key),
+    activeKey,
+  );
   const pillRefs = useRef<(HTMLButtonElement | null)[]>([]);
   // A gap beside the dragged tab's own place moves nothing, so nothing slides.
   const dragFrom =
@@ -334,7 +353,8 @@ export function TileTabBar({
       >
         {tabs.map((tab, idx) => {
           const isActive = tab.key === activeKey;
-          const full = tab.fullName ?? tab.name;
+          const own = tab.fullName ?? tab.name;
+          const full = details[idx] ? `${own} · ${details[idx]}` : own;
           const Icon = KIND_ICONS[tab.kind];
           const ids = idsOf?.(tab.key);
           const lifted = idx === dragFrom;
@@ -397,12 +417,16 @@ export function TileTabBar({
                 }}
               >
                 <span className="flex flex-shrink-0 items-center" aria-hidden>
-                  {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
+                  {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
                 </span>
                 <MiddleTruncate
                   data-tile-tab-name=""
                   text={fit.folders ? tab.name : leafName(tab.name)}
-                  className="min-w-0"
+                  // In a narrow tile an agent tab not shown is its face and mark; its name stays
+                  // in its tooltip and accessible name.
+                  className={
+                    !fit.agentNames && tab.kind === "agent" && !isActive ? "sr-only" : "min-w-0"
+                  }
                   onDoubleClick={
                     renames(tab.key)
                       ? (e) => {
@@ -440,9 +464,10 @@ export function TileTabBar({
               type="button"
               aria-label={`${folded.length} more tabs`}
               data-tile-tab-more=""
-              className="mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
               +{folded.length}
+              <FoldedTabsMark keys={folded.map((t) => t.key)} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">
@@ -616,7 +641,7 @@ export function TileRailFace({ tab }: { tab: TileTab }) {
   return (
     <>
       <span className="flex flex-shrink-0 items-center" aria-hidden>
-        {tab.icon ?? <Icon size={ICON_SIZE} className="opacity-70" />}
+        {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
       </span>
       <span data-tile-rail-name="" title={tab.fullName ?? tab.name} className="min-h-0 truncate">
         {leafName(tab.name)}

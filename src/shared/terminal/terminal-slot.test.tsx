@@ -553,3 +553,90 @@ describe("the slot paints its display's background (no strip below the last row)
     expect(slot.style.backgroundColor).toBe("#000000");
   });
 });
+
+describe("the first line held while covered (the caught-up pill)", () => {
+  const nextFrame = () =>
+    act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+  const lines = (prefix: string, n: number) =>
+    Array.from({ length: n }, (_, i) => `${prefix} ${i}\r\n`).join("");
+  const slot = (active: boolean, onCaughtUp: (show: (() => void) | null) => void) => (
+    <TerminalSlot
+      sessionId="s1"
+      display={DISPLAY}
+      active={active}
+      manager={manager}
+      onCaughtUp={onCaughtUp}
+    />
+  );
+
+  async function coveredThenShown(held: string) {
+    const onCaughtUp = vi.fn();
+    const view = render(slot(true, onCaughtUp));
+    await restored();
+    fake.server.produce("s1", lines("old", 10));
+    await parsed();
+    view.rerender(slot(false, onCaughtUp));
+    if (held) fake.server.produce("s1", held);
+    await nextFrame();
+    view.rerender(slot(true, onCaughtUp));
+    await parsed();
+    return { view, onCaughtUp };
+  }
+
+  it("is not watched for in a slot that is not offered it (every pane but an agent tile's)", async () => {
+    const shown = vi.spyOn(manager, "watchShown");
+    const view = render(
+      <TerminalSlot sessionId="s1" display={DISPLAY} active={false} manager={manager} />,
+    );
+    await nextFrame();
+    const term = manager.terminal("s1");
+    const marks = term ? vi.spyOn(term, "registerMarker") : null;
+    view.rerender(<TerminalSlot sessionId="s1" display={DISPLAY} active manager={manager} />);
+    await nextFrame();
+    expect(shown).not.toHaveBeenCalled();
+    expect(marks?.mock.calls ?? []).toHaveLength(0);
+  });
+
+  it("is offered back on screen, scrolls to where the held output starts, and writes nothing", async () => {
+    const { onCaughtUp } = await coveredThenShown(lines("new", 60));
+    const show = onCaughtUp.mock.calls.at(-1)![0] as () => void;
+    expect(show).toBeTypeOf("function");
+    const term = manager.terminal("s1")!;
+    const writes = vi.spyOn(term, "write");
+    const first = [...Array(term.buffer.active.length).keys()].find(
+      (y) => term.buffer.active.getLine(y)?.translateToString(true) === "new 0",
+    )!;
+    expect(term.buffer.active.viewportY).not.toBe(first);
+    // The glide animates on real time; the position is what's under test.
+    term.options.smoothScrollDuration = 0;
+    act(() => show());
+    await act(async () => {
+      await vi.waitFor(() => expect(term.buffer.active.viewportY).toBe(first));
+    });
+    expect(writes).not.toHaveBeenCalled();
+    expect(onCaughtUp.mock.calls.at(-1)![0]).toBeNull();
+  });
+
+  it("is withdrawn when the person types or scrolls in the terminal", async () => {
+    const { view, onCaughtUp } = await coveredThenShown(lines("new", 5));
+    expect(onCaughtUp.mock.calls.at(-1)![0]).toBeTypeOf("function");
+    const surface = view.container.querySelector<HTMLElement>("[data-surface='terminal']")!;
+    fireEvent.keyDown(surface, { key: "a" });
+    expect(onCaughtUp.mock.calls.at(-1)![0]).toBeNull();
+
+    view.rerender(slot(false, onCaughtUp));
+    fake.server.produce("s1", lines("more", 5));
+    await nextFrame();
+    view.rerender(slot(true, onCaughtUp));
+    expect(onCaughtUp.mock.calls.at(-1)![0]).toBeTypeOf("function");
+    fireEvent.wheel(surface, { deltaY: -40 });
+    expect(onCaughtUp.mock.calls.at(-1)![0]).toBeNull();
+  });
+
+  it("is not offered when nothing came in while covered", async () => {
+    const { onCaughtUp } = await coveredThenShown("");
+    expect(onCaughtUp.mock.calls.every(([show]) => show === null)).toBe(true);
+  });
+});

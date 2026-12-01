@@ -105,7 +105,7 @@ export function topMark(marks: Iterable<StatusMarkKind | undefined>): StatusMark
 export const MARK_WORDS: Readonly<Record<StatusMarkKind, string>> = {
   thinking: "Thinking",
   tool: "Running a tool",
-  question: "Needs answer",
+  question: "Input needed",
   permission: "Needs approval",
   blocked: "Blocked",
   ready: "Ready",

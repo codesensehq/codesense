@@ -3101,7 +3101,7 @@ const AgentListRow = memo(function AgentListRow({
           : null;
   // Line one drops the bare status word only where something else on the row already says it:
   // an ask line that says the word itself ("Blocked: …"), or a stopped run whose line two says
-  // Ended. An ask line that shows only the question leaves "Needs answer" on line one.
+  // Ended. An ask line that shows only the question leaves "Input needed" on line one.
   const statusWord = limited ? LIMITED_WORD : AGENT_STATUS_WORDS[status];
   const askSaysWord = waiting !== null && askLeadsWithWord(waiting, statusWord);
   const lineOneTask =

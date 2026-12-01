@@ -1608,7 +1608,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: /asker/ });
       expect(within(rowButton(/asker/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs answer",
+        "Input needed",
       );
       expect(within(rowButton(/gated/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
         "Needs approval",
@@ -2122,7 +2122,7 @@ describe("AgentsList", () => {
       renderList();
       await screen.findByRole("button", { name: rowName(/by hand/) });
       expect(within(rowButton(/by hand/)).getByTestId("needs-you-badge")).toHaveAccessibleName(
-        "Needs answer",
+        "Input needed",
       );
       expect(filterCount("Needs you")).toBe(1);
     });
@@ -4508,7 +4508,7 @@ describe("AgentsList", () => {
       expect(gate.querySelector(".ag-ask")).toHaveTextContent("Waiting for your approval");
     });
 
-    it("a row whose wait line shows only the question keeps Needs answer on line one", async () => {
+    it("a row whose wait line shows only the question keeps Input needed on line one", async () => {
       listResult = [row({ handle: "asker" })];
       useManagedSessionStore.setState({
         states: { "sid-asker": "awaiting-answer" },
@@ -4518,7 +4518,7 @@ describe("AgentsList", () => {
       renderList();
       const asker = await screen.findByRole("button", { name: agentRow(/asker/) });
       expect(asker.querySelector(".ag-ask")).toHaveTextContent("Ship on Friday?");
-      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Needs answer");
+      expect(asker.querySelector(".ag-task")).toHaveTextContent("· Input needed");
     });
 
     it("a blocked row whose wait line says Blocked does not say it again on line one", async () => {
@@ -6512,14 +6512,16 @@ describe("the Agents pane, round three", () => {
     listResult = [row({ handle: "asker", sessionId: "sid-asker" })];
     useManagedSessionStore.setState({
       states: { "sid-asker": "awaiting-answer" },
-      pendingAsks: { q1: { sessionId: "sid-asker", question: "Which ticket needs answer first?" } },
+      pendingAsks: {
+        q1: { sessionId: "sid-asker", question: "Which ticket has input needed first?" },
+      },
     } as never);
     projectSessionStatus("sid-asker", "awaiting-answer");
     renderList();
     await waitFor(() => expect(rowOf("asker")).not.toBeNull());
     const row1 = rowOf("asker").closest(".ag-row")!;
-    expect(row1.querySelector(".ag-task")).toHaveTextContent("Needs answer");
-    expect(row1.querySelector(".ag-ask")).toHaveTextContent("Which ticket needs answer first?");
+    expect(row1.querySelector(".ag-task")).toHaveTextContent("Input needed");
+    expect(row1.querySelector(".ag-ask")).toHaveTextContent("Which ticket has input needed first?");
   });
 
   it("a role re-read that says the same leaves the holder's row as drawn", async () => {

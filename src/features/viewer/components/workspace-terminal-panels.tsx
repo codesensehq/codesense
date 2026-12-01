@@ -1532,6 +1532,8 @@ interface PaneView {
   chatShown?: boolean;
   /** Its workspace is a tile: a press on its caption drags the terminal into a tile. */
   inTile?: boolean;
+  /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
+  firstNewLine?: boolean;
 }
 
 /** The values every pane of a body shares. */
@@ -1654,6 +1656,7 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
             attachGeneration={view.attachGeneration}
             fontSizePx={view.terminalFontPx}
             themeConfig={view.themeConfig}
+            firstNewLine={view.firstNewLine}
           />
         ) : (
           <ShellTerminalPanel
@@ -1673,6 +1676,7 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
             onContextHold={view.onContextHold}
             onContextHoldDropped={view.onContextHoldDropped}
             onContextHoldTimeout={view.onContextHoldTimeout}
+            firstNewLine={view.firstNewLine}
           />
         )}
       </InboxSplit>
@@ -2089,6 +2093,7 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       // A hidden agent tile keeps its chat mounted, as a hidden strip does.
       inboxVisible: chatShown !== undefined,
       chatShown,
+      firstNewLine: chatShown !== undefined,
       paneFocus: undefined,
       tileFocusIndicator: undefined,
       // A tile's context says nothing of its focus yet; a press in the terminal focuses it.
