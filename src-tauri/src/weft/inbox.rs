@@ -693,6 +693,9 @@ pub fn inbox_insert_with_reply_to(
     )
 }
 
+/// The store's refusal of a request id already stored with another payload.
+pub(crate) const REQUEST_REUSED: &str = "requestId reused with a different payload";
+
 /// A stable digest shared by the durable mail and completion retry receipts.
 pub(crate) fn request_payload_hash(payload: &serde_json::Value) -> String {
     use sha2::{Digest, Sha256};
@@ -717,7 +720,7 @@ pub(crate) fn inbox_claim_completion_request(
         .optional()?;
     if let Some((previous, result)) = prior {
         if previous != hash {
-            return Err(invalid("requestId reused with a different payload"));
+            return Err(invalid(REQUEST_REUSED));
         }
         return result.map(Some).ok_or_else(|| invalid(
             "CodeSense restarted or the earlier call is still running; its outcome is uncertain. Check list_runs before sending a new completion."
@@ -760,7 +763,7 @@ fn request_replay(
         .optional()?;
     match prior {
         Some((prior_hash, _)) if prior_hash != hash => {
-            Err(invalid("requestId reused with a different payload"))
+            Err(invalid(REQUEST_REUSED))
         }
         Some((_, id)) => Ok(Some(id)),
         None => Ok(None),

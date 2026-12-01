@@ -22,14 +22,20 @@ pub(crate) struct CrashedSession {
     /// The crash's own id: a new crash of the same session has another.
     pub crash_id: String,
     pub exit: Option<Exit>,
+    /// Why it ended in the tile's own words (`end_reason`), never the host's raw token.
     pub reason: Option<String>,
 }
 
 /// Effects of the crash sweep, run outside every lock like the deadline sweep's.
 pub(crate) trait CrashNoticePort {
     fn crashed(&self) -> Vec<CrashedSession>;
-    /// Post the notice; true once it is stored.
-    fn note(&self, crashed: &CrashedSession, text: &str, extras: NoteExtras<'_>) -> bool;
+    /// Post the notice: the store's answer, or `None` when it can't be sent yet.
+    fn note(
+        &self,
+        crashed: &CrashedSession,
+        text: &str,
+        extras: NoteExtras<'_>,
+    ) -> Option<Result<(), String>>;
 }
 
 /// Names for the common signal numbers, as the tile's reason line shows them.
@@ -102,8 +108,9 @@ pub(crate) fn crash_extras<'a>(crashed: &CrashedSession, request_id: &'a str) ->
 }
 
 /// One notice per crash of a launched agent; a failed notice retries on the next pass.
-/// `sent` holds the request ids already stored this run; the store's request id keeps a
-/// restart from storing a second copy.
+/// `sent` holds the request ids already stored this run. After a restart the store's
+/// request id keeps a second copy out: it refuses the id as reused when the notice now goes
+/// to someone else or reads otherwise, and that refusal means the crash was told.
 pub(crate) fn sweep_crashes(port: &dyn CrashNoticePort, sent: &Mutex<HashSet<String>>) {
     for crashed in port.crashed() {
         if crashed.launched_by.is_none() {
@@ -114,9 +121,16 @@ pub(crate) fn sweep_crashes(port: &dyn CrashNoticePort, sent: &Mutex<HashSet<Str
             continue;
         }
         let text = notice_text(&crashed);
-        if port.note(&crashed, &text, crash_extras(&crashed, &request_id)) {
-            sent.lock().unwrap().insert(request_id);
+        match port.note(&crashed, &text, crash_extras(&crashed, &request_id)) {
+            Some(Ok(())) => {}
+            Some(Err(error)) if error.contains(crate::weft::inbox::REQUEST_REUSED) => {}
+            None => continue,
+            Some(Err(error)) => {
+                log::warn!(target: "agents", "crash notice for {} failed: {error}", crashed.handle);
+                continue;
+            }
         }
+        sent.lock().unwrap().insert(request_id);
     }
 }
 
@@ -156,17 +170,21 @@ impl CrashNoticePort for AppCrashNoticePort {
                     launched_by: row.meta.launched_by,
                     team: row.meta.team,
                     crash_id,
+                    reason: codesense_pty_core::activity::end_reason(&snapshot),
                     exit: snapshot.exit,
-                    reason: snapshot.reason,
                 })
             })
             .collect()
     }
 
-    fn note(&self, crashed: &CrashedSession, text: &str, extras: NoteExtras<'_>) -> bool {
-        crate::commands::dashboard_launch::deadline::deliver_note(
+    fn note(
+        &self,
+        crashed: &CrashedSession,
+        text: &str,
+        extras: NoteExtras<'_>,
+    ) -> Option<Result<(), String>> {
+        crate::commands::dashboard_launch::deadline::try_deliver_note(
             &self.app,
-            &crashed.handle,
             crashed.launched_by.as_deref(),
             crashed.team.as_ref(),
             text,

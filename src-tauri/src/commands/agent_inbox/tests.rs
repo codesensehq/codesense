@@ -695,7 +695,7 @@ impl InboxHost for FakeHost {
     }
 }
 
-const ORG: &str = "acme";
+pub(crate) const ORG: &str = "acme";
 
 fn known(handle: &str, session: &str, name: &str, running: bool) -> KnownSession {
     KnownSession {

@@ -291,12 +291,31 @@ pub(crate) fn deliver_note(
     text: &str,
     extras: NoteExtras<'_>,
 ) -> bool {
+    match try_deliver_note(app, launched_by, team, text, extras) {
+        Some(Ok(())) => true,
+        Some(Err(error)) => {
+            log::warn!(target: "agents", "launch note for {handle} failed: {error}");
+            false
+        }
+        None => false,
+    }
+}
+
+/// [`deliver_note`] with the store's refusal kept, for a caller that reads it; `None` while
+/// the launcher's liveness can't be read.
+pub(crate) fn try_deliver_note(
+    app: &tauri::AppHandle,
+    launched_by: Option<&str>,
+    team: Option<&LaunchTeam>,
+    text: &str,
+    extras: NoteExtras<'_>,
+) -> Option<Result<(), String>> {
     tauri::async_runtime::block_on(async {
         let host: Arc<dyn InboxHost> = AppInboxHost::port(app.clone());
         let team = team.map(|t| (t.org.clone(), t.team.clone()));
         let Some(target) = note_target(launched_by, |launcher| launcher_is_live(app, launcher))
         else {
-            return false;
+            return None;
         };
         let outcome = match target {
             NoteTarget::Launcher(launcher) => {
@@ -306,10 +325,7 @@ pub(crate) fn deliver_note(
                 agent_inbox::note_to_human_with(&host, team.as_ref(), text, text, extras).await
             }
         };
-        if let Err(error) = &outcome {
-            log::warn!(target: "agents", "launch note for {handle} failed: {error}");
-        }
-        outcome.is_ok()
+        Some(outcome.map(|_| ()))
     })
 }
 
