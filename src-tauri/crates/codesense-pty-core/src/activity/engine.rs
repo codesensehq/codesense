@@ -37,8 +37,14 @@ const ENGINE_STOP: Duration = Duration::from_secs(2);
 const MAX_SOCKET_PATH: usize = 104;
 /// The longest launch handed the helper as its one argument.
 const MAX_LAUNCH: usize = 96 * 1024;
-/// How long a keeper has to end its engine and itself once asked.
-const KEEPER_STOP: Duration = Duration::from_secs(3);
+/// How long a keeper has, past its poll and its engine's stop, to drop its publication and
+/// exit.
+const KEEPER_EXIT: Duration = Duration::from_millis(750);
+/// How long a keeper has to end its engine and itself once asked: the poll it may be
+/// sleeping through, its engine's stop, then its own exit.
+const KEEPER_STOP: Duration = ENGINE_STOP
+    .saturating_add(KEEPER_POLL)
+    .saturating_add(KEEPER_EXIT);
 
 /// What a host hands the launch helper: the CLI's program, its engine's arguments, its
 /// options attached to that engine or standalone, and its operands.
