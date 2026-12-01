@@ -260,7 +260,7 @@ pub(crate) struct AppHandChat(tauri::AppHandle);
 
 impl AppHandChat {
     /// `None` before the launch registry is managed.
-    pub(crate) fn new(app: &tauri::AppHandle) -> Option<Arc<dyn HandChatHost>> {
+    pub(crate) fn host(app: &tauri::AppHandle) -> Option<Arc<dyn HandChatHost>> {
         app.try_state::<DashboardLaunchState>()?;
         Some(Arc::new(Self(app.clone())))
     }
@@ -349,7 +349,7 @@ pub(crate) async fn join_hand_chat_on_bind(
     session: &str,
     client: Option<&str>,
 ) {
-    if let Some(host) = AppHandChat::new(app) {
+    if let Some(host) = AppHandChat::host(app) {
         join_hand_chat_with(&host, session, client).await;
     }
 }

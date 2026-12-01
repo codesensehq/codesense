@@ -202,7 +202,7 @@ pub(crate) fn hand_leaver(host: Arc<dyn HandChatHost>) -> Idle {
 
 pub(crate) fn connected(app: &AppHandle, session: String) -> Option<Connection> {
     let connections = app.try_state::<Arc<Connections>>()?;
-    let idle: Idle = match AppHandChat::new(app) {
+    let idle: Idle = match AppHandChat::host(app) {
         Some(host) => hand_leaver(host),
         None => Arc::new(|_: &str| {}),
     };
