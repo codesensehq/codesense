@@ -167,21 +167,35 @@ export function pinTitleOf(
 export interface ChatPermissionAsk {
   runtime: string;
   tool: string;
-  preview: { kind: string; text: string; cut: boolean; path?: string; lines: number };
+  preview: {
+    kind: string;
+    text: string;
+    cut: boolean;
+    path?: string;
+    lines: number;
+    /** A Write: the text is the whole new file. */
+    whole_file?: boolean;
+    /** An edit that replaces every match of its old text. */
+    replace_all?: boolean;
+    /** How many matches a replace-all edit replaces, when the file was read. */
+    matches?: number;
+  };
   choices: ReadonlyArray<{ id: string; label: string; keys: string }>;
   at_ms: number;
 }
 /** What a permission card shows before Allow, and whether it may offer Allow. */
 export interface ChatPermissionPeek {
   kind: "diff" | "command" | "none";
-  /** The diff's first 6 lines, or the command's lines (at most 4 and 400 characters). */
+  /** The diff's first 6 lines, or the command's lines (at most 4 and 400 characters), with each hidden character shown as `[U+XXXX]`. */
   lines: string[];
   /** The diff lines past the ones shown. */
   moreLines: number;
   /** The file a diff changes, whole. */
   path: string | null;
-  /** The preview is not whole: a command cut offers only "Open its CLI". */
+  /** The preview is not whole: a command cut, or a peek with hidden characters, offers only "Open its CLI". */
   cut: boolean;
+  /** Why it was cut: hidden characters (bidi, zero-width, line separators or controls), past 400 characters, past 4 lines, or not cut. */
+  cutBy: "hidden" | "chars" | "lines" | null;
   /** Allow may be offered: only beside a peek it shows. */
   allowOffered: boolean;
 }

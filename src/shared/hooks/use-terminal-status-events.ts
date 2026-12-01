@@ -20,6 +20,7 @@ import {
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import type { SessionListRow } from "@/tauri/commands";
 import { asPermissionAsk } from "@/shared/lib/permission-ask";
+import { onPersonInput } from "@/shared/terminal/person-input";
 import { asPhase } from "@/shared/lib/roles";
 import { admitsAgentUpdate, useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
@@ -37,6 +38,8 @@ interface TerminalStatusPayload {
   agent_signal?: unknown;
   /** With `hook_event: "PermissionRequest"`: what the agent asks to do and the runtime's choices. */
   ask?: unknown;
+  /** With `hook_event`: the CLI's own session id, when its hook names one. */
+  cli_session?: unknown;
 }
 
 function asClaudeHookEvent(e: string | undefined): ClaudeHookEvent | null {
@@ -104,6 +107,14 @@ function runningSessions(rows: readonly SessionListRow[] | null): Set<string> {
   return ids;
 }
 
+/** The person's own input to a session's CLI answers its open ask there. */
+function watchAskInput(): () => void {
+  return onPersonInput((sessionId) => {
+    const store = useAgentStateStore.getState();
+    if (store.askBySession[sessionId]) store.recordAsk(sessionId, { kind: "input" });
+  });
+}
+
 /** Ends the carried ask of each session that leaves the session list's running sessions. */
 function watchAskRoster(): () => void {
   let running = runningSessions(useInboxSessionsStore.getState().sessions);
@@ -141,7 +152,8 @@ function watchAskRoster(): () => void {
  *
  * A hook also folds into the session's carried permission ask, before that gate: the ask comes
  * only on this route, so it is kept while the host's activity speaks for the record. It ends
- * with the session: at its exit, or once its running session leaves the session list.
+ * with the session: at its exit, or once its running session leaves the session list. A person
+ * typing into the session's CLI answers it there.
  *
  * While mounted it also has the liveness poller probe every session whose agent
  * turn is open (`watchOpenTurns`), so a plain CLI tab gets the heartbeat too, and
@@ -159,6 +171,7 @@ export function useTerminalStatusEvents() {
     // Every terminal tab gets the dot floor for any installed agent running in it.
     const unwatchTabAgents = watchTerminalTabAgents();
     const unwatchAskRoster = watchAskRoster();
+    const unwatchAskInput = watchAskInput();
 
     group.track(
       listenScoped<TerminalStatusPayload>(
@@ -173,10 +186,12 @@ export function useTerminalStatusEvents() {
           if (hookEvent) {
             const ask =
               hookEvent === "PermissionRequest" ? asPermissionAsk(event.payload.ask) : null;
+            const cliSession = event.payload.cli_session;
             useAgentStateStore.getState().recordAsk(tab_session_id, {
               kind: "hook",
               event: hookEvent,
               ...(ask ? { ask } : {}),
+              ...(typeof cliSession === "string" && cliSession ? { cliSession } : {}),
             });
           }
           if (!admitsAgentUpdate(tab_session_id)) return;
@@ -268,6 +283,7 @@ export function useTerminalStatusEvents() {
       unwatchOpenTurns();
       unwatchTabAgents();
       unwatchAskRoster();
+      unwatchAskInput();
       group.dispose();
     };
   }, []);

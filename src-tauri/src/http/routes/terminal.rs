@@ -116,6 +116,9 @@ struct TerminalStatusEvent {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<Object>)]
     ask: Option<PermissionAsk>,
+    /// The CLI's own session id, when the hook carries one: the app binds a tab's asks to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli_session: Option<String>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -233,7 +236,8 @@ fn post_status<R: tauri::Runtime>(
         TerminalStatusAction::Update(hook) => {
             on_update();
             let ask = hook_ask(payload, hook, at_ms);
-            Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask))
+            let cli_session = payload.session_id.as_deref();
+            Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask, cli_session))
         }
     }
 }
@@ -241,17 +245,30 @@ fn post_status<R: tauri::Runtime>(
 /// The ask a mapped `PermissionRequest` carries, made by Claude Code's adapter; `None` for
 /// every other hook.
 fn hook_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<PermissionAsk> {
+    use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
     if hook.event != "PermissionRequest" {
         return None;
     }
-    let raw = serde_json::json!({
-        "hook_event_name": hook.event,
-        "agent_id": payload.agent_id,
-        "tool_name": payload.tool_name,
-        "tool_input": payload.tool_input,
-        "permission_suggestions": payload.permission_suggestions,
-    });
-    codesense_pty_core::agent_cli::claude::permission_ask(&raw, at_ms)
+    let hook = PermissionHook {
+        tool_name: payload.tool_name.as_deref(),
+        tool_input: payload.tool_input.as_ref(),
+        permission_suggestions: payload.permission_suggestions.as_ref(),
+    };
+    Some(permission_ask(hook, at_ms, matches_in_file))
+}
+
+/// The largest file a `replace_all` edit's matches are counted in.
+const MATCH_COUNT_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// How many times `needle` occurs in the regular file at `path`, as a `replace_all` edit would
+/// replace it; `None` for a file that is missing, not regular, past the bound or not text.
+fn matches_in_file(path: &str, needle: &str) -> Option<usize> {
+    let meta = Result::ok(std::fs::metadata(path))?;
+    if str::is_empty(needle) || !meta.is_file() || meta.len() > MATCH_COUNT_MAX_BYTES {
+        return None;
+    }
+    let text = Result::ok(std::fs::read_to_string(path))?;
+    Some(str::matches(&text, needle).count())
 }
 
 fn now_ms() -> u64 {
@@ -365,9 +382,11 @@ fn emit_hook_status<R: tauri::Runtime>(
     tab_session_id: &str,
     hook: ResolvedHook,
     ask: Option<PermissionAsk>,
+    cli_session: Option<&str>,
 ) -> &'static str {
     let mut event = terminal_status_event(tab_session_id, hook);
     event.ask = ask;
+    event.cli_session = cli_session.filter(|id| !str::is_empty(id)).map(str::to_owned);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             if let Err(e) = app.emit("terminal-status-update", &event) {
@@ -387,6 +406,7 @@ fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalSt
         status: hook.status.to_string(),
         hook_event: hook.event.to_string(),
         ask: None,
+        cli_session: None,
     }
 }
 
@@ -816,13 +836,13 @@ mod tests {
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         let before = seen.lock().unwrap().len();
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "latched", stop, None),
+            emit_hook_status(app.handle(), &ledger, "latched", stop, None, None),
             "suppressed"
         );
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
 
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "free", stop, None),
+            emit_hook_status(app.handle(), &ledger, "free", stop, None, None),
             "updated"
         );
         assert_eq!(
@@ -868,7 +888,7 @@ mod tests {
         if let TerminalStatusAction::Update(hook) =
             classify_terminal_status(session, is_live, &real_payload(event))
         {
-            emit_hook_status(app.handle(), ledger, session, hook, None);
+            emit_hook_status(app.handle(), ledger, session, hook, None, None);
         }
     }
 
@@ -1078,7 +1098,6 @@ mod tests {
                 "preview": {"kind": "command", "text": "touch created.txt", "cut": false, "lines": 1},
                 "choices": [
                     {"id": "allow-once", "label": "Allow once", "keys": "1"},
-                    {"id": "allow-session", "label": "Allow for this session", "keys": "2"},
                     {"id": "deny", "label": "No, tell it what to do", "keys": "\u{1b}"},
                 ],
                 "at_ms": 1_000,
@@ -1090,6 +1109,37 @@ mod tests {
         assert_eq!(edit["ask"]["preview"]["kind"], "diff");
         assert_eq!(edit["ask"]["preview"]["path"], "/tmp/claude-hook-capture/notes.txt");
         assert_eq!(edit["ask"]["preview"]["text"], "-hello\n+goodbye");
+        assert_eq!(edit["ask"]["choices"][1]["label"], "Allow edits for this session (accept edits)");
+    }
+
+    /// Every hook that names the CLI's own session carries it, so the app can bind the tab's
+    /// asks to it; one without it carries none.
+    #[test]
+    fn a_hook_carries_the_clis_own_session() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest-Edit.json");
+        post_raw(&app, &ledger, "shell-cli", true, raw);
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(event["cli_session"], "hook-capture-edit");
+        let mut bare: serde_json::Value = serde_json::from_str(raw).unwrap();
+        bare.as_object_mut().unwrap().remove("session_id");
+        post_raw(&app, &ledger, "shell-cli", true, &bare.to_string());
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert!(event.get("cli_session").is_none());
+    }
+
+    /// A `replace_all` edit's matches are counted in a regular file only, within the bound.
+    #[test]
+    fn matches_are_counted_in_a_regular_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "ab ab ab").unwrap();
+        let path = file.to_str().unwrap();
+        assert_eq!(matches_in_file(path, "ab"), Some(3));
+        assert_eq!(matches_in_file(path, ""), None, "an empty needle");
+        assert_eq!(matches_in_file(dir.path().to_str().unwrap(), "ab"), None, "a directory");
+        assert_eq!(matches_in_file(&format!("{path}.gone"), "ab"), None, "a missing file");
     }
 
     /// Only a `PermissionRequest` carries an ask: every other hook's event is as before, even

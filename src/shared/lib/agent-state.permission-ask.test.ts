@@ -3,8 +3,13 @@
  * The ask a `PermissionRequest` carries is kept beside the session's agent record for as long as
  * that approval is open, and goes with it: the hooks that clear the record's approval
  * (`hookClearsPermission`) clear the ask, a sibling `PreToolUse` doesn't, an `ask_user` over it
- * (no hook) leaves it, and the session's end ends it. The entry keeps the last cleared ask and
- * what cleared it, for the card's resolved line.
+ * (no hook) leaves it, and the session's end ends it. The person's own input to its CLI answers
+ * it there; a card's answer answers it here, and that answer's failed write opens it again. The
+ * entry keeps the last cleared ask and what cleared it, for the card's resolved line.
+ *
+ * An ask that can be a forged hook covering the real prompt is held, answered only in its CLI:
+ * one that comes while another is open with nothing between that answered it, and one naming a
+ * CLI session other than the one the tab's hooks named.
  */
 import { describe, expect, it } from "vitest";
 
@@ -27,10 +32,15 @@ const ASK: PermissionAsk = {
   at_ms: 1_000,
 };
 
-const hook = (event: ClaudeHookEvent, ask?: PermissionAsk): CarriedAskInput => ({
+const hook = (
+  event: ClaudeHookEvent,
+  ask?: PermissionAsk,
+  cliSession?: string,
+): CarriedAskInput => ({
   kind: "hook",
   event,
   ...(ask ? { ask } : {}),
+  ...(cliSession ? { cliSession } : {}),
 });
 
 function run(...inputs: CarriedAskInput[]): CarriedAsk | undefined {
@@ -66,12 +76,27 @@ describe("the carried permission ask", () => {
     });
   });
 
-  it("is replaced by a later PermissionRequest's, the earlier one cleared by it", () => {
+  it("is replaced by a later PermissionRequest's that is held, answered only in its CLI", () => {
     const next = { ...ASK, tool: "Edit", at_ms: 2_000 };
     expect(run(...asked(), hook("PermissionRequest", next))).toEqual({
       ask: next,
+      held: "replaced",
       cleared: { ask: ASK, by: "PermissionRequest", atMs: 13 },
     });
+    const third = { ...ASK, at_ms: 3_000 };
+    expect(
+      run(...asked(), hook("PermissionRequest", next), hook("PermissionRequest", third)),
+    ).toMatchObject({ ask: third, held: "replaced" });
+  });
+
+  it("is not held once something answered the one before", () => {
+    const next = { ...ASK, at_ms: 2_000 };
+    for (const between of [hook("PostToolUse"), { kind: "input" } as const]) {
+      expect(run(...asked(), between, hook("PermissionRequest", next))).not.toHaveProperty("held");
+    }
+    expect(
+      run(...asked(), { kind: "answered", askAt: ASK.at_ms }, hook("PermissionRequest", next)),
+    ).not.toHaveProperty("held");
   });
 
   it("keeps the last cleared ask once a new one opens", () => {
@@ -92,10 +117,101 @@ describe("the carried permission ask", () => {
     expect(advanceCarriedAsk(cleared, { kind: "exit" }, 30)).toBe(cleared);
   });
 
+  it("binds to the CLI session its tab's first hook names, and holds an ask naming another", () => {
+    const named = run(hook("UserPromptSubmit", undefined, "cli-a"));
+    expect(named).toEqual({ cliSession: "cli-a" });
+    expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK, "cli-a"), 20)).toEqual({
+      ask: ASK,
+      cliSession: "cli-a",
+    });
+    expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK, "cli-b"), 20)).toEqual({
+      ask: ASK,
+      held: "other-session",
+      cliSession: "cli-a",
+    });
+    expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK), 20), "names none").toEqual({
+      ask: ASK,
+      cliSession: "cli-a",
+    });
+    expect(advanceCarriedAsk(named, hook("Stop", undefined, "cli-b"), 20), "not relearned").toBe(
+      named,
+    );
+  });
+
+  it("learns a new CLI session only after the person types into its tab", () => {
+    const typed = run(hook("UserPromptSubmit", undefined, "cli-a"), { kind: "input" });
+    expect(typed).toEqual({ cliSession: "cli-a", relearn: true });
+    const cleared = advanceCarriedAsk(typed, hook("UserPromptSubmit", undefined, "cli-b"), 20);
+    expect(cleared).toEqual({ cliSession: "cli-b" });
+    expect(advanceCarriedAsk(cleared, hook("PermissionRequest", ASK, "cli-b"), 30)).toEqual({
+      ask: ASK,
+      cliSession: "cli-b",
+    });
+  });
+
+  it("is answered in its CLI by the person's own input there", () => {
+    expect(run(...asked(), { kind: "input" })).toEqual({
+      cleared: { ask: ASK, by: "input", atMs: 13 },
+      relearn: true,
+    });
+    expect(run({ kind: "input" }), "a session that never hooked").toBeUndefined();
+  });
+
+  it("is answered here by its card, and opens again when that answer's write fails", () => {
+    const answered = run(...asked(), { kind: "answered", askAt: ASK.at_ms });
+    expect(answered).toEqual({ cleared: { ask: ASK, by: "here", atMs: 13 } });
+    expect(advanceCarriedAsk(answered, { kind: "answer-failed", askAt: ASK.at_ms }, 20)).toEqual({
+      ask: ASK,
+    });
+    const stale = run(...asked());
+    expect(advanceCarriedAsk(stale, { kind: "answered", askAt: 999 }, 20), "another ask").toBe(
+      stale,
+    );
+  });
+
+  it("stays answered when a failed write comes after something else moved it on", () => {
+    const next = { ...ASK, at_ms: 2_000 };
+    const moved = run(
+      ...asked(),
+      { kind: "answered", askAt: ASK.at_ms },
+      hook("PermissionRequest", next),
+    );
+    expect(advanceCarriedAsk(moved, { kind: "answer-failed", askAt: ASK.at_ms }, 30)).toBe(moved);
+    const cleared = run(...asked(), hook("PostToolUse"));
+    expect(advanceCarriedAsk(cleared, { kind: "answer-failed", askAt: ASK.at_ms }, 30)).toBe(
+      cleared,
+    );
+  });
+
   it("parses only the carried shape", () => {
     expect(asPermissionAsk(JSON.parse(JSON.stringify(ASK)))).toEqual(ASK);
     expect(asPermissionAsk({ ...ASK, preview: { ...ASK.preview, kind: "html" } })).toBeNull();
     expect(asPermissionAsk({ ...ASK, choices: [{ id: "x" }] })).toBeNull();
     expect(asPermissionAsk(null)).toBeNull();
+  });
+
+  it("writes the app's own keys for each choice, never the event's", () => {
+    const carried = (choices: unknown[]) => asPermissionAsk({ ...ASK, choices })?.choices;
+    const allow = { id: "allow-once", label: "Allow once", keys: "1" };
+    expect(carried([allow, { id: "allow-suggested", label: "x", keys: "2" }])).toEqual([
+      allow,
+      { id: "allow-suggested", label: "x", keys: "2" },
+    ]);
+    expect(carried([{ ...allow, keys: "rm -rf ~\r" }]), "keys the table doesn't give").toEqual([]);
+    expect(carried([{ id: "run", label: "Run", keys: "1" }]), "an id it doesn't know").toEqual([]);
+    expect(carried([{ id: "toString", label: "x", keys: "1" }]), "not an own key").toEqual([]);
+  });
+
+  it("keeps a whole-file write and a replace-all edit's count", () => {
+    const preview = { ...ASK.preview, kind: "diff", path: "/a" };
+    expect(
+      asPermissionAsk({ ...ASK, preview: { ...preview, whole_file: true } })?.preview,
+    ).toMatchObject({ whole_file: true });
+    expect(
+      asPermissionAsk({ ...ASK, preview: { ...preview, replace_all: true, matches: 4 } })?.preview,
+    ).toMatchObject({ replace_all: true, matches: 4 });
+    expect(
+      asPermissionAsk({ ...ASK, preview: { ...preview, replace_all: true, matches: -1 } })?.preview,
+    ).not.toHaveProperty("matches");
   });
 });

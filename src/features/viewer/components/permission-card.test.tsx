@@ -2,27 +2,35 @@
 /**
  * The permission card and an agent cell's stack of them: the runtime's own choices behind the
  * peek, one keystroke per choice written to the asking agent's PTY and none for an ask that
- * already cleared, the cell's asks oldest first with "+N more", and a card that clears resolving
- * in place with what its clearing says. With the tiles flag off nothing mounts.
+ * already cleared or held, the cell's asks oldest first with "+N more", a card that clears
+ * resolving in place with what its clearing says (the person's input to its CLI included), and a
+ * failed write showing the card live again. With the tiles flag off nothing mounts.
  */
 import { act, cleanup, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SessionListRow } from "@/tauri/commands";
 
-const h = vi.hoisted(() => ({ tiles: true, writes: [] as [string, string][] }));
+const h = vi.hoisted(() => ({
+  tiles: true,
+  writes: [] as [string, string][],
+  // When set, the next write waits on this and rejects with it.
+  failWrite: null as Promise<never> | null,
+}));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
   getTilesEnabled: vi.fn(async () => h.tiles),
   writePty: vi.fn(async (sessionId: string, data: string) => {
     h.writes.push([sessionId, data]);
+    if (h.failWrite) await h.failWrite;
   }),
 }));
 
 import asks from "@/features/inbox/lib/fixtures/permission-asks.json";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import type { ClaudeHookEvent } from "@/shared/lib/agent-state";
+import type { AskHeld, ClaudeHookEvent } from "@/shared/lib/agent-state";
 import type { PermissionAsk } from "@/shared/lib/permission-ask";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -56,12 +64,25 @@ function cell(keys: string[], active: string) {
   useTileCellTabs.setState({ byTeam: { [TEAM]: new Map([["cell-1", { keys, active }]]) } });
 }
 
-function hook(sessionId: string, event: ClaudeHookEvent, ask?: PermissionAsk) {
+function hook(sessionId: string, event: ClaudeHookEvent, ask?: PermissionAsk, cliSession?: string) {
   act(() =>
-    useAgentStateStore
-      .getState()
-      .recordAsk(sessionId, { kind: "hook", event, ...(ask ? { ask } : {}) }),
+    useAgentStateStore.getState().recordAsk(sessionId, {
+      kind: "hook",
+      event,
+      ...(ask ? { ask } : {}),
+      ...(cliSession ? { cliSession } : {}),
+    }),
   );
+}
+
+/** A write that fails when `fail` is called. */
+function failingWrite(): () => Promise<void> {
+  let fail = () => {};
+  h.failWrite = new Promise<never>((_, reject) => {
+    fail = () => reject(new Error("the PTY is gone"));
+  });
+  h.failWrite.catch(() => {});
+  return () => act(async () => fail());
 }
 
 function Slot({ tileKey }: { tileKey: string }) {
@@ -75,6 +96,7 @@ afterEach(cleanup);
 beforeEach(() => {
   h.tiles = true;
   h.writes = [];
+  h.failWrite = null;
   resetTilesEnabledForTests();
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
@@ -108,7 +130,7 @@ describe("the permission card", () => {
     const buttons = screen.getAllByRole("button").map((b) => b.textContent);
     expect(buttons).toEqual([
       "Allow once",
-      "Allow for this session",
+      "Allow edits for this session (accept edits)",
       "No, tell it what to do",
       "Open its CLI",
     ]);
@@ -147,9 +169,45 @@ describe("the permission card", () => {
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
   });
 
-  it("says a command was cut", () => {
-    card({ ...bashAt, preview: { ...bashAt.preview, text: "x".repeat(401) } });
-    expect(screen.getByText("Cut at 400 characters")).toBeTruthy();
+  it.each([
+    ["Cut at 400 characters", "x".repeat(401)],
+    ["Cut at 4 lines", "a\nb\nc\nd\ne"],
+  ])("says a command was cut and why: %s", (note, text) => {
+    card({ ...bashAt, preview: { ...bashAt.preview, text } });
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
+  });
+
+  it("shows hidden characters escaped and offers only Open its CLI", () => {
+    card({ ...bashAt, preview: { ...bashAt.preview, text: "rm -rf /tmp/x\u202e" } });
+    expect(screen.getByRole("region").textContent).toContain("rm -rf /tmp/x[U+202E]");
+    expect(screen.getByText(/Hidden characters are shown as/)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
+  });
+
+  it.each<[string, Partial<PermissionAsk["preview"]>, string]>([
+    ["a Write", { whole_file: true }, "Writes the whole file"],
+    ["a replace-all edit", { replace_all: true, matches: 3 }, "Replaces all 3 matches"],
+    ["a replace-all edit of one match", { replace_all: true, matches: 1 }, "Replaces 1 match"],
+    ["a replace-all edit of an unread file", { replace_all: true }, "Replaces every match"],
+  ])("says what %s does beyond its diff", (_name, extra, note) => {
+    card({ ...editAt, preview: { ...editAt.preview, ...extra } });
+    expect(screen.getByText(note)).toBeTruthy();
+  });
+
+  it.each<[NonNullable<AskHeld>, RegExp]>([
+    ["replaced", /Another ask came before the last was answered/],
+    ["other-session", /names a CLI session other than this tab's/],
+  ])("offers only Open its CLI for an ask held as %s, saying why", (held, note) => {
+    render(
+      <AskCard
+        entry={{ name: "design", ask: editAt, held }}
+        onAnswer={() => {}}
+        onOpenCli={() => {}}
+      />,
+    );
+    expect(screen.getByText(note)).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual(["Open its CLI"]);
   });
 });
 
@@ -227,6 +285,100 @@ describe("an agent cell's permission stack", () => {
       new RegExp(`^design asked to edit notes\\.txt\\. ${outcome} · \\d\\d:\\d\\d$`),
     );
     expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("holds a second ask that came with nothing clearing the first, writing nothing", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    hook("sid-design", "PermissionRequest", { ...bashAt, at_ms: at(3) });
+    const [card] = screen.getAllByTestId("permission-card");
+    expect(card.textContent).toMatch(/Another ask came before the last was answered/);
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    expect(h.writes).toEqual([]);
+  });
+
+  it("holds an ask that names another CLI session than the tab's", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "UserPromptSubmit", undefined, "cli-a");
+    hook("sid-design", "PermissionRequest", editAt, "cli-b");
+    expect(screen.getByTestId("permission-card").textContent).toMatch(
+      /names a CLI session other than this tab's/,
+    );
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  });
+
+  it("resolves an ask the person answers in its CLI, with no buttons", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    act(() => useAgentStateStore.getState().recordAsk("sid-design", { kind: "input" }));
+    expect(screen.queryByTestId("permission-card")).toBeNull();
+    expect(screen.getByTestId("permission-resolved").textContent).toMatch(
+      /^design asked to edit notes\.txt\. Answered in its CLI · \d\d:\d\d$/,
+    );
+    expect(screen.queryAllByRole("button")).toEqual([]);
+  });
+
+  it("shows the card live again when its answer fails to write", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    const fail = failingWrite();
+    await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    expect(screen.getByTestId("permission-resolved").textContent).toMatch(/Answered here/);
+    await fail();
+    expect(screen.queryByTestId("permission-resolved")).toBeNull();
+    expect(screen.getByRole("button", { name: "Allow once" })).toBeTruthy();
+  });
+
+  it("says it couldn't answer when the failed ask can't show live again", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    const fail = failingWrite();
+    await userEvent.click(screen.getByRole("button", { name: "Allow once" }));
+    hook("sid-design", "PermissionRequest", { ...bashAt, at_ms: at(3) });
+    await fail();
+    expect(screen.getByTestId("permission-resolved").textContent).toMatch(
+      /^design asked to edit notes\.txt\. Couldn't answer — open its CLI · \d\d:\d\d Open its CLI$/,
+    );
+    h.failWrite = null;
+    await userEvent.click(
+      screen
+        .getAllByRole("button", { name: "Open its CLI" })
+        .find((b) => !b.closest("[role=group]"))!,
+    );
+    expect(storedAgentTileView(DESIGN)).toBe("cli");
+  });
+
+  it("re-renders no other cell's stack slot for an ask in this one", async () => {
+    useTileCellTabs.setState({
+      byTeam: {
+        [TEAM]: new Map([
+          ["cell-1", { keys: [LEAD, DESIGN], active: LEAD }],
+          ["cell-2", { keys: [UX], active: UX }],
+        ]),
+      },
+    });
+    const renders = { here: 0, there: 0 };
+    render(
+      <>
+        <Profiler id="here" onRender={() => renders.here++}>
+          <Slot tileKey={LEAD} />
+        </Profiler>
+        <Profiler id="there" onRender={() => renders.there++}>
+          <Slot tileKey={UX} />
+        </Profiler>
+      </>,
+    );
+    await flagRead();
+    const before = { ...renders };
+    hook("sid-design", "PermissionRequest", editAt);
+    hook("sid-design", "PostToolUse");
+    expect(renders.here).toBeGreaterThan(before.here);
+    expect(renders.there).toBe(before.there);
   });
 
   it("drops the card of an agent that exits, with no line", async () => {

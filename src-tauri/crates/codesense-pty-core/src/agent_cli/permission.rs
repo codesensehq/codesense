@@ -47,6 +47,16 @@ pub struct AskPreview {
     pub path: Option<String>,
     /// How many lines the whole preview has, before any cut.
     pub lines: usize,
+    /// The change writes the whole file, so a diff of only `+` lines may replace one that
+    /// exists.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub whole_file: bool,
+    /// The edit replaces every match of its old text, not one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub replace_all: bool,
+    /// With `replace_all`: how many matches the file holds now, when it could be read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub matches: Option<usize>,
 }
 
 impl AskPreview {
@@ -57,6 +67,9 @@ impl AskPreview {
             cut: false,
             path: None,
             lines: 0,
+            whole_file: false,
+            replace_all: false,
+            matches: None,
         }
     }
 
@@ -73,6 +86,9 @@ impl AskPreview {
             cut,
             path,
             lines: text.lines().count(),
+            whole_file: false,
+            replace_all: false,
+            matches: None,
         }
     }
 }

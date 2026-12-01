@@ -17,6 +17,7 @@ import { useTerminalStatusEvents } from "@/shared/hooks/use-terminal-status-even
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { notePersonInput } from "@/shared/terminal/person-input";
 import type { ActivitySnapshot, SessionListRow } from "@/tauri/commands";
 import { TERMINAL_AI_STATUSES, TERMINAL_WIRE_STATUSES } from "@/shared/lib/terminal-ai-status";
 
@@ -146,6 +147,37 @@ describe("the ask a PermissionRequest carries", () => {
     expect(entry()).toEqual({ ask });
     hook("PostToolUse");
     expect(entry()).toEqual({ cleared: { ask, by: "PostToolUse", atMs: expect.any(Number) } });
+  });
+
+  it("binds the CLI session a hook names, and holds an ask naming another", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("UserPromptSubmit", { cli_session: "cli-a" });
+    expect(entry()).toEqual({ cliSession: "cli-a" });
+    hook("PermissionRequest", { ask, cli_session: "cli-b" });
+    expect(entry()).toEqual({ ask, held: "other-session", cliSession: "cli-a" });
+  });
+
+  it("answers the open ask in its CLI when the person types there, not on a terminal report", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    notePersonInput("ask-1", "\x1b[I");
+    notePersonInput("ask-1", "\x1b[12;40R");
+    expect(entry()?.ask).toEqual(ask);
+    notePersonInput("other", "1");
+    expect(entry()?.ask).toEqual(ask);
+    notePersonInput("ask-1", "1");
+    expect(entry()).toEqual({
+      cleared: { ask, by: "input", atMs: expect.any(Number) },
+      relearn: true,
+    });
+  });
+
+  it("stops watching the person's input once unmounted", () => {
+    const view = renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    view.unmount();
+    notePersonInput("ask-1", "1");
+    expect(entry()?.ask).toEqual(ask);
   });
 
   it("drops an off-shape ask, and one on any other hook", () => {

@@ -31,7 +31,7 @@
   },
   "answers": [
     { "id": "allow-once", "keys": "1", "hooks_after": ["PostToolUse", "Stop"] },
-    { "id": "allow-session", "keys": "2", "hooks_after": ["PostToolUse", "Stop"] },
+    { "id": "allow-suggested", "keys": "2", "hooks_after": ["PostToolUse", "Stop"] },
     { "id": "deny", "keys": "\u001b", "hooks_after": [] }
   ]
 }

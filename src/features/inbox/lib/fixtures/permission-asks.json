@@ -6,7 +6,6 @@
     "preview": { "kind": "command", "text": "touch created.txt", "cut": false, "lines": 1 },
     "choices": [
       { "id": "allow-once", "label": "Allow once", "keys": "1" },
-      { "id": "allow-session", "label": "Allow for this session", "keys": "2" },
       { "id": "deny", "label": "No, tell it what to do", "keys": "\u001b" }
     ],
     "at_ms": 1000
@@ -23,7 +22,11 @@
     },
     "choices": [
       { "id": "allow-once", "label": "Allow once", "keys": "1" },
-      { "id": "allow-session", "label": "Allow for this session", "keys": "2" },
+      {
+        "id": "allow-suggested",
+        "label": "Allow edits for this session (accept edits)",
+        "keys": "2"
+      },
       { "id": "deny", "label": "No, tell it what to do", "keys": "\u001b" }
     ],
     "at_ms": 1000
