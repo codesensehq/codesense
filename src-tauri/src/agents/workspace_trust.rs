@@ -787,8 +787,8 @@ mod tests {
 
     #[test]
     fn ac4_right_file_env_claude_config_dir() {
-        // Serialize env mutation against other tests that touch env.
-        let _lock = env_mutex().lock().unwrap();
+        // Serialize env mutation against other tests that touch env (the crate-wide lock).
+        let _lock = crate::content_engine::test_support::env_guard();
         let tmp = tempfile::tempdir().unwrap();
         with_env(
             &[("CLAUDE_CONFIG_DIR", Some(tmp.path().to_str().unwrap()))],
@@ -801,7 +801,7 @@ mod tests {
 
     #[test]
     fn ac4_right_file_home_fallback() {
-        let _lock = env_mutex().lock().unwrap();
+        let _lock = crate::content_engine::test_support::env_guard();
         let tmp = tempfile::tempdir().unwrap();
         with_env(
             &[
@@ -1268,11 +1268,6 @@ mod tests {
         let mut args = vec!["--".to_string(), "x".to_string()];
         splice_trust_flags(&mut args, Vec::new());
         assert_eq!(args, ["--", "x"]);
-    }
-
-    fn env_mutex() -> &'static std::sync::Mutex<()> {
-        static M: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
-        M.get_or_init(|| std::sync::Mutex::new(()))
     }
 
     fn with_env<F: FnOnce()>(pairs: &[(&str, Option<&str>)], f: F) {

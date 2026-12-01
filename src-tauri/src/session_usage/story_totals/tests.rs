@@ -565,6 +565,20 @@ fn cpu() -> Duration {
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "measures this Mac's own data; run by hand at the gate"]
 async fn measure_a_stories_read_before_and_after() {
+    // Holds the env lock while HOME points at the temporary home, and gives HOME back on drop.
+    struct HomeBack(Option<std::ffi::OsString>, std::sync::MutexGuard<'static, ()>);
+    impl Drop for HomeBack {
+        fn drop(&mut self) {
+            match Option::take(&mut self.0) {
+                Some(home) => std::env::set_var("HOME", home),
+                None => std::env::remove_var("HOME"),
+            }
+        }
+    }
+    let _home = HomeBack(
+        std::env::var_os("HOME"),
+        crate::content_engine::test_support::env_guard(),
+    );
     let real = crate::commands::paths::codesense_home_dir().unwrap();
     let all: Vec<String> = std::fs::read_to_string(std::env::var("STORY_TOTALS_IDS").unwrap())
         .unwrap()
