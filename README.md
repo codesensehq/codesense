@@ -71,7 +71,9 @@ identity and your own updater signing key; none are included here.
 this OS (git-ai on macOS and Linux; starship on Linux), each from its pin in
 `src-tauri/pins/`, over HTTPS, with no GitHub login, and refuses each unless its
 SHA-256 matches its pin. `bash scripts/fetch-bundled.sh --dry-run` prints the URLs
-it would fetch. If a step
+it would fetch. Every Tauri build and dev run first runs it with `--if-missing`,
+which fetches only what is missing and warns, keeping the file, when a binary there
+doesn't match its pin; run it without the flag to replace that binary. If a step
 fails on a clean checkout, please open an issue.
 
 A build from source uses the `internal` update channel by default and leaves out
