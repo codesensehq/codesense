@@ -14,6 +14,7 @@
 //! [`CoordSpace::native`] picks one at runtime, so both arms compile and test on every OS.
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 use super::label::MAIN_LABEL;
 use super::persist;
@@ -44,6 +45,20 @@ const NEW_WINDOW_MIN: LogicalSize<f64> = LogicalSize {
     height: 480.0,
 };
 
+/// The fields a newer build wrote that this one does not read, written back as they were. They
+/// never make two placements or keys differ.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Extras(pub Map<String, Value>);
+
+impl PartialEq for Extras {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Extras {}
+
 /// A monitor as tauri reports it: its name (absent for some displays), physical size and
 /// physical position. Saved with each placement and matched at the next launch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +67,8 @@ pub struct MonitorKey {
     pub name: Option<String>,
     pub size: PhysicalSize<u32>,
     pub position: PhysicalPosition<i32>,
+    #[serde(flatten)]
+    pub extras: Extras,
 }
 
 /// A window's saved place. `x, y` is the outer top-left relative to the monitor's work area and
@@ -65,6 +82,8 @@ pub struct Placement {
     pub width: f64,
     pub height: f64,
     pub maximized: bool,
+    #[serde(flatten)]
+    pub extras: Extras,
 }
 
 /// A monitor as placement reads it, built from tauri's `Monitor` by [`read_monitors`] (or by
@@ -85,6 +104,7 @@ impl MonitorInfo {
             name: Option::clone(&self.name),
             size: self.size,
             position: self.position,
+            extras: Extras::default(),
         }
     }
 
@@ -403,6 +423,7 @@ pub fn to_placement(
         width: size.width.round(),
         height: size.height.round(),
         maximized: false,
+        extras: Extras::default(),
     })
 }
 
@@ -655,6 +676,7 @@ pub(crate) mod fixtures {
             width,
             height,
             maximized,
+            extras: Extras::default(),
         }
     }
 }

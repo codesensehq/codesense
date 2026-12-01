@@ -4463,9 +4463,15 @@ mod geometry {
     fn a_rewrite_keeps_placement_and_main_placement() {
         let sink = Fake::new("A");
         let mut window = section(&[("pane-1", None, &[tab("a.md")])], &[]);
-        window["windows"][0]["placement"] = serde_json::to_value(at(8.0)).unwrap();
+        let mut placement = serde_json::to_value(at(8.0)).unwrap();
+        // A newer build's fields inside a placement and its monitor key.
+        placement["space"] = serde_json::json!(4);
+        placement["monitorKey"]["displayId"] = serde_json::json!("d-1");
+        window["windows"][0]["placement"] = placement.clone();
         let mut file = file_of(0, serde_json::json!({ "A": window }));
-        file["mainPlacement"] = serde_json::to_value(saved(&a(), 1.0, 2.0, 900.0, 600.0, true)).unwrap();
+        let mut main = serde_json::to_value(saved(&a(), 1.0, 2.0, 900.0, 600.0, true)).unwrap();
+        main["monitorKey"]["displayId"] = serde_json::json!("d-0");
+        file["mainPlacement"] = main.clone();
         sink.put_file(&file);
         // An older build's reader keeps both through its extras; this one reads them.
         let parsed: WindowsFile = serde_json::from_value(file.clone()).unwrap();
@@ -4473,8 +4479,10 @@ mod geometry {
         let (reg, _) = reg(&sink, &[("pane-1", None, &[tab("a.md")])]);
         quit_write(&reg);
         let after = sink.file();
-        assert_eq!(placement_in(&after, "A", "pane-1"), Some(at(8.0)));
+        assert_eq!(placement_in(&after, "A", "pane-1"), Some(at(8.0)), "extras never differ");
         assert_eq!(main_placement(&after), Some(saved(&a(), 1.0, 2.0, 900.0, 600.0, true)));
+        assert_eq!(after["profiles"]["A"]["windows"][0]["placement"], placement);
+        assert_eq!(after["mainPlacement"], main);
     }
 
     #[test]
