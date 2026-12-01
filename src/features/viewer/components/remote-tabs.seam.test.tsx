@@ -467,7 +467,7 @@ describe("remote terminals are ordinary tabs", () => {
         renderApp();
         const cell = screen.getByTestId("terminal-grid-cell-local-1");
         await act(async () => {
-          const pending = routeToAttention({ sessionId: "remote-shell-1", kind: "finished" }, {
+          const pending = routeToAttention({ sessionId: "remote-shell-1", kind: "permission" }, {
             bringWindowForward: async () => {},
           } as Parameters<typeof routeToAttention>[1]);
           await Promise.resolve();
@@ -494,7 +494,7 @@ describe("remote terminals are ordinary tabs", () => {
       await settle();
       const caption = screen.getByTestId("terminal-grid-caption-focus-remote-shell-1");
       await act(async () => {
-        const pending = routeToAttention({ sessionId: "remote-shell-1", kind: "finished" }, {
+        const pending = routeToAttention({ sessionId: "remote-shell-1", kind: "permission" }, {
           bringWindowForward: async () => {},
         } as Parameters<typeof routeToAttention>[1]);
         await Promise.resolve();

@@ -43,7 +43,7 @@ export interface NeedsYouState extends DotSources {
 }
 
 /** Historical outcomes remain stored but no longer own current turn details. */
-export function selectEffectiveManagedOutcome(
+function selectEffectiveManagedOutcome(
   state: Pick<NeedsYouState, "crashes" | "outcomes">,
   sessionId: string,
 ): ManagedSessionState | undefined {
