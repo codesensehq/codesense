@@ -725,6 +725,32 @@ mod tests {
         }
     }
 
+    /// An approval names the tool it asks for (`PermissionRequest` has no tool-use id), so
+    /// the frontend can tell an `ask_user` call's own approval from a sibling's. No other
+    /// hook carries it, so the turn sequences' wire events are unchanged.
+    #[test]
+    fn a_permission_request_carries_its_tool_name_and_no_other_hook_does() {
+        let event = |name: &str| {
+            let payload = real_payload(name);
+            let TerminalStatusAction::Update(hook) =
+                classify_terminal_status("shell-abc-123", true, &payload)
+            else {
+                panic!("{name} must update");
+            };
+            serde_json::to_value(terminal_status_event(
+                "shell-abc-123",
+                hook,
+                hook_tool_name(&payload, hook),
+            ))
+            .unwrap()
+        };
+        assert_eq!(real_payload("PermissionRequest").tool_name.as_deref(), Some("Bash"));
+        assert_eq!(event("PermissionRequest")["tool_name"], "Bash");
+        for other in ["PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit"] {
+            assert!(event(other).get("tool_name").is_none(), "{other}");
+        }
+    }
+
     /// The route's emit path under a latch or a hold: `"suppressed"`, nothing on
     /// the wire; an unguarded session's hook goes out with its `hook_event`.
     #[test]

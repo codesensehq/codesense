@@ -62,6 +62,23 @@ const records = {
     3,
   ),
   approvalThenAsk,
+  // The ask_user tool's own approval, then the ask it raised.
+  ownApprovalThenAsk: advanceSessionAgent(
+    advanceSessionAgent(
+      thinking,
+      {
+        tier: 1,
+        signal: {
+          kind: "claude-hook",
+          event: "PermissionRequest",
+          tool: "mcp__codesense__ask_user",
+        },
+      },
+      2,
+    ),
+    { tier: 1, signal: { kind: "ask-user" } },
+    3,
+  ),
   // The ask closed (ask-resolved) while the approval stayed open.
   approvalAfterAsk: advanceSessionAgent(
     approvalThenAsk,
@@ -277,6 +294,15 @@ describe("selectCliNeedsYouKind — what the CLI itself is waiting on", () => {
     });
     expect(selectNeedsYouKind(both, "approvalThenAsk")).toBe("question");
     expect(selectCliNeedsYouKind(both, "approvalThenAsk")).toBe("permission");
+  });
+
+  it("an ask_user's own hook approval is not a CLI permission prompt", () => {
+    const ask = state({
+      pendingAsks: { q: { sessionId: "ownApprovalThenAsk" } },
+      crashes: { bySession: records },
+    });
+    expect(selectNeedsYouKind(ask, "ownApprovalThenAsk")).toBe("question");
+    expect(selectCliNeedsYouKind(ask, "ownApprovalThenAsk")).toBeNull();
   });
 
   it("the approval's needs-you holds after the ask closes", () => {
