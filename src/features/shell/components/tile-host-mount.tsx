@@ -44,9 +44,15 @@ import {
   type ReactNode,
 } from "react";
 
-import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-viewer";
+import {
+  HtmlViewer,
+  type DocBadge,
+  type FrameShortcutHandler,
+} from "@/features/dashboard/components/html-viewer";
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
+import { FileTileEditor } from "@/features/viewer/components/file-tile-editor";
+import { FileTilePanels } from "@/features/viewer/components/file-tile-panels";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
@@ -59,6 +65,10 @@ import {
 } from "@/features/viewer/components/workspace-terminal-panels";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
+import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
+import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
+import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
   TileFocusFrame,
   TileTabFrame,
@@ -69,9 +79,7 @@ import {
   tileGridWidth,
   useTileGridDrawn,
 } from "@/features/viewer/lib/tile-arrangement";
-import { join } from "@/shared/lib/path";
-import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
-import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { parseTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { setNavSolverFold } from "@/shared/stores/nav-solver-fold";
 import { useNotFound } from "@/shared/stores/not-found-store";
@@ -82,6 +90,7 @@ import {
   selectForegroundTileRoot,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
+import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
 import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
@@ -119,37 +128,43 @@ interface BodyKind {
 }
 
 const isHtml = (path: string) => /\.html?$/i.test(path);
-const isMarkdown = (path: string) => /\.(md|markdown)$/i.test(path);
 
-/** A doc's file and its team's content folder, on its own org's root, which no team or org
- *  switch changes; null until that root is known. */
-function useDocFile(tileKey: string) {
-  const { org, team, path } = docRef(tileKey)!;
-  const orgRoot = useOrgStore((s) => s.orgs.find((o) => o.slug === org)?.org_root ?? "");
-  if (!orgRoot) return null;
-  const teamRoot = pathToTeamContentDirSync(orgRoot, team);
-  return {
-    filePath: join(teamRoot, path),
-    teamContentPath: teamRoot,
-    teamKey: buildTeamKey(org, team),
-  };
-}
+/** ⌘F pressed inside an HTML file's frame docks find under its tile's bar, as it does outside. */
+const isFindKey = (key: KeyboardEventInit & { key: string }) =>
+  hasMod(key) && !key.shiftKey && !key.altKey && key.key.toLowerCase() === "f";
 
+/** An HTML file's frame in its tile. A click inside the frame focuses the tile through the host,
+ *  which hears the frame's focus as a message. */
 function DocBody({ tileKey, context }: { tileKey: string; context: TileBodyContext }) {
-  const file = useDocFile(tileKey);
+  const file = useTileDocFile(tileKey);
   const report = useContext(DocBadgeContext);
+  const onScreen = useContext(LeavesContext).teamKey;
+  const [frame, setFrame] = useState<HTMLIFrameElement | null>(null);
+  useFrameFocusesTile(frame, onScreen);
   const onBadge = useCallback(
     (badge: DocBadge | null) => report(tileKey, badge),
     [report, tileKey],
   );
+  const onFrameShortcut = useCallback<FrameShortcutHandler>(
+    (key) => {
+      if (!isFindKey(key)) return false;
+      setTileFilePanel(tileKey, "find", true);
+      return true;
+    },
+    [tileKey],
+  );
   if (!file) return null;
   return (
-    <DocFrame
-      filePath={file.filePath}
-      teamContentPath={file.teamContentPath}
-      context={context}
-      onBadge={onBadge}
-    />
+    <FileTilePanels tileKey={tileKey} file={file}>
+      <DocFrame
+        filePath={file.filePath}
+        teamContentPath={file.teamContentPath}
+        context={context}
+        onBadge={onBadge}
+        onFrameElement={setFrame}
+        onFrameShortcut={onFrameShortcut}
+      />
+    </FileTilePanels>
   );
 }
 
@@ -159,11 +174,15 @@ const DocFrame = memo(function DocFrame({
   teamContentPath,
   context,
   onBadge,
+  onFrameElement,
+  onFrameShortcut,
 }: {
   filePath: string;
   teamContentPath: string;
   context: TileBodyContext;
   onBadge(badge: DocBadge | null): void;
+  onFrameElement(element: HTMLIFrameElement | null): void;
+  onFrameShortcut: FrameShortcutHandler;
 }) {
   return (
     <ViewerPath filePath={filePath}>
@@ -175,6 +194,8 @@ const DocFrame = memo(function DocFrame({
         onPageStart={() => context.reportLoading(true)}
         onPageLoad={() => context.reportLoading(false)}
         onBadge={onBadge}
+        onFrameElement={onFrameElement}
+        onFrameShortcut={onFrameShortcut}
       />
     </ViewerPath>
   );
@@ -190,18 +211,28 @@ function ViewerPath({ filePath, children }: { filePath: string; children: ReactN
   );
 }
 
-/** A markdown file in its team's content, in the viewer an `.md` tab opens. */
+/** A markdown file in its team's content, in the viewer an `.md` tab opens, or in its editor
+ *  while the tile edits. A body that leaves takes its edit mode with it. Either doc body sits in
+ *  its tile's panels: the Metadata band and the relate picker its tab's ⋯ opens. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
-  const file = useDocFile(tileKey);
+  const file = useTileDocFile(tileKey);
+  const editing = useTileFileEditing(tileKey);
+  useEffect(() => () => setTileFileEditing(tileKey, false), [tileKey]);
   if (!file) return null;
   return (
-    <ViewerPath filePath={file.filePath}>
-      <StoryAwareMarkdown
-        hostTeamKey={file.teamKey}
-        filePath={file.filePath}
-        teamContentPath={file.teamContentPath}
-      />
-    </ViewerPath>
+    <FileTilePanels tileKey={tileKey} file={file}>
+      <ViewerPath filePath={file.filePath}>
+        {editing ? (
+          <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
+        ) : (
+          <StoryAwareMarkdown
+            hostTeamKey={file.teamKey}
+            filePath={file.filePath}
+            teamContentPath={file.teamContentPath}
+          />
+        )}
+      </ViewerPath>
+    </FileTilePanels>
   );
 }
 
@@ -236,7 +267,7 @@ function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: Tile
 const KINDS: readonly BodyKind[] = [
   { matches: (key) => isHtml(docRef(key)?.path ?? ""), Body: DocBody, skeleton: docSkeleton },
   {
-    matches: (key) => isMarkdown(docRef(key)?.path ?? ""),
+    matches: (key) => isMarkdownFile(docRef(key)?.path ?? ""),
     Body: MarkdownDocBody,
     skeleton: docSkeleton,
   },

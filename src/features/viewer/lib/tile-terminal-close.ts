@@ -33,6 +33,7 @@ import {
 } from "./cli-workspace/store/viewer-access";
 import { runningSessionOfAgentKey } from "./session-of-agent-key";
 import { askEndTileTerminals, endTileTerminals } from "./terminal-close";
+import { setTileFileDirty } from "./tile-dirty-guard";
 import { endingTileKeys, returnToTray } from "./tile-terminals";
 
 // A tile key names its terminal, so the check finds each shell's home itself: the close below
@@ -101,6 +102,8 @@ export async function closeTileTab(
       });
       if (emptied) getViewerState().closeForegroundTile(teamKey, cell, { gesture: "tab.close" });
     }
+    // Its edits were discarded at the ask: the mark goes now that the tab has left.
+    if (kind === "file") setTileFileDirty(key, false);
     if (kind === "shell") {
       try {
         await endTileTerminals(teamKey, [key]);

@@ -89,6 +89,7 @@ import { WorktreeSetupApprovalModal } from "../components/worktree-setup-approva
 import { NoLocalCloneModal } from "../components/no-local-clone-modal";
 import { QuickOpenDialog } from "../components/quick-open-dialog";
 import { handleQuickOpenFileSelect } from "../lib/quick-open-select";
+import { editFocusedFileTile, openFindInFocusedFileTile } from "../lib/tile-file-focus";
 import { openFileInTiles } from "../lib/tile-key-actions";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { useGesturePaneScope } from "@/shared/hooks/use-gesture-pane-scope";
@@ -658,6 +659,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
         // NOT a bare `.cm-editor`, so the READ-ONLY code viewer (focusable, no
         // search extension) still gets the viewer FindBar.
         if ((document.activeElement as HTMLElement | null)?.closest?.("[data-cm-search]")) return;
+        // Tiles on: a focused file tile docks find under its own bar, scoped to its file.
+        if (openFindInFocusedFileTile(teamKey)) return;
         setFindVisible(true);
       }
       // SW-EW-33: ⇧⌘K (open/switch workspace palette) moved to the shortcut
@@ -845,9 +848,16 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       filePath: string,
       options?: { openInNewTab?: boolean; hash?: string; keepLayout?: boolean },
     ) => {
-      // With tiles on, a person's open lands in the tiles; an anchor or an open they didn't ask
-      // for stays in the viewer.
-      if (!options?.hash && !options?.keepLayout && openFileInTiles(teamKey, filePath)) return;
+      // With tiles on, a person's open lands in the tiles, a preview as it is here; an anchor or
+      // an open they didn't ask for stays in the viewer.
+      if (
+        !options?.hash &&
+        !options?.keepLayout &&
+        openFileInTiles(teamKey, filePath, privateFiles.get(filePath), {
+          preview: !options?.openInNewTab,
+        })
+      )
+        return;
       const store = useViewerStore.getState();
       const fileSource = resolveFileSource(filePath, resolveContentSource(navRepoPath));
       const fileRepoPath =
@@ -863,7 +873,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       else if (fileOptions) store.openFilePreview(teamKey, fileRepoPath, filePath, fileOptions);
       else store.openFilePreview(teamKey, fileRepoPath, filePath);
     },
-    [navRepoPath, teamKey],
+    [navRepoPath, teamKey, privateFiles],
   );
 
   // SLW-FX-22: ⌘P forwarded from a focused HTML iframe (which swallows the
@@ -898,10 +908,10 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       // SW-FX-10: open-or-switch (pins a preview tab). Single-click
       // (`onFileSelect`) and meta-click (terminal) are unchanged; only
       // double-click routes here. With tiles on, it opens in the tiles.
-      if (openFileInTiles(teamKey, filePath)) return;
+      if (openFileInTiles(teamKey, filePath, privateFiles.get(filePath))) return;
       useViewerStore.getState().openFile(teamKey, navRepoPath, filePath);
     },
-    [navRepoPath, teamKey],
+    [navRepoPath, teamKey, privateFiles],
   );
 
   // NB-7 / AC-1: Stable PipelineStatusNav callback refs. Reading repo via
@@ -1323,6 +1333,8 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     if (!editFileRequest || editFileRequest.teamKey !== teamKey) return;
     if (editFileRequest.nonce === handledEditRequestNonceRef.current) return;
     handledEditRequestNonceRef.current = editFileRequest.nonce;
+    // Tiles on: a focused file tile edits its own file.
+    if (editFocusedFileTile(teamKey)) return;
     const entry = editEntryRef.current;
     if (entry.canEnter) entry.enter();
   }, [editFileRequest, teamKey]);
@@ -1901,7 +1913,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           // Logic lives in a store-slice-narrowed helper so the workspace
           // side-effect is unreachable from here by construction. With tiles on, it opens in
           // the tiles.
-          openFileInTiles(teamKey, fullPath) ||
+          openFileInTiles(teamKey, fullPath, privateFiles.get(fullPath)) ||
           handleQuickOpenFileSelect(useViewerStore.getState(), teamKey, navRepoPath, fullPath)
         }
         items={effectiveQuickOpenFiles.map((f) => ({

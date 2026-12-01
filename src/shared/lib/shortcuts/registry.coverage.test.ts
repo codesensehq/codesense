@@ -82,10 +82,11 @@ describe("SHORTCUT_ACTIONS", () => {
     // New tab in a tile: + 1 (viewer.new-tile-tab — ⌥⇧⌘N, the focused tile's + New tab menu).
     // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
     // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
+    // Open to the side: + 1 (viewer.open-to-the-side — ⌥⌘\, the nav's selected file).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(91);
+    expect(SHORTCUT_ACTIONS).toHaveLength(92);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
