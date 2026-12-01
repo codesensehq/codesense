@@ -81,6 +81,12 @@ describe("more than nine numbered items", () => {
     expect(stripSequence().slice(-2)).toEqual(["more:+2", "cli:CLI"]);
   });
 
+  it("names one folded item in the singular", () => {
+    seedStrip(ELEVEN.slice(0, 10));
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    expect(screen.getByRole("button", { name: "1 more open item" })).toHaveTextContent("+1");
+  });
+
   it("+2 is a menu button whose rows carry the story or shell icon, and Esc closes it", async () => {
     seedStrip(ELEVEN);
     render(<OpenWorkStrip teamKey={TEAM} />);

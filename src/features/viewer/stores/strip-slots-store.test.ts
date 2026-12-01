@@ -15,7 +15,7 @@ import {
 beforeEach(() => {
   flag.on = true;
   resetStripSlotsForTests();
-  useViewerStore.setState({ trayOrderByTeam: {} });
+  useViewerStore.setState({ trayOrderByTeam: {}, trayFullOrderByTeam: {} });
 });
 
 describe("the strip's slots", () => {
@@ -67,5 +67,25 @@ describe("publishing the slots to ⌘1…9", () => {
     flag.on = false;
     await publishStripOrder("t1", ["a"]);
     expect(useViewerStore.getState().trayOrderByTeam.t1).toBeUndefined();
+    expect(useViewerStore.getState().trayFullOrderByTeam.t1).toBeUndefined();
+  });
+
+  it("publishes the open items as the full order, so closing the active one shows its neighbour", async () => {
+    const ws = (id: string) => ({
+      id,
+      kind: "generic" as const,
+      cwd: `/${id}`,
+      status: "ready" as const,
+    });
+    useViewerStore.setState({
+      workspaces: { t1: [ws("a"), ws("b"), ws("c")] },
+      activeWorkspace: { t1: "b" },
+    });
+    await publishStripOrder("t1", syncStripSlots("t1", ["a", "c", "b"]));
+    expect(useViewerStore.getState().trayFullOrderByTeam.t1).toEqual(["a", "c", "b"]);
+    // "c" sits between "a" and "b" on the strip: closing it shows "b", its right-hand neighbour.
+    useViewerStore.setState({ activeWorkspace: { t1: "c" } });
+    useViewerStore.getState().closeWorkspace("t1", "c");
+    expect(useViewerStore.getState().activeWorkspace.t1).toBe("b");
   });
 });

@@ -22,15 +22,15 @@ Past nine numbered chips, the rest fold into a "+N" button before the CLI chip. 
 
 ## Marks
 
-A chip says, in words as well as with its dot:
+A chip shows its key, then its name, then its marks:
 
-- **needs you,** with the question mark, when something about its story waits on you. It is the same set the nav and the workspace header read, so the three always agree.
-- **busy,** while one of its agents is working.
-- **done,** once its story has merged.
+- **A question mark** when something about it waits on you; a screen reader says "needs you". It is the same set the nav and the workspace header read, so the three always agree.
+- **busy** while any of its agents is working.
+- **done** once its story has merged, even if it merges while the chip is showing.
 
 ## Closing a chip
 
-Hover a chip and click its ×, or focus it and press <kbd>Delete</kbd>. Closing a story's chip closes its tiles only: its agents keep running, and opening the story again brings its workspace back as you left it. Closing any other chip keeps its terminals running too.
+Click the × at a chip's end, or focus the chip and press <kbd>Delete</kbd>. Closing a story's chip closes its tiles only: its agents keep running, and opening the story again brings its workspace back as you left it. Closing any other chip keeps its terminals running too.
 
 ## From the keyboard
 

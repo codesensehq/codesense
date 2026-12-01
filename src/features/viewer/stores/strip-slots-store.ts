@@ -55,11 +55,17 @@ export function syncStripSlots(key: string, open: readonly string[]): StripSlots
 /**
  * Points ⌘1…9 at team `teamKey`'s slots, with tiles on. An empty slot is published as a present
  * but undefined entry, so ⌘N finds no workspace there and the slots after it keep their numbers.
+ * The open items in slot order, folded ones too, are the team's full order, which closing the
+ * active item reads to pick its neighbour.
  */
 export async function publishStripOrder(teamKey: string, slots: StripSlots): Promise<void> {
   if (!(await tilesEnabled())) return;
-  const order = slots.map((id) => id ?? undefined) as string[];
-  useViewerStore.getState().setTrayOrder(teamKey, order);
+  const store = useViewerStore.getState();
+  store.setTrayOrder(teamKey, slots.map((id) => id ?? undefined) as string[]);
+  store.setTrayFullOrder(
+    teamKey,
+    slots.filter((id): id is string => id !== null),
+  );
 }
 
 /** Forgets every slot, as a reopened window does. */

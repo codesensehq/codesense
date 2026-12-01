@@ -158,7 +158,8 @@ describe("the open-work strip on the 14:02 fixture", () => {
 });
 
 describe("the strip's marks", () => {
-  const crew = (mark: PillCrew["mark"]) => ({ mark }) as PillCrew;
+  const crew = (mark: PillCrew["mark"], counts: PillCrew["counts"]) =>
+    ({ mark, counts }) as PillCrew;
 
   it("reads needs-you from the set narrowed to the item: a change elsewhere marks nothing", () => {
     seedFixture();
@@ -169,10 +170,21 @@ describe("the strip's marks", () => {
 
   it("says busy in a word, never by colour alone", () => {
     seedStrip([shellWs("notes")]);
-    strip.crews = new Map([["generic:/scratch/notes", crew("tool")]]);
+    strip.crews = new Map([["generic:/scratch/notes", crew("tool", { tool: 1 })]]);
     render(<OpenWorkStrip teamKey={TEAM} />);
     expect(chipNames()).toEqual(["notes, ⌘1, busy"]);
     expect(screen.getByText("busy")).toBeInTheDocument();
+  });
+
+  it("says busy while any agent works, though another's waiting or error tops the roll-up", () => {
+    seedStrip([shellWs("a"), shellWs("b"), shellWs("c")]);
+    strip.crews = new Map([
+      ["generic:/scratch/a", crew("question", { question: 1, thinking: 1 })],
+      ["generic:/scratch/b", crew("error", { error: 1, tool: 2 })],
+      ["generic:/scratch/c", crew("question", { question: 1, ready: 1 })],
+    ]);
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    expect(chipNames()).toEqual(["a, ⌘1, busy", "b, ⌘2, busy", "c, ⌘3"]);
   });
 
   it("re-renders only the chip whose mark changed", () => {

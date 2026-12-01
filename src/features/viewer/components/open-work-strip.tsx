@@ -18,7 +18,8 @@
  * stop.
  */
 import { BookOpen, Layers, Terminal, X } from "lucide-react";
-import { memo, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
+import { memo, useEffect, useMemo, type KeyboardEvent, type ReactNode } from "react";
+import { useShallow } from "zustand/react/shallow";
 
 import {
   DropdownMenu,
@@ -31,15 +32,16 @@ import {
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { StatusMark } from "@/shared/components/status-mark";
-import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
-import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { EMPTY_WORKSPACES, useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
+import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { readFile } from "@/tauri/commands";
 
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
+import { useJumpKeyText, useShortcutText } from "../hooks/use-shortcut-text";
+import { useStoryFacts } from "../hooks/use-story-facts";
 import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
 import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
@@ -48,19 +50,21 @@ import {
   revealOrToggleTerminal,
   selectAndResumeEpicRail,
 } from "../lib/focus-cascade";
-import { storySummary } from "../lib/story-summary";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
+import { useTeamTree } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
+import { overflowLabel } from "../lib/tile-chrome-fit";
 import { customRailKey, type WorkspaceGroup } from "../lib/workspace-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
 import { usePillLabel } from "./workspace-pill";
 
-/** How many slots carry a ⌘ number; the rest fold into "+N". */
-const NUMBERED = 9;
+/** How many slots carry a ⌘ number, one per `viewer.jump-workspace-N`; the rest fold into "+N". */
+const NUMBERED = SHORTCUT_ACTIONS.filter((a) => /^viewer\.jump-workspace-\d+$/.test(a.id)).length;
 
-/** The crew marks that read as busy. */
-const BUSY_MARKS = new Set(["thinking", "tool"]);
+/** Whether any agent inside is working, whatever the crew's roll-up mark shows. */
+const anyWorking = (counts: MarkCounts | undefined) =>
+  (counts?.thinking ?? 0) + (counts?.tool ?? 0) > 0;
 
 const NO_GROUPS: readonly WorkspaceGroup[] = [];
 
@@ -85,38 +89,10 @@ async function closeChip(teamKey: string, ws: Workspace): Promise<void> {
   else hideWorkspace(teamKey, ws.id);
 }
 
-/** An action's key as this platform shows it, or "" for none (or one that no longer parses). */
-function useKeyText(actionId: string): string {
-  const binding = useEffectiveShortcut(actionId);
-  try {
-    return formatKeystrokeDisplay(binding);
-  } catch {
-    return "";
-  }
-}
-
-/** ⌘N's key text for slot `n` (1-based), or "" past nine or with no slot. */
+/** ⌘N's key text for slot `n` (1-based), or "" with no slot. */
 function useSlotKey(n: number | null): string {
-  const text = useKeyText(n !== null && n <= NUMBERED ? `viewer.jump-workspace-${n}` : "");
-  return n !== null && n <= NUMBERED ? text : "";
-}
-
-/** Whether the story file at `path` reads done (merged), read again when the path changes. */
-function useStoryDone(path: string | undefined): boolean {
-  const [read, setRead] = useState<{ path: string; done: boolean } | null>(null);
-  useEffect(() => {
-    if (!path) return;
-    let live = true;
-    readFile(path)
-      .then((text) => {
-        if (live) setRead({ path, done: isMergedStage(storySummary(text).stage) });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [path]);
-  return read !== null && read.path === path && read.done;
+  const text = useJumpKeyText(n ?? 0);
+  return n !== null ? text : "";
 }
 
 /** Whether the set holds an item about `ws`: a story's items are those about its sessions (as
@@ -162,7 +138,7 @@ export function OpenWorkStrip({
   const crews = useWorkspaceCrews(teamKey);
   const marks = (ws: Workspace) => ({
     needs: needsOf(ws, items, sessions, new Set((tabs?.[ws.id] ?? []).map((t) => t.sessionId))),
-    busy: BUSY_MARKS.has(crews.get(ws.id)?.mark ?? ""),
+    busy: anyWorking(crews.get(ws.id)?.counts),
   });
 
   const shown = slots.slice(0, NUMBERED);
@@ -193,9 +169,7 @@ export function OpenWorkStrip({
         );
       })}
       {!satellite &&
-        groups.map((group) => (
-          <GroupChip key={group.id} teamKey={teamKey} group={group} workspaces={workspaces} />
-        ))}
+        groups.map((group) => <GroupChip key={group.id} teamKey={teamKey} group={group} />)}
       {!satellite && folded.length > 0 && <MoreMenu teamKey={teamKey} items={folded} />}
       {!satellite && <CliChip teamKey={teamKey} />}
       {trailing && <span className="ml-auto flex items-center">{trailing}</span>}
@@ -224,7 +198,13 @@ const StripChip = memo(function StripChip({
 }: StripChipProps) {
   const label = usePillLabel(workspace);
   const key = useSlotKey(slot);
-  const done = useStoryDone(workspace.kind === "story" ? workspace.storyFilePath : undefined);
+  // Read again on each new team tree, so a story merging while its chip shows marks it done.
+  const tree = useTeamTree(teamKey);
+  const facts = useStoryFacts(
+    workspace.kind === "story" ? workspace.storyFilePath : undefined,
+    tree,
+  );
+  const done = isMergedStage(facts.stage);
   const name = [label, key, needs && "needs you", busy && "busy", done && "done"]
     .filter(Boolean)
     .join(", ");
@@ -251,13 +231,13 @@ const StripChip = memo(function StripChip({
         onClick={() => activateAndFocusTrayWorkspace(teamKey, workspace.id)}
         onKeyDown={onKeyDown}
       >
-        {needs && <StatusMark mark="question" size="sm" />}
-        <span className="truncate">{label}</span>
         {key && (
           <span aria-hidden data-strip-key="" className={`${quiet} tabular-nums`}>
             {key}
           </span>
         )}
+        <span className="truncate">{label}</span>
+        {needs && <StatusMark mark="question" size="sm" />}
         {busy && (
           <span aria-hidden className={quiet}>
             busy
@@ -302,14 +282,18 @@ const EmptySlot = memo(function EmptySlot({ n }: { n: number }) {
 const GroupChip = memo(function GroupChip({
   teamKey,
   group,
-  workspaces,
 }: {
   teamKey: string;
   group: WorkspaceGroup;
-  workspaces: readonly Workspace[];
 }) {
+  // Its own open members only, so another workspace opening or closing leaves it alone.
+  const members = useViewerStore(
+    useShallow((s) => {
+      const open = s.workspaces[teamKey] ?? EMPTY_WORKSPACES;
+      return open.filter((ws) => group.workspaceIds.includes(ws.id));
+    }),
+  );
   const open = () => {
-    const members = workspaces.filter((ws) => group.workspaceIds.includes(ws.id));
     const mru = useViewerStore.getState().mruWorkspaceStack[teamKey] ?? [];
     selectAndResumeEpicRail(teamKey, customRailKey(group.id), members, mru);
   };
@@ -348,6 +332,7 @@ function MoreRow({ teamKey, ws }: { teamKey: string; ws: Workspace }) {
 
 /** "+N": the numbered items past nine, as a menu that mounts when it opens. */
 function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspace[] }) {
+  const label = overflowLabel(items.length, ["open item", "open items"]);
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -355,7 +340,8 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
           type="button"
           data-strip-item="more"
           data-strip-label={`+${items.length}`}
-          aria-label={`${items.length} more open items`}
+          aria-label={label}
+          title={label}
           className={CHIP_CLASS}
         >
           {`+${items.length}`}
@@ -372,7 +358,7 @@ function MoreMenu({ teamKey, items }: { teamKey: string; items: readonly Workspa
 
 /** "⌘\ CLI": shows or hides the CLI, there even with no CLI group open. */
 function CliChip({ teamKey }: { teamKey: string }) {
-  const key = useKeyText("viewer.toggle-terminal");
+  const key = useShortcutText("viewer.toggle-terminal");
   return (
     <button
       type="button"

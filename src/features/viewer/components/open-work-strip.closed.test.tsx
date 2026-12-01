@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { fireEvent, render, screen, waitFor } from "@/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
 
 // The strip's world: every strip test file mocks these the same way, from `strip`'s state.
 vi.mock("@/shared/lib/tiles-enabled", async () => {
@@ -55,6 +55,7 @@ vi.mock("../lib/focus-cascade", async (original) => {
   };
 });
 
+import { publishTeamTree } from "../lib/team-surface-store";
 import { OpenWorkStrip } from "./open-work-strip";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
@@ -79,6 +80,17 @@ describe("done and closed", () => {
     render(<OpenWorkStrip teamKey={TEAM} />);
     await waitFor(() => expect(chipNames()).toEqual(["1, ⌘1, done", "2, ⌘2"]));
     expect(screen.getByText("done")).toBeInTheDocument();
+  });
+
+  it("a story that merges while its chip shows is marked done when the team's tree changes", async () => {
+    strip.needs = [];
+    strip.stories = { "/stories/1.md": storyAt("review") };
+    seedStrip([storyWs("1")]);
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    await waitFor(() => expect(chipNames()).toEqual(["1, ⌘1"]));
+    strip.stories = { "/stories/1.md": storyAt("done") };
+    act(() => publishTeamTree(TEAM, { stories: [] } as never));
+    await waitFor(() => expect(chipNames()).toEqual(["1, ⌘1, done"]));
   });
 
   it("closing a story's chip closes and keeps its workspace, ending no agent", async () => {
