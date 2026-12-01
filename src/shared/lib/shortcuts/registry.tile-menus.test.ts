@@ -4,10 +4,11 @@
  * shell in a new tile right of it; with the flag off or focus on a workspace's own terminals it is
  * today's split, the CLI workspace grid's, unchanged. F2 on a shell's or an agent's tile tab edits
  * its name in place, and today's rename otherwise. ⌥⇧⌘N opens the focused tile's + New tab menu.
+ * ⌘T over a focused agent tile opens a new shell tab in it, and today's new terminal tab otherwise.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const tile = vi.hoisted(() => ({ on: false, splits: false, renames: false }));
+const tile = vi.hoisted(() => ({ on: false, splits: false, renames: false, agent: false }));
 const shell = vi.hoisted(() => ({
   splitFocusedTileWithShell: vi.fn(() => tile.on && tile.splits),
 }));
@@ -23,13 +24,20 @@ vi.mock("@/features/viewer/lib/tile-new-tab-request", async (actual) => ({
   ...newTab,
 }));
 
+const agentShell = vi.hoisted(() => ({
+  newShellInFocusedAgentTile: vi.fn(() => tile.on && tile.agent),
+}));
+vi.mock("@/features/viewer/lib/agent-tile-shell", () => agentShell);
+
 const today = vi.hoisted(() => ({
+  newTerminalTab: vi.fn(),
   splitTerminal: vi.fn(() => true),
   isFocusInOtherEditor: vi.fn(() => false),
   renameFocusedTab: vi.fn(),
 }));
 vi.mock("@/features/viewer/lib/terminal-tab-keys", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/terminal-tab-keys")>()),
+  newTerminalTab: today.newTerminalTab,
   splitTerminal: today.splitTerminal,
   isFocusInOtherEditor: today.isFocusInOtherEditor,
   renameFocusedTab: today.renameFocusedTab,
@@ -62,6 +70,27 @@ beforeEach(() => {
   tile.on = false;
   tile.splits = false;
   tile.renames = false;
+  tile.agent = false;
+});
+
+describe("⌘T", () => {
+  it("with tiles on and an agent tile focused, opens a shell tab in that tile and not a workspace tab", () => {
+    tile.on = true;
+    tile.agent = true;
+    action("viewer.new-terminal-tab").run();
+    expect(agentShell.newShellInFocusedAgentTile).toHaveBeenCalledWith("acme:default");
+    expect(today.newTerminalTab).not.toHaveBeenCalled();
+  });
+
+  it("with tiles on and no agent tile focused, or the flag off, opens today's new terminal tab", () => {
+    tile.on = true;
+    action("viewer.new-terminal-tab").run();
+    tile.on = false;
+    tile.agent = true;
+    action("viewer.new-terminal-tab").run();
+    expect(today.newTerminalTab).toHaveBeenCalledTimes(2);
+    expect(today.newTerminalTab).toHaveBeenLastCalledWith("acme:default", "w1");
+  });
 });
 
 describe("⌘D", () => {

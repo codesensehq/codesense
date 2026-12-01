@@ -82,6 +82,7 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 - **Pick a tab.** <kbd>⌥⌘1</kbd> to <kbd>⌥⌘8</kbd> pick that tab in the focused tile, and <kbd>⌥⌘9</kbd> the last. <kbd>⇧⌘[</kbd> and <kbd>⇧⌘]</kbd> step to the previous and next tab, wrapping at the ends.
 - **Move a tab.** <kbd>⌥⇧⌘</kbd> with an arrow moves the selected tab into the nearest tile that way, or into a new tile of its own when there is none. A tile closes when its last tab leaves, and its neighbour takes the space. <kbd>⌥⇧⌘,</kbd> and <kbd>⌥⇧⌘.</kbd> move the tab earlier or later in its bar.
 - **Split.** <kbd>⌘D</kbd> opens a new shell in a new tile right of the focused tile, with focus in it, as one step for layout undo. With focus in a workspace's own terminals, it splits there as before.
+- **New shell tab.** <kbd>⌘T</kbd> over a focused agent tile opens a new shell tab in that tile, in front and focused. The shell starts on this Mac, even for an agent on another machine. Anywhere else, <kbd>⌘T</kbd> opens a new terminal tab in the workspace as before.
 - **Rename.** <kbd>F2</kbd> renames the selected shell or agent tab in place.
 - **New tab.** <kbd>⌥⇧⌘N</kbd> opens the focused tile's + New tab menu.
 - **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
