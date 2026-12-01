@@ -104,7 +104,7 @@ impl MonitorInfo {
             name: Option::clone(&self.name),
             size: self.size,
             position: self.position,
-            extras: Extras::default(),
+            extras: <Extras as Default>::default(),
         }
     }
 
@@ -423,7 +423,7 @@ pub fn to_placement(
         width: size.width.round(),
         height: size.height.round(),
         maximized: false,
-        extras: Extras::default(),
+        extras: <Extras as Default>::default(),
     })
 }
 

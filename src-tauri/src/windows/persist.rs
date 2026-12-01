@@ -994,7 +994,7 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64, skip: &BTreeSet<u
 pub fn boot_return(sink: &dyn PersistSink, principal: &Principal) -> io::Result<usize> {
     let mut moved = 0;
     update_section(sink, principal, None, |section, seq| {
-        moved = return_section(section, seq, &BTreeSet::new());
+        moved = return_section(section, seq, &<BTreeSet<usize> as Default>::default());
         moved > 0
     })?;
     Ok(moved)
@@ -1126,7 +1126,8 @@ fn boot_locked(host: &impl WindowHost, locked: &mut Locked<'_>, tiles_on: bool) 
             seeded = labels;
             changed |= rewritten;
         } else {
-            changed |= return_section(section, &mut file.journal_seq, &BTreeSet::new()) > 0;
+            let none = <BTreeSet<usize> as Default>::default();
+            changed |= return_section(section, &mut file.journal_seq, &none) > 0;
         }
     }
     if changed {
@@ -1156,7 +1157,7 @@ fn seed_section(
     seq: &mut u64,
 ) -> (Vec<String>, bool) {
     let mut seeded = Vec::new();
-    let mut seeded_at = BTreeSet::new();
+    let mut seeded_at = <BTreeSet<usize> as Default>::default();
     for (index, window) in Iterator::enumerate(section.windows.iter()) {
         let Slot::Read(window) = window else {
             continue;
