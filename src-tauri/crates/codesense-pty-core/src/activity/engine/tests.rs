@@ -401,9 +401,9 @@ enum Unnamed {
     Silent,
 }
 
-/// The engine a keeper names on its `stdout`, read whole: the first line whose last word
-/// parses as start_engine parses the keeper's line, after the test harness's own lines.
-/// Read to the end on a thread of its own either way, so the keeper (and its harness)
+/// The engine a keeper names on its `stdout`, read whole: the first line, ended by its
+/// newline, whose last word parses as start_engine parses the keeper's line, after the
+/// test harness's own lines. Read to the end on a thread of its own either way, so the keeper (and its harness)
 /// never writes to a closed pipe.
 fn engine_named(stdout: impl Read + Send + 'static) -> Result<u32, Unnamed> {
     let (named, engine) = std::sync::mpsc::channel();
@@ -415,10 +415,14 @@ fn engine_named(stdout: impl Read + Send + 'static) -> Result<u32, Unnamed> {
             .read_until(b'\n', &mut line)
             .is_ok_and(|read| read > 0)
         {
-            let pid = String::from_utf8_lossy(&line)
-                .split_whitespace()
-                .last()
-                .and_then(|word| word.trim().parse::<u32>().ok());
+            // Only a whole line: an unterminated one at the end is no line the keeper wrote.
+            let pid = line
+                .strip_suffix(b"\n")
+                .map(String::from_utf8_lossy)
+                .and_then(|line| {
+                    let word = line.split_whitespace().last()?;
+                    word.trim().parse::<u32>().ok()
+                });
             if let (Some(pid), Some(sender)) = (pid, &named) {
                 let _ = sender.send(pid);
                 named = None;
@@ -503,8 +507,9 @@ fn a_keepers_engine_is_read_whole_from_its_line_and_an_early_exit_is_told_apart(
         .into(),
     );
     assert_eq!(engine_named(split), Ok(12345));
-    // A keeper that exits before naming its engine closes its stdout.
-    let exited = Chunks([b"\nrunning 1 test\n".as_slice()].into());
+    // A keeper that exits before naming its engine closes its stdout; a last line it never
+    // ended names none.
+    let exited = Chunks([b"\nrunning 1 test\n".as_slice(), b"12345".as_slice()].into());
     assert_eq!(engine_named(exited), Err(Unnamed::Exited));
 }
 
@@ -555,6 +560,10 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
                 );
             }
         });
+        if stubborn {
+            // A lower bound only: its keeper killed it, which it does once ENGINE_STOP is up.
+            assert!(took >= ENGINE_STOP, "a stubborn engine ended in {took:?}");
+        }
         // Reported, not checked: a host kills a keeper still running at KEEPER_STOP.
         eprintln!("{kind}, stubborn {stubborn}: ended in {took:?} of {KEEPER_STOP:?}");
         assert!(std::fs::symlink_metadata(&endpoint).is_err());
