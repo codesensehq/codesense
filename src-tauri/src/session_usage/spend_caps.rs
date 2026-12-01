@@ -931,12 +931,12 @@ pub fn install(app: tauri::AppHandle) {
         host.activity().inbox().require_wake_holds();
     }
     tauri::async_runtime::spawn(async move {
+        let mut gate = WakeGate::default();
         loop {
-            let recheck = refresh(&app).await.unwrap_or_else(|error| {
+            if let Err(error) = refresh(&app, &mut gate).await {
                 log::warn!(target:"spend_caps","spend evaluation: {error}");
-                true
-            });
-            let wait = next_refresh(chrono::Local::now(), recheck);
+            }
+            let wait = gate.wait(chrono::Local::now());
             tokio::select! { _ = wake().notified() => {}, _ = tokio::time::sleep(wait) => {} }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
@@ -1089,9 +1089,9 @@ impl WakeGate {
     }
 }
 
-/// Evaluates spend and pushes each live session's wake decision: whether a decision was
-/// unavailable, so the next evaluation comes within [`RECHECK`].
-async fn refresh(app: &tauri::AppHandle) -> Result<bool, String> {
+/// Evaluates when the gate says this wake should, and reports the evaluation back to it; a
+/// failed one is due again within [`RECHECK`].
+async fn refresh(app: &tauri::AppHandle, gate: &mut WakeGate) -> Result<(), String> {
     use tauri::Manager;
     let layouts = crate::commands::pty_layout::webview_local_layout_snapshots(app.clone()).await;
     let launches = app
@@ -1099,6 +1099,23 @@ async fn refresh(app: &tauri::AppHandle) -> Result<bool, String> {
         .map(|launch| launch.snapshot())
         .unwrap_or_default();
     let decisions = session_revisions(layouts.and_then(Result::ok).unwrap_or_default(), launches);
+    // Taken just before deciding, so a change during the evaluation sets it for the next wake.
+    let direct = DIRECT.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let now = chrono::Local::now();
+    if gate.decide(direct, &decisions, now) == Wake::Skip {
+        return Ok(());
+    }
+    let result = evaluate_live(app, decisions.clone()).await;
+    gate.evaluated(decisions, *result.as_ref().unwrap_or(&true), now);
+    result.map(|_| ())
+}
+
+/// Evaluates spend and pushes each live session's wake decision: whether a decision was
+/// unavailable, so the next evaluation comes within [`RECHECK`].
+async fn evaluate_live(
+    app: &tauri::AppHandle,
+    decisions: BTreeMap<String, Option<String>>,
+) -> Result<bool, String> {
     #[cfg(test)]
     let published = evaluate_and_publish(app, &decisions, None).await;
     #[cfg(not(test))]
