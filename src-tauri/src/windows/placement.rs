@@ -462,7 +462,7 @@ pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) {
 fn monitor_info(m: &tauri::window::Monitor) -> MonitorInfo {
     let work = tauri::window::Monitor::work_area(m);
     MonitorInfo {
-        name: Option::cloned(tauri::window::Monitor::name(m)),
+        name: Option::<&String>::cloned(tauri::window::Monitor::name(m)),
         size: *tauri::window::Monitor::size(m),
         position: *tauri::window::Monitor::position(m),
         work_area_position: work.position,
