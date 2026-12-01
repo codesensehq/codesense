@@ -8842,15 +8842,19 @@ impl CodesenseHandler {
                 .filter(|row| row.state == super::session_list::SessionState::Running)
                 .filter_map(|row| {
                     let session = row.session.as_deref()?;
-                    Some((session, row.handle.as_str(), row.display_name.as_str()))
+                    Some((
+                        session,
+                        std::string::String::as_str(&row.handle),
+                        std::string::String::as_str(&row.display_name),
+                    ))
                 })
                 .collect();
             let sessions: Vec<&str> = tab_indices
                 .iter()
-                .map(|&i| live.tabs[i].session.as_str())
+                .map(|&i| std::string::String::as_str(&live.tabs[i].session))
                 .collect();
             let busy = busy_agents(&sessions, &running);
-            if !busy.is_empty() {
+            if !std::vec::Vec::is_empty(&busy) {
                 return ok_json(busy_agent_refusal(busy));
             }
         }
