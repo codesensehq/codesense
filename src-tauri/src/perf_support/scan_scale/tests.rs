@@ -145,8 +145,11 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
         "a second run is timed warm"
     );
     // The root's eager listing opens the same: its files and its child
-    // folders' own files.
+    // folders' own files. Cold, as the paint's heads are forgotten first; warm, none.
     assert_eq!(report.folders[0].files_read, 1);
+    assert!(report.folders[0].cold_ms > 0.0);
+    assert_eq!(report.folders[0].warm_files_read, 0);
+    assert!(report.row_meta_len >= 1, "the notes' head is kept");
 }
 
 #[test]
@@ -416,7 +419,10 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     );
     assert_eq!(tree["classic"][2]["runs"][0]["inline"], 0);
     assert!(report.table().contains("load ms"));
-    assert_eq!(keys(&tree["html"]), ["dirty", "first_paint", "folders"]);
+    assert_eq!(
+        keys(&tree["html"]),
+        ["dirty", "first_paint", "folders", "row_meta_len"]
+    );
     assert_eq!(
         keys(&tree["html"]["first_paint"]),
         [
@@ -433,12 +439,14 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     assert_eq!(
         keys(folder),
         [
+            "cold_ms",
             "files_read",
             "folder",
             "list_p50_ms",
             "list_p95_ms",
             "rows",
             "scoped",
+            "warm_files_read",
             "whole"
         ]
     );
