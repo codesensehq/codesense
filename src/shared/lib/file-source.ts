@@ -5,15 +5,24 @@ import type { ContentSource } from "./team-content-context";
 import { privateFile } from "./private-file";
 import { relative } from "@/shared/lib/path";
 
+/** Whether `filePath` lies in a context worktree of the loaded roster. */
+export function inContextWorktree(filePath: string): boolean {
+  return contextWorktreeOf(filePath) !== undefined;
+}
+
+function contextWorktreeOf(filePath: string) {
+  return useWorktreeRosterStore
+    .getState()
+    .rows?.find((row) => row.kind === "context" && !!relative(row.path, filePath));
+}
+
 /** An opened file keeps its source when the nav switches to another one. */
 export function resolveFileSource(
   filePath: string,
   clone?: ContentSource,
   cloneRoot?: string | null,
 ): { source: NavSource; contentRoot: string; orgRoot: string | null } {
-  const worktree = useWorktreeRosterStore
-    .getState()
-    .rows?.find((row) => row.kind === "context" && !!relative(row.path, filePath));
+  const worktree = contextWorktreeOf(filePath);
   if (worktree?.kind === "context")
     return {
       source: { kind: "worktree", id: worktree.id },

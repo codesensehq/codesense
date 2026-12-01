@@ -42,6 +42,7 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 import { registerMessageTab } from "@/features/weft/components/inbox-message-dashboard";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
+import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import {
   windowCloseItem,
   windowMoveItem,
@@ -243,7 +244,18 @@ describe("the caption bar", () => {
   it("offers Move into Main Window and Close, and nothing else", async () => {
     const menu = await openMenu(DASHBOARD);
     const items = Array.from(menu.querySelectorAll("[role=menuitem]")).map((i) => i.textContent);
-    expect(items).toEqual(["Move into Main Window", "Close⌘W"]);
+    expect(items).toEqual(["Move into Main Window", "Close"]);
+  });
+
+  it("Close shows the close action's key once one is bound", async () => {
+    useShortcutsStore.setState({ shortcuts: { "window.close-item": "CmdOrCtrl+W" } });
+    try {
+      await openMenu(DASHBOARD);
+      const close = screen.getByRole("menuitem", { name: /Close/ });
+      expect(close.textContent).not.toBe("Close");
+    } finally {
+      useShortcutsStore.setState({ shortcuts: {} });
+    }
   });
 
   it("Move into Main Window moves the item to main", async () => {

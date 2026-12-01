@@ -10,7 +10,8 @@
  * from the body goes to `main` (`openInMain`).
  *
  * The caption bar is the window's drag region: the item's name, its team as a label, and ⋯
- * with Move into Main Window and Close. The window's native title is the item's name and its
+ * with Move into Main Window and Close (with the close action's key, once one is bound). The
+ * window's native title is the item's name and its
  * team (`useSatelliteTitle`).
  */
 import { MoreHorizontal } from "lucide-react";
@@ -31,7 +32,8 @@ import { renderViewer } from "@/shared/lib/render-viewer";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
-import { windowCloseItem } from "@/tauri/commands";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
 import { itemName, type ItemKey } from "./item-key";
 import {
@@ -41,6 +43,7 @@ import {
   openInMain,
   teamContentRoot,
 } from "./move-commands";
+import { CLOSE_ITEM_ACTION, closeItem } from "./move-item";
 import { refreshKeyForItem } from "./path-listeners";
 
 const VIRTUAL_SCHEME = "virtual://";
@@ -63,13 +66,6 @@ function useSatelliteTitle(title: string): void {
       .setTitle(title)
       .catch((e: unknown) => logger.warn("windows", `set title failed: ${String(e)}`));
   }, [title]);
-}
-
-/** Drops this satellite's item: it goes nowhere, now or at the next boot. */
-function closeSatelliteItem(key: ItemKey): void {
-  windowCloseItem(key).catch((e: unknown) =>
-    logger.warn("windows", `close item failed: ${String(e)}`),
-  );
 }
 
 type Root = { kind: "loading" } | { kind: "ready"; path: string } | { kind: "unavailable" };
@@ -149,6 +145,7 @@ function SatelliteTabBody({ item }: { item: ItemKey }): ReactNode {
 function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
   const name = satelliteItemName(item);
   const team = parseTeamKey(item.team).teamName ?? "";
+  const closeKey = useEffectiveShortcut(CLOSE_ITEM_ACTION.id);
   return (
     <div
       data-satellite-caption
@@ -182,9 +179,13 @@ function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
           <DropdownMenuItem onSelect={() => void moveItemToMain(item)}>
             {MOVE_INTO_MAIN_WINDOW}
           </DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => closeSatelliteItem(item)}>
-            Close
-            <DropdownMenuShortcut>⌘W</DropdownMenuShortcut>
+          <DropdownMenuItem onSelect={() => closeItem(item)}>
+            {CLOSE_ITEM_ACTION.label}
+            {closeKey && (
+              <DropdownMenuShortcut aria-hidden>
+                {formatKeystrokeDisplay(closeKey)}
+              </DropdownMenuShortcut>
+            )}
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>

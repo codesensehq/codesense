@@ -14,7 +14,8 @@
  * `check`) disables the entry with its text, and running it anyway shows that text as the
  * toast without calling `window_move_item`. A terminal's refusal carries its own text from
  * the terminal check; every other reason's text is in `refusalText`. A tab that can't render
- * outside `main` (`isRehydratable`) is refused here too, before any check.
+ * outside `main` (`isRehydratable`, or a context worktree's file) or has an unsaved edit (`isItemDirty`) is refused here too,
+ * before any check (`moveRefusal`).
  *
  * A tab's refusal reads "Couldn’t move ‹name›: ‹reason›" (`TAB_REASONS`), or "Couldn’t move
  * ‹name›" for a reason with no row; a tile's and a group's keep the texts below.
@@ -26,11 +27,13 @@
 import { toast } from "sonner";
 
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
+import { inContextWorktree } from "@/shared/lib/file-source";
 import { relative } from "@/shared/lib/path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { windowMoveItem, windowOpenInMain, windowTeamContentRoot } from "@/tauri/commands";
 
 import { itemKeyForTab, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { isItemDirty } from "./hand-off";
 import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { takeRefusalShown } from "./shown-refusals";
 import { MOVE_ABORTED_EVENT, type MoveAborted, type MoveStart } from "./window-slice";
@@ -116,7 +119,7 @@ function checkRefusal(check: readonly CanMoveResult[], key: ItemKey): string | n
 /** The entries to offer for `key` in this window: none with the `tiles` flag off. */
 export async function moveEntries(key: ItemKey, options: MoveOptions = {}): Promise<MoveEntry[]> {
   if (!(await tilesEnabled())) return [];
-  const disabledReason = refusalFor(key, options) ?? undefined;
+  const disabledReason = moveRefusal(key, options) ?? undefined;
   const entries: MoveEntry[] = [
     {
       id: "move-to-new-window",
@@ -158,7 +161,7 @@ export async function moveItemTo(
 ): Promise<MoveStart | null> {
   if (!(await tilesEnabled())) return null;
   const name = itemName(key);
-  const refused = refusalFor(key, options);
+  const refused = moveRefusal(key, options);
   if (refused) {
     toast.error(refused);
     return null;
@@ -178,8 +181,12 @@ export async function moveItemTo(
   return start;
 }
 
-function refusalFor(key: ItemKey, options: MoveOptions): string | null {
+/** Why `key` can't move now, or `null`; a menu row shows it disabled with this text. */
+export function moveRefusal(key: ItemKey, options: MoveOptions = {}): string | null {
   if (key.kind === TAB_ITEM_KIND && !isRehydratable(key.id)) return NOT_REHYDRATABLE_TEXT;
+  // A satellite loads no worktree roster, so a worktree's file would resolve against its team.
+  if (key.kind === TAB_ITEM_KIND && inContextWorktree(key.id)) return NOT_REHYDRATABLE_TEXT;
+  if (key.kind === TAB_ITEM_KIND && isItemDirty(key)) return refusalText("dirty", key);
   return options.check ? checkRefusal(options.check, key) : null;
 }
 

@@ -3,11 +3,12 @@
  * The tab menu's and the tile menu's move rows: a tab's has Split Right, Split Down and Move to
  * and never the Pinned edge row; a tile's Move to rows show their keys only on a one-tab tile,
  * and its Pinned edge row is drawn only while a pin slot is registered and the tile has one tab,
- * with the slot's text for that tab.
+ * with the slot's text for that tab. A file's tab ends its moves with Move to New Window, which
+ * a shell's and an agent's show disabled, with why.
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   DropdownMenu,
@@ -26,6 +27,11 @@ const moves = vi.hoisted(() => ({
   /** The tile's one tab, as `pinKeyOf` reads it; null for a tile of more tabs. */
   pinKey: (cell: string): string | null => cell,
 }));
+const windows = vi.hoisted(() => ({ move: vi.fn(async () => null) }));
+vi.mock("@/shared/windows/move-commands", async (actual) => ({
+  ...(await actual<typeof import("@/shared/windows/move-commands")>()),
+  moveItemToNewWindow: windows.move,
+}));
 vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-menu-moves")>()),
   moveRowsOf: () => moves.rows,
@@ -35,6 +41,9 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   splitTileTab: moves.split,
   moveWholeTile: moves.moveTile,
 }));
+
+import { useOrgStore } from "@/shared/stores/org-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { MoveToRows, TabMoveItems, TileMoveItems } from "./tile-move-menu";
 
@@ -167,5 +176,54 @@ describe("the tile menu", () => {
     const pinned = screen.getByRole("menuitem", { name: "Pinned edge…" });
     expect(pinned.getAttribute("aria-haspopup")).toBe("dialog");
     expect(screen.getByText("Pinned holds 3: choose one to unpin")).toBeTruthy();
+  });
+});
+
+describe("the tab menu's Move to New Window", () => {
+  const ROOT = "/home/me/work/acme/default/content";
+  const item = { kind: "tab", team: TEAM, id: `${ROOT}/plan.md` };
+  const newWindow = () => screen.getByRole("menuitem", { name: "Move to New Window" });
+
+  beforeEach(() => {
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", org_root: "/home/me/work/acme", teams: [] }] as never,
+    });
+  });
+  afterEach(() => {
+    useOrgStore.setState({ orgs: [] });
+    useViewerStore.setState({ editingDirtyPaths: {} });
+  });
+
+  it("ends a file tab's moves, and moves its file's item to a new window", () => {
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    const names = screen.getAllByRole("menuitem").map((each) => each.textContent);
+    expect(names.at(-1)).toBe("Move to New Window");
+    fireEvent.click(newWindow());
+    expect(windows.move).toHaveBeenCalledExactlyOnceWith(item);
+  });
+
+  it("shows disabled, with the reason, for a file with an unsaved edit", () => {
+    useViewerStore.setState({ editingDirtyPaths: { [TEAM]: [item.id] } });
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(newWindow().getAttribute("aria-disabled")).toBe("true");
+    expect(newWindow()).toHaveAccessibleDescription(
+      "Couldn’t move plan.md: it has an unsaved edit; finish or discard it first",
+    );
+  });
+
+  it.each([
+    ["a shell", "term-1"],
+    ["an agent", "agent:acme:default/dev"],
+  ])("shows disabled for %s, with why, and moves nothing", (_, key) => {
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={key} />);
+    expect(newWindow().getAttribute("aria-disabled")).toBe("true");
+    expect(newWindow()).toHaveAccessibleDescription("This tab can’t be reopened in another window");
+    fireEvent.click(newWindow());
+    expect(windows.move).not.toHaveBeenCalled();
+  });
+
+  it("is not on a dashboard's tab", () => {
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey="dashboard:team:acme:default/board" />);
+    expect(screen.queryByRole("menuitem", { name: "Move to New Window" })).toBeNull();
   });
 });

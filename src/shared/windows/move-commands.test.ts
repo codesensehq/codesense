@@ -30,6 +30,7 @@ vi.mock("@/shared/lib/current-window", () => ({
 vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 import { toast } from "sonner";
+import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import {
   windowFocusOwner,
@@ -46,10 +47,12 @@ import {
   moveItemTo,
   moveItemToMain,
   moveItemToNewWindow,
+  moveRefusal,
   openInMain,
   resetMoveCommandsForTests,
   type CanMoveResult,
 } from "./move-commands";
+import { NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { markRefusalShown } from "./shown-refusals";
 import { MOVE_ABORTED_EVENT } from "./window-slice";
 
@@ -316,6 +319,22 @@ describe("refusals", () => {
     moveItem.mockResolvedValue({ status: "refused", reason: "self" });
     await moveItemToMain(shell);
     expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("a file of a context worktree is refused up front: a satellite loads no worktree roster", async () => {
+    const file: ItemKey = { kind: "tab", team: "acme", id: "/work/wt-1/acme/docs/plan.md" };
+    useWorktreeRosterStore.setState({
+      rows: [{ kind: "context", id: "wt-1", path: "/work/wt-1", launchCwd: "/work/wt-1/acme" }],
+    } as never);
+    try {
+      expect(moveRefusal(file)).toBe(NOT_REHYDRATABLE_TEXT);
+      expect(await moveItemToNewWindow(file)).toBeNull();
+      expect(moveItem).not.toHaveBeenCalled();
+      expect(toastError).toHaveBeenCalledExactlyOnceWith(NOT_REHYDRATABLE_TEXT);
+      expect(moveRefusal({ ...file, id: "/work/acme/docs/plan.md" })).toBeNull();
+    } finally {
+      useWorktreeRosterStore.setState({ rows: null });
+    }
   });
 
   it("a failed call shows the generic toast", async () => {
