@@ -1291,7 +1291,9 @@ pub fn restore_timed_out(host: &impl LifecycleHost, registry: &WindowRegistry, l
 
 /// The failed-restore sequence: `label`'s items return to `main` as `failed_restore`
 /// (journaled), then its entry goes, then its window is destroyed outside the lock, then the
-/// lifecycle hears a satellite left. It leaves the restoring set.
+/// lifecycle hears a satellite left. It leaves the restoring set. Before `main` has shown
+/// itself once the app never backgrounds: at launch `main` is hidden until its state is
+/// applied.
 fn fail_restore(host: &impl LifecycleHost, registry: &WindowRegistry, label: &str) {
     let mut locked = WindowRegistry::locked(registry);
     Locked::restored(&mut locked, label);
@@ -1300,9 +1302,12 @@ fn fail_restore(host: &impl LifecycleHost, registry: &WindowRegistry, label: &st
     }
     let labels = [label.to_owned()];
     returns::return_and_remove_locked(host, &mut locked, &labels, ReturnReason::FailedRestore);
+    let main_shown = Locked::main_shown(&locked);
     drop(locked);
     MoveHost::destroy_window(host, label);
-    lifecycle::on_satellite_removed(host, registry);
+    if main_shown {
+        lifecycle::on_satellite_removed(host, registry);
+    }
 }
 
 // ── Main's state applied: the re-send ────────────────────────────────────────────────────
@@ -1361,6 +1366,7 @@ pub struct MainStateApplied {
 pub fn main_state_applied(host: &impl MoveHost, registry: &WindowRegistry) -> MainStateApplied {
     let mut locked = WindowRegistry::locked(registry);
     Locked::unfreeze_switch(&mut locked);
+    Locked::mark_main_shown(&mut locked);
     let notices = Locked::take_notices(&mut locked);
     let sink = Locked::sink(&locked);
     let sink = &*sink;
@@ -4881,9 +4887,25 @@ mod restore {
         assert_eq!(returned.len(), 1);
         assert_eq!(returned[0]["reason"], "failed_restore");
         assert_eq!(host.destroyed(), vec![P1.to_owned()]);
-        assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
+        assert!(
+            host.app_visible.borrow().is_empty(),
+            "main has not shown yet: the app does not background"
+        );
         assert!(RestoredLabels::labels(&reg).is_empty());
         assert!(host.rec.timers.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_restore_that_fails_after_main_has_shown_backgrounds_the_app() {
+        let sink = Fake::new("A");
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], None)])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        main_state_applied(&host, &reg);
+        restore_timed_out(&host, &reg, P1);
+        assert_eq!(host.destroyed(), vec![P1.to_owned()]);
+        assert_eq!(*host.app_visible.borrow(), vec![false], "on_satellite_removed ran");
     }
 
     #[test]
@@ -4922,7 +4944,7 @@ mod restore {
         assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
         assert_eq!(host.rec.returned()[0]["reason"], "failed_restore");
         assert_eq!(host.destroyed(), vec![P1.to_owned()]);
-        assert_eq!(*host.app_visible.borrow(), vec![false]);
+        assert!(host.app_visible.borrow().is_empty());
         assert!(RestoredLabels::labels(&reg).is_empty());
     }
 

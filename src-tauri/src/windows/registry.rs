@@ -192,6 +192,9 @@ pub struct Seed {
 struct Restore {
     to_build: Vec<String>,
     restoring: BTreeSet<String>,
+    /// `main` has applied its state and shown itself once: until then a failed restore never
+    /// backgrounds the app (`persist::fail_restore`).
+    main_shown: bool,
 }
 
 /// The registry's [`PersistSink`], held so `State` stays `Debug`.
@@ -556,6 +559,16 @@ impl Locked<'_> {
     /// The seeded windows not yet ready and not failed.
     pub fn restoring_labels(&self) -> Vec<String> {
         Iterator::collect(self.state.restore.restoring.iter().cloned())
+    }
+
+    /// `main` has applied its saved state, just before it shows itself.
+    pub fn mark_main_shown(&mut self) {
+        self.state.restore.main_shown = true;
+    }
+
+    /// Whether `main` has shown itself once (`Locked::mark_main_shown`).
+    pub fn main_shown(&self) -> bool {
+        self.state.restore.main_shown
     }
 
     /// `label` is restored, or failed: it leaves the restoring set.
