@@ -27,7 +27,7 @@ export function useStoryDiff(
 
 /** The combined diff of the work item the story's lead belongs to, from its session record, or
  *  null when the lead, its work item or the diff is not known. */
-export async function leadDiffOfHandle(handle: string): Promise<LeadDiff | null> {
+async function leadDiffOfHandle(handle: string): Promise<LeadDiff | null> {
   const record = await sessionRecord({ handle }).catch(() => null);
   const workItem = (record as { workItem?: unknown } | null)?.workItem;
   if (typeof workItem !== "string" || !workItem) return null;

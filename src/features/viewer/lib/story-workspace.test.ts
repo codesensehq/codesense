@@ -233,7 +233,7 @@ describe("openStoryWorkspace", () => {
   it("restores each agent in its saved arrangement on the Chat or CLI it was left on", async () => {
     resetAgentTileViewsForTests();
     const UX_431 = "agent:acme:delivery/ux-431";
-    const sessions = { [LEAD_431]: "s-lead", [UX_431]: "s-ux" };
+    const sessions: Record<string, string> = { [LEAD_431]: "s-lead", [UX_431]: "s-ux" };
     useAgentStateStore.setState({
       processAgentBySession: { "s-lead": "claude", "s-ux": "claude" },
     });
@@ -258,7 +258,7 @@ describe("openStoryWorkspace", () => {
     expect(restored).toEqual(leafWorkspaceIds(saved));
     // Each agent tile applies its kept view as it mounts.
     for (const key of [LEAD_431, UX_431]) applyStoredAgentTileView(key, sessions[key]);
-    const shown = (key: keyof typeof sessions) =>
+    const shown = (key: string) =>
       useAgentInboxRailStore.getState().bySession[sessions[key]]?.shown === true;
     expect(shown(LEAD_431)).toBe(true);
     expect(shown(UX_431)).toBe(false);
