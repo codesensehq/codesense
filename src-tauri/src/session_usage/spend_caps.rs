@@ -948,8 +948,9 @@ fn direct_trigger(event: &str, payload: &str) -> bool {
         serde_json::from_str::<RoutineChanged>(payload).map_or(true, |c| c.run_id.is_none())
     } else if event == crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT {
         // A fetch or a ref update alone moves no working-tree file.
-        serde_json::from_str::<GitMoved>(payload).map_or(true, |m| {
-            m.kinds.is_empty() || m.kinds.iter().any(|k| k != "fetch" && k != "refs")
+        serde_json::from_str::<GitMoved>(payload).map_or(true, |m| match &m.kinds[..] {
+            [] => true,
+            kinds => kinds.iter().any(|k| k != "fetch" && k != "refs"),
         })
     } else {
         true
@@ -1127,9 +1128,9 @@ impl WakeGate {
 
     /// How long the loop may sleep with no event before the deadline.
     fn wait(&self, now: chrono::DateTime<chrono::Local>) -> std::time::Duration {
-        self.due_at
-            .and_then(|due_at| (due_at - now).to_std().ok())
-            .unwrap_or_default()
+        self.due_at.map_or(std::time::Duration::ZERO, |due_at| {
+            (due_at - now).to_std().unwrap_or_default()
+        })
     }
 }
 
