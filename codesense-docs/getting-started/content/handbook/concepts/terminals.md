@@ -84,6 +84,8 @@ Some asks offer only **Open its CLI**, so nothing is allowed unseen:
 - An ask that comes while the agent's last ask is still open, with nothing between that answered it, or, once the tab is bound to the first CLI session a hook names, one that names another CLI session or none. The card says why.
 - An ask with nothing to show, and a Codex agent's ask.
 
+Two limits remain in how a card binds to its agent. A tab that bound to a forged or dead CLI session stays bound until the tab closes, not until that session ends a turn, so its later asks are held and the CLI is where to answer them. Before any hook has named a session, an ask with no session id still opens a live card.
+
 When several agents in a tile ask at once, the agent tab the tile shows holds all their cards, oldest first. The first is open and the rest wait behind **+N more ▾**. Answering a card shows the next one in its place. If you answer an ask in the agent's CLI instead, typing there or with a hook that clears it, its card resolves in place, with **Allowed in its CLI** or **Answered in its CLI**, and its buttons go. A card you answered reads **Answered here**. If the answer can't reach the agent, the card shows again, or says **Couldn't answer — open its CLI**. An agent that exits takes its card with it.
 
 A tile remembers the view you last chose in it, on this Mac. An agent whose tile opens again, after a move or a restart, opens on that view. Outside tiles, a reattached tab still opens on its CLI.

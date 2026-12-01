@@ -6,7 +6,7 @@
  * resolving in place with what its clearing says (the person's input to its CLI included), and a
  * failed write showing the card live again. With the tiles flag off nothing mounts.
  */
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -327,6 +327,48 @@ describe("an agent cell's permission stack", () => {
       ["sid-design", "1"],
       ["sid-ux", "1"],
     ]);
+  });
+
+  it("takes no click on a card that shifts into an answered card's spot until it re-arms", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    hook("sid-ux", "PermissionRequest", bashAt);
+    hook("sid-lead", "PermissionRequest", { ...BASH, at_ms: at(3) });
+    await user().click(screen.getByRole("button", { name: /\+2 more/ }));
+    arm();
+    await user().click(screen.getAllByRole("button", { name: "Allow once" })[0]);
+    expect(h.writes).toEqual([["sid-design", "1"]]);
+    // The lead's card moved up into the spot the answered card's neighbour held.
+    const moved = screen.getAllByTestId("permission-card").at(-1) as HTMLElement;
+    expect(moved.textContent).toMatch(/^lead asks to run/);
+    const allow = within(moved).getByRole("button", { name: "Allow once" });
+    await user().keyboard("{Enter}");
+    act(() => allow.click());
+    expect(h.writes).toEqual([["sid-design", "1"]]);
+    arm();
+    await user().click(allow);
+    expect(h.writes).toEqual([
+      ["sid-design", "1"],
+      ["sid-lead", "1"],
+    ]);
+  });
+
+  it("writes nothing from a cleared card's click when the same agent has asked again", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    const stale = screen.getByRole("button", { name: "Allow once" });
+    // One act: the click reaches the cleared card's live button, after its agent's newer ask
+    // took the store and before the card redraws.
+    act(() => {
+      const { recordAsk } = useAgentStateStore.getState();
+      recordAsk("sid-design", { kind: "hook", event: "PostToolUse" });
+      recordAsk("sid-design", { kind: "hook", event: "PermissionRequest", ask: bashAt });
+      expect(stale.isConnected).toBe(true);
+      stale.click();
+    });
+    expect(h.writes).toEqual([]);
   });
 
   it.each<[ClaudeHookEvent, string]>([

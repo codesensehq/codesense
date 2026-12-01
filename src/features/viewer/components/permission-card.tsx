@@ -279,10 +279,11 @@ function PermissionStack({
         </button>
       )}
       {expanded &&
-        rest.map((entry) => (
+        rest.map((entry, i) => (
           <AskCard
             key={askId(entry.sessionId, entry.ask)}
             entry={entry}
+            position={i + 1}
             onAnswer={(c) => answer(entry, c)}
             onOpenCli={() => openCli(entry)}
           />
@@ -309,13 +310,16 @@ function PermissionStack({
 export const ASK_ARM_MS = 500;
 
 /** One ask: who asks to do what and when, the peek, then the runtime's choices (none for an ask
- *  held, with why), armed {@link ASK_ARM_MS} after it mounts. */
+ *  held, with why), armed {@link ASK_ARM_MS} after it mounts or moves to another `position` in
+ *  the list: a card that shifts up into an answered card's spot takes no click meant for it. */
 export function AskCard({
   entry,
+  position = 0,
   onAnswer,
   onOpenCli,
 }: {
   entry: Pick<AskEntry, "name" | "ask" | "held">;
+  position?: number;
   onAnswer: (choice: PermissionAskChoice) => void;
   onOpenCli: () => void;
 }) {
@@ -324,11 +328,13 @@ export function AskCard({
   const { verb, object } = askAction(ask);
   const wants = peek.kind === "command" ? "run" : "change";
   const note = peek.kind === "diff" ? editNote(ask) : null;
-  const [armed, setArmed] = useState(false);
+  // Armed only for the position it armed at, so a move disarms in the same render.
+  const [armedAt, setArmedAt] = useState<number | null>(null);
+  const armed = armedAt === position;
   useEffect(() => {
-    const timer = setTimeout(() => setArmed(true), ASK_ARM_MS);
+    const timer = setTimeout(() => setArmedAt(position), ASK_ARM_MS);
     return () => clearTimeout(timer);
-  }, []);
+  }, [position]);
   return (
     <div
       role="group"
