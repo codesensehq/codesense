@@ -712,6 +712,23 @@ it("sends one stale marker and makes no reads for a hidden frame", async () => {
   expect(read).toHaveBeenCalledTimes(1);
 });
 
+it("says since when a frame went stale, and forgets it once the frame shows again", async () => {
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
+  const post = vi.fn();
+  const f = hub.attach("since", "all", post, false);
+  void f.subscribe("sessions");
+  expect(hub.staleSinceOf("since")).toBeNull();
+  hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 9));
+  hub.receive({ topic: "sessions", viewKey: "all", rev: 2, upserts: [], removes: [] });
+  const marks = post.mock.calls.filter(([p]) => p.type === "codesense:stale");
+  expect(marks).toEqual([[{ type: "codesense:stale", since: Date.UTC(2026, 11, 1, 14, 2) }]]);
+  expect(hub.staleSinceOf("since")).toBe(Date.UTC(2026, 11, 1, 14, 2));
+  f.visible(true);
+  expect(hub.staleSinceOf("since")).toBeNull();
+  expect(hub.staleSinceOf("no-such-frame")).toBeNull();
+});
+
 it("replays all affected context scopes after hidden changes in different orgs", async () => {
   const post = vi.fn();
   const frame = hub.attach("context", "team:a/design", post, false);

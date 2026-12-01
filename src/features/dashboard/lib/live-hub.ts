@@ -141,6 +141,8 @@ type Frame = {
   post: Post;
   visible: boolean;
   stale: boolean;
+  /** When the frame went stale (epoch ms), while it is. */
+  staleSince?: number;
   defaults: Set<string>;
   scoped: Map<string, ScopedSubscription>;
   pending: HubDelta[];
@@ -1053,6 +1055,7 @@ export class LiveHub {
         frame.hiddenTimer = undefined;
         frame.pending = [];
         frame.stale = false;
+        frame.staleSince = undefined;
         for (const message of frame.invalidations.values()) postDeliverable(frame, message);
         frame.invalidations.clear();
         resyncAll();
@@ -1234,7 +1237,12 @@ export class LiveHub {
   private stale(frame: Frame) {
     if (frame.stale) return;
     frame.stale = true;
-    frame.post({ type: "codesense:stale" });
+    frame.staleSince = Date.now();
+    frame.post({ type: "codesense:stale", since: frame.staleSince });
+  }
+  /** When frame `id` went stale (epoch ms), or null while it is current or unknown. */
+  staleSinceOf(id: string): number | null {
+    return this.frames.get(id)?.staleSince ?? null;
   }
   receive(delta: HubDelta) {
     if (delta.topic === "sessions") this.joinedSessionsRead = undefined;
@@ -1337,6 +1345,7 @@ export class LiveHub {
         if (frame.stale) {
           this.queueResync(frame);
           frame.stale = false;
+          frame.staleSince = undefined;
         }
         frame.waits.splice(0).forEach((resolve) => resolve());
       }
