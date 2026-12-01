@@ -101,7 +101,7 @@ pub(super) fn scan_cache_for(content_root: &Path) -> SharedScanParseCache {
 
 /// A file's stamp from metadata the caller already has. `None` when the
 /// platform gives no mtime; such a file is parsed on every scan.
-pub(super) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
+pub(crate) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
     let modified = metadata.modified().ok()?;
     let mtime_ns = modified
         .duration_since(UNIX_EPOCH)
@@ -111,7 +111,7 @@ pub(super) fn stamp_of(metadata: &std::fs::Metadata) -> Option<FileStamp> {
 }
 
 /// The stamp of `path` after its read: the re-stat of stat, read, re-stat.
-pub(super) fn restamp(path: &Path) -> Option<FileStamp> {
+pub(crate) fn restamp(path: &Path) -> Option<FileStamp> {
     #[cfg(test)]
     seams::before_restat(path);
     std::fs::metadata(path).ok().as_ref().and_then(stamp_of)
@@ -245,7 +245,7 @@ pub(super) mod last_counts {
 /// dirs, a hook between a read and its re-stat, and the counts of the last
 /// scan.
 #[cfg(test)]
-pub(super) mod seams {
+pub(crate) mod seams {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
 
@@ -287,7 +287,7 @@ pub(super) mod seams {
     }
 
     /// Run `hook` between each read and its re-stat.
-    pub(in crate::commands::pipeline_scanner) fn set_before_restat(hook: Option<Hook>) {
+    pub(crate) fn set_before_restat(hook: Option<Hook>) {
         BEFORE_RESTAT.with(|h| *h.borrow_mut() = hook);
     }
 

@@ -32,7 +32,7 @@ use tauri::Manager;
 
 mod build;
 mod inherited;
-mod scan_cache;
+pub(crate) mod scan_cache;
 mod walk;
 #[cfg(test)]
 mod walk_oracle;
