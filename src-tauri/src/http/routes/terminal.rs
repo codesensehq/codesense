@@ -23,6 +23,10 @@ pub struct HookPayload {
     /// The CLI's own session id, which a hook payload carries.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The tool a `PermissionRequest` asks to run. The hook carries no tool-use id, so the
+    /// name is what tells an `ask_user` call's own approval from a sibling tool's.
+    #[serde(default)]
+    pub tool_name: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -97,6 +101,9 @@ struct TerminalStatusEvent {
     /// `agent_state::status_hooks`). The frontend feeds it to the agent-state
     /// resolver, which keeps what the dot flattens: `thinking` vs `working`.
     hook_event: String,
+    /// The tool a `PermissionRequest` asks to run; absent on every other hook.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -197,6 +204,7 @@ async fn terminal_status(
                 crate::mcp::agent_dot::ledger(),
                 tab_session_id,
                 hook,
+                hook_tool_name(&payload, hook),
             ),
         }))
         }
@@ -307,8 +315,9 @@ fn emit_hook_status<R: tauri::Runtime>(
     ledger: &crate::mcp::agent_dot::DotLedger,
     tab_session_id: &str,
     hook: ResolvedHook,
+    tool_name: Option<&str>,
 ) -> &'static str {
-    let event = terminal_status_event(tab_session_id, hook);
+    let event = terminal_status_event(tab_session_id, hook, tool_name);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             if let Err(e) = app.emit("terminal-status-update", &event) {
@@ -322,11 +331,23 @@ fn emit_hook_status<R: tauri::Runtime>(
     }
 }
 
-fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalStatusEvent {
+/// The tool name a hook's event carries: a `PermissionRequest`'s, and no other's.
+fn hook_tool_name(payload: &HookPayload, hook: ResolvedHook) -> Option<&str> {
+    (hook.event == "PermissionRequest")
+        .then_some(payload.tool_name.as_deref())
+        .flatten()
+}
+
+fn terminal_status_event(
+    tab_session_id: &str,
+    hook: ResolvedHook,
+    tool_name: Option<&str>,
+) -> TerminalStatusEvent {
     TerminalStatusEvent {
         tab_session_id: tab_session_id.to_string(),
         status: hook.status.to_string(),
         hook_event: hook.event.to_string(),
+        tool_name: tool_name.map(str::to_string),
     }
 }
 
@@ -410,6 +431,7 @@ mod tests {
             stop_reason: stop_reason.map(|s| s.to_string()),
             agent_id: None,
             session_id: None,
+            tool_name: None,
         }
     }
 
@@ -493,6 +515,7 @@ mod tests {
             stop_reason: None,
             agent_id: None,
             session_id: None,
+            tool_name: None,
         };
         assert_eq!(resolve_status(&p), None);
     }
@@ -714,7 +737,7 @@ mod tests {
                     panic!("{name}: {hook} must update");
                 };
                 let emitted =
-                    serde_json::to_value(terminal_status_event(session, resolved)).unwrap();
+                    serde_json::to_value(terminal_status_event(session, resolved, None)).unwrap();
                 assert_eq!(emitted, step["emitted"], "{name}: {hook} wire event");
                 assert_eq!(
                     crate::agent_state::hook_state(hook).map(|s| s.as_wire()),
@@ -776,13 +799,13 @@ mod tests {
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         let before = seen.lock().unwrap().len();
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "latched", stop),
+            emit_hook_status(app.handle(), &ledger, "latched", stop, None),
             "suppressed"
         );
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
 
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "free", stop),
+            emit_hook_status(app.handle(), &ledger, "free", stop, None),
             "updated"
         );
         assert_eq!(
@@ -828,7 +851,7 @@ mod tests {
         if let TerminalStatusAction::Update(hook) =
             classify_terminal_status(session, is_live, &real_payload(event))
         {
-            emit_hook_status(app.handle(), ledger, session, hook);
+            emit_hook_status(app.handle(), ledger, session, hook, None);
         }
     }
 
