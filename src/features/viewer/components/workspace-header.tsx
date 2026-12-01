@@ -146,8 +146,17 @@ export function WorkspaceHeader({
   );
 }
 
+/**
+ * How the header gives up width as it narrows: the needs chip first, then the chain, then the
+ * title (which keeps 160 px). Flex shrink weighs each factor by the item's width, so the factors
+ * are far enough apart that each item gives up next to nothing until the one before it is at its
+ * least. The trigger is the header's fit, not the window's width.
+ */
+const CHIP_SHRINK = 1_000_000;
+const CHAIN_SHRINK = 10_000;
+
 /** "Foreman › ‹lead› › story lead": who launched the story's lead, root first. It shrinks after
- *  the chip, clipping from the left so "story lead" stays. */
+ *  the chip, clipping the launchers from the left so "story lead" stays. */
 const LeadChain = memo(function LeadChain({ storyId }: { storyId: string }) {
   useWatchInboxSessions();
   const names = useInboxSessionsStore(
@@ -166,10 +175,19 @@ const LeadChain = memo(function LeadChain({ storyId }: { storyId: string }) {
   return (
     <span
       className="flex min-w-0 justify-end overflow-hidden whitespace-nowrap text-muted-foreground"
-      style={{ flexShrink: 10 }}
+      style={{ flexShrink: CHAIN_SHRINK }}
       data-testid="workspace-header-chain"
     >
-      {[...names, "story lead"].join(" › ")}
+      {names.length > 0 && (
+        <span
+          className="min-w-0 shrink overflow-hidden"
+          style={{ direction: "rtl" }}
+          data-testid="workspace-header-chain-up"
+        >
+          <bdi>{names.map((name) => `${name} › `).join("")}</bdi>
+        </span>
+      )}
+      <span className="shrink-0">story lead</span>
     </span>
   );
 });
@@ -204,10 +222,10 @@ const NeedsChip = memo(function NeedsChip({
   return (
     <span
       className="flex min-w-0 items-center gap-1 rounded-full bg-muted px-1.5"
-      style={{ flexShrink: 100 }}
+      style={{ flexShrink: CHIP_SHRINK }}
       data-testid="workspace-header-needs"
     >
-      <span className="truncate" title={text}>
+      <span className="truncate" title={text} data-testid="workspace-header-needs-text">
         {text}
       </span>
       <button type="button" className="shrink-0 underline" onClick={answer}>
