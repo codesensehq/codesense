@@ -474,7 +474,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     );
     assert_eq!(
         counts(&measured.classic[2].runs[0]),
-        (500, 0, 0),
+        (measured.files, 0, 0),
         "the relaunch reads nothing"
     );
     assert_eq!(
