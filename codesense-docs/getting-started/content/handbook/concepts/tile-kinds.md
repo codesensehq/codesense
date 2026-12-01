@@ -40,6 +40,14 @@ A terminal that no tile shows any more goes back to its workspace's Hidden tabs,
 
 To move a terminal into a tile, drag it by its caption in its workspace's tile: see [Dragging tabs and tiles](tile-drag.md).
 
+## An agent in a tile
+
+An agent's tile shows its chat over its terminal. While a turn is running, **■** takes Send's place in the composer: it interrupts the turn, as Esc in the composer and **Interrupt** at the top of the tile's ⋯ do. Interrupt stops the turn and leaves the agent running; Stop… ends it, and asks first. A headless agent, an agent on another machine, or one whose CLI has no interrupt key shows none of them.
+
+When the agent waits on you, the line above its composer reads "Waiting for you" with its question, or with what it waits on, such as a permission or a PR to merge. Send is back in the composer, and its tab carries a **?** mark. Once you answer, the line goes and the tab's mark with it. A waiting agent's tile stays loaded while it is out of sight, so it is ready when you come back.
+
+In a narrow tile the agent keeps its Chat | CLI switch in its one tab bar. In a short tile its chat shows its last three messages above the composer. A tab bar too narrow for every tab keeps a waiting agent's tab in view, after the active tab.
+
 ## Narrow and short tiles
 
 A tile switches to a smaller form when its cell gets small, and back when it grows. It never reloads to do so: the content keeps its place, its scroll and anything you typed.
