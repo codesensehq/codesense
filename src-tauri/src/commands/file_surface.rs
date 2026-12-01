@@ -773,19 +773,19 @@ pub(crate) fn row(path: &Path) -> Result<Value, String> {
 /// [`row`] on `cache`.
 fn row_with(cache: &RowMetaCache, path: &Path) -> Result<Value, String> {
     let meta = std::fs::metadata(path).map_err(|_| NOT_FOUND)?;
-    let head = if meta.is_dir() {
-        None
+    let (kind, head) = if meta.is_dir() {
+        ("dir", None)
     } else {
-        path.extension()
+        let head = path
+            .extension()
             .and_then(|e| e.to_str())
             .and_then(super::pipeline_format::detect_format)
-            .and_then(|format| cached_row_meta(cache, path, &meta, format))
-    };
-    let kind = if meta.is_dir() {
-        "dir"
-    } else {
-        head.as_ref()
-            .map_or("file", |head| RowKind::as_str(head.kind))
+            .and_then(|format| cached_row_meta(cache, path, &meta, format));
+        (
+            head.as_ref()
+                .map_or("file", |head| RowKind::as_str(head.kind)),
+            head,
+        )
     };
     let mut value = json!({"id":path.to_string_lossy(),"path":path.to_string_lossy(),"name":path.file_name().unwrap_or_default().to_string_lossy(),"kind":kind,"size":(!meta.is_dir()).then_some(meta.len()),"mtime":(!meta.is_dir()).then(||meta.modified().ok()).flatten().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|t|t.as_millis() as u64)});
     if let Some(head) = head {
