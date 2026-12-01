@@ -2,16 +2,28 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
-import { chromium, webkit, type Browser } from "@playwright/test";
+import type { Browser } from "@playwright/test";
 import { guardConfigServer } from "./playwright-worktree-guard";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const TILES_DIR = path.join(REPO_ROOT, "tests/e2e-mock/tiles");
 /** The tile specs' world: the agents team with tiles on and its team worker. */
 const WORLD = "/?agents=team&tiles=on&worker=1";
-const WARM_TIMEOUT_MS = 120_000;
+/** The whole warm-up, launch to close. Past it the tests start cold rather than wait. */
+const WARM_DEADLINE_MS = 90_000;
 
-const log = (line: string) => console.log(`[mock warm-up] ${line}`);
+/** The parts of a browser the warm-up uses, so a test can pass a fake one. */
+export type WarmBrowser = Pick<Browser, "newPage" | "close" | "browserType">;
+
+export type WarmOptions = {
+  /** Resolves to a launched browser, or undefined when no engine launches here. */
+  launch?: () => Promise<WarmBrowser | undefined>;
+  deadlineMs?: number;
+  modules?: () => string[];
+  log?: (line: string) => void;
+};
+
+const logLine = (line: string) => console.log(`[mock warm-up] ${line}`);
 
 /** Every `"/src/….ts(x)"` literal in the tile specs and their fixtures: the modules they import in the page. */
 export function tileSpecModules(dir = TILES_DIR): string[] {
@@ -29,54 +41,84 @@ export function tileSpecModules(dir = TILES_DIR): string[] {
   return [...found].sort();
 }
 
-async function launchInstalled(): Promise<Browser | undefined> {
+/** Chromium, else WebKit (nightly tile specs install WebKit only), else undefined. */
+async function launchInstalled(): Promise<WarmBrowser | undefined> {
+  const { chromium, webkit } = await import("@playwright/test");
   for (const engine of [chromium, webkit]) {
     try {
       return await engine.launch();
     } catch {
-      // Not installed here (nightly tile specs install WebKit only); try the next.
+      // Not installed here; try the next.
     }
   }
   return undefined;
 }
 
+const firstLine = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
+
 /**
  * Loads the tile world once, before any worker starts, so the first test of each worker and
  * engine doesn't pay for the dev server's cold transforms: Vite caches them per server, so one
  * warm page serves both engines. It opens the world, waits for the viewer's saved state, and
- * imports the modules the tile specs evaluate. It never fails the run: on any error it logs one
- * line and the tests start cold.
+ * imports the modules the tile specs evaluate. It never fails the run: it logs one line and
+ * resolves, whether it warmed, skipped, failed or ran out of time, and the tests start cold.
  */
-export async function warmMockServer(baseURL: string): Promise<void> {
+export async function warmMockServer(baseURL: string, options: WarmOptions = {}): Promise<void> {
+  const {
+    launch = launchInstalled,
+    deadlineMs = WARM_DEADLINE_MS,
+    modules = tileSpecModules,
+    log = logLine,
+  } = options;
   if (process.env.BASE_URL) return log("skipped: BASE_URL names a server this run did not start");
   const started = Date.now();
-  const browser = await launchInstalled();
-  if (!browser) return log("skipped: neither chromium nor webkit launches here");
-  try {
+  const left = () => Math.max(1, started + deadlineMs - Date.now());
+  let browser: WarmBrowser | undefined;
+  const warm = async () => {
+    try {
+      browser = await launch();
+    } catch (e) {
+      return `skipped: no engine launches here (${firstLine(e)})`;
+    }
+    if (!browser) return "skipped: neither chromium nor webkit launches here";
     const page = await browser.newPage({ baseURL });
-    page.setDefaultTimeout(WARM_TIMEOUT_MS);
-    await page.goto(WORLD, { timeout: WARM_TIMEOUT_MS });
-    await page.waitForFunction(() => {
-      const s = window.__stores?.useViewerStore.getState();
-      return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
-    });
-    const modules = tileSpecModules();
+    await page.goto(WORLD, { timeout: left() });
+    await page.waitForFunction(
+      () => {
+        const s = window.__stores?.useViewerStore.getState();
+        return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+      },
+      undefined,
+      { timeout: left() },
+    );
+    const wanted = modules();
     const failed = await page.evaluate(async (modules) => {
       const results = await Promise.allSettled(modules.map((m) => import(/* @vite-ignore */ m)));
       return modules.filter((_, i) => results[i].status === "rejected");
-    }, modules);
-    log(
-      `${browser.browserType().name()} loaded the tile world and ${modules.length - failed.length} of ` +
-        `${modules.length} modules in ${Date.now() - started} ms` +
-        (failed.length ? `; failed: ${failed.join(", ")}` : ""),
+    }, wanted);
+    return (
+      `${browser.browserType().name()} loaded the tile world and ${wanted.length - failed.length} of ` +
+      `${wanted.length} modules in ${Date.now() - started} ms` +
+      (failed.length ? `; failed: ${failed.join(", ")}` : "")
     );
-  } catch (e) {
-    log(
-      `gave up after ${Date.now() - started} ms, tests start cold: ${e instanceof Error ? e.message.split("\n")[0] : String(e)}`,
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const deadline = new Promise<string>((resolve) => {
+    timer = setTimeout(
+      () => resolve(`gave up at its ${deadlineMs} ms deadline, tests start cold`),
+      deadlineMs,
     );
-  } finally {
-    await browser.close().catch(() => {});
-  }
+  });
+  const warming = warm().catch(
+    (e) => `gave up after ${Date.now() - started} ms, tests start cold: ${firstLine(e)}`,
+  );
+  const line = await Promise.race([warming, deadline]);
+  clearTimeout(timer);
+  log(line);
+  // Closing also ends a warm-up still running past its deadline; a launch that lands after it
+  // is closed when it does.
+  await browser?.close().catch(() => {});
+  void warming.then(() => browser?.close().catch(() => {}));
 }
 
 export default async () => {

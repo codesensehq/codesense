@@ -222,7 +222,10 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
 }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1600, height: 950 });
-  // A step of its own, so a report gives the cold start's share of the test's time.
+  // A step of its own, so a report gives the cold start's share of the test's time. On the
+  // Linux WebKit runner it took 25.0 to 25.6 s cold. The mock config's warm-up stays only if,
+  // over #567's 10 measuring runs, the median is at most 20.0 s and saves more than the warm-up
+  // itself takes.
   await test.step("boot", async () => {
     await page.goto(WORLD);
     await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
