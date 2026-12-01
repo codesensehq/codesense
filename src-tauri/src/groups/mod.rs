@@ -11,6 +11,7 @@ pub mod leaf_id;
 pub mod ops;
 pub mod rewrite_refs;
 pub mod shape;
+pub mod shown_in;
 pub mod store;
 pub mod tile_key;
 pub mod verb;

@@ -427,8 +427,28 @@ export interface ReservedKeyReason {
   readonly message: string;
 }
 
+/** The backquote key as a keystroke names it: `` ` ``, its shifted `~`, or its code. */
+function isBackquote(key: string): boolean {
+  return key === "`" || key === "~" || key === "Backquote";
+}
+
+/** macOS cycles an app's windows with ⌘` and back with ⌘⇧`, so Shift doesn't free it. Both
+ *  `isReservedKeystroke` and `isReservedForDashboardCommand` refuse it. */
+function macWindowCycleReason(str: string): ReservedKeyReason | null {
+  if (!isMac()) return null;
+  let parts: KeystrokeParts;
+  try {
+    parts = parseKeystroke(str);
+  } catch {
+    return null;
+  }
+  if (!parts.cmdOrCtrl || parts.ctrl || parts.alt || !isBackquote(parts.key)) return null;
+  return { message: "macOS reserves ⌘` for cycling windows" };
+}
+
 /**
- * Blocked only without additional modifiers (`⌘⇧Q` is NOT blocked).
+ * Blocked only without additional modifiers (`⌘⇧Q` is NOT blocked), except macOS's ⌘` and
+ * ⌘⇧` (window cycling), which Shift doesn't free.
  *
  * Platform-specific (macOS only): Q / M / H / Tab / Space — reserved by the OS.
  * Universal (all platforms): W (app-bound tab/Settings close), and
@@ -446,6 +466,8 @@ export function isReservedKeystroke(str: string): ReservedKeyReason | null {
   } catch {
     return null;
   }
+  const windowCycle = macWindowCycleReason(str);
+  if (windowCycle) return windowCycle;
   if (!parts.cmdOrCtrl || parts.ctrl || parts.shift || parts.alt) return null;
 
   const primary = isMac() ? "⌘" : "Ctrl+";
@@ -519,6 +541,8 @@ export const ACTIVE_DASHBOARD_HOST: DashboardHost = "desktop";
 
 /** Why the active host keeps `str` from dashboard commands, or null. */
 export function isReservedForDashboardCommand(str: string): ReservedKeyReason | null {
+  const windowCycle = macWindowCycleReason(str);
+  if (windowCycle) return windowCycle;
   const chord = HOST_RESERVED_CHORDS[ACTIVE_DASHBOARD_HOST].find((c) => c.keystroke === str);
   if (!chord) return null;
   const owner = chord.owner === "app" ? "CodeSense" : isMac() ? "macOS" : "The system";

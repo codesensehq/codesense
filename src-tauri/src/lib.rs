@@ -462,8 +462,13 @@ pub fn run() {
     // macOS-only menu bar. An item click sends `menu:action`, with the
     // item id as payload, to the focused window alone (`windows::focus`);
     // the frontend dispatches via the shared action registry.
+    // The menu itself goes in from `.setup()` (`menu::install_startup_menu`), so its Window
+    // submenu becomes the app's windows menu. Tauri's default menu stays off, so a failed
+    // install leaves no menu whose items reach nothing.
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(menu::build_menu).on_menu_event(menu::on_event);
+    let builder = builder
+        .enable_macos_default_menu(false)
+        .on_menu_event(menu::on_event);
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
@@ -677,6 +682,8 @@ pub fn run() {
             // The release flags, decided once before the update tick (`license::install`) can
             // cache a newer override, so the whole session runs with one value.
             app.manage(flags::TilesFlag::at_boot(app.handle()));
+            // macOS's menu bar, with its Window menu (a no-op elsewhere).
+            menu::install_startup_menu(app.handle());
 
             // SW-PB-22f-3: keep published dashboards in step with their folders.
             #[cfg(feature = "dashboard-publish")]
@@ -1827,6 +1834,7 @@ pub fn run() {
             groups::commands::group_commit,
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
+            groups::commands::group_show,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
@@ -1934,6 +1942,8 @@ pub fn run() {
             windows::commands::window_confirm_main_flush,
             windows::commands::window_main_close_action,
             windows::commands::window_show_main,
+            windows::focus_cmd::window_focus,
+            windows::snapshot::window_list,
             windows::commands::window_close_self,
             windows::commands::window_return_check_ack,
             windows::commands::window_quit_flush_ack,

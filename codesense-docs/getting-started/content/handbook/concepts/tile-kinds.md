@@ -76,6 +76,10 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.
 
+## One window at a time
+
+A workspace or group shows in one window at a time, and a tile's content runs in one window at a time. CodeSense keeps track of which window shows each one; neither is copied into a second window.
+
 ## What happens when you rename or move
 
 With the tiles preview on, a tile follows what it shows when you rename or move it in CodeSense:

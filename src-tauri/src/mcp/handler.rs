@@ -18995,6 +18995,8 @@ pub(crate) mod tests {
     fn rendered_document_dispatch_validates_ownership_and_targets_main_only() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
+        // The contexts root resolves from $HOME, which env-guarded tests repoint.
+        let _env = crate::content_engine::test_support::env_guard();
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -19094,6 +19096,8 @@ pub(crate) mod tests {
     fn rendered_document_dispatch_accepts_team_and_private_pane_paths() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
+        // The contexts root resolves from $HOME, which env-guarded tests repoint.
+        let _env = crate::content_engine::test_support::env_guard();
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
