@@ -305,12 +305,9 @@ pub async fn workspace_chat_send(
         ));
     }
 
-    // Resolve the agent's display name through the launch registry (same
-    // seam the role inbox uses). Fall back to the handle itself.
-    let from_name = app
-        .state::<DashboardLaunchState>()
-        .display_name(&handle)
-        .unwrap_or_else(|| handle.clone());
+    // The agent's chat name through the launch registry: a hand-started CLI's member
+    // name, else its display name, else the handle itself.
+    let from_name = app.state::<DashboardLaunchState>().chat_name(&handle);
 
     let launch = app.state::<DashboardLaunchState>();
     let poster = ChatPoster {

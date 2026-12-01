@@ -109,6 +109,12 @@ pub(crate) fn stored_session(state: &std::sync::RwLock<Option<Binding>>) -> Opti
     stored(state).map(|binding| binding.session)
 }
 
+/// The tab a connection may join its workspace's chat for: only the one a local connection
+/// proved at initialize. A remote connection, or one whose capture was refused, joins none.
+pub(crate) fn hand_join_session(binding: Option<Binding>, remote: bool) -> Option<String> {
+    binding.filter(|_| !remote).map(|binding| binding.session)
+}
+
 pub(crate) fn arguments(
     name: &str,
     args: &mut Map<String, Value>,

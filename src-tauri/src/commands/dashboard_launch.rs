@@ -1055,6 +1055,9 @@ struct LaunchEntry {
     /// not a session coming back: once it names an agent it is an agent launch, and its
     /// work item is settled then.
     opened_tab: bool,
+    /// The CLI started by hand in this tab, as a member of its workspace's chat
+    /// ([`hand_chat`]). Never set on a launched seat.
+    hand_chat: hand_chat::HandChat,
 }
 
 fn entry_for_session_mut<'a>(inner: &'a mut Inner, session: &str) -> Option<&'a mut LaunchEntry> {
@@ -1201,6 +1204,7 @@ impl LaunchEntry {
             restored_overdue: false,
             launch_settings: None,
             opened_tab: false,
+            hand_chat: Default::default(),
         }
     }
 }
@@ -2321,6 +2325,7 @@ impl DashboardLaunchState {
                 restored_overdue: false,
                 launch_settings: None,
                 opened_tab: false,
+                hand_chat: Default::default(),
             },
         );
         // SW-FX-launcher-persistence (step 1): mirror the just-committed launcher
@@ -4009,8 +4014,12 @@ pub(crate) fn audit_release(
     );
 }
 
-/// The name `handle`'s chat rows show: the name its launch or tab recorded, else the handle.
+/// The name `handle`'s chat rows show: its hand member's, else the name its launch or tab
+/// recorded, else the handle.
 fn chat_name_of(handle: &str, entry: &LaunchEntry) -> String {
+    if let hand_chat::HandChat::Joined(member) = &entry.hand_chat {
+        return member.name.clone();
+    }
     entry
         .meta
         .display_name
@@ -4029,6 +4038,9 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
             &remote.workspace_id,
         );
     }
+    if entry.hand_chat == hand_chat::HandChat::Left {
+        return entry.chat_workspace_id.clone();
+    }
     entry.chat_workspace_id.clone().or_else(|| {
         super::workspace_chat::session_workspace_id(
             entry.meta.story.as_deref(),
@@ -4039,71 +4051,74 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
 
 /// Capture workspace context without changing launch provenance or story identity.
 pub(crate) async fn refresh_chat_binding(app: &tauri::AppHandle, session: &str) {
-    use super::machines::RuntimeLayoutReply;
     let Some(state) = app.try_state::<DashboardLaunchState>() else {
         return;
     };
     if state.remote_handle_for_session(session).is_some() {
         return;
     }
-    let Some(Ok(layouts)) = super::pty_layout::webview_local_layout_snapshots(app.clone()).await
-    else {
+    let Some(descriptor) = chat_descriptor_for_session(app, session).await else {
         return;
     };
-    let descriptor = layouts.into_iter().find_map(|reply| match reply {
-        RuntimeLayoutReply::Live { snapshot, .. } => snapshot
-            .workspaces
-            .into_values()
-            .find(|w| {
-                w.tabs
-                    .iter()
-                    .any(|t| t.session.as_str() == session && !t.state.is_exited())
-            })
-            .map(|w| w.descriptor),
-        _ => None,
-    });
-    let Some(descriptor) =
-        descriptor.filter(|d| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
-    else {
+    let Some(handle) = chat_handle_for_session(app, &state, session, &descriptor).await else {
         return;
-    };
-    let handle = match DashboardLaunchState::handle_for_session(&state, session) {
-        Some(handle) => handle,
-        None => {
-            let (app_task, sid) = (app.clone(), session.to_string());
-            let Ok(claim) = await_blocking("chat.bind_owner", move || {
-                super::pty_backend::capture_local_effect_claim(&app_task, &sid)
-            })
-            .await
-            else {
-                return;
-            };
-            if super::pty_backend::commit_local_effect_claim(app, &claim, || {
-                DashboardLaunchState::register_owned(
-                    &state,
-                    session,
-                    session,
-                    None,
-                    Some(claim.clone()),
-                )
-            })
-            .is_err()
-            {
-                return;
-            }
-            if let (Some(org), Some(team)) = (&descriptor.org, &descriptor.team) {
-                state.set_launch_team_if_absent(
-                    session,
-                    LaunchTeam {
-                        org: org.clone(),
-                        team: team.clone(),
-                    },
-                );
-            }
-            session.to_string()
-        }
     };
     state.bind_chat_descriptor(&handle, session, &descriptor);
+}
+
+/// The descriptor of the workspace whose live local tab runs `session`, when that
+/// workspace has a chat: the only source of a session's chat room.
+async fn chat_descriptor_for_session(
+    app: &tauri::AppHandle,
+    session: &str,
+) -> Option<codesense_pty_core::layout::WorkspaceDescriptor> {
+    use super::machines::RuntimeLayoutReply;
+    let Some(Ok(layouts)) = super::pty_layout::webview_local_layout_snapshots(app.clone()).await
+    else {
+        return None;
+    };
+    layouts
+        .into_iter()
+        .find_map(|reply| match reply {
+            RuntimeLayoutReply::Live { snapshot, .. } => {
+                hand_chat::live_tab_descriptor(&snapshot, session).cloned()
+            }
+            _ => None,
+        })
+        .filter(|d| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
+}
+
+/// The handle `session` is registered under, registering an unregistered tab under its
+/// own session (in `descriptor`'s team) the way a tab the app opened is.
+async fn chat_handle_for_session(
+    app: &tauri::AppHandle,
+    state: &DashboardLaunchState,
+    session: &str,
+    descriptor: &codesense_pty_core::layout::WorkspaceDescriptor,
+) -> Option<String> {
+    if let Some(handle) = state.handle_for_session(session) {
+        return Some(handle);
+    }
+    let (app_task, sid) = (app.clone(), session.to_string());
+    let claim = await_blocking("chat.bind_owner", move || {
+        super::pty_backend::capture_local_effect_claim(&app_task, &sid)
+    })
+    .await
+    .ok()?;
+    super::pty_backend::commit_local_effect_claim(app, &claim, || {
+        state.register_owned(session, session, None, Some(claim.clone()))
+    })
+    .ok()?;
+    if let (Some(org), Some(team)) = (&descriptor.org, &descriptor.team) {
+        state.set_launch_team_if_absent(
+            session,
+            LaunchTeam {
+                org: org.clone(),
+                team: team.clone(),
+            },
+        );
+    }
+    state.handle_for_session(session)
 }
 
 /// AC-8: reserve a cap slot for a dashboard launch. `busy` when saturated.
@@ -4584,9 +4599,7 @@ pub(crate) fn emit_session_joined_system_message(
     let Some(workspace_id) = state.workspace_for_session(session_id) else {
         return;
     };
-    let display = state
-        .display_name(handle)
-        .unwrap_or_else(|| handle.to_string());
+    let display = state.chat_name(handle);
     let store = app.state::<super::workspace_chat::WorkspaceChatStore>();
     if !store.is_installed() {
         return;
@@ -6931,6 +6944,7 @@ impl DashboardLaunchState {
                 restored_overdue: false,
                 launch_settings: None,
                 opened_tab: false,
+                hand_chat: Default::default(),
             },
         );
         Ok(())
@@ -7539,6 +7553,9 @@ impl DashboardLaunchState {
 }
 
 mod hand_chat;
+pub(crate) use hand_chat::{
+    join_hand_chat_on_bind, leave_hand_chat_on_exit, HandChat, HAND_LEAVE_GRACE,
+};
 mod local_restore;
 #[cfg(test)]
 pub(crate) use local_restore::RestoredLaunch;
