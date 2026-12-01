@@ -10,5 +10,9 @@
   "flagOff": {
     "text": "Tiles are turned off, so tiles and groups can't be changed.",
     "fix": null
+  },
+  "shownIn": {
+    "text": "One workspace or group can't show in two windows at once.",
+    "fix": "windows"
   }
 }

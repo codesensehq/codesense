@@ -1264,6 +1264,7 @@ async fn context_transfer_mcp_masks_hidden_destination_collisions_and_completed_
                 request,
                 None,
                 scope.clone(),
+                None,
             )
             .await
             .unwrap_err();
@@ -1295,7 +1296,7 @@ async fn context_transfer_mcp_masks_hidden_destination_collisions_and_completed_
         }
         let result = run_context_mobility_for(ctx.clone(), MobilityOp::Copy,
             serde_json::from_value(serde_json::json!({"from":format!("team:acme/ctx:{from}"),"to":format!("team:acme/ctx:{to}"),"logicalName":logical,"policy":policy})).unwrap(),
-            None, scope.clone()).await.unwrap();
+            None, scope.clone(), None).await.unwrap();
         assert!(serde_json::to_value(result)
             .unwrap()
             .to_string()
@@ -1308,7 +1309,7 @@ async fn context_transfer_mcp_masks_hidden_destination_collisions_and_completed_
         .write("parent", "content/shared.md", "old shared bytes");
     let result = run_context_mobility_for(ctx, MobilityOp::Copy,
         serde_json::from_value(serde_json::json!({"from":"team:acme/ctx:child","to":"team:acme/ctx:parent","logicalName":"shared.md","policy":"keep_both"})).unwrap(),
-        None, scope).await.unwrap_err();
+        None, scope, None).await.unwrap_err();
     assert_eq!(denied.unwrap(), serde_json::to_value(result).unwrap());
 }
 

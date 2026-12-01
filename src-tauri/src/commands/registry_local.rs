@@ -230,6 +230,14 @@ async fn apply_local_edit<R: tauri::Runtime>(
             })
             .await;
         }
+        crate::groups::rewrite_refs::follow_team_rename(
+            app,
+            String::from(org_slug),
+            PathBuf::clone(&org_root),
+            Clone::clone(old_name),
+            Clone::clone(new_name),
+        )
+        .await;
 
         return Ok(LocalEditOutcome {
             commit_message: outcome.commit_message,

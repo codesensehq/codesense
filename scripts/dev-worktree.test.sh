@@ -11,10 +11,19 @@ trap 'rm -rf "$TEST_DIR"' EXIT
 
 cat >"$TEST_DIR/pnpm" <<'EOF'
 #!/usr/bin/env bash
-printf '%s\n' "$FORCE_COLOR" >"$DEV_WORKTREE_CAPTURE"
+printf '%s\n' "$FORCE_COLOR" >>"$DEV_WORKTREE_CAPTURE"
 printf '%s\n' "$@" >>"$DEV_WORKTREE_CAPTURE"
 EOF
 chmod +x "$TEST_DIR/pnpm"
+
+# A copy of the script beside a stub fetch-bundled.sh, so no run fetches into this checkout. The
+# stub starts each run's capture, so the capture also shows that the fetch runs before Tauri.
+TREE="$TEST_DIR/tree"
+mkdir -p "$TREE/scripts"
+cp scripts/dev-worktree.sh "$TREE/scripts/"
+cat >"$TREE/scripts/fetch-bundled.sh" <<'EOF'
+printf 'fetch-bundled %s\n' "$*" >"$DEV_WORKTREE_CAPTURE"
+EOF
 
 CAPTURE_FILE="$TEST_DIR/arguments"
 (
@@ -22,11 +31,12 @@ CAPTURE_FILE="$TEST_DIR/arguments"
   PATH="$TEST_DIR:$PATH" \
     NVM_DIR="$TEST_DIR/no-nvm" \
     DEV_WORKTREE_CAPTURE="$CAPTURE_FILE" \
-    "$OLDPWD/scripts/dev-worktree.sh" 7776 >/dev/null
+    "$TREE/scripts/dev-worktree.sh" 7776 >/dev/null
 )
 
 EXPECTED_FILE="$TEST_DIR/expected"
 cat >"$EXPECTED_FILE" <<'EOF'
+fetch-bundled --if-missing
 1
 run
 tauri
@@ -40,19 +50,19 @@ diff -u "$EXPECTED_FILE" "$CAPTURE_FILE"
 PATH="$TEST_DIR:$PATH" \
   NVM_DIR="$TEST_DIR/no-nvm" \
   DEV_WORKTREE_CAPTURE="$CAPTURE_FILE" \
-  ./scripts/dev-worktree.sh >/dev/null
+  "$TREE/scripts/dev-worktree.sh" >/dev/null
 RANDOM_PORT="$(sed -n 's#.*localhost:\([0-9][0-9]*\).*#\1#p' "$CAPTURE_FILE" | head -1)"
 [[ "$RANDOM_PORT" =~ ^[0-9]+$ ]]
 (( RANDOM_PORT >= 1 && RANDOM_PORT <= 65535 ))
 
-if NVM_DIR="$TEST_DIR/no-nvm" ./scripts/dev-worktree.sh invalid >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+if NVM_DIR="$TEST_DIR/no-nvm" "$TREE/scripts/dev-worktree.sh" invalid >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
   echo "Expected an invalid port to fail." >&2
   exit 1
 fi
 grep -Fqx 'Port must be an integer between 1 and 65535.' "$TEST_DIR/stderr"
 
-if NVM_DIR="$TEST_DIR/no-nvm" ./scripts/dev-worktree.sh 7776 7777 >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
+if NVM_DIR="$TEST_DIR/no-nvm" "$TREE/scripts/dev-worktree.sh" 7776 7777 >"$TEST_DIR/stdout" 2>"$TEST_DIR/stderr"; then
   echo "Expected extra arguments to fail." >&2
   exit 1
 fi
-grep -Fqx 'Usage: ./scripts/dev-worktree.sh [port]' "$TEST_DIR/stderr"
+grep -Fqx "Usage: $TREE/scripts/dev-worktree.sh [port]" "$TEST_DIR/stderr"

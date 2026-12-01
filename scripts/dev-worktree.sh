@@ -41,6 +41,10 @@ echo "Starting dev server on port $PORT"
 echo "  Vite:  http://localhost:$PORT"
 echo ""
 
+# The pinned binaries the app bundles, before Tauri starts: the inline config below replaces
+# tauri.conf.json's beforeDevCommand, which would otherwise check them.
+bash "$SCRIPT_DIR/fetch-bundled.sh" --if-missing
+
 # Start vite on the chosen port, and tell Tauri to use it
 FORCE_COLOR=1 pnpm run tauri dev \
   --config "{\"build\":{\"devUrl\":\"http://localhost:$PORT\",\"beforeDevCommand\":\"vite --port $PORT --strictPort\"}}"

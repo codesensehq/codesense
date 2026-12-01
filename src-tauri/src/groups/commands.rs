@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::ops::parse_op;
 use super::shape::{ClosedEntry, OwnerKind, SavedNode};
 use super::store::{GroupStore, StoreError, StoreWrite, Writer};
+use super::verb::Reply;
 use crate::commands::async_helpers::await_blocking;
 
 /// Which group file a command names.
@@ -179,7 +180,7 @@ fn active_store<R: tauri::Runtime>(
 }
 
 /// The store of the active profile's private layer for the context repo `org`.
-fn store_for<R: tauri::Runtime>(
+pub(super) fn store_for<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     tiles: bool,
     org: &str,
@@ -273,6 +274,28 @@ pub async fn window_pins_write(
         write_pins(tiles, store.as_ref(), &label, keys)
     })
     .await
+}
+
+/// Shows the group file `file` of the context repo `org` in the calling window. Refused with
+/// `shownIn`, naming the window, while another window shows it; refused with tiles off.
+#[tauri::command]
+pub fn group_show(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    registry: tauri::State<'_, crate::windows::registry::WindowRegistry>,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    file: GroupFileRef,
+) -> Result<Reply, String> {
+    let layout = super::shown_in::layout_ref(&org, &file);
+    let tiles = crate::flags::TilesFlag::is_on(&flag);
+    super::shown_in::show(
+        &registry,
+        &app,
+        tauri::Window::label(&window),
+        layout,
+        tiles,
+    )
 }
 
 #[cfg(test)]

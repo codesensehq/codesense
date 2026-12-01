@@ -11,11 +11,14 @@
 import { create } from "zustand";
 
 import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
+import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
+import { listenScoped } from "@/shared/windows/listen-scoped";
+import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/tauri/events";
 
 /** The most pins a window holds. */
 export const PIN_LIMIT = 3;
@@ -46,6 +49,19 @@ export async function loadPins(): Promise<string[]> {
   const pins = await readWindowPins();
   keep(pins);
   return pins;
+}
+
+/** Reads this window's pins again each time a rename rewrites `org`'s pins; returns the stop. */
+export function followPinRewrites(org: string): () => void {
+  // No event bus (a plain browser, a test): nothing to follow.
+  const sub = listenScoped<WindowPinsChangedPayload>(
+    WINDOW_PINS_CHANGED_EVENT,
+    "every-window",
+    (event) => {
+      if (event.payload.org === org) void loadPins().catch(() => {});
+    },
+  ).catch(() => () => {});
+  return () => void sub.then(safeUnlisten).catch(() => {});
 }
 
 /** Replaces this window's pins with `keys` in one write; false when the store refuses it. */

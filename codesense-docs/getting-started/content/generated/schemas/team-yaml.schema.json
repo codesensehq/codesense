@@ -1,0 +1,205 @@
+{
+  "$defs": {
+    "LeadExclusive": {
+      "description": "How many leads may run at once.",
+      "oneOf": [
+        {
+          "const": "team",
+          "description": "One lead for the whole team.",
+          "type": "string"
+        },
+        {
+          "const": "per-sprint",
+          "description": "One lead for each sprint.",
+          "type": "string"
+        },
+        {
+          "const": "shared",
+          "description": "Any number of leads.",
+          "type": "string"
+        }
+      ]
+    },
+    "TeamLead": {
+      "additionalProperties": true,
+      "description": "The team's lead.",
+      "properties": {
+        "agent": {
+          "description": "The lead agent's id in this team, or a full agent key (`<org>/<team>/<id>`).",
+          "type": "string"
+        },
+        "exclusive": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/LeadExclusive"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "How many leads may run at once."
+        },
+        "launch": {
+          "additionalProperties": true,
+          "description": "How the lead is launched: the fields `open_workspace` takes.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "role": {
+          "description": "The role the lead is launched with.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "agent"
+      ],
+      "type": "object"
+    },
+    "TeamOrigin": {
+      "description": "Where a team came from.",
+      "oneOf": [
+        {
+          "const": "shipped",
+          "description": "Shipped with CodeSense.",
+          "type": "string"
+        },
+        {
+          "const": "pack",
+          "description": "Installed from a pack.",
+          "type": "string"
+        },
+        {
+          "const": "user",
+          "description": "Made by the user.",
+          "type": "string"
+        }
+      ]
+    },
+    "TeamViews": {
+      "additionalProperties": true,
+      "description": "The pages a team's work opens in. Each is a pane id (`<team>/panes/<id>.html`) or a\npath relative to the team folder, and stays inside the team folder. A team with no\ndeclaration carries its `teams.yml` pages here instead, relative to its content folder\n(see [`ViewsBase`]).",
+      "properties": {
+        "agent_page": {
+          "description": "The page an agent's full view opens.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "landing_page": {
+          "description": "The team's home page.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lead": {
+          "description": "The lead's views. The pane id `pipeline` is reserved for the lead's Pipeline view.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "story_page": {
+          "description": "The page a story opens in.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": true,
+  "description": "One team's `config/team.yaml`. Keys this build doesn't know are kept in `extra`, so a\nnewer writer's fields survive a read.",
+  "properties": {
+    "does": {
+      "default": "",
+      "description": "One line on what the team does.",
+      "type": "string"
+    },
+    "handles": {
+      "default": [],
+      "description": "The kinds of work the team takes (for example `story`, `bug`). At least one.",
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "handoff": {
+      "description": "Where the team's handoff notes are, relative to the team folder.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "lead": {
+      "$ref": "#/$defs/TeamLead",
+      "description": "The agent that leads the team's work."
+    },
+    "members": {
+      "description": "The team's agents by id. Absent means every agent saved in the team.",
+      "items": {
+        "type": "string"
+      },
+      "type": [
+        "array",
+        "null"
+      ]
+    },
+    "origin": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TeamOrigin"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "Where the team came from."
+    },
+    "revision": {
+      "default": 0,
+      "description": "Raised by each change to the declaration.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "runs": {
+      "description": "Where the team's runbook is, relative to the team folder.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "title": {
+      "description": "The team's display title.",
+      "type": "string"
+    },
+    "version": {
+      "default": 1,
+      "description": "The declaration schema version. Absent means 1; a version above 1 is not read.",
+      "format": "uint32",
+      "minimum": 0,
+      "type": "integer"
+    },
+    "views": {
+      "$ref": "#/$defs/TeamViews",
+      "default": {},
+      "description": "The pages the team's work opens in."
+    }
+  },
+  "required": [
+    "title",
+    "lead"
+  ],
+  "title": "TeamDeclaration",
+  "type": "object"
+}
