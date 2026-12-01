@@ -2351,3 +2351,109 @@ mod live_identity_seams {
         assert!(!push_session_holds(&Err("usage unavailable".into()), sessions, &[]).unwrap());
     }
 }
+
+#[cfg(test)]
+mod wake_gate_seams {
+    use super::*;
+    use chrono::TimeZone;
+
+    type Sessions = BTreeMap<String, Option<String>>;
+
+    fn at(day: u32, h: u32, m: u32, s: u32) -> chrono::DateTime<chrono::Local> {
+        chrono::Local
+            .with_ymd_and_hms(2026, 11, day, h, m, s)
+            .earliest()
+            .unwrap()
+    }
+
+    fn sessions(rows: &[(&str, Option<&str>)]) -> Sessions {
+        rows.iter()
+            .map(|(s, r)| (s.to_string(), r.map(str::to_string)))
+            .collect()
+    }
+
+    fn map_a() -> Sessions {
+        sessions(&[("s1", Some("acme/a@r1")), ("s2", None)])
+    }
+
+    /// Against a gate that evaluated map A at `t0` with nothing pending, only a direct
+    /// trigger or the deadline evaluates; a fresh gate always does.
+    #[test]
+    fn a_wake_evaluates_only_when_direct_due_or_never_evaluated() {
+        let t0 = at(15, 12, 0, 0);
+        let mut gate = WakeGate::default();
+        gate.evaluated(map_a(), false, t0);
+        let before = t0 + chrono::Duration::seconds(2);
+        let midnight = at(16, 0, 0, 0);
+        assert_eq!(gate.decide(true, &map_a(), before), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &map_a(), midnight), Wake::Evaluate);
+        assert_eq!(
+            gate.decide(false, &map_a(), midnight + chrono::Duration::seconds(1)),
+            Wake::Evaluate
+        );
+        assert_eq!(gate.decide(false, &map_a(), before), Wake::Skip);
+        for map in [Sessions::new(), map_a()] {
+            assert_eq!(
+                WakeGate::default().decide(false, &map, before),
+                Wake::Evaluate
+            );
+        }
+    }
+
+    /// A changed session set evaluates; the set is stored only by `evaluated`, so a skip
+    /// leaves the earlier answer standing.
+    #[test]
+    fn the_session_set_is_stored_only_after_an_evaluation() {
+        let t0 = at(15, 12, 0, 0);
+        let t = |s: i64| t0 + chrono::Duration::seconds(s);
+        let a = map_a();
+        let mut added = a.clone();
+        added.insert("s3".into(), Some("acme/capped@r1".into()));
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), false, t0);
+        assert_eq!(gate.decide(false, &a, t(2)), Wake::Skip);
+        assert_eq!(gate.decide(false, &added, t(4)), Wake::Evaluate);
+        // Asking again without evaluating stored nothing.
+        assert_eq!(gate.decide(false, &added, t(6)), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &a, t(6)), Wake::Skip);
+        gate.evaluated(added.clone(), false, t(8));
+        assert_eq!(gate.decide(false, &added, t(10)), Wake::Skip);
+        let mut removed = added.clone();
+        removed.remove("s1");
+        assert_eq!(gate.decide(false, &removed, t(12)), Wake::Evaluate);
+        let mut revised = added.clone();
+        revised.insert("s1".into(), Some("acme/a@r2".into()));
+        assert_eq!(gate.decide(false, &revised, t(12)), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &added, t(14)), Wake::Skip);
+
+        // Before the webview boots the map is empty; the booted map evaluates.
+        let mut boot = WakeGate::default();
+        boot.evaluated(Sessions::new(), false, t0);
+        assert_eq!(boot.decide(false, &Sessions::new(), t(2)), Wake::Skip);
+        assert_eq!(boot.decide(false, &a, t(4)), Wake::Evaluate);
+    }
+
+    /// Wakes every settle never push the deadline back: midnight and the retry still come.
+    #[test]
+    fn the_deadline_survives_steady_activity() {
+        let a = map_a();
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), false, at(15, 23, 59, 57));
+        assert_eq!(gate.wait(at(15, 23, 59, 59)), std::time::Duration::from_secs(1));
+        assert_eq!(gate.decide(false, &a, at(15, 23, 59, 59)), Wake::Skip);
+        let after = at(16, 0, 0, 1);
+        assert_eq!(gate.wait(after), std::time::Duration::ZERO);
+        assert_eq!(gate.decide(false, &a, after), Wake::Evaluate);
+        gate.evaluated(a.clone(), false, after);
+        assert_eq!(gate.due_at, Some(at(17, 0, 0, 0)));
+
+        let t0 = at(15, 12, 0, 0);
+        let t = |s: i64| t0 + chrono::Duration::seconds(s);
+        // An unavailable decision, and a failed evaluation, both report `recheck`.
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), true, t0);
+        assert_eq!(gate.decide(false, &a, t(30)), Wake::Skip);
+        assert_eq!(gate.decide(false, &a, t(59)), Wake::Skip);
+        assert_eq!(gate.decide(false, &a, t(61)), Wake::Evaluate);
+    }
+}
