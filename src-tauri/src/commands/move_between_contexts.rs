@@ -230,30 +230,16 @@ fn moved_ends(
         moved_end(
             home,
             &principal,
-            endpoint_org(active_org, &params.from)?,
+            endpoint_org(&params.from, active_org)?,
             Path::join(&from, &params.logical_name),
         )?,
         moved_end(
             home,
             &principal,
-            endpoint_org(active_org, &params.to)?,
+            endpoint_org(&params.to, active_org)?,
             Path::join(&to, to_logical),
         )?,
     ))
-}
-
-/// The org `endpoint` names, as its path is resolved: a team's, a scratch space's own or the
-/// active org, and none for the all-orgs scratch folder.
-fn endpoint_org<'a>(active_org: Option<&'a str>, endpoint: &'a ContextEndpoint) -> Option<&'a str> {
-    match endpoint {
-        ContextEndpoint::TeamAll { org_slug, .. } | ContextEndpoint::TeamRepo { org_slug, .. } => {
-            Some(String::as_str(org_slug))
-        }
-        ContextEndpoint::Personal { org_slug } => {
-            Option::or(Option::as_deref(org_slug), active_org)
-        }
-        ContextEndpoint::ScratchAllOrgs => None,
-    }
 }
 
 /// Who is sharing, and today's date: what a file that leaves the scratch space
