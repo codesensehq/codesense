@@ -5,7 +5,7 @@
  * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason;
  * the Foreman's has no Stop…. A click on the switch hands the keyboard to the view, an arrow key
  * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
- * tile.
+ * tile. Under 480 px the bar holds no Summary, Editor or Diff: they stay in ⋯.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -74,7 +74,10 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { AGENT_BAR_FOLD_BELOW_PX, TILE_FLOOR_PX, tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -91,6 +94,7 @@ import {
 } from "../stores/agent-tile-view";
 import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
+import { TileTabBar } from "./tile-tab-bar";
 
 const TEAM = "acme:default";
 const DEV = "agent:acme:default/dev";
@@ -354,4 +358,40 @@ describe("an agent tile's ⋯", () => {
     });
     expect(renders).toBe(before);
   });
+});
+
+describe("an agent tile's bar under 480 px", () => {
+  // SV-PBF-426 AC 9: Summary, Editor and Diff fold into the tab's ⋯. In a tile they live there at
+  // every width, so a narrow bar holds only the tab, the switch, ⋯ and ✕.
+  it.each([AGENT_BAR_FOLD_BELOW_PX - 1, TILE_FLOOR_PX])(
+    "at %i px keeps Summary, Editor and Diff in ⋯ and none in the bar",
+    async (width) => {
+      render(
+        <TooltipProvider>
+          <TabBarFitContext.Provider value={tabBarFit(width)}>
+            <TileTabBar
+              tabs={[{ key: DEV, kind: "agent", name: "dev" }]}
+              activeKey={DEV}
+              onSelect={vi.fn()}
+              onClose={vi.fn()}
+              controls={<AgentTileSwitch tileKey={DEV} />}
+              menuOf={(key) => <AgentTileMenu tileKey={key} teamKey={TEAM} />}
+            />
+          </TabBarFitContext.Provider>
+        </TooltipProvider>,
+      );
+      const inBar = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+      expect(inBar.filter((name) => /Summary|Editor|Diff|Code/i.test(name ?? ""))).toEqual([]);
+      expect(screen.getByRole("radiogroup", { name: "Chat or CLI" })).toBeTruthy();
+
+      fireEvent.pointerDown(screen.getByRole("button", { name: "More for dev" }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      const items = within(await screen.findByRole("menu"))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent);
+      expect(items.slice(0, 3)).toEqual(["Summary", expect.any(String), "Diff"]);
+    },
+  );
 });
