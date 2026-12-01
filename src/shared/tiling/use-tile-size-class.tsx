@@ -59,4 +59,5 @@ export function TileSizeProvider({ tileKey, children }: { tileKey: string; child
 
 const classOf = (rect: TileRect | null) => (rect ? tileSizeClass(rect) : FULL_SIZE);
 const fitOf = (rect: TileRect | null) => (rect ? tabBarFit(rect.width) : FULL_BAR);
-const sameFit = (a: TabBarFit, b: TabBarFit) => a.folders === b.folders && a.fits === b.fits;
+const sameFit = (a: TabBarFit, b: TabBarFit) =>
+  a.folders === b.folders && a.agentNames === b.agentNames && a.fits === b.fits;

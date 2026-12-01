@@ -65,6 +65,7 @@ import {
   takeTileTabMenuRequest,
   useTileTabMenuRequest,
 } from "@/features/viewer/lib/tile-tab-menu-request";
+import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { InlineRename } from "@/shared/components/inline-rename";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
@@ -410,7 +411,11 @@ export function TileTabBar({
                 <MiddleTruncate
                   data-tile-tab-name=""
                   text={fit.folders ? tab.name : leafName(tab.name)}
-                  className="min-w-0"
+                  // In a narrow tile an agent tab not shown is its face and mark; its name stays
+                  // in its tooltip and accessible name.
+                  className={
+                    !fit.agentNames && tab.kind === "agent" && !isActive ? "sr-only" : "min-w-0"
+                  }
                   onDoubleClick={
                     renames(tab.key)
                       ? (e) => {
@@ -448,9 +453,10 @@ export function TileTabBar({
               type="button"
               aria-label={`${folded.length} more tabs`}
               data-tile-tab-more=""
-              className="mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
               +{folded.length}
+              <FoldedTabsMark keys={folded.map((t) => t.key)} />
             </button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="start">

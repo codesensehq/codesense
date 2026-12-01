@@ -35,6 +35,8 @@ import { useAvatarPacksStore } from "@/shared/hooks/use-avatar-packs";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { AGENT_BAR_OVERFLOW_BELOW_PX, tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
 
@@ -103,28 +105,40 @@ const describeTab = (key: string): TileTab =>
   tabFaceOfKey(key, { onScreen: { org: "acme", team: "alpha" }, badge: null });
 
 let commits = 0;
-const barOf = (keys: string[], activeKey = keys[0]) => (
-  <Profiler id="bar" onRender={() => void commits++}>
-    <TooltipProvider>
-      <TileTabBar
-        tabs={keys.map(describeTab)}
-        activeKey={activeKey}
-        onSelect={vi.fn()}
-        onClose={vi.fn()}
-      />
-    </TooltipProvider>
-  </Profiler>
-);
+let barWidth: number | null = null;
+const barOf = (keys: string[], activeKey = keys[0]) => {
+  const bar = (
+    <TileTabBar
+      tabs={keys.map(describeTab)}
+      activeKey={activeKey}
+      onSelect={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+  return (
+    <Profiler id="bar" onRender={() => void commits++}>
+      <TooltipProvider>
+        {barWidth === null ? (
+          bar
+        ) : (
+          <TabBarFitContext.Provider value={tabBarFit(barWidth)}>{bar}</TabBarFitContext.Provider>
+        )}
+      </TooltipProvider>
+    </Profiler>
+  );
+};
 
 const tabEl = (key: string) =>
   document.querySelector<HTMLElement>(`[data-tile-tab="${CSS.escape(key)}"]`)!;
 const faceOf = (key: string) => tabEl(key).querySelector(".ag-face")?.getAttribute("data-face");
 
-/** Render the bar, wait for every team's faces, and count commits from zero. */
+/** Render the bar, wait for every drawn tab's face, and count commits from zero. */
 async function settle(keys: string[], activeKey = keys[0]) {
   const view = render(barOf(keys, activeKey));
   await waitFor(() => {
-    for (const key of keys) if (key.startsWith("agent:")) expect(faceOf(key)).toBeTruthy();
+    // A tab folded into +N has no face drawn to wait for.
+    for (const key of keys)
+      if (key.startsWith("agent:") && tabEl(key)) expect(faceOf(key)).toBeTruthy();
   });
   await act(async () => new Promise((r) => setTimeout(r, 10)));
   commits = 0;
@@ -133,6 +147,7 @@ async function settle(keys: string[], activeKey = keys[0]) {
 
 beforeEach(() => {
   commits = 0;
+  barWidth = null;
   resetTileTabLiveForTests();
   packs.list.mockReset();
   packs.list.mockImplementation((teamKey: string) =>
@@ -255,5 +270,46 @@ describe("an agent's tab redraws for its own agent only", () => {
       }),
     );
     expect(commits).toBe(0);
+  });
+});
+
+describe("an agent tab in a narrow tile", () => {
+  const nameOf = (key: string) => tabEl(key).querySelector<HTMLElement>("[data-tile-tab-name]")!;
+
+  it("under 560 px of the tile's width, an agent tab not shown wears its face and mark only", async () => {
+    barWidth = AGENT_BAR_OVERFLOW_BELOW_PX - 1;
+    await settle([DEV, QA, DOC], DEV);
+    // The shown tab keeps its name; the others keep it for the tooltip and screen readers only.
+    expect(nameOf(DEV).className).not.toContain("sr-only");
+    expect(nameOf(QA).className).toContain("sr-only");
+    expect(tabEl(QA).querySelector("[data-agent-tab-mark]")).not.toBeNull();
+    expect(screen.getByRole("tab", { name: /^alpha\/qa/ })).toBeTruthy();
+    // A file's tab has no face to stand for it, so it keeps its name.
+    expect(nameOf(DOC).className).not.toContain("sr-only");
+  });
+
+  it("at 560 px every tab keeps its name", async () => {
+    barWidth = AGENT_BAR_OVERFLOW_BELOW_PX;
+    await settle([DEV, QA], DEV);
+    expect(nameOf(QA).className).not.toContain("sr-only");
+  });
+
+  it("+N wears the most urgent mark of the tabs folded into it", async () => {
+    barWidth = 250;
+    useManagedSessionStore.setState({
+      pendingAsks: { q1: { sessionId: "so", question: "Ship it?" } },
+    } as never);
+    await settle([DEV, QA, OPS], DEV);
+    const more = document.querySelector<HTMLElement>("[data-tile-tab-more]")!;
+    expect(more.textContent).toContain("+2");
+    expect(more.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("question");
+    act(() => useManagedSessionStore.setState({ pendingAsks: {} }));
+    expect(more.querySelector('[data-mark="question"]')).toBeNull();
+  });
+
+  it("+N wears no mark while every folded tab is a file's", async () => {
+    barWidth = 250;
+    await settle([DEV, DOC, "doc:acme:alpha/b.md"], DEV);
+    expect(document.querySelector("[data-tile-tab-more] [data-mark]")).toBeNull();
   });
 });
