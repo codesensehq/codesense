@@ -481,13 +481,12 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
 
     let out = tmp.path().join("out");
     let through_parent = out.join("new/../../content/x");
-    for inside in [
+    for copy in [
         tree.root().join("new/copy"),
         tree.root().join("docs"),
         through_parent,
     ] {
-        let copy = inside;
-        let inside = copy.display();
+        let shown = copy.display();
         let refused = run(&args(&[
             "--root",
             root,
@@ -499,12 +498,12 @@ fn a_copy_inside_the_root_is_refused_before_anything_is_created() {
         assert_eq!(
             refused.err().as_deref(),
             Some("--mutate-copy must be outside --root"),
-            "{inside}"
+            "{shown}"
         );
         assert_eq!(
             snapshot(tree.root()),
             before,
-            "{inside}: the root is unchanged"
+            "{shown}: the root is unchanged"
         );
     }
     assert!(!out.exists(), "nothing is created on the way");

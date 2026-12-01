@@ -5399,12 +5399,14 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         let caller = routine_reader(&self.app_handle).await?;
         let scope = self.caller_scope().await;
-        let sessions = team_registry_tools::live_sessions(&self.app_handle).await;
-        let entries = commands::await_blocking("mcp.agent_team_list", move || {
-            crate::team_registry::read(&caller.home, &caller.principal, &scope)
-        })
-        .await
-        .map_err(|e| ErrorData::internal_error(e, None))?;
+        let (entries, sessions) = team_registry_tools::read_teams(
+            &self.app_handle,
+            caller.home,
+            caller.principal,
+            scope,
+            None,
+        )
+        .await?;
         ok_json(team_registry_tools::list_reply(&entries, &sessions))
     }
 
@@ -5417,12 +5419,14 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         let caller = routine_reader(&self.app_handle).await?;
         let scope = self.caller_scope().await;
-        let sessions = team_registry_tools::live_sessions(&self.app_handle).await;
-        let entries = commands::await_blocking("mcp.agent_team_get", move || {
-            crate::team_registry::read(&caller.home, &caller.principal, &scope)
-        })
-        .await
-        .map_err(|e| ErrorData::internal_error(e, None))?;
+        let (entries, sessions) = team_registry_tools::read_teams(
+            &self.app_handle,
+            caller.home,
+            caller.principal,
+            scope,
+            Some(&params),
+        )
+        .await?;
         ok_json(team_registry_tools::get_reply(&entries, &params, &sessions))
     }
 
@@ -18983,6 +18987,8 @@ pub(crate) mod tests {
     fn rendered_document_dispatch_validates_ownership_and_targets_main_only() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
+        // The contexts root resolves from $HOME, which env-guarded tests repoint.
+        let _env = crate::content_engine::test_support::env_guard();
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
@@ -19082,6 +19088,8 @@ pub(crate) mod tests {
     fn rendered_document_dispatch_accepts_team_and_private_pane_paths() {
         use std::sync::{Arc, Mutex};
         use tauri::Listener;
+        // The contexts root resolves from $HOME, which env-guarded tests repoint.
+        let _env = crate::content_engine::test_support::env_guard();
         let app = tauri::test::mock_builder()
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();

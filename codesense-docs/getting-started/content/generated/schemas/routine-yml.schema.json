@@ -449,6 +449,10 @@
           "$ref": "#/$defs/OverlapPolicy",
           "default": "coalesce"
         },
+        "runs_while_team_paused": {
+          "description": "Whether an agent fire still runs while the routine's team is paused (its\n`team-control` records). For a routine a pause must not stop, such as a health\ncheck. Set in routine.yml only; the routine tools neither set nor clear it.",
+          "type": "boolean"
+        },
         "visible": {
           "default": false,
           "type": "boolean"

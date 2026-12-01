@@ -1,6 +1,6 @@
 {
   "build": {
-    "beforeBuildCommand": "pnpm build:webdriver"
+    "beforeBuildCommand": "bash scripts/fetch-bundled.sh --if-missing && pnpm build:webdriver"
   },
   "bundle": {
     "createUpdaterArtifacts": false

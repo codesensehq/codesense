@@ -259,6 +259,13 @@ fn registered(
     // Only configuration selectors affect inventory. Prompts/subcommands and
     // unsafe permission flags must not turn this read into an agent invocation.
     let selectors = inventory.selector_args(launch.args)?;
+    #[cfg(test)]
+    if let Some(listed) = launch.inventory {
+        // Block on the runtime as the real read does, so a projection called on an
+        // async runtime thread still panics here.
+        tauri::async_runtime::block_on(async {});
+        return McpInventory::names(listed).map_err(str::to_owned);
+    }
     let binary = launch.binary.to_path_buf();
     let cwd = cwd.to_path_buf();
     let home = home.to_path_buf();
@@ -395,14 +402,13 @@ mod tests {
         .unwrap();
         let inventory = scope.inventory.as_ref().unwrap();
         let home = tempfile::tempdir().unwrap();
-        let inherited = registered(
-            inventory,
-            "CODEX_HOME",
-            &fixture.launch(&[]),
-            home.path(),
-            home.path(),
-        )
-        .unwrap();
+        // This test reads the rewritten executable's own answer, so it runs the child.
+        let launch = LaunchCli {
+            inventory: None,
+            ..fixture.launch(&[])
+        };
+        let inherited =
+            registered(inventory, "CODEX_HOME", &launch, home.path(), home.path()).unwrap();
         let entries = override_entries(
             inventory,
             &inherited,
@@ -426,6 +432,35 @@ mod tests {
             "{text}"
         );
     }
+    /// The fixture answers its inventory without running a child, so a loaded machine
+    /// cannot run out the inventory timeout: with its executable gone it still lists,
+    /// and it still refuses the flags a real read refuses.
+    #[test]
+    fn the_fixture_lists_its_inventory_without_running_a_child() {
+        let fixture = Fixture::new();
+        std::fs::remove_file(&fixture.binary).unwrap();
+        let scope = codesense_pty_core::agent_cli::descriptor(
+            codesense_pty_core::agent_cli::AgentCli::Codex,
+        )
+        .mcp_scope
+        .as_ref()
+        .unwrap();
+        let inventory = scope.inventory.as_ref().unwrap();
+        let home = tempfile::tempdir().unwrap();
+        let read = |args: &[String]| {
+            registered(
+                inventory,
+                "CODEX_HOME",
+                &fixture.launch(args),
+                home.path(),
+                home.path(),
+            )
+        };
+        let inherited = read(&[]).unwrap();
+        assert!(inherited.is_empty(), "{inherited:?}");
+        let refused = read(&["--remote=ws://x".to_owned()]).unwrap_err();
+        assert!(refused.contains("remote app server"), "{refused}");
+    }
     #[test]
     fn unsupported_native_fields_cannot_be_dropped_from_canonical_scope() {
         let config = serde_json::json!({"mcp_servers":{"codesense":{"command":"bridge","oauth_scopes":["secret"]}}});
@@ -437,6 +472,11 @@ mod tests {
         .is_err());
     }
 }
+
+/// The inventory the fixture CLI lists: its script prints it (plus a newline), and
+/// [`Fixture::launch`] answers with it without running the script.
+#[cfg(test)]
+const FIXTURE_INVENTORY: &str = "[]";
 
 /// Only test callers may replace installed executables. The production constructor
 /// always uses the exact selected CLI and the installed CodeSense bridge.
@@ -451,7 +491,7 @@ impl Fixture {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("codex");
-        std::fs::write(&binary, "#!/bin/sh\ncase \"$*\" in *--version*) echo 'codex-cli 0.162.1';; *) printf '[]\\n';; esac\n").unwrap();
+        std::fs::write(&binary, format!("#!/bin/sh\ncase \"$*\" in *--version*) echo 'codex-cli 0.162.1';; *) printf '%s\\n' '{FIXTURE_INVENTORY}';; esac\n")).unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
         Self {
             _root: root,
@@ -466,6 +506,7 @@ impl Fixture {
             bridge: Some(&self.binary),
             version: None,
             attribution_hook_trust: true,
+            inventory: Some(FIXTURE_INVENTORY.as_bytes()),
         }
     }
     pub(crate) fn launch_with_bridge<'a>(
