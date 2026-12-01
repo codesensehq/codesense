@@ -167,6 +167,84 @@ mod tests {
         }
     }
 
+    /// A session in the child team that leads nothing.
+    fn other_session(state: SessionState) -> LiveSession {
+        LiveSession {
+            handle: "helper-1".into(),
+            session: Some("tab-helper".into()),
+            agent: Some("acme/ctx/child/helper".into()),
+            org: Some("acme/ctx".into()),
+            team: Some("child".into()),
+            work_item: None,
+            launched_by: None,
+            state,
+            crashed: false,
+        }
+    }
+
+    /// The lead's session list row, as a rebuild lands it in the hub.
+    fn lead_row(state: SessionState) -> crate::mcp::session_list::SessionListRow {
+        let mut row = crate::commands::role_startup::tests::session_row("reader-1", state);
+        row.session = Some("tab-reader".into());
+        row.agent = Some("acme/ctx/child/reader".into());
+        row.team = Some(crate::commands::dashboard_launch::LaunchTeam {
+            org: "acme/ctx".into(),
+            team: "child".into(),
+        });
+        row
+    }
+
+    type Sent = std::sync::Arc<std::sync::Mutex<Vec<Value>>>;
+
+    /// A mock app whose hub holds `read` and, when `landed`, the running lead a first rebuild
+    /// landed, with a frame on the child team's view; and the deltas that frame receives. The
+    /// app has no profile, so `refresh` fails before reading and keeps the hub's read: the
+    /// read a test seeds stands in for the one a `TEAMS` pass makes.
+    fn mock_app(
+        read: Option<Vec<TeamEntry>>,
+        landed: bool,
+    ) -> (tauri::App<tauri::test::MockRuntime>, Sent) {
+        use tauri::Listener;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(super::super::LiveHub::default());
+        {
+            let hub = app.state::<super::super::LiveHub>();
+            let mut model = hub.model.lock().unwrap();
+            if let Some(entries) = read {
+                model.teams.set(me(), entries);
+            }
+            if landed {
+                model.rows = vec![lead_row(SessionState::Running)];
+                model
+                    .work_items
+                    .insert("reader-1".into(), "wi_00000000000000c3".into());
+                model.sessions_landed = true;
+            }
+            let key = super::super::view_key::team_key("acme/ctx", "child");
+            model
+                .projections
+                .subscribe_window("frame", TOPIC, &key, None, None)
+                .unwrap();
+        }
+        let sent = Sent::default();
+        let capture = sent.clone();
+        app.listen_any("codesense:subscription-delta", move |event| {
+            let message: Value = serde_json::from_str(event.payload()).unwrap();
+            if message["subscriptionId"] == "frame" {
+                capture.lock().unwrap().push(message["delta"].clone());
+            }
+        });
+        (app, sent)
+    }
+
+    fn projected<R: tauri::Runtime>(app: &tauri::App<R>) -> usize {
+        let hub = app.state::<super::super::LiveHub>();
+        let model = hub.model.lock().unwrap();
+        model.teams.projected
+    }
+
     /// The registry as the hub holds it, and a subscriber on the child team's view.
     struct Hub {
         registry: Registry,
@@ -338,6 +416,166 @@ mod tests {
         hub.registry.keep_only(&Principal::from(2u64));
         let switched = hub.project(&[]);
         assert_eq!(switched[0].removes, ["acme/ctx/child"]);
+    }
+
+    /// Only a change a team row shows reaches the topic's diff: a non-lead going idle on
+    /// another tab builds the same rows, while a lead's state or crash builds new ones.
+    #[test]
+    fn a_non_lead_session_change_is_not_reprojected_and_a_lead_state_change_is() {
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        f.write("child", "config/team.yaml", DECLARED);
+        let mut hub = Hub::new(&f);
+        let running = hub.project(&[
+            lead_session(SessionState::Running),
+            other_session(SessionState::Running),
+        ]);
+        assert_eq!(running.len(), 1);
+        let projected = hub.registry.projected;
+
+        let mut other = other_session(SessionState::Idle);
+        other.session = Some("tab-helper-2".into());
+        assert!(hub
+            .project(&[lead_session(SessionState::Running), other.clone()])
+            .is_empty());
+        assert_eq!(
+            hub.registry.projected, projected,
+            "a non-lead change skips the diff"
+        );
+
+        let idle = hub.project(&[lead_session(SessionState::Idle), other.clone()]);
+        assert_eq!(idle.len(), 1);
+        assert_eq!(idle[0].upserts[0]["runningLeads"][0]["state"], "idle");
+        assert_eq!(hub.registry.projected, projected + 1);
+
+        let mut crashed = lead_session(SessionState::Idle);
+        crashed.crashed = true;
+        let ended = hub.project(&[crashed, other]);
+        assert_eq!(ended.len(), 1);
+        assert_eq!(ended[0].upserts[0]["runningLeads"], json!([]));
+        assert_eq!(hub.registry.projected, projected + 2);
+    }
+
+    /// A read that changes a row projects once; an equal read, or a second projection of the
+    /// same read, skips the diff. A profile switch empties the read, which changes the rows.
+    #[test]
+    fn a_read_that_changes_a_row_projects_once_and_an_equal_read_does_not() {
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        let mut hub = Hub::new(&f);
+        let projected = hub.registry.projected;
+        assert!(hub.reread(&f, &[]).is_empty());
+        assert_eq!(
+            hub.registry.projected, projected,
+            "an equal read skips the diff"
+        );
+
+        f.write("child", "config/team.yaml", DECLARED);
+        let saved = hub.reread(&f, &[]);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].upserts[0]["declared"], true);
+        assert_eq!(hub.registry.projected, projected + 1);
+        assert!(hub.project(&[]).is_empty());
+        assert_eq!(
+            hub.registry.projected,
+            projected + 1,
+            "one read projects once"
+        );
+
+        hub.registry.keep_only(&Principal::from(2u64));
+        let switched = hub.project(&[]);
+        assert_eq!(switched[0].removes, ["acme/ctx/child"]);
+        assert_eq!(hub.registry.projected, projected + 2);
+    }
+
+    /// A `TEAMS` pass publishes its read on its own, with the leads the last rebuild landed.
+    #[tokio::test]
+    async fn refresh_and_project_publishes_teams_without_a_rebuild() {
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        f.write("child", "config/team.yaml", DECLARED);
+        let (app, sent) = mock_app(Some(read(&f)), true);
+        refresh_and_project(app.handle()).await;
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["topic"], TOPIC);
+        assert_eq!(sent[0]["upserts"][0]["declared"], true);
+        assert_eq!(
+            sent[0]["upserts"][0]["runningLeads"],
+            json!([{"handle": "reader-1", "session": "tab-reader", "workItem": "wi_00000000000000c3", "state": "running"}])
+        );
+    }
+
+    #[tokio::test]
+    async fn refresh_and_project_before_the_first_read_publishes_nothing() {
+        let (app, sent) = mock_app(None, true);
+        refresh_and_project(app.handle()).await;
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(projected(&app), 0);
+    }
+
+    /// Before a rebuild lands sessions every lead would read as not running, so a read
+    /// projects nothing yet.
+    #[tokio::test]
+    async fn refresh_and_project_before_the_first_rebuild_publishes_nothing() {
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        f.write("child", "config/team.yaml", DECLARED);
+        let (app, sent) = mock_app(Some(read(&f)), false);
+        refresh_and_project(app.handle()).await;
+        assert!(sent.lock().unwrap().is_empty());
+        assert_eq!(projected(&app), 0);
+    }
+
+    /// The rebuild that landed sessions projected the old read; a new read then reaches the
+    /// frame with no rebuild after it, as when that rebuild fails.
+    #[tokio::test]
+    async fn teams_publish_survives_a_failed_rebuild() {
+        use super::super::LiveHub;
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        let (app, sent) = mock_app(Some(read(&f)), true);
+        let hub = app.state::<LiveHub>();
+        let landed = project_teams(&mut hub.model.lock().unwrap()).unwrap();
+        assert_eq!(landed.len(), 1);
+        assert_eq!(landed[0].upserts[0]["declared"], false);
+
+        f.write("child", "config/team.yaml", DECLARED);
+        hub.model.lock().unwrap().teams.set(me(), read(&f));
+        refresh_and_project(app.handle()).await;
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0]["upserts"][0]["declared"], true);
+        assert_eq!(
+            sent[0]["upserts"][0]["runningLeads"][0]["handle"],
+            "reader-1"
+        );
+    }
+
+    /// A `TEAMS` pass and the rebuild after it project through one helper: the rebuild's
+    /// projection of the same read and sessions is quiet, and its lead change publishes once.
+    #[tokio::test]
+    async fn project_now_then_rebuild_publishes_each_change_once() {
+        use super::super::LiveHub;
+        let f = Fixture::new();
+        f.agent("child", "reader");
+        f.write("child", "config/team.yaml", DECLARED);
+        let (app, sent) = mock_app(Some(read(&f)), true);
+        refresh_and_project(app.handle()).await;
+        assert_eq!(sent.lock().unwrap().len(), 1);
+
+        let hub = app.state::<LiveHub>();
+        let rebuilt = project_teams(&mut hub.model.lock().unwrap()).unwrap();
+        assert!(rebuilt.is_empty(), "the same rows publish once");
+        assert_eq!(projected(&app), 1);
+
+        hub.model.lock().unwrap().rows = vec![lead_row(SessionState::Idle)];
+        let rebuilt = project_teams(&mut hub.model.lock().unwrap()).unwrap();
+        super::super::publish(app.handle(), rebuilt);
+        let sent = sent.lock().unwrap();
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["upserts"][0]["runningLeads"][0]["state"], "idle");
+        assert_eq!(projected(&app), 2);
     }
 
     /// The flag wiring: a declaration or `teams.yml` event and the registry's own events set
