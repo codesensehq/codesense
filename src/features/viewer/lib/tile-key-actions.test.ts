@@ -975,6 +975,21 @@ describe("a private file opened with the tiles on", () => {
     });
   });
 
+  it("leaves a private replacement to today's open while another window holds the team file", () => {
+    seed(TREE, PLAN);
+    const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
+    applyOwnerMap({ [canonicalItemKey(item)]: "w2" });
+    vi.mocked(windowFocusOwner).mockClear();
+    try {
+      expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(false);
+      expect(windowFocusOwner).not.toHaveBeenCalled();
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+    } finally {
+      applyOwnerMap({});
+    }
+  });
+
   it("leaves a private file with no team counterpart to today's open", () => {
     seed(TREE, PLAN);
     expect(openFileInTiles(TEAM, mine, { replacesTeam: false })).toBe(false);

@@ -27,6 +27,7 @@ import {
   activeRailKey,
   focusSatelliteHolding,
   foregroundTarget,
+  satelliteHolds,
   selectForegroundTileRoot,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
@@ -406,7 +407,7 @@ const TILE_FILE = /\.(html?|md|markdown)$/i;
  * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
  * Markdown file in that team's content, showing the team's file. A private file that replaces
  * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
- * (`tile-private-override.ts`). A tile that is editing keeps the file it edits and is only
+ * (`tile-private-override.ts`), unless another window holds the team file. A tile that is editing keeps the file it edits and is only
  * focused. `preview` opens it as a preview tab (`openKeyInTiles`). False with the flag off and
  * for any other file, a private one included, so today's open runs. The override is noted only
  * once the file is in the tiles: when every tile is full nothing is.
@@ -425,6 +426,9 @@ export function openFileInTiles(
     ? teamFileKeyOfPrivate(teamKey, filePath, contentRoot)
     : fileTileKeyOf(teamKey, filePath);
   if (key === null) return false;
+  // The team file another window holds is not the file asked for: the private one opens as today.
+  const team = contentRoot ? itemKeyOfTileTab(teamKey, key) : null;
+  if (team && satelliteHolds(teamKey, team.id)) return false;
   const placed = placeKeyInTiles(teamKey, key, options);
   if (placed === "off") return false;
   if (placed === "opened" && !isTileFileEditing(key)) {
