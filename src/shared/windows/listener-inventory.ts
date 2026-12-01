@@ -163,4 +163,5 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/terminal/terminal-manager.ts", event: "{channel}", scope: "this-window", why: "pty-output-stream: one terminal stream's output, emitted to the window that subscribed it" },
   { file: "shared/windows/path-listeners.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "owning-window", why: "Rust routes it here; refreshes this satellite's held tab" },
   { file: "features/shell/lib/pinned-edge-store.ts", event: "WINDOW_PINS_CHANGED_EVENT", scope: "every-window", why: "re-reads this window's own pins after a rename rewrote them" },
+  { file: "shared/stores/layout-store-client.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "re-reads this window's group heads when the index changes" },
 ];

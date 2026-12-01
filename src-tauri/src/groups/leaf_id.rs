@@ -274,7 +274,7 @@ fn is_segment(segment: &str) -> bool {
 
 /// An agent or doc ref's rest, `<org>:<team>/<rest>`, as its org, team and rest. An org may
 /// hold `/` but never `:`, so the org ends at the first `:` and the team at the next `/`.
-fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
+pub(super) fn org_team_rest(rest: &str) -> Option<(&str, &str, &str)> {
     let (org, rest) = rest.split_once(':')?;
     let (team, rest) = rest.split_once('/')?;
     Some((org, team, rest))
