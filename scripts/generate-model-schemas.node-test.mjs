@@ -279,7 +279,8 @@ test("staleFixtureExplainer names the stale sources' identifiers under the same 
         cwd: root,
         stdio: "pipe",
       });
-    git("commit", "-q", "-am", "fresh");
+    // --allow-empty: once main's exports are fresh, the rehash above changes nothing.
+    git("commit", "-q", "--allow-empty", "-am", "fresh");
     git("update-ref", "refs/remotes/origin/main", "HEAD");
     addField(root);
     const write = staleFixtureExplainer(root, { strict: false });

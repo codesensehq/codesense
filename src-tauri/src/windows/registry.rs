@@ -31,6 +31,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
+use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
@@ -104,6 +105,14 @@ pub struct WindowSlice {
     pub owners: Option<BTreeMap<String, String>>,
 }
 
+/// A window as the window list names it: its label, kind and window number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WindowRef {
+    pub label: String,
+    pub kind: WindowKind,
+    pub number: u32,
+}
+
 /// The result of `window_set_layout`: `focused` names the window that already held the
 /// Layout (and was focused instead); `None` means the Layout was set or already held.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -137,14 +146,12 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
         }
     }
 
+    /// Through `focus_cmd::focus_window`, the one way to bring a window forward. Called with
+    /// the registry's lock released.
     fn focus(&self, label: &str) {
-        match self.get_webview_window(label) {
-            Some(window) => {
-                if let Err(e) = window.set_focus() {
-                    log::warn!(target: "windows", "focus {label} failed: {e}");
-                }
-            }
-            None => log::warn!(target: "windows", "focus {label}: no such window"),
+        match Manager::try_state::<WindowRegistry>(self) {
+            Some(registry) => focus_cmd::focus_window_or_log(self, &registry, label),
+            None => log::warn!(target: "windows", "focus {label}: no window registry"),
         }
     }
 }
@@ -407,6 +414,24 @@ impl Locked<'_> {
 
     pub fn number_of(&self, label: &str) -> Option<u32> {
         self.state.entries.get(label).map(|e| e.number)
+    }
+
+    /// Every window that is not pending, by window number: `main` (1) first, then the
+    /// satellites. The entries are keyed by label, so this is the one place they are ordered.
+    pub fn ready_windows(&self) -> Vec<WindowRef> {
+        let mut rows: Vec<WindowRef> = self
+            .state
+            .entries
+            .values()
+            .filter(|e| !e.pending)
+            .map(|e| WindowRef {
+                label: e.label.clone(),
+                kind: e.kind,
+                number: e.number,
+            })
+            .collect();
+        <[WindowRef]>::sort_by_key(&mut rows, |r| r.number);
+        rows
     }
 
     /// The labels of the non-pending satellites holding at least one item `pred` accepts,
