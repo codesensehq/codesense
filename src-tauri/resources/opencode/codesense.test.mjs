@@ -120,8 +120,18 @@ async function until(read, done, what, ms = GUARD_MS) {
 // A waiter that lives until the plugin kills it (or the test's cleanup disposes the plugin),
 // so no test depends on how long a waiter waits.
 const untilKilled = "exec sleep 60";
-// A waiter's wait for a file the test or a signal trap writes, polled for up to 60 s.
-const awaitFile = (name) => `for _ in $(seq 1200); do [ -e "$dir/${name}" ] && break; sleep 0.05; done`;
+// A waiter's wait for a file the test or a signal trap writes, polled for up to 60 s. A file
+// that never appears ends the waiter with status 9 and a line in `timeouts`, so it never goes
+// on as if the event had happened.
+const awaitFile = (name) =>
+  `for _ in $(seq 1200); do [ -e "$dir/${name}" ] && break; sleep 0.05; done; ` +
+  `[ -e "$dir/${name}" ] || { echo "no ${name} after 60 s" >> "$dir/timeouts"; exit 9; }`;
+// A waiter's TERM trap that records the signal in `name` (and ends the waiter with `exit`),
+// then `trapped`: a test raises the signalling event only after `trapped`, since a TERM that
+// came before the trap would end the waiter unrecorded.
+const trapTerm = (name, exit = "") => `trap 'touch "$dir/${name}"${exit}' TERM; touch "$dir/trapped"`;
+/** Waits for `name` in `host`'s directory, written by a waiter or its trap. */
+const untilFile = (host, name, what) => until(() => existsSync(join(host.dir, name)), Boolean, () => what);
 
 /** A host whose helper appends each stdin it is run with, as one line, to a log. */
 function fakeHost(wait = untilKilled) {
@@ -930,6 +940,8 @@ test("a child session never has a waiter", async () => {
   await plugin["tool.execute.after"]({ tool: "read", sessionID: "kid", id: "k1" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "kid" }));
   await plugin.event(raised("session.execution.failed", { sessionID: "kid", error: { type: "APIError", statusCode: 500 } }));
+  // The kid's last hook has been reported, so any arm it caused would show within the pause.
+  await host.settled(5);
   await pause(300);
   assert.equal(host.armed().length, 1);
 });
@@ -942,6 +954,8 @@ test("without a host binding or a client no waiter runs", async () => {
   delete process.env.CODESENSE_ACTIVITY_HOST;
   const unbound = await CodeSense({ client });
   await unbound.event(created("two"));
+  // The bare plugin's hook has been reported, so any arm after it would show within the pause.
+  await host.settled(1);
   await pause(300);
   assert.deepEqual(host.armed(), []);
 });
@@ -1010,19 +1024,19 @@ test("a turn's end replacing a waiter that already printed its notice still deli
 });
 
 test("a replaced waiter that printed nothing is killed and delivers nothing", async () => {
-  // It would print only if never killed; it records the kill.
-  const host = fakeHost(`[ "$n" = 1 ] && { trap 'touch "$dir/killed"; exit 143' TERM; ${awaitFile("killed")}; echo 'late' >&2; exit 2; }; ${untilKilled}`);
-  const { client, prompts } = fakeClient();
+  // A killed waiter can't print, so the kill, which it records, is what keeps it from delivering.
+  const host = fakeHost(`[ "$n" = 1 ] && { ${trapTerm("killed", "; exit 143")}; ${awaitFile("killed")}; }; ${untilKilled}`);
+  const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
   await host.settled(1);
   await host.armedCount(1);
+  await untilFile(host, "trapped", "waiter 1 never set its trap");
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
   await host.settled(3);
   await host.armedCount(2);
-  await until(() => existsSync(join(host.dir, "killed")), Boolean, () => "the replaced waiter was never killed");
-  assert.deepEqual(prompts, []);
+  await untilFile(host, "killed", "the replaced waiter was never killed");
 });
 
 
@@ -1248,15 +1262,16 @@ test("a delivered notice is confirmed to its waiter", async () => {
 test("a notice with no conversation to receive it is not confirmed", async () => {
   // This waiter outlives the signal that retires it, records it, and prints only after it,
   // so after the conversation went.
-  const retired = `trap 'touch "$dir/retired"' TERM; ${awaitFile("retired")}`;
+  const retired = `${trapTerm("retired")}; ${awaitFile("retired")}`;
   const host = fakeHost(`[ "$n" = 1 ] && { ${retired}; ${printsThenListens}; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("B"));
   await host.settled(1);
   await host.armedCount(1);
+  await untilFile(host, "trapped", "the waiter never set its trap");
   await plugin.event(deleted("B"));
-  await until(() => existsSync(join(host.dir, "retired")), Boolean, () => "the deletion never retired the waiter");
+  await untilFile(host, "retired", "the deletion never retired the waiter");
   await verdict(host);
   assert.deepEqual(prompts, [], "never submitted to the deleted conversation");
   assert.equal(exists(host, "confirmed"), undefined);
@@ -1285,16 +1300,16 @@ test("a notice OpenCode refuses is not confirmed", async () => {
 });
 
 test("deleting the followed conversation retires its quiet waiter, so mail is left unread", async () => {
-  // It would print only if never retired; it records the retirement.
-  const host = fakeHost(`[ "$n" = 1 ] && { trap 'touch "$dir/retired"; exit 143' TERM; ${awaitFile("retired")}; echo 'You have 1 new message.' >&2; exit 2; }; ${untilKilled}`);
-  const { client, prompts } = fakeClient();
+  // A retired waiter can't print, so the retirement, which it records, is what leaves the mail unread.
+  const host = fakeHost(`[ "$n" = 1 ] && { ${trapTerm("retired", "; exit 143")}; ${awaitFile("retired")}; }; ${untilKilled}`);
+  const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("B"));
   await host.settled(1);
   await host.armedCount(1);
+  await untilFile(host, "trapped", "the waiter never set its trap");
   await plugin.event(deleted("B"));
-  await until(() => existsSync(join(host.dir, "retired")), Boolean, () => "the deletion never retired the waiter");
-  assert.deepEqual(prompts, []);
+  await untilFile(host, "retired", "the deletion never retired the waiter");
   // Late events of the deleted conversation do not make the tab follow it again.
   await plugin.event(raised("session.execution.started", { sessionID: "B", status: { type: "busy" } }));
   await plugin.event(raised("session.execution.succeeded", { sessionID: "B" }));
@@ -1310,7 +1325,8 @@ test("a plugin the desktop has not filled the waiter slot of never waits", async
   const { client } = fakeClient();
   const plugin = await Uninstalled({ client });
   await plugin.event(created("main"));
+  // Its hook has been reported, so any arm after it would show within the pause.
+  assert.equal((await host.settled(1)).length, 1, "its activity still reports");
   await pause(300);
   assert.deepEqual(host.armed(), []);
-  assert.equal((await host.settled(1)).length, 1, "its activity still reports");
 });
