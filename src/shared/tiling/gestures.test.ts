@@ -197,8 +197,13 @@ describe("the gesture registry", () => {
 });
 
 describe("the verb refusals table", () => {
-  it("seeds the three reasons the dispatcher gives, each with text and a fix kind", () => {
-    expect(Object.keys(refusals).sort()).toEqual(["flagOff", "noSuchWindow", "windowsUnavailable"]);
+  it("holds the four reasons the dispatcher gives, each with text and a fix kind", () => {
+    expect(Object.keys(refusals).sort()).toEqual([
+      "flagOff",
+      "noSuchWindow",
+      "shownIn",
+      "windowsUnavailable",
+    ]);
     for (const [reason, { text, fix }] of Object.entries(refusals)) {
       expect(text, reason).toMatch(/\S/);
       expect([null, "confirm", "windows"], reason).toContain(fix);

@@ -3368,6 +3368,19 @@ impl DashboardLaunchState {
         self.lock().by_handle.get(handle).and_then(|entry| entry.work_item.clone())
     }
 
+    /// The work item each of `handles`' sessions belongs to, in their order, read under one
+    /// lock of the registry.
+    pub(crate) fn work_items<'a>(
+        &self,
+        handles: impl IntoIterator<Item = &'a str>,
+    ) -> Vec<Option<crate::work_item::WorkItemId>> {
+        let inner = self.lock();
+        handles
+            .into_iter()
+            .map(|handle| inner.by_handle.get(handle).and_then(|entry| entry.work_item.clone()))
+            .collect()
+    }
+
     /// `handle`'s work item and its lead: the session up the launcher chain that minted
     /// it, by session id (none until bound), handle and agent name. A lead no longer
     /// registered leaves the lead fields to the last session still known.
