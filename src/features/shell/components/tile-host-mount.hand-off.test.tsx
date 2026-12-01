@@ -67,7 +67,12 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
 });
 
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
-  StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <article title={filePath} />,
+  // A markdown page hosts frames for what it embeds: one stands in for them.
+  StoryAwareMarkdown: ({ filePath }: { filePath: string }) => (
+    <article>
+      <iframe title={filePath} />
+    </article>
+  ),
 }));
 
 import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
@@ -98,7 +103,7 @@ const isFrameOf = (element: Element, path: string) =>
       dashboard: "",
       slotId: "centre",
       teamKey: TEAM,
-      element: element as HTMLElement,
+      element: element as HTMLIFrameElement,
       hide() {},
       post() {},
     },
