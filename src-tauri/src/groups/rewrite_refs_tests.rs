@@ -428,22 +428,15 @@ fn a_pin_renamed_onto_one_already_held_is_dropped() {
 fn a_persons_write_on_the_base_before_a_rename_is_rebased_across_it() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
-    let place_op = |id: &str| {
-        crate::groups::ops::parse_op(&serde_json::json!({"op": "place", "leafId": id})).unwrap()
-    };
-    let person = |base_rev: u64, id: &str| StoreWrite {
-        writer: Writer::Person {
-            window: "main".into(),
-        },
-        base_rev,
-        owner: OwnerKind::Group,
-        ops: vec![place_op(id)],
-    };
-    s.write("main", person(0, "doc:acme:core/a.md")).unwrap();
+    let place_one = |id: &str| [serde_json::json!({"op": "place", "leafId": id})];
+    s.write("main", person(0, &place_one("doc:acme:core/a.md")))
+        .unwrap();
     let done = s.rewrite_refs(&moved("a.md", "b.md")).unwrap();
     assert_eq!(done.files, vec![("main".to_string(), 2)]);
 
-    let placed = s.write("main", person(1, "agent:acme:core/dev")).unwrap();
+    let placed = s
+        .write("main", person(1, &place_one("agent:acme:core/dev")))
+        .unwrap();
     assert_eq!(placed.rev, 3);
     assert_eq!(
         leaves_of(&s, "main"),
