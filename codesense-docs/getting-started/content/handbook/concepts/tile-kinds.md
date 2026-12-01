@@ -76,6 +76,10 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.
 
+## One window at a time
+
+A workspace or group shows in one window at a time, and a tile's content runs in one window at a time. CodeSense keeps track of which window shows each one; neither is copied into a second window.
+
 ## What a dashboard tile may do
 
 A dashboard in a tile has the same access as one in the right pane: the same grants, content security policy, theme and bridge. It is still a dashboard tile, though, not the right pane:
