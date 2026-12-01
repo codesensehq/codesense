@@ -9,6 +9,8 @@
  * frame never loads again: at XS the title, stage and Purpose with More; when short the title,
  * stage and next step. The form reads the story's file when it first shows, and again on each
  * new scan of the team's tree.
+ *
+ * Inside a story workspace the page carries its Diff and Story lead links (`StoryPageLinks`).
  */
 import { useEffect, useState } from "react";
 
@@ -22,6 +24,8 @@ import { readFile, type FrameTeam } from "@/tauri/commands";
 
 import type { TilePlace } from "@/features/shell/components/tile-body-kinds";
 
+import { StoryPageLinks } from "./story-page-links";
+import { isMergedStage } from "../lib/close-and-keep";
 import { storySummary, type StorySummary } from "../lib/story-summary";
 import { useTeamTree } from "../lib/team-surface-store";
 
@@ -48,7 +52,8 @@ export function StoryTileBody({
 
   const size = useTileSizeClass();
   const form = size.xs ? "xs" : size.short ? "short" : null;
-  const summary = useSummary(form ? filePath : null, tree);
+  // Inside a story workspace the links need the stage at every size, for the merged Diff.
+  const summary = useSummary(form || storyTeam ? filePath : null, tree);
 
   const { reportLoading } = context;
   const waiting = !!teamKey && !tree;
@@ -66,12 +71,21 @@ export function StoryTileBody({
     );
   return (
     <>
-      <div hidden={form !== null} className="h-full w-full">
-        <StoryAwareMarkdown
-          hostTeamKey={teamKey}
-          filePath={filePath}
-          teamContentPath={pathToTeamContentDirSync(place.orgRoot, team)}
-        />
+      <div hidden={form !== null} className="flex h-full w-full flex-col">
+        {storyTeam && (
+          <StoryPageLinks
+            teamKey={teamKey}
+            storyId={storyId}
+            merged={isMergedStage(summary?.stage ?? null)}
+          />
+        )}
+        <div className="min-h-0 w-full flex-1">
+          <StoryAwareMarkdown
+            hostTeamKey={teamKey}
+            filePath={filePath}
+            teamContentPath={pathToTeamContentDirSync(place.orgRoot, team)}
+          />
+        </div>
       </div>
       {form && <StorySmallForm form={form} summary={summary} storyId={storyId} />}
     </>

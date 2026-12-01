@@ -25,7 +25,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
 import { goToSession } from "@/features/inbox/actions";
 import {
   useInboxSessionsStore,
@@ -38,6 +37,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import { readFile } from "@/tauri/commands";
 
+import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
@@ -46,8 +46,6 @@ import { storyLead } from "../lib/story-workspace";
 import { storySummary } from "../lib/story-summary";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import {
-  diffFace,
-  diffState,
   leadChain,
   mergedLine,
   needsChipText,
@@ -230,10 +228,7 @@ const DiffButton = memo(function DiffButton({
   storyId: string;
   merged: boolean;
 }) {
-  const { rows } = useStoryWorktrees(storyId, true);
-  const diff = diffState({ rows, merged, storyId });
-  const face = diffFace(diff);
-  const key = diff.state === "changes" || diff.state === "merged" ? diff.worktree : null;
+  const { diff, face, key } = useStoryDiff(storyId, merged);
   return (
     <button
       type="button"
