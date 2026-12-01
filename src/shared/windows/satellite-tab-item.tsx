@@ -30,12 +30,11 @@ import { resolveFileSource } from "@/shared/lib/file-source";
 import { logger } from "@/shared/lib/logger";
 import { renderViewer } from "@/shared/lib/render-viewer";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
-import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 
-import { itemName, type ItemKey } from "./item-key";
+import type { ItemKey } from "./item-key";
 import {
   knownTeamContentRoot,
   MOVE_INTO_MAIN_WINDOW,
@@ -43,19 +42,14 @@ import {
   openInMain,
   teamContentRoot,
 } from "./move-commands";
-import { CLOSE_ITEM_ACTION, closeItem } from "./move-item";
+import { CLOSE_ITEM_ACTION, closeItem, tabItemName } from "./move-item";
 import { refreshKeyForItem } from "./path-listeners";
 
 const VIRTUAL_SCHEME = "virtual://";
 
-/** The item's name as its tab shows it: a virtual tab's title, else the file name. */
-export function satelliteItemName(key: ItemKey): string {
-  return resolveVirtualTabTitle(key.id) ?? itemName(key);
-}
-
 /** The window title for a tab item: "mockups.html · Docs". */
 export function satelliteItemTitle(key: ItemKey, teamName: string): string {
-  const name = satelliteItemName(key);
+  const name = tabItemName(key);
   return teamName ? `${name} · ${teamName}` : name;
 }
 
@@ -143,7 +137,7 @@ function SatelliteTabBody({ item }: { item: ItemKey }): ReactNode {
 
 /** The slim bar above the item: its name, its team, and ⋯. It is the drag region. */
 function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
-  const name = satelliteItemName(item);
+  const name = tabItemName(item);
   const team = parseTeamKey(item.team).teamName ?? "";
   const closeKey = useEffectiveShortcut(CLOSE_ITEM_ACTION.id);
   return (

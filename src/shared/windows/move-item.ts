@@ -12,12 +12,13 @@ import { isMainWindow } from "@/shared/lib/current-window";
 import type { ShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { logger } from "@/shared/lib/logger";
+import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { windowCloseItem } from "@/tauri/commands";
 import { actingTabTileOf, tileKeysOn, tileLayoutOf } from "@/features/viewer/lib/tile-key-actions";
 
-import { itemKeyForTab, type ItemKey } from "./item-key";
+import { itemKeyForTab, itemName, type ItemKey } from "./item-key";
 import {
   MOVE_INTO_MAIN_WINDOW,
   MOVE_TO_NEW_WINDOW,
@@ -37,9 +38,21 @@ export function focusedMoveItem(): ItemKey | null {
   return path ? itemKeyForTab(team, { path }) : null;
 }
 
+/** The item's name as its tab shows it: a virtual tab's title, else the file name. */
+export function tabItemName(key: ItemKey): string {
+  return resolveVirtualTabTitle(key.id) ?? itemName(key);
+}
+
+/** `label` with the name of the item it would move: "Move to New Window: plan.md". */
+function namingFocused(label: string): string {
+  const key = focusedMoveItem();
+  return key ? `${label}: ${tabItemName(key)}` : label;
+}
+
 export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
   id: "window.move-item-to-new-window",
   label: MOVE_TO_NEW_WINDOW,
+  paletteLabel: () => namingFocused(MOVE_TO_NEW_WINDOW),
   menuPath: ["View", MOVE_TO_NEW_WINDOW],
   defaultKeystroke: "",
   scope: "global",
@@ -56,6 +69,7 @@ export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
 export const MOVE_ITEM_TO_MAIN_ACTION: ShortcutAction = {
   id: "window.move-item-to-main",
   label: MOVE_INTO_MAIN_WINDOW,
+  paletteLabel: () => namingFocused(MOVE_INTO_MAIN_WINDOW),
   menuPath: ["View", MOVE_INTO_MAIN_WINDOW],
   defaultKeystroke: "",
   scope: "global",

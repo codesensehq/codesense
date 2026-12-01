@@ -58,7 +58,8 @@ import {
   SatelliteItemHost,
 } from "./satellite-item-host";
 import { defaultSatelliteRenderer } from "./satellite-root";
-import { SatelliteTabItem, satelliteItemName, satelliteItemTitle } from "./satellite-tab-item";
+import { tabItemName } from "./move-item";
+import { SatelliteTabItem, satelliteItemTitle } from "./satellite-tab-item";
 
 const ROOT = "/home/me/work/acme/docs/content";
 const fake: ItemKey = { kind: "fake", team: "acme", id: "notes/plan.md" };
@@ -221,7 +222,7 @@ describe("a tab item", () => {
     expect(satelliteItemTitle(DASHBOARD, "docs")).toBe("mockups.html · docs");
     expect(satelliteItemTitle(STORY, "docs")).toBe("release.md · docs");
     expect(satelliteItemTitle(FILE, "docs")).toBe("plan.ts · docs");
-    expect(satelliteItemName(MESSAGE)).toBe("Message from Ada");
+    expect(tabItemName(MESSAGE)).toBe("Message from Ada");
     expect(satelliteItemTitle(MESSAGE, "")).toBe("Message from Ada");
     render(<SatelliteTabItem item={DASHBOARD} />);
     expect(h.setTitle).toHaveBeenCalledWith("mockups.html · docs");

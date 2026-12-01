@@ -220,6 +220,9 @@ export interface ShortcutAction {
   /** The command palette lists the action under this group name while `available` allows it.
    *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
   palette?: string;
+  /** The palette row's text, read as the palette opens, when it names what the action acts on;
+   *  unset, the row reads `label`. */
+  paletteLabel?: () => string;
   /** A slot dashboard's declared command (the dynamic layer). */
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */

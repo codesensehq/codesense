@@ -108,6 +108,7 @@ describe("the palette's moves", () => {
     });
     expect(focusedMoveItem()).toEqual(PLAN_ITEM);
     expect(MOVE_ITEM_TO_NEW_WINDOW_ACTION.available?.()).toBe(true);
+    expect(MOVE_ITEM_TO_NEW_WINDOW_ACTION.paletteLabel?.()).toBe("Move to New Window: plan.md");
     MOVE_ITEM_TO_NEW_WINDOW_ACTION.run();
     await vi.waitFor(() => expect(windowMoveItem).toHaveBeenCalledWith(PLAN_ITEM, "new"));
   });
@@ -147,6 +148,7 @@ describe("the palette's moves", () => {
     });
     try {
       expect(MOVE_ITEM_TO_MAIN_ACTION.available?.()).toBe(true);
+      expect(MOVE_ITEM_TO_MAIN_ACTION.paletteLabel?.()).toBe("Move into Main Window: plan.md");
       MOVE_ITEM_TO_MAIN_ACTION.run();
       await vi.waitFor(() => expect(windowMoveItem).toHaveBeenCalledWith(PLAN_ITEM, "main"));
     } finally {
