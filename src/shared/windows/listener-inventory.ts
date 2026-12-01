@@ -39,7 +39,7 @@ export interface ListenerRow {
 
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
-  { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "main-only", why: "the watchdog measures main's renderer, and main's tile host halves its cap" },
+  { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "every-window", why: "the watchdog samples every window's web content, and each window's tile host halves its cap" },
   { file: "app/App.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status for this window's gate" },
   { file: "app/App.tsx", event: "worktree-file-change", scope: "main-only", why: "path event, broadcast by Rust until it is routed to one window" },
   { file: "app/App.tsx", event: "local-profiles-changed", scope: "every-window", why: "profile event: each window re-reads auth" },

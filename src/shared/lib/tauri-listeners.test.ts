@@ -158,15 +158,18 @@ describe("subscribeRendererMemoryPressure", () => {
     expect(seen).toEqual([]);
   });
 
-  it("subscribes to nothing in a satellite: the watchdog measures main's renderer", async () => {
+  it("subscribes in a satellite too: the watchdog's sample covers every window's renderer", async () => {
     tauri.main = false;
     tauri.state = Promise.resolve(true);
     const seen: boolean[] = [];
     const off = subscribeRendererMemoryPressure((over) => seen.push(over));
     await flush();
-    expect(tauri.event).toBe("");
-    expect(tauri.reads).toBe(0);
-    expect(seen).toEqual([]);
+    expect(tauri.event).toBe("renderer-memory-pressure");
+    expect(tauri.reads).toBe(1);
+    expect(seen).toEqual([true]);
+    tauri.handler!({ payload: { over: false } });
+    expect(seen).toEqual([true, false]);
     off();
+    expect(tauri.unlisten).toHaveBeenCalledTimes(1);
   });
 });

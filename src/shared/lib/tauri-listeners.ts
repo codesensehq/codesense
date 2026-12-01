@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
-import { isMainWindow } from "@/shared/lib/current-window";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { rendererMemoryPressureState } from "@/tauri/commands";
 
@@ -72,17 +71,16 @@ export function createListenerGroup(): ListenerGroup {
  * Follows the renderer's memory pressure. Once its listener is registered, `onChange` gets the
  * watchdog's current state (a listener that mounts mid-episode, or after a reload, would miss
  * the edge), then each edge the watchdog emits (`renderer-memory-pressure`, `{ over }`). An edge
- * heard before the read answers wins over the read. Returns the unsubscribe. The watchdog
- * measures `main`'s renderer alone, so a satellite subscribes to nothing.
+ * heard before the read answers wins over the read. Returns the unsubscribe. The watchdog's
+ * sample sums every web content process the app owns, so every window's tile host follows it.
  */
 export function subscribeRendererMemoryPressure(onChange: (over: boolean) => void): () => void {
-  if (!isMainWindow()) return () => {};
   const group = createListenerGroup();
   let live = true;
   let heard = false;
   const registered = listenScoped<{ over: boolean }>(
     "renderer-memory-pressure",
-    "main-only",
+    "every-window",
     (event) => {
       if (!live) return;
       heard = true;
