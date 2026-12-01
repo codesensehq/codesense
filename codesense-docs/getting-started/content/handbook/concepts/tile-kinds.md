@@ -46,7 +46,7 @@ An agent's tile shows its chat over its terminal. While a turn is running, **■
 
 When the agent waits on you, the line above its composer reads "Waiting for you" with its question, or with what it waits on, such as a permission or a PR to merge. Send is back in the composer, and its tab carries a **?** mark. Once you answer, the line goes and the tab's mark with it. A waiting agent's tile stays loaded while it is out of sight, so it is ready when you come back.
 
-In a narrow tile the agent keeps its Chat | CLI switch in its one tab bar. In a short tile its chat shows its last three messages above the composer. A tab bar too narrow for every tab shows a waiting agent's tab right after the active tab, as room allows. A waiting tab that still doesn't fit folds into **+N**, which then carries a dot, and its row in the menu carries the **?** mark.
+In a narrow tile the agent keeps its Chat | CLI switch in its one tab bar. In a short tile its chat shows its last three messages above the composer. A tab bar too narrow for every tab gives a waiting agent's tab room ahead of the other tabs, after the active tab, and draws the tabs it keeps in their usual order. A waiting tab that still doesn't fit folds into **+N**, which then carries a dot, and its row in the menu carries the **?** mark.
 
 ## Narrow and short tiles
 

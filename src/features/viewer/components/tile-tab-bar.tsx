@@ -82,7 +82,8 @@ export interface TileTab {
   fullName?: string;
   /** In place of the kind's icon (an agent's face, an HTML file's glyph). */
   icon?: ReactNode;
-  /** An agent waiting on the person: kept among the tabs a narrow bar draws, and said so. */
+  /** An agent waiting on the person, and said so: a narrow bar keeps it ahead of the other
+   *  tabs after the active one, and folds it into +N with a mark when there is no room. */
   waiting?: boolean;
   /** The tab's team chip, for a tab from another team. Never shrinks. */
   chip?: ReactNode;
