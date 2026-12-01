@@ -19,6 +19,10 @@ vi.mock("@/features/viewer/components/diff-tile-body", () => ({
   diffNavigatorOf: () => nav,
 }));
 
+vi.mock("@/features/viewer/components/file-tab-menu", () => ({
+  FileTabMenu: ({ tileKey }: { tileKey: string }) => <div data-file-menu-of={tileKey} />,
+}));
+
 import { controlsOfTab, menuOfTab } from "./cell-tab-parts";
 
 const KEY = "diff:source:wt-demo-63";
@@ -68,5 +72,30 @@ describe("a diff tab's ‹ › in a narrow tile", () => {
     ]);
     fireEvent.click(items[1]);
     expect(nav.next).toHaveBeenCalled();
+  });
+});
+
+describe("a file tab's controls", () => {
+  it("are the file's Edit on a markdown file, and none on an HTML file", () => {
+    render(<div data-testid="md">{controlsOfTab("doc:acme:core/notes.md", vi.fn())}</div>);
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
+    const { container } = render(<>{controlsOfTab("doc:acme:core/board.html", vi.fn())}</>);
+    expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("a file tab's own items", () => {
+  it("are the file's ⋯ items, for a markdown or an HTML file", () => {
+    const { container } = render(
+      <>
+        {menuOfTab("doc:acme:core/notes.md", "acme:core")}
+        {menuOfTab("doc:acme:core/board.html", "acme:core")}
+      </>,
+    );
+    const menus = [...container.querySelectorAll("[data-file-menu-of]")];
+    expect(menus.map((menu) => menu.getAttribute("data-file-menu-of"))).toEqual([
+      "doc:acme:core/notes.md",
+      "doc:acme:core/board.html",
+    ]);
   });
 });

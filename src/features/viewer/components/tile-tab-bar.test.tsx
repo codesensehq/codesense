@@ -202,6 +202,43 @@ describe("TileTabBar", () => {
   });
 });
 
+describe("TileTabBar on a file tab", () => {
+  it("draws the 6 px dot as the close control while unsaved, named Unsaved, close", () => {
+    const onClose = vi.fn();
+    bar({ tabs: [{ ...DOC, dirty: true }], onClose });
+    const close = screen.getByRole("button", { name: "Unsaved, close" });
+    expect(screen.queryByRole("button", { name: "Close team-handbook.md" })).toBeNull();
+    const dot = close.querySelector("[data-tile-tab-dot]");
+    expect(dot?.className).toContain("h-1.5");
+    expect(dot?.className).toContain("w-1.5");
+    // The tab's own close shows the dot always, not only on hover, and closes the same way.
+    const own = document.querySelector<HTMLElement>("[data-tile-tab-close]")!;
+    expect(own.querySelector("[data-tile-tab-dot]")).not.toBeNull();
+    expect(own.className).toContain("opacity-100");
+    fireEvent.click(close);
+    fireEvent.click(own);
+    expect(onClose.mock.calls).toEqual([[DOC.key], [DOC.key]]);
+  });
+
+  it("draws ✕ again once saved", () => {
+    bar({ tabs: [{ ...DOC, dirty: false }] });
+    expect(screen.getByRole("button", { name: "Close team-handbook.md" })).toBeTruthy();
+    expect(document.querySelector("[data-tile-tab-dot]")).toBeNull();
+  });
+
+  it("names a preview tab in italics, and a pinned one upright", () => {
+    const { rerender } = bar({ tabs: [{ ...DOC, preview: true }] });
+    const name = () => document.querySelector("[data-tile-tab-name]")!;
+    expect(name().className).toContain("italic");
+    rerender(
+      <TooltipProvider>
+        <TileTabBar tabs={[DOC]} activeKey={DOC.key} onSelect={vi.fn()} onClose={vi.fn()} />
+      </TooltipProvider>,
+    );
+    expect(name().className).not.toContain("italic");
+  });
+});
+
 describe("TileTabBar under the tiles' drag", () => {
   const NOTES: TileTab = { key: "doc:acme:core/notes.md", kind: "file", name: "notes.md" };
   const PLAN: TileTab = { key: "doc:acme:core/plan.md", kind: "file", name: "plan.md" };
@@ -352,6 +389,41 @@ describe("TileTabBar in a narrow tile", () => {
     const tabs = [tab(1), tab(2), tab(3), tab(4)];
     narrow(300, { tabs, activeKey: tabs[3].key });
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-4.md"]);
+  });
+
+  const waitingTab = (name: string): TileTab => ({
+    key: `agent:acme:core/${name}`,
+    kind: "agent",
+    name,
+    waiting: true,
+    badge: <span data-testid={`mark-${name}`} />,
+  });
+
+  it("at 250 px with three waiting tabs and the active one last, keeps the active one; +N says who waits", async () => {
+    const tabs = [waitingTab("dev"), waitingTab("qa"), waitingTab("ux"), tab(1)];
+    narrow(250, { tabs, activeKey: tab(1).key });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-1.md"]);
+    const more = screen.getByRole("button", { name: "3 more tabs, 3 waiting for you" });
+    expect(more.querySelector("[data-tile-tab-more-waiting]")).not.toBeNull();
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "dev, waiting for you",
+      "qa, waiting for you",
+      "ux, waiting for you",
+    ]);
+    expect(within(items[0]).getByTestId("mark-dev")).toBeInTheDocument();
+  });
+
+  it("at 420 px the waiting tabs take the slots after the active one, ahead of the others", () => {
+    const tabs = [tab(1), tab(2), tab(3), waitingTab("dev")];
+    narrow(420, { tabs });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
+      "docs/plans/tab-1.md",
+      "docs/plans/tab-2.md",
+      "dev, waiting for you",
+    ]);
+    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
   });
 
   it("+N lists the folded tabs and picks one through onSelect", async () => {

@@ -17,14 +17,17 @@ import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, pruneLeaf } from "@/shared/tiling/mosaic-tree";
 import type { TileDrop } from "@/shared/tiling/tile-drops";
 import { tileNeighbour, type TileDirection, type TileLayout } from "@/shared/tiling/tile-keys";
-import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import { EDGE_SPLIT, type TileEdgeSide } from "@/shared/tiling/zones";
 
 import { pinEdgeSlot } from "./pin-edge-slot";
 import { menuDropOf, type MoveTarget, type MoveWhat } from "./tile-menu-drop";
 import {
   commitTileLayout,
+  focusedTabTileOf,
   focusTileCell,
+  forgetFileTileState,
+  openKeyInTiles,
   tileLayoutOf,
   tileNameOf,
   workspaceLeavesOf,
@@ -116,6 +119,43 @@ export function splitTileTab(
     { tileId: cell, side: right ? "right" : "bottom" },
     { gesture: right ? "tile.splitRight" : "tile.splitDown" },
   );
+}
+
+/** `key` joined to `cell` unshown, so `cell` still shows what it showed, then split off right of
+ *  it. Null when `cell` takes no more tabs. */
+function sideDropOf(
+  teamKey: string,
+  layout: TileLayout,
+  cell: string,
+  key: string,
+): TileDrop | null {
+  const cells = openTab(layout.cells, cell, key, { activate: false });
+  if (cells === layout.cells) return null;
+  const joined = { ...layout, cells };
+  const to: MoveTarget = { tileId: cell, side: "right" };
+  return menuDropOf(joined, workspaceLeavesOf(teamKey), cell, { kind: "tab", key }, to);
+}
+
+/**
+ * Open to the side: `key` in a new tile right of the focused tile, focused there, by Split
+ * Right's own split. The open and the split are one commit, so one layout undo step takes both
+ * back. A key already open in the tiles is focused where it is and never copied; with no tile
+ * with tabs focused, or a focused tile that takes no more tabs, it opens as any key does
+ * (`openKeyInTiles`). A file opened anew starts clean (`forgetFileTileState`). False with the
+ * flag off or no tile on screen, so today's open runs.
+ */
+export function openToTheSide(teamKey: string, key: string): boolean {
+  const layout = tileLayoutOf(teamKey);
+  const open = leafWorkspaceIds(layout.tree).some((c) =>
+    tabsOf(layout.cells, c).keys.includes(key),
+  );
+  const cell = open ? null : focusedTabTileOf(teamKey);
+  const drop = cell ? sideDropOf(teamKey, layout, cell, key) : null;
+  if (!drop) return openKeyInTiles(teamKey, key);
+  forgetFileTileState(key);
+  if (!commitTileLayout(teamKey, drop.layout, { gesture: "docTile.openSide" })) return false;
+  focusTileCell(teamKey, drop.cell);
+  return true;
 }
 
 /**

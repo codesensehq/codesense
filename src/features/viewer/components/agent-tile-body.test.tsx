@@ -5,23 +5,57 @@
  * headless agent, its run output with no composer and no switch. `agentTileSession` gives the
  * permission card the tile's running session.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
 
 const seen = vi.hoisted(() => ({
   terminal: vi.fn((_props: unknown) => null),
   run: vi.fn((_props: unknown) => null),
+  interrupted: vi.fn((_row: unknown, _runtime: unknown) => {}),
+  status: {} as Record<string, string>,
+  subs: new Set<() => void>(),
 }));
 vi.mock("./workspace-terminal-panels", async () => {
   const { memo } = await import("react");
+  const { useAgentChatState } = await import("@/features/inbox/components/agent-chat-state");
   return {
-    // Memoized as the real one is, so a render it is asked for counts.
+    // Memoized as the real one is, so a render it is asked for counts. It draws what the chat
+    // reads of its tile's state.
     TerminalTabBody: memo((props: { tabId: string; chatShown?: boolean }) => {
       seen.terminal(props);
-      return <div data-testid="terminal" data-chat={String(props.chatShown)} />;
+      const state = useAgentChatState();
+      return (
+        <div
+          data-testid="terminal"
+          data-chat={String(props.chatShown)}
+          data-waiting={state?.waiting ?? undefined}
+          data-last={state?.lastMessages ?? undefined}
+        >
+          {state?.interrupt && <button onClick={state.interrupt}>Interrupt, Esc</button>}
+        </div>
+      );
     }),
+  };
+});
+vi.mock("@/shared/lib/interrupt-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/interrupt-agent")>()),
+  interruptAgent: seen.interrupted,
+}));
+// Each session's turn status, as a store a test changes through `setTurn`.
+vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (on: () => void) => {
+    seen.subs.add(on);
+    return () => seen.subs.delete(on);
+  };
+  return {
+    ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
+    useSessionAiStatus: (sessionId: string) =>
+      useSyncExternalStore(subscribe, () => seen.status[sessionId]),
   };
 });
 vi.mock("./agent-result-panel", () => ({
@@ -54,6 +88,10 @@ import {
   resetAgentTileViewsForTests,
   storeAgentTileView,
 } from "../stores/agent-tile-view";
+import { tileSizeClass } from "@/shared/tiling/size-class";
+import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
+
+import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { AgentTileBody, agentTileSession } from "./agent-tile-body";
 
 const TEAM = "acme:default";
@@ -78,6 +116,9 @@ const body = (place: typeof PLACE = PLACE) =>
 beforeEach(() => {
   seen.terminal.mockClear();
   seen.run.mockClear();
+  seen.interrupted.mockClear();
+  seen.status = {};
+  useAgentWaitingStore.setState({ bySession: new Map() });
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
   useAgentStateStore.setState({
@@ -226,5 +267,193 @@ describe("agentTileSession", () => {
     expect(agentTileSession(DEV)).toBeNull();
     seed(running);
     expect(agentTileSession("term-1")).toBeNull();
+  });
+});
+
+describe("an agent tile's states", () => {
+  const LIVE = {
+    sessionId: "sid-dev",
+    kind: "interactive",
+    hasAgent: true,
+    agentRevision: "builtin/claude@13",
+    detected: { cli: "claude" },
+  } as Partial<AgentSessionRow>;
+  const term = () => screen.getByTestId("terminal");
+  const stop = () => screen.queryByRole("button", { name: "Interrupt, Esc" });
+  /** Sets session `id`'s turn status and tells the tiles reading it. */
+  const setTurn = (id: string, status: string) =>
+    act(() => {
+      seen.status = { ...seen.status, [id]: status };
+      seen.subs.forEach((on) => on());
+    });
+  const waitOn = (rows: HubRow[]) =>
+    act(() => useAgentWaitingStore.setState({ bySession: waitingBySession(rows) }));
+  const QUESTION = {
+    id: "q",
+    kind: "question",
+    session: "sid-dev",
+    question: "pins per window or per group?",
+  };
+
+  it("working: ■ Interrupt while a turn runs, and a click interrupts that agent once", () => {
+    seed(running, LIVE);
+    seen.status["sid-dev"] = "running";
+    body();
+    fireEvent.click(stop()!);
+    expect(seen.interrupted).toHaveBeenCalledTimes(1);
+    expect(seen.interrupted).toHaveBeenCalledWith(
+      expect.objectContaining({ handle: HANDLE, sessionId: "sid-dev" }),
+      "claude",
+    );
+  });
+
+  it("idle, a remote agent, or one whose CLI has no interrupt key offers no Interrupt", () => {
+    seed(running, LIVE);
+    const { unmount } = body();
+    expect(stop()).toBeNull();
+    unmount();
+    seen.status["sid-dev"] = "running";
+    seed(running, LIVE);
+    const local = body();
+    // The same agent on this Mac with a turn running offers it, so the cases below can fail.
+    expect(stop()).not.toBeNull();
+    local.unmount();
+    seed(running, { ...LIVE, machineId: "far-mac" });
+    const remote = body();
+    expect(stop()).toBeNull();
+    remote.unmount();
+    seed(running, { ...LIVE, agentRevision: null, detected: undefined });
+    body();
+    expect(stop()).toBeNull();
+  });
+
+  it("a headless agent offers no Interrupt and no Waiting line: it has no composer", () => {
+    seed(running, { ...LIVE, kind: "headless" });
+    seen.status["sid-dev"] = "running";
+    body();
+    waitOn([QUESTION]);
+    expect(screen.queryByTestId("terminal")).toBeNull();
+    expect(stop()).toBeNull();
+  });
+
+  it("waiting: the Waiting line with its question, and Send in place of Interrupt; then back to working", () => {
+    seed(running, LIVE);
+    seen.status["sid-dev"] = "running";
+    body();
+    expect(stop()).not.toBeNull();
+    waitOn([QUESTION]);
+    expect(term().dataset.waiting).toBe("Waiting for you · pins per window or per group?");
+    expect(term().parentElement!.dataset.waiting).toBe("true");
+    expect(stop()).toBeNull();
+    waitOn([]);
+    expect(term().dataset.waiting).toBeUndefined();
+    expect(stop()).not.toBeNull();
+  });
+
+  it("an item about another agent does not render its pane again", () => {
+    seed(running, LIVE);
+    body();
+    const renders = seen.terminal.mock.calls.length;
+    waitOn([{ id: "o", kind: "capped", session: "sid-qa" }]);
+    waitOn([
+      { id: "o", kind: "failed", session: "sid-qa" },
+      { id: "p", kind: "merge", session: "sid-ux" },
+    ]);
+    expect(seen.terminal).toHaveBeenCalledTimes(renders);
+  });
+
+  it("per tile: the other agent's waiting or turn changes commit nothing in this tile, and its own commit only its own", () => {
+    const QA = "agent:acme:default/qa";
+    const QA_HANDLE = "_worker/acme/default/qa";
+    useInboxSessionsStore.setState({
+      sessions: [
+        running,
+        { handle: QA_HANDLE, sessionId: "sid-qa", state: "running" } as SessionListRow,
+      ],
+    });
+    useAgentListProjectionStore.setState({
+      sessions: [
+        { handle: HANDLE, alive: true, ...LIVE } as AgentSessionRow,
+        { handle: QA_HANDLE, alive: true, ...LIVE, sessionId: "sid-qa" } as AgentSessionRow,
+      ],
+    });
+    useAgentStateStore.setState({
+      processAgentBySession: { "sid-dev": "claude", "sid-qa": "claude" },
+    });
+    const commits = { dev: 0, qa: 0 };
+    render(
+      <>
+        <Profiler id="tile:dev" onRender={() => (commits.dev += 1)}>
+          <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+        </Profiler>
+        <Profiler id="tile:qa" onRender={() => (commits.qa += 1)}>
+          <AgentTileBody tileKey={QA} context={CONTEXT} place={PLACE} />
+        </Profiler>
+      </>,
+    );
+    const devNode = screen.getAllByTestId("terminal")[0];
+    commits.dev = commits.qa = 0;
+    waitOn([{ id: "q", kind: "question", session: "sid-qa", question: "which branch?" }]);
+    expect(commits).toEqual({ dev: 0, qa: 1 });
+    waitOn([]);
+    commits.dev = commits.qa = 0;
+    waitOn([QUESTION]);
+    expect(commits).toEqual({ dev: 1, qa: 0 });
+    waitOn([]);
+    commits.dev = commits.qa = 0;
+    setTurn("sid-qa", "running");
+    expect(commits).toEqual({ dev: 0, qa: 1 });
+    commits.dev = commits.qa = 0;
+    setTurn("sid-dev", "thinking");
+    expect(commits).toEqual({ dev: 1, qa: 0 });
+    expect(screen.getAllByTestId("terminal")[0]).toBe(devNode);
+  });
+
+  describe("its forms by size", () => {
+    const at = (width: number, height: number) =>
+      render(
+        <TileSizeClassContext.Provider value={tileSizeClass({ width, height })}>
+          <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+        </TileSizeClassContext.Provider>,
+      );
+    const tree = (width: number, height: number) => (
+      <TileSizeClassContext.Provider value={tileSizeClass({ width, height })}>
+        <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+      </TileSizeClassContext.Provider>
+    );
+
+    it.each([
+      [250, 600, undefined],
+      [319, 600, undefined],
+      [320, 600, undefined],
+      [600, 359, "3"],
+      [600, 360, undefined],
+    ])("at %i × %i px its chat keeps %s of its newest messages", (width, height, kept) => {
+      seed(running, LIVE);
+      at(width, height);
+      // Narrow, the agent keeps its whole chat; its Chat | CLI sits in the tile's one bar.
+      expect(term().dataset.last).toBe(kept);
+    });
+
+    it("going full → short → narrow keeps the pane's node: no remount, only its chat's state", () => {
+      seed(running, LIVE);
+      const view = render(tree(600, 600));
+      const node = term();
+      view.rerender(tree(600, 359));
+      expect(term()).toBe(node);
+      expect(term().dataset.last).toBe("3");
+      view.rerender(tree(250, 600));
+      expect(term()).toBe(node);
+      expect(term().dataset.last).toBeUndefined();
+    });
+
+    it("the short form's chat keeps the last three messages and its composer; a full tile keeps all", () => {
+      seed(running, LIVE);
+      const { unmount } = at(600, 359);
+      expect(term().dataset.last).toBe("3");
+      unmount();
+      at(600, 360);
+      expect(term().dataset.last).toBeUndefined();
+    });
   });
 });

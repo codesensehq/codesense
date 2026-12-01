@@ -39,6 +39,7 @@ import {
   type NeedsYouRow,
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
+import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
 
 /** Each count read the app has had answered. */
 const counted = vi.hoisted(() => ({ reads: 0 }));
@@ -109,8 +110,27 @@ function expected(place: Place): string[] {
     .sort();
 }
 
+/** The agent tiles' Waiting: the topic as an agent tile reads it (every team's set, by session),
+ *  shown on the place's items whose session's tile reads as waiting. */
+async function tileWaitingIds(place: Place): Promise<string[]> {
+  const all = (await invoke("live_hub_subscribe", {
+    topic: "needsYou",
+    viewKey: "all",
+  })) as HubSnapshot;
+  const waiting = waitingBySession(all.snapshot);
+  const view = (await invoke("live_hub_subscribe", {
+    topic: "needsYou",
+    viewKey: place,
+  })) as HubSnapshot;
+  return view.snapshot
+    .filter((row) => waiting.has(String(row.session)))
+    .map((row) => row.id)
+    .sort();
+}
+
 const SURFACES: { name: string; read: (place: Place) => Promise<string[]> }[] = [
   { name: "the needsYou topic", read: topicIds },
+  { name: "the agent tiles' Waiting", read: tileWaitingIds },
 ];
 
 /** The teams a window at `place` holds: every team, or the place's own. */
@@ -190,6 +210,23 @@ describe("needs-you parity on the 14:02 sample day", () => {
       it(`${surface.name} equals the set in ${place}`, async () => {
         expect(await surface.read(place)).toEqual(expected(place));
       });
+
+  it("the agent tiles' Waiting lines read the set, the question in its own words", async () => {
+    const all = (await invoke("live_hub_subscribe", {
+      topic: "needsYou",
+      viewKey: "all",
+    })) as HubSnapshot;
+    const lines = [...waitingBySession(all.snapshot)].map(([session, w]) => [
+      session,
+      waitingLine(w),
+    ]);
+    expect(lines.sort()).toEqual([
+      ["tab-architect", "Waiting for you · paused at its spend cap"],
+      ["tab-design", "Waiting for you · it asks for permission"],
+      ["tab-story-418", "Waiting for you · a PR to merge or send back"],
+      ["tab-story-431", "Waiting for you · pins per window or per group?"],
+    ]);
+  });
 
   for (const surface of COUNT_SURFACES)
     for (const place of PLACES)

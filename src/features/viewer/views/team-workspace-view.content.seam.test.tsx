@@ -580,22 +580,24 @@ describe("team content with no source repository", () => {
       return (await screen.findAllByText("team-handbook"))[0];
     };
 
-    it("from a nav click", async () => {
+    it("from a nav click, as a preview", async () => {
       const row = await renderView();
       tiles.openFileInTiles.mockReturnValue(true);
       fireEvent.click(row);
-      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook, undefined, {
+        preview: true,
+      });
       expect(shown()).toBeUndefined();
       tiles.openFileInTiles.mockReturnValue(false);
       fireEvent.click(row);
       await waitFor(() => expect(shown()).toBe(handbook));
     });
 
-    it("from a nav double-click", async () => {
+    it("from a nav double-click, to keep", async () => {
       const row = await renderView();
       tiles.openFileInTiles.mockReturnValue(true);
       fireEvent.doubleClick(row);
-      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, handbook, undefined);
       expect(shown()).toBeUndefined();
       tiles.openFileInTiles.mockReturnValue(false);
       fireEvent.doubleClick(row);
@@ -622,7 +624,7 @@ describe("team content with no source repository", () => {
       };
       tiles.openFileInTiles.mockReturnValue(true);
       await pick();
-      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, plan);
+      expect(tiles.openFileInTiles).toHaveBeenLastCalledWith(key, plan, undefined);
       expect(shown()).toBeUndefined();
       tiles.openFileInTiles.mockReturnValue(false);
       await pick();
