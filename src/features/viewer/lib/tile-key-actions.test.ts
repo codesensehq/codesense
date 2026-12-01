@@ -81,7 +81,9 @@ import {
   commitTileLayout,
   focusedTileOf,
   focusTileToward,
+  holdsTileTab,
   layoutUndoKeyOf,
+  letTileTabGo,
   moveFocusedTabToward,
   openFileInTiles,
   openKeyInTiles,
@@ -91,6 +93,7 @@ import {
   resetTileKeysForTests,
   shiftFocusedTab,
   stepFocusedTab,
+  takeTileTabBack,
 } from "./tile-key-actions";
 
 installTerminalLayoutHarness();
@@ -395,6 +398,50 @@ describe("tab keys in the focused tile", () => {
     expect(shiftFocusedTab(-1)).toBe(true);
     expect(cells().get(BOARD)?.keys).toEqual([NOTES, BOARD]);
     expect(nextLayoutUndo(KEY)?.before.tabs[BOARD]).toEqual([BOARD, NOTES]);
+  });
+});
+
+describe("a tab moving to another window", () => {
+  it("lets a tab go with no undo step and nothing for ⇧⌘T, and takes it back in its cell", () => {
+    seed();
+    expect(holdsTileTab(TEAM, NOTES)).toBe(true);
+    const entry = letTileTabGo(TEAM, NOTES);
+    expect(entry).toMatchObject({ kind: "tab", tab: NOTES, tileKey: BOARD });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(holdsTileTab(TEAM, NOTES)).toBe(false);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+  });
+
+  it("lets a tile's last tab go with its tile, and puts the tile back where it was", () => {
+    seed(TREE, PLAN);
+    const entry = letTileTabGo(TEAM, PLAN);
+    expect(entry).toMatchObject({ kind: "tile", tileKey: PLAN, tabs: [PLAN] });
+    expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      { gesture: "tab.close" },
+      { op: "closeToNeighbour", leafId: PLAN },
+    ]);
+    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+  });
+
+  it("lets go nothing no tile holds, and nothing with the flag off", async () => {
+    seed();
+    expect(letTileTabGo(TEAM, SPEC)).toBeNull();
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    expect(holdsTileTab(TEAM, NOTES)).toBe(false);
+    expect(letTileTabGo(TEAM, NOTES)).toBeNull();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
   });
 });
 

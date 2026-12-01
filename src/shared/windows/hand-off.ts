@@ -10,12 +10,20 @@
  * `main` lets a tab go through `closeTab`, which refuses a tab that became dirty during
  * the flush with its own toast (the abort shows none, `shown-refusals.ts`) and retires
  * every frame the tab hosts; an abort reopens it where it was (a tab
- * that was not open appends), as the preview tab if it was one. A
+ * that was not open appends), as the preview tab if it was one. With tiles on, a file tile's tab
+ * lets go through the tiles' close and an abort puts it back in its cell. A
  * satellite hands its renderer `handed-off`, which retires the frame; an abort renders
  * the item again.
  */
 import { flushFramesWhere } from "@/features/dashboard/lib/frame-lifecycle";
 import { frameOf } from "@/features/dashboard/lib/frame-of";
+import {
+  holdsTileTab,
+  letTileTabGo,
+  openKeyInTiles,
+  takeTileTabBack,
+  tileKeysOn,
+} from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
 import {
   readTeamKeyed,
@@ -23,10 +31,12 @@ import {
   useViewerStore,
   type TabState,
 } from "@/shared/stores/viewer-store";
+import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 
 import { canonicalItemKey, type ItemKey } from "./item-key";
 import { openItemTab, openWhenTeamReady, repoPathForItem } from "./items-returned";
 import { markRefusalShown, takeRefusalShown } from "./shown-refusals";
+import { tileKeyOfItem } from "./tile-tab-item";
 import type { AckOutcome, HandOffAck, HandOffRequest, MoveAborted } from "./window-slice";
 
 /** How a window lets an item go and takes it back. `R` is what `record` keeps for a
@@ -98,6 +108,8 @@ interface TabPlace {
   repoPath: string | null;
   /** The tab was the preview tab. */
   preview: boolean;
+  /** With tiles on, the tile tab the item is held by, and once let go what puts it back. */
+  tile?: { key: string; entry: ClosedEntry | null };
 }
 
 /** Marks `key`'s tab as the preview tab again. */
@@ -111,20 +123,34 @@ function repreview(key: ItemKey): void {
   }));
 }
 
-/** `main`'s side: the item is a viewer tab. */
+/** The tile tab `key` is held by in its team's tiles, with tiles on; null for none. */
+function heldTileKey(key: ItemKey): string | null {
+  const tileKey = tileKeysOn() ? tileKeyOfItem(key) : null;
+  return tileKey !== null && holdsTileTab(key.team, tileKey) ? tileKey : null;
+}
+
+/** `main`'s side: the item is a viewer tab, or with tiles on a file tile's tab. A tile tab lets
+ *  go through the tiles' own close and comes back where it was (`letTileTabGo`,
+ *  `takeTileTabBack`); with tiles off nothing here changes. */
 export function mainTabSide(): HandOffSide<TabPlace> {
   return {
     record(key) {
       const tabs = tabsOf(key.team);
       const index = tabs.findIndex((t) => t.path === key.id);
+      const tileKey = heldTileKey(key);
       return {
         index,
         activePath: useViewerStore.getState().activeTab[key.team],
         repoPath: repoPathForItem(key),
         preview: tabs[index]?.preview === true,
+        ...(tileKey === null ? {} : { tile: { key: tileKey, entry: null } }),
       };
     },
     letGo(key, place) {
+      if (place?.tile) {
+        place.tile.entry = letTileTabGo(key.team, place.tile.key);
+        return place.tile.entry !== null;
+      }
       const repoPath = place?.repoPath ?? repoPathForItem(key) ?? "";
       useViewerStore.getState().closeTab(key.team, repoPath, key.id);
       const gone = !tabsOf(key.team).some((t) => t.path === key.id);
@@ -133,6 +159,13 @@ export function mainTabSide(): HandOffSide<TabPlace> {
       return gone;
     },
     takeBack(key, place) {
+      if (place?.tile) {
+        const { key: tileKey, entry } = place.tile;
+        if (entry && takeTileTabBack(key.team, entry)) return;
+        // Its place is gone: it opens where a tab opens now.
+        openKeyInTiles(key.team, tileKey);
+        return;
+      }
       // `record` always runs on this side. Not open at hand-off (the user closed it during
       // the flush): nothing to give back.
       if (!place || place.index < 0) return;

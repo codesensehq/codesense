@@ -5,7 +5,8 @@
  * happens to an item depends on its kind and its team, never on the window it left:
  * - a tab opens in its origin team, through `openFile` with `keepLayout`, so the active
  *   team and the layout stay as they are. `openFile`'s exact-path match dedupes a tab
- *   that is already open. An item whose team is not ready yet is queued and opens when
+ *   that is already open. With tiles on, a file opens as a tile tab where a tab opens
+ *   (`openKeyInTiles`), and with no tiles shown as a viewer tab. An item whose team is not ready yet is queued and opens when
  *   the team is;
  * - a kind this build does not know (a newer version's) opens nothing, and one notice
  *   lists how many; a move posts none, since the item was live a moment ago;
@@ -27,6 +28,7 @@
  */
 import { toast } from "sonner";
 
+import { openKeyInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
@@ -37,6 +39,7 @@ import { windowReturning } from "@/tauri/commands";
 import { firstNoticeOf, markSeqApplied } from "./boot-return";
 import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { resetDeletedTeamsForTests, teamWasDeleted } from "./team-removal";
+import { tileKeyOfItem } from "./tile-tab-item";
 import type { ItemsReturned } from "./window-slice";
 
 /** The kinds `main` knows. Only a tab has an opener so far; a workspace, tile or notes
@@ -55,8 +58,11 @@ function contentOfItem(key: ItemKey) {
   return resolveTeamContentContext(key.team, orgs, discoveryComplete);
 }
 
-/** Opens `key`'s tab now: pinned, or as the preview tab when it was one. */
+/** Opens `key`'s tab now: with tiles on, a file opens as a tile tab where a tab opens;
+ *  else pinned, or as the preview tab when it was one. */
 export function openItemTab(key: ItemKey, repoPath: string, preview = false): void {
+  const tileKey = tileKeysOn() ? tileKeyOfItem(key) : null;
+  if (tileKey !== null && openKeyInTiles(key.team, tileKey)) return;
   const store = useViewerStore.getState();
   const open = preview ? store.openFilePreview : store.openFile;
   open(key.team, repoPath, key.id, { keepLayout: true });

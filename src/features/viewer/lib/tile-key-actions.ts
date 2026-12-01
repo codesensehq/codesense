@@ -479,6 +479,50 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
   if (next) focusCell({ ...now, layout: closed.layout }, next);
 }
 
+/** Whether a tile of `teamKey`'s tiles holds `key` as a tab, with tiles on. */
+export function holdsTileTab(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey);
+  return scope !== null && cellHoldingKey(scope.layout, key) !== null;
+}
+
+/**
+ * Lets the tab `key` go from `teamKey`'s tiles as it moves to another window: closed with no ask
+ * (the move refused an unsaved edit before it got here), and neither recorded for undo nor
+ * remembered for ⇧⌘T (it moved; it did not close). Returns what puts it back where it was, or
+ * null when no tile holds it.
+ */
+export function letTileTabGo(teamKey: string, key: string): ClosedEntry | null {
+  const scope = scopeOf(teamKey);
+  const cell = scope && cellHoldingKey(scope.layout, key);
+  const closed = cell ? closeKey(scope.layout, cell, key) : null;
+  if (!scope || !cell || !closed) return null;
+  const gesture: KitOp | undefined =
+    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
+  commit(scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
+  return closed.entry;
+}
+
+/** Puts back a tab `letTileTabGo` let go, where it was when it fits, with focus left as it is.
+ *  False when it can't come back (it is open again, or the tiles are off). */
+export function takeTileTabBack(teamKey: string, entry: ClosedEntry): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  const reopened = scope && reopenClosed(scope.layout, entry, null, scope.workspaces);
+  if (!scope || !reopened) return false;
+  const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
+  const moves = reopened.layout.tree !== scope.layout.tree;
+  const gesture: KitOp | undefined = moves ? { op: "reopen", entry, leafId } : undefined;
+  commit(scope, reopened.layout, { gesture: "tile.reopen" }, gesture, { record: false });
+  return true;
+}
+
+/** The leaf of `layout` whose cell holds `key` as a tab, or null. */
+function cellHoldingKey(layout: TileLayout, key: string): string | null {
+  return (
+    leafWorkspaceIds(layout.tree).find((leaf) => tabsOf(layout.cells, leaf).keys.includes(key)) ??
+    null
+  );
+}
+
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
 function nameOf(scope: TileScope, key: string): string {
   const workspace = useViewerStore.getState().workspaces[scope.teamKey]?.find((w) => w.id === key);
