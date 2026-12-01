@@ -123,6 +123,8 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/weft/hooks/use-wv-endorsement-events.ts", event: "WV_ASSERTION_REVOKED_EVENT", scope: "every-window", why: "updates this view" },
   { file: "features/workspace-chat/hooks/use-workspace-chat.ts", event: "EVENT_NAME", scope: "every-window", why: "re-reads a workspace chat" },
   { file: "features/workspace-chat/hooks/use-workspace-chat.ts", event: "MEDIA_EVENT_NAME", scope: "every-window", why: "re-reads a workspace chat's media" },
+  { file: "features/workspace-chat/hooks/use-room-unread-for-you.ts", event: "UPDATED_EVENT", scope: "every-window", why: "re-reads the person's unread per chat room" },
+  { file: "features/workspace-chat/hooks/use-room-unread-for-you.ts", event: "VIEWED_EVENT", scope: "every-window", why: "re-reads the person's unread per chat room" },
   { file: "features/workspace/hooks/use-move-workspace-sync.ts", event: "HYDRATE_EVENT", scope: "main-only", why: "moves main's workspace list" },
   { file: "features/workspace/hooks/use-move-workspace-sync.ts", event: "CLEARED_EVENT", scope: "main-only", why: "moves main's workspace list" },
   { file: "features/workspace/hooks/use-move-workspace-sync.ts", event: "PROGRESS_EVENT", scope: "main-only", why: "moves main's workspace list" },

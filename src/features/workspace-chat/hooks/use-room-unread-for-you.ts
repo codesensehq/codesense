@@ -12,7 +12,8 @@ import { logger } from "@/shared/lib/logger";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { workspaceChatHumanRooms } from "@/tauri/commands";
 
-const REREAD_ON = ["codesense:workspace-chat-updated", "codesense:workspace-chat-viewed"];
+const UPDATED_EVENT = "codesense:workspace-chat-updated";
+const VIEWED_EVENT = "codesense:workspace-chat-viewed";
 
 const useRoomUnreadStore = create<{ byWorkspace: Readonly<Record<string, number>> }>(() => ({
   byWorkspace: {},
@@ -52,9 +53,10 @@ function addReader() {
   readers += 1;
   if (readers > 1) return;
   void readRooms();
-  const offs = REREAD_ON.map((event) =>
-    listenScoped(event, "every-window", () => void readRooms()),
-  );
+  const offs = [
+    listenScoped(UPDATED_EVENT, "every-window", () => void readRooms()),
+    listenScoped(VIEWED_EVENT, "every-window", () => void readRooms()),
+  ];
   stopListening = () => offs.forEach((off) => void off.then((u) => u()).catch(() => {}));
 }
 
