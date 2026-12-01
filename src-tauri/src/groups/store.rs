@@ -36,6 +36,7 @@
 //!   [`GroupStore::window_pins`] and [`GroupStore::set_window_pins`]. An entry for a window that
 //!   isn't open is kept, and every other key in the file is written back as it was.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
@@ -828,29 +829,43 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             loaded.file.closed.clone(),
         ),
     };
-    if let Some(why) = write.ops.iter().find_map(closed_op_problem) {
+    // A person's write on an older base runs renamed across the renames since, and is checked
+    // as it will run.
+    let since = if write.base_rev < head_rev && matches!(write.writer, Writer::Person { .. }) {
+        placed_since(path, write.base_rev, head_rev)
+    } else {
+        None
+    };
+    let ops: Cow<'_, [KitOp]> = match &since {
+        Some(since)
+            if Iterator::any(&mut <[Placed]>::iter(since), |placed| {
+                !Vec::is_empty(&placed.renamed)
+            }) =>
+        {
+            Cow::Owned(Iterator::collect(Iterator::map(
+                <[KitOp]>::iter(&write.ops),
+                |op| renamed_op(op, since),
+            )))
+        }
+        _ => Cow::Borrowed(Vec::as_slice(&write.ops)),
+    };
+    if let Some(why) = Iterator::find_map(<[KitOp]>::iter(&ops), closed_op_problem) {
         return Err(StoreError::InvalidOp(why));
     }
     let stale = StoreError::Conflict {
         current_revision: head_rev,
     };
     let (root, closed, keys) = if write.base_rev == head_rev {
-        run(root, closed, &write.ops).map_err(|failed| {
+        run(root, closed, &ops).map_err(|failed| {
             StoreError::InvalidOp(format!(
                 "an op can't run on the group: {}",
                 failed.keys.join(", ")
             ))
         })?
     } else {
-        if write.base_rev > head_rev || !matches!(write.writer, Writer::Person { .. }) {
-            return Err(stale);
-        }
-        let Some(since) = placed_since(path, write.base_rev, head_rev) else {
+        let Some(since) = since else {
             return Err(stale);
         };
-        let ops: Vec<KitOp> = Iterator::collect(Iterator::map(<[KitOp]>::iter(&write.ops), |op| {
-            renamed_op(op, &since)
-        }));
         match run(root, closed, &ops) {
             Ok(done) => done,
             Err(failed) => {
@@ -994,62 +1009,60 @@ fn map_ref(
     }
 }
 
-/// `op` with each ref a rename in `since` renamed, as each rename wrote it, in order.
+/// `op` with each ref a rename in `since` wrote renamed, rename by rename in order, so a chain
+/// of renames (a to b, then b to c) reaches its last ref. A closed tile's tabs renamed onto one
+/// keep the first, as [`GroupStore::map_refs`] stored the entry, so a forget or a reopen still
+/// matches it.
 fn renamed_op(op: &KitOp, since: &[Placed]) -> KitOp {
     let mut op = Clone::clone(op);
     for placed in since {
-        if !Vec::is_empty(&placed.renamed) {
-            rename_op_refs(&mut op, &placed.renamed);
+        for named in op_refs_mut(&mut op) {
+            let found = Iterator::find(&mut <[(String, String)]>::iter(&placed.renamed), |pair| {
+                pair.0 == *named
+            });
+            if let Some((_, new)) = found {
+                *named = Clone::clone(new);
+            }
         }
+    }
+    if let KitOp::Remember { entry } | KitOp::Forget { entry } | KitOp::Reopen { entry, .. } =
+        &mut op
+    {
+        drop_closed_repeats(entry);
     }
     op
 }
 
-fn rename_op_refs(op: &mut KitOp, renamed: &[(String, String)]) {
-    let follow = |r: &mut String| {
-        let found = Iterator::find(&mut <[(String, String)]>::iter(renamed), |(old, _)| {
-            *old == *r
-        });
-        if let Some((_, new)) = found {
-            *r = Clone::clone(new);
-        }
-    };
+/// Every ref `op` names, its closed entry's included: what a rename renames in a person's op
+/// rebased across it. It isn't [`touched_keys`], which reads the tree for a resize or an
+/// even-out and leaves a closed entry's refs out.
+fn op_refs_mut(op: &mut KitOp) -> Vec<&mut String> {
     match op {
         KitOp::Place { leaf_id }
         | KitOp::Close { leaf_id }
         | KitOp::CloseToNeighbour { leaf_id }
         | KitOp::Pin { leaf_id }
-        | KitOp::Unpin { leaf_id } => follow(leaf_id),
+        | KitOp::Unpin { leaf_id } => vec![leaf_id],
         KitOp::SplitAt {
             target_leaf_id,
             leaf_id,
             ..
-        } => {
-            follow(target_leaf_id);
-            follow(leaf_id);
-        }
-        KitOp::Move { leaf_id, target } => {
-            follow(leaf_id);
-            follow(&mut target.leaf_id);
-        }
-        KitOp::Swap { a, b } => {
-            follow(a);
-            follow(b);
-        }
-        KitOp::Replace { from, to } => {
-            follow(from);
-            follow(to);
-        }
-        KitOp::Remember { entry } | KitOp::Forget { entry } => rename_entry_refs(entry, &follow),
+        } => vec![target_leaf_id, leaf_id],
+        KitOp::Move { leaf_id, target } => vec![leaf_id, &mut target.leaf_id],
+        KitOp::Swap { a, b } => vec![a, b],
+        KitOp::Replace { from, to } => vec![from, to],
+        KitOp::Remember { entry } | KitOp::Forget { entry } => entry_refs_mut(entry),
         KitOp::Reopen { entry, leaf_id } => {
-            rename_entry_refs(entry, &follow);
-            follow(leaf_id);
+            let mut refs = entry_refs_mut(entry);
+            Vec::push(&mut refs, leaf_id);
+            refs
         }
-        KitOp::Resize { .. } | KitOp::EvenOut { .. } => {}
+        KitOp::Resize { .. } | KitOp::EvenOut { .. } => vec![],
     }
 }
 
-fn rename_entry_refs(entry: &mut ClosedEntry, follow: &dyn Fn(&mut String)) {
+/// Every ref a closed entry names.
+fn entry_refs_mut(entry: &mut ClosedEntry) -> Vec<&mut String> {
     match entry {
         ClosedEntry::Tile {
             tile_key,
@@ -1057,16 +1070,11 @@ fn rename_entry_refs(entry: &mut ClosedEntry, follow: &dyn Fn(&mut String)) {
             active,
             ..
         } => {
-            follow(tile_key);
-            for tab in <[String]>::iter_mut(tabs) {
-                follow(tab);
-            }
-            follow(active);
+            let mut refs = vec![tile_key, active];
+            Extend::extend(&mut refs, <[String]>::iter_mut(tabs));
+            refs
         }
-        ClosedEntry::Tab { tile_key, tab, .. } => {
-            follow(tile_key);
-            follow(tab);
-        }
+        ClosedEntry::Tab { tile_key, tab, .. } => vec![tile_key, tab],
     }
 }
 
