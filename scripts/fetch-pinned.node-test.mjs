@@ -466,10 +466,21 @@ test("the build's precheck fails fast, naming the fetch script, when a missing b
     { mode: 0o755 },
   );
   // Offline: curl cannot resolve the host. Each call leaves a line, so the test counts attempts.
+  // With CURL_SERVE set it answers 200 with a file that isn't the pinned binary instead.
   const calls = path.join(f.dir, "curl-calls");
-  fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho curl >>"${calls}"\nexit 6\n`, {
-    mode: 0o755,
-  });
+  fs.writeFileSync(
+    path.join(bin, "curl"),
+    [
+      "#!/bin/sh",
+      `echo curl >>"${calls}"`,
+      '[ -n "$CURL_SERVE" ] || exit 6',
+      'while [ $# -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done',
+      'echo "not the pinned binary" >"$out"',
+      "printf 200",
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
   const precheck = (env) => {
     fs.rmSync(calls, { force: true });
     const {
@@ -509,6 +520,13 @@ test("the build's precheck fails fast, naming the fetch script, when a missing b
   assert.equal(kept.run.status, 1, kept.run.stderr);
   assert.equal(kept.attempts, 0);
   assert.match(kept.run.stderr, /download: retry budget spent: /);
+  // A download that arrives but fails its checksum is not a failed download: no hint to retry it.
+  const wrong = precheck({ CURL_SERVE: "1" });
+  assert.equal(wrong.run.status, 1, wrong.run.stderr);
+  assert.equal(wrong.attempts, 1);
+  assert.match(wrong.run.stderr, /git-ai SHA-256 mismatch: expected /);
+  assert.doesNotMatch(wrong.run.stderr, /fetch-bundled/);
+  assert.equal(fs.existsSync(path.join(tree, "src-tauri/resources")), false);
 });
 
 test("every Tauri build and dev path runs the precheck before anything else", () => {

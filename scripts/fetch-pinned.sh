@@ -9,7 +9,8 @@
 #   --if-missing   fetch only when <dest> is missing. A present <dest> is kept: silently when its
 #                  SHA-256 matches the pin, with a warning naming both hashes when it doesn't.
 #                  An archive pin's hash is the archive's, not its member's, so a present member
-#                  is kept unchecked.
+#                  is kept unchecked. It exits 1 when <dest> exists but isn't a regular file, or
+#                  can't be hashed. After a failed download it also names scripts/fetch-bundled.sh.
 #   --from <file>  use a local file instead of downloading (tests); the SHA-256 check still applies
 # A relative <pin> or <dest> is relative to the repository root, so it runs from any directory.
 # scripts/fetch-bundled.sh picks the pins for this host; call that rather than this.
