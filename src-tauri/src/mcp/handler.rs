@@ -8718,7 +8718,7 @@ impl CodesenseHandler {
     // reload does not bring the pill back.
     // -----------------------------------------------------------------
     #[tool(
-        description = "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. {keepSessions: true} closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized, returning { closed: true, keptSessions: true, tabsClosed: [], workspaceRetired: false, worktreeRemoved: false }. A WORKING AGENT IS NEVER ENDED SILENTLY: without keepSessions, an agent in the workspace that is working now refuses the close with { closed: false, reason: \"busyAgent\", busy: [{handle, name}] }, and {confirm: true} ends it (the same as the closing line's \"End <agent> now\"); idle agents and shells end as before When the session list cannot be read, whether an agent is working is not known, so the close refuses with { closed: false, reason: \"sessionListUnread\" } unless {confirm: true}. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier."
+        description = "Close a workspace: ends every live terminal session in it (every tab, on every machine that holds it) and removes its pill from the workspace tray. Close keeps files: the story's worktree, its files and its git registration are never removed by this verb. The exception is its seat worktrees (open_workspace seatWorktree): each is removed with its seat branch and its git-ignored files once its session has ended, when it is clean, has no unpublished context and its commits are in the story branch, else kept with the reason on its list_worktrees row (seatKept). Address it by {story_id} (the story) OR {workspace_id} (the raw viewer id — root:/story:/generic: etc.). A story with no tray row still closes the sessions filed under its story. {keepSessions: true} closes the workspace and keeps its sessions: its tiles close, its arrangement is kept, no session ends and the pill stays minimized, returning { closed: true, keptSessions: true, tabsClosed: [], workspaceRetired: false, worktreeRemoved: false }. A WORKING AGENT IS NEVER ENDED SILENTLY: without keepSessions, an agent in the workspace that is working now refuses the close with { closed: false, reason: \"busyAgent\", busy: [{handle, name}] }, and {confirm: true} ends it (the same as the closing line's \"End <agent> now\"); idle agents and shells end as before. When the session list cannot be read, whether an agent is working is not known, so the close refuses with { closed: false, reason: \"sessionListUnread\" } unless {confirm: true}. REFUSALS: { closed: false, reason: \"discardUnsavedRefused\" } when discardUnsaved is true (close never discards unsaved work; removing a worktree with it is a separate explicit act in the Worktrees panel); { closed: false, reason: \"selfClose\" } when the caller's own session is one of the workspace's tabs; { closed: false, reason: \"ambiguousWorkspace\" } when a bare story_id has live sessions in more than one team; { closed: false, reason: \"unknownWorkspace\" } for a workspace_id nothing holds; { closed: false, reason: \"tabsNotClosed\", failed: [...] } when a session would not end (its pill stays). IDEMPOTENT: a workspace already closed returns { closed: true, alreadyClosed: true, tabsClosed: [], worktreeRemoved: false }. Returns { closed, tabsClosed: [handle...] (the sessions this call ended), workspaceRetired (its pill was removed from viewer state and the saved state), worktreeRemoved: false (the story's worktree), seatWorktreesRemoved: [path...] }. Does NOT archive the agent definition (agent_delete does that), and does NOT touch chat history or documents. Gated by the trusted-side Interactive tier."
     )]
     async fn close_workspace(
         &self,
@@ -12726,15 +12726,13 @@ fn close_kept_reply() -> serde_json::Value {
 fn busy_agents(sessions: &[&str], running: &[(&str, &str, &str)]) -> Vec<serde_json::Value> {
     sessions
         .iter()
-        .filter_map(|session| running.iter().find(|(id, _, _)| id == session))
+        .filter_map(|session| {
+            std::iter::Iterator::find(&mut running.iter(), |(id, _, _)| id == session)
+        })
         .map(|(_, handle, name)| serde_json::json!({ "handle": handle, "name": name }))
         .collect()
 }
 
-/// The refusal a close without `confirm` meets before ending anything: `busyAgent` when
-/// one of `sessions` is a working agent, and `sessionListUnread` when the session list
-/// could not be read, since then no one can tell whether an agent is working.
-/// `running` is each running agent's (session id, handle, name).
 /// What a planned `close_workspace` does with the workspace's sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionsOnClose {
@@ -12756,6 +12754,10 @@ fn sessions_on_close(keep_sessions: bool, confirm: bool) -> SessionsOnClose {
     }
 }
 
+/// The refusal a close without `confirm` meets before ending anything: `busyAgent` when
+/// one of `sessions` is a working agent, and `sessionListUnread` when the session list
+/// could not be read, since then no one can tell whether an agent is working.
+/// `running` is each running agent's (session id, handle, name).
 fn busy_guard(
     running: Result<Vec<(String, String, String)>, String>,
     sessions: &[&str],
