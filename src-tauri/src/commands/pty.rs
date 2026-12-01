@@ -116,6 +116,10 @@ pub(crate) async fn write_session_input(
 
 fn record_human_input<R: tauri::Runtime>(app: &tauri::AppHandle<R>, session: &str, now_ms: u64) {
     if let Some(state) = app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
+        // A person's keystroke answers or moves past a held permission ask.
+        state
+            .turns()
+            .drop_ask(session, crate::agent_state::AskDropped::Input);
         if state.note_human_input(session, now_ms) {
             super::dashboard_launch::emit_session_state_changed(app);
         }

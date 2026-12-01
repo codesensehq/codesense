@@ -1055,6 +1055,10 @@ struct LaunchEntry {
     /// not a session coming back: once it names an agent it is an agent launch, and its
     /// work item is settled then.
     opened_tab: bool,
+    /// Its `launched_by` came back from a prior app run (persistence or restore tags), so the
+    /// handle it names may now be another session's: [`DashboardLaunchState::launch_chain`]
+    /// can't follow it.
+    launched_by_restored: bool,
 }
 
 fn entry_for_session_mut<'a>(inner: &'a mut Inner, session: &str) -> Option<&'a mut LaunchEntry> {
@@ -1201,6 +1205,7 @@ impl LaunchEntry {
             restored_overdue: false,
             launch_settings: None,
             opened_tab: false,
+            launched_by_restored: false,
         }
     }
 }
@@ -1241,6 +1246,14 @@ pub struct LaunchMeta {
     /// Who restored the session after a restart; its `launched_by` stays the original.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub restored_by: Option<String>,
+}
+
+/// A launcher [`DashboardLaunchState::launch_chain`] can't follow: the handle whose
+/// `launched_by` it is, and the launcher it names, if any.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct UnresolvedHop {
+    pub from: String,
+    pub launcher: Option<String>,
 }
 
 /// An org and one of its teams.
@@ -2321,6 +2334,7 @@ impl DashboardLaunchState {
                 restored_overdue: false,
                 launch_settings: None,
                 opened_tab: false,
+                launched_by_restored: false,
             },
         );
         // SW-FX-launcher-persistence (step 1): mirror the just-committed launcher
@@ -2508,6 +2522,7 @@ impl DashboardLaunchState {
         entry.meta.launcher_context = persisted_launcher_context;
         if persisted_launched_by.is_some() {
             entry.meta.launched_by = persisted_launched_by;
+            entry.launched_by_restored = true;
         }
         // A registration starts no work: it only keeps the one its session had before.
         entry.work_item = crate::work_item::resolve_for_launch(
@@ -3408,6 +3423,56 @@ impl DashboardLaunchState {
             lead_handle: Some(lead_handle),
             sprint_id: None,
         })
+    }
+
+    /// The handles up `handle`'s launcher chain, nearest first, ending at a session a person
+    /// launched. A launcher that can't be followed is an [`UnresolvedHop`]: one the registry no
+    /// longer holds or whose session is unbound or exited, a routine or raw session id, one that
+    /// came back from a prior app run, or a loop.
+    pub(crate) fn launch_chain(&self, handle: &str) -> Result<Vec<String>, UnresolvedHop> {
+        let inner = self.lock();
+        let mut chain: Vec<(String, String)> = Vec::new();
+        let mut seen = HashSet::from([handle.to_string()]);
+        let mut at = handle.to_string();
+        loop {
+            let entry = inner.by_handle.get(&at).ok_or_else(|| UnresolvedHop {
+                from: at.clone(),
+                launcher: None,
+            })?;
+            let Some(raw) = entry.meta.launched_by.as_deref() else {
+                break;
+            };
+            let launcher = normalize_launcher(&inner, raw);
+            let up = inner
+                .by_handle
+                .get(&launcher)
+                .filter(|_| !entry.launched_by_restored && seen.insert(launcher.clone()))
+                .and_then(|up| up.session_id.clone());
+            let Some(session) = up else {
+                return Err(UnresolvedHop {
+                    from: at,
+                    launcher: Some(launcher),
+                });
+            };
+            chain.push((launcher.clone(), session));
+            at = launcher;
+        }
+        drop(inner);
+        let mut handles = Vec::with_capacity(chain.len());
+        for (launcher, session) in chain {
+            if self
+                .turns
+                .observation(&session)
+                .is_some_and(|seen| seen.exit.is_some())
+            {
+                return Err(UnresolvedHop {
+                    from: handles.last().cloned().unwrap_or_else(|| handle.to_string()),
+                    launcher: Some(launcher),
+                });
+            }
+            handles.push(launcher);
+        }
+        Ok(handles)
     }
 
     /// The tab that launched `handle`'s session, captured when its launch was reserved.
@@ -6911,6 +6976,7 @@ impl DashboardLaunchState {
                 restored_overdue: false,
                 launch_settings: None,
                 opened_tab: false,
+                launched_by_restored: false,
             },
         );
         Ok(())

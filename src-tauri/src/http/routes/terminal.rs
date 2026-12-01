@@ -119,6 +119,11 @@ struct TerminalStatusEvent {
     /// The CLI's own session id, when the hook carries one: the app binds a tab's asks to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     cli_session: Option<String>,
+    /// On the hook that clears an ask an agent answered through `permission_answer`: who
+    /// answered, with which choice and when. Only on the host window's event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    answered_by: Option<crate::agent_state::AskAnswer>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -429,6 +434,19 @@ fn emit_hook_status<R: tauri::Runtime>(
     event.cli_session = cli_session.filter(|id| !str::is_empty(id)).map(str::to_owned);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
+            // Past `record_hook`, which ended any held ask a clearing hook ends: an admitted
+            // ask is held for `permission_answer`, and a clearing hook carries an agent's answer.
+            use crate::commands::dashboard_launch::DashboardLaunchState;
+            if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
+                match &event.ask {
+                    Some(ask) => {
+                        launch.turns().hold_ask(tab_session_id, ask.clone());
+                    }
+                    None => {
+                        event.answered_by = launch.turns().report_answer(tab_session_id, hook.event)
+                    }
+                }
+            }
             if let Err(e) = app.emit("terminal-status-update", &event) {
                 log::warn!(target: "http", "Failed to emit terminal-status-update: {}", e);
             }
@@ -447,6 +465,7 @@ fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalSt
         hook_event: hook.event.to_string(),
         ask: None,
         cli_session: None,
+        answered_by: None,
     }
 }
 

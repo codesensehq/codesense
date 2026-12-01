@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: MIT
+//! `permission_ask_read` and `permission_answer`: an agent reads another agent's held
+//! permission ask and answers it with one of its one-shot choices, writing the keystroke the
+//! permission card writes for that choice.
+//!
+//! Who may answer: an agent in a tab CodeSense launched or registered, of the asker's team, that
+//! is neither the asker nor in its launch chain, nor has the asker in its own chain. A chain that
+//! can't be followed refuses. Both sessions are on this Mac. Each check refuses with a typed
+//! [`RefusalReason`] in the tile verbs' [`Reply`] envelope, and nothing is written.
+//!
+//! The ask, its preview and the answer record stay in memory; nothing here is logged or published
+//! on a live-hub topic.
+
+use std::future::Future;
+
+use serde_json::{json, Value};
+
+use crate::agent_state::{AskAnswer, AskDropped, AskLookup, HeldAsk};
+use crate::commands::dashboard_launch::DashboardLaunchState;
+use crate::groups::verb::{Fix, RefusalReason, Reply};
+
+/// Who calls, as the MCP connection proves it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Caller<'a> {
+    /// A connection from another machine.
+    Remote,
+    /// A connection on this Mac, with the tab session it is bound to, if any.
+    Local(Option<&'a str>),
+}
+
+/// The read's text with the tiles flag off.
+const READ_OFF: &str = "Tiles are turned off, so a permission ask can't be read over MCP. \
+    Answer it on its card or in its CLI.";
+/// The answer's text with the tiles flag off.
+const ANSWER_OFF: &str = "Tiles are turned off, so a permission ask can't be answered over MCP. \
+    Answer it on its card or in its CLI.";
+
+/// What an answer wrote, for the caller's reply and the asker's conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Answered {
+    /// The asker's handle, which the conversation line is logged to.
+    pub handle: String,
+    pub answer: AskAnswer,
+}
+
+/// Why an answer wrote nothing, or failed to.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum AnswerError {
+    /// Refused before anything was written.
+    Refused(Reply),
+    /// The keystroke didn't reach the CLI; the ask is held again.
+    Write(String),
+}
+
+fn refused(reason: RefusalReason) -> Reply {
+    Reply::refused(reason, None)
+}
+
+fn refused_with(reason: RefusalReason, message: String) -> Reply {
+    Reply::Refused {
+        reason,
+        message,
+        fix: None,
+    }
+}
+
+/// The asker's session, once the caller may read or answer its ask.
+fn asker_session(
+    launch: &DashboardLaunchState,
+    caller: Caller<'_>,
+    handle: &str,
+) -> Result<String, Reply> {
+    let caller_session = match caller {
+        Caller::Remote => return Err(refused(RefusalReason::RemoteSession)),
+        Caller::Local(session) => session,
+    };
+    let caller_handle = caller_session
+        .and_then(|session| launch.handle_for_session(session))
+        .ok_or_else(|| refused(RefusalReason::NoCallerTab))?;
+    if launch.remote_shell_by_handle(handle).is_some()
+        || launch.remote_shell_by_handle(&caller_handle).is_some()
+    {
+        return Err(refused(RefusalReason::RemoteSession));
+    }
+    // The opaque handle resolved trusted-side: a raw session id names no handle.
+    let asker = launch.resolve(handle).ok_or_else(|| Reply::Validation {
+        message: format!("no live session for handle '{handle}'"),
+    })?;
+    if caller_handle == handle {
+        return Err(refused(RefusalReason::OwnLaunchChain));
+    }
+    let chain = |of: &str| {
+        launch.launch_chain(of).map_err(|hop| {
+            let past = hop.launcher.map_or_else(String::new, |l| format!(" to {l}"));
+            refused_with(
+                RefusalReason::OwnLaunchChain,
+                format!(
+                    "{} {}'s launch chain can't be followed{past}.",
+                    RefusalReason::OwnLaunchChain.refusal_text(),
+                    hop.from
+                ),
+            )
+        })
+    };
+    let (asker_chain, caller_chain) = (chain(handle)?, chain(&caller_handle)?);
+    if asker_chain.contains(&caller_handle) || caller_chain.iter().any(|h| h == handle) {
+        return Err(refused(RefusalReason::OwnLaunchChain));
+    }
+    // Both teams recorded at launch, org and team alike; the handles are never parsed.
+    match (launch.launch_team(handle), launch.launch_team(&caller_handle)) {
+        (Some(asks), Some(calls)) if asks == calls => Ok(asker),
+        _ => Err(refused(RefusalReason::OtherTeam)),
+    }
+}
+
+/// The refusal for a session with no held ask, naming who or what answered its last one.
+fn no_open_ask(lookup: &AskLookup) -> Reply {
+    let text = RefusalReason::NoOpenAsk.refusal_text();
+    let message = match lookup {
+        AskLookup::Answered(answer) => format!(
+            "{text} {} answered its last one: {}.",
+            answer.by, answer.choice_label
+        ),
+        AskLookup::Dropped(AskDropped::Input) => {
+            format!("{text} Its last one was answered in its terminal.")
+        }
+        AskLookup::Dropped(AskDropped::Hook) => {
+            format!("{text} Its last one was answered in its CLI.")
+        }
+        AskLookup::Dropped(AskDropped::Exit) => format!("{text} Its session ended."),
+        AskLookup::Held(_) | AskLookup::None => text.to_owned(),
+    };
+    refused_with(RefusalReason::NoOpenAsk, message)
+}
+
+/// The held ask an agent may answer from its card's choices, or the refusal.
+fn answerable(lookup: AskLookup) -> Result<HeldAsk, Reply> {
+    let AskLookup::Held(held) = lookup else {
+        return Err(no_open_ask(&lookup));
+    };
+    let claude = held.ask.runtime == codesense_pty_core::agent_cli::AgentCli::Claude.to_string();
+    if held.replaced || !claude || held.ask.choices.is_empty() {
+        return Err(refused(RefusalReason::CliOnly));
+    }
+    Ok(held)
+}
+
+/// `permission_ask_read`: the open ask of `handle`'s session as its card shows it, with the id
+/// an answer names.
+pub(crate) fn read_ask(
+    tiles: bool,
+    launch: &DashboardLaunchState,
+    caller: Caller<'_>,
+    handle: &str,
+) -> Reply {
+    if !tiles {
+        return refused_with(RefusalReason::FlagOff, READ_OFF.to_owned());
+    }
+    let asker = match asker_session(launch, caller, handle) {
+        Ok(asker) => asker,
+        Err(reply) => return reply,
+    };
+    match answerable(launch.turns().ask_lookup(&asker)) {
+        Ok(held) => Reply::Ok {
+            result: ask_json(&held),
+        },
+        Err(reply) => reply,
+    }
+}
+
+/// What the read returns of a held ask: no keys, which only the verb writes.
+fn ask_json(held: &HeldAsk) -> Value {
+    let choices: Vec<Value> = held
+        .ask
+        .choices
+        .iter()
+        .map(|c| json!({ "id": c.id, "label": c.label, "once": c.once }))
+        .collect();
+    json!({
+        "askId": held.ask_id,
+        "tool": held.ask.tool,
+        "preview": held.ask.preview,
+        "choices": choices,
+    })
+}
+
+/// `permission_answer`: answer `handle`'s held ask `ask_id` with `choice`, writing its keys once
+/// through `write(session, keys)`. The answer is recorded before the write, so a second answer
+/// refuses; a failed write holds the ask again.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn answer<W, F>(
+    tiles: bool,
+    launch: &DashboardLaunchState,
+    caller: Caller<'_>,
+    handle: &str,
+    ask_id: &str,
+    choice: &str,
+    at_ms: u64,
+    write: W,
+) -> Result<Answered, AnswerError>
+where
+    W: FnOnce(String, &'static str) -> F,
+    F: Future<Output = Result<(), String>>,
+{
+    if !tiles {
+        return Err(AnswerError::Refused(refused_with(
+            RefusalReason::FlagOff,
+            ANSWER_OFF.to_owned(),
+        )));
+    }
+    let asker = asker_session(launch, caller, handle).map_err(AnswerError::Refused)?;
+    let by = match caller {
+        Caller::Local(Some(session)) => launch.handle_for_session(session),
+        _ => None,
+    }
+    .ok_or_else(|| AnswerError::Refused(refused(RefusalReason::NoCallerTab)))?;
+    let (held, keys, answer) = launch
+        .turns()
+        .answer_ask(&asker, |lookup| {
+            let held = answerable(lookup)?;
+            if held.ask_id != ask_id {
+                return Err(refused(RefusalReason::StaleAsk));
+            }
+            let Some(picked) = held.ask.choices.iter().find(|c| c.id == choice) else {
+                let choices = held.ask.choices.iter().map(|c| c.id.to_owned()).collect();
+                let ids = held.ask.choices.iter().map(|c| c.id).collect::<Vec<_>>();
+                return Err(Reply::Refused {
+                    reason: RefusalReason::UnknownChoice,
+                    message: format!(
+                        "{} Its choices: {}.",
+                        RefusalReason::UnknownChoice.refusal_text(),
+                        ids.join(", ")
+                    ),
+                    fix: Some(Fix::Choices { choices }),
+                });
+            };
+            if !picked.once {
+                return Err(refused(RefusalReason::PersonOnly));
+            }
+            let answer = AskAnswer {
+                ask_id: held.ask_id.clone(),
+                ask_at_ms: held.ask.at_ms,
+                by: by.clone(),
+                choice_id: picked.id.to_owned(),
+                choice_label: picked.label.to_string(),
+                at_ms,
+            };
+            let keys = picked.keys;
+            Ok(((held.clone(), keys, answer.clone()), answer))
+        })
+        .map_err(AnswerError::Refused)?;
+    if let Err(error) = write(asker.clone(), keys).await {
+        launch.turns().unanswer(&asker, held);
+        return Err(AnswerError::Write(error));
+    }
+    Ok(Answered {
+        handle: handle.to_owned(),
+        answer,
+    })
+}
+
+/// The line the asker's conversation gets for an agent's answer.
+pub(crate) fn answer_line(answer: &AskAnswer) -> String {
+    format!("{} answered: {}", answer.by, answer.choice_label)
+}
+
+#[cfg(test)]
+#[path = "permission_answer_tests.rs"]
+mod tests;

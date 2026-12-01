@@ -30,6 +30,16 @@
     "what": "runs an agent's tile or group verb on a group file"
   },
   {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "read_ask",
+    "what": "reads another agent's held permission ask for permission_ask_read"
+  },
+  {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "answer",
+    "what": "types a permission card's answer into another agent's CLI for permission_answer"
+  },
+  {
     "file": "src-tauri/src/context_repo/scratch_space.rs",
     "fn": "exclude_group_files",
     "what": "writes the group exclude lines into the scratch repo"

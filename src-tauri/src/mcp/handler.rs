@@ -8019,6 +8019,110 @@ impl CodesenseHandler {
         ok_json(serde_json::json!({ "submitted": outcome.submitted }))
     }
 
+    #[tool(
+        description = "Read the permission ask another agent's session holds, as its permission card shows it, before answering it with permission_answer. Args: {handle} (the asking agent's handle from list_sessions; never a raw sessionId). Only an agent in a CodeSense tab on this Mac may read, and only an ask of an agent on this Mac, of its own team, that is neither itself nor in its own launch chain (it didn't launch you, directly or through others, and you didn't launch it); a chain that can't be followed is refused. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, tool, preview, choices:[{id, label, once}]}}`: `preview` is the card's bounded preview (a command, or a path and its diff lines); `once` is false for a choice that holds past this ask, which only a person may pick. Or `{status:\"refused\", reason, message}` with `reason` one of noOpenAsk (nothing held now; the message names who answered the last one), cliOnly (answer it in its CLI), remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}` for a handle with no live session."
+    )]
+    async fn permission_ask_read(
+        &self,
+        Parameters(params): Parameters<PermissionAskReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use crate::commands::interactive_gate::InteractiveGate;
+        InteractiveGate::admit("permission_ask_read").map_err(gate_err)?;
+        let launch = self
+            .app_handle
+            .try_state::<DashboardLaunchState>()
+            .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
+        let session = self.connection_session();
+        let reply = super::permission_answer::read_ask(
+            self.tiles_on(),
+            &launch,
+            self.permission_caller(session.as_deref()),
+            &params.handle,
+        );
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_ask_read", e))?)
+    }
+
+    #[tool(
+        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it: read again), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
+    )]
+    async fn permission_answer(
+        &self,
+        Parameters(params): Parameters<PermissionAnswerParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use super::permission_answer::{answer, answer_line, AnswerError};
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use crate::commands::interactive_gate::InteractiveGate;
+        use crate::commands::machines::RuntimeSessionReference;
+        InteractiveGate::admit("permission_answer").map_err(gate_err)?;
+        let launch = self
+            .app_handle
+            .try_state::<DashboardLaunchState>()
+            .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
+        let session = self.connection_session();
+        let app = self.app_handle.clone();
+        let write = move |asker: String, keys: &'static str| {
+            crate::commands::pty::write_automatic_input(
+                app,
+                RuntimeSessionReference::Legacy(asker),
+                keys.as_bytes().to_vec(),
+            )
+        };
+        let outcome = answer(
+            self.tiles_on(),
+            &launch,
+            self.permission_caller(session.as_deref()),
+            &params.handle,
+            &params.ask_id,
+            &params.choice,
+            crate::runtime::now_ms(),
+            write,
+        )
+        .await;
+        let reply = match outcome {
+            Ok(answered) => {
+                // The asker's conversation records who answered; logging never fails the
+                // answer, which is already typed.
+                self.log_typed_into_terminal(&answered.handle, &answer_line(&answered.answer))
+                    .await;
+                crate::groups::verb::Reply::Ok {
+                    result: serde_json::json!({
+                        "askId": answered.answer.ask_id,
+                        "choice": answered.answer.choice_id,
+                        "by": answered.answer.by,
+                    }),
+                }
+            }
+            Err(AnswerError::Refused(reply)) => reply,
+            Err(AnswerError::Write(e)) => {
+                return Err(ErrorData::internal_error(
+                    format!("permission_answer: the answer didn't reach the CLI: {e}"),
+                    None,
+                ))
+            }
+        };
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
+    }
+
+    /// Whether tiles are on for this launch; off when the flag isn't managed.
+    fn tiles_on(&self) -> bool {
+        self.app_handle
+            .try_state::<crate::flags::TilesFlag>()
+            .is_some_and(|flag| flag.is_on())
+    }
+
+    /// Who calls a permission verb: a remote connection, or this Mac's tab it is bound to.
+    fn permission_caller<'a>(
+        &self,
+        session: Option<&'a str>,
+    ) -> super::permission_answer::Caller<'a> {
+        if self.remote_authority.is_some() {
+            super::permission_answer::Caller::Remote
+        } else {
+            super::permission_answer::Caller::Local(session)
+        }
+    }
+
     // -----------------------------------------------------------------
     // `run_in_terminal_tab`: type input into the handle-addressed tab.
     // A shell takes the shell-run submit (settle at the possibly cold
@@ -13735,6 +13839,25 @@ pub struct SendToSessionParams {
     pub text: String,
 }
 
+/// `permission_ask_read` inputs: the asking agent's opaque handle, never a sessionId.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PermissionAskReadParams {
+    /// The asking agent's handle from `list_sessions`.
+    pub handle: String,
+}
+
+/// `permission_answer` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionAnswerParams {
+    /// The asking agent's handle from `list_sessions`.
+    pub handle: String,
+    /// The ask's id from `permission_ask_read`.
+    pub ask_id: String,
+    /// A choice id from `permission_ask_read` whose `once` is true.
+    pub choice: String,
+}
+
 /// `run_in_terminal_tab` inputs. The trusted registry resolves opaque
 /// local or remote handles; callers never supply a raw sessionId. Remote input
 /// routing uses the captured launch choice. Unknown delivery must not be replayed.
@@ -18110,6 +18233,9 @@ pub(crate) mod tests {
         // gate: spawn a headless story agent session + drive it by opaque handle.
         "open_workspace",
         "send_to_session",
+        // Read and answer another agent's held permission ask, as its card does.
+        "permission_ask_read",
+        "permission_answer",
         // Every session the launch registry holds, with name, launcher and state.
         "list_sessions",
         // The inbox: agents message each other and the human, and read and reply.

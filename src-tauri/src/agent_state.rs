@@ -250,6 +250,80 @@ pub(crate) struct LegacyAgentExit {
 pub struct SessionTurnState {
     last: std::sync::Mutex<std::collections::HashMap<String, TurnObservation>>,
     exit_sequence: std::sync::atomic::AtomicU64,
+    /// Each session's permission ask and how its last one ended. In memory only, never
+    /// logged or published.
+    asks: std::sync::Mutex<std::collections::HashMap<String, AskSlot>>,
+    ask_sequence: std::sync::atomic::AtomicU64,
+}
+
+/// The permission ask a session holds open, with the id Rust gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAsk {
+    pub ask_id: String,
+    pub ask: codesense_pty_core::agent_cli::permission::PermissionAsk,
+    /// It came while another was open with nothing between that answered it, so it is answered
+    /// only in its CLI, as its card holds it.
+    pub replaced: bool,
+}
+
+/// An agent's answer to a held ask, kept until the session's next ask. No preview.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAnswer {
+    pub ask_id: String,
+    /// When the ask it answers arrived (ms), which the card binds it to.
+    pub ask_at_ms: u64,
+    /// The answering agent's handle.
+    pub by: String,
+    pub choice_id: String,
+    pub choice_label: String,
+    pub at_ms: u64,
+}
+
+/// What ended a held ask without an agent's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskDropped {
+    /// A hook that clears the approval: the CLI moved on.
+    Hook,
+    /// A person's keystroke in its terminal.
+    Input,
+    /// The session ended.
+    Exit,
+}
+
+/// A session's ask as [`SessionTurnState::ask_lookup`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskLookup {
+    Held(HeldAsk),
+    /// No ask is open; an agent answered the last one.
+    Answered(AskAnswer),
+    /// No ask is open; the last one ended this way.
+    Dropped(AskDropped),
+    /// No ask has been seen.
+    None,
+}
+
+#[derive(Debug, Default)]
+struct AskSlot {
+    held: Option<HeldAsk>,
+    answered: Option<AskAnswer>,
+    dropped: Option<AskDropped>,
+    /// The answer rode on a status event already.
+    reported: bool,
+}
+
+impl AskSlot {
+    fn lookup(slot: Option<&AskSlot>) -> AskLookup {
+        let Some(slot) = slot else {
+            return AskLookup::None;
+        };
+        match (&slot.held, &slot.answered, slot.dropped) {
+            (Some(held), _, _) => AskLookup::Held(held.clone()),
+            (None, Some(answer), _) => AskLookup::Answered(answer.clone()),
+            (None, None, Some(dropped)) => AskLookup::Dropped(dropped),
+            (None, None, None) => AskLookup::None,
+        }
+    }
 }
 impl SessionTurnState {
     pub fn record(&self, session_id: &str, state: AgentState) {
@@ -293,6 +367,10 @@ impl SessionTurnState {
         let Some(mut state) = hook_state(event) else {
             return;
         };
+        // A new ask supersedes the held one in `hold_ask`; any other clearing hook ends it.
+        if event != "PermissionRequest" && hook_clears_permission(event) {
+            self.drop_ask(session_id, AskDropped::Hook);
+        }
         let Ok(mut last) = self.last.lock() else {
             return;
         };
@@ -378,6 +456,7 @@ impl SessionTurnState {
                         | AgentState::NeedsPermission
                         | AgentState::Blocked
                 ));
+        self.drop_ask(session, AskDropped::Exit);
         observation.exit = Some(LegacyAgentExit {
             sequence: observation.exit.map_or_else(
                 || {
@@ -411,6 +490,96 @@ impl SessionTurnState {
         if let Ok(mut last) = self.last.lock() {
             last.remove(session_id);
         }
+        self.lock_asks().remove(session_id);
+    }
+
+    fn lock_asks(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, AskSlot>> {
+        self.asks.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Hold `ask` as `session_id`'s open ask under a new id, and return the id. An ask over one
+    /// still held replaces it and is answered only in its CLI.
+    pub fn hold_ask(
+        &self,
+        session_id: &str,
+        ask: codesense_pty_core::agent_cli::permission::PermissionAsk,
+    ) -> String {
+        let n = self.ask_sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let ask_id = format!("ask-{n}");
+        let mut asks = self.lock_asks();
+        let slot = asks.entry(session_id.to_owned()).or_default();
+        let replaced = slot.held.is_some();
+        *slot = AskSlot {
+            held: Some(HeldAsk {
+                ask_id: ask_id.clone(),
+                ask,
+                replaced,
+            }),
+            ..AskSlot::default()
+        };
+        ask_id
+    }
+
+    /// End `session_id`'s held ask, if any, for `why`. An agent's answer to an earlier ask is
+    /// kept until the next ask.
+    pub fn drop_ask(&self, session_id: &str, why: AskDropped) {
+        if let Some(slot) = self.lock_asks().get_mut(session_id) {
+            if slot.held.take().is_some() {
+                slot.dropped = Some(why);
+            }
+        }
+    }
+
+    /// `session_id`'s ask and how its last one ended.
+    pub fn ask_lookup(&self, session_id: &str) -> AskLookup {
+        AskSlot::lookup(self.lock_asks().get(session_id))
+    }
+
+    /// Answer `session_id`'s ask under one lock: `decide` sees the ask and either refuses, or
+    /// gives the answer, which ends the held ask and is kept in its place.
+    pub fn answer_ask<T, E>(
+        &self,
+        session_id: &str,
+        decide: impl FnOnce(AskLookup) -> Result<(T, AskAnswer), E>,
+    ) -> Result<T, E> {
+        let mut asks = self.lock_asks();
+        let (value, answer) = decide(AskSlot::lookup(asks.get(session_id)))?;
+        *asks.entry(session_id.to_owned()).or_default() = AskSlot {
+            answered: Some(answer),
+            ..AskSlot::default()
+        };
+        Ok(value)
+    }
+
+    /// Put back `held`, whose answer's keystroke never reached the CLI, unless anything
+    /// happened to the session's ask since.
+    pub fn unanswer(&self, session_id: &str, held: HeldAsk) {
+        let mut asks = self.lock_asks();
+        let Some(slot) = asks.get_mut(session_id) else {
+            return;
+        };
+        let ours = slot.answered.as_ref().is_some_and(|a| a.ask_id == held.ask_id);
+        if ours && slot.held.is_none() && !slot.reported {
+            *slot = AskSlot {
+                held: Some(held),
+                ..AskSlot::default()
+            };
+        }
+    }
+
+    /// The agent's answer a clearing hook `event` reports on its status event, once.
+    pub fn report_answer(&self, session_id: &str, event: &str) -> Option<AskAnswer> {
+        if event == "PermissionRequest" || !hook_clears_permission(event) {
+            return None;
+        }
+        let mut asks = self.lock_asks();
+        let slot = asks.get_mut(session_id)?;
+        if slot.reported {
+            return None;
+        }
+        let answer = slot.answered.clone()?;
+        slot.reported = true;
+        Some(answer)
     }
     pub fn last(&self, session_id: &str) -> Option<AgentState> {
         self.observation(session_id).map(|p| p.state)

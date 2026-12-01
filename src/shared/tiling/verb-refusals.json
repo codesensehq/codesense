@@ -14,5 +14,41 @@
   "shownIn": {
     "text": "One workspace or group can't show in two windows at once.",
     "fix": "windows"
+  },
+  "noOpenAsk": {
+    "text": "That agent has no open permission ask.",
+    "fix": null
+  },
+  "staleAsk": {
+    "text": "That ask is no longer the open one. Read the open ask with permission_ask_read before you answer it.",
+    "fix": null
+  },
+  "unknownChoice": {
+    "text": "That isn't one of this ask's choices. Answer with one of the choices it lists.",
+    "fix": "choices"
+  },
+  "personOnly": {
+    "text": "Only a person can allow this for the future; use the card or the CLI.",
+    "fix": null
+  },
+  "cliOnly": {
+    "text": "This ask can be answered only in its CLI: open its CLI in the tile.",
+    "fix": null
+  },
+  "remoteSession": {
+    "text": "A permission ask on another machine, or from an agent on one, can't be read or answered over MCP yet. Answer it in its CLI.",
+    "fix": null
+  },
+  "ownLaunchChain": {
+    "text": "An agent can't read or answer an ask of its own, of an agent it launched or of the agent that launched it. A person answers it on the card or in the CLI.",
+    "fix": null
+  },
+  "otherTeam": {
+    "text": "Only an agent of the asking agent's team can read or answer its permission ask.",
+    "fix": null
+  },
+  "noCallerTab": {
+    "text": "Only an agent running in a CodeSense tab can read or answer a permission ask. Start it from CodeSense.",
+    "fix": null
   }
 }
