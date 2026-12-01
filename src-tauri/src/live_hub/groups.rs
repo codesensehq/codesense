@@ -73,39 +73,53 @@ struct GroupRead {
 }
 
 /// Reads what a change to the group `id` of `store` publishes. It touches the disk (the file,
-/// the list, and a stat per doc ref), so it runs outside the hub's lock.
-fn read_change(store: &GroupStore, id: &str, files: Option<&Snapshot>) -> GroupRead {
+/// the list, and a stat per doc ref), so it runs outside the hub's lock. With `tiles` off,
+/// nothing is read and nothing will be published.
+fn read_change(
+    tiles: bool,
+    store: &GroupStore,
+    id: &str,
+    files: Option<&Snapshot>,
+) -> Option<GroupRead> {
+    if !tiles {
+        return None;
+    }
     let loaded = GroupStore::load(store, id);
     let not_found = match &loaded {
         Ok(loaded) => GroupStore::not_found(store, Option::as_ref(&loaded.file.root), files),
         Err(_) => vec![],
     };
-    GroupRead {
+    Some(GroupRead {
         org: ToString::to_string(GroupStore::org(store)),
         id: ToString::to_string(id),
         group: (loaded, not_found),
         listed: GroupStore::list(store),
-    }
+    })
 }
 
-/// Puts `read` in the `group` and `groups` views, keyed by its store's own org.
+/// The rev of the file the `group` view `key` shows, when it shows one.
+fn published_rev(registry: &mut TopicRegistry, key: &str) -> Option<u64> {
+    if !TopicRegistry::has_view(registry, GROUP, key) {
+        return None;
+    }
+    let shown = Result::ok(TopicRegistry::snapshot(registry, GROUP, key))?;
+    let row = <[Value]>::first(&shown.snapshot)?;
+    Value::as_u64(&row["file"]["rev"])
+}
+
+/// Puts `read` in the `group` and `groups` views, keyed by its store's own org. Reads run
+/// outside the lock, so two can land out of order: a read of a file older than the one the
+/// view shows publishes nothing.
 fn apply_change(registry: &mut TopicRegistry, read: GroupRead) -> Result<Vec<Delta>, String> {
-    replace_views(registry, &read.org, &read.id, read.group, read.listed)
-}
-
-/// Project the group `id` of `store` into the `group` and `groups` views after a change to it,
-/// keyed by the store's own org. With `tiles` off, nothing is read or published.
-pub fn project(
-    registry: &mut TopicRegistry,
-    tiles: bool,
-    store: &GroupStore,
-    id: &str,
-    files: Option<&Snapshot>,
-) -> Result<Vec<Delta>, String> {
-    if !tiles {
-        return Ok(vec![]);
+    let key = group_view_key(&read.org, &read.id);
+    if let Ok(loaded) = &read.group.0 {
+        if Option::is_some_and(published_rev(registry, &key), |shown| {
+            shown > loaded.file.rev
+        }) {
+            return Ok(vec![]);
+        }
     }
-    apply_change(registry, read_change(store, id, files))
+    replace_views(registry, &read.org, &read.id, read.group, read.listed)
 }
 
 /// Both views of the group `id` of the context repo `org`, from the file with its refs that no
@@ -135,15 +149,14 @@ pub(crate) fn publish_change<R: tauri::Runtime>(
 ) -> Result<(), String> {
     let tiles = tauri::Manager::try_state::<crate::flags::TilesFlag>(app)
         .is_some_and(|flag| crate::flags::TilesFlag::is_on(&flag));
-    if !tiles {
-        return Ok(());
-    }
     let files = Option::map(
         tauri::Manager::try_state::<ContextIndexService>(app),
         |index| ContextIndexService::snapshot(&index),
     );
     // Read before the lock: the not-found check stats each doc ref.
-    let read = read_change(store, id, Option::as_deref(&files));
+    let Some(read) = read_change(tiles, store, id, Option::as_deref(&files)) else {
+        return Ok(());
+    };
     let hub = tauri::Manager::state::<super::LiveHub>(app);
     let deltas = {
         let mut model = hub.model.lock().map_err(|e| e.to_string())?;
@@ -164,6 +177,20 @@ mod tests {
     use tauri::Manager;
 
     const ORG: &str = "acme/ctx";
+
+    /// A change to the group `id` of `store`, read and applied at once.
+    fn project(
+        registry: &mut TopicRegistry,
+        tiles: bool,
+        store: &GroupStore,
+        id: &str,
+        files: Option<&Snapshot>,
+    ) -> Result<Vec<Delta>, String> {
+        match read_change(tiles, store, id, files) {
+            Some(read) => apply_change(registry, read),
+            None => Ok(vec![]),
+        }
+    }
 
     fn store(home: &std::path::Path) -> GroupStore {
         GroupStore::at(home, &Principal::from(42u64), ORG, true).unwrap()
@@ -279,6 +306,36 @@ mod tests {
         assert_eq!(published(&mut registry), json!([]));
     }
 
+    /// A read is taken outside the hub's lock and applied under it, so a read of an older file
+    /// can be applied after a newer one: it publishes nothing, and the view keeps the newer file.
+    #[test]
+    fn a_read_older_than_the_published_file_publishes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let store = store(home.path());
+        let rev = store
+            .commit("focus", 0, put("agent:acme:core/dev"))
+            .unwrap();
+        let stale = read_change(true, &store, "focus", None).unwrap();
+        store
+            .commit("focus", rev, put("agent:acme:core/qa"))
+            .unwrap();
+        let mut registry = TopicRegistry::default();
+        let newer = read_change(true, &store, "focus", None).unwrap();
+        assert!(!apply_change(&mut registry, newer).unwrap().is_empty());
+
+        assert!(apply_change(&mut registry, stale).unwrap().is_empty());
+        let key = group_view_key(ORG, "focus");
+        let shown = TopicRegistry::snapshot(&mut registry, GROUP, &key).unwrap();
+        assert_eq!(shown.snapshot[0]["file"]["rev"], rev + 1);
+        assert_eq!(
+            shown.snapshot[0]["file"]["root"]["workspaceId"],
+            "agent:acme:core/qa"
+        );
+        // The same file read again still publishes: only an older one is skipped.
+        let again = read_change(true, &store, "focus", None).unwrap();
+        assert!(apply_change(&mut registry, again).is_ok());
+    }
+
     /// A list that fails changes neither view: the group view keeps the file it showed.
     #[test]
     fn a_failing_list_updates_no_view() {
@@ -346,6 +403,7 @@ mod tests {
         store
             .commit("focus", 0, put("agent:acme:core/dev"))
             .unwrap();
+        assert!(read_change(false, &store, "focus", None).is_none());
         let mut registry = TopicRegistry::default();
         let deltas = project(&mut registry, false, &store, "focus", None).unwrap();
         assert!(deltas.is_empty());
