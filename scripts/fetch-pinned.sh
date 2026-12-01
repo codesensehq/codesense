@@ -4,8 +4,13 @@
 # Downloads the pin's release asset over HTTPS with no login, checks its SHA-256 against the pin
 # before using it, takes the pinned member out of an archive asset, and installs it at <dest>.
 #
-# Usage: scripts/fetch-pinned.sh <pin> <dest> [--dry-run | --from <file>]
+# Usage: scripts/fetch-pinned.sh <pin> <dest> [--dry-run | [--if-missing] [--from <file>]]
 #   --dry-run      print the URL it would fetch and exit
+#   --if-missing   fetch only when <dest> is missing. A present <dest> is kept: silently when its
+#                  SHA-256 matches the pin, with a warning naming both hashes when it doesn't.
+#                  An archive pin's hash is the archive's, not its member's, so a present member
+#                  is kept unchecked. It exits 1 when <dest> exists but isn't a regular file, or
+#                  can't be hashed. After a failed download it also names scripts/fetch-bundled.sh.
 #   --from <file>  use a local file instead of downloading (tests); the SHA-256 check still applies
 # A relative <pin> or <dest> is relative to the repository root, so it runs from any directory.
 # scripts/fetch-bundled.sh picks the pins for this host; call that rather than this.
@@ -16,20 +21,25 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")/.." && pwd)"
 
 usage() {
-  printf 'Usage: %s <pin> <dest> [--dry-run | --from <file>]\n' "$0" >&2
+  printf 'Usage: %s <pin> <dest> [--dry-run | [--if-missing] [--from <file>]]\n' "$0" >&2
   exit 2
 }
 
 (( $# >= 2 )) || usage
 pin=$1 dest=$2
 shift 2
-dry_run=0 from=''
-case "$#:${1:-}" in
-  0:) ;;
-  1:--dry-run) dry_run=1 ;;
-  2:--from) from=$2 ;;
-  *) usage ;;
-esac
+dry_run=0 if_missing=0 from=''
+if [[ "$#:${1:-}" == 1:--dry-run ]]; then
+  dry_run=1
+  shift
+fi
+while (( $# )); do
+  case "$1" in
+    --if-missing) (( ! if_missing )) || usage; if_missing=1; shift ;;
+    --from) [[ $# -ge 2 && -z "$from" ]] || usage; from=$2; shift 2 ;;
+    *) usage ;;
+  esac
+done
 [[ "$pin" == /* ]] || pin="$root/$pin"
 [[ "$dest" == /* ]] || dest="$root/$dest"
 
@@ -69,6 +79,21 @@ if [[ -n "$member" && ( ! "$member" =~ ^[A-Za-z0-9._/-]+$ || "$member" == /* || 
   invalid "member '$member' must be a relative path"
 fi
 
+# sha256sum where it exists (coreutils on Linux), else shasum, which every macOS has. Run in a
+# command substitution, where set -e doesn't reach, so every failure returns explicitly.
+sha256_of() {
+  local sum
+  if command -v sha256sum >/dev/null; then
+    sum="$(sha256sum "$1")" || return 1
+  elif command -v shasum >/dev/null; then
+    sum="$(shasum -a 256 "$1")" || return 1
+  else
+    printf '%s: neither sha256sum nor shasum is installed, so it cannot be checked\n' "$name" >&2
+    return 1
+  fi
+  printf '%s\n' "${sum%% *}"
+}
+
 url="https://github.com/$repo/releases/download/$tag/$asset"
 if (( dry_run )); then
   printf '%s\n' "$url"
@@ -76,6 +101,21 @@ if (( dry_run )); then
 fi
 
 name="${dest##*/}"
+# Kept either way: a binary that isn't the pinned one may be a local build kept on purpose, or
+# one from before a pin bump. CI and releases fetch without --if-missing, so it never ships.
+if (( if_missing )) && [[ -e "$dest" || -L "$dest" ]]; then
+  if [[ ! -f "$dest" ]]; then
+    printf '%s at %s is not a regular file\n' "$name" "${dest#"$root"/}" >&2
+    exit 1
+  fi
+  [[ -z "$archive" ]] || exit 0
+  actual="$(sha256_of "$dest")" || exit 1
+  if [[ "$actual" != "$sha256" ]]; then
+    printf 'warning: %s at %s does not match its pin (SHA-256 expected %s, got %s); building with it anyway. Run scripts/fetch-bundled.sh to replace it with the pinned one.\n' \
+      "$name" "${dest#"$root"/}" "$sha256" "$actual" >&2
+  fi
+  exit 0
+fi
 staged="${dest%/*}/.$name.tmp.$$"
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch" "$staged"' EXIT
@@ -90,19 +130,13 @@ else
   download_with_retry "$scratch/$asset" "$url" --proto '=https' --proto-redir '=https' --tlsv1.2 || status=$?
   if (( status != 0 )); then
     printf '%s download failed (curl exit %s, HTTP %s): %s\n' "$name" "$status" "${DOWNLOAD_HTTP_CODE:-none}" "$url" >&2
+    if (( if_missing )); then
+      printf 'The app bundle needs %s; run scripts/fetch-bundled.sh once the download can succeed.\n' "${dest#"$root"/}" >&2
+    fi
     exit 1
   fi
 fi
-# sha256sum where it exists (coreutils on Linux), else shasum, which every macOS has.
-if command -v sha256sum >/dev/null; then
-  actual="$(sha256sum "$scratch/$asset")"
-elif command -v shasum >/dev/null; then
-  actual="$(shasum -a 256 "$scratch/$asset")"
-else
-  printf '%s: neither sha256sum nor shasum is installed, so the download cannot be checked\n' "$name" >&2
-  exit 1
-fi
-actual="${actual%% *}"
+actual="$(sha256_of "$scratch/$asset")" || exit 1
 if [[ "$actual" != "$sha256" ]]; then
   printf '%s SHA-256 mismatch: expected %s, got %s\n' "$name" "$sha256" "$actual" >&2
   exit 1

@@ -23,14 +23,15 @@ import type { LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
 import { frameOf } from "@/features/dashboard/lib/frame-of";
 import { closeCurrentWindow } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
-import { renderViewer } from "@/shared/lib/render-viewer";
-import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
+import { windowShowMain } from "@/tauri/commands";
 
 import { BOOT_EXPORTS, BootRows, SATELLITE_ROWS } from "./boot-inventory";
 import type { ReleasedItems } from "./hand-off";
 import { canonicalItemKey, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
-import { refreshKeyForItem, useSatellitePathRefresh } from "./path-listeners";
+import { useSatellitePathRefresh } from "./path-listeners";
 import { useReturnCheckListener } from "./return-check";
+import { registerSatelliteItemRenderer, SatelliteItemHost } from "./satellite-item-host";
+import { SatelliteTabItem } from "./satellite-tab-item";
 import { EMPTY_SLICE_SOURCE, installSliceSource, type SliceSource, type SliceView } from "./slice";
 
 // The module rows (the virtual-tab registrations) run before the first render, so a
@@ -38,6 +39,8 @@ import { EMPTY_SLICE_SOURCE, installSliceSource, type SliceSource, type SliceVie
 for (const row of SATELLITE_ROWS) {
   if (row.kind === "module") BOOT_EXPORTS[row.id]?.();
 }
+
+registerSatelliteItemRenderer(TAB_ITEM_KIND, (item) => <SatelliteTabItem item={item} />);
 
 /** What the renderer is handed: the one item, the layout the slice names, or a move state.
  *  `pending`: the window is a move's target and the item is not here yet (no frame mounts
@@ -77,18 +80,6 @@ export function satelliteContent(
   return { item };
 }
 
-/** A tab item's tab body, reloading on the key `refreshKeyForItem` derives from the item,
- *  which the satellite's file-change listener bumps. */
-function SatelliteViewer({ item }: { item: ItemKey }): ReactNode {
-  const refreshPath = refreshKeyForItem(item);
-  const refreshKey = useFileRefreshStore((s) => s.contentRefreshKeys[refreshPath] ?? 0);
-  const changedPaths = useFileRefreshStore((s) => s.lastChangedContextFile[refreshPath] ?? null);
-  return renderViewer(
-    { hostTeamKey: item.team, filePath: item.id, refreshKey, teamContentPath: "" },
-    { changedPaths },
-  );
-}
-
 const ownsItem = (frame: LiveFrame, item: ItemKey) => frameOf(frame, item.team, item.id);
 
 function DefaultSatelliteContent({
@@ -111,7 +102,7 @@ function DefaultSatelliteContent({
           className="h-full w-full"
           style={each === item ? undefined : { display: "none" }}
         >
-          <SatelliteViewer item={each} />
+          <SatelliteItemHost layoutRef={null} item={each} />
         </div>
       ))}
       {"state" in content && content.state === "pending" && (
@@ -144,9 +135,8 @@ function DefaultSatelliteContent({
 const PLACEHOLDER =
   "flex h-full w-full flex-col items-center justify-center gap-3 text-sm text-muted-foreground";
 
-/** The provisional renderer: a tab item's existing tab body with no chrome, inside the
- *  `[data-viewer-path]` element `frameOf` reads, and the move placeholders. A layout draws
- *  nothing yet; the story that shows the window replaces this renderer. */
+/** The renderer: a tab item through the one-item host, inside the `[data-viewer-path]`
+ *  element `frameOf` reads, and the move placeholders. A layout draws nothing yet. */
 export function satelliteRenderer(actions: SatelliteActions): SatelliteRenderer {
   return (content) => <DefaultSatelliteContent content={content} actions={actions} />;
 }
@@ -154,6 +144,8 @@ export function satelliteRenderer(actions: SatelliteActions): SatelliteRenderer 
 export const defaultSatelliteRenderer: SatelliteRenderer = satelliteRenderer({
   closeWindow: () =>
     void closeCurrentWindow().catch((e) => logger.warn("windows", `close window failed: ${e}`)),
+  focusMain: () =>
+    void windowShowMain().catch((e) => logger.warn("windows", `show main failed: ${e}`)),
 });
 
 export interface SatelliteRootProps {

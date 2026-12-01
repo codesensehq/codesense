@@ -2,7 +2,7 @@
 //! The app's windows: the registry of every window and the items they show (`registry`,
 //! `item_key`, `commands`), the `main` label and the one window a reply goes to (`label`), how
 //! long a new window may take to paint before it counts as failed (`pending_timeout`), moving an
-//! item from one window to another (`moves`), which terminals may move (`terminal_refusal`), the
+//! item from one window to another (`moves`), an open from a satellite that lands in `main` (`open_in_main`), which terminals may move (`terminal_refusal`), the
 //! commands only `main` may call (`command_acl`), the app-state keys a satellite may patch
 //! (`app_state_patch`), the one sender of file changes, to the windows that show them
 //! (`router`), the one way items come back to `main` from a window that is going away
@@ -24,6 +24,7 @@ pub mod item_key;
 pub mod label;
 pub mod lifecycle;
 pub mod moves;
+pub mod open_in_main;
 pub mod pending_timeout;
 pub mod persist;
 pub mod registry;

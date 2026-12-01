@@ -30,8 +30,12 @@ use crate::content_engine::atomic_io;
 use crate::content_engine::mtime_cache::FileStamp;
 use tauri::Manager;
 
+mod build;
 mod inherited;
 mod scan_cache;
+mod walk;
+#[cfg(test)]
+mod walk_oracle;
 
 use scan_cache::{EntryParse, MainParse, ScanParse};
 
@@ -568,7 +572,7 @@ pub(crate) fn extract_body(path: &Path, headings: &[String]) -> StoryBody {
 /// DRY guardrail ("no parallel body-scanner implementations") holds.
 ///
 /// Returns `None` for HTML/HTM files that contain zero `cs:*` meta tags,
-/// signalling to `walk_dir` that the file is not a pipeline document.
+/// signalling to the scan that the file is not a pipeline document.
 /// Markdown files always return `Some` (AC-3).
 ///
 /// R-14: With the cache wire-up landed (Task 4), this function is now the
@@ -616,13 +620,13 @@ fn sanitize_story_id(value: Option<String>) -> Option<String> {
 /// (also `Some(default)` — see the `read_first_chunk` `None` branch below).
 ///
 /// Callers rely on this single-meaning contract:
-/// - `walk_dir`'s classify loop (SW-FX-39) treats `None` as "route to `docs[]`
+/// - the scan's `resolve` pass (SW-FX-39) treats `None` as "route to `docs[]`
 ///   with default fields" — a cs-less HTML is a supporting doc, not a story.
 /// - `build_cache_entry` (seam 2, `frontmatter_cache.rs`) uses `?` to skip
 ///   cs-less HTML from the source-repo story cache.
 ///
 /// If you ever add a *new* `None` return (e.g. a genuine parse-failure that
-/// should be skipped or surfaced), update BOTH callers — otherwise `walk_dir`
+/// should be skipped or surfaced), update BOTH callers — otherwise the scan
 /// will silently route the failure into `docs[]` as an empty-field entry.
 pub(crate) fn extract_story_meta(path: &Path) -> Option<StoryMeta> {
     extract_story_meta_and_parse_ok(path).0
@@ -643,7 +647,7 @@ pub(crate) fn extract_open_tags(path: &Path) -> std::collections::BTreeMap<Strin
 }
 
 /// FIX 6 / AC-11: single-read variant returning both the [`StoryMeta`] and
-/// whether the metadata block parses (`block_parse_ok`). The `walk_dir` inline
+/// whether the metadata block parses (`block_parse_ok`). The scan's inline
 /// path uses this so detecting a present-but-unparseable block costs NO extra
 /// file read — the block-parse verdict is derived from the SAME 4KB chunk the
 /// meta parse already read. `extract_story_meta` delegates here and drops the
@@ -732,7 +736,7 @@ fn meta_and_parse_ok_from_chunk(
     (Some(meta), block_parse_ok)
 }
 
-/// RF-perf-11 (AC-4): single-read extractor for the `walk_dir` cache-miss arm.
+/// RF-perf-11 (AC-4): single-read extractor for the scan's cache-miss arm.
 /// Returns the [`StoryMeta`] + `block_parse_ok` AND hands back the raw chunk, so
 /// the caller can derive open frontmatter tags from the SAME read — but only for a
 /// pipeline story, exactly as before. The cold-scan `read_parse` phase (the ranked
@@ -796,7 +800,7 @@ fn is_supporting_doc(name: &str) -> bool {
 
 /// Route a single md/html entry to either `stories` or `docs` based on
 /// the `is_pipeline_story` predicate. Centralises the routing call so
-/// the cache-hit and cache-miss arms of `walk_dir` cannot diverge in
+/// the cache-hit and cache-miss arms of the scan cannot diverge in
 /// their classification: they both call this with the same `fields`
 /// source.
 ///
@@ -862,38 +866,6 @@ pub(crate) const MAIN_DOC_DEFAULTS: &[&str] = &[
     "readme.htm",
     "index.htm",
 ];
-
-/// Build `MainDoc` from a file path: frontmatter fields and metadata validity,
-/// plus the summary section (capped), from one read. The read comes from the
-/// scan cache when the file's stamp and the summary headings still match.
-///
-/// SW-EW-32: `headings` is the configured ordered list the summary keys off
-/// (first match wins); defaults to `["Purpose", "Story"]` at the command
-/// boundary so the epic banner resolves `## Purpose` as before.
-fn build_main_doc(
-    path: &Path,
-    stamp: Option<FileStamp>,
-    headings: &[String],
-    meta_cfg: &MetadataValidityConfig,
-    stats: &ScanStats,
-) -> MainDoc {
-    let parse = stats.main_parse(path, stamp, headings);
-    let fm = &parse.fields;
-    let (metadata_valid, metadata_invalid_reason) =
-        compute_metadata_validity(fm, meta_cfg, parse.parse_error.as_deref());
-    MainDoc {
-        file_path: path.display().to_string(),
-        metadata_valid,
-        metadata_invalid_reason,
-        title_meta: parse.title_meta.clone(),
-        story_id: sanitize_optional_string(fm.story_id.clone()),
-        status: sanitize_optional_string(fm.status.clone()),
-        sprint: sanitize_optional_string(fm.sprint.clone()),
-        supporting_docs: fm.supporting_docs.clone(),
-        purpose_text: parse.purpose_text.clone(),
-        subject_id: sanitize_optional_string(fm.subject_id.clone()),
-    }
-}
 
 /// Read and parse a main doc's first chunk. The bool is whether the read
 /// succeeded: an unreadable main doc still builds (with empty fields), but its
@@ -963,7 +935,7 @@ fn read_entry_parse(
 
 /// The mainDoc name precedence, single-sourced: configured name first (if any),
 /// then [`MAIN_DOC_DEFAULTS`], deduped, all lowercased for case-insensitive
-/// matching. Shared by [`detect_main_doc`] (tree walk) and
+/// matching. Shared by [`walk::DirListing::new`] (the scan) and
 /// [`resolve_epic_main_doc`] (SW-DX-16 dir-based resolver) so the precedence rule
 /// lives in exactly one place.
 fn main_doc_priority_names(configured_name: Option<&str>) -> Vec<String> {
@@ -980,57 +952,15 @@ fn main_doc_priority_names(configured_name: Option<&str>) -> Vec<String> {
     names
 }
 
-/// Detect the main doc. Searches `main_doc_candidates` (files rejected by
-/// `is_pipeline_document()`, e.g. README/index) and optionally
-/// `story_entries` (for configured names like "Epic.md" that pass
-/// `is_pipeline_document()`). Case-insensitive, first match wins.
-/// Returns `(Option<MainDoc>, Option<usize>)` — the second value is the
-/// index into `story_entries` to remove if the main doc was found there.
-fn detect_main_doc(
-    main_doc_candidates: &[(String, PathBuf, fs::Metadata)],
-    story_entries: &[(String, PathBuf, fs::Metadata)],
-    configured_name: Option<&str>,
-    headings: &[String],
-    meta_cfg: &MetadataValidityConfig,
-    stats: &ScanStats,
-) -> (Option<MainDoc>, Option<usize>) {
-    let build = |path: &Path, metadata: &fs::Metadata| {
-        build_main_doc(
-            path,
-            scan_cache::stamp_of(metadata),
-            headings,
-            meta_cfg,
-            stats,
-        )
-    };
-    for target in &main_doc_priority_names(configured_name) {
-        // Check main_doc_candidates first (README/index).
-        for (name, path, metadata) in main_doc_candidates {
-            if name.to_ascii_lowercase() == *target {
-                return (Some(build(path, metadata)), None);
-            }
-        }
-        // Then check story_entries (for configured names like "Epic.md"
-        // that pass is_pipeline_document()).
-        for (idx, (name, path, metadata)) in story_entries.iter().enumerate() {
-            if name.to_ascii_lowercase() == *target {
-                return (Some(build(path, metadata)), Some(idx));
-            }
-        }
-    }
-
-    (None, None)
-}
-
 /// SW-DX-16: resolve an epic directory's mainDoc file path by the scanner's name
 /// precedence (configured name first, then [`MAIN_DOC_DEFAULTS`];
 /// case-insensitive, first match wins). A dir-based entry point for callers that
 /// have NOT walked the tree — the trusted `resolve_epic_path` epic resolver.
-/// Shares `MAIN_DOC_DEFAULTS` with [`detect_main_doc`] so the precedence is
+/// Shares `MAIN_DOC_DEFAULTS` with [`walk::DirListing::new`] so the precedence is
 /// single-sourced (the FE mirror is `MAIN_DOC_PRIORITY` in
 /// dashboard-launch-controller.ts). Returns the absolute mainDoc path, or `None`
 /// when the dir has no qualifying doc (the caller honest-degrades). Unlike
-/// `detect_main_doc` this reads only the directory listing — no frontmatter/body
+/// the scan this reads only the directory listing — no frontmatter/body
 /// parse — because the resolver needs the path, not a `MainDoc`.
 pub(crate) fn resolve_epic_main_doc(dir: &Path, configured_name: Option<&str>) -> Option<PathBuf> {
     // Index the dir's files by lowercased name. On a same-name case collision
@@ -1179,7 +1109,7 @@ const MAX_LOGGED_MISSES: usize = 20;
 
 /// Tracks cache miss counts during a scan. R-14 AC #23: one warn log per
 /// scan, not per miss. The scanner instantiates one of these at entry and
-/// threads it through recursive walk_dir calls.
+/// threads it through the scan's walk, resolve and build passes.
 ///
 /// SF-3 (Bug C): names the missed paths in the warn so the next sub-story
 /// can fix the underlying cache-index mismatch. `missed_paths` is capped at
@@ -1209,7 +1139,7 @@ struct ScanStats {
     /// main doc the scan looked at; the ratio is the cache-hit ratio (OQ-2).
     inline_parses: std::cell::Cell<usize>,
     /// RF-perf-11 (AC-1): per-phase wall-time accumulators (nanos, summed across the
-    /// recursive walk). `Some` **only** when the RF-perf-0/9 timing gate is armed —
+    /// scan's passes). `Some` **only** when the RF-perf-0/9 timing gate is armed —
     /// resolved ONCE at construction, so a normal prod build reads the clock zero
     /// times anywhere in the scan (the inert-when-off invariant, extended to the
     /// scan phases). Read live by grepping the gated per-scan `debug!` emit; measured
@@ -1225,7 +1155,8 @@ struct ScanStats {
 /// (single-threaded scan) nanos, only ever touched when the gate is armed.
 #[derive(Default)]
 struct PhaseAccum {
-    /// Directory enumeration: `read_dir` + entry classification + sibling sort.
+    /// The listing pass, [`walk::walk`]: `read_dir` + entry classification +
+    /// sibling sort.
     walk_ns: std::cell::Cell<u128>,
     /// Cache-miss arm only: bounded read + frontmatter parse + open-tags + mtime.
     read_parse_ns: std::cell::Cell<u128>,
@@ -1260,20 +1191,11 @@ impl ScanStats {
             scan: None,
         }
     }
-    // Navigation rejects partial enumeration. Legacy scanner helpers retain
-    // their existing best-effort behavior while callers migrate independently.
-    fn record_read_failure(&self, path: &Path, error: &std::io::Error) -> bool {
-        if self.deadline.is_none() {
-            return false;
-        }
-        self.read_failure.borrow_mut().get_or_insert_with(|| {
-            format!("Failed to read directory: {}: {}", path.display(), error)
-        });
-        true
-    }
     fn expired(&self) -> bool {
         #[cfg(test)]
-        if scan_cache::seams::read_budget_spent(self.inline()) {
+        if scan_cache::seams::read_budget_spent(self.inline())
+            || scan_cache::seams::list_budget_spent()
+        {
             return true;
         }
         self.deadline
@@ -1424,15 +1346,17 @@ impl ScanStats {
     }
 }
 
-/// Recursively scan one directory. `dir_absolute` must be a real dir;
-/// `dir_path_rel_pipeline_root` is the path relative to `pipelineRoot`
-/// (empty string for scope at pipelineRoot itself).
+/// Scan one directory tree: [`walk::walk`] lists it breadth first,
+/// [`walk::resolve`] serves each file from the caches or a read, and
+/// [`build::build`] makes the tree with no I/O. `dir_absolute` must be a real
+/// dir; `dir_path_rel` is its path relative to `pipelineRoot` (empty at
+/// `pipelineRoot` itself).
 ///
 /// R-14: `cache` is `Some(&snapshot)` when the scanner has access to the
 /// frontmatter cache (warm production path). `None` triggers inline-parse
 /// for every story file — used by tests that don't construct a cache.
 #[allow(clippy::too_many_arguments)]
-fn walk_dir(
+fn scan_dir(
     dir_absolute: &Path,
     dir_path_rel: String,
     main_doc: &str,
@@ -1441,390 +1365,10 @@ fn walk_dir(
     stats: &ScanStats,
     meta_cfg: &MetadataValidityConfig,
 ) -> DerivedPipelineTree {
-    let dir_name = dir_absolute
-        .file_name()
-        .map(|s| s.to_string_lossy().to_string())
-        .unwrap_or_default();
-
-    let mut stories: Vec<StoryRef> = Vec::new();
-    let mut docs: Vec<DocRef> = Vec::new();
-    let mut sub_epics: Vec<DerivedPipelineTree> = Vec::new();
-    let mut pipeline_json_path: Option<PathBuf> = None;
-
-    // RF-perf-11 (AC-1): time the walk phase — `read_dir` + entry classification +
-    // sibling sort for THIS directory (the recursive sub-dir walks accumulate their
-    // own walk time into the same shared `stats`, so no double-count).
-    let walk_t = stats.timer();
-
-    let entries = match fs::read_dir(dir_absolute) {
-        Ok(e) => e,
-        Err(e) => {
-            warn!(
-                target: "pipeline_scanner",
-                "read_dir failed for {}: {}",
-                dir_absolute.display(),
-                e
-            );
-            // RF-perf-11 (code-review): attribute the failed-`read_dir` latency to
-            // the walk phase before bailing — a hung/slow FS is exactly the walk
-            // cost the ranking wants to see, so the early return must not drop it.
-            stats.add_walk(walk_t);
-            return DerivedPipelineTree {
-                dir_path: dir_path_rel,
-                dir_name,
-                absolute_dir_path: dir_absolute.display().to_string(),
-                stories,
-                docs,
-                sub_epics,
-                order: None,
-                order_error: Some(format!("Failed to read directory: {}", e)),
-                main_doc: None,
-            };
-        }
-    };
-
-    let mut meta_dir_path: Option<PathBuf> = None;
-    let mut sub_dirs: Vec<(String, PathBuf)> = Vec::new();
-    // Files carry the walk's `lstat`: its stamp keys the scan cache, so an
-    // unchanged file costs no further I/O.
-    let mut story_entries: Vec<(String, PathBuf, fs::Metadata)> = Vec::new();
-    // Candidate main doc files (README.md, index.md, etc.) — collected
-    // separately from story_entries because is_pipeline_document() rejects them.
-    let mut main_doc_candidates: Vec<(String, PathBuf, fs::Metadata)> = Vec::new();
-    // Non-pipeline supporting docs (e.g. `.excalidraw`) — go straight to
-    // `docs[]` as plain file rows, no frontmatter read.
-    let mut supporting_doc_entries: Vec<(String, PathBuf)> = Vec::new();
-
-    for entry in entries {
-        if stats.expired() {
-            break;
-        }
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(error) => {
-                if stats.record_read_failure(dir_absolute, &error) {
-                    break;
-                }
-                continue;
-            }
-        };
-        let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') && name != ".meta" {
-            continue;
-        }
-
-        if !stats.caller.visible(&entry.path()) {
-            continue;
-        }
-        if stats
-            .view
-            .as_ref()
-            .is_some_and(|view| view.read_path(&entry.path()).is_err())
-        {
-            continue;
-        }
-
-        // Hard-reject symlinks (files AND dirs) per AC-12.
-        let symlink_meta = match fs::symlink_metadata(entry.path()) {
-            Ok(m) => m,
-            Err(e) => {
-                warn!(
-                    target: "pipeline_scanner",
-                    "symlink_metadata failed for {}: {}",
-                    entry.path().display(),
-                    e
-                );
-                if stats.record_read_failure(&entry.path(), &e) {
-                    break;
-                }
-                continue;
-            }
-        };
-        if symlink_meta.file_type().is_symlink() {
-            continue;
-        }
-
-        if symlink_meta.file_type().is_dir() {
-            if name == ".meta" {
-                meta_dir_path = Some(entry.path());
-                continue;
-            }
-            sub_dirs.push((name, entry.path()));
-        } else if symlink_meta.file_type().is_file() {
-            if is_pipeline_document(&name) {
-                story_entries.push((name, entry.path(), symlink_meta));
-            } else if has_pipeline_extension(&name) {
-                // Rejected by is_pipeline_document() — potential main doc
-                // (README/index or a configured name with any pipeline extension).
-                main_doc_candidates.push((name, entry.path(), symlink_meta));
-            } else if is_supporting_doc(&name) {
-                // Non-pipeline supporting doc (e.g. `.excalidraw`) → docs[].
-                supporting_doc_entries.push((name, entry.path()));
-            }
-        }
-    }
-
-    // Deterministic ordering (matches file-tree natural sort).
-    story_entries.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    sub_dirs.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    // RF-perf-11: walk phase ends here (enumeration + classification + sort). The
-    // per-story read/build below and the sub-dir recursion are their own phases.
-    stats.add_walk(walk_t);
-
-    // Locate pipeline.json inside .meta if present
-    if let Some(meta) = meta_dir_path {
-        let candidate = meta.join("pipeline.json");
-        if candidate.is_file()
-            && stats
-                .view
-                .as_ref()
-                .is_none_or(|view| view.read_path(&candidate).is_ok())
-        {
-            pipeline_json_path = Some(candidate);
-        }
-    }
-
-    // Read pipeline.json content once for ordering validation.
-    // Config-only files (no `version` field) produce no order_error (P.3 AC-5).
-    let mut pipeline_read_error: Option<String> = None;
-    let pipeline_json_content: Option<String> =
-        pipeline_json_path
-            .as_ref()
-            .and_then(|p| match fs::read_to_string(p) {
-                Ok(content) => Some(content),
-                Err(e) => {
-                    pipeline_read_error =
-                        Some(format!("Failed to read pipeline.json: {}", e.kind()));
-                    None
-                }
-            });
-
-    // ----- P.3: Detect main doc ------------------------------------------
-    // Uses the global `main_doc` param instead of per-epic pipeline.json.
-    // Must happen BEFORE story_entries are consumed into stories[], so
-    // configured names like "Epic.md" can be removed from story_entries.
-    let configured_main_doc = if main_doc.is_empty() {
-        None
-    } else {
-        Some(main_doc)
-    };
-    let (main_doc_result, remove_story_idx) = detect_main_doc(
-        &main_doc_candidates,
-        &story_entries,
-        configured_main_doc,
-        summary_headings,
-        meta_cfg,
-        stats,
-    );
-    if let Some(idx) = remove_story_idx {
-        story_entries.remove(idx);
-    }
-
-    // R-14: cache-hit path reads `entry.fields` directly (zero file I/O).
-    // Cache miss falls back to inline `extract_story_meta` — same code
-    // path as pre-R-14 minus the title/story_text fields.
-    //
-    // PTS-2 follow-up: both arms converge on `route_file_entry`, which
-    // splits the entry into either `stories` (pipeline-type frontmatter)
-    // or `docs` (no/non-pipeline type) via the `is_pipeline_story`
-    // predicate. Single classification path, single rouster — no risk
-    // of cache-hit and cache-miss disagreeing.
-    for (name, path, metadata) in &story_entries {
-        if stats.expired() {
-            break;
-        }
-        let cached = cache.and_then(|c| c.entries.get(path));
-        if let Some(entry) = cached {
-            // SW-FX-9 disk-truth gate: trust the cached fields only when the
-            // backing file is no newer than the cached mtime. A stale entry
-            // (a watcher-suppressed materialize, or a status write the watcher
-            // hasn't refreshed yet) must NOT shadow disk — fall through to the
-            // inline parse below so the scan reflects exactly what's on disk.
-            if crate::install::frontmatter_cache::entry_is_fresh(entry) {
-                // Recovered fields and their diagnostic travel together in the cache.
-                // SW-DX-2 (AC-13): open tags come off the cached entry (zero I/O
-                // — populated once at cache-build via `open_tag_values`).
-                // RF-perf-11 (AC-1): the warm arm is walk + BUILD only (zero read).
-                stats.bump_hit();
-                let build_t = stats.timer();
-                route_file_entry(
-                    name.clone(),
-                    path,
-                    &entry.fields,
-                    &mut stories,
-                    &mut docs,
-                    meta_cfg,
-                    entry.metadata_parse_error.as_deref(),
-                    entry.open_tags.clone(),
-                    // Warm arm: the cached mtime is authoritative (disk-truth
-                    // gate above already proved the file is no newer).
-                    Some(entry.mtime),
-                );
-                stats.add_build(build_t);
-                continue;
-            }
-            stats.bump_stale();
-            // stale → fall through to the disk parse (same path as a miss).
-        }
-        // Cache miss (or no cache available, e.g. tests), or a stale entry
-        // that fell through the gate above. Parse from disk, or from the scan
-        // cache when the walk's stamp still matches.
-        //
-        // SW-FX-39: `extract_story_meta` returns `None` for exactly one case —
-        // the F.30 gate: `.html`/`.htm` with no `cs:*` meta tags. Such a file is
-        // not a pipeline STORY, but it IS a supporting doc — route it to `docs[]`
-        // like a frontmatter-less `.md` (via `route_file_entry`'s
-        // `is_pipeline_story()` split, which guarantees empty fields can never
-        // land in `stories[]`). Previously this `continue`d and dropped the file
-        // from the tree entirely, so a plain HTML doc was invisible in the nav
-        // even though ⌘P found it. F.30's ghost-STORY concern is preserved by
-        // `is_pipeline_story()`; the drop was over-reach. Seam 2 (the story
-        // frontmatter cache) still keeps its F.30 `None`-return — docs aren't
-        // cached, so `docs[]` visibility is a scanner-only concern.
-        // RF-perf-11 (AC-1): a read here is the read+parse phase — the only arm
-        // that touches disk beyond the walk's `read_dir`. Its cost is what
-        // `cold − warm` isolates in the benchmark.
-        let parse = stats.entry_parse(path, scan_cache::stamp_of(metadata));
-        if parse.is_none() && stats.deadline.is_some() {
-            stats
-                .read_failure
-                .borrow_mut()
-                .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
-            break;
-        }
-        // A legacy scan with no deadline still lists an unreadable file, as a
-        // doc with default fields.
-        let parse = parse.unwrap_or_else(|| {
-            Arc::new(EntryParse {
-                fields: Default::default(),
-                parse_error: None,
-                open_tags: Default::default(),
-                mtime: crate::install::frontmatter_cache::mtime_of(path),
-            })
-        });
-        let fields = &parse.fields;
-        // Computed once — the miss-diagnostic guard and the index-gap check
-        // both key off it.
-        let is_story = fields.is_pipeline_story();
-        // SF-3 AC-14: only count files that pass `extract_story_meta` as
-        // misses. SW-FX-9: count a *miss* only for a genuine cache-index gap
-        // (cache present, no entry) — a stale entry was already recorded via
-        // `bump_stale` and must not double-count here, so the named-paths
-        // list stays scoped to "files that look like pipeline docs but aren't
-        // in the cache index," not disk-truth re-parses.
-        // SW-FX-12: also gate on `is_pipeline_story`. A file routing to `docs[]`
-        // is expected non-cached content — it can never be in the
-        // `source_repo`-keyed index, so it's not an actionable cache-index gap
-        // and must not inflate the `cache miss(es) inline-parsed` WARN emitted
-        // below. A genuine pipeline story absent from the index still counts.
-        // Note: transient races (e.g. a file just written and not yet
-        // indexed by the frontmatter cache) can still appear in the list —
-        // they are legitimate-but-non-actionable misses.
-        if cache.is_some() && cached.is_none() && is_story {
-            stats.bump_miss(path);
-        }
-        // SW-LN-B50: an indexable story (story + `source_repo`) the index has no entry
-        // for, or a stale one whose story_id differs from disk (a mid-write read that
-        // caught `source_repo` but not `story_id` yet) — the scan command re-indexes it.
-        if cache.is_some()
-            && is_story
-            && fields.source_repo.is_some()
-            && cached.is_none_or(|e| e.story_id() != fields.story_id.as_deref())
-        {
-            stats.note_index_gap(path);
-        }
-        // RF-perf-11: build phase — same `route_file_entry` → `build_story_ref`
-        // clone the warm arm times, so cold/warm build cost is directly comparable.
-        let build_t = stats.timer();
-        route_file_entry(
-            name.clone(),
-            path,
-            fields,
-            &mut stories,
-            &mut docs,
-            meta_cfg,
-            parse.parse_error.as_deref(),
-            parse.open_tags.clone(),
-            parse.mtime,
-        );
-        stats.add_build(build_t);
-    }
-
-    // Supporting docs (e.g. `.excalidraw`) join `docs[]` directly — no
-    // frontmatter, so no story/doc routing decision. They carry no metadata,
-    // so `metadata_valid` is always true (absent = valid). Sorted to match the
-    // file-tree natural order.
-    supporting_doc_entries.sort_by(|a, b| natural_cmp(&a.0, &b.0));
-    for (name, path) in supporting_doc_entries {
-        if stats.expired() {
-            break;
-        }
-        docs.push(DocRef {
-            file_name: name,
-            file_path: path.display().to_string(),
-            metadata_valid: true,
-            metadata_invalid_reason: None,
-            // Supporting docs (images, canvases) carry no frontmatter → never a subject.
-            subject_id: None,
-            source_team: None,
-            overrides_team: None,
-        });
-    }
-
-    for (name, path) in sub_dirs {
-        if stats.expired() {
-            break;
-        }
-        let child_rel = if dir_path_rel.is_empty() {
-            name.clone()
-        } else {
-            format!("{}/{}", dir_path_rel, name)
-        };
-        sub_epics.push(walk_dir(
-            &path,
-            child_rel,
-            main_doc,
-            summary_headings,
-            cache,
-            stats,
-            meta_cfg,
-        ));
-    }
-
-    // Only run ordering validation when the JSON has a `version` field —
-    // a config-only file (e.g. `{}` or any JSON without `version`) should
-    // not produce an order_error badge. Read errors and unparseable JSON
-    // still surface as order_error.
-    let (order, order_error) = if let Some(read_err) = pipeline_read_error {
-        (None, Some(read_err))
-    } else {
-        match &pipeline_json_content {
-            None => (None, None),
-            Some(content) => match serde_json::from_str::<Value>(content) {
-                Err(e) => (None, Some(format!("Invalid JSON: {}", e))),
-                Ok(ref val) if val.get("version").is_none() => {
-                    // Config-only file (no version field) — not an ordering spec.
-                    (None, None)
-                }
-                Ok(_) => match parse_pipeline_json(content, &stories, &sub_epics) {
-                    Ok(spec) => (Some(spec), None),
-                    Err(msg) => (None, Some(msg)),
-                },
-            },
-        }
-    };
-
-    DerivedPipelineTree {
-        dir_path: dir_path_rel,
-        dir_name,
-        absolute_dir_path: dir_absolute.display().to_string(),
-        stories,
-        docs,
-        sub_epics,
-        order,
-        order_error,
-        main_doc: main_doc_result,
-    }
+    let mut listing = walk::DirListing::new(dir_absolute, dir_path_rel, main_doc);
+    walk::walk(&mut listing, stats);
+    let slots = walk::resolve(&listing, summary_headings, cache, stats);
+    build::build(&listing, &slots, meta_cfg, stats)
 }
 
 /// Compute `{teamContentPath}/{pipeline_root}`, returning an error if the
@@ -2073,6 +1617,26 @@ pub fn scan_for_bench(
 type ScanOverlay<'a> =
     &'a mut dyn FnMut(&mut DerivedPipelineTree, &ScanStats) -> Result<(), String>;
 
+/// What a walk gives its caller: the tree, or an error when the deadline cut
+/// it short or, on a deadline scan, when a file or directory couldn't be read.
+fn scan_outcome(
+    tree: DerivedPipelineTree,
+    stats: &ScanStats,
+) -> Result<DerivedPipelineTree, String> {
+    if stats.expired() {
+        return Err("Reading team context timed out; the incomplete scan was discarded".into());
+    }
+    if stats.deadline.is_some() {
+        if let Some(error) = stats.read_failure.borrow().as_ref() {
+            return Err(error.clone());
+        }
+        if let Some(error) = directory_read_failure(&tree) {
+            return Err(error.to_string());
+        }
+    }
+    Ok(tree)
+}
+
 /// `scan_cache` is the root's parse cache: every file the frontmatter cache
 /// doesn't serve fresh is looked up there and stored there once read. A scan
 /// the deadline cuts short keeps what it stored; only a complete, unscoped
@@ -2166,7 +1730,7 @@ fn scan_pipeline_tree_with_deadline_for(
         ..ScanStats::new()
     };
     let dir_path_rel = normalized_scope.clone();
-    let mut tree = walk_dir(
+    let tree = scan_dir(
         &target,
         dir_path_rel,
         main_doc,
@@ -2175,18 +1739,7 @@ fn scan_pipeline_tree_with_deadline_for(
         &stats,
         meta_cfg,
     );
-
-    if stats.expired() {
-        return Err("Reading team context timed out; the incomplete scan was discarded".into());
-    }
-    if deadline.is_some() {
-        if let Some(error) = stats.read_failure.borrow().as_ref() {
-            return Err(error.clone());
-        }
-        if let Some(error) = directory_read_failure(&tree) {
-            return Err(error.to_string());
-        }
-    }
+    let mut tree = scan_outcome(tree, &stats)?;
     if let Some(overlay) = overlay {
         overlay(&mut tree, &stats)?;
     }
@@ -3170,7 +2723,7 @@ mod tests {
             assert_eq!(cold_tree.stories.len(), n, "cold scan story count N={n}");
 
             // Warm cache over the same tree — keyed by absolute path, exactly what
-            // `walk_dir` looks up (the production warm arm).
+            // `resolve` looks up (the production warm arm).
             let mut cache = FrontmatterCache::new();
             for i in 0..n {
                 let path = repo.join(format!("pipe/{i:04}-story.md"));
@@ -3642,7 +3195,7 @@ mod tests {
 
     /// Build a cache containing exactly one entry for `path`, parsed from the
     /// file currently on disk. Returns the cache so the caller can mutate the
-    /// entry (status/mtime) to simulate a stale index. Drives `walk_dir`
+    /// entry (status/mtime) to simulate a stale index. Drives `scan_dir`
     /// directly so tests own the `&ScanStats` reference (mirrors
     /// `scan_warn_emits_missed_paths`).
     fn cache_with_entry(path: &Path) -> crate::install::frontmatter_cache::FrontmatterCache {
@@ -3681,7 +3234,7 @@ mod tests {
         entry.mtime = 0;
 
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3736,7 +3289,7 @@ mod tests {
         entry.fields.status = Some("todo".into());
 
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3787,7 +3340,7 @@ mod tests {
         entry.mtime = 0;
 
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3836,7 +3389,7 @@ mod tests {
         entry.fields.status = Some("cache-sentinel".into());
 
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3864,7 +3417,7 @@ mod tests {
 
     /// AC-16: when the scanner walks N pipeline-doc files with no cache,
     /// `ScanStats.missed_paths_snapshot()` returns all N paths. Drives
-    /// `walk_dir` directly so the test owns the `&ScanStats` reference.
+    /// `scan_dir` directly so the test owns the `&ScanStats` reference.
     #[test]
     fn scan_warn_emits_missed_paths() {
         use std::collections::HashSet;
@@ -3885,7 +3438,7 @@ mod tests {
         // the named-path path.
         let cache = crate::install::frontmatter_cache::FrontmatterCache::new();
         let stats = ScanStats::new();
-        let _tree = walk_dir(
+        let _tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3946,7 +3499,7 @@ mod tests {
 
         let cache = crate::install::frontmatter_cache::FrontmatterCache::new();
         let stats = ScanStats::new();
-        let _tree = walk_dir(
+        let _tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -3996,7 +3549,7 @@ mod tests {
         // miss-count gate is actually exercised.
         let cache = crate::install::frontmatter_cache::FrontmatterCache::new();
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -4215,7 +3768,7 @@ mod tests {
         );
     }
 
-    /// The epic-banner path (`build_main_doc` via the scan) keys off the
+    /// The epic-banner path (the scan's main doc) keys off the
     /// configured list. This is the SW-EW-28 origin scenario: a README leading
     /// with `## What this sub-epic is` is empty under the default list but
     /// resolves once that heading is configured (AC-2/AC-4).
@@ -4868,7 +4421,7 @@ mod tests {
 
         let cache = crate::install::frontmatter_cache::FrontmatterCache::new();
         let stats = ScanStats::new();
-        let tree = walk_dir(
+        let tree = scan_dir(
             &pipe,
             String::new(),
             "",
@@ -6787,7 +6340,7 @@ mod tests {
 
     #[test]
     fn resolve_epic_main_doc_readme_wins_over_index() {
-        // Same precedence as detect_main_doc / the FE MAIN_DOC_PRIORITY.
+        // Same precedence as the scan's main doc / the FE MAIN_DOC_PRIORITY.
         let (_td, repo) = fix_repo();
         fs::create_dir_all(repo.join("ep")).unwrap();
         fs::write(repo.join("ep/index.md"), "# I").unwrap();

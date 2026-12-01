@@ -1,0 +1,8 @@
+# Locks that a file changing the env may name, checked by private_env_lock_guard.rs.
+# Every test that changes the env takes the crate env lock,
+# crate::content_engine::test_support::env_guard(); a row here says why a lock
+# named beside env changes is not an env lock.
+# Format: <path relative to src/> <static or fn name> <reason of at least 3 words>
+# A row with a shorter reason fails, and so does a repeated or stale row.
+commands/machines/machine_arm_ssh_tests.rs REFRESHING the machine sync's production lock order; the real-SSH test takes it to serialize with the app's refresh, not to guard the env
+commands/machines/machine_arm_ssh_tests.rs SYNCING the machine sync's production lock order; the real-SSH test takes it to serialize with the app's sync, not to guard the env

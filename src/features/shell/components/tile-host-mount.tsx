@@ -182,19 +182,31 @@ const DocFrame = memo(function DocFrame({
   onFrameShortcut: FrameShortcutHandler;
 }) {
   return (
-    <HtmlViewer
-      filePath={filePath}
-      teamContentPath={teamContentPath}
-      refreshKey={0}
-      visible={context.visible}
-      onPageStart={() => context.reportLoading(true)}
-      onPageLoad={() => context.reportLoading(false)}
-      onBadge={onBadge}
-      onFrameElement={onFrameElement}
-      onFrameShortcut={onFrameShortcut}
-    />
+    <ViewerPath filePath={filePath}>
+      <HtmlViewer
+        filePath={filePath}
+        teamContentPath={teamContentPath}
+        refreshKey={0}
+        visible={context.visible}
+        onPageStart={() => context.reportLoading(true)}
+        onPageLoad={() => context.reportLoading(false)}
+        onBadge={onBadge}
+        onFrameElement={onFrameElement}
+        onFrameShortcut={onFrameShortcut}
+      />
+    </ViewerPath>
   );
 });
+
+/** A doc body's file as the viewer element names it (`[data-viewer-path]`), as a viewer tab's
+ *  is: a move finds the frames the file's tile hosts by it (`frameOf`), to flush them first. */
+function ViewerPath({ filePath, children }: { filePath: string; children: ReactNode }) {
+  return (
+    <div data-viewer-path={filePath} className="h-full w-full">
+      {children}
+    </div>
+  );
+}
 
 /** A markdown file in its team's content, in the viewer an `.md` tab opens, or in its editor
  *  while the tile edits. A body that leaves takes its edit mode with it. Either doc body sits in
@@ -206,15 +218,17 @@ function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   if (!file) return null;
   return (
     <FileTilePanels tileKey={tileKey} file={file}>
-      {editing ? (
-        <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
-      ) : (
-        <StoryAwareMarkdown
-          hostTeamKey={file.teamKey}
-          filePath={file.filePath}
-          teamContentPath={file.teamContentPath}
-        />
-      )}
+      <ViewerPath filePath={file.filePath}>
+        {editing ? (
+          <FileTileEditor tileKey={tileKey} teamKey={file.teamKey} filePath={file.filePath} />
+        ) : (
+          <StoryAwareMarkdown
+            hostTeamKey={file.teamKey}
+            filePath={file.filePath}
+            teamContentPath={file.teamContentPath}
+          />
+        )}
+      </ViewerPath>
     </FileTilePanels>
   );
 }

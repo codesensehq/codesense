@@ -25,6 +25,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeRailKey,
+  focusSatelliteHolding,
   foregroundTarget,
   selectForegroundTileRoot,
   useViewerStore,
@@ -55,6 +56,7 @@ import {
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
@@ -298,8 +300,9 @@ export function tileNameOf(teamKey: string, key: string): string {
  * copied, and like a tab pick records nothing; anything else opens as a tab of the focused tile,
  * else of the tile focused last (focus is outside the tiles, or in a workspace), else of the
  * first with room, never in a workspace, and records once for layout undo. Keyboard focus goes to
- * it. When every tile is full the status line says so. False with the flag off, no tile on screen
- * or a tree of workspaces alone, so today's open runs.
+ * it. A file another window holds focuses that window instead. When every tile is full the status
+ * line says so. False with the flag off, no tile on screen or a tree of workspaces alone, so
+ * today's open runs.
  *
  * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
  * focused tile's preview when it has one (`tile-preview.ts`); any other open of a preview pins it.
@@ -309,19 +312,35 @@ export function openKeyInTiles(
   key: string,
   options?: { preview?: boolean },
 ): boolean {
-  return placeKeyInTiles(teamKey, key, options) !== null;
+  return placeKeyInTiles(teamKey, key, options) !== "off";
 }
 
-/** `openKeyInTiles`, saying whether `key` is now in the tiles (`placed`, opened or already open)
- *  or every tile was full (`full`); null when the tiles don't handle it. A key not yet open starts
- *  clean (`forgetFileTileState`). */
-function placeKeyInTiles(
+/** `openKeyInTiles`, saying what it did (`tryOpenKeyInTiles`). */
+function placeKeyInTiles(teamKey: string, key: string, options?: { preview?: boolean }): TileOpen {
+  const opened = tryOpenKeyInTiles(teamKey, key, options);
+  if (opened === "full") {
+    const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
+    postStatusLine({ kind: "info", text });
+  }
+  return opened;
+}
+
+/** What `tryOpenKeyInTiles` did: opened it, focused the window that holds it, found every tile
+ *  full, or had no tiles to open in. */
+export type TileOpen = "opened" | "held" | "full" | "off";
+
+/** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
+ *  to open the key. A key not yet open starts clean (`forgetFileTileState`). */
+export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
   { preview = false }: { preview?: boolean } = {},
-): "placed" | "full" | null {
+): TileOpen {
   const scope = scopeOf(teamKey);
-  if (!scope) return null;
+  if (!scope) return "off";
+  // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
+  const item = itemKeyOfTileTab(teamKey, key);
+  if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
   const { layout, workspaces } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
@@ -334,17 +353,13 @@ function placeKeyInTiles(
     asPreview && leaves.length > 0
       ? previewPlacement(layout, key, focus, workspaces)
       : placeKey(layout, key, focus, workspaces);
-  if (!placed) {
-    const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
-    postStatusLine({ kind: "info", text });
-    return "full";
-  }
+  if (!placed) return "full";
   if (!open) forgetFileTileState(key);
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
   focusCell({ ...scope, layout: placed.layout }, placed.cell);
-  return "placed";
+  return "opened";
 }
 
 /**
@@ -411,8 +426,8 @@ export function openFileInTiles(
     : fileTileKeyOf(teamKey, filePath);
   if (key === null) return false;
   const placed = placeKeyInTiles(teamKey, key, options);
-  if (placed === null) return false;
-  if (placed === "placed" && !isTileFileEditing(key)) {
+  if (placed === "off") return false;
+  if (placed === "opened" && !isTileFileEditing(key)) {
     if (contentRoot) setTilePrivateOverride(key, { path: filePath, contentRoot, shown: true });
     else showTilePrivateVersion(key, false);
   }
@@ -597,6 +612,50 @@ async function closeTabOf(
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
   if (next) focusCell({ ...now, layout: closed.layout }, next);
+}
+
+/** Whether a tile of `teamKey`'s tiles holds `key` as a tab, with tiles on. */
+export function holdsTileTab(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey);
+  return scope !== null && cellHoldingKey(scope.layout, key) !== null;
+}
+
+/**
+ * Lets the tab `key` go from `teamKey`'s tiles as it moves to another window: closed with no ask
+ * (the move refused an unsaved edit before it got here), and neither recorded for undo nor
+ * remembered for ⇧⌘T (it moved; it did not close). Returns what puts it back where it was, or
+ * null when no tile holds it.
+ */
+export function letTileTabGo(teamKey: string, key: string): ClosedEntry | null {
+  const scope = scopeOf(teamKey);
+  const cell = scope && cellHoldingKey(scope.layout, key);
+  const closed = cell ? closeKey(scope.layout, cell, key) : null;
+  if (!scope || !cell || !closed) return null;
+  const gesture: KitOp | undefined =
+    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
+  commit(scope, closed.layout, { gesture: "tab.close" }, gesture, { record: false });
+  return closed.entry;
+}
+
+/** Puts back a tab `letTileTabGo` let go, where it was when it fits, with focus left as it is.
+ *  False when it can't come back (it is open again, or the tiles are off). */
+export function takeTileTabBack(teamKey: string, entry: ClosedEntry): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  const reopened = scope && reopenClosed(scope.layout, entry, null, scope.workspaces);
+  if (!scope || !reopened) return false;
+  const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
+  const moves = reopened.layout.tree !== scope.layout.tree;
+  const gesture: KitOp | undefined = moves ? { op: "reopen", entry, leafId } : undefined;
+  commit(scope, reopened.layout, { gesture: "tile.reopen" }, gesture, { record: false });
+  return true;
+}
+
+/** The leaf of `layout` whose cell holds `key` as a tab, or null. */
+function cellHoldingKey(layout: TileLayout, key: string): string | null {
+  return (
+    leafWorkspaceIds(layout.tree).find((leaf) => tabsOf(layout.cells, leaf).keys.includes(key)) ??
+    null
+  );
 }
 
 /** A tile key's name for the status line: a workspace's own name, else its tab's. */
