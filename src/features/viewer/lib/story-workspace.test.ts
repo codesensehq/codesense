@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { describe, expect, it, vi } from "vitest";
 
+import { buildOps } from "@/shared/stores/layout-store-client";
+import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 
 import {
@@ -106,6 +108,85 @@ describe("arrangements", () => {
     const ids = leafWorkspaceIds(next);
     expect(ids).toEqual(["other", storyPageKey("431"), LEAD_431, "ws-431"]);
     expect(new Set(ids).size).toBe(ids.length);
+  });
+});
+
+/** Whether a split holds a split on its own axis, which the group file's ops can't rebuild. */
+function nestsSameAxis(node: MosaicNode): boolean {
+  if (node.kind === "leaf") return false;
+  return node.children.some(
+    (child) => (child.kind === "split" && child.axis === node.axis) || nestsSameAxis(child),
+  );
+}
+
+/** `tree` rebuilt from nothing by the ops a save sends. */
+function rebuilt(tree: MosaicNode): MosaicNode | null | typeof KIT_OP_FAILED {
+  let at: MosaicNode | null | typeof KIT_OP_FAILED = null;
+  for (const op of buildOps(tree)) {
+    at = applyKitOp(at as MosaicNode | null, op);
+    if (at === KIT_OP_FAILED) return at;
+  }
+  return at;
+}
+
+describe("placing an arrangement saves as laid out", () => {
+  const arrangement = builtInStoryArrangement("ws-431", "431", "agent:acme:delivery/story-431");
+  const notes: MosaicNode = { kind: "leaf", id: "notes:scratch" };
+
+  it("folds a row placed in a row into it, so the group file's ops rebuild it", () => {
+    const root: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [{ kind: "leaf", id: "ws-431" }, notes],
+      sizes: [50, 50],
+    };
+    const placed = placeStoryArrangement(root, "ws-431", arrangement);
+    expect(nestsSameAxis(placed)).toBe(false);
+    expect(placed).toMatchObject({ axis: "row", sizes: [20, 30, 50] });
+    expect(rebuilt(placed)).toEqual(placed);
+  });
+
+  it("folds the arrangement placed beside a tree with no workspace leaf", () => {
+    const root: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [notes, { kind: "leaf", id: "inbox:acme" }],
+      sizes: [50, 50],
+    };
+    const placed = placeStoryArrangement(root, "ws-431", arrangement);
+    expect(nestsSameAxis(placed)).toBe(false);
+    expect(rebuilt(placed)).toEqual(placed);
+  });
+});
+
+describe("withoutLeaves", () => {
+  it("folds a split left on its parent's axis into it", () => {
+    const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+    const root: MosaicNode = {
+      kind: "split",
+      axis: "row",
+      children: [
+        leaf("a"),
+        {
+          kind: "split",
+          axis: "column",
+          children: [
+            leaf("b"),
+            { kind: "split", axis: "row", children: [leaf("c"), leaf("d")], sizes: [50, 50] },
+          ],
+          sizes: [50, 50],
+        },
+      ],
+      sizes: [40, 60],
+    };
+    const left = withoutLeaves(root, new Set(["b"]))!;
+    expect(left).toEqual({
+      kind: "split",
+      axis: "row",
+      children: [leaf("a"), leaf("c"), leaf("d")],
+      sizes: [40, 30, 30],
+    });
+    expect(rebuilt(left)).toEqual(left);
   });
 });
 

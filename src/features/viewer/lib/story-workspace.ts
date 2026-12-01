@@ -86,16 +86,20 @@ export function builtInStoryArrangement(
   };
 }
 
-/** `root` with every leaf in `drop` taken out, collapsing a split left with one child. */
+/** `root` with every leaf in `drop` taken out, collapsing a split left with one child and folding a split left on its parent's axis. */
 export function withoutLeaves(
   root: MosaicNode | null,
   drop: ReadonlySet<string>,
 ): MosaicNode | null {
-  if (!root) return null;
+  const left = root ? leavesKept(root, drop) : null;
+  return left && folded(left);
+}
+
+function leavesKept(root: MosaicNode, drop: ReadonlySet<string>): MosaicNode | null {
   if (root.kind === "leaf") return drop.has(root.id) ? null : root;
   const kept: { node: MosaicNode; size: number }[] = [];
   root.children.forEach((child, i) => {
-    const node = withoutLeaves(child, drop);
+    const node = leavesKept(child, drop);
     if (node) kept.push({ node, size: root.sizes[i] ?? 0 });
   });
   if (kept.length === 0) return null;
@@ -120,9 +124,37 @@ function graft(root: MosaicNode, id: string, node: MosaicNode): MosaicNode | nul
 }
 
 /**
+ * `root` with each split that sits on its parent's axis folded into the parent, its sizes scaled
+ * to the share it held. The group file's ops build a tree from its leaves, so they can't rebuild
+ * a row inside a row: a save of one would fail and the window would show the file's head.
+ */
+function folded(root: MosaicNode): MosaicNode {
+  if (root.kind === "leaf") return root;
+  const children: MosaicNode[] = [];
+  const sizes: number[] = [];
+  root.children.forEach((child, i) => {
+    const node = folded(child);
+    const share = root.sizes[i] ?? 0;
+    if (node.kind === "split" && node.axis === root.axis) {
+      const total = node.sizes.reduce((sum, size) => sum + size, 0);
+      node.children.forEach((grand, j) => {
+        children.push(grand);
+        sizes.push(
+          total > 0 ? (share * (node.sizes[j] ?? 0)) / total : share / node.children.length,
+        );
+      });
+    } else {
+      children.push(node);
+      sizes.push(share);
+    }
+  });
+  return { ...root, children, sizes };
+}
+
+/**
  * The team's tree with `arrangement` laid out in the workspace's place: any of its tiles already
  * elsewhere move into it, and it takes the workspace leaf's region (or the whole tree beside what
- * is there, when the tree holds no workspace leaf).
+ * is there, when the tree holds no workspace leaf). A split on its parent's axis folds into it.
  */
 export function placeStoryArrangement(
   root: MosaicNode | null,
@@ -131,10 +163,10 @@ export function placeStoryArrangement(
 ): MosaicNode {
   const moved = new Set(leafWorkspaceIds(arrangement).filter((id) => id !== workspaceId));
   const rest = withoutLeaves(root, moved);
-  if (!rest) return arrangement;
+  if (!rest) return folded(arrangement);
   const grafted = graft(rest, workspaceId, arrangement);
-  if (grafted) return grafted;
-  return { kind: "split", axis: "row", children: [rest, arrangement], sizes: [50, 50] };
+  if (grafted) return folded(grafted);
+  return folded({ kind: "split", axis: "row", children: [rest, arrangement], sizes: [50, 50] });
 }
 
 /** What opening a story workspace needs from the app. */
