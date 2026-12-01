@@ -972,7 +972,10 @@ pub fn install(app: tauri::AppHandle) {
         host.activity().inbox().require_wake_holds();
     }
     tauri::async_runtime::spawn(async move {
-        let mut gate = WakeGate::default();
+        let mut gate = WakeGate {
+            sessions: None,
+            due_at: None,
+        };
         loop {
             if let Err(error) = refresh(&app, &mut gate).await {
                 log::warn!(target:"spend_caps","spend evaluation: {error}");
