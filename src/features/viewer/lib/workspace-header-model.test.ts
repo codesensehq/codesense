@@ -206,11 +206,14 @@ describe("the merged line", () => {
     expect(mergedLine({})).toBe("Merged");
   });
 
-  it("reads the span, cost and newest PR from the story's totals", () => {
+  it("reads the span from the story's first activity to its merge, its cost and newest PR", () => {
     const reply = {
       stories: {
         "431": {
-          totals: { wallMs: 3 * 86_400_000, costUsd: 45.4 },
+          // Seat walls summed over concurrent seats overcount: the span ignores wallMs.
+          totals: { wallMs: 9 * 86_400_000, costUsd: 45.4 },
+          firstActivityAt: 1_000_000,
+          mergedAt: 1_000_000 + 3 * 86_400_000,
           prs: [
             { number: 553, merged: 1 },
             { number: 540, merged: 0 },
@@ -219,12 +222,36 @@ describe("the merged line", () => {
         "418": { pending: true },
       },
     };
-    expect(mergedFacts(reply, "431")).toEqual({ wallMs: 259_200_000, costUsd: 45.4, pr: 553 });
-    expect(mergedFacts(reply, "418")).toEqual({ wallMs: null, costUsd: null, pr: null });
-    expect(mergedFacts(null, "431")).toEqual({ wallMs: null, costUsd: null, pr: null });
+    expect(mergedFacts(reply, "431")).toEqual({ spanMs: 259_200_000, costUsd: 45.4, pr: 553 });
+    expect(mergedFacts(reply, "418")).toEqual({ spanMs: null, costUsd: null, pr: null });
+    expect(mergedFacts(null, "431")).toEqual({ spanMs: null, costUsd: null, pr: null });
     expect(mergedFacts({ stories: { "431": { totals: { costUsd: null } } } }, "431").costUsd).toBe(
       null,
     );
+  });
+
+  it("has no span without both times, or when the merge is not after the first activity", () => {
+    const span = (story: Record<string, unknown>) =>
+      mergedFacts({ stories: { "431": story } }, "431").spanMs;
+    expect(span({ firstActivityAt: 1_000, mergedAt: null, mergedAtReason: "no merged PR" })).toBe(
+      null,
+    );
+    expect(span({ firstActivityAt: null, mergedAt: 5_000 })).toBe(null);
+    expect(span({ firstActivityAt: 5_000, mergedAt: 5_000 })).toBe(null);
+    expect(span({ firstActivityAt: 9_000, mergedAt: 5_000 })).toBe(null);
+  });
+
+  it('leaves "after …" out of the merged line when the span is unknown', () => {
+    const facts = mergedFacts(
+      { stories: { "431": { firstActivityAt: 5_000, mergedAt: 5_000, prs: [{ number: 553 }] } } },
+      "431",
+    );
+    expect(
+      mergedLine({
+        pr: facts.pr,
+        duration: facts.spanMs === null ? null : spanText(facts.spanMs),
+      }),
+    ).toBe("Merged in #553");
   });
 
   it("reads a span in days, hours or minutes", () => {

@@ -6,7 +6,7 @@ import { storyTotals } from "@/tauri/commands";
 
 import { mergedFacts, type MergedFacts } from "../lib/workspace-header-model";
 
-const NONE: MergedFacts = { wallMs: null, costUsd: null, pr: null };
+const NONE: MergedFacts = { spanMs: null, costUsd: null, pr: null };
 
 /** `storyId`'s merged figures, read once per story while `merged`; none until they arrive. */
 export function useMergedFacts(storyId: string, merged: boolean): MergedFacts {

@@ -381,7 +381,7 @@ function MergedClose({
     <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-merged">
       {mergedLine({
         pr: pr ?? facts.pr,
-        duration: facts.wallMs === null ? null : spanText(facts.wallMs),
+        duration: facts.spanMs === null ? null : spanText(facts.spanMs),
         cost: facts.costUsd,
       })}
     </span>

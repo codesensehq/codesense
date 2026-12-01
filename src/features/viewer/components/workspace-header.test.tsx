@@ -179,7 +179,12 @@ describe("WorkspaceHeader", () => {
     file.text = "---\nstatus: done\n---\n";
     reads.totals = {
       stories: {
-        "431": { totals: { wallMs: 3 * 86_400_000, costUsd: 45.4 }, prs: [{ number: 553 }] },
+        "431": {
+          totals: { wallMs: 9 * 86_400_000, costUsd: 45.4 },
+          firstActivityAt: 1_000_000,
+          mergedAt: 1_000_000 + 3 * 86_400_000,
+          prs: [{ number: 553 }],
+        },
       },
     };
     await renderHeader();

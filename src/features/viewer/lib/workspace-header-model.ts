@@ -161,20 +161,31 @@ export function mergedLine(m: {
 
 /** A merged story's figures from `story_totals`: its span, its cost and its newest merged PR. */
 export interface MergedFacts {
-  wallMs: number | null;
+  /** From the story's first activity to its merge. Not `totals.wallMs`: seat walls summed over
+   *  concurrent seats overcount. */
+  spanMs: number | null;
   costUsd: number | null;
   pr: number | null;
 }
 
 /** The figures `story_totals` gives `storyId`; each null when the reply has none (pending, an
- *  error, or a reason in place of the figure). */
+ *  error, or a reason in place of the figure). A span is known only when the merge comes after
+ *  the first activity. */
 export function mergedFacts(reply: unknown, storyId: string): MergedFacts {
   const story = (reply as { stories?: Record<string, unknown> } | null)?.stories?.[storyId] as
-    | { totals?: { wallMs?: unknown; costUsd?: unknown }; prs?: { number?: unknown }[] }
+    | {
+        totals?: { costUsd?: unknown };
+        firstActivityAt?: unknown;
+        mergedAt?: unknown;
+        prs?: { number?: unknown }[];
+      }
     | undefined;
   const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const first = num(story?.firstActivityAt);
+  const merged = num(story?.mergedAt);
+  const span = first !== null && merged !== null ? merged - first : 0;
   return {
-    wallMs: num(story?.totals?.wallMs),
+    spanMs: span > 0 ? span : null,
     costUsd: num(story?.totals?.costUsd),
     pr: num(story?.prs?.[0]?.number),
   };
