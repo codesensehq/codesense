@@ -25,6 +25,17 @@ writeFileSync(installed, source.replace(SLOT, JSON.stringify(PROTOCOL)));
 const { default: installedPlugin } = await import(pathToFileURL(installed).href);
 const { default: uninstalledPlugin } = await import("./codesense.js");
 const cleanups = [];
+/** A constant of the plugin's, read from its source, so a wait derived from it follows the plugin. */
+function cap(name) {
+  const match = source.match(new RegExp(`^const ${name} = (\\d+);$`, "m"));
+  assert.ok(match, `codesense.js has no literal ${name}`);
+  return Number(match[1]);
+}
+// The plugin kills each hook's helper after this long, and runs them one at a time.
+const HELPER_MS = cap("HELPER_TIMEOUT_MS");
+// What a wait allows on top of the plugin's caps for what they don't bound: process start,
+// timers and polling. It is also every wait's whole deadline when no cap applies.
+const GUARD_MS = 5000;
 // Exercise the native domain registration and AsyncIterable event stream.
 async function nativePlugin(definition, { client = {} } = {}) {
   const hooks = {};
@@ -97,7 +108,7 @@ test("leaves a hand-typed launch's XDG alone", async () => {
 });
 
 /** Polls `read` until `done` holds of its value, then returns the value; fails after `ms`. */
-async function until(read, done, what, ms = 5000) {
+async function until(read, done, what, ms = GUARD_MS) {
   const deadline = Date.now() + ms;
   for (let value = read(); ; value = read()) {
     if (done(value)) return value;
@@ -106,8 +117,14 @@ async function until(read, done, what, ms = 5000) {
   }
 }
 
+// A waiter that lives until the plugin kills it (or the test's cleanup disposes the plugin),
+// so no test depends on how long a waiter waits.
+const untilKilled = "exec sleep 60";
+// A waiter's wait for a file the test or a signal trap writes, polled for up to 60 s.
+const awaitFile = (name) => `for _ in $(seq 1200); do [ -e "$dir/${name}" ] && break; sleep 0.05; done`;
+
 /** A host whose helper appends each stdin it is run with, as one line, to a log. */
-function fakeHost(wait = "sleep 3") {
+function fakeHost(wait = untilKilled) {
   const dir = mkdtempSync(join(tmpdir(), "codesense-opencode-plugin-"));
   const log = join(dir, "log");
   const helper = join(dir, "activity-helper");
@@ -153,8 +170,9 @@ echo >> "${log}"
       await new Promise((resolve) => setTimeout(resolve, 100));
       return armed();
     },
-    async settled(count) {
-      await until(lines, (seen) => seen.length >= count, JSON.stringify);
+    // `count` lines take at most `count` helpers, run one at a time.
+    async settled(count, ms = count * HELPER_MS + GUARD_MS) {
+      await until(lines, (seen) => seen.length >= count, JSON.stringify, ms);
       await new Promise((resolve) => setTimeout(resolve, 100));
       return lines();
     },
@@ -365,7 +383,8 @@ test("a lookup that hangs is given up on and the session is not taken for a main
   const client = { session: { get: () => new Promise(() => {}) } };
   const plugin = await CodeSense({ client });
   await plugin["session.prompt"]({ sessionID: "stuck" });
-  await new Promise((resolve) => setTimeout(resolve, 2600));
+  // Past the lookup's cap, a session wrongly taken for a main one would be reported within a helper.
+  await pause(cap("LOOKUP_TIMEOUT_MS") + HELPER_MS);
   assert.deepEqual(host.lines(), []);
 });
 
@@ -789,13 +808,16 @@ test("the waiter is armed at boot, at a turn's end, at a failed turn and after a
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: "c1" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(4);
   await host.armedCount(2);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.failed", { sessionID: "main", error: { type: "APIError", statusCode: 500 } }));
+  await host.settled(6);
   const armed = await host.armedCount(3);
   assert.deepEqual(armed.map((line) => line.split(" ")[0]), ["SessionStart", "Stop", "StopFailure"]);
   // Its parent is the process that ran the plugin.
@@ -807,50 +829,56 @@ test("a tool call arms only when no waiter is waiting; a turn's end replaces the
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: "c1" });
   await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: "c2" });
+  await host.settled(3);
   await pause(200);
   assert.equal(host.armed().length, 1);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(5);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "Stop"]);
 });
 
 /**
- * Makes tool calls in `plugin` until `host` has `count` waiters armed, then waits for every
- * call's report to reach the log, so none is left to land in a later test. Until the plugin
- * has heard the live waiter end, a tool call leaves it be, so the arm proves it ended on its own.
+ * Makes tool calls in `plugin`, one at a time, until `host` has `count` waiters armed. Each
+ * call's report reaches the log before the next call, so none is left to land in a later
+ * test. Until the plugin has heard the live waiter end, a tool call leaves it be, so the arm
+ * proves it ended on its own. Hearing that is all the calls wait for that no cap bounds, so
+ * they are spaced to spend GUARD_MS on it at most.
  */
 async function toolCallsUntilArmed(plugin, host, count) {
-  const deadline = Date.now() + 5000;
+  const spacing = 100;
   const reported = () => host.lines().filter((line) => line.hook_event_name === "PostToolUse").length;
   const before = reported();
-  let calls = 0;
-  while (host.armed().length < count) {
-    assert.ok(Date.now() < deadline, `timed out waiting for waiter ${count} to arm: ${JSON.stringify(host.armed())}`);
+  for (let calls = 0; host.armed().length < count; ) {
+    assert.ok(calls < GUARD_MS / spacing, `timed out waiting for waiter ${count} to arm: ${JSON.stringify(host.armed())}`);
     await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: `c${calls}` });
     calls += 1;
-    await pause(20);
+    await until(reported, (seen) => seen >= before + calls, (seen) => `${seen - before} of ${calls} tool calls reported`, HELPER_MS + GUARD_MS);
+    await pause(spacing);
   }
-  await until(reported, (seen) => seen >= before + calls, (seen) => `${seen - before} of ${calls} tool calls reported`);
 }
 
 test("a tool call re-arms a session whose waiter ended", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && exit 0; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && exit 0; ${untilKilled}`);
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await toolCallsUntilArmed(plugin, host, 2);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "PostToolUse"]);
 });
 
 test("mail submits its notice to the main session once, through the client", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && ${mail("You have 1 new message.")}; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && ${mail("You have 1 new message.")}; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await submitted(prompts);
   assert.deepEqual(prompts, [
@@ -858,26 +886,32 @@ test("mail submits its notice to the main session once, through the client", asy
   ]);
   // Nothing re-arms until the next turn event, and the notice is never sent twice.
   await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: "c1" });
+  await host.settled(2);
   await host.armedCount(2);
   await pause(300);
   assert.equal(prompts.length, 1);
 });
 
 test("the renewal line re-arms the waiter and submits nothing", async () => {
-  const host = fakeHost(`[ "$n" -lt 3 ] && ${mail("Re-arming inbox waiter; no action needed.")}; sleep 3`);
+  const host = fakeHost(`[ "$n" -lt 3 ] && ${mail("Re-arming inbox waiter; no action needed.")}; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
+  // Each waiter re-arms the next as it exits, with no hook between: one start each.
+  await host.armedCount(1);
+  await host.armedCount(2);
   const armed = await host.armedCount(3);
   assert.equal(armed.length, 3);
   assert.deepEqual(prompts, []);
 });
 
 test("a waiter that ends with nothing to say, or fails, submits nothing", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && exit 0; [ "$n" = 2 ] && exit 1; [ "$n" = 3 ] && exit 2; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && exit 0; [ "$n" = 2 ] && exit 1; [ "$n" = 3 ] && exit 2; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   // Each waiter exits on its own, 0, 1 and then 2, and is heard before the next arms.
   for (const count of [2, 3, 4]) await toolCallsUntilArmed(plugin, host, count);
@@ -890,6 +924,7 @@ test("a child session never has a waiter", async () => {
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin.event(created("kid", "main"));
   await plugin["tool.execute.after"]({ tool: "read", sessionID: "kid", id: "k1" });
@@ -912,16 +947,18 @@ test("without a host binding or a client no waiter runs", async () => {
 });
 
 test("cancelling a mail-woken turn re-arms the waiter, though the idle after the abort is suppressed", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && ${mail("You have 1 new message.")}; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && ${mail("You have 1 new message.")}; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await submitted(prompts);
   assert.equal(prompts.length, 1);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.interrupted", { sessionID: "main", reason: "user" }));
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(3);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "Stop"]);
   await pause(300);
   assert.equal(host.armed().length, 2, "the suppressed idle does not arm a second one");
@@ -932,11 +969,13 @@ test("a failed turn's own idle leaves the one waiter its failure armed", async (
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.failed", { sessionID: "main", error: { type: "APIError", statusCode: 500 } }));
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(3);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "StopFailure"]);
   await pause(300);
   assert.equal(host.armed().length, 2, "the idles after the failure arm no third");
@@ -945,17 +984,19 @@ test("a failed turn's own idle leaves the one waiter its failure armed", async (
 
 test("a turn's end replacing a waiter that already printed its notice still delivers it, once", async () => {
   const host = fakeHost(
-    `[ "$n" = 1 ] && { echo 'You have 1 new message.' >&2; for _ in $(seq 200); do [ -e "$dir/go" ] && break; sleep 0.05; done; touch "$dir/exited"; exit 2; }; sleep 3`,
+    `[ "$n" = 1 ] && { echo 'You have 1 new message.' >&2; ${awaitFile("go")}; touch "$dir/exited"; exit 2; }; ${untilKilled}`,
   );
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   // The helper has printed, the plugin has delivered its notice, and the helper waits for
   // `go` to exit, so it is still running when the turn ends.
   await submitted(prompts);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(3);
   await host.armedCount(2);
   writeFileSync(join(host.dir, "go"), "");
   // The replacement waits on; the replaced one, once it has exited, neither delivers again
@@ -969,15 +1010,18 @@ test("a turn's end replacing a waiter that already printed its notice still deli
 });
 
 test("a replaced waiter that printed nothing is killed and delivers nothing", async () => {
-  const host = fakeHost(`sleep 3; echo 'late' >&2; exit 2`);
+  // It would print only if never killed; it records the kill.
+  const host = fakeHost(`[ "$n" = 1 ] && { trap 'touch "$dir/killed"; exit 143' TERM; ${awaitFile("killed")}; echo 'late' >&2; exit 2; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin["session.prompt"]({ sessionID: "main" });
   await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
+  await host.settled(3);
   await host.armedCount(2);
-  await pause(500);
+  await until(() => existsSync(join(host.dir, "killed")), Boolean, () => "the replaced waiter was never killed");
   assert.deepEqual(prompts, []);
 });
 
@@ -1008,13 +1052,13 @@ test("a headless OpenCode run never spawns a waiter, an interactive one does", a
     await plugin["tool.execute.after"]({ tool: "bash", sessionID: "headless", id: "c1" });
     await plugin.event(raised("session.execution.succeeded", { sessionID: "headless" }));
     // One run's four hooks drain, the last one's newline included, before the next starts,
-    // so their log lines do not interleave. Each helper may take up to the plugin's 3 s cap.
+    // so their log lines do not interleave. Each helper may take up to the plugin's cap.
     const expected = 4 * (at + 1);
     await until(
       log,
       (text) => text.endsWith("\n") && text.split("\n").filter(Boolean).length >= expected,
       (text) => `${text.split("\n").filter(Boolean).length} of ${expected} hooks reported`,
-      15000,
+      4 * HELPER_MS + GUARD_MS,
     );
   }
   // A waiter records itself from its own process, so give one time to show before
@@ -1029,15 +1073,17 @@ test("a headless OpenCode run never spawns a waiter, an interactive one does", a
   );
   const tui = await pluginRunAs(["bun", "/$bunfs/root/src/cli/tui/worker.js"], client);
   await tui.event(created("tab"));
+  await host.settled(13);
   assert.equal((await host.armedCount(1)).length, 1);
 });
 
-/** A `ps` that reports the OpenCode being run as `command`, first on PATH. */
+/** A `ps` that reports the OpenCode being run as `command`, first on PATH; `ran()` once it has. */
 function fakePs(command) {
   const dir = mkdtempSync(join(tmpdir(), "codesense-opencode-ps-"));
-  writeFileSync(join(dir, "ps"), `#!/bin/sh\necho '${command}'\n`);
+  writeFileSync(join(dir, "ps"), `#!/bin/sh\necho '${command}'\ntouch '${dir}/ran'\n`);
   chmodSync(join(dir, "ps"), 0o755);
   process.env.PATH = `${dir}:${previousPath}`;
+  return { ran: () => existsSync(join(dir, "ran")) };
 }
 const previousPath = process.env.PATH;
 afterEach(() => {
@@ -1057,42 +1103,55 @@ const listing = {
   },
 };
 
+// A launch's session is looked up RESUME_DELAY_MS after boot by `ps`, killed after
+// LOOKUP_TIMEOUT_MS and tried RESUME_TRIES times. These fakes answer `session.list` at once
+// and have no `session.get`, so the session is then reported by one helper.
+const LOOKUP_MS = cap("RESUME_DELAY_MS") + cap("LOOKUP_TIMEOUT_MS");
+const BOOT_MS = cap("RESUME_TRIES") * LOOKUP_MS + HELPER_MS + GUARD_MS;
+
 test("a resumed idle session is armed at boot, though no event names it", async () => {
   const host = fakeHost();
   fakePs("/Users/me/.opencode/bin/opencode --continue");
   await CodeSense({ client: listing });
+  assert.deepEqual(names(await host.settled(1, BOOT_MS)), [["SessionStart", "latest", undefined]]);
   const armed = await host.armedCount(1);
   assert.equal(armed[0].split(" ")[0], "SessionStart");
-  assert.deepEqual(names(await host.settled(1)), [["SessionStart", "latest", undefined]]);
 });
 
 test("a named session is armed at boot, a fresh launch is not", async () => {
   const host = fakeHost();
   fakePs("opencode -s ses_named");
   await CodeSense({ client: listing });
-  assert.deepEqual(names(await host.settled(1)), [["SessionStart", "ses_named", undefined]]);
+  assert.deepEqual(names(await host.settled(1, BOOT_MS)), [["SessionStart", "ses_named", undefined]]);
   assert.equal((await host.armedCount(1)).length, 1);
   const fresh = fakeHost();
-  fakePs("opencode");
+  const ps = fakePs("opencode");
   await CodeSense({ client: listing });
-  await pause(1600);
+  // Once its lookup has run, a session it wrongly took would be reported within a helper.
+  await until(ps.ran, Boolean, () => "the launch was never looked up", BOOT_MS);
+  await pause(HELPER_MS);
+  assert.deepEqual(fresh.lines(), []);
   assert.deepEqual(fresh.armed(), []);
 });
 
 test("a finished turn of a session the tab left does not take the waiter, and its mail goes to the one the tab follows", async () => {
-  const host = fakeHost(`[ "$n" = 2 ] && { sleep 0.7; ${mail("You have 1 new message.")}; }; sleep 3`);
+  const host = fakeHost(`[ "$n" = 2 ] && { ${awaitFile("go")}; ${mail("You have 1 new message.")}; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("A"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin["session.prompt"]({ sessionID: "A" });
   await plugin.event(created("B"));
   await plugin["session.prompt"]({ sessionID: "B" });
+  await host.settled(3);
   await host.armedCount(2);
   // A, in the background, finishes: it is not the session the tab follows.
   await plugin.event(raised("session.execution.succeeded", { sessionID: "A" }));
   await plugin["tool.execute.after"]({ tool: "bash", sessionID: "A", id: "c1" });
-  // B's waiter mails 0.7 s after it was armed, well after A's events would have armed another.
+  // B's waiter mails once A's events have been heard, and would have armed another.
+  await host.settled(6);
+  writeFileSync(join(host.dir, "go"), "");
   await submitted(prompts);
   assert.deepEqual(host.armed().map((line) => line.split(" ")[0]), ["SessionStart", "SessionStart"]);
   assert.deepEqual(prompts, [
@@ -1106,10 +1165,13 @@ test("moving the tab back to a session arms it again", async () => {
   const plugin = await CodeSense({ client });
   // Each waiter records itself before the next move retires it; killed sooner, it never would.
   await plugin.event(created("A"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin.event(created("B"));
+  await host.settled(2);
   await host.armedCount(2);
   await plugin["session.prompt"]({ sessionID: "A" });
+  await host.settled(3);
   await host.armedCount(3);
   assert.deepEqual(host.armed().map((line) => line.split(" ")[0]), ["SessionStart", "SessionStart", "SessionStart"]);
 });
@@ -1118,6 +1180,14 @@ test("the headless command is found past global options and their values", async
   const host = fakeHost();
   const { client } = fakeClient();
   const index = ["bun", "/$bunfs/root/src/index.js"];
+  // Each launch is its own plugin, so their helpers run at once and their log lines may
+  // interleave: count the hooks in the raw log.
+  const reported = (count) => until(
+    () => (readOr(join(host.dir, "log")).match(/"hook_event_name"/g) ?? []).length,
+    (seen) => seen >= count,
+    (seen) => `${seen} of ${count} launches reported`,
+    HELPER_MS + GUARD_MS,
+  );
   for (const args of [
     ["--log-level", "ERROR", "run", "hi"],
     ["--print-logs", "run", "hi"],
@@ -1128,6 +1198,7 @@ test("the headless command is found past global options and their values", async
     const plugin = await pluginRunAs([...index, ...args], client);
     await plugin.event(created("headless"));
   }
+  await reported(5);
   await pause(300);
   assert.deepEqual(host.armed(), []);
   // An interactive launch whose option value or prompt reads like a command still arms.
@@ -1135,6 +1206,7 @@ test("the headless command is found past global options and their values", async
     const plugin = await pluginRunAs([...index, ...args], client);
     await plugin.event(created(`tui-${args.join("-")}`));
   }
+  await reported(9);
   assert.equal((await host.armedCount(4)).length, 4);
 });
 
@@ -1161,10 +1233,11 @@ const verdict = (host) =>
   );
 
 test("a delivered notice is confirmed to its waiter", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await verdict(host);
   assert.equal(prompts.length, 1);
@@ -1173,13 +1246,17 @@ test("a delivered notice is confirmed to its waiter", async () => {
 });
 
 test("a notice with no conversation to receive it is not confirmed", async () => {
-  // This waiter ignores the signal that retires it, and prints after the conversation went.
-  const host = fakeHost(`[ "$n" = 1 ] && { trap "" TERM; sleep 0.5; ${printsThenListens}; }; sleep 3`);
+  // This waiter outlives the signal that retires it, records it, and prints only after it,
+  // so after the conversation went.
+  const retired = `trap 'touch "$dir/retired"' TERM; ${awaitFile("retired")}`;
+  const host = fakeHost(`[ "$n" = 1 ] && { ${retired}; ${printsThenListens}; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("B"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin.event(deleted("B"));
+  await until(() => existsSync(join(host.dir, "retired")), Boolean, () => "the deletion never retired the waiter");
   await verdict(host);
   assert.deepEqual(prompts, [], "never submitted to the deleted conversation");
   assert.equal(exists(host, "confirmed"), undefined);
@@ -1187,18 +1264,20 @@ test("a notice with no conversation to receive it is not confirmed", async () =>
 });
 
 test("a notice OpenCode refuses is not confirmed", async () => {
-  const host = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; sleep 3`);
+  const host = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; ${untilKilled}`);
   const refusing = { session: { prompt: async () => ({ error: { type: "NotFoundError" } }) } };
   const plugin = await CodeSense({ client: refusing });
   await plugin.event(created("main"));
+  await host.settled(1);
   await host.armedCount(1);
   await verdict(host);
   assert.equal(exists(host, "confirmed"), undefined);
   assert.equal(exists(host, "unconfirmed"), "eof");
   const thrown = { session: { prompt: async () => Promise.reject(new Error("gone")) } };
-  const other = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; sleep 3`);
+  const other = fakeHost(`[ "$n" = 1 ] && { ${printsThenListens}; }; ${untilKilled}`);
   const second = await CodeSense({ client: thrown });
   await second.event(created("main"));
+  await other.settled(1);
   await other.armedCount(1);
   await verdict(other);
   assert.equal(exists(other, "confirmed"), undefined);
@@ -1206,13 +1285,15 @@ test("a notice OpenCode refuses is not confirmed", async () => {
 });
 
 test("deleting the followed conversation retires its quiet waiter, so mail is left unread", async () => {
-  const host = fakeHost(`sleep 0.8; echo 'You have 1 new message.' >&2; exit 2`);
+  // It would print only if never retired; it records the retirement.
+  const host = fakeHost(`[ "$n" = 1 ] && { trap 'touch "$dir/retired"; exit 143' TERM; ${awaitFile("retired")}; echo 'You have 1 new message.' >&2; exit 2; }; ${untilKilled}`);
   const { client, prompts } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("B"));
+  await host.settled(1);
   await host.armedCount(1);
   await plugin.event(deleted("B"));
-  await pause(1300);
+  await until(() => existsSync(join(host.dir, "retired")), Boolean, () => "the deletion never retired the waiter");
   assert.deepEqual(prompts, []);
   // Late events of the deleted conversation do not make the tab follow it again.
   await plugin.event(raised("session.execution.started", { sessionID: "B", status: { type: "busy" } }));
@@ -1220,6 +1301,7 @@ test("deleting the followed conversation retires its quiet waiter, so mail is le
   await pause(300);
   assert.equal(host.armed().length, 1);
   await plugin.event(created("C"));
+  await host.settled(2);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "SessionStart"]);
 });
 
