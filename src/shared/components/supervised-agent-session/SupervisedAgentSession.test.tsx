@@ -189,7 +189,7 @@ describe("SupervisedAgentSession task-state badge (SW-AW-4 AC-7/10)", () => {
 
   it("taskStateBadgeLabel is null while running, labelled otherwise", () => {
     expect(taskStateBadgeLabel("running")).toBeNull();
-    expect(taskStateBadgeLabel("awaiting-answer")).toBe("Needs answer");
+    expect(taskStateBadgeLabel("awaiting-answer")).toBe("Input needed");
     expect(taskStateBadgeLabel("needs-attention")).toBe("Needs you");
     expect(taskStateBadgeLabel("failed")).toBe("Error");
     expect(taskStateBadgeLabel("done")).toBe("Ended");

@@ -58,7 +58,7 @@ describe("askLeadsWithWord", () => {
   });
 
   it("does not match the word inside the ask, or another word that starts the same", () => {
-    expect(askLeadsWithWord("Which ticket needs answer first?", "Needs answer")).toBe(false);
+    expect(askLeadsWithWord("Which ticket has input needed first?", "Input needed")).toBe(false);
     expect(askLeadsWithWord("Blockedness: none", "Blocked")).toBe(false);
     // A hyphen that joins a word is not a separator.
     expect(askLeadsWithWord("Blocked-by-review", "Blocked")).toBe(false);
@@ -81,7 +81,7 @@ describe("askLeadsWithWord", () => {
     expect(askLeadsWithWord("Blocked, need a key", "Blocked")).toBe(true);
     // Leading space in the ask, and around the word, is ignored.
     expect(askLeadsWithWord("   Blocked: x", " blocked ")).toBe(true);
-    expect(askLeadsWithWord("Needs answer: which DB?", "Needs answer")).toBe(true);
+    expect(askLeadsWithWord("Input needed: which DB?", "Input needed")).toBe(true);
   });
 
   it("does not match the word followed by other punctuation or letters", () => {

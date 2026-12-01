@@ -145,7 +145,7 @@ export function agentStatusWords(status: AgentStatus, subagents?: number): strin
 
 /**
  * A mark's label: the state in words, then what qualifies it, then its age —
- * "Needs approval · 2m", "Needs answer", "Crashed · exit 137 · 5m", "Thinking",
+ * "Needs approval · 2m", "Input needed", "Crashed · exit 137 · 5m", "Thinking",
  * "Working · 2 subagents", "Ready · 14s", "Ready". An accessible name joins them with
  * commas.
  */
@@ -161,7 +161,7 @@ export function formatMarkLabel(
     ? [words]
     : (subagentParts(mark, subagents) ??
       (mark === "question" && asking
-        ? ["Needs answer"]
+        ? ["Input needed"]
         : mark === "permission" && status === "needs-permission"
           ? ["Needs approval"]
           : MARK_WORDS[mark].split(" · ")));

@@ -101,7 +101,7 @@ and use the add-endpoint skill.
 >   | Three breathing dots, blue | Thinking |
 >   | Turning arc, blue | Running a tool |
 >   | Dot with a lock and a pulsing halo, amber | Needs approval |
->   | Dot with a "?" and a pulsing halo, amber | Needs answer |
+>   | Dot with a "?" and a pulsing halo, amber | Input needed |
 >   | Triangle with a "!", red | Error |
 >   | Filled square, red | Crashed |
 >   | Hollow ring, grey | Ready: the turn finished |
