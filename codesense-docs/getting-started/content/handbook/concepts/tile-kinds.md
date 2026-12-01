@@ -78,9 +78,7 @@ A tile's content stays where it opened. It keeps the team and org it opened in w
 
 ## One window at a time
 
-A workspace or group shows in one window at a time. Asking a second window to show it is refused with "One workspace or group can't show in two windows at once.", naming the window that shows it, and neither window changes.
-
-A tile's content runs in one window too. When another window runs it, the tile here keeps its place in the layout and reads "Showing in window 2" (or whichever window it is) over a grey placeholder, with **Bring here** and **Go to window**. Only that tile changes; the other tiles keep running.
+A workspace or group shows in one window at a time, and a tile's content runs in one window at a time. CodeSense keeps track of which window shows each one; neither is copied into a second window.
 
 ## What a dashboard tile may do
 

@@ -7,7 +7,9 @@ import {
   serializeMosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
-import { setBodyOwners } from "@/shared/windows/body-owners";
+import { setTileOwners } from "@/shared/tiling/tile-owners";
+import refusals from "@/shared/tiling/verb-refusals.json";
+import type { GroupFileRef } from "@/tauri/commands";
 
 import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
@@ -114,9 +116,34 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     const liveIn = (tileKey: string, label: string, number: number) => {
       numbers.set(label, number);
       bodies[tileKey] = label;
-      setBodyOwners({ ...bodies });
+      setTileOwners({ ...bodies });
     };
-    Object.assign(window, { __mockGroups: { write, rev, liveIn } });
+    // Each window's `layoutRef`, as the registry holds it. `group_show` reads it as Rust's
+    // `shown_in::show` does: refused, naming the window, while another window shows the file.
+    const layouts = new Map<string, string>();
+    handlers.group_show = (args) => {
+      const layout = `${String(args.org)}:${(args.file as GroupFileRef).id}`;
+      const holder = [...layouts].find(([label, held]) => label !== "main" && held === layout);
+      if (holder) {
+        const number = numbers.get(holder[0]);
+        return {
+          status: "refused",
+          reason: "shownIn",
+          message: refusals.shownIn.text,
+          ...(number === undefined ? {} : { fix: { windows: [number] } }),
+        };
+      }
+      layouts.set("main", layout);
+      return { status: "ok", result: { layoutRef: layout } };
+    };
+    /** Puts `teamKey`'s layout file in the window `label`, numbered `number`; returns its ref. */
+    const showIn = async (teamKey: string, label: string, number: number) => {
+      const ref = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
+      numbers.set(label, number);
+      layouts.set(label, `${ref.org}:${ref.file.id}`);
+      return ref;
+    };
+    Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn } });
   }
 
   return { handlers, subscribe };

@@ -2,7 +2,8 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { BODY_OWNER_GATE, setBodyOwners } from "@/shared/windows/body-owners";
+import { setTileOwners, TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
+import type { GroupShowReply } from "@/tauri/commands";
 
 import {
   bringHere,
@@ -31,7 +32,7 @@ function seams(outcome: BringOutcome) {
   return { s, calls };
 }
 
-afterEach(() => setBodyOwners({}));
+afterEach(() => setTileOwners({}));
 
 describe("bringHere", () => {
   it.each<BringOutcome>(["committed", "already-here"])(
@@ -68,6 +69,26 @@ describe("ShowingElsewhereBody", () => {
     expect(s.goToWindow).toHaveBeenCalledWith("sat-1");
   });
 
+  it("names the window a shownIn refusal names, or another window when it can't tell", async () => {
+    const refusal: GroupShowReply = {
+      status: "refused",
+      reason: "shownIn",
+      message: "One workspace or group can't show in two windows at once.",
+      fix: { windows: [3] },
+    };
+    const { s } = seams("refused");
+    s.windowNumberOf.mockImplementation(async () =>
+      refusal.status === "refused" ? (refusal.fix?.windows[0] ?? null) : null,
+    );
+    const { unmount } = render(<ShowingElsewhereBody tileKey={KEY} owner="sat-2" seams={s} />);
+    expect(await screen.findByText("Showing in window 3")).toBeInTheDocument();
+    unmount();
+
+    s.windowNumberOf.mockImplementation(async () => null);
+    render(<ShowingElsewhereBody tileKey={KEY} owner="sat-2" seams={s} />);
+    expect(await screen.findByText("Showing in another window")).toBeInTheDocument();
+  });
+
   it("runs Bring here through the seams", async () => {
     const { s, calls } = seams("committed");
     render(<ShowingElsewhereBody tileKey={KEY} owner="sat-1" seams={s} />);
@@ -76,22 +97,22 @@ describe("ShowingElsewhereBody", () => {
   });
 });
 
-describe("the body-owner gate", () => {
+describe("the tile-owner gate", () => {
   it("owns every tile no other window holds, and names only the keys whose owner changed", () => {
     const changed = vi.fn<(keys: readonly string[]) => void>();
-    const stop = BODY_OWNER_GATE.subscribe(changed);
-    expect(BODY_OWNER_GATE.owns(KEY)).toBe(true);
+    const stop = TILE_OWNER_GATE.subscribe(changed);
+    expect(TILE_OWNER_GATE.owns(KEY)).toBe(true);
 
-    setBodyOwners({ [KEY]: "sat-1" });
-    expect(BODY_OWNER_GATE.owns(KEY)).toBe(false);
-    expect(BODY_OWNER_GATE.owns("doc:acme:core/kept.md")).toBe(true);
+    setTileOwners({ [KEY]: "sat-1" });
+    expect(TILE_OWNER_GATE.owns(KEY)).toBe(false);
+    expect(TILE_OWNER_GATE.owns("doc:acme:core/kept.md")).toBe(true);
     expect(changed).toHaveBeenLastCalledWith([KEY]);
 
-    setBodyOwners({ [KEY]: "sat-1" });
+    setTileOwners({ [KEY]: "sat-1" });
     expect(changed).toHaveBeenCalledTimes(1);
 
-    setBodyOwners({});
-    expect(BODY_OWNER_GATE.owns(KEY)).toBe(true);
+    setTileOwners({});
+    expect(TILE_OWNER_GATE.owns(KEY)).toBe(true);
     expect(changed).toHaveBeenLastCalledWith([KEY]);
     stop();
   });
@@ -101,9 +122,9 @@ describe("ShownElsewhere", () => {
   it("draws the surface only while another window holds the tile", async () => {
     render(<ShownElsewhere tileKey={KEY} />);
     expect(screen.queryByRole("button", { name: "Bring here" })).toBeNull();
-    act(() => setBodyOwners({ [KEY]: "sat-1" }));
+    act(() => setTileOwners({ [KEY]: "sat-1" }));
     expect(screen.getByRole("button", { name: "Bring here" })).toBeInTheDocument();
-    act(() => setBodyOwners({}));
+    act(() => setTileOwners({}));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Bring here" })).toBeNull());
   });
 });

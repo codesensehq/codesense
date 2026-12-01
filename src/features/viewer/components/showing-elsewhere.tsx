@@ -9,7 +9,7 @@
  * refusal (an unsaved edit, a move mid-attach) runs Go to window instead and leaves the group
  * file as it is; `locked` does nothing.
  *
- * Liveness is the body-owner map's (`ownerOfBody`, the host's `BODY_OWNER_GATE`), never the group
+ * Liveness is the tile-owner map's (the host's `TILE_OWNER_GATE`), never the group
  * file. On main nothing fills that map yet, so no tile draws this surface until the window
  * registry moves tile bodies.
  */
@@ -18,7 +18,7 @@ import { useEffect, useState } from "react";
 
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { AppButton } from "@/shared/components/app-button";
-import { useOwnerOfBody } from "@/shared/windows/body-owners";
+import { useTileOwner } from "@/shared/tiling/tile-owners";
 import { windowNumberOf } from "@/shared/windows/owner-map";
 
 import { openKeyInTiles } from "../lib/tile-key-actions";
@@ -68,7 +68,7 @@ export function renderShowingElsewhere(key: string) {
 
 /** The surface of `tileKey` while another window holds it live. */
 export function ShownElsewhere({ tileKey }: { tileKey: string }) {
-  const owner = useOwnerOfBody(tileKey);
+  const owner = useTileOwner(tileKey);
   return owner ? <ShowingElsewhereBody tileKey={tileKey} owner={owner} /> : null;
 }
 

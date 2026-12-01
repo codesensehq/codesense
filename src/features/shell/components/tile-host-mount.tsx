@@ -88,8 +88,8 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
-import { BODY_OWNER_GATE } from "@/shared/windows/body-owners";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
 import { TileDragLayer } from "./tile-drag-layer";
@@ -494,7 +494,7 @@ function ActiveTeamHost({
                 pins={pins}
                 overlay={overlay}
                 widthFloor={widthFloor}
-                ownerGate={BODY_OWNER_GATE}
+                ownerGate={TILE_OWNER_GATE}
                 renderSurface={renderShowingElsewhere}
               />
             </TileTabsContext.Provider>

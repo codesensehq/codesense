@@ -59,7 +59,7 @@ fn show_refuses_while_another_window_shows_the_file_and_changes_nothing() {
         .unwrap();
     host.clear();
 
-    let reply = show(&registry, &host, "main", layout.clone()).unwrap();
+    let reply = show(&registry, &host, "main", layout.clone(), true).unwrap();
     assert_eq!(
         reply,
         Reply::Refused {
@@ -86,7 +86,7 @@ fn show_puts_a_file_no_other_window_shows_in_this_window() {
     let registry = two_windows(&host);
     let layout = layout_ref(ORG, &file("fg-1"));
 
-    let reply = show(&registry, &host, "main", layout.clone()).unwrap();
+    let reply = show(&registry, &host, "main", layout.clone(), true).unwrap();
     assert_eq!(
         reply,
         Reply::Ok {
@@ -95,10 +95,10 @@ fn show_puts_a_file_no_other_window_shows_in_this_window() {
     );
     assert_eq!(layout_of(&registry, "main"), Some(layout.clone()));
     // Showing it again where it already shows is no refusal.
-    let again = show(&registry, &host, "main", layout.clone()).unwrap();
+    let again = show(&registry, &host, "main", layout.clone(), true).unwrap();
     assert!(matches!(again, Reply::Ok { .. }));
     // And the other window is now the one refused.
-    let other = show(&registry, &host, "sat-1", layout).unwrap();
+    let other = show(&registry, &host, "sat-1", layout, true).unwrap();
     assert!(matches!(
         other,
         Reply::Refused {
@@ -106,6 +106,49 @@ fn show_puts_a_file_no_other_window_shows_in_this_window() {
             ..
         }
     ));
+}
+
+/// Another window took the file between the check and the set: the registry kept both layouts
+/// and focused it, and the reply names it.
+#[test]
+fn a_file_taken_between_the_check_and_the_set_is_refused_naming_the_taker() {
+    let host = Recorder::default();
+    let registry = two_windows(&host);
+    let layout = layout_ref(ORG, &file("fg-1"));
+    let reply = settled(
+        &registry.locked(),
+        layout,
+        SetLayoutOutcome {
+            focused: Some("sat-1".to_owned()),
+        },
+    );
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            reason: RefusalReason::ShownIn,
+            message: RefusalReason::ShownIn.refusal_text().to_owned(),
+            fix: Some(Fix::Windows { windows: vec![2] }),
+        }
+    );
+}
+
+#[test]
+fn with_the_flag_off_show_is_refused_and_changes_nothing() {
+    let host = Recorder::default();
+    let registry = two_windows(&host);
+    host.clear();
+    let layout = layout_ref(ORG, &file("fg-1"));
+    let reply = show(&registry, &host, "main", layout, false).unwrap();
+    assert!(matches!(
+        reply,
+        Reply::Refused {
+            reason: RefusalReason::FlagOff,
+            fix: None,
+            ..
+        }
+    ));
+    assert_eq!(layout_of(&registry, "main"), None);
+    assert!(host.effects.borrow().is_empty());
 }
 
 #[test]

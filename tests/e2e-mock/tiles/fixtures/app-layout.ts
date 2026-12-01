@@ -13,6 +13,7 @@ type GroupsWindow = Window & {
     write: (teamKey: string, root: unknown) => Promise<void>;
     rev: (teamKey: string) => Promise<number>;
     liveIn: (tileKey: string, label: string, number: number) => void;
+    showIn: (teamKey: string, label: string, number: number) => Promise<unknown>;
   };
 };
 
@@ -54,3 +55,22 @@ export const liveIn = (page: Page, tileKey: string, label: string, number: numbe
       (window as unknown as GroupsWindow).__mockGroups.liveIn(tileKey, label, number),
     [tileKey, label, number] as const,
   );
+
+/** Shows `teamKey`'s layout file in the window `label`, numbered `number`, then asks this window
+ *  to show it too through `group_show`; resolves to that reply. */
+export const showAgain = (page: Page, teamKey: string, label: string, number: number) =>
+  page.evaluate(
+    async ([teamKey, label, number]) => {
+      const file = await (window as unknown as GroupsWindow).__mockGroups.showIn(
+        teamKey,
+        label,
+        number,
+      );
+      const runtime = (window as unknown as { __TAURI_INTERNALS__: { invoke: Invoke } })
+        .__TAURI_INTERNALS__;
+      return runtime.invoke("group_show", file);
+    },
+    [teamKey, label, number] as const,
+  );
+
+type Invoke = (command: string, args: unknown) => Promise<unknown>;

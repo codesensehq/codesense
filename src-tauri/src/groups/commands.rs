@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 use super::ops::parse_op;
 use super::shape::{ClosedEntry, OwnerKind, SavedNode};
 use super::store::{GroupStore, StoreError, StoreWrite, Writer};
-use super::verb::{RefusalReason, Reply};
+use super::verb::Reply;
 use crate::commands::async_helpers::await_blocking;
 
 /// Which group file a command names.
@@ -287,11 +287,15 @@ pub fn group_show(
     org: String,
     file: GroupFileRef,
 ) -> Result<Reply, String> {
-    if !crate::flags::TilesFlag::is_on(&flag) {
-        return Ok(Reply::refused(RefusalReason::FlagOff, None));
-    }
     let layout = super::shown_in::layout_ref(&org, &file);
-    super::shown_in::show(&registry, &app, tauri::Window::label(&window), layout)
+    let tiles = crate::flags::TilesFlag::is_on(&flag);
+    super::shown_in::show(
+        &registry,
+        &app,
+        tauri::Window::label(&window),
+        layout,
+        tiles,
+    )
 }
 
 #[cfg(test)]
