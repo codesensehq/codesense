@@ -894,6 +894,40 @@ mod split {
         (!readable).then_some(locked)
     }
 
+    /// Mode 0o444 on `dir` until dropped: it lists its names, but each
+    /// entry's `lstat` fails. `None` when `dir/entry` still stats (as under
+    /// root), so the caller skips that row.
+    #[cfg(unix)]
+    fn unsearchable(dir: &Path, entry: &str) -> Option<Locked> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir).unwrap().permissions().mode();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o444)).unwrap();
+        let locked = Locked(dir.to_path_buf(), mode);
+        fs::symlink_metadata(dir.join(entry))
+            .is_err()
+            .then_some(locked)
+    }
+
+    /// The dirs a deadline walk of `root` keeps a walk failure on, each
+    /// listed rather than failed whole.
+    #[cfg(unix)]
+    fn walk_failures(root: &Path) -> Vec<String> {
+        let stats = ScanStats {
+            view: crate::context_repo::inheritance::view_for_content(root),
+            deadline: Some(Instant::now() + Duration::from_secs(600)),
+            ..ScanStats::new()
+        };
+        let mut listing = walk::DirListing::new(root, String::new(), MAIN_DOC);
+        walk::walk(&mut listing, &stats);
+        listing
+            .dirs
+            .iter()
+            .filter(|dir| dir.walk_failure.is_some())
+            .inspect(|dir| assert!(dir.list_error.is_none(), "{} is listed", dir.rel))
+            .map(|dir| dir.rel.clone())
+            .collect()
+    }
+
     #[cfg(unix)]
     impl Drop for Locked {
         fn drop(&mut self) {
@@ -1000,6 +1034,42 @@ mod split {
                 } else {
                     assert!(json(&result.unwrap()).contains("Failed to read directory"));
                 }
+            }
+        }
+    }
+
+    /// A dir that lists but whose entries don't stat: a legacy scan skips
+    /// them, a deadline scan fails on the first, as the oracle does.
+    #[cfg(unix)]
+    #[test]
+    fn the_split_matches_the_oracle_on_an_unsearchable_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        let dir = root.join("u");
+        let entry = dir.join("story-1.md");
+        write(&root.join("story-0.md"), &story("U-0"));
+        write(&entry, &story("U-1"));
+        let Some(_locked) = unsearchable(&dir, "story-1.md") else {
+            return;
+        };
+        assert_eq!(walk_failures(&root), ["u"]);
+        for deadline in [false, true] {
+            let scan = Scan {
+                fc: None,
+                caller: CallerScope::Human,
+                deadline,
+            };
+            let result = compare(&root, &scan, &Sides::uncached());
+            if deadline {
+                let error = result.unwrap_err();
+                let named = format!("Failed to read directory: {}: ", entry.display());
+                assert!(error.starts_with(&named), "{error}");
+            } else {
+                let tree = result.unwrap();
+                let listed = node(&tree, "u");
+                assert!(listed.stories.is_empty() && listed.docs.is_empty());
+                assert!(listed.order_error.is_none(), "listed, not failed");
+                assert_eq!(tree.stories.len(), 1, "the rest is scanned");
             }
         }
     }
@@ -1151,6 +1221,65 @@ mod split {
         };
         let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
         assert!(error.starts_with("Failed to read directory:"), "{error}");
+    }
+
+    /// The walk lists breadth first but keeps an unsearchable dir's failure
+    /// for `resolve` to raise in visit order: a content failure before it
+    /// wins, and it wins over a content failure after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_failure_is_raised_in_visit_order() {
+        let scan = |root: &Path| {
+            for deadline in [false, true] {
+                let scan = Scan {
+                    fc: None,
+                    caller: CallerScope::Human,
+                    deadline,
+                };
+                let result = compare(root, &scan, &Sides::uncached());
+                if deadline {
+                    return result.unwrap_err();
+                }
+                result.unwrap();
+            }
+            unreachable!()
+        };
+        let tree = || {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("content");
+            write(&root.join("a/first.md"), &story("F-0"));
+            write(&root.join("a/x/deep.md"), &story("F-1"));
+            write(&root.join("b/shallow.md"), &story("F-2"));
+            (tmp, root)
+        };
+
+        // A content failure in `a`, then an unsearchable `b`.
+        {
+            let (_tmp, root) = tree();
+            let (Some(_first), Some(_b)) = (
+                lock(&root.join("a/first.md")),
+                unsearchable(&root.join("b"), "shallow.md"),
+            ) else {
+                return;
+            };
+            assert_eq!(walk_failures(&root), ["b"]);
+            let error = scan(&root);
+            assert!(error.contains("a/first.md"), "{error}");
+        }
+
+        // An unsearchable `a/x`, then a content failure in `b`.
+        let (_tmp, root) = tree();
+        let deep = root.join("a/x/deep.md");
+        let (Some(_x), Some(_shallow)) = (
+            unsearchable(&root.join("a/x"), "deep.md"),
+            lock(&root.join("b/shallow.md")),
+        ) else {
+            return;
+        };
+        assert_eq!(walk_failures(&root), ["a/x"]);
+        let error = scan(&root);
+        let named = format!("Failed to read directory: {}: ", deep.display());
+        assert!(error.starts_with(&named), "{error}");
     }
 
     /// A deadline already past, or a list budget, cuts the walk before any

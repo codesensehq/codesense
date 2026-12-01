@@ -935,7 +935,7 @@ fn read_entry_parse(
 
 /// The mainDoc name precedence, single-sourced: configured name first (if any),
 /// then [`MAIN_DOC_DEFAULTS`], deduped, all lowercased for case-insensitive
-/// matching. Shared by [`walk::walk`] (the scan) and
+/// matching. Shared by [`walk::DirListing::new`] (the scan) and
 /// [`resolve_epic_main_doc`] (SW-DX-16 dir-based resolver) so the precedence rule
 /// lives in exactly one place.
 fn main_doc_priority_names(configured_name: Option<&str>) -> Vec<String> {
@@ -956,7 +956,7 @@ fn main_doc_priority_names(configured_name: Option<&str>) -> Vec<String> {
 /// precedence (configured name first, then [`MAIN_DOC_DEFAULTS`];
 /// case-insensitive, first match wins). A dir-based entry point for callers that
 /// have NOT walked the tree — the trusted `resolve_epic_path` epic resolver.
-/// Shares `MAIN_DOC_DEFAULTS` with [`walk::walk`] so the precedence is
+/// Shares `MAIN_DOC_DEFAULTS` with [`walk::DirListing::new`] so the precedence is
 /// single-sourced (the FE mirror is `MAIN_DOC_PRIORITY` in
 /// dashboard-launch-controller.ts). Returns the absolute mainDoc path, or `None`
 /// when the dir has no qualifying doc (the caller honest-degrades). Unlike
