@@ -75,6 +75,12 @@ describe("the agent tile's chat parts have tile-only callers", () => {
       [`${V}/agent-tile-body.tsx`],
     ],
     [
+      "the first-run tip",
+      /\bAgentFlipHint\b/,
+      `${V}/agent-flip-hint.tsx`,
+      [`${V}/agent-tile-body.tsx`],
+    ],
+    [
       "the chat's extras",
       /ChatOverlayExtrasContext\.Provider/,
       "src/features/inbox/components/chat-overlay-extras.ts",

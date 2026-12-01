@@ -302,6 +302,8 @@ const WORKERS = [
   { name: "finch", session: "sess-team-finch", displayName: "Finch" },
 ] as const;
 const WORKER_HANDLE = workerHandle(WORKERS[0].name);
+/** The workspace room the workers chat in, the login story's. */
+const WORKER_ROOM = "story:BUG-142";
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
 
@@ -460,6 +462,7 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
 function workerRow(worker: (typeof WORKERS)[number]): AgentSessionRow {
   return row(workerHandle(worker.name), worker.session, 12, {
     displayName: worker.displayName,
+    chatWorkspaceId: WORKER_ROOM,
     agentRevision: "builtin/claude@13",
     startedWith: "Map every caller of the token refresh.",
   });
@@ -1076,6 +1079,7 @@ export function agentTeamInboxHandlers(
       oldestUnreadAt: null,
       ...(s.story ? { story: s.story } : {}),
       ...(s.role ? { role: s.role } : {}),
+      ...(s.chatWorkspaceId ? { chatWorkspaceId: s.chatWorkspaceId } : {}),
       ...(s.agentRevision
         ? {
             agent: s.agentRevision.includes("@")
@@ -1086,6 +1090,14 @@ export function agentTeamInboxHandlers(
     }));
   return {
     agent_read_sessions: () => sessionRows(),
+    // The person's workspace rooms: each room a session chats in holds two posts they have not
+    // read (the Party badge's count).
+    workspace_chat_human_rooms: () =>
+      [...new Set(sessions.map((s) => s.chatWorkspaceId).filter(Boolean))].map((id) => ({
+        workspaceId: id,
+        unread: 2,
+        agents: sessions.filter((s) => s.chatWorkspaceId === id).length,
+      })),
     // The login lead's thread has pinned its status message as a live preview, and a test
     // run that stopped answering; every other thread has none.
     agent_pins: (args: Record<string, unknown>) => {

@@ -7,7 +7,8 @@
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
  * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
- * came in under the chat, the caught-up pill offers the first new line.
+ * came in under the chat, the caught-up pill offers the first new line. Until dismissed once, a
+ * tip above the activity row says the CLI is one ⌘I away.
  *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
@@ -32,6 +33,7 @@ import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { AgentCaughtUpPill } from "./agent-caught-up-pill";
+import { AgentFlipHint } from "./agent-flip-hint";
 import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { TerminalTabBody } from "./workspace-terminal-panels";
@@ -97,7 +99,12 @@ export function AgentTileBody({
   const live = focused || focusWithin;
   const extras = useMemo(
     () => ({
-      activity: tabId ? <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} /> : null,
+      activity: tabId ? (
+        <>
+          <AgentFlipHint />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} />
+        </>
+      ) : null,
       composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
     }),
     [tileKey, tabId, live, crashed, name],

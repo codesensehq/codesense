@@ -8,8 +8,8 @@ import { leaf, split } from "./fixtures/tile-host";
 /**
  * Agents in tiles keep what the agent chat gives: with two or four agent tiles, each tile's
  * Chat | CLI flips on its own and keeps its view as focus moves between them, and an agent tile
- * at the 250 × 250 floor still shows its thread, composer and switch with nothing scrolling
- * sideways.
+ * at the 250 × 250 floor still shows its thread, composer, switch and Party badge and rooms with
+ * nothing scrolling sideways.
  */
 
 const TEAM_KEY = "acme/widgets:default";
@@ -132,7 +132,7 @@ const sidewaysScrolls = (page: Page, name: Worker) =>
     return over;
   });
 
-test("an agent tile at the 250 × 250 floor keeps its thread, composer and switch @p0", async ({
+test("an agent tile at the 250 × 250 floor keeps its thread, composer, switch and Party badge @p0", async ({
   page,
 }) => {
   test.setTimeout(90_000);
@@ -181,6 +181,18 @@ test("an agent tile at the 250 × 250 floor keeps its thread, composer and switc
   await expect(composer).toHaveValue("Which caller retries twice?");
   await inFrame(radio(page, "scout", "chat"));
   await inFrame(radio(page, "scout", "cli"));
+
+  // The Party badge on the Chat icon counts the room's unread posts, and the chat's Dev | Party
+  // rooms switch to the room, all inside the frame.
+  const badge = radio(page, "scout", "chat").locator("[data-party-count]");
+  await inFrame(badge);
+  await expect(badge).toHaveText("2");
+  await expect(radio(page, "scout", "chat")).toHaveAccessibleName(/2 in Party chat/);
+  const rooms = body.getByTestId("chat-overlay-rooms");
+  await inFrame(rooms);
+  await rooms.getByRole("radio", { name: "Party" }).click();
+  await expect(rooms.getByRole("radio", { name: "Party" })).toHaveAttribute("aria-checked", "true");
+  await inFrame(rooms);
 
   // Nothing in the tile scrolls sideways, and its tab bar fits its width.
   expect(await sidewaysScrolls(page, "scout")).toEqual([]);
