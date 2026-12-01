@@ -43,6 +43,24 @@ import { markRefusalShown } from "./shown-refusals";
 import { MOVE_ABORTED_EVENT } from "./window-slice";
 
 const tab: ItemKey = { kind: "tab", team: "acme", id: "docs/mockups.html" };
+
+/** A tab's refusal and abort texts (each starts "Couldn’t move ‹name›"), and the default. */
+const TAB_REASONS = [
+  ["no_ack", "Couldn’t move mockups.html: the other window didn’t answer"],
+  ["timeout", "Couldn’t move mockups.html: the other window didn’t answer"],
+  ["dirty", "Couldn’t move mockups.html: it has an unsaved edit; finish or discard it first"],
+  ["moving", "Couldn’t move mockups.html: it is already moving"],
+  ["not_rehydratable", "Couldn’t move mockups.html: this tab can’t be reopened in another window"],
+  ["window_failed", "Couldn’t move mockups.html: the new window didn’t open"],
+  ["persist_failed", "Couldn’t move mockups.html: the move couldn’t be saved"],
+  ["stale", "Couldn’t move mockups.html: it changed; try again"],
+  ["gone", "Couldn’t move mockups.html: it was closed"],
+  ["pending_target", "Couldn’t move mockups.html"],
+  ["self", "Couldn’t move mockups.html"],
+  ["unknown_target", "Couldn’t move mockups.html"],
+  ["tiles_off", "Couldn’t move mockups.html"],
+  ["quit", "Couldn’t move mockups.html"],
+] as const;
 const moveItem = vi.mocked(windowMoveItem);
 const toastError = vi.mocked(toast.error);
 
@@ -164,17 +182,47 @@ describe("aborts", () => {
     expect(toastError).toHaveBeenCalledOnce();
   });
 
-  it.each([
-    ["dirty", "mockups.html has an unsaved edit; finish or discard it first"],
-    ["no_ack", "Couldn’t move mockups.html: the other window didn’t answer"],
-    ["timeout", "Couldn’t move mockups.html: the new window didn’t open"],
-    ["gone", "Couldn’t move mockups.html: the other window closed"],
-    ["persist_failed", "Couldn’t move mockups.html: windows couldn’t be saved"],
-    ["quit", "Couldn’t move mockups.html"],
-  ])("an abort for %s shows its reason", async (reason, text) => {
+  it.each(TAB_REASONS)("an abort for %s shows its reason", async (reason, text) => {
     await moveItemToNewWindow(tab);
     h.aborted?.({ payload: { key: tab, moveId: "m1", reason } });
     expect(toastError).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it.each([
+    ["dirty", "shell-1 has an unsaved edit; finish or discard it first"],
+    ["timeout", "Couldn’t move shell-1: the new window didn’t open"],
+    ["gone", "Couldn’t move shell-1: the other window closed"],
+    ["persist_failed", "Couldn’t move shell-1: windows couldn’t be saved"],
+  ])("a tile's abort for %s keeps its own text", async (reason, text) => {
+    const tile: ItemKey = { kind: "tile", team: "acme", id: "shell-1" };
+    await moveItemToNewWindow(tile);
+    h.aborted?.({ payload: { key: tile, moveId: "m1", reason } });
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(text);
+  });
+});
+
+describe("a tab's reasons", () => {
+  it.each(TAB_REASONS)("a refusal for %s shows its reason", async (reason, text) => {
+    moveItem.mockResolvedValue({ status: "refused", reason });
+    expect(await moveItemToNewWindow(tab)).toEqual({ status: "refused", reason });
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(text);
+  });
+
+  it("a tab that can't be reopened elsewhere has its entry dimmed and asks nothing", async () => {
+    const settings: ItemKey = { kind: "tab", team: "acme:mail", id: "virtual://settings" };
+    const [entry] = await moveEntries(settings);
+    expect(entry.disabledReason).toBe("This tab can’t be reopened in another window");
+    await entry.run();
+    expect(moveItem).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "This tab can’t be reopened in another window",
+    );
+  });
+
+  it("an inbox message tab is offered", async () => {
+    const inbox: ItemKey = { kind: "tab", team: "acme:mail", id: "virtual://inbox-message/7" };
+    const [entry] = await moveEntries(inbox);
+    expect(entry.disabledReason).toBeUndefined();
   });
 });
 
@@ -229,17 +277,20 @@ describe("refusals", () => {
 
   it("a refusal at move time shows as the toast", async () => {
     moveItem.mockResolvedValue({ status: "refused", reason: "moving" });
-    expect(await moveItemToNewWindow(tab)).toEqual({ status: "refused", reason: "moving" });
-    expect(toastError).toHaveBeenCalledExactlyOnceWith("mockups.html is already moving");
+    expect(await moveItemToNewWindow(shell)).toEqual({ status: "refused", reason: "moving" });
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("shell-1 is already moving");
   });
 
   it("a new window that fails to open refuses the start with the toast", async () => {
     // The registry builds the window before the move starts; a failed build refuses it, and
     // no abort follows (`moves.rs`).
     moveItem.mockResolvedValue({ status: "refused", reason: "window_failed" });
-    expect(await moveItemToNewWindow(tab)).toEqual({ status: "refused", reason: "window_failed" });
+    expect(await moveItemToNewWindow(shell)).toEqual({
+      status: "refused",
+      reason: "window_failed",
+    });
     expect(toastError).toHaveBeenCalledExactlyOnceWith(
-      "Couldn’t move mockups.html: the new window didn’t open",
+      "Couldn’t move shell-1: the new window didn’t open",
     );
   });
 
@@ -252,7 +303,7 @@ describe("refusals", () => {
 
   it("a move to the window it is in already shows nothing", async () => {
     moveItem.mockResolvedValue({ status: "refused", reason: "self" });
-    await moveItemToMain(tab);
+    await moveItemToMain(shell);
     expect(toastError).not.toHaveBeenCalled();
   });
 

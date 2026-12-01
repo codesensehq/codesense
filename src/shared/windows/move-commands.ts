@@ -13,7 +13,11 @@
  * A refusal found before the move (the `window_can_move_bodies` answer, passed in as
  * `check`) disables the entry with its text, and running it anyway shows that text as the
  * toast without calling `window_move_item`. A terminal's refusal carries its own text from
- * the terminal check; every other reason's text is in `refusalText`.
+ * the terminal check; every other reason's text is in `refusalText`. A tab that can't render
+ * outside `main` (`isRehydratable`) is refused here too, before any check.
+ *
+ * A tab's refusal reads "Couldn’t move ‹name›: ‹reason›" (`TAB_REASONS`), or "Couldn’t move
+ * ‹name›" for a reason with no row; a tile's and a group's keep the texts below.
  */
 import { toast } from "sonner";
 
@@ -21,7 +25,8 @@ import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window"
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { windowMoveItem } from "@/tauri/commands";
 
-import { itemName, type ItemKey } from "./item-key";
+import { itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { takeRefusalShown } from "./shown-refusals";
 import { MOVE_ABORTED_EVENT, type MoveAborted, type MoveStart } from "./window-slice";
 
@@ -50,8 +55,26 @@ export interface MoveEntry {
   run(): Promise<void>;
 }
 
-/** The text a refusal or an abort shows for `name`, or `null` for one that shows nothing. */
-function refusalText(reason: string, name: string): string | null {
+/** A tab's reasons, after "Couldn’t move ‹name›: ". */
+const TAB_REASONS = new Map([
+  ["no_ack", "the other window didn’t answer"],
+  ["timeout", "the other window didn’t answer"],
+  ["dirty", "it has an unsaved edit; finish or discard it first"],
+  ["moving", "it is already moving"],
+  ["not_rehydratable", "this tab can’t be reopened in another window"],
+  ["window_failed", "the new window didn’t open"],
+  ["persist_failed", "the move couldn’t be saved"],
+  ["stale", "it changed; try again"],
+  ["gone", "it was closed"],
+]);
+
+/** The text a refusal or an abort shows for `key`, or `null` for one that shows nothing. */
+function refusalText(reason: string, key: ItemKey): string | null {
+  const name = itemName(key);
+  if (key.kind === TAB_ITEM_KIND && reason !== "occupied") {
+    const why = TAB_REASONS.get(reason);
+    return why ? `Couldn’t move ${name}: ${why}` : `Couldn’t move ${name}`;
+  }
   switch (reason) {
     case "self":
     case "tiles_off":
@@ -79,10 +102,10 @@ function refusalText(reason: string, name: string): string | null {
 }
 
 /** The first refusal's text in `check`, or `null` when every answer passes. */
-function checkRefusal(check: readonly CanMoveResult[], name: string): string | null {
+function checkRefusal(check: readonly CanMoveResult[], key: ItemKey): string | null {
   const refused = check.find((result) => !result.ok);
   if (!refused) return null;
-  return refused.text ?? refusalText(refused.reason ?? "", name);
+  return refused.text ?? refusalText(refused.reason ?? "", key);
 }
 
 /** The entries to offer for `key` in this window: none with the `tiles` flag off. */
@@ -144,14 +167,15 @@ export async function moveItemTo(
     return null;
   }
   if (start.status === "refused") {
-    const text = refusalText(start.reason, name);
+    const text = refusalText(start.reason, key);
     if (text) toast.error(text);
   }
   return start;
 }
 
 function refusalFor(key: ItemKey, options: MoveOptions): string | null {
-  return options.check ? checkRefusal(options.check, itemName(key)) : null;
+  if (key.kind === TAB_ITEM_KIND && !isRehydratable(key.id)) return NOT_REHYDRATABLE_TEXT;
+  return options.check ? checkRefusal(options.check, key) : null;
 }
 
 let abortListener: Promise<unknown> | null = null;
@@ -161,7 +185,7 @@ function listenForAborts(): Promise<unknown> {
   abortListener ??= currentWebviewWindow()
     .listen<MoveAborted>(MOVE_ABORTED_EVENT, ({ payload }) => {
       if (takeRefusalShown(payload.key)) return;
-      const text = refusalText(payload.reason, itemName(payload.key));
+      const text = refusalText(payload.reason, payload.key);
       if (text) toast.error(text);
     })
     .catch(() => {
