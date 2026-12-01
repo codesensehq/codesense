@@ -19,6 +19,7 @@ import {
   mockOrgSummary,
   mockSourceRepoSlug,
   MOCK_USER,
+  TEAM_CONTENT_PATH,
 } from "../fixtures";
 import type { MockScenario } from "../scenario";
 import type { LocalProfileStatus } from "@/shared/stores/local-profile-store";
@@ -58,7 +59,7 @@ const mockLocalProfileStatus: LocalProfileStatus = {
  *  reachable: `hasOrg` gates whether any org is discoverable (NoOrg), and the
  *  loaded org's team list reflects `hasTeam` / `sourceRepoCount` (NoTeamInOrg,
  *  NoSourceRepos). Everything else is scenario-independent. */
-export function bootHandlers(scenario: MockScenario): HandlerRegistry {
+export function bootHandlers(scenario: MockScenario, search = ""): HandlerRegistry {
   let savedAppState: string | null = null;
   const appState = () => savedAppState ?? (scenario.hasOrg ? mockAppState : mockFirstRunAppState);
   const patched = (patch: string) =>
@@ -96,16 +97,18 @@ export function bootHandlers(scenario: MockScenario): HandlerRegistry {
       return undefined;
     },
     // SW-LN-B20: the frontend declares the local guest session; nothing to track in mock mode.
-    // The window registry: one window, `main`, which owns every item.
-    window_get_slice: () => ({
-      label: "main",
-      kind: "main",
-      version: 1,
-      layoutRef: null,
-      items: [],
-      pending: false,
-      owners: {},
-    }),
+    // The window registry: one window, `main`, which owns every item. With `?window=<label>` and
+    // `?item=<path in the team's content>`, that satellite holds the one tab item.
+    window_get_slice: () =>
+      satelliteSlice(search) ?? {
+        label: "main",
+        kind: "main",
+        version: 1,
+        layoutRef: null,
+        items: [],
+        pending: false,
+        owners: {},
+      },
     window_ready: () => undefined,
     window_main_state_applied: () => ({ notices: [] }),
     window_returning: () => [],
@@ -228,5 +231,28 @@ function mockShellInfo(override: string | null | undefined): TerminalShellInfo {
     overrideRejected: overridePath != null && !usable,
     unsupportedShell: null,
     acceptedKinds,
+  };
+}
+
+/** The slice of the satellite `?window=` names, holding the `?item=` tab; null without both. */
+function satelliteSlice(search: string) {
+  const params = new URLSearchParams(search);
+  const label = params.get("window");
+  const item = params.get("item");
+  if (!label || label === "main" || !item) return null;
+  return {
+    label,
+    kind: "satellite",
+    number: 2,
+    version: 1,
+    layoutRef: null,
+    items: [
+      {
+        kind: "tab",
+        team: `${mockOrg.slug}:${MOCK_TEAM_NAME}`,
+        id: `${TEAM_CONTENT_PATH}/${item}`,
+      },
+    ],
+    pending: false,
   };
 }
