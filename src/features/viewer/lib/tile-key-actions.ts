@@ -445,6 +445,14 @@ export function closeFocusedTab(): boolean {
   return true;
 }
 
+/** Whether `key` is open in a tile of `teamKey`'s tiles. */
+export function isKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  const { tree, cells } = scope.layout;
+  return leafWorkspaceIds(tree).some((leaf) => tabsOf(cells, leaf).keys.includes(key));
+}
+
 /** Closes `key` wherever it is in `teamKey`'s tiles, after the same close checks as ⌘W. False
  *  when no tile holds it. */
 export function closeKeyInTiles(teamKey: string, key: string): boolean {

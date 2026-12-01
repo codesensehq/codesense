@@ -1860,6 +1860,12 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     if (typeof agentId !== "string" || !agentId.trim()) {
       throw new Error("gotoAgent: {agentId} must be a non-empty string");
     }
+    // With tiles on, a sender working on a story opens in its story workspace.
+    const { goToSenderInStoryWorkspace } =
+      await import("@/features/viewer/lib/story-workspace-app");
+    if (await goToSenderInStoryWorkspace(agentId.trim())) {
+      return { located: true, outcome: { shown: "tab" } };
+    }
     return locateAgentByAgentId(agentId.trim(), { preserveFocus: preserveFocus === true });
   },
 

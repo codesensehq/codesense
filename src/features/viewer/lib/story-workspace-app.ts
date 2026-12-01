@@ -8,11 +8,15 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { type RetiredWorkspace, retiredWorkspaceIds } from "@/shared/hooks/retired-workspace";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { readLayout, saveLayout } from "@/shared/stores/layout-store-client";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { dashboardKillByHandle, resolveStoryPath, type SessionListRow } from "@/tauri/commands";
 
 import { closeAndKeep, type CloseAndKeepDeps, type CloseAndKeepResult } from "./close-and-keep";
+import { agentKeyOfHandle } from "./session-of-agent-key";
+import { storyIdFromHandle } from "./session-story";
+import { isKeyInTiles, openKeyInTiles } from "./tile-key-actions";
 import {
   openStoryWorkspace,
   type StoryWorkspaceDeps,
@@ -96,4 +100,24 @@ export async function keepWorkspaceClosedInApp(retired: RetiredWorkspace): Promi
     }
   }
   if (open.length > 0) useViewerStore.getState().persistState();
+}
+
+/**
+ * Go to ‹sender› with tiles on: a sender working on a story whose tile is not on screen opens its
+ * story workspace with its tile focused; one on screen is focused where it is. False for a sender
+ * with no story or no agent tile, or with tiles off, so today's target runs.
+ */
+export async function goToSenderInStoryWorkspace(handle: string): Promise<boolean> {
+  if (!(await tilesEnabled())) return false;
+  const key = agentKeyOfHandle(handle);
+  const row = sessions()?.find((r) => r.handle === handle);
+  const storyId = row?.story ?? storyIdFromHandle(handle);
+  if (!key || !storyId) return false;
+  const active = getActiveTeamKey();
+  if (active && isKeyInTiles(active, key)) return openKeyInTiles(active, key);
+  const opened = await openStoryWorkspaceInApp(storyId);
+  if (!opened) return false;
+  // Shown and focused where the arrangement put it, else opened as a tab.
+  openKeyInTiles(opened.teamKey, key);
+  return true;
 }
