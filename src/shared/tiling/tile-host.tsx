@@ -529,6 +529,8 @@ interface Solved {
 const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
   a === b ||
   (a.collapseNav === b.collapseNav &&
+    a.pane?.px === b.pane?.px &&
+    a.pane?.folded === b.pane?.folded &&
     a.rails.size === b.rails.size &&
     [...a.rails].every((id) => b.rails.has(id)) &&
     a.sizes.size === b.sizes.size &&
