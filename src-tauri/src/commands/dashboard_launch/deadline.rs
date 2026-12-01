@@ -313,10 +313,7 @@ pub(crate) fn try_deliver_note(
     tauri::async_runtime::block_on(async {
         let host: Arc<dyn InboxHost> = AppInboxHost::port(app.clone());
         let team = team.map(|t| (t.org.clone(), t.team.clone()));
-        let Some(target) = note_target(launched_by, |launcher| launcher_is_live(app, launcher))
-        else {
-            return None;
-        };
+        let target = note_target(launched_by, |launcher| launcher_is_live(app, launcher))?;
         let outcome = match target {
             NoteTarget::Launcher(launcher) => {
                 agent_inbox::note_to_session_with(&host, launcher, text, text, extras).await

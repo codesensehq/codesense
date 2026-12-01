@@ -762,9 +762,7 @@ fn request_replay(
         )
         .optional()?;
     match prior {
-        Some((prior_hash, _)) if prior_hash != hash => {
-            Err(invalid(REQUEST_REUSED))
-        }
+        Some((prior_hash, _)) if prior_hash != hash => Err(invalid(REQUEST_REUSED)),
         Some((_, id)) => Ok(Some(id)),
         None => Ok(None),
     }
