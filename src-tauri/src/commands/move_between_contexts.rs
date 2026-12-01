@@ -172,13 +172,43 @@ pub async fn move_content_between_contexts(
         })
         .await?
     };
-    if outcome == MoveBetweenContextsOutcome::Moved {
-        let ends = moved_ends(&home, Option::as_deref(&active_org), &params);
-        if let Some((from, to)) = ends {
-            crate::groups::rewrite_refs::follow_move(&app, from, to).await;
-        }
-    }
+    follow_if_moved(
+        &app,
+        &home,
+        Option::as_deref(&active_org),
+        &params,
+        &outcome,
+    )
+    .await;
     Ok(outcome)
+}
+
+/// Makes tiles and window pins follow a move that went through. The command and the MCP tool
+/// both call it after [`move_between_contexts_for`]; a copy or a refused move changes no ref.
+pub(crate) async fn follow_if_moved<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+    outcome: &MoveBetweenContextsOutcome,
+) {
+    if let Some((from, to)) = ends_to_follow(home, active_org, params, outcome) {
+        crate::groups::rewrite_refs::follow_move(app, from, to).await;
+    }
+}
+
+/// The [`moved_ends`] a move's refs follow, once the item is gone from the source; `None` for
+/// any other outcome.
+fn ends_to_follow(
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+    outcome: &MoveBetweenContextsOutcome,
+) -> Option<(PathBuf, PathBuf)> {
+    if *outcome != MoveBetweenContextsOutcome::Moved {
+        return None;
+    }
+    moved_ends(home, active_org, params)
 }
 
 /// Where a move's item was and where it went, as absolute paths, or `None` when either context
@@ -985,6 +1015,40 @@ mod tests {
         assert!(!content.join("note.md").exists(), "source loses it");
         let team_root = team_all_root(home, "acme/repo", "default");
         assert_eq!(std::fs::read(team_root.join("note.md")).unwrap(), b"hi");
+    }
+
+    #[test]
+    fn only_a_move_that_went_through_is_followed() {
+        let tmp = tempdir().unwrap();
+        let home = tmp.path();
+        sync_org(home, "acme/other");
+        let team = team_all_root(home, "acme/repo", "default");
+        let other = team_all_root(home, "acme/other", "default");
+        let mut moved = params(
+            team_all("acme/repo", "default"),
+            team_all("acme/other", "default"),
+            "docs/a.md",
+        );
+        moved.to_logical_name = Some("b.md".to_string());
+
+        assert_eq!(
+            ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved),
+            Some((team.join("docs/a.md"), other.join("b.md")))
+        );
+        for outcome in [
+            MoveBetweenContextsOutcome::Copied,
+            MoveBetweenContextsOutcome::MovedSourceKept {
+                reason: "busy".to_string(),
+            },
+            MoveBetweenContextsOutcome::RejectedTargetExists,
+            MoveBetweenContextsOutcome::RejectedUnbacked,
+        ] {
+            assert_eq!(
+                ends_to_follow(home, Some(ORG), &moved, &outcome),
+                None,
+                "{outcome:?}"
+            );
+        }
     }
 
     #[test]

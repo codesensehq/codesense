@@ -322,6 +322,61 @@ fn a_rename_rewrites_a_tiles_tabs_and_its_closed_entries() {
     assert_eq!(closed_keys, ["doc:acme:core/kept/x.md"]);
 }
 
+/// A closed tile whose two tabs a rename maps onto one ref keeps one copy, not neither.
+#[test]
+fn a_closed_tiles_tabs_renamed_onto_one_keep_the_entry() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    let tabbed = SavedNode::Leaf {
+        id: "doc:acme:core/a.md".into(),
+        workspace_id: "doc:acme:core/a.md".into(),
+        tabs: vec!["doc:acme:core/a.md".into(), "doc:acme:core/b.md".into()],
+        active: "doc:acme:core/a.md".into(),
+    };
+    s.commit(
+        "main",
+        0,
+        put(SavedNode::Split {
+            axis: Axis::Row,
+            children: vec![tabbed, leaf("ws-2")],
+            sizes: vec![50.0, 50.0],
+        }),
+    )
+    .unwrap();
+    let close = crate::groups::ops::parse_op(
+        &serde_json::json!({"op": "close", "leafId": "doc:acme:core/a.md"}),
+    )
+    .unwrap();
+    s.write(
+        "main",
+        StoreWrite {
+            writer: Writer::Person {
+                window: "main".into(),
+            },
+            base_rev: 1,
+            owner: OwnerKind::Group,
+            ops: vec![close],
+        },
+    )
+    .unwrap();
+
+    s.rewrite_refs(&moved("a.md", "b.md")).unwrap();
+    let file = s.load("main").unwrap().file;
+    assert_eq!(file.closed.len(), 1, "the closed tile is kept");
+    let ClosedEntry::Tile {
+        tile_key,
+        tabs,
+        active,
+        ..
+    } = &file.closed[0]
+    else {
+        panic!("a closed tile");
+    };
+    assert_eq!(tile_key, "doc:acme:core/b.md");
+    assert_eq!(tabs, &["doc:acme:core/b.md".to_string()]);
+    assert_eq!(active, "doc:acme:core/b.md");
+}
+
 #[test]
 fn a_rename_rewrites_a_windows_pins_and_keeps_the_rest() {
     let home = tempdir().unwrap();
@@ -381,6 +436,68 @@ fn a_persons_write_on_the_base_before_a_rename_is_rebased_across_it() {
     assert_eq!(
         leaves_of(&s, "main"),
         ["doc:acme:core/b.md", "agent:acme:core/dev"]
+    );
+}
+
+/// A person's op on the renamed tile itself, sent on the base before the rename, acts on the
+/// tile under its new ref: the rename's pairs map the rebased op.
+#[test]
+fn a_persons_op_on_the_renamed_tile_on_the_old_base_follows_the_rename() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    let person = |base_rev: u64, op: serde_json::Value| StoreWrite {
+        writer: Writer::Person {
+            window: "main".into(),
+        },
+        base_rev,
+        owner: OwnerKind::Group,
+        ops: vec![crate::groups::ops::parse_op(&op).unwrap()],
+    };
+    s.commit("main", 0, put(row(&["doc:acme:core/a.md", "ws-2"])))
+        .unwrap();
+    s.rewrite_refs(&moved("a.md", "b.md")).unwrap();
+
+    // Closing the old ref on base 1 closes the renamed tile.
+    let close = serde_json::json!({"op": "close", "leafId": "doc:acme:core/a.md"});
+    let placed = s.write("main", person(1, close)).unwrap();
+    assert_eq!(placed.rev, 3);
+    assert_eq!(placed.keys, ["doc:acme:core/b.md"]);
+    assert_eq!(leaves_of(&s, "main"), ["ws-2"]);
+    let file = s.load("main").unwrap().file;
+    let ClosedEntry::Tile { tile_key, .. } = &file.closed[0] else {
+        panic!("a closed tile");
+    };
+    assert_eq!(tile_key, "doc:acme:core/b.md");
+}
+
+#[test]
+fn a_persons_split_and_swap_on_the_old_base_follow_the_rename() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    let person = |base_rev: u64, op: serde_json::Value| StoreWrite {
+        writer: Writer::Person {
+            window: "main".into(),
+        },
+        base_rev,
+        owner: OwnerKind::Group,
+        ops: vec![crate::groups::ops::parse_op(&op).unwrap()],
+    };
+    s.commit("main", 0, put(row(&["doc:acme:core/a.md", "ws-2"])))
+        .unwrap();
+    s.rewrite_refs(&moved("a.md", "b.md")).unwrap();
+
+    let swap = serde_json::json!({"op": "swap", "a": "doc:acme:core/a.md", "b": "ws-2"});
+    s.write("main", person(1, swap)).unwrap();
+    assert_eq!(leaves_of(&s, "main"), ["ws-2", "doc:acme:core/b.md"]);
+    // A second op on the same old base still follows: the history holds the rename.
+    let split = serde_json::json!({
+        "op": "splitAt", "targetLeafId": "doc:acme:core/a.md",
+        "axis": "row", "side": "after", "leafId": "ws-3"
+    });
+    s.write("main", person(1, split)).unwrap();
+    assert_eq!(
+        leaves_of(&s, "main"),
+        ["ws-2", "doc:acme:core/b.md", "ws-3"]
     );
 }
 

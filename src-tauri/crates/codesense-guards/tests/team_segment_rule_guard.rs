@@ -6,7 +6,7 @@
 //! The scan reads every `.rs`, `.ts` and `.tsx` source under the frontend's `src/`, the app's
 //! `src/` and each crate's `src/`, test files and comment lines left out, and fails on a line
 //! that spells the team folders `content`, `install`, `repos` and `libraries` together, as a
-//! regex alternation or a list of strings. A second copy of the rule could drift from the
+//! regex alternation, a list of strings or a match arm. A second copy of the rule could drift from the
 //! fixture, so a rename would rewrite a ref on one side and not the other.
 //!
 //! The one named exception is `src/shared/lib/migrate-flatten-team-paths.ts`, the one-time
@@ -25,10 +25,11 @@ const ALLOWED: [&str; 3] = [
     "src/shared/lib/migrate-flatten-team-paths.ts",
 ];
 
-/// The team folders spelled together: a regex alternation or a list of quoted strings.
+/// The team folders spelled together: a regex alternation, or quoted strings in a list or a
+/// match arm.
 fn rule() -> regex::Regex {
     regex::Regex::new(
-        r#"content\s*\|\s*install\s*\|\s*repos\s*\|\s*libraries|["'`]content["'`]\s*,\s*["'`]install["'`]\s*,\s*["'`]repos["'`]\s*,\s*["'`]libraries["'`]"#,
+        r#"content\s*\|\s*install\s*\|\s*repos\s*\|\s*libraries|["'`]content["'`]\s*[,|]\s*["'`]install["'`]\s*[,|]\s*["'`]repos["'`]\s*[,|]\s*["'`]libraries["'`]"#,
     )
     .unwrap()
 }
@@ -133,8 +134,9 @@ fn self_test_the_scan_finds_each_spelling_and_skips_comments_and_tests() {
                  * `content|install|repos|libraries`\n\
                 const B: [&str; 4] = [\"content\", \"install\", \"repos\", \"libraries\"];\n\
                 const C = ['content', 'install', 'repos', 'libraries'];\n\
-                const D = [\"content\", \"install\"];\n";
-    assert_eq!(rule_lines(text, &rule), [1, 4, 5]);
+                const D = [\"content\", \"install\"];\n\
+                \"content\" | \"install\" | \"repos\" | \"libraries\" => true,\n";
+    assert_eq!(rule_lines(text, &rule), [1, 4, 5, 7]);
     assert!(is_test("src/shared/windows/team-rekey.test.ts"));
     assert!(is_test("src-tauri/src/groups/rewrite_refs_tests.rs"));
     assert!(!is_test("src/shared/windows/team-rekey.ts"));

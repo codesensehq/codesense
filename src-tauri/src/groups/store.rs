@@ -183,12 +183,15 @@ pub struct StoreWrite {
 /// A group's head: its `rev`, its tree, and what closed in it, newest last.
 pub type GroupHeadOf = (u64, Option<SavedNode>, Vec<ClosedEntry>);
 
-/// A write the store placed: its `rev`, its writer and the tile keys its ops touched.
+/// A write the store placed: its `rev`, its writer and the tile keys its ops touched. A rename's
+/// rewrite also records each ref it renamed, old then new, so a person's op on an older base
+/// that names the old ref is rebased onto the new one.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Placed {
     pub rev: u64,
     pub by: Writer,
     pub keys: Vec<String>,
+    pub renamed: Vec<(String, String)>,
 }
 
 /// A person's rebased op that met an agent's write: the head's `rev`, the person op's
@@ -414,7 +417,8 @@ impl GroupStore {
 
     /// Runs `write.ops` on the group `id` and writes the tree they leave: the entry for every
     /// writer. At the head `rev` the ops run on the head. On an older `baseRev`, a person's ops
-    /// are rebased onto the head and win; an agent's or the system's write is a
+    /// are rebased onto the head and win, each ref a rename since renamed as that rename wrote
+    /// it; an agent's or the system's write is a
     /// [`StoreError::Conflict`]. A rebased op that can't run is a [`StoreError::Collided`] when an
     /// agent's write since `baseRev` touched one of its tile keys, and a plain conflict otherwise
     /// (or when the store holds no record of every write since `baseRev`). Nothing is written on
@@ -560,7 +564,8 @@ impl GroupStore {
     /// Maps every tile ref of the group `id`, in its tree and its closed list, through `map`
     /// (`None` keeps a ref), in one compare-and-set write by `writer` on the head read under the
     /// lock. A tab that two tiles hold once mapped is dropped from the later one, as a load
-    /// repairs it. `Ok(None)` when no ref changed or the group is gone; nothing is written then.
+    /// repairs it, and so is a closed tile's later copy of a tab two of its tabs map onto.
+    /// `Ok(None)` when no ref changed or the group is gone; nothing is written then.
     /// The write is recorded, so a person's write on an older base is rebased across it. It
     /// doesn't check the tiles flag: its one caller, `rewrite_refs`, does.
     pub(super) fn map_refs(
@@ -576,23 +581,32 @@ impl GroupStore {
                 Head::Absent | Head::Deleted(_) => return Ok(None),
                 Head::File(loaded) => loaded,
             };
-            let mut keys: Vec<String> = vec![];
+            let mut renamed: Vec<(String, String)> = vec![];
             let mut root: Option<SavedNode> = Option::clone(&loaded.file.root);
             if let Some(root) = &mut root {
-                map_node_refs(root, map, &mut keys);
+                map_node_refs(root, map, &mut renamed);
             }
             let mut closed: Vec<ClosedEntry> = Vec::clone(&loaded.file.closed);
             for entry in &mut closed {
-                map_closed_refs(entry, map, &mut keys);
+                map_closed_refs(entry, map, &mut renamed);
             }
-            if Vec::is_empty(&keys) {
+            if Vec::is_empty(&renamed) {
                 return Ok(None);
+            }
+            let mut keys: Vec<String> = vec![];
+            for (_, to) in &renamed {
+                if !<[String]>::contains(&keys, to) {
+                    Vec::push(&mut keys, Clone::clone(to));
+                }
             }
             if let Some(root) = &mut root {
                 drop_repeated_tabs(root, &mut vec![]);
                 if let Some(why) = root_problem(root) {
                     return Err(StoreError::InvalidTree(why));
                 }
+            }
+            for entry in &mut closed {
+                drop_closed_repeats(entry);
             }
             Vec::retain(&mut closed, |entry| {
                 Option::is_none(&closed_entry_problem(entry))
@@ -610,7 +624,8 @@ impl GroupStore {
                 placed: Some(Placed {
                     rev,
                     by: Writer::clone(writer),
-                    keys: Vec::clone(&keys),
+                    keys,
+                    renamed,
                 }),
             }))
         })?;
@@ -833,7 +848,10 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
         let Some(since) = placed_since(path, write.base_rev, head_rev) else {
             return Err(stale);
         };
-        match run(root, closed, &write.ops) {
+        let ops: Vec<KitOp> = Iterator::collect(Iterator::map(<[KitOp]>::iter(&write.ops), |op| {
+            renamed_op(op, &since)
+        }));
+        match run(root, closed, &ops) {
             Ok(done) => done,
             Err(failed) => {
                 let agent_keys: BTreeSet<&str> = since
@@ -883,15 +901,16 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
             rev,
             by: write.writer.clone(),
             keys,
+            renamed: vec![],
         }),
     })
 }
 
-/// `node` with each ref mapped through `map`, each new ref pushed to `keys` once.
+/// `node` with each ref mapped through `map`, each (old, new) pair pushed to `renamed` once.
 fn map_node_refs(
     node: &mut SavedNode,
     map: &dyn Fn(&str) -> Option<String>,
-    keys: &mut Vec<String>,
+    renamed: &mut Vec<(String, String)>,
 ) {
     match node {
         SavedNode::Leaf {
@@ -900,18 +919,18 @@ fn map_node_refs(
             tabs,
             active,
         } => {
-            map_ref(id, map, keys);
-            map_ref(workspace_id, map, keys);
+            map_ref(id, map, renamed);
+            map_ref(workspace_id, map, renamed);
             for tab in <[String]>::iter_mut(tabs) {
-                map_ref(tab, map, keys);
+                map_ref(tab, map, renamed);
             }
             if !str::is_empty(active) {
-                map_ref(active, map, keys);
+                map_ref(active, map, renamed);
             }
         }
         SavedNode::Split { children, .. } => {
             for child in children {
-                map_node_refs(child, map, keys);
+                map_node_refs(child, map, renamed);
             }
         }
     }
@@ -921,7 +940,7 @@ fn map_node_refs(
 fn map_closed_refs(
     entry: &mut ClosedEntry,
     map: &dyn Fn(&str) -> Option<String>,
-    keys: &mut Vec<String>,
+    renamed: &mut Vec<(String, String)>,
 ) {
     match entry {
         ClosedEntry::Tile {
@@ -930,31 +949,125 @@ fn map_closed_refs(
             active,
             ..
         } => {
-            map_ref(tile_key, map, keys);
+            map_ref(tile_key, map, renamed);
             for tab in <[String]>::iter_mut(tabs) {
-                map_ref(tab, map, keys);
+                map_ref(tab, map, renamed);
             }
-            map_ref(active, map, keys);
+            map_ref(active, map, renamed);
         }
         ClosedEntry::Tab { tile_key, tab, .. } => {
-            map_ref(tile_key, map, keys);
-            map_ref(tab, map, keys);
+            map_ref(tile_key, map, renamed);
+            map_ref(tab, map, renamed);
         }
     }
 }
 
+/// Keeps the first of a closed tile's tabs that a rewrite mapped onto the same ref, so the entry
+/// stays valid and reopenable.
+fn drop_closed_repeats(entry: &mut ClosedEntry) {
+    if let ClosedEntry::Tile { tabs, .. } = entry {
+        let mut kept: Vec<String> = vec![];
+        for tab in std::mem::take(tabs) {
+            if !<[String]>::contains(&kept, &tab) {
+                Vec::push(&mut kept, tab);
+            }
+        }
+        *tabs = kept;
+    }
+}
+
 /// `leaf` replaced by what `map` maps it to, when that is a ref the leaf-id grammar admits.
-fn map_ref(leaf: &mut String, map: &dyn Fn(&str) -> Option<String>, keys: &mut Vec<String>) {
+fn map_ref(
+    leaf: &mut String,
+    map: &dyn Fn(&str) -> Option<String>,
+    renamed: &mut Vec<(String, String)>,
+) {
     let Some(to) = map(leaf) else {
         return;
     };
     if to == *leaf || Option::is_some(&leaf_ref_problem(&to, Layer::Private)) {
         return;
     }
-    if !<[String]>::contains(keys, &to) {
-        Vec::push(keys, Clone::clone(&to));
+    let pair = (std::mem::replace(leaf, Clone::clone(&to)), to);
+    if !<[(String, String)]>::contains(renamed, &pair) {
+        Vec::push(renamed, pair);
     }
-    *leaf = to;
+}
+
+/// `op` with each ref a rename in `since` renamed, as each rename wrote it, in order.
+fn renamed_op(op: &KitOp, since: &[Placed]) -> KitOp {
+    let mut op = Clone::clone(op);
+    for placed in since {
+        if !Vec::is_empty(&placed.renamed) {
+            rename_op_refs(&mut op, &placed.renamed);
+        }
+    }
+    op
+}
+
+fn rename_op_refs(op: &mut KitOp, renamed: &[(String, String)]) {
+    let follow = |r: &mut String| {
+        let found = Iterator::find(&mut <[(String, String)]>::iter(renamed), |(old, _)| {
+            *old == *r
+        });
+        if let Some((_, new)) = found {
+            *r = Clone::clone(new);
+        }
+    };
+    match op {
+        KitOp::Place { leaf_id }
+        | KitOp::Close { leaf_id }
+        | KitOp::CloseToNeighbour { leaf_id }
+        | KitOp::Pin { leaf_id }
+        | KitOp::Unpin { leaf_id } => follow(leaf_id),
+        KitOp::SplitAt {
+            target_leaf_id,
+            leaf_id,
+            ..
+        } => {
+            follow(target_leaf_id);
+            follow(leaf_id);
+        }
+        KitOp::Move { leaf_id, target } => {
+            follow(leaf_id);
+            follow(&mut target.leaf_id);
+        }
+        KitOp::Swap { a, b } => {
+            follow(a);
+            follow(b);
+        }
+        KitOp::Replace { from, to } => {
+            follow(from);
+            follow(to);
+        }
+        KitOp::Remember { entry } | KitOp::Forget { entry } => rename_entry_refs(entry, &follow),
+        KitOp::Reopen { entry, leaf_id } => {
+            rename_entry_refs(entry, &follow);
+            follow(leaf_id);
+        }
+        KitOp::Resize { .. } | KitOp::EvenOut { .. } => {}
+    }
+}
+
+fn rename_entry_refs(entry: &mut ClosedEntry, follow: &dyn Fn(&mut String)) {
+    match entry {
+        ClosedEntry::Tile {
+            tile_key,
+            tabs,
+            active,
+            ..
+        } => {
+            follow(tile_key);
+            for tab in <[String]>::iter_mut(tabs) {
+                follow(tab);
+            }
+            follow(active);
+        }
+        ClosedEntry::Tab { tile_key, tab, .. } => {
+            follow(tile_key);
+            follow(tab);
+        }
+    }
 }
 
 /// What a write's tree, closed list and tile keys are.

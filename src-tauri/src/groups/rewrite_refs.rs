@@ -206,15 +206,6 @@ pub(crate) async fn follow_move<R: tauri::Runtime>(
     let (Some(from), Some(to)) = (place_of(&from), place_of(&to)) else {
         return;
     };
-    follow_places(app, from, to).await;
-}
-
-/// [`follow_move`] for two places already known.
-pub(crate) async fn follow_places<R: tauri::Runtime>(
-    app: &tauri::AppHandle<R>,
-    from: DocPlace,
-    to: DocPlace,
-) {
     let mut orgs = vec![Clone::clone(&from.org)];
     if to.org != from.org {
         Vec::push(&mut orgs, Clone::clone(&to.org));

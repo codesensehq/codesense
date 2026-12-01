@@ -1036,7 +1036,7 @@ impl CodesenseHandler {
 
         let ctx = derive_active_context(&self.app_handle).await?;
         let stamp = commands::move_between_contexts::share_stamp(&self.app_handle).await;
-        run_context_mobility_for(ctx, op, params, stamp, scope).await
+        run_context_mobility_for(ctx, op, params, stamp, scope, Some(&self.app_handle)).await
     }
 }
 
@@ -1047,6 +1047,8 @@ async fn run_context_mobility_for(
     params: MoveBetweenContextsToolParams,
     stamp: Option<commands::move_between_contexts::ShareStamp>,
     scope: crate::context_repo::caller_scope::CallerScope,
+    // Where tiles and window pins follow a move from; `None` in tests that have no app.
+    app: Option<&AppHandle>,
 ) -> Result<CallToolResult, ErrorData> {
     use commands::context_mobility::{
         first_unmet_gate, resolve_collision_knobs, CollisionKnobs, GateFacts,
@@ -1193,6 +1195,16 @@ async fn run_context_mobility_for(
             .await
             .map_err(|e| ErrorData::internal_error(e, None))?
         };
+        if let Some(app) = app {
+            commands::move_between_contexts::follow_if_moved(
+                app,
+                &home,
+                Some(active_org.as_str()),
+                &move_params,
+                &outcome,
+            )
+            .await;
+        }
 
         let outcome_value =
             serde_json::to_value(&outcome).map_err(|e| serialize_err("move outcome", e))?;

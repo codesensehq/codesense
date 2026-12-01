@@ -80,7 +80,7 @@ A tile's content stays where it opened. It keeps the team and org it opened in w
 
 With the tiles preview on, a tile follows what it shows when you rename or move it in CodeSense:
 
-- **A file or folder.** Renaming or moving a team's file or folder in the file list, from an agent, or to another team or context repo, updates every tile and tab that shows it or anything in that folder, in every layout. Closed tiles you can still reopen follow too.
+- **A file or folder.** Renaming or moving a team's file or folder in the file list, from an agent, or to another team or context repo, updates every tile and tab that shows it or anything in that folder, in every layout of the context repo it left and the one it moved to. Closed tiles you can still reopen follow too.
 - **A team.** Renaming a team updates the tiles of its agents, its files and its team dashboards to the new name. The agents stay that team's.
 - **Window pins.** A window's pinned tiles follow the same way.
 

@@ -1304,6 +1304,7 @@ fn a_stale_window_write_is_rebased_onto_the_head() {
             rev: 3,
             by: window("main"),
             keys: vec!["ws-a".into(), "ws-b".into()],
+            renamed: vec![],
         }
     );
     assert_eq!(leaves_of(&s, "main"), ["ws-b", "ws-a", "ws-c"]);
