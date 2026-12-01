@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! macOS menu bar for C.16.
 //!
-//! Menu structure: `CodeSense | Edit | View | Go`. The app (`CodeSense`)
+//! Menu structure: `CodeSense | Edit | View | Go | Window`. The app (`CodeSense`)
 //! submenu hosts `Settings…` between About and Services, per macOS
 //! HIG. The hardcoded item ids in `MENU_ITEMS` mirror `SHORTCUT_ACTIONS`
 //! in `src/shared/lib/shortcuts/registry.ts` and MUST stay in sync.
@@ -20,6 +20,11 @@
 //! a shortcut in Settings via the `rebuild_menu` Tauri command, so
 //! the displayed accelerators never go stale.
 //!
+//! The `Window` menu is last: `WINDOW_MENU_ITEMS` (macOS's own Minimize, Zoom and Bring All
+//! to Front), and [`install_menu`] makes it the app's windows menu, so macOS lists every open
+//! window there, focuses the one chosen and cycles them with ⌘`. Every menu goes in through
+//! [`install_menu`], at startup and on each `rebuild_menu`.
+//!
 //! A `MENU_ITEMS` label is the default: the frontend pushes the label of an
 //! item whose name follows app state (Cmd+J's, with the tiles flag on) in
 //! `labels` on every `rebuild_menu`, and that label wins.
@@ -33,7 +38,8 @@ use tauri::{AppHandle, Runtime};
 
 #[cfg(target_os = "macos")]
 use tauri::menu::{
-    CheckMenuItemBuilder, Menu, MenuBuilder, MenuEvent, MenuItemBuilder, SubmenuBuilder,
+    CheckMenuItemBuilder, Menu, MenuBuilder, MenuEvent, MenuItemBuilder, MenuItemKind,
+    SubmenuBuilder,
 };
 
 /// SW-RP-1: one entry in the registry-driven `View → Panels` submenu. The
@@ -93,6 +99,35 @@ pub const MENU_ITEMS: &[(&str, &str, &str)] = &[
     // View → Show Main Window: the way back to a `main` hidden while a satellite is open.
     ("window.show-main", "Show Main Window", ""),
 ];
+
+/// One item of the `Window` menu. Each is a predefined macOS item: the OS runs it, so no
+/// `menu:action` is sent and no registry action mirrors it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowMenuItem {
+    Minimize,
+    Zoom,
+    BringAllToFront,
+}
+
+impl WindowMenuItem {
+    pub const fn menu_text(self) -> &'static str {
+        match self {
+            WindowMenuItem::Minimize => "Minimize",
+            WindowMenuItem::Zoom => "Zoom",
+            WindowMenuItem::BringAllToFront => "Bring All to Front",
+        }
+    }
+}
+
+/// The `Window` menu's own items, in order. macOS adds the open windows below them.
+pub const WINDOW_MENU_ITEMS: &[WindowMenuItem] = &[
+    WindowMenuItem::Minimize,
+    WindowMenuItem::Zoom,
+    WindowMenuItem::BringAllToFront,
+];
+
+/// The `Window` submenu's id, so [`install_menu`] finds it in the built menu.
+pub const WINDOW_SUBMENU_ID: &str = "window-menu";
 
 /// Look up a MENU_ITEMS entry by id. Used by `build_item` to resolve
 /// label + default accelerator from a single source.
@@ -314,12 +349,45 @@ fn build_menu_internal<R: Runtime>(
         .item(&build_item(app, "nav.switch-team", items)?)
         .build()?;
 
+    // Window submenu, last (after Go): its own items, and the open windows macOS lists once
+    // `install_menu` makes it the app's windows menu.
+    let mut window_builder = SubmenuBuilder::with_id(app, WINDOW_SUBMENU_ID, "Window");
+    for item in WINDOW_MENU_ITEMS {
+        window_builder = match item {
+            WindowMenuItem::Minimize => window_builder.minimize_with_text(item.menu_text()),
+            WindowMenuItem::Zoom => window_builder.maximize_with_text(item.menu_text()),
+            WindowMenuItem::BringAllToFront => window_builder
+                .separator()
+                .bring_all_to_front_with_text(item.menu_text()),
+        };
+    }
+    let window_sub = window_builder.build()?;
+
     MenuBuilder::new(app)
         .item(&app_sub)
         .item(&edit_sub)
         .item(&view_sub)
         .item(&go_sub)
+        .item(&window_sub)
         .build()
+}
+
+/// Sets `menu` as the app's menu, then its `Window` submenu as the app's windows menu, so
+/// macOS lists, focuses and cycles (⌘`) the open windows there. Every menu goes in through
+/// here: a rebuilt menu is a new `Window` submenu that must be named again.
+#[cfg(target_os = "macos")]
+pub fn install_menu<R: Runtime>(app: &AppHandle<R>, menu: Menu<R>) -> tauri::Result<()> {
+    let window_sub = Menu::get(&menu, WINDOW_SUBMENU_ID);
+    AppHandle::set_menu(app, menu)?;
+    match window_sub {
+        Some(MenuItemKind::Submenu(sub)) => {
+            tauri::menu::Submenu::set_as_windows_menu_for_nsapp(&sub)
+        }
+        _ => {
+            log::warn!(target: "menu", "menu: no Window submenu to install");
+            Ok(())
+        }
+    }
 }
 
 /// Startup menu builder. No disk reads, no user overrides — just the
@@ -329,6 +397,18 @@ fn build_menu_internal<R: Runtime>(
 #[cfg(target_os = "macos")]
 pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     build_menu_internal(app, &HashMap::new(), &HashMap::new(), &[], &[])
+}
+
+/// Installs the startup menu ([`build_menu`] through [`install_menu`]), from `.setup()`.
+/// Windows/Linux: no-op (macOS-only menu).
+#[allow(unused_variables)]
+pub fn install_startup_menu<R: Runtime>(app: &AppHandle<R>) {
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(e) = build_menu(app).and_then(|menu| install_menu(app, menu)) {
+            log::warn!(target: "menu", "menu: startup menu not installed: {e}");
+        }
+    }
 }
 
 /// Menu event forwarder. Pure dispatch — sends `menu:action` with the
@@ -370,7 +450,7 @@ pub async fn rebuild_menu<R: Runtime>(
         let labels = labels.unwrap_or_default();
         let menu = build_menu_internal(&app, &overrides, &labels, &panels, &nav)
             .map_err(|e| format!("{e}"))?;
-        app.set_menu(menu).map_err(|e| format!("{e}"))?;
+        install_menu(&app, menu).map_err(|e| format!("{e}"))?;
         log::info!(
             target: "menu",
             "rebuild_menu: applied with {} override(s), {} panel(s), {} nav item(s)",
@@ -407,6 +487,24 @@ mod items {
                 "window.show-main",
             ],
         );
+    }
+
+    #[test]
+    fn window_menu_items_are_minimize_zoom_and_bring_all_to_front() {
+        let labels: Vec<&str> = WINDOW_MENU_ITEMS.iter().map(|i| i.menu_text()).collect();
+        assert_eq!(labels, vec!["Minimize", "Zoom", "Bring All to Front"]);
+    }
+
+    #[test]
+    fn window_menu_items_are_not_registry_actions() {
+        for item in WINDOW_MENU_ITEMS {
+            assert!(
+                !MENU_ITEMS
+                    .iter()
+                    .any(|(_, label, _)| *label == item.menu_text()),
+                "{item:?} is a predefined item, not a menu:action row"
+            );
+        }
     }
 
     #[test]
