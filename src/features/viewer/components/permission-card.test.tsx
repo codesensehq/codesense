@@ -197,7 +197,7 @@ describe("the permission card", () => {
 
   it.each<[NonNullable<AskHeld>, RegExp]>([
     ["replaced", /Another ask came before the last was answered/],
-    ["other-session", /names a CLI session other than this tab's/],
+    ["other-session", /doesn't name the CLI session this tab is bound to/],
   ])("offers only Open its CLI for an ask held as %s, saying why", (held, note) => {
     render(
       <AskCard
@@ -304,9 +304,32 @@ describe("an agent cell's permission stack", () => {
     hook("sid-design", "UserPromptSubmit", undefined, "cli-a");
     hook("sid-design", "PermissionRequest", editAt, "cli-b");
     expect(screen.getByTestId("permission-card").textContent).toMatch(
-      /names a CLI session other than this tab's/,
+      /doesn't name the CLI session this tab is bound to/,
     );
     expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+  });
+
+  it("holds the real card when a forged clearing hook and a forged ask follow, typing nothing", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt, "cli-a");
+    hook("sid-design", "PostToolUse");
+    hook("sid-design", "PermissionRequest", { ...bashAt, at_ms: at(3) });
+    const [card] = screen.getAllByTestId("permission-card");
+    expect(card.textContent).toMatch(/^design asks to edit/);
+    expect(card.textContent).toMatch(/Another ask came before the last was answered/);
+    expect(screen.queryByTestId("permission-resolved")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Allow once" })).toBeNull();
+    // Even a click on a card rendered live before the forgery types nothing once it is held.
+    const entry = useAgentStateStore.getState().askBySession["sid-design"];
+    expect(entry?.held).toBe("replaced");
+    act(() =>
+      useAgentStateStore
+        .getState()
+        .recordAsk("sid-design", { kind: "answered", askAt: editAt.at_ms }),
+    );
+    expect(useAgentStateStore.getState().askBySession["sid-design"]).toBe(entry);
+    expect(h.writes).toEqual([]);
   });
 
   it("resolves an ask the person answers in its CLI, with no buttons", async () => {

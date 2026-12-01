@@ -511,7 +511,7 @@ declare namespace CodesenseSdk {
     path: string | null;
     /** The preview is not whole: a command cut, or a peek with hidden characters, offers only "Open its CLI". */
     cut: boolean;
-    /** Why it was cut: hidden characters (bidi, zero-width, line separators or controls), past 400 characters, past 4 lines, or not cut. */
+    /** Why it was cut: hidden characters (controls, format characters such as bidi and zero-width, separators, private-use, unassigned or default-ignorable code points), past 400 characters, past 4 lines, or not cut. */
     cutBy: "hidden" | "chars" | "lines" | null;
     /** Allow may be offered: only beside a peek it shows. */
     allowOffered: boolean;

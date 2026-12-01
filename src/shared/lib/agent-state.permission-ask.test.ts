@@ -8,8 +8,8 @@
  * entry keeps the last cleared ask and what cleared it, for the card's resolved line.
  *
  * An ask that can be a forged hook covering the real prompt is held, answered only in its CLI:
- * one that comes while another is open with nothing between that answered it, and one naming a
- * CLI session other than the one the tab's hooks named.
+ * one that comes while another is open with nothing between that answered it, and, once the tab
+ * is bound to a CLI session, one that names no session or another. Such a hook clears nothing.
  */
 import { describe, expect, it } from "vitest";
 
@@ -131,6 +131,7 @@ describe("the carried permission ask", () => {
     });
     expect(advanceCarriedAsk(named, hook("PermissionRequest", ASK), 20), "names none").toEqual({
       ask: ASK,
+      held: "other-session",
       cliSession: "cli-a",
     });
     expect(advanceCarriedAsk(named, hook("Stop", undefined, "cli-b"), 20), "not relearned").toBe(
@@ -138,21 +139,67 @@ describe("the carried permission ask", () => {
     );
   });
 
-  it("learns a new CLI session only after the person types into its tab", () => {
-    const typed = run(hook("UserPromptSubmit", undefined, "cli-a"), { kind: "input" });
-    expect(typed).toEqual({ cliSession: "cli-a", relearn: true });
-    const cleared = advanceCarriedAsk(typed, hook("UserPromptSubmit", undefined, "cli-b"), 20);
+  it("is not held for naming no session while the tab is bound to none", () => {
+    expect(run(hook("PermissionRequest", ASK))).toEqual({ ask: ASK });
+  });
+
+  it.each<[string, string | undefined]>([
+    ["no session", undefined],
+    ["another session", "cli-b"],
+  ])("is not cleared by a hook naming %s once bound", (_name, other) => {
+    const open = run(hook("PermissionRequest", ASK, "cli-a"));
+    for (const event of ["PostToolUse", "Stop", "UserPromptSubmit"] as const) {
+      expect(advanceCarriedAsk(open, hook(event, undefined, other), 20)).toBe(open);
+    }
+  });
+
+  it("holds the real ask when a forged clearing hook and a forged ask follow it", () => {
+    const forged = { ...ASK, preview: { ...ASK.preview, text: "ls" }, at_ms: 2_000 };
+    for (const other of [undefined, "cli-b"]) {
+      const entry = run(
+        hook("PermissionRequest", ASK, "cli-a"),
+        hook("PostToolUse", undefined, other),
+        hook("PermissionRequest", forged, other),
+      );
+      expect(entry).toEqual({ ask: ASK, held: "replaced", cliSession: "cli-a" });
+      expect(advanceCarriedAsk(entry, { kind: "answered", askAt: ASK.at_ms }, 30)).toBe(entry);
+    }
+  });
+
+  it("learns a new CLI session only after the person types into it once its turn ended", () => {
+    const idle = run(hook("Stop", undefined, "cli-a"));
+    expect(idle).toEqual({ cliSession: "cli-a", idle: true });
+    const typed = advanceCarriedAsk(idle, { kind: "input" }, 20);
+    expect(typed).toEqual({ cliSession: "cli-a", idle: true, relearn: true });
+    const cleared = advanceCarriedAsk(typed, hook("UserPromptSubmit", undefined, "cli-b"), 30);
     expect(cleared).toEqual({ cliSession: "cli-b" });
-    expect(advanceCarriedAsk(cleared, hook("PermissionRequest", ASK, "cli-b"), 30)).toEqual({
+    expect(advanceCarriedAsk(cleared, hook("PermissionRequest", ASK, "cli-b"), 40)).toEqual({
       ask: ASK,
       cliSession: "cli-b",
     });
   });
 
+  it("learns no new CLI session from typing mid-turn, nor from an ask", () => {
+    const busy = run(hook("UserPromptSubmit", undefined, "cli-a"), { kind: "input" });
+    expect(busy).toEqual({ cliSession: "cli-a" });
+    const typed = run(hook("Stop", undefined, "cli-a"), { kind: "input" });
+    expect(advanceCarriedAsk(typed, hook("PermissionRequest", ASK, "cli-b"), 30)).toMatchObject({
+      ask: ASK,
+      held: "other-session",
+      cliSession: "cli-a",
+    });
+  });
+
+  it("stops relearning once its own CLI speaks again", () => {
+    const typed = run(hook("Stop", undefined, "cli-a"), { kind: "input" });
+    const own = advanceCarriedAsk(typed, hook("UserPromptSubmit", undefined, "cli-a"), 30);
+    expect(own).toEqual({ cliSession: "cli-a" });
+    expect(advanceCarriedAsk(own, hook("PreToolUse", undefined, "cli-b"), 40)).toBe(own);
+  });
+
   it("is answered in its CLI by the person's own input there", () => {
     expect(run(...asked(), { kind: "input" })).toEqual({
       cleared: { ask: ASK, by: "input", atMs: 13 },
-      relearn: true,
     });
     expect(run({ kind: "input" }), "a session that never hooked").toBeUndefined();
   });

@@ -23,7 +23,7 @@ const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
 
 const CHOICES = [
   { id: "allow-once", label: "Allow once", keys: "1" },
-  { id: "allow-suggested", label: "Always allow in this project", keys: "2" },
+  { id: "allow-suggested", label: "Always allow Bash(pnpm test:*) in this project", keys: "2" },
   { id: "deny", label: "No, tell it what to do", keys: "\u001b" },
 ];
 const ask = (command: string, atMs: number) => ({
@@ -112,7 +112,7 @@ test("a permission ask is answered from the agent tile's chat card and from its 
   );
   await expect(card.getByRole("button")).toHaveText([
     "Allow once",
-    "Always allow in this project",
+    "Always allow Bash(pnpm test:*) in this project",
     "No, tell it what to do",
     "Open its CLI",
   ]);

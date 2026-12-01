@@ -481,6 +481,7 @@ pub fn permission_ask(
 ) -> PermissionAsk {
     use permission::{line_diff, AskChoice, AskPreview, PreviewKind};
     use serde_json::Value;
+    use std::borrow::Cow;
     let tool = hook.tool_name.unwrap_or_default();
     let input = hook.tool_input;
     let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
@@ -525,9 +526,11 @@ pub fn permission_ask(
     let choices = if tool.is_empty() {
         Vec::new()
     } else {
-        let mut choices = vec![AskChoice { id: "allow-once", label: "Allow once", keys: "1" }];
+        let once = AskChoice { id: "allow-once", label: Cow::Borrowed("Allow once"), keys: "1" };
+        let mut choices = vec![once];
         choices.extend(suggested_choice(hook.permission_suggestions));
-        choices.push(AskChoice { id: "deny", label: "No, tell it what to do", keys: "\u{1b}" });
+        let deny = Cow::Borrowed("No, tell it what to do");
+        choices.push(AskChoice { id: "deny", label: deny, keys: "\u{1b}" });
         choices
     };
     PermissionAsk {
@@ -540,39 +543,83 @@ pub fn permission_ask(
 }
 
 /// The prompt's second option, named for what its `permission_suggestions` grant, or `None`
-/// when they grant nothing or anything [`suggestion_label`] can't name faithfully: then the ask
+/// when they grant nothing or anything [`suggestion_grant`] can't name faithfully: then the ask
 /// is answered with that option only in its CLI.
 fn suggested_choice(suggestions: Option<&serde_json::Value>) -> Option<permission::AskChoice> {
-    let mut label = None;
+    let mut granted: Vec<String> = Vec::new();
+    let mut accept_edits = false;
     for suggestion in suggestions?.as_array()? {
-        let this = suggestion_label(suggestion)?;
-        if label.is_some_and(|l| l != this) {
-            return None;
+        match suggestion_grant(suggestion)? {
+            Grant::Project(parts) => {
+                for part in parts {
+                    if !granted.contains(&part) {
+                        granted.push(part);
+                    }
+                }
+            }
+            Grant::AcceptEdits => accept_edits = true,
         }
-        label = Some(this);
     }
-    Some(permission::AskChoice { id: "allow-suggested", label: label?, keys: "2" })
+    let label = match (accept_edits, granted.is_empty()) {
+        (true, true) => String::from("Allow edits for this session (accept edits)"),
+        (false, false) => format!("Always allow {} in this project", granted.join(", ")),
+        _ => return None,
+    };
+    if label.len() > SUGGESTED_LABEL_MAX {
+        return None;
+    }
+    Some(permission::AskChoice { id: "allow-suggested", label: label.into(), keys: "2" })
+}
+
+/// The longest second option the card names; a longer one is left to the CLI.
+const SUGGESTED_LABEL_MAX: usize = 200;
+
+/// What one suggestion grants: rules or directories that hold in this project from now on, or
+/// accept-edits mode for this session.
+enum Grant {
+    Project(Vec<String>),
+    AcceptEdits,
 }
 
 /// What one suggestion grants, in words that say how far and how long, or `None` for one the
 /// words would misstate. Allow rules and directories saved to the project's settings (shared or
-/// local) hold in this project from now on; accept-edits mode holds for this session. A grant
-/// to the session alone of rules or directories is not named: the captured prompt shows such an
-/// option as one for the project (`permission-menu.json`).
-fn suggestion_label(suggestion: &serde_json::Value) -> Option<&'static str> {
-    let field = |key: &str| suggestion.get(key).and_then(serde_json::Value::as_str);
+/// local) hold in this project, each named as it is saved; accept-edits mode holds for this
+/// session. A grant to the session alone of rules or directories is not named: the captured
+/// prompt shows such an option as one for the project (`permission-menu.json`).
+fn suggestion_grant(suggestion: &serde_json::Value) -> Option<Grant> {
+    use serde_json::Value;
+    let field = |key: &str| suggestion.get(key).and_then(Value::as_str);
+    let list = |key: &str| suggestion.get(key).and_then(Value::as_array).filter(|l| !l.is_empty());
     match (field("type")?, field("destination")?) {
         ("addRules", "projectSettings" | "localSettings") if field("behavior") == Some("allow") => {
-            Some("Always allow in this project")
+            let rules = list("rules")?.iter().map(rule_name);
+            rules.collect::<Option<Vec<_>>>().map(Grant::Project)
         }
         ("addDirectories", "projectSettings" | "localSettings") => {
-            Some("Always allow in this project")
+            let dirs = list("directories")?.iter();
+            let dirs = dirs.map(|d| shown(d.as_str()?).map(|d| format!("access to {d}")));
+            dirs.collect::<Option<Vec<_>>>().map(Grant::Project)
         }
-        ("setMode", "session") if field("mode") == Some("acceptEdits") => {
-            Some("Allow edits for this session (accept edits)")
-        }
+        ("setMode", "session") if field("mode") == Some("acceptEdits") => Some(Grant::AcceptEdits),
         _ => None,
     }
+}
+
+/// A rule as Claude Code saves it: its tool, and in parentheses what of the tool it allows; a
+/// rule with no content allows every call of its tool.
+fn rule_name(rule: &serde_json::Value) -> Option<String> {
+    let tool = shown(rule.get("toolName")?.as_str()?)?;
+    match rule.get("ruleContent").and_then(serde_json::Value::as_str) {
+        Some(content) => Some(format!("{tool}({})", shown(content)?)),
+        None => Some(format!("any {tool} call")),
+    }
+}
+
+/// `text` when a button can show it as it is: non-empty printable ASCII, so no character in it
+/// can read as another or hide.
+fn shown(text: &str) -> Option<&str> {
+    let printable = text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    (printable && !text.is_empty()).then_some(text)
 }
 
 #[cfg(test)]
@@ -604,7 +651,7 @@ mod tests {
     }
 
     fn choices_of(ask: &PermissionAsk) -> Vec<(&str, &str, &str)> {
-        ask.choices.iter().map(|c| (c.id, c.label, c.keys)).collect()
+        ask.choices.iter().map(|c| (c.id, c.label.as_ref(), c.keys)).collect()
     }
 
     /// The captured Bash ask suggests a directory and accept-edits mode for the session, but its
@@ -642,49 +689,77 @@ mod tests {
         );
     }
 
-    /// An allow rule saved to the project's local settings holds in this project from now on.
+    /// An allow rule saved to the project's local settings holds in this project from now on,
+    /// and the choice names the rule.
     #[test]
     fn a_rule_for_local_settings_is_always_allow_in_this_project() {
         let ask = ask_of(PERMISSION_RULES);
         assert_eq!(ask.preview.text, "npm test");
-        assert_eq!(
-            choices_of(&ask)[1],
-            ("allow-suggested", "Always allow in this project", "2")
-        );
+        let named = ("allow-suggested", "Always allow Bash(npm test:*) in this project", "2");
+        assert_eq!(choices_of(&ask)[1], named);
     }
 
-    /// Each suggestion named or not, and a mix of two names is not named.
+    /// Each suggestion named or not, with the rules and directories it saves; a mix of a
+    /// project grant and a session mode is not named.
     #[test]
     fn the_second_option_is_named_only_when_every_suggestion_is() {
         let label = |suggestions: serde_json::Value| {
             let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_BASH).unwrap();
             hook["permission_suggestions"] = suggestions;
             let ask = ask_of_hook(&hook);
-            ask.choices.iter().find(|c| c.keys == "2").map(|c| c.label)
+            ask.choices.iter().find(|c| c.keys == "2").map(|c| c.label.to_string())
         };
-        let project = Some("Always allow in this project");
-        let rule = |behavior: &str, destination: &str| {
+        let named = |text: &str| Some(text.to_owned());
+        let rules = |behavior: &str, destination: &str, rules: serde_json::Value| {
             serde_json::json!({"type": "addRules", "behavior": behavior, "destination": destination,
-                "rules": [{"toolName": "Bash", "ruleContent": "ls:*"}]})
+                "rules": rules})
         };
-        assert_eq!(label(serde_json::json!([rule("allow", "projectSettings")])), project);
-        assert_eq!(label(serde_json::json!([rule("allow", "localSettings")])), project);
+        let ls = serde_json::json!([{"toolName": "Bash", "ruleContent": "ls:*"}]);
+        let rule = |behavior: &str, destination: &str| rules(behavior, destination, ls.clone());
+        let ls_here = named("Always allow Bash(ls:*) in this project");
+        assert_eq!(label(serde_json::json!([rule("allow", "projectSettings")])), ls_here);
+        assert_eq!(label(serde_json::json!([rule("allow", "localSettings")])), ls_here);
         assert_eq!(label(serde_json::json!([rule("allow", "userSettings")])), None, "every project");
         assert_eq!(label(serde_json::json!([rule("allow", "session")])), None, "session rules");
         assert_eq!(label(serde_json::json!([rule("deny", "localSettings")])), None, "not an allow");
+        let local = |list: serde_json::Value| {
+            label(serde_json::json!([rules("allow", "localSettings", list)]))
+        };
+        assert_eq!(
+            local(serde_json::json!([{"toolName": "Bash"}])),
+            named("Always allow any Bash call in this project"),
+            "a whole tool reads apart from a narrow rule"
+        );
+        assert_eq!(
+            local(serde_json::json!([{"toolName": "Bash", "ruleContent": "ls:*"},
+                {"toolName": "Read", "ruleContent": "//w/**"}])),
+            named("Always allow Bash(ls:*), Read(//w/**) in this project")
+        );
+        assert_eq!(local(serde_json::json!([])), None, "no rules");
+        assert_eq!(local(serde_json::json!([{"ruleContent": "ls:*"}])), None, "no tool");
+        let content = |content: &str| {
+            local(serde_json::json!([{"toolName": "Bash", "ruleContent": content}]))
+        };
+        assert_eq!(content(""), None, "empty content");
+        assert_eq!(content("rm \u{202e}x"), None, "a character a button could misread");
+        assert_eq!(content("caf\u{e9}"), None, "not ASCII");
+        assert_eq!(content(&"x".repeat(SUGGESTED_LABEL_MAX)), None, "too long to show");
         let dirs = serde_json::json!({"type": "addDirectories", "destination": "localSettings",
             "directories": ["/w"]});
-        assert_eq!(label(serde_json::json!([dirs.clone()])), project);
+        let w_here = named("Always allow access to /w in this project");
+        assert_eq!(label(serde_json::json!([dirs.clone()])), w_here);
         let accept = serde_json::json!({"type": "setMode", "destination": "session",
             "mode": "acceptEdits"});
         assert_eq!(
             label(serde_json::json!([accept.clone()])),
-            Some("Allow edits for this session (accept edits)")
+            named("Allow edits for this session (accept edits)")
         );
         let bypass = serde_json::json!({"type": "setMode", "destination": "session",
             "mode": "bypassPermissions"});
         assert_eq!(label(serde_json::json!([bypass])), None, "another mode");
-        assert_eq!(label(serde_json::json!([dirs.clone(), rule("allow", "projectSettings")])), project);
+        let both = [dirs.clone(), rule("allow", "projectSettings"), dirs.clone()];
+        let both_here = named("Always allow access to /w, Bash(ls:*) in this project");
+        assert_eq!(label(serde_json::json!(both)), both_here, "each grant named once");
         assert_eq!(label(serde_json::json!([dirs, accept])), None, "two grants in one option");
         assert_eq!(label(serde_json::json!([])), None, "nothing suggested");
         assert_eq!(label(serde_json::Value::Null), None, "no suggestions");

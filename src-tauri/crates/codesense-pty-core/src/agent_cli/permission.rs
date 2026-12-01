@@ -97,7 +97,7 @@ impl AskPreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct AskChoice {
     pub id: &'static str,
-    pub label: &'static str,
+    pub label: std::borrow::Cow<'static, str>,
     pub keys: &'static str,
 }
 

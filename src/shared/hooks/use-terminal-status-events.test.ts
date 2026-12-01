@@ -168,7 +168,6 @@ describe("the ask a PermissionRequest carries", () => {
     notePersonInput("ask-1", "1");
     expect(entry()).toEqual({
       cleared: { ask, by: "input", atMs: expect.any(Number) },
-      relearn: true,
     });
   });
 

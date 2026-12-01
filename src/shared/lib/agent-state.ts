@@ -801,8 +801,8 @@ export function agentRecordDot(rec: SessionAgentRecord | undefined): TerminalAiS
 type AskClearedBy = ClaudeHookEvent | "input" | "here" | "exit";
 
 /** Why an open ask is answered only in its CLI: it came while another was open, with nothing
- *  between that answered it ("replaced"), or it names a CLI session other than the one the tab
- *  knows ("other-session"). Either can be a forged hook covering the real prompt. */
+ *  between that answered it ("replaced"), or it doesn't name the CLI session the tab is bound to
+ *  ("other-session"). Either can be a forged hook covering the real prompt. */
 export type AskHeld = "replaced" | "other-session";
 
 /**
@@ -810,6 +810,9 @@ export type AskHeld = "replaced" | "other-session";
  * from the record because the record is the host's while its activity is authoritative, and the
  * ask comes only on the hook route: so it folds the session's Claude hooks itself, by the same
  * rule that clears the record's approval ({@link hookClearsPermission}).
+ *
+ * Once the tab is bound to a CLI session, only that session's hooks move it: a hook that names no
+ * session or another clears nothing, and its ask opens no live card.
  */
 export interface CarriedAsk {
   /** The open ask, while its approval is open (an `ask_user` over it keeps it). */
@@ -820,8 +823,10 @@ export interface CarriedAsk {
   cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number };
   /** The CLI's own session id, from the first of the tab's hooks to name one. */
   cliSession?: string;
-  /** The person typed into the tab since, so the next hook that names a CLI session is learned
-   *  afresh (a `/clear` or a resume they typed starts a new one). */
+  /** The bound CLI ended its turn, so it waits at its own prompt with no permission prompt. */
+  idle?: true;
+  /** The person typed into the idle CLI since, so the next hook other than an ask that names a
+   *  CLI session binds the tab afresh (a `/clear` or a resume they typed starts a new one). */
   relearn?: true;
 }
 
@@ -835,6 +840,20 @@ export type CarriedAskInput =
   | { kind: "answer-failed"; askAt: number }
   | { kind: "exit" };
 
+/** The hooks after which the CLI waits at its own prompt. */
+const TURN_ENDS: readonly ClaudeHookEvent[] = ["Stop", "StopFailure", "SessionEnd"];
+
+/** `next` with its unset keys dropped, or `prev` itself when that holds the same values. */
+function settled(prev: CarriedAsk | undefined, next: CarriedAsk): CarriedAsk | undefined {
+  const entries = Object.entries(next).filter(([, v]) => v !== undefined);
+  const same =
+    !!prev &&
+    Object.keys(prev).length === entries.length &&
+    entries.every(([k, v]) => prev[k as keyof CarriedAsk] === v);
+  if (same) return prev;
+  return entries.length ? (Object.fromEntries(entries) as CarriedAsk) : undefined;
+}
+
 /** `prev` after `input` at `atMs`; `prev` itself when nothing changes. */
 export function advanceCarriedAsk(
   prev: CarriedAsk | undefined,
@@ -842,51 +861,59 @@ export function advanceCarriedAsk(
   atMs: number,
 ): CarriedAsk | undefined {
   const open = prev?.ask;
-  const bound = prev?.cliSession ? { cliSession: prev.cliSession } : {};
-  const kept = { ...bound, ...(prev?.relearn ? { relearn: true as const } : {}) };
+  const clear = (by: AskClearedBy): CarriedAsk => ({
+    ...prev,
+    ask: undefined,
+    held: undefined,
+    cleared: open && { ask: open, by, atMs },
+  });
   switch (input.kind) {
     case "hook": {
+      const { event } = input;
+      const isAsk = event === "PermissionRequest";
       const named = input.cliSession || undefined;
-      const learns = !!named && (!prev?.cliSession || !!prev.relearn);
-      const known = learns ? { cliSession: named } : bound;
-      const relearn = !learns && prev?.relearn ? { relearn: true as const } : {};
-      if (input.event === "PermissionRequest") {
-        if (!open && !input.ask && !learns) return prev;
-        const held: AskHeld | undefined = open
-          ? "replaced"
-          : named && !learns && named !== prev?.cliSession
-            ? "other-session"
-            : undefined;
-        const cleared = open ? { ask: open, by: input.event, atMs } : prev?.cleared;
-        return {
-          ...(input.ask ? { ask: input.ask, ...(held ? { held } : {}) } : {}),
-          ...(cleared ? { cleared } : {}),
-          ...known,
-          ...relearn,
-        };
+      const bound = prev?.cliSession;
+      const learns = !!named && named !== bound && (!bound || (!!prev?.relearn && !open && !isAsk));
+      if (bound && !learns && named !== bound) {
+        // Not the bound CLI's hook: it clears nothing, and its ask opens no live card. One over
+        // an open ask holds that too, since the card can no longer vouch for what it answers.
+        if (!isAsk || !input.ask) return prev;
+        if (open) return settled(prev, { ...prev, held: "replaced" });
+        return settled(prev, { ...prev, ask: input.ask, held: "other-session" });
       }
-      if (!open || !hookClearsPermission(input.event)) {
-        if (!learns) return prev;
-        const next: CarriedAsk = { ...prev, ...known };
-        delete next.relearn;
-        return next;
+      const binding: CarriedAsk = {
+        cliSession: learns ? named : bound,
+        idle: (learns || bound) && TURN_ENDS.includes(event) ? true : undefined,
+        relearn: undefined,
+      };
+      if (isAsk && (open || input.ask)) {
+        return settled(prev, {
+          ...prev,
+          ...binding,
+          ask: input.ask,
+          held: open && input.ask ? "replaced" : undefined,
+          cleared: open ? { ask: open, by: event, atMs } : prev?.cleared,
+        });
       }
-      return { cleared: { ask: open, by: input.event, atMs }, ...known, ...relearn };
+      const next = open && hookClearsPermission(event) ? clear(event) : { ...prev };
+      return settled(prev, { ...next, ...binding });
     }
     case "input":
       if (!prev) return prev;
-      if (open) return { cleared: { ask: open, by: "input", atMs }, ...bound, relearn: true };
-      return prev.relearn ? prev : { ...prev, relearn: true };
+      return settled(prev, {
+        ...(open ? clear("input") : prev),
+        relearn: prev.idle || prev.relearn ? true : undefined,
+      });
     case "answered":
-      if (open?.at_ms !== input.askAt) return prev;
-      return { cleared: { ask: open, by: "here", atMs }, ...kept };
+      if (open?.at_ms !== input.askAt || prev?.held) return prev;
+      return settled(prev, clear("here"));
     case "answer-failed": {
       const answered = prev?.cleared;
       if (open || answered?.by !== "here" || answered.ask.at_ms !== input.askAt) return prev;
-      return { ask: answered.ask, ...kept };
+      return settled(prev, { ...prev, ask: answered.ask, cleared: undefined });
     }
     case "exit":
       if (!open) return prev;
-      return { cleared: { ask: open, by: "exit", atMs }, ...kept };
+      return settled(prev, clear("exit"));
   }
 }

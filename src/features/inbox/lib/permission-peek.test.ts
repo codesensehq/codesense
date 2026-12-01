@@ -140,6 +140,13 @@ describe("permissionPeek", () => {
     ["an escape", "ls \u001b[2K", "ls [U+001B][2K"],
     ["a delete", "ls\u007f", "ls[U+007F]"],
     ["a C1 control", "ls\u009b2K", "ls[U+009B]2K"],
+    ["a soft hyphen", "rm -rf /tm\u00adp", "rm -rf /tm[U+00AD]p"],
+    ["a variation selector", "cat a\ufe0fb", "cat a[U+FE0F]b"],
+    ["a supplementary variation selector", "cat a\u{e0100}b", "cat a[U+E0100]b"],
+    ["a tag character", "echo hi\u{e0041}\u{e007f}", "echo hi[U+E0041][U+E007F]"],
+    ["a Hangul filler", "rm \u3164 x", "rm [U+3164] x"],
+    ["a halfwidth Hangul filler", "rm \uffa0 x", "rm [U+FFA0] x"],
+    ["a private-use character", "echo \ue000", "echo [U+E000]"],
   ])("escapes %s and offers only Open its CLI", (_name, text, shown) => {
     expect(permissionPeek(command(text))).toEqual({
       kind: "command",
@@ -168,6 +175,32 @@ describe("permissionPeek", () => {
 
   it("cuts a command past 4 lines counting every kind of break", () => {
     expect(permissionPeek(command("a\rb\u2028c\u2029d\ne")).lines).toHaveLength(4);
+  });
+
+  it.each([
+    ["Latin with accents", "echo caf\u00e9 na\u00efve \u00c6r\u00f8"],
+    ["Greek and Cyrillic", "echo \u03b1\u03b2\u03b3 \u041f\u0440\u0438"],
+    ["CJK and Hangul", "echo \u6f22\u5b57 \u304b\u306a \ud55c\uad6d"],
+    ["Arabic and Hebrew", "echo \u0645\u0631\u062d\u0628\u0627 \u05e9\u05dc\u05d5\u05dd"],
+    ["Devanagari", "echo \u0928\u092e\u0938\u094d\u0924\u0947"],
+    ["an emoji", "echo \u{1f680} \u{1f44d}"],
+    ["a flag", "echo \u{1f1f3}\u{1f1f4}"],
+    ["symbols and box drawing", "echo \u2211 \u2264 \u2192 \u250c\u2500\u2510"],
+    ["a no-break space", "echo a\u00a0b"],
+  ])("leaves ordinary text alone: %s", (_name, text) => {
+    expect(permissionPeek(command(text))).toMatchObject({
+      lines: [text],
+      cutBy: null,
+      allowOffered: true,
+    });
+  });
+
+  it("escapes an emoji's variation selector and joiner, offering only Open its CLI", () => {
+    expect(permissionPeek(command("echo \u2764\ufe0f \u{1f468}\u200d\u{1f467}"))).toMatchObject({
+      lines: ["echo \u2764[U+FE0F] \u{1f468}[U+200D]\u{1f467}"],
+      cutBy: "hidden",
+      allowOffered: false,
+    });
   });
 
   it("keeps tabs and newlines as they are", () => {

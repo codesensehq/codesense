@@ -131,7 +131,7 @@ const HELD_NOTE: Readonly<Record<AskHeld, string>> = {
   replaced:
     "Another ask came before the last was answered, so this one is answered only in its CLI.",
   "other-session":
-    "This ask names a CLI session other than this tab's, so it is answered only in its CLI.",
+    "This ask doesn't name the CLI session this tab is bound to, so it is answered only in its CLI.",
 };
 
 /** Why the peek is not whole, when it is cut. */

@@ -306,9 +306,9 @@
   var PEEK_DIFF_LINES = 6;
   var PEEK_COMMAND_LINES = 4;
   var PEEK_COMMAND_CHARS = 400;
-  var PEEK_HIDDEN = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+  var PEEK_HIDDEN = /(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}]/gu;
   var PEEK_BREAK = /\r\n|[\n\r\u2028\u2029]/g;
-  var peekEscape = (line) => line.replace(PEEK_HIDDEN, (c) => `[U+${c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
+  var peekEscape = (line) => line.replace(PEEK_HIDDEN, (c) => `[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0")}]`);
   var peekLines = (text) => {
     const out = [];
     let at = 0;
