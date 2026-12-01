@@ -67,6 +67,8 @@ import {
   revealCollapsedTerminal,
 } from "@/features/viewer/lib/focus-cascade";
 import { flashBlockedNavForWorkspace } from "@/features/viewer/lib/blocked-nav-cue";
+import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinned-edge-store";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
 import {
@@ -87,6 +89,12 @@ import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
+import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
+import {
+  CLOSE_ITEM_ACTION,
+  MOVE_ITEM_TO_MAIN_ACTION,
+  MOVE_ITEM_TO_NEW_WINDOW_ACTION,
+} from "@/shared/windows/move-item";
 
 /**
  * Canonical action registry for every configurable keyboard shortcut +
@@ -212,6 +220,9 @@ export interface ShortcutAction {
   /** The command palette lists the action under this group name while `available` allows it.
    *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
   palette?: string;
+  /** The palette row's text, read as the palette opens, when it names what the action acts on;
+   *  unset, the row reads `label`. */
+  paletteLabel?: () => string;
   /** A slot dashboard's declared command (the dynamic layer). */
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
@@ -224,7 +235,7 @@ export interface ShortcutAction {
    *  (`src/shared/windows/menu-listener.ts`). */
   windowScope?: "focused" | "main";
   /** How a satellite runs this action itself: `done` when it handled it, `forward` to send it
-   *  to `main`. Not called yet. */
+   *  to `main`. Not called by the satellite keyboard yet. */
   satellite?: (ctx: SatelliteRunContext) => "done" | "forward";
   run: () => void;
 }
@@ -248,6 +259,9 @@ export interface DashboardCommandInfo {
   /** In the dashboard's current `commands.register` set. */
   active: boolean;
 }
+
+/** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
+const rightPaneKeyLabel = () => (tileKeysOn() ? "Last-Used Pin's Overlay" : "Toggle Right Pane");
 
 const shortcutActions: readonly ShortcutAction[] = [
   {
@@ -515,8 +529,14 @@ const shortcutActions: readonly ShortcutAction[] = [
   },
   {
     id: "viewer.toggle-right-pane",
-    label: "Toggle Right Pane",
-    menuPath: ["View", "Toggle Right Pane"],
+    // With the tiles flag on, ⌘J opens the last-used pin's overlay; the menu and the shortcuts
+    // list name it for what it does once the flag is read.
+    get label() {
+      return rightPaneKeyLabel();
+    },
+    get menuPath() {
+      return ["View", rightPaneKeyLabel()] as const;
+    },
     defaultKeystroke: "CmdOrCtrl+J",
     scope: "team",
     run: () => {
@@ -525,7 +545,9 @@ const shortcutActions: readonly ShortcutAction[] = [
       // too. `rightPaneOpen` is global; gate only on team presence.
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
-      toggleRightPaneWithFocus(teamKey);
+      void tilesEnabled().then((on) =>
+        on ? openLastPinOverlay() : toggleRightPaneWithFocus(teamKey),
+      );
     },
   },
   {
@@ -779,7 +801,13 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "team",
     // ⌘ only on macOS, like ⌘I: ⌃⇧I reaches a shell as Tab.
     macCmdOnly: true,
-    run: () => revealSlot("right-pane", { surface: "inbox" }),
+    // With the tiles flag on, the Inbox wherever it is: a pin, a tile or the title bar's count.
+    run: () =>
+      void tilesEnabled().then((on) =>
+        on
+          ? openInboxWherever(getActiveWorkspaceContext().teamKey)
+          : revealSlot("right-pane", { surface: "inbox" }),
+      ),
   },
   {
     id: "viewer.toggle-terminal-zoom",
@@ -1372,17 +1400,36 @@ const shortcutActions: readonly ShortcutAction[] = [
     },
   },
   SHOW_MAIN_ACTION,
+  NEXT_WINDOW_ACTION,
+  MOVE_ITEM_TO_NEW_WINDOW_ACTION,
+  MOVE_ITEM_TO_MAIN_ACTION,
+  CLOSE_ITEM_ACTION,
 ];
 
 // Every registry dispatch is an explicit keyboard/menu command, including
 // rebound keys and native accelerators that never emit a document keydown.
-export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => ({
-  ...action,
-  run: () => {
-    beginContextNavigation();
-    action.run();
-  },
-}));
+export const SHORTCUT_ACTIONS: readonly ShortcutAction[] = shortcutActions.map((action) => {
+  // A name that reads the tiles flag (⌘J's) stays a getter, and is not read here: a read at
+  // import would ask for the flag before the app can answer. Only names stay getters: a default
+  // key that is a getter (⌘[ and ⌘]'s) is read once here, as it always was.
+  const named = ["label", "menuPath"] as const;
+  const getters = named.filter((key) => Object.getOwnPropertyDescriptor(action, key)?.get);
+  const values = Object.fromEntries(
+    Object.keys(action)
+      .filter((key) => !(getters as readonly string[]).includes(key))
+      .map((key) => [key, action[key as keyof ShortcutAction]]),
+  );
+  const wrapped = {
+    ...values,
+    run: () => {
+      beginContextNavigation();
+      action.run();
+    },
+  } as ShortcutAction;
+  for (const key of getters)
+    Object.defineProperty(wrapped, key, Object.getOwnPropertyDescriptor(action, key)!);
+  return wrapped;
+});
 
 /** A named keyboard-navigation axis: one dimension of CLI-workspace movement and
  *  the ordered commands that travel along it. */

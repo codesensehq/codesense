@@ -8,9 +8,11 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 /**
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
  * banner, the team nav a named navigation, the tiles the window's main, named for what they show,
- * and the CLI workspace that holds them a named group. F6 visits the regions that show, in order,
- * wrapping at the end, and ⇧F6 goes back; another writer's change to the layout never moves
- * focus. Two tiles pass axe.
+ * the CLI workspace that holds them a named group, and the pinned edge (the window's default pins,
+ * Inbox and Notes) a named complementary region. F6 visits the regions that show, in order, the
+ * pinned edge after the tiles, wrapping at the end, and ⇧F6 goes back; a story workspace's header
+ * is the stop after the nav and before the tiles. Another writer's change to the layout never
+ * moves focus. Two tiles pass axe.
  */
 
 // The agents world's team.
@@ -46,6 +48,8 @@ const focusedRegion = (page: Page) =>
   page.evaluate(() => {
     const active = document.activeElement;
     if (!active || active === document.body) return "none";
+    if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
+    if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
     if (active.closest('[role="main"]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
     if (active.closest('[role="navigation"][aria-label="Team"]')) return "navigation";
@@ -79,6 +83,10 @@ async function openTwoTiles(page: Page) {
   await expect(
     page.locator('[data-tile-host-mount] [data-tile-body][data-tile-shown="true"]'),
   ).toHaveCount(2);
+  // The window's default pins are on screen.
+  await expect(page.getByRole("complementary", { name: "Pinned" }).getByRole("button")).toHaveCount(
+    2,
+  );
 }
 
 test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", async ({ page }) => {
@@ -87,6 +95,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   await expect(page.getByRole("navigation", { name: "Team" })).toBeVisible();
   await expect(page.getByRole("main", { name: /^(Workspace|Group): \S/ })).toHaveCount(1);
   await expect(page.getByRole("group", { name: "CLI workspace" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, times: number) => {
@@ -97,9 +106,46 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     }
     return seen;
   };
-  // From outside every region, F6 starts at the first and wraps after the last.
-  expect(await walk("F6", 5)).toEqual(["banner", "navigation", "main", "cli", "banner"]);
-  expect(await walk("Shift+F6", 4)).toEqual(["cli", "main", "navigation", "banner"]);
+  // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
+  // comes after the tiles.
+  expect(await walk("F6", 6)).toEqual(["banner", "navigation", "main", "pinned", "cli", "banner"]);
+  expect(await walk("Shift+F6", 5)).toEqual(["cli", "pinned", "main", "navigation", "banner"]);
+});
+
+test("a story workspace's header is the F6 stop after the nav and before the tiles @p1", async ({
+  page,
+}) => {
+  await openTwoTiles(page);
+  // Story 431's workspace becomes the team's active workspace, its header showing.
+  await page.evaluate((teamKey) => {
+    const store = window.__stores!.useViewerStore;
+    const id = "story:431";
+    store.setState((s) => ({
+      workspaces: {
+        ...s.workspaces,
+        [teamKey]: [
+          ...(s.workspaces[teamKey] ?? []),
+          { id, kind: "story", storyId: "431", name: "431", cwd: "" } as never,
+        ],
+      },
+      activeWorkspace: { ...s.activeWorkspace, [teamKey]: id },
+    }));
+  }, TEAM_KEY);
+  await expect(page.getByRole("toolbar", { name: "Workspace header" })).toBeVisible();
+
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const seen: string[] = [];
+  for (let i = 0; i < 3; i++) {
+    await page.keyboard.press("F6");
+    seen.push(await focusedRegion(page));
+  }
+  expect(seen).toEqual(["banner", "navigation", "header"]);
+  await page.keyboard.press("F6");
+  expect(await focusedRegion(page)).toBe("main");
+  await page.keyboard.press("Shift+F6");
+  expect(await focusedRegion(page)).toBe("header");
+  await page.keyboard.press("Shift+F6");
+  expect(await focusedRegion(page)).toBe("navigation");
 });
 
 test("another writer's change to the layout never moves focus @p1", async ({ page }) => {

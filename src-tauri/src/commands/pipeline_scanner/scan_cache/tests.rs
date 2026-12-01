@@ -506,6 +506,972 @@ fn a_file_that_changes_during_its_read_is_used_but_not_stored() {
     assert_eq!((hits, inline), (1, 1));
 }
 
+// ----- The walk and the build split: the same tree as the walk it replaced --
+
+/// The split scan compared with the walk it replaced (the oracle), on the same
+/// trees, caches and callers: equal trees or errors, equal counters, and the
+/// same paths looked up in the scan cache.
+mod split {
+    use std::fs;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
+
+    use super::{fresh_cache, is_cached, json, mixed, seams, stamp, write, STORY};
+    use crate::commands::pipeline_scanner::scan_cache::{ScanSession, SharedScanParseCache};
+    use crate::commands::pipeline_scanner::walk_oracle::oracle_walk_dir;
+    use crate::commands::pipeline_scanner::{
+        default_summary_headings, scan_dir, scan_outcome, walk, DerivedPipelineTree,
+        MetadataValidityConfig, PhaseAccum, ScanStats,
+    };
+    use crate::context_repo::caller_scope::CallerScope;
+    use crate::install::frontmatter_cache::FrontmatterCache;
+    use crate::perf_support::shaped_tree::{ShapeMix, ShapedTree};
+
+    /// A configured main doc name, so a dir with an `Epic.md` story takes it
+    /// as its main doc; every other dir falls back to the README names.
+    const MAIN_DOC: &str = "Epic.md";
+
+    type Walker = fn(
+        &Path,
+        String,
+        &str,
+        &[String],
+        Option<&FrontmatterCache>,
+        &ScanStats,
+        &MetadataValidityConfig,
+    ) -> DerivedPipelineTree;
+
+    /// How both sides scan.
+    struct Scan<'a> {
+        fc: Option<&'a FrontmatterCache>,
+        caller: CallerScope,
+        /// A deadline scan (the command's), or a legacy one with none.
+        deadline: bool,
+    }
+
+    /// Each side's own scan cache, warmed by its own scans.
+    struct Sides {
+        oracle: Option<SharedScanParseCache>,
+        split: Option<SharedScanParseCache>,
+    }
+
+    impl Sides {
+        fn uncached() -> Self {
+            Self {
+                oracle: None,
+                split: None,
+            }
+        }
+
+        fn cached() -> Self {
+            Self {
+                oracle: Some(fresh_cache()),
+                split: Some(fresh_cache()),
+            }
+        }
+    }
+
+    /// What one side's scan gave and counted.
+    #[derive(Debug, PartialEq)]
+    struct Counters {
+        hits: usize,
+        inline: usize,
+        stale: usize,
+        misses: usize,
+        missed_paths: Vec<PathBuf>,
+        index_gaps: Vec<PathBuf>,
+        read_failure: Option<String>,
+        /// The paths looked up in the scan cache, sorted.
+        live: Option<Vec<PathBuf>>,
+    }
+
+    fn run(
+        walker: Walker,
+        root: &Path,
+        scan: &Scan,
+        cache: Option<&SharedScanParseCache>,
+        deadline: Option<Instant>,
+    ) -> (Result<DerivedPipelineTree, String>, Counters) {
+        let stats = ScanStats {
+            view: crate::context_repo::inheritance::view_for_content(root),
+            caller: scan.caller.clone(),
+            deadline,
+            scan: cache.map(|cache| ScanSession::new(Arc::clone(cache), true)),
+            ..ScanStats::new()
+        };
+        let tree = walker(
+            root,
+            String::new(),
+            MAIN_DOC,
+            &default_summary_headings(),
+            scan.fc,
+            &stats,
+            &MetadataValidityConfig::default(),
+        );
+        let result = scan_outcome(tree, &stats);
+        let live = stats.scan.as_ref().and_then(|session| {
+            let mut live: Vec<PathBuf> = session.live.as_ref()?.borrow().iter().cloned().collect();
+            live.sort();
+            Some(live)
+        });
+        let counters = Counters {
+            hits: stats.hits(),
+            inline: stats.inline(),
+            stale: stats.stale(),
+            misses: stats.misses(),
+            missed_paths: stats.missed_paths_snapshot(),
+            index_gaps: stats.index_gaps.take(),
+            read_failure: stats.read_failure.take(),
+            live,
+        };
+        (result, counters)
+    }
+
+    /// `a == b`, or a panic naming where they first differ (a whole tree's
+    /// JSON is too long to print).
+    fn assert_same(what: &str, a: &str, b: &str) {
+        if a == b {
+            return;
+        }
+        let at = a
+            .bytes()
+            .zip(b.bytes())
+            .position(|(x, y)| x != y)
+            .unwrap_or(a.len().min(b.len()));
+        let around = |text: &str| {
+            let start = at.saturating_sub(120);
+            let end = (at + 120).min(text.len());
+            String::from_utf8_lossy(&text.as_bytes()[start..end]).into_owned()
+        };
+        panic!(
+            "{what}: the split differs from the oracle at byte {at}\noracle: …{}…\nsplit:  …{}…",
+            around(a),
+            around(b)
+        );
+    }
+
+    /// Scan `root` with the oracle, then with the split, each with its own
+    /// scan cache, and assert they agree. Returns the split's result.
+    fn compare(root: &Path, scan: &Scan, sides: &Sides) -> Result<DerivedPipelineTree, String> {
+        let deadline = scan
+            .deadline
+            .then(|| Instant::now() + Duration::from_secs(600));
+        let (oracle, oracle_counts) =
+            run(oracle_walk_dir, root, scan, sides.oracle.as_ref(), deadline);
+        let (split, split_counts) = run(scan_dir, root, scan, sides.split.as_ref(), deadline);
+        match (&oracle, &split) {
+            (Ok(oracle), Ok(split)) => assert_same("tree", &json(oracle), &json(split)),
+            (oracle, split) => assert_eq!(
+                oracle.as_ref().map(json),
+                split.as_ref().map(json),
+                "the same error"
+            ),
+        }
+        assert_eq!(oracle_counts, split_counts, "the same counters");
+        split
+    }
+
+    /// The comparisons every fixture runs: uncached, legacy and deadline;
+    /// then with both caches cold, warm, and after `edit`.
+    fn compare_runs(root: &Path, fc: &FrontmatterCache, caller: &CallerScope, edit: impl FnOnce()) {
+        for deadline in [false, true] {
+            let scan = Scan {
+                fc: None,
+                caller: caller.clone(),
+                deadline,
+            };
+            compare(root, &scan, &Sides::uncached()).unwrap();
+        }
+        let scan = Scan {
+            fc: Some(fc),
+            caller: caller.clone(),
+            deadline: true,
+        };
+        let sides = Sides::cached();
+        compare(root, &scan, &sides).unwrap();
+        compare(root, &scan, &sides).unwrap();
+        edit();
+        compare(root, &scan, &sides).unwrap();
+    }
+
+    /// A frontmatter cache that indexes `stories` under `team`.
+    fn index(stories: &[PathBuf], team: &str) -> FrontmatterCache {
+        let mut index = FrontmatterCache::new();
+        for story in stories {
+            let entry = FrontmatterCache::prepare_refresh(story, team);
+            let _ = index.commit_refresh(story, entry);
+        }
+        index
+    }
+
+    fn append(path: &Path) {
+        super::append(path, "\nEdited.\n");
+    }
+
+    fn story(id: &str) -> String {
+        format!("{STORY}story_id: {id}\n---\n# {id}\n")
+    }
+
+    /// The hand fixture, as a parent team's content that its child team sees
+    /// only in part.
+    struct Hand {
+        _tmp: tempfile::TempDir,
+        org: PathBuf,
+        content: PathBuf,
+        /// The indexed stories.
+        stories: Vec<PathBuf>,
+    }
+
+    /// Paths, relative to the content, the parent doesn't share with its child.
+    const HIDDEN: [&str; 3] = ["secret/hidden.md", "shared/secret.md", ".meta"];
+
+    fn hand() -> Hand {
+        let tmp = tempfile::tempdir().unwrap();
+        let org = tmp.path().join("org");
+        write(
+            &org.join("org.yml"),
+            "slug: acme/hand\ndisplay_name: Hand\ncreated_at: \"2026-01-01T00:00:00Z\"\n",
+        );
+        write(
+            &org.join("people.yml"),
+            "people:\n  - github_user_id: 1\n    github_username: alice\n",
+        );
+        write(
+            &org.join("teams.yml"),
+            "teams:\n  - name: child\n    parent_team: parent\n  - name: parent\n",
+        );
+        fs::create_dir_all(org.join("child/content")).unwrap();
+        write(
+            &org.join("child/config/sharing.yml"),
+            "share: ['content/**']\n",
+        );
+        write(
+            &org.join("parent/config/sharing.yml"),
+            "share:\n  - content/README.md\n  - content/readme.md\n  - content/epics/**\n  \
+             - content/assets/**\n  - content/pages/**\n  - content/links/**\n  \
+             - content/deep/**\n  - content/shared/shown.md\n",
+        );
+        let content = org.join("parent/content");
+        let mut stories = Vec::new();
+
+        // A README/readme collision, where the FS keeps case: read_dir order
+        // picks the main doc.
+        write(
+            &content.join("README.md"),
+            "# Root\n\n## Purpose\n\nUpper.\n",
+        );
+        if !content.join("readme.md").exists() {
+            write(
+                &content.join("readme.md"),
+                "# root\n\n## Purpose\n\nLower.\n",
+            );
+        }
+        // The root's ordering, hidden from the child with its `.meta`.
+        write(
+            &content.join(".meta/pipeline.json"),
+            r#"{"version":1,"steps":[{"subEpic":"epics"}]}"#,
+        );
+
+        // pipeline.json: valid, config-only and invalid.
+        let epics = content.join("epics");
+        for (dir, ids) in [
+            ("valid", ["V-1", "V-2"]),
+            ("config", ["C-1", "C-2"]),
+            ("invalid", ["I-1", "I-2"]),
+        ] {
+            for (n, id) in ids.iter().enumerate() {
+                let path = epics.join(dir).join(format!("story-{}.md", n + 1));
+                write(&path, &story(id));
+                stories.push(path);
+            }
+        }
+        write(&epics.join("valid/child/story-3.md"), &story("V-3"));
+        write(
+            &epics.join("valid/.meta/pipeline.json"),
+            r#"{"version":1,"steps":[{"storyFile":"story-2.md"},{"parallel":[{"storyFile":"story-1.md"}]},{"subEpic":"child"}]}"#,
+        );
+        write(&epics.join("config/.meta/pipeline.json"), r#"{"lanes":2}"#);
+        write(&epics.join("invalid/.meta/pipeline.json"), "{ not json");
+        // A configured main doc taken from the stories, over a README.
+        write(
+            &epics.join("configured/Epic.md"),
+            &format!("{STORY}story_id: E-1\n---\n# Epic\n\n## Purpose\n\nConfigured.\n"),
+        );
+        write(&epics.join("configured/README.md"), "# Not the main doc\n");
+        write(&epics.join("configured/story-1.md"), &story("E-2"));
+
+        // Supporting docs; a derived render is not one.
+        write(&content.join("assets/board.excalidraw"), "{}");
+        write(&content.join("assets/board.excalidraw.png"), "png");
+        write(&content.join("assets/shot.png"), "png");
+        // `.html` with and without `cs:*` tags.
+        write(
+            &content.join("pages/plain.html"),
+            "<html><head><title>Plain</title></head></html>",
+        );
+        write(
+            &content.join("pages/tagged.html"),
+            "<html><head><meta name=\"cs:type\" content=\"story\">\
+             <meta name=\"cs:status\" content=\"todo\"></head></html>",
+        );
+        // Symlinks, to a file and to a dir, are never listed.
+        write(&content.join("links/real.md"), "# Real\n");
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(
+                epics.join("valid/story-1.md"),
+                content.join("links/story.md"),
+            )
+            .unwrap();
+            std::os::unix::fs::symlink(&epics, content.join("links/epics")).unwrap();
+        }
+        // Dot names are skipped.
+        write(&content.join(".hidden/secret.md"), "# Hidden\n");
+        write(&content.join(".dot.md"), "# Dot\n");
+        // Hidden from the child: a dir and a file in a shown dir.
+        write(&content.join("secret/hidden.md"), "# Hidden\n");
+        write(&content.join("shared/shown.md"), "# Shown\n");
+        write(&content.join("shared/secret.md"), "# Secret\n");
+
+        // 4 deep by 30 wide, written in reverse so `story-10` exists before
+        // `story-2`: stories (half of them indexed), docs and plain files.
+        let mut dir = content.join("deep");
+        for level in 1..=4 {
+            for part in [10, 2] {
+                write(
+                    &dir.join(format!("part-{part}/note.md")),
+                    &format!("# Part {part}\n"),
+                );
+            }
+            dir = dir.join(format!("level-{level}"));
+            for n in (1..=30).rev() {
+                let path = dir.join(format!("story-{n}.md"));
+                match n % 3 {
+                    0 => {
+                        write(&path, &story(&format!("D-{level}-{n}")));
+                        if n % 2 == 0 {
+                            stories.push(path);
+                        }
+                    }
+                    1 => write(&path, &format!("---\ntitle: Doc {n}\n---\n# Doc {n}\n")),
+                    _ => write(&path, &format!("# Plain {n}\n")),
+                }
+            }
+        }
+
+        Hand {
+            _tmp: tmp,
+            org,
+            content,
+            stories,
+        }
+    }
+
+    /// The child team's view of the parent's content.
+    fn child(hand: &Hand) -> CallerScope {
+        CallerScope::Team(crate::context_repo::inheritance::team_view(
+            &hand.org,
+            "acme/hand",
+            "child",
+        ))
+    }
+
+    /// Mode 000 on `path` until dropped; `None` when the path is still
+    /// readable (as under root), so the caller skips that row.
+    #[cfg(unix)]
+    struct Locked(PathBuf, u32);
+
+    #[cfg(unix)]
+    fn lock(path: &Path) -> Option<Locked> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(path).unwrap().permissions().mode();
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        let locked = Locked(path.to_path_buf(), mode);
+        let readable = if path.is_dir() {
+            fs::read_dir(path).is_ok()
+        } else {
+            fs::read(path).is_ok()
+        };
+        (!readable).then_some(locked)
+    }
+
+    /// Mode 0o444 on `dir` until dropped: it lists its names, but each
+    /// entry's `lstat` fails. `None` when `dir/entry` still stats (as under
+    /// root), so the caller skips that row.
+    #[cfg(unix)]
+    fn unsearchable(dir: &Path, entry: &str) -> Option<Locked> {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(dir).unwrap().permissions().mode();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o444)).unwrap();
+        let locked = Locked(dir.to_path_buf(), mode);
+        fs::symlink_metadata(dir.join(entry))
+            .is_err()
+            .then_some(locked)
+    }
+
+    /// The dirs a deadline walk of `root` keeps a walk failure on, each
+    /// listed rather than failed whole.
+    #[cfg(unix)]
+    fn walk_failures(root: &Path) -> Vec<String> {
+        let stats = ScanStats {
+            view: crate::context_repo::inheritance::view_for_content(root),
+            deadline: Some(Instant::now() + Duration::from_secs(600)),
+            ..ScanStats::new()
+        };
+        let mut listing = walk::DirListing::new(root, String::new(), MAIN_DOC);
+        walk::walk(&mut listing, &stats);
+        listing
+            .dirs
+            .iter()
+            .filter(|dir| dir.walk_failure.is_some())
+            .inspect(|dir| assert!(dir.list_error.is_none(), "{} is listed", dir.rel))
+            .map(|dir| dir.rel.clone())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(self.1));
+        }
+    }
+
+    #[test]
+    fn the_split_matches_the_oracle_on_the_mixed_tree() {
+        let m = mixed();
+        let fc = index(&m.stories, "default");
+        let doc = m.own.join("notes/doc-2.md");
+        compare_runs(&m.own, &fc, &CallerScope::Human, || append(&doc));
+    }
+
+    #[test]
+    fn the_split_matches_the_oracle_on_shaped_trees() {
+        let tmp = tempfile::tempdir().unwrap();
+        // The default layout, and the measured one three dirs down.
+        for (root, at, mix) in [
+            ("default", None, ShapeMix::original()),
+            ("deep", Some("a/b/c"), ShapeMix::measured()),
+        ] {
+            let root = tmp.path().join(root);
+            let at = at.map_or_else(|| root.clone(), |at| root.join(at));
+            let mut tree = ShapedTree::write_with(&at, 2_000, &mix, 1).unwrap();
+            // Half the stories indexed: the rest are misses and index gaps.
+            let indexed: Vec<PathBuf> = tree.stories().iter().step_by(2).cloned().collect();
+            let fc = index(&indexed, "default");
+            compare_runs(&root, &fc, &CallerScope::Human, || {
+                tree.edit(1).unwrap();
+            });
+        }
+    }
+
+    #[test]
+    fn the_split_matches_the_oracle_on_the_hand_fixture() {
+        let hand = hand();
+        let fc = index(&hand.stories, "parent");
+        let edited = hand.content.join("epics/valid/story-2.md");
+        compare_runs(&hand.content, &fc, &CallerScope::Human, || append(&edited));
+    }
+
+    #[test]
+    fn the_split_matches_the_oracle_under_admission() {
+        let hand = hand();
+        let fc = index(&hand.stories, "parent");
+        let child = child(&hand);
+        let readme = hand.content.join("README.md");
+        compare_runs(&hand.content, &fc, &child, || append(&readme));
+
+        // The child's view hides what the parent doesn't share; a human's
+        // hides nothing.
+        let scan = |caller: &CallerScope| {
+            let scan = Scan {
+                fc: None,
+                caller: caller.clone(),
+                deadline: true,
+            };
+            compare(&hand.content, &scan, &Sides::uncached()).unwrap()
+        };
+        let (team, human) = (scan(&child), scan(&CallerScope::Human));
+        let (team_json, human_json) = (json(&team), json(&human));
+        for hidden in &HIDDEN[..2] {
+            assert!(human_json.contains(hidden), "a human sees {hidden}");
+            assert!(
+                !team_json.contains(hidden),
+                "the child doesn't see {hidden}"
+            );
+        }
+        assert!(
+            team_json.contains("shared/shown.md"),
+            "the child sees what is shared"
+        );
+        assert!(human.order.is_some(), "a human gets the root's ordering");
+        assert!(
+            team.order.is_none(),
+            "the child doesn't see the root's .meta"
+        );
+    }
+
+    /// An unreadable sub-dir: a legacy scan lists it as an `order_error` node,
+    /// a deadline scan fails as the oracle does.
+    #[cfg(unix)]
+    #[test]
+    fn the_split_matches_the_oracle_on_an_unreadable_dir() {
+        let hand = hand();
+        let locked_dir = hand.content.join("epics/locked");
+        write(&locked_dir.join("story-1.md"), &story("L-1"));
+        let Some(_locked) = lock(&locked_dir) else {
+            return;
+        };
+        for caller in [CallerScope::Human, child(&hand)] {
+            for deadline in [false, true] {
+                let scan = Scan {
+                    fc: None,
+                    caller: caller.clone(),
+                    deadline,
+                };
+                let result = compare(&hand.content, &scan, &Sides::uncached());
+                if deadline {
+                    assert!(result.unwrap_err().starts_with("Failed to read directory:"));
+                } else {
+                    assert!(json(&result.unwrap()).contains("Failed to read directory"));
+                }
+            }
+        }
+    }
+
+    /// A dir that lists but whose entries don't stat: a legacy scan skips
+    /// them, a deadline scan fails on the first, as the oracle does.
+    #[cfg(unix)]
+    #[test]
+    fn the_split_matches_the_oracle_on_an_unsearchable_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        let dir = root.join("u");
+        let entry = dir.join("story-1.md");
+        write(&root.join("story-0.md"), &story("U-0"));
+        write(&entry, &story("U-1"));
+        let Some(_locked) = unsearchable(&dir, "story-1.md") else {
+            return;
+        };
+        assert_eq!(walk_failures(&root), ["u"]);
+        for deadline in [false, true] {
+            let scan = Scan {
+                fc: None,
+                caller: CallerScope::Human,
+                deadline,
+            };
+            let result = compare(&root, &scan, &Sides::uncached());
+            if deadline {
+                let error = result.unwrap_err();
+                let named = format!("Failed to read directory: {}: ", entry.display());
+                assert!(error.starts_with(&named), "{error}");
+            } else {
+                let tree = result.unwrap();
+                let listed = node(&tree, "u");
+                assert!(listed.stories.is_empty() && listed.docs.is_empty());
+                assert!(listed.order_error.is_none(), "listed, not failed");
+                assert_eq!(tree.stories.len(), 1, "the rest is scanned");
+            }
+        }
+    }
+
+    fn nodes(tree: &DerivedPipelineTree) -> Vec<&DerivedPipelineTree> {
+        let mut all = vec![tree];
+        let mut at = 0;
+        while at < all.len() {
+            let next = all[at];
+            all.extend(&next.sub_epics);
+            at += 1;
+        }
+        all
+    }
+
+    fn node<'t>(tree: &'t DerivedPipelineTree, rel: &str) -> &'t DerivedPipelineTree {
+        nodes(tree)
+            .into_iter()
+            .find(|node| node.dir_path == rel)
+            .unwrap_or_else(|| panic!("no node {rel}"))
+    }
+
+    /// The fixtures reach every branch the comparisons rely on, so an empty
+    /// or mis-built fixture can't pass them.
+    #[test]
+    fn fixtures_exercise_every_branch() {
+        let hand = hand();
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: false,
+        };
+        let tree = compare(&hand.content, &scan, &Sides::uncached()).unwrap();
+        let all = nodes(&tree);
+        assert!(tree.main_doc.is_some(), "a main doc");
+        assert!(
+            node(&tree, "epics/configured")
+                .main_doc
+                .as_ref()
+                .is_some_and(|main| main.file_path.ends_with("Epic.md")),
+            "a configured main doc taken from the stories"
+        );
+        assert!(all.iter().any(|n| !n.stories.is_empty()), "a story");
+        assert!(
+            all.iter()
+                .flat_map(|n| &n.docs)
+                .any(|doc| doc.file_name == "board.excalidraw"),
+            "a supporting doc"
+        );
+        assert!(
+            node(&tree, "epics/valid").order.is_some(),
+            "a valid pipeline.json"
+        );
+        let config = node(&tree, "epics/config");
+        assert!(
+            hand.content
+                .join("epics/config/.meta/pipeline.json")
+                .is_file()
+                && config.order.is_none()
+                && config.order_error.is_none(),
+            "a config-only pipeline.json"
+        );
+        assert!(
+            node(&tree, "epics/invalid")
+                .order_error
+                .as_deref()
+                .is_some_and(|error| error.starts_with("Invalid JSON")),
+            "an invalid pipeline.json"
+        );
+        let level = node(&tree, "deep/level-1");
+        assert_eq!(
+            level.stories.len() + level.docs.len(),
+            30,
+            "every file of a wide dir"
+        );
+
+        #[cfg(unix)]
+        {
+            let locked_dir = hand.content.join("epics/locked");
+            write(&locked_dir.join("story-1.md"), &story("L-1"));
+            if let Some(_locked) = lock(&locked_dir) {
+                let tree = compare(&hand.content, &scan, &Sides::uncached()).unwrap();
+                assert!(
+                    node(&tree, "epics/locked")
+                        .order_error
+                        .as_deref()
+                        .is_some_and(|error| error.starts_with("Failed to read directory")),
+                    "an order_error node"
+                );
+            }
+        }
+    }
+    /// The md/html files under `root`, recursively, sorted.
+    fn files_under(root: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files.sort();
+        files
+    }
+
+    /// The files under `root` that `cache` holds a parse of.
+    fn kept(cache: &SharedScanParseCache, root: &Path) -> Vec<PathBuf> {
+        files_under(root)
+            .into_iter()
+            .filter(|path| is_cached(cache, path, stamp(path)))
+            .collect()
+    }
+
+    /// In a deadline scan the first failure in the walk's visit order (depth
+    /// first) is the error, as the oracle reports it; a breadth-first order
+    /// would name `b/shallow.md`. A locked dir fails as the oracle's does.
+    #[cfg(unix)]
+    #[test]
+    fn the_first_failure_in_visit_order_wins() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        let deep = root.join("a/x/deep.md");
+        let shallow = root.join("b/shallow.md");
+        write(&deep, &story("F-1"));
+        write(&shallow, &story("F-2"));
+        write(&root.join("a/first.md"), &story("F-0"));
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: true,
+        };
+        {
+            let (Some(_deep), Some(_shallow)) = (lock(&deep), lock(&shallow)) else {
+                return;
+            };
+            let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
+            assert!(error.contains("a/x/deep.md"), "{error}");
+        }
+
+        let locked = root.join("b/locked");
+        write(&locked.join("story.md"), &story("F-3"));
+        let Some(_locked) = lock(&locked) else {
+            return;
+        };
+        let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
+        assert!(error.starts_with("Failed to read directory:"), "{error}");
+    }
+
+    /// The walk lists breadth first but keeps an unsearchable dir's failure
+    /// for `resolve` to raise in visit order: a content failure before it
+    /// wins, and it wins over a content failure after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_walk_failure_is_raised_in_visit_order() {
+        let scan = |root: &Path| {
+            for deadline in [false, true] {
+                let scan = Scan {
+                    fc: None,
+                    caller: CallerScope::Human,
+                    deadline,
+                };
+                let result = compare(root, &scan, &Sides::uncached());
+                if deadline {
+                    return result.unwrap_err();
+                }
+                result.unwrap();
+            }
+            unreachable!()
+        };
+        let tree = || {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("content");
+            write(&root.join("a/first.md"), &story("F-0"));
+            write(&root.join("a/x/deep.md"), &story("F-1"));
+            write(&root.join("b/shallow.md"), &story("F-2"));
+            (tmp, root)
+        };
+
+        // A content failure in `a`, then an unsearchable `b`.
+        {
+            let (_tmp, root) = tree();
+            let (Some(_first), Some(_b)) = (
+                lock(&root.join("a/first.md")),
+                unsearchable(&root.join("b"), "shallow.md"),
+            ) else {
+                return;
+            };
+            assert_eq!(walk_failures(&root), ["b"]);
+            let error = scan(&root);
+            assert!(error.contains("a/first.md"), "{error}");
+        }
+
+        // An unsearchable `a/x`, then a content failure in `b`.
+        let (_tmp, root) = tree();
+        let deep = root.join("a/x/deep.md");
+        let (Some(_x), Some(_shallow)) = (
+            unsearchable(&root.join("a/x"), "deep.md"),
+            lock(&root.join("b/shallow.md")),
+        ) else {
+            return;
+        };
+        assert_eq!(walk_failures(&root), ["a/x"]);
+        let error = scan(&root);
+        let named = format!("Failed to read directory: {}: ", deep.display());
+        assert!(error.starts_with(&named), "{error}");
+    }
+
+    /// A deadline already past, or a list budget, cuts the walk before any
+    /// read, so nothing is parsed or kept. A read budget k cuts `resolve`
+    /// after exactly the k parses the oracle makes and keeps.
+    #[test]
+    fn a_cut_in_the_walk_keeps_nothing_and_a_cut_in_resolve_keeps_k() {
+        let m = mixed();
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: true,
+        };
+        let timed_out =
+            |result: Result<DerivedPipelineTree, String>| result.unwrap_err().contains("timed out");
+
+        let sides = Sides::cached();
+        let past = Some(Instant::now());
+        let (oracle, oracle_counts) =
+            run(oracle_walk_dir, &m.own, &scan, sides.oracle.as_ref(), past);
+        let (split, split_counts) = run(scan_dir, &m.own, &scan, sides.split.as_ref(), past);
+        assert!(timed_out(oracle) && timed_out(split));
+        assert_eq!(oracle_counts, split_counts);
+        assert_eq!((split_counts.hits, split_counts.inline), (0, 0));
+        assert!(kept(sides.split.as_ref().unwrap(), &m.own).is_empty());
+
+        let cache = fresh_cache();
+        seams::set_list_budget(Some(1));
+        let (cut, counts) = run(scan_dir, &m.own, &scan, Some(&cache), None);
+        seams::set_list_budget(None);
+        assert!(timed_out(cut), "the list budget cut the walk");
+        assert_eq!((counts.hits, counts.inline), (0, 0));
+        assert!(kept(&cache, &m.own).is_empty());
+
+        for k in [1, 5, 9] {
+            let sides = Sides::cached();
+            let deadline = Some(Instant::now() + Duration::from_secs(600));
+            seams::set_read_budget(Some(k));
+            let (oracle, oracle_counts) = run(
+                oracle_walk_dir,
+                &m.own,
+                &scan,
+                sides.oracle.as_ref(),
+                deadline,
+            );
+            let (split, split_counts) =
+                run(scan_dir, &m.own, &scan, sides.split.as_ref(), deadline);
+            seams::set_read_budget(None);
+            assert!(timed_out(oracle) && timed_out(split), "k = {k}");
+            assert_eq!(oracle_counts, split_counts, "k = {k}");
+            assert_eq!(split_counts.inline, k);
+            let oracle_kept = kept(sides.oracle.as_ref().unwrap(), &m.own);
+            assert_eq!(oracle_kept.len(), k, "k = {k}");
+            assert_eq!(oracle_kept, kept(sides.split.as_ref().unwrap(), &m.own));
+        }
+    }
+
+    /// The build pass names no I/O: no file system call, no cache lookup and
+    /// no failure bookkeeping.
+    #[test]
+    fn build_has_no_io() {
+        let build = include_str!("../build.rs");
+        for io in [
+            "std::fs",
+            "fs::",
+            "File",
+            "OpenOptions",
+            "read_dir",
+            "symlink_metadata",
+            ".metadata(",
+            "read_to_string",
+            "canonicalize",
+            "is_file(",
+            "is_dir(",
+            "exists(",
+            "read_path",
+            "entry_is_fresh",
+            "mtime_of",
+            "entry_parse",
+            "main_parse",
+            "record_read_failure",
+            "read_failure",
+        ] {
+            assert!(!build.contains(io), "build.rs names {io}");
+        }
+    }
+
+    /// `dirs` are in breadth-first order, each dir's sub-dirs and files are
+    /// contiguous, and its files are main candidates, then stories, then
+    /// supporting docs. A list budget stops the walk with the rest unlisted.
+    #[test]
+    fn the_listing_is_breadth_first() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        write(&root.join("README.md"), "# Root\n");
+        write(&root.join("story-10.md"), &story("B-10"));
+        write(&root.join("story-2.md"), &story("B-2"));
+        write(&root.join("shot.png"), "png");
+        write(&root.join("board.excalidraw"), "{}");
+        for dir in ["a/c", "a/d", "b/e"] {
+            write(&root.join(dir).join("note.md"), "# Note\n");
+        }
+        let listing = |budget: Option<usize>| {
+            let stats = ScanStats::new();
+            let mut listing = walk::DirListing::new(&root, String::new(), MAIN_DOC);
+            seams::set_list_budget(budget);
+            walk::walk(&mut listing, &stats);
+            seams::set_list_budget(None);
+            listing
+        };
+
+        let whole = listing(None);
+        let rels: Vec<&str> = whole.dirs.iter().map(|dir| dir.rel.as_str()).collect();
+        assert_eq!(rels, ["", "a", "b", "a/c", "a/d", "b/e"]);
+        assert_eq!(whole.listed as usize, whole.dirs.len());
+        let subdirs: Vec<_> = whole.dirs.iter().map(|dir| dir.subdirs.clone()).collect();
+        assert_eq!(subdirs, [1..3, 3..5, 5..6, 6..6, 6..6, 6..6]);
+        let mut next = 0;
+        for dir in &whole.dirs {
+            assert_eq!(dir.files.start, next, "{}: files follow on", dir.rel);
+            next = dir.files.end;
+        }
+        assert_eq!(next as usize, whole.files.len());
+
+        let root_files = &whole.files[whole.dirs[0].files.start as usize..][..5];
+        let names: Vec<_> = root_files
+            .iter()
+            .map(|file| file.path.file_name().unwrap().to_str().unwrap())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "README.md",
+                "story-2.md",
+                "story-10.md",
+                "board.excalidraw",
+                "shot.png"
+            ]
+        );
+        let kinds: Vec<_> = root_files.iter().map(|file| file.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                walk::EntryKind::MainCandidate,
+                walk::EntryKind::Story,
+                walk::EntryKind::Story,
+                walk::EntryKind::Supporting,
+                walk::EntryKind::Supporting,
+            ]
+        );
+        assert_eq!(whole.dirs[0].main, Some(whole.dirs[0].files.start));
+
+        let cut = listing(Some(2));
+        assert_eq!(cut.listed, 2);
+        let rels: Vec<&str> = cut.dirs.iter().map(|dir| dir.rel.as_str()).collect();
+        assert_eq!(rels, ["", "a", "b", "a/c", "a/d"]);
+        for dir in &cut.dirs[2..] {
+            assert!(
+                dir.subdirs.is_empty() && dir.files.is_empty(),
+                "{} is unlisted",
+                dir.rel
+            );
+        }
+    }
+
+    /// With the timing gate on, the scan attributes time to each phase:
+    /// listing, read and parse, and build.
+    #[test]
+    fn every_phase_is_timed_when_the_gate_is_on() {
+        let m = mixed();
+        let stats = ScanStats {
+            phase: Some(PhaseAccum::default()),
+            ..ScanStats::new()
+        };
+        scan_dir(
+            &m.own,
+            String::new(),
+            MAIN_DOC,
+            &default_summary_headings(),
+            None,
+            &stats,
+            &MetadataValidityConfig::default(),
+        );
+        let phase = stats.phase.as_ref().unwrap();
+        assert!(phase.walk_ns.get() > 0, "the listing is timed");
+        assert!(phase.read_parse_ns.get() > 0, "the reads are timed");
+        assert!(phase.build_ns.get() > 0, "the build is timed");
+    }
+}
+
 // ----- AC 5: at scale ---------------------------------------------------
 
 /// The heap bytes of the strings and lists a parsed field set holds, read off

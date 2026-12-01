@@ -45,6 +45,7 @@ use crate::commands::content_engine::DestPrecondition;
 use crate::content_engine::{content_layer_root, is_safe_logical_name, LayerId, ResolverContext};
 use crate::context_repo::scratch_space;
 use crate::domain::{Principal, SourceRepoSlug};
+use crate::groups::rewrite_refs::{moved_end, MovedEnd};
 
 use super::async_helpers::await_blocking;
 use super::paths::codesense_home_dir;
@@ -172,7 +173,73 @@ pub async fn move_content_between_contexts(
         })
         .await?
     };
+    follow_if_moved(
+        &app,
+        &home,
+        Option::as_deref(&active_org),
+        &params,
+        &outcome,
+    )
+    .await;
     Ok(outcome)
+}
+
+/// Makes tiles and window pins follow a move that went through. The command and the MCP tool
+/// both call it after [`move_between_contexts_for`]; a copy or a refused move changes no ref.
+pub(crate) async fn follow_if_moved<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+    outcome: &MoveBetweenContextsOutcome,
+) {
+    if let Some((from, to)) = ends_to_follow(home, active_org, params, outcome) {
+        crate::groups::rewrite_refs::follow_move(app, from, to).await;
+    }
+}
+
+/// The [`moved_ends`] a move's refs follow, once the item is gone from the source; `None` for
+/// any other outcome.
+fn ends_to_follow(
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+    outcome: &MoveBetweenContextsOutcome,
+) -> Option<(MovedEnd, MovedEnd)> {
+    if *outcome != MoveBetweenContextsOutcome::Moved {
+        return None;
+    }
+    moved_ends(home, active_org, params)
+}
+
+/// Where a move's item was and where it went, each in the org its endpoint names, or `None`
+/// when either context has no backing path or names no org (the all-orgs scratch folder).
+fn moved_ends(
+    home: &Path,
+    active_org: Option<&str>,
+    params: &MoveBetweenContextsParams,
+) -> Option<(MovedEnd, MovedEnd)> {
+    let to_logical = Option::unwrap_or(
+        Option::as_deref(&params.to_logical_name),
+        &params.logical_name,
+    );
+    let principal = Principal::from(params.user_id);
+    let from = resolve_endpoint_root(home, params.user_id, active_org, &params.from)?;
+    let to = resolve_endpoint_root(home, params.user_id, active_org, &params.to)?;
+    Some((
+        moved_end(
+            home,
+            &principal,
+            endpoint_org(&params.from, active_org)?,
+            Path::join(&from, &params.logical_name),
+        )?,
+        moved_end(
+            home,
+            &principal,
+            endpoint_org(&params.to, active_org)?,
+            Path::join(&to, to_logical),
+        )?,
+    ))
 }
 
 /// Who is sharing, and today's date: what a file that leaves the scratch space
@@ -960,6 +1027,88 @@ mod tests {
         assert!(!content.join("note.md").exists(), "source loses it");
         let team_root = team_all_root(home, "acme/repo", "default");
         assert_eq!(std::fs::read(team_root.join("note.md")).unwrap(), b"hi");
+    }
+
+    #[test]
+    fn only_a_move_that_went_through_is_followed() {
+        let tmp = tempdir().unwrap();
+        let home = tmp.path();
+        sync_org(home, "acme/other");
+        let team = team_all_root(home, "acme/repo", "default");
+        let other = team_all_root(home, "acme/other", "default");
+        let mut moved = params(
+            team_all("acme/repo", "default"),
+            team_all("acme/other", "default"),
+            "docs/a.md",
+        );
+        moved.to_logical_name = Some("b.md".to_string());
+
+        let ends = ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved)
+            .map(|(from, to)| (from.path, from.org, to.path, to.org));
+        assert_eq!(
+            ends,
+            Some((
+                team.join("docs/a.md"),
+                ORG.to_string(),
+                other.join("b.md"),
+                "acme/other".to_string()
+            ))
+        );
+        for outcome in [
+            MoveBetweenContextsOutcome::Copied,
+            MoveBetweenContextsOutcome::MovedSourceKept {
+                reason: "busy".to_string(),
+            },
+            MoveBetweenContextsOutcome::RejectedTargetExists,
+            MoveBetweenContextsOutcome::RejectedUnbacked,
+        ] {
+            assert_eq!(
+                ends_to_follow(home, Some(ORG), &moved, &outcome),
+                None,
+                "{outcome:?}"
+            );
+        }
+    }
+
+    /// A move names its org from the endpoint it was resolved by, never from the repo's own
+    /// `org.yml`: a repo whose slug names another org rewrites no ref of that org.
+    #[test]
+    fn a_moves_org_is_its_endpoints_never_the_repos_org_yml() {
+        let tmp = tempdir().unwrap();
+        let home = tmp.path();
+        sync_org(home, ORG);
+        sync_org(home, "acme/other");
+        let other_root =
+            crate::context_repo::path_to_org_root(home, &Principal::from(UID), "acme/other")
+                .unwrap();
+        // A member of acme/other points its slug at acme/repo.
+        std::fs::write(
+            other_root.join("org.yml"),
+            format!("slug: {ORG}\ndisplay_name: Test\ncreated_at: \"2026-01-01T00:00:00Z\"\n"),
+        )
+        .unwrap();
+        let mut moved = params(
+            team_all("acme/other", "default"),
+            team_all("acme/other", "default"),
+            "docs/a.md",
+        );
+        moved.to_logical_name = Some("b.md".to_string());
+
+        let (from, to) =
+            ends_to_follow(home, Some(ORG), &moved, &MoveBetweenContextsOutcome::Moved).unwrap();
+        for end in [&from, &to] {
+            let place = crate::groups::rewrite_refs::place_of(end).unwrap();
+            assert_eq!(place.org, "acme/other");
+        }
+        // Named in acme/repo, a path in acme/other's checkout has no place.
+        let repo_root =
+            crate::context_repo::path_to_org_root(home, &Principal::from(UID), ORG).unwrap();
+        let misnamed = MovedEnd {
+            path: from.path.clone(),
+            org: ORG.to_string(),
+            org_root: repo_root,
+        };
+        assert_eq!(crate::groups::rewrite_refs::place_of(&misnamed), None);
     }
 
     #[test]

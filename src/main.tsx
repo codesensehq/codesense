@@ -130,12 +130,14 @@ void initCodesenseHome().finally(
 );
 
 function renderApp(): void {
+  // The one root element every harness and the app mount on.
+  const rootEl = document.getElementById("root") as HTMLElement;
   if (
     import.meta.env.MODE === "mock" &&
     new URLSearchParams(window.location.search).get("harness") === "dock-sources"
   ) {
     void import("./app/mock/dock-source-harness").then(({ DockSourceHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark">
           <DockSourceHarness />
         </ThemeProvider>,
@@ -154,7 +156,7 @@ function renderApp(): void {
         await readPrefsState();
         if (!usePrefsStore.getState().ownedReady)
           throw new Error("Slot harness requires an active local profile");
-        ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+        ReactDOM.createRoot(rootEl).render(
           <ThemeProvider attribute="class" defaultTheme="dark">
             <SlotHarness />
           </ThemeProvider>,
@@ -168,7 +170,7 @@ function renderApp(): void {
     new URLSearchParams(window.location.search).get("harness") === "live-hub"
   ) {
     void import("./app/mock/live-hub-harness").then(({ LiveHubHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark">
           <LiveHubHarness />
         </ThemeProvider>,
@@ -181,7 +183,7 @@ function renderApp(): void {
     new URLSearchParams(window.location.search).get("harness") === "tile-host"
   ) {
     void import("./app/mock/tile-host-harness").then(({ TileHostHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark">
           <TileHostHarness />
         </ThemeProvider>,
@@ -197,7 +199,7 @@ function renderApp(): void {
     new URLSearchParams(window.location.search).get("harness") === "source-diff"
   ) {
     void import("./app/mock/source-diff-harness").then(({ SourceDiffHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
           <SourceDiffHarness />
         </ThemeProvider>,
@@ -212,9 +214,24 @@ function renderApp(): void {
     new URLSearchParams(window.location.search).get("harness") === "progress"
   ) {
     void import("./app/mock/progress-harness").then(({ ProgressHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
           <ProgressHarness />
+        </ThemeProvider>,
+      );
+    });
+    return;
+  }
+  // `dev:mock` only: `?harness=gif-composer` mounts a story chat with the GIF picker on a fake
+  // adapter, in the overlay's box or a tile, at a chosen size.
+  if (
+    import.meta.env.MODE === "mock" &&
+    new URLSearchParams(window.location.search).get("harness") === "gif-composer"
+  ) {
+    void import("./app/mock/gif-composer-harness").then(({ GifComposerHarness }) => {
+      ReactDOM.createRoot(rootEl).render(
+        <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
+          <GifComposerHarness />
         </ThemeProvider>,
       );
     });
@@ -227,7 +244,7 @@ function renderApp(): void {
     new URLSearchParams(window.location.search).get("harness") === "chat-media"
   ) {
     void import("./app/mock/chat-media-harness").then(({ ChatMediaHarness }) => {
-      ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+      ReactDOM.createRoot(rootEl).render(
         <ThemeProvider attribute="class" defaultTheme="dark" enableSystem>
           <ChatMediaHarness />
         </ThemeProvider>,
@@ -250,7 +267,7 @@ function renderApp(): void {
         ]).then(([{ SatelliteProbe }, { startSatelliteRegistry }]) => {
           // The probe shows its own slice; the registry client still reports this window ready.
           startSatelliteRegistry();
-          mountRoot(<SatelliteProbe path={probe} />);
+          mountRoot(rootEl, <SatelliteProbe path={probe} />);
         });
         return;
       }
@@ -260,16 +277,16 @@ function renderApp(): void {
       import("@/shared/windows/satellite-registry"),
     ]).then(([{ SatelliteRoot }, { startSatelliteRegistry }]) => {
       const registry = startSatelliteRegistry();
-      mountRoot(<SatelliteRoot source={registry.source} released={registry.released} />);
+      mountRoot(rootEl, <SatelliteRoot source={registry.source} released={registry.released} />);
     });
     return;
   }
-  void import("./app/App").then(({ default: App }) => mountRoot(<App />));
+  void import("./app/App").then(({ default: App }) => mountRoot(rootEl, <App />));
 }
 
 /** Both roots render inside the same providers. */
-function mountRoot(root: ReactNode): void {
-  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+function mountRoot(rootEl: HTMLElement, root: ReactNode): void {
+  ReactDOM.createRoot(rootEl).render(
     <React.StrictMode>
       <ThemeProvider attribute="class" defaultTheme="system" enableSystem>
         <AppThemeProvider />

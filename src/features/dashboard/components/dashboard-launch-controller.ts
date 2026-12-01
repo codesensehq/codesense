@@ -84,6 +84,7 @@ import {
 } from "@/features/viewer/lib/epic-workspace-opener";
 import { syntheticRepoKey } from "@/shared/lib/build-synthetic-repo";
 import { basename, dirname, join } from "@/shared/lib/path";
+import { isMainWindow } from "@/shared/lib/current-window";
 import { resolveRealRepoPath } from "@/shared/lib/resolve-source-repo-path";
 import { publishReviewOpenPhase } from "./review-open-progress";
 import {
@@ -1567,14 +1568,16 @@ const mountedControllers: DashboardLaunchController[] = [];
  * which gets no launch surface. A doc hands the returned controller to its own
  * bridge calls, so each doc acts for itself while several are live. Unmounting
  * hands the app-wide slot back to the newest doc still mounted (none → `null`,
- * so the verbs fail closed), never clearing a slot another doc holds.
+ * so the verbs fail closed), never clearing a slot another doc holds. A satellite
+ * window registers none.
  */
 export function useRegisterDashboardLaunchController(
   docPath: string | null,
   live: boolean,
 ): DashboardLaunchController | null {
+  // Launching opens workspaces and approves worktree setup in `main`'s stores.
   const controller = useMemo(
-    () => (docPath && live ? makeDashboardLaunchController(docPath) : null),
+    () => (docPath && live && isMainWindow() ? makeDashboardLaunchController(docPath) : null),
     [docPath, live],
   );
   useEffect(() => {

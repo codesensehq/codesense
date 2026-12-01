@@ -11,10 +11,11 @@
 //!   a fresh cache from it as a relaunched app does, then times the first scan
 //!   on it. Its runs add the load, the write's snapshot and write, and the
 //!   file's size.
-//! - **File view.** `first_paint` mirrors the live hub's view reset: the root's
-//!   rows, each child folder's rows, then one whole-repo git status. Per-folder
-//!   listings time a folder's rows and its git status both whole and scoped to
-//!   the folder.
+//! - **File view.** `first_paint` runs the live hub's open path through its
+//!   bench seam: the paint (the root's entries), the fill (each child folder's
+//!   entries and one status scoped to the root) and, on a tree the harness
+//!   owns, edits to one listed file. Per-folder listings time a folder's rows
+//!   and its git status both whole and scoped to the folder.
 //! - **Equality.** The cached scan's tree must equal an uncached scan's, JSON
 //!   for JSON. It is checked once per tree, outside the timed region.
 //!
@@ -26,7 +27,6 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use serde_json::Value;
 
 use super::shaped_tree::{ShapeMix, ShapedTree};
 use crate::commands::file_surface::{self, ContentAccess};
@@ -35,6 +35,7 @@ use crate::commands::pipeline_scanner::{
 };
 use crate::context_repo::caller_scope::CallerScope;
 use crate::install::frontmatter_cache::FrontmatterCache;
+use crate::live_hub::files::bench;
 
 /// The app's scan deadline.
 const APP_DEADLINE: Duration = Duration::from_secs(10);
@@ -192,14 +193,23 @@ pub struct HtmlReport {
     pub folders: Vec<FolderReport>,
 }
 
+/// The hub's open path on the root: the first paint, the fill that completes it and one edit.
 #[derive(Debug, Serialize)]
 pub struct FirstPaint {
-    pub cold_ms: f64,
+    /// The cold first paint: the root's entries, one sample.
+    pub paint_ms: f64,
     pub warm_p50_ms: f64,
     pub warm_p95_ms: f64,
-    /// Rows the root and its child folders list.
+    /// The cold paint's fill: each child folder's entries and the scoped status.
+    pub fill_ms: f64,
+    /// p50 of one edit to a file the settled view lists, through the hub's update, on a tree
+    /// the harness may write: the generated tree or the `--mutate-copy` copy. `None` on a
+    /// read-only `--root` run. The copy has no `.git`, so its edits run no git status:
+    /// the edit-latency target reads the generated tree's number.
+    pub edit_ms: Option<f64>,
+    /// Rows the settled view holds: the root's and its child folders'.
     pub rows: usize,
-    /// md/html files whose head the listings open.
+    /// md/html files whose head the cold paint and its fill open.
     pub files_read: usize,
 }
 
@@ -279,7 +289,7 @@ fn measure_generated(
     let mut folders = vec![String::new()];
     folders.extend(mix.wide_folder().map(str::to_owned));
     folders.push(mix.review_folders()[0].to_owned());
-    let html = measure_html(tree.root(), &folders, runs)?;
+    let html = measure_html(tree.root(), &folders, runs, Some(tree.root()))?;
     if html.dirty != dirtied {
         return Err(format!(
             "git reports {} dirty paths, not {dirtied}",
@@ -306,27 +316,28 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
     let work = work_dir(args)?;
     let cache_dir = work.path().join("scan-cache");
 
-    let classic = match &args.mutate_copy {
+    let (classic, copy) = match &args.mutate_copy {
         None => {
             let mut tree = ShapedTree::from_parts(root.clone(), stories, docs, args.seed);
-            classic_scenarios(
+            let classic = classic_scenarios(
                 &mut tree,
                 &index,
                 args.runs,
                 false,
                 APP_DEADLINE,
                 &cache_dir,
-            )?
+            )?;
+            (classic, None)
         }
         Some(copy) => {
             let copy = prepare_copy(&root, copy)?;
             let (stories, docs) = classify(&copy);
             let index = index_of(&stories);
-            let mut tree = ShapedTree::from_parts(copy, stories, docs, args.seed);
+            let mut tree = ShapedTree::from_parts(copy.clone(), stories, docs, args.seed);
             let classic =
                 classic_scenarios(&mut tree, &index, args.runs, true, APP_DEADLINE, &cache_dir)?;
             assert_cache_matches_uncached(tree.root(), &index)?;
-            classic
+            (classic, Some(copy))
         }
     };
     if args.mutate_copy.is_none() {
@@ -337,7 +348,8 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
     by_size.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let mut folders = vec![String::new()];
     folders.extend(by_size.into_iter().take(2).map(|(folder, _)| folder));
-    let html = measure_html(&root, &folders, args.runs)?;
+    // The root is read only: the edits run on the copy, or not at all.
+    let html = measure_html(&root, &folders, args.runs, copy.as_deref())?;
     Ok(TreeReport {
         source: "root",
         files: story_count + doc_count,
@@ -528,8 +540,14 @@ fn commit_and_dirty(tree: &ShapedTree, wide: Option<&str>) -> Result<usize, Stri
     Ok(dirty.len())
 }
 
-/// The file view on `root`: the first paint and each of `folders`.
-fn measure_html(root: &Path, folders: &[String], runs: usize) -> Result<HtmlReport, String> {
+/// The file view on `root`: the first paint and each of `folders`, then the
+/// edits on `edit_tree`, a tree the harness may write.
+fn measure_html(
+    root: &Path,
+    folders: &[String],
+    runs: usize,
+    edit_tree: Option<&Path>,
+) -> Result<HtmlReport, String> {
     // Canonical, so a symlinked root (a macOS `/var` temp dir) still gives the
     // scoped status a pathspec inside git's work tree.
     let root = root
@@ -538,24 +556,20 @@ fn measure_html(root: &Path, folders: &[String], runs: usize) -> Result<HtmlRepo
     let access = ContentAccess::new(root.clone(), None, CallerScope::Human);
     let dirty = ContentAccess::git_tints(&access, None).len();
 
-    let start = Instant::now();
-    let (rows, files_read) = first_paint(&access)?;
-    let cold_ms = ms(start.elapsed());
-    let warm: Vec<f64> = (0..runs)
-        .map(|_| {
-            let start = Instant::now();
-            first_paint(&access).map(|_| ms(start.elapsed()))
-        })
-        .collect::<Result<_, _>>()?;
+    let mut first_paint = first_paint(&access, runs)?;
 
     let mut reports = Vec::with_capacity(folders.len());
     for folder in folders {
         let absolute = root.join(folder);
-        let (rows, list) = time_runs(runs, || {
+        let listed = || {
             access
                 .untinted_rows(Some(folder.as_str()))
                 .map_err(|error| format!("listing {folder:?}: {error}"))
-        })?;
+        };
+        file_surface::ROW_READS.take();
+        listed()?;
+        let files_read = file_surface::ROW_READS.take();
+        let (rows, list) = time_runs(runs, listed)?;
         let (whole_tints, whole) = time_runs(runs, || Ok(ContentAccess::git_tints(&access, None)))?;
         let (scoped_tints, scoped) = time_runs(runs, || {
             Ok(ContentAccess::git_tints(&access, Some(&absolute)))
@@ -574,63 +588,93 @@ fn measure_html(root: &Path, folders: &[String], runs: usize) -> Result<HtmlRepo
         reports.push(FolderReport {
             folder: folder.clone(),
             rows: rows.len(),
-            files_read: listing_reads(&absolute),
+            files_read,
             list_p50_ms: percentile(&list, 50),
             list_p95_ms: percentile(&list, 95),
             whole: tint_call(None, whole_tints.len(), &whole),
             scoped: tint_call(pathspec, scoped_tints.len(), &scoped),
         });
     }
+    if let Some(tree) = edit_tree {
+        first_paint.edit_ms = Some(edit_ms(tree, runs)?);
+    }
     Ok(HtmlReport {
         dirty,
-        first_paint: FirstPaint {
-            cold_ms,
-            warm_p50_ms: percentile(&warm, 50),
-            warm_p95_ms: percentile(&warm, 95),
-            rows,
-            files_read,
-        },
+        first_paint,
         folders: reports,
     })
 }
 
-/// The view reset's open path: the root's rows, each child folder's rows, then
-/// one git status tinting them all. Returns the rows and the files read.
-fn first_paint(access: &ContentAccess) -> Result<(usize, usize), String> {
-    let mut root_rows = access.untinted_rows(Some(""))?;
-    let mut folder_rows: Vec<Vec<Value>> = root_rows
-        .iter()
-        .filter(|row| file_surface::is_folder(row))
-        .filter_map(|row| row["relativePath"].as_str())
-        .map(|folder| access.untinted_rows(Some(folder)).unwrap_or_default())
+/// The hub's open path on the root, timed: a cold paint and its fill, then
+/// `runs` warm paints. `edit_ms` is left for [`edit_ms`].
+fn first_paint(access: &ContentAccess, runs: usize) -> Result<FirstPaint, String> {
+    file_surface::ROW_READS.take();
+    let start = Instant::now();
+    let mut view = bench::paint(access);
+    let paint_ms = ms(start.elapsed());
+    let start = Instant::now();
+    bench::fill(&mut view);
+    let fill_ms = ms(start.elapsed());
+    let files_read = file_surface::ROW_READS.take();
+    let warm: Vec<f64> = (0..runs)
+        .map(|_| {
+            let start = Instant::now();
+            bench::paint(access);
+            ms(start.elapsed())
+        })
         .collect();
-    file_surface::apply_tints(
-        &ContentAccess::git_tints(access, None),
-        root_rows.iter_mut().chain(folder_rows.iter_mut().flatten()),
-    );
-    let rows = root_rows.len() + folder_rows.iter().map(Vec::len).sum::<usize>();
-    let mut files_read = listing_reads(&access.own);
-    for row in root_rows.iter().filter(|row| file_surface::is_folder(row)) {
-        if let Some(folder) = row["relativePath"].as_str() {
-            files_read += listing_reads(&access.own.join(folder));
-        }
-    }
-    Ok((rows, files_read))
+    Ok(FirstPaint {
+        paint_ms,
+        warm_p50_ms: percentile(&warm, 50),
+        warm_p95_ms: percentile(&warm, 95),
+        fill_ms,
+        edit_ms: None,
+        rows: view.rows(),
+        files_read,
+    })
 }
 
-/// The files a listing of `dir` opens: the md/html files in it, and in each of
-/// its folders (a symlinked one too, as the listing follows it) for that
-/// folder's summary.
-fn listing_reads(dir: &Path) -> usize {
-    let children = children(dir, Walk::Listing);
-    children.files.len()
-        + children
-            .folders
-            .iter()
-            .chain(&children.linked_folders)
-            .map(|folder| self::children(folder, Walk::Listing).files.len())
-            .sum::<usize>()
+/// The p50 of `runs` edits to one file the settled view on `tree` lists, each
+/// timed through the hub's update. With no such file, a probe at the root
+/// stands in and is removed after.
+fn edit_ms(tree: &Path, runs: usize) -> Result<f64, String> {
+    let tree = tree
+        .canonicalize()
+        .map_err(|error| format!("{}: {error}", tree.display()))?;
+    let access = ContentAccess::new(tree.clone(), None, CallerScope::Human);
+    let mut view = bench::paint(&access);
+    bench::fill(&mut view);
+    let (path, probe) = match bench::a_listed_file(&view) {
+        Some(path) => (path, false),
+        None => {
+            let path = tree.join(EDIT_PROBE);
+            fs::write(&path, "# Probe\n").map_err(|error| error.to_string())?;
+            view = bench::paint(&access);
+            bench::fill(&mut view);
+            (path, true)
+        }
+    };
+    let mut edits = Vec::with_capacity(runs);
+    let mut timed = || -> Result<(), String> {
+        for run in 0..runs {
+            let mut text = fs::read(&path).map_err(|error| error.to_string())?;
+            text.extend_from_slice(format!("\nEdit {run}.\n").as_bytes());
+            fs::write(&path, text).map_err(|error| error.to_string())?;
+            let start = Instant::now();
+            bench::edit(&mut view, &path)?;
+            edits.push(ms(start.elapsed()));
+        }
+        Ok(())
+    };
+    let result = timed();
+    if probe {
+        fs::remove_file(&path).map_err(|error| error.to_string())?;
+    }
+    result.map(|()| percentile(&edits, 50))
 }
+
+/// The file [`edit_ms`] writes at a tree's root when the view lists no file.
+const EDIT_PROBE: &str = "edit-probe.md";
 
 /// Whose rules pick a dir's entries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -653,7 +697,7 @@ struct Children {
     linked_folders: Vec<PathBuf>,
 }
 
-fn children(dir: &Path, walk: Walk) -> Children {
+fn list_children(dir: &Path, walk: Walk) -> Children {
     let mut children = Children::default();
     let Ok(entries) = fs::read_dir(dir) else {
         return children;
@@ -691,14 +735,14 @@ fn is_pipeline_file(path: &Path) -> bool {
 
 /// Visit each dir under `root` that `walk` reaches, `root` first, with its
 /// children. Symlinked folders are never walked into.
-fn walk(
+fn walk_dirs(
     root: &Path,
     walk: Walk,
     mut visit: impl FnMut(&Path, &Children) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut dirs = vec![root.to_path_buf()];
     while let Some(dir) = dirs.pop() {
-        let children = children(&dir, walk);
+        let children = list_children(&dir, walk);
         visit(&dir, &children)?;
         dirs.extend(children.folders);
     }
@@ -708,7 +752,7 @@ fn walk(
 /// Every md/html file under `root` that `walk` reaches.
 fn pipeline_files(root: &Path, walk: Walk) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    let _ = self::walk(root, walk, |_, children| {
+    let _ = walk_dirs(root, walk, |_, children| {
         found.extend(children.files.iter().cloned());
         Ok(())
     });
@@ -728,7 +772,7 @@ fn classify(root: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
 /// child count.
 fn folder_sizes(root: &Path) -> Vec<(String, usize)> {
     let mut sizes = Vec::new();
-    let _ = walk(root, Walk::Listing, |dir, children| {
+    let _ = walk_dirs(root, Walk::Listing, |dir, children| {
         if let Ok(relative) = dir.strip_prefix(root) {
             if !relative.as_os_str().is_empty() {
                 sizes.push((
@@ -764,7 +808,7 @@ fn prepare_copy(root: &Path, copy: &Path) -> Result<PathBuf, String> {
     if fs::read_dir(&copy).map_err(error)?.next().is_some() {
         return Err(format!("--mutate-copy {} is not empty", copy.display()));
     }
-    walk(root, Walk::Scan, |_, children| {
+    walk_dirs(root, Walk::Scan, |_, children| {
         for file in &children.files {
             let relative = file.strip_prefix(root).map_err(|e| e.to_string())?;
             let target = copy.join(relative);
@@ -903,11 +947,15 @@ impl Report {
             }
             let paint = &tree.html.first_paint;
             out.push_str(&format!(
-                "file view first paint: cold {:.1} ms, warm p50 {:.1} / p95 {:.1} ms, {} rows, \
-                 {} files read; {} dirty\n",
-                paint.cold_ms,
+                "file view first paint: cold {:.1} ms, warm p50 {:.1} / p95 {:.1} ms, fill {:.1} \
+                 ms, edit p50 {}, {} rows, {} files read; {} dirty\n",
+                paint.paint_ms,
                 paint.warm_p50_ms,
                 paint.warm_p95_ms,
+                paint.fill_ms,
+                paint
+                    .edit_ms
+                    .map_or_else(|| "n/a".to_owned(), |edit| format!("{edit:.1} ms")),
                 paint.rows,
                 paint.files_read,
                 tree.html.dirty

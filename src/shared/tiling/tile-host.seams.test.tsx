@@ -66,10 +66,11 @@ interface Props {
   gate?: TileOwnerGate;
   shown?: WindowShownSource;
   pins?: ReadonlySet<string>;
+  overlay?: string | null;
   tabs?: ReadonlyMap<string, CellTabs>;
 }
 
-function mount({ node, gate, shown, pins, tabs }: Props) {
+function mount({ node, gate, shown, pins, overlay, tabs }: Props) {
   const handle = createRef<TileHostHandle>();
   const view = render(
     <TileHost
@@ -80,6 +81,7 @@ function mount({ node, gate, shown, pins, tabs }: Props) {
       ownerGate={gate}
       windowShown={shown}
       pins={pins}
+      overlay={overlay}
       cellTabs={tabs}
       handleRef={handle}
       renderProbe={counts.probe}
@@ -142,11 +144,32 @@ describe("isBodyVisible", () => {
     expect(host.isBodyVisible("b")).toBe(true);
   });
 
-  it("is false for a background tab, a tile outside the tree and a pin", () => {
-    const { host } = mount({ node: row("a", "p"), tabs, pins: new Set(["p"]) });
+  it("is false for a background tab, a tile outside the tree and a pin with no overlay open", () => {
+    const { host } = mount({ node: row("a"), tabs, pins: new Set(["p"]) });
     expect(host.isBodyVisible("a2")).toBe(false);
     expect(host.isBodyVisible("elsewhere")).toBe(false);
     expect(host.isBodyVisible("p")).toBe(false);
+  });
+
+  it("is true for a pin placed in the tree too, as its tile shows it", () => {
+    const { host } = mount({ node: row("a", "p"), tabs, pins: new Set(["p"]) });
+    expect(host.isBodyVisible("p")).toBe(true);
+  });
+
+  it("is true for the pin whose overlay is open, and for no other pin", () => {
+    const pins = new Set(["p", "q"]);
+    const { host } = mount({ node: row("a"), pins, overlay: "p" });
+    expect(host.isBodyVisible("p")).toBe(true);
+    expect(host.isBodyVisible("q")).toBe(false);
+    const body = document.querySelector<HTMLElement>('[data-tile-body="p"]')!;
+    expect(body.dataset.tileShown).toBe("true");
+    expect(body.style.visibility).toBe("visible");
+  });
+
+  it("opens no overlay for a key that is not a pin", () => {
+    const { host } = mount({ node: row("a"), overlay: "x" });
+    expect(host.isBodyVisible("x")).toBe(false);
+    expect(document.querySelector("[data-tile-overlay-slot]")).toBeNull();
   });
 
   it("is false while the app hides the window, and true for a minimized (shown) one", () => {

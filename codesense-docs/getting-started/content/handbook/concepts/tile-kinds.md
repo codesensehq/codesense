@@ -69,12 +69,26 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 - **Rename.** <kbd>F2</kbd> renames the selected shell or agent tab in place.
 - **New tab.** <kbd>⌥⇧⌘N</kbd> opens the focused tile's + New tab menu.
 - **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
-- **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
+- **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles, the [pinned edge](pinned-edge.md) and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
 - **Dialogs.** While a dialog is open over the tiles, they take no focus or clicks and leave the accessibility tree. When it closes, focus goes back to where it was in them.
 
 ## A tile keeps its place
 
 A tile's content stays where it opened. It keeps the team and org it opened in when you switch teams or orgs, and a switch never reloads it.
+
+## One window at a time
+
+A workspace or group shows in one window at a time, and a tile's content runs in one window at a time. CodeSense keeps track of which window shows each one; neither is copied into a second window.
+
+## What happens when you rename or move
+
+With the tiles preview on, a tile follows what it shows when you rename or move it in CodeSense:
+
+- **A file or folder.** Renaming or moving a team's file or folder in the file list, from an agent, or to another team or context repo, updates every tile and tab that shows it or anything in that folder, in every layout of the context repo it left and the one it moved to. Closed tiles you can still reopen follow too.
+- **A team.** Renaming a team updates the tiles of its agents, its files and its team dashboards to the new name. The agents stay that team's.
+- **Window pins.** A window's pinned tiles follow the same way.
+
+Story pages, diffs, Notes, the Inbox, workspaces and terminals don't name a file or a team, so a rename leaves them as they are, as it does tiles from other teams. If a file moves without CodeSense seeing it, for example in a sync, its tile is kept where it was. Nothing is closed for you.
 
 ## What a dashboard tile may do
 

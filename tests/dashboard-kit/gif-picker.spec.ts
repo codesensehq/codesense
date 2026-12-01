@@ -116,6 +116,26 @@ test("consent first: no search before Allow, then one search per pause", async (
   ]);
 });
 
+test("the clear button is a 24 px target, and showing it neither grows nor overflows the search row", async ({
+  page,
+}) => {
+  await open(page);
+  const row = page.locator(".gp-search");
+  const before = await row.boundingBox();
+  await page.locator(".gp-input").pressSequentially("ship", { delay: 20 });
+  const clear = page.locator(".gp-clear");
+  await expect(clear).toBeVisible();
+  const box = await clear.boundingBox();
+  expect(box!.width).toBeGreaterThanOrEqual(24);
+  expect(box!.height).toBeGreaterThanOrEqual(24);
+  const after = await row.boundingBox();
+  expect(after).toEqual(before);
+  expect(box!.y).toBeGreaterThanOrEqual(after!.y);
+  expect(box!.y + box!.height).toBeLessThanOrEqual(after!.y + after!.height);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(after!.x + after!.width);
+  expect(await row.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+});
+
 test("ten cover-cropped stills in three columns draw under the data:-only image policy", async ({
   page,
 }) => {

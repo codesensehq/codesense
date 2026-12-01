@@ -9,7 +9,8 @@
 import { useEffect } from "react";
 
 import { logger } from "@/shared/lib/logger";
-import { NAV_MENU_ITEMS } from "@/shared/lib/shortcuts/registry";
+import { readTileKeysFlag, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { rebuildMenu, type NavMenuEntry, type PanelMenuEntry } from "@/tauri/commands";
@@ -42,8 +43,10 @@ function listedPanels(): PanelDefinition[] {
 }
 
 /** Build the checkable Panels entries from the registry + the layout, so the
- *  check marks reflect the pane the user is looking at. */
+ *  check marks reflect the pane the user is looking at. None with the tiles flag on: the pinned
+ *  edge takes the right pane's place, so the menu has no Panels submenu. */
 export function buildPanelMenuEntries(): PanelMenuEntry[] {
+  if (tileKeysOn()) return [];
   const layout = useViewerStore.getState().rightPaneLayout;
   return listedPanels().map((p) => ({
     id: p.id,
@@ -64,15 +67,31 @@ export function buildNavMenuEntries(): NavMenuEntry[] {
   }));
 }
 
-/** Rebuild the native menu with the current shortcut overrides + panels + nav.
+/** The native menu items whose name follows app state, each pushed with the registry's name for
+ *  it now: ⌘J's reads "Last-Used Pin's Overlay" with the tiles flag on. */
+const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane"];
+
+/** Each {@link NAMED_MENU_ITEMS} id's name in the registry, for the native menu. */
+export function buildMenuLabels(): Record<string, string> {
+  return Object.fromEntries(
+    SHORTCUT_ACTIONS.filter((action) => NAMED_MENU_ITEMS.includes(action.id)).map((action) => [
+      action.id,
+      action.label,
+    ]),
+  );
+}
+
+/** Rebuild the native menu with the current shortcut overrides + panels + nav + names.
  *  The single caller of the raw command — the shortcut rebind path, the
  *  panel-sync hook, and the nav section all route through here so none wipes the
  *  others' items. */
 export function rebuildNativeMenu(): void {
   const overrides = useShortcutsStore.getState().shortcuts;
-  rebuildMenu(overrides, buildPanelMenuEntries(), buildNavMenuEntries()).catch((e) => {
-    logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
-  });
+  rebuildMenu(overrides, buildPanelMenuEntries(), buildNavMenuEntries(), buildMenuLabels()).catch(
+    (e) => {
+      logger.warn("panel-menu", `rebuildNativeMenu failed — ${e}`);
+    },
+  );
 }
 
 /** Handle a `menu:action` whose id is a panel toggle. Returns false if the id
@@ -121,6 +140,12 @@ export function useRightPaneMenuSync(): void {
     }
     let sig = menuMembershipSignature();
     rebuildNativeMenu();
+    // ⌘J's name and the Panels submenu follow the tiles flag, read once at boot: rebuild once
+    // it is read as on.
+    let live = true;
+    void readTileKeysFlag().then((on) => {
+      if (on && live) rebuildNativeMenu();
+    });
     const onChange = () => {
       const next = menuMembershipSignature();
       if (next !== sig) {
@@ -131,6 +156,7 @@ export function useRightPaneMenuSync(): void {
     const unsubRegistry = usePanelRegistry.subscribe(onChange);
     const unsubViewer = useViewerStore.subscribe(onChange);
     return () => {
+      live = false;
       unsubRegistry();
       unsubViewer();
     };

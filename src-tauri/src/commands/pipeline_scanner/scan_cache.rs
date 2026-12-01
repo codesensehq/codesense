@@ -241,8 +241,9 @@ pub(super) mod last_counts {
     }
 }
 
-/// Test-only seams: a deadline that fires after a number of reads, a hook
-/// between a read and its re-stat, and the counts of the last scan.
+/// Test-only seams: a deadline that fires after a number of reads or listed
+/// dirs, a hook between a read and its re-stat, and the counts of the last
+/// scan.
 #[cfg(test)]
 pub(super) mod seams {
     use std::cell::{Cell, RefCell};
@@ -254,6 +255,8 @@ pub(super) mod seams {
 
     thread_local! {
         static READ_BUDGET: Cell<Option<usize>> = const { Cell::new(None) };
+        /// The budget, and the dirs listed since it was set.
+        static LIST_BUDGET: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
         static BEFORE_RESTAT: RefCell<Option<Hook>> = const { RefCell::new(None) };
     }
 
@@ -264,6 +267,23 @@ pub(super) mod seams {
 
     pub(in crate::commands::pipeline_scanner) fn read_budget_spent(reads: usize) -> bool {
         READ_BUDGET.with(|b| b.get().is_some_and(|budget| reads >= budget))
+    }
+
+    /// Make the scan's deadline fire once the walk has listed `dirs` dirs.
+    pub(in crate::commands::pipeline_scanner) fn set_list_budget(dirs: Option<usize>) {
+        LIST_BUDGET.with(|b| b.set(dirs.map(|dirs| (dirs, 0))));
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn note_listed() {
+        LIST_BUDGET.with(|b| {
+            if let Some((dirs, listed)) = b.get() {
+                b.set(Some((dirs, listed + 1)));
+            }
+        });
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn list_budget_spent() -> bool {
+        LIST_BUDGET.with(|b| b.get().is_some_and(|(dirs, listed)| listed >= dirs))
     }
 
     /// Run `hook` between each read and its re-stat.

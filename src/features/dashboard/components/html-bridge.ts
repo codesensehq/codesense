@@ -13,6 +13,8 @@ import {
   fileSurfacePrepareView,
 } from "@/tauri/commands";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { isMainWindow } from "@/shared/lib/current-window";
+import { openInMain } from "@/shared/windows/move-commands";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
@@ -130,6 +132,7 @@ import {
 import { launchUnderAgent, openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { openAgentInboxForRow } from "@/features/viewer/lib/agent-inbox-actions";
 import { pathToTeamContentDirSync } from "@/shared/lib/team-content-path";
+import { argObject, gifPickedArgs, gifSearchArgs, optionalLimit } from "@/shared/lib/gif-args";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import {
@@ -573,15 +576,6 @@ async function inboxWrite<T>(
   }
 }
 
-/** The doc's args as an object (`undefined`/`null` → `{}`), or a shape error. */
-function argObject(args: unknown, verb: string): Record<string, unknown> {
-  if (args === undefined || args === null) return {};
-  if (typeof args !== "object" || Array.isArray(args)) {
-    throw new Error(`${verb}: args must be an object`);
-  }
-  return args as Record<string, unknown>;
-}
-
 /** The live topics only the host reads, as `HOST_ONLY_TOPICS` in the Rust live hub
  * (`live_hub/projection.rs`): a group's tree names every tile a person has arranged. */
 const HOST_ONLY_TOPICS: readonly string[] = ["group", "groups"];
@@ -622,14 +616,6 @@ function sessionUsageLimit(value: unknown): number | undefined {
     throw new Error("sessionUsage: limit is too large");
   }
   return value;
-}
-
-function optionalLimit(value: unknown, verb: string): number | undefined {
-  if (value === undefined || value === null) return undefined;
-  if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
-    throw new Error(`${verb}: limit, if present, must be a positive number`);
-  }
-  return Math.floor(value);
 }
 
 /** A required non-blank string arg, trimmed, from the first of `keys` present. */
@@ -1602,22 +1588,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
   // `{status:"ok", candidates}`, each still as `previewData`, or `{status:"error", error}`.
   gifSearch: async (args, ctx) => {
     const a = argObject(args, "gifSearch");
-    if (a.query != null && typeof a.query !== "string") {
-      throw new Error("gifSearch: query, if present, must be a string");
-    }
-    if (a.ids != null && (!Array.isArray(a.ids) || !a.ids.every((id) => typeof id === "string"))) {
-      throw new Error("gifSearch: ids, if present, must be an array of GIF ids");
-    }
-    const query = typeof a.query === "string" ? a.query : null;
-    const ids = Array.isArray(a.ids) ? (a.ids as string[]) : null;
-    if ((query === null) === (ids === null)) {
-      throw new Error("gifSearch: pass exactly one of {query} and {ids}");
-    }
-    const limit = optionalLimit(a.limit, "gifSearch") ?? null;
-    if (a.provider != null && a.provider !== "giphy" && a.provider !== "klipy") {
-      throw new Error("gifSearch: provider, if present, must be 'giphy' or 'klipy'");
-    }
-    const provider = a.provider ?? null;
+    const { query, ids, limit, provider } = gifSearchArgs(a, "gifSearch");
     return inboxWrite(ctx, "gifSearch", a, (team) =>
       gifSearchPage(team, query, ids, limit, provider),
     );
@@ -1631,14 +1602,8 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
   // A pick in the Inbox pane's GIF picker, once per pick; the host registers it with the
   // provider in the background and refuses it from any other frame.
   gifPicked: async (args) => {
-    const a = argObject(args, "gifPicked");
-    if (a.provider !== "giphy" && a.provider !== "klipy") {
-      throw new Error("gifPicked: {provider} must be 'giphy' or 'klipy'");
-    }
-    if (typeof a.id !== "string" || !a.id) {
-      throw new Error("gifPicked: {id} must be a GIF id from gifSearch");
-    }
-    return gifPicked(a.provider, a.id);
+    const { provider, id } = gifPickedArgs(argObject(args, "gifPicked"), "gifPicked");
+    return gifPicked(provider, id);
   },
   // The GIF picker's Open Settings: Settings at its GIF search row, where search is turned on
   // and the key is added. It takes no args, so a page can't aim it elsewhere; the host refuses
@@ -1896,6 +1861,12 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
     };
     if (typeof agentId !== "string" || !agentId.trim()) {
       throw new Error("gotoAgent: {agentId} must be a non-empty string");
+    }
+    // With tiles on, a sender working on a story opens in its story workspace.
+    const { goToSenderInStoryWorkspace } =
+      await import("@/features/viewer/lib/story-workspace-app");
+    if (await goToSenderInStoryWorkspace(agentId.trim())) {
+      return { located: true, outcome: { shown: "tab" } };
     }
     return locateAgentByAgentId(agentId.trim(), { preserveFocus: preserveFocus === true });
   },
@@ -2478,6 +2449,16 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         : await bridgeResolveOpenTarget(page, path, team, frame?.frameId);
     };
     const { target, hash } = await resolveOpenPath(a.path, resolvePath);
+    // A satellite holds one item: the open goes to `main`.
+    if (!isMainWindow()) {
+      await openInMain({
+        team: buildTeamKey(target.org, target.team),
+        path: target.path,
+        ...(a.preview === false || a.newTab === true ? { openInNewTab: true } : {}),
+        ...(hash ? { hash } : {}),
+      });
+      return { path: target.path, org: target.org, team: target.team };
+    }
     openFileInTeam(target, {
       newTab: a.preview === false || a.newTab === true,
       navigate: ctx?.navigate,

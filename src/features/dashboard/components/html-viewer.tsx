@@ -57,6 +57,8 @@ import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { isMainWindow } from "@/shared/lib/current-window";
+import { openInMain } from "@/shared/windows/move-commands";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
   BASELINE_SANDBOX,
@@ -89,6 +91,7 @@ import { READ_VERBS, resolveFrameCall, type BridgeMessageIdentity } from "./html
 import { hasMod, keydownEvent, modifiersFrom } from "@/shared/lib/shortcuts/keystroke";
 import { pageNamesKeysAsMac } from "@/shared/lib/local-machine";
 import { focusTileTab } from "@/shared/tiling/hosted-frame";
+import { closePinOverlay } from "@/features/shell/lib/pinned-edge-store";
 
 // SW-SD-1: cap the wait for a doc to answer a `codesense:snapshot-request` so a
 // wedged/never-responding doc can't strand a pending correlation entry or leave
@@ -1400,11 +1403,16 @@ export function HtmlViewer({
       pane && filePath
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
+            // A satellite holds one item: its opens go to `main`.
+            else if (!isMainWindow())
+              void openInMain({ team: teamKey, path: filePath, openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
           }
         : undefined,
+    // Hidden in a satellite: its item is read-only there, and an edit here would land on
+    // whichever tab is active in this window's store.
     editSource:
-      !message && filePath && paneRef?.scope !== "built-in"
+      !message && filePath && paneRef?.scope !== "built-in" && isMainWindow()
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
@@ -1945,6 +1953,8 @@ export function HtmlViewer({
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
         if (overlay) requestOverlayExit(overlay);
+        // A frame in a pin's open overlay collapses it, as Esc does on the page.
+        else if (focusElement?.closest("[data-tile-overlay]")) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.
         else if (focusTileTab(focusElement)) return;
         else if (
@@ -2207,6 +2217,15 @@ export function HtmlViewer({
         if (live && isAbsolute(hrefPath) && resolved !== hrefPath) {
           bridgeResolveOpenTarget(queryAnchor ?? filePath, hrefPath)
             .then((target) => {
+              // A satellite has no active team to compare: it sends every such open to `main`.
+              if (!isMainWindow()) {
+                return openInMain({
+                  team: buildTeamKey(target.org, target.team),
+                  path: target.path,
+                  ...(openInNewTab ? { openInNewTab: true } : {}),
+                  ...(fragment ? { hash: `#${fragment}` } : {}),
+                });
+              }
               const org = useOrgStore.getState();
               if (org.activeOrgSlug === target.org && org.activeTeamName === target.team) {
                 navigate(target.path);

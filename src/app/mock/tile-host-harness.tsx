@@ -11,6 +11,13 @@
  * Each body sits in its tile's size provider and shows its class (`data-size`). With `&bars=1`
  * each also sits in its tab frame, every key a file tab; `floor` turns the 250 px width floor on,
  * folding this harness's nav first.
+ *
+ * The pinned edge sits at the right, as in the app: `pin` adds a key to it, and a pin opens as
+ * the host's overlay rect (`openPin`, or a click on the pin) and collapses (`closePin`, Esc or a
+ * click outside).
+ *
+ * `openStory` opens a story's workspace through the app's own open (`openStoryWorkspace`), its
+ * workspace a leaf the spec names and its tiles laid out in the shown tree.
  */
 import {
   useCallback,
@@ -24,12 +31,19 @@ import { createPortal } from "react-dom";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
+import { PinStrip } from "@/features/shell/components/pinned-edge";
+import {
+  closePinOverlay,
+  openPinOverlay,
+  usePinnedEdge,
+} from "@/features/shell/lib/pinned-edge-store";
 import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
   TileTabFrame,
   TileTabsContext,
   type TileTabsView,
 } from "@/features/viewer/components/tile-tab-frame";
+import { openStoryWorkspace } from "@/features/viewer/lib/story-workspace";
 import { menuDropOf, type MoveTarget, type MoveWhat } from "@/features/viewer/lib/tile-menu-drop";
 import {
   appendLeaf,
@@ -130,6 +144,18 @@ const api = {
   grow: (key: string) =>
     set({ root: parseMosaicNode(serializeMosaicNode(appendLeaf(state.root, key))) }),
   sizes: (path: number[], sizes: number[]) => set({ root: setNodeSizes(tree(), path, sizes) }),
+  /** Opens story `storyId`, its workspace the leaf `workspaceId` and no lead; what it laid out. */
+  openStory: async (storyId: string, workspaceId: string) => {
+    const opened = await openStoryWorkspace(storyId, {
+      resolveTeam: async () => ({ org: "acme", team: "core" }),
+      ensureOpen: async () => workspaceId,
+      tree: () => state.root,
+      saved: async () => null,
+      sessions: () => [],
+      commit: (_teamKey, next) => set({ root: next }),
+    });
+    return opened?.laidOut ?? null;
+  },
   zoom: (path: number[] | null) => set({ zoomPath: path }),
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */
   drop: (source: TileDragSource, tileId: string, side: TileDropSide) => {
@@ -162,6 +188,11 @@ const api = {
   release: (key: string) => set({ held: new Set([...state.held].filter((k) => k !== key)) }),
   modal: (open: boolean) => set({ modal: open }),
   dragLayer: (open: boolean) => set({ dragLayer: open }),
+  /** Pins `key` on the edge, as `pinTile` does once the write is kept. */
+  pin: (key: string) => usePinnedEdge.setState((s) => ({ pins: [...s.pins, key] })),
+  /** Opens a pin's overlay, as a click on the pin or ⌘J does. */
+  openPin: (key: string) => openPinOverlay(key),
+  closePin: () => closePinOverlay(),
 };
 Object.assign(window, { __tileHost: api });
 
@@ -232,9 +263,14 @@ function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
   );
 }
 
+const NONE_PLACED: ReadonlySet<string> = new Set();
+
 export function TileHostHarness() {
   const s = useSyncExternalStore(subscribe, () => state);
   const widthFloor = useHarnessFloor(s);
+  const pinKeys = usePinnedEdge((p) => p.pins);
+  const pins = useMemo(() => new Set(pinKeys), [pinKeys]);
+  const overlay = usePinnedEdge((p) => p.open);
   const tabsView = useMemo<TileTabsView>(
     () => ({
       cells: s.tabs,
@@ -259,9 +295,12 @@ export function TileHostHarness() {
             cellTabs={s.tabs}
             keepAliveCap={s.cap}
             widthFloor={widthFloor}
+            pins={pins}
+            overlay={overlay}
           />
         </TileTabsContext.Provider>
       </section>
+      {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
       <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
         <DialogContent data-testid="harness-modal">
           <DialogTitle>Modal</DialogTitle>

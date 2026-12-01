@@ -18,7 +18,6 @@ const refusals: Record<string, { text: unknown; fix: unknown }> = JSON.parse(
 const MIN_ROWS: Record<string, number> = {
   "agent-tile": 4,
   "docs-tile": 3,
-  "pins-overlays": 3,
   "story-workspace": 5,
   "cli-group": 8,
   "named-groups": 5,
@@ -53,6 +52,9 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.dragSwap": { verb: "tile_move", owner: "tile-verbs" },
   "layout.undo": { verb: "layout_undo", owner: "layout-undo" },
   "tile.open": { verb: "tile_open", owner: "read-and-open" },
+  "tile.pin": { verb: "tile_move", owner: "tile-verbs" },
+  "tile.unpin": { verb: "tile_unpin", owner: "pins" },
+  "overlay.open": { verb: "tile_focus", owner: "tile-verbs" },
   "tile.splitRight": { verb: "tile_move", owner: "tile-verbs" },
   "tile.splitDown": { verb: "tile_move", owner: "tile-verbs" },
   "tile.moveTo": { verb: "tile_move", owner: "tile-verbs" },
@@ -194,8 +196,13 @@ describe("the gesture registry", () => {
 });
 
 describe("the verb refusals table", () => {
-  it("seeds the three reasons the dispatcher gives, each with text and a fix kind", () => {
-    expect(Object.keys(refusals).sort()).toEqual(["flagOff", "noSuchWindow", "windowsUnavailable"]);
+  it("holds the four reasons the dispatcher gives, each with text and a fix kind", () => {
+    expect(Object.keys(refusals).sort()).toEqual([
+      "flagOff",
+      "noSuchWindow",
+      "shownIn",
+      "windowsUnavailable",
+    ]);
     for (const [reason, { text, fix }] of Object.entries(refusals)) {
       expect(text, reason).toMatch(/\S/);
       expect([null, "confirm", "windows"], reason).toContain(fix);

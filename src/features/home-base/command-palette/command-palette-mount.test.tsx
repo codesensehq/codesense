@@ -10,12 +10,21 @@ import { useLocalProfileStore, type LocalProfile } from "@/shared/stores/local-p
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { setDynamicShortcutActions, type ShortcutAction } from "@/shared/lib/shortcuts/registry";
+import {
+  setDynamicShortcutActions,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { EMPTY_CONTEXT_HISTORY, useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org, Team } from "@/shared/types/domain";
 import type { MachineSummary } from "@/tauri/commands";
-import { listAttachmentsByRemote, listContextFiles, type PaneEntry } from "@/tauri/commands";
+import {
+  listAttachmentsByRemote,
+  listContextFiles,
+  windowList,
+  type PaneEntry,
+} from "@/tauri/commands";
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
 
 // Partial-mock the command layer: spy the local epic-file walk and the REMOTE
@@ -23,7 +32,12 @@ import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
 // keeps every other command (used by the stores) real.
 vi.mock("@/tauri/commands", async () => {
   const actual = await vi.importActual<typeof import("@/tauri/commands")>("@/tauri/commands");
-  return { ...actual, listContextFiles: vi.fn(), listAttachmentsByRemote: vi.fn() };
+  return {
+    ...actual,
+    listContextFiles: vi.fn(),
+    listAttachmentsByRemote: vi.fn(),
+    windowList: vi.fn(),
+  };
 });
 
 // A live index-changed listener, so listings are cached per generation (SV-PBF-267).
@@ -75,9 +89,11 @@ import { openAppSettings } from "@/features/settings/lib/open-settings";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
 
 import { CommandPaletteMount } from "./command-palette-mount";
+import { MOVE_ITEM_TO_NEW_WINDOW_ACTION } from "@/shared/windows/move-item";
 
 const mockListContextFiles = vi.mocked(listContextFiles);
 const mockListAttachmentsByRemote = vi.mocked(listAttachmentsByRemote);
+const mockWindowList = vi.mocked(windowList);
 const mockOpenAppSettings = vi.mocked(openAppSettings);
 
 function team(name: string): Team {
@@ -141,6 +157,7 @@ beforeEach(() => {
   useUiStore.setState({ machinesPanel: null });
   mockListContextFiles.mockReset().mockResolvedValue([]);
   mockListAttachmentsByRemote.mockReset().mockResolvedValue(new Map());
+  mockWindowList.mockReset().mockResolvedValue([]);
   mockToastError.mockReset();
   mockOpenAppSettings.mockReset();
   toastInfo.mockReset();
@@ -265,6 +282,21 @@ describe("CommandPaletteMount", () => {
     render(<CommandPaletteMount />);
     await waitFor(() => expect(mockToastError).toHaveBeenCalledTimes(1));
     expect(String(mockToastError.mock.calls[0][1])).toMatch(/isn't part of your synced context/);
+  });
+
+  it("a reopened palette lists no window from before it closed while window_list is pending", async () => {
+    mockWindowList.mockResolvedValueOnce([
+      { label: "main", kind: "main", title: "CodeSense", number: 1 },
+      { label: "pane-1", kind: "satellite", title: "Release prep", number: 2 },
+    ]);
+    render(<CommandPaletteMount />);
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Go to Window" } });
+    expect(await screen.findByText("Go to Window ▸ Release prep")).toBeInTheDocument();
+    mockWindowList.mockReturnValueOnce(new Promise(() => {}));
+    act(() => useUiStore.setState({ commandPaletteOpen: false }));
+    act(() => useUiStore.setState({ commandPaletteOpen: true }));
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "Go to Window" } });
+    expect(screen.queryByText("Go to Window ▸ Release prep")).toBeNull();
   });
 
   it("does not index while closed (no disk walk fires until the palette opens)", () => {
@@ -481,5 +513,26 @@ describe("the tab menu's moves", () => {
     expect(screen.queryByText("Split Tab Right")).toBeNull();
     expect(screen.queryByText("Split Tab Down")).toBeNull();
     expect(screen.queryByText("Move Tab to…")).toBeNull();
+  });
+});
+
+describe("an action that names what it acts on", () => {
+  it("reads its palette label, and runs as itself", async () => {
+    // The registry lists a copy of each action; its `run` calls the action's own.
+    const listed = SHORTCUT_ACTIONS.find((a) => a.id === MOVE_ITEM_TO_NEW_WINDOW_ACTION.id)!;
+    const available = vi.spyOn(listed, "available").mockReturnValue(true);
+    const label = vi.spyOn(listed, "paletteLabel").mockReturnValue("Move to New Window: plan.md");
+    const run = vi.spyOn(MOVE_ITEM_TO_NEW_WINDOW_ACTION, "run").mockImplementation(() => {});
+    try {
+      render(<CommandPaletteMount />);
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "new window" } });
+      // The dialog strips a viewer extension from every row, as it does from a file's.
+      fireEvent.click(await screen.findByText("Move to New Window: plan"));
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      available.mockRestore();
+      label.mockRestore();
+      run.mockRestore();
+    }
   });
 });

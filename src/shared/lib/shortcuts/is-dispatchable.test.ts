@@ -20,6 +20,14 @@ vi.mock("@/features/viewer/lib/tile-key-actions", async (actual) => ({
   actingTabTileOf: () => "tile",
 }));
 
+// The window moves need an item to act on in this window, which this state doesn't hold
+// (`move-item.test.ts` pins that gate).
+const ITEM_GATED = new Set([
+  "window.move-item-to-new-window",
+  "window.move-item-to-main",
+  "window.close-item",
+]);
+
 const action = (scope: ShortcutAction["scope"]): ShortcutAction => ({
   id: `test.${scope}`,
   label: scope,
@@ -131,13 +139,14 @@ describe("isDispatchable", () => {
 
     it("blocks every registered action but a short list", () => {
       expect([...ROW_POPUP_ALLOWED].sort()).toEqual([...ALLOWED_IN_ROW_POPUP].sort());
-      for (const a of SHORTCUT_ACTIONS) {
+      for (const a of SHORTCUT_ACTIONS.filter((a) => !ITEM_GATED.has(a.id))) {
         expect(isDispatchable(a, inPopup()), a.id).toBe(ALLOWED_IN_ROW_POPUP.includes(a.id));
         if (ALLOWED_IN_ROW_POPUP.includes(a.id))
           expect(a.scope, a.id).toBe(a.id === "viewer.toggle-terminal" ? "team" : "global");
       }
       // The same actions dispatch again once focus leaves the popup.
-      for (const a of SHORTCUT_ACTIONS) expect(isDispatchable(a, state()), a.id).toBe(true);
+      for (const a of SHORTCUT_ACTIONS.filter((a) => !ITEM_GATED.has(a.id)))
+        expect(isDispatchable(a, state()), a.id).toBe(true);
     });
 
     it("keeps ⌘I (Toggle Agent Inbox) blocked: the rail it opens is a CLI change", () => {

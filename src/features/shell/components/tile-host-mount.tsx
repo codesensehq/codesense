@@ -48,6 +48,9 @@ import { HtmlViewer, type DocBadge } from "@/features/dashboard/components/html-
 import { StoryAwareMarkdown } from "@/features/dashboard/components/story-aware-markdown";
 import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts";
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
+import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -86,6 +89,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -93,8 +97,8 @@ import { TileDragLayer } from "./tile-drag-layer";
 import { cancelTileDrag } from "./tile-drop-handler";
 import { DocBadgeContext, useCellTabs } from "./use-cell-tabs";
 
-/** The window's pins. Empty until pins reach the window. */
-const PINS: ReadonlySet<string> = new Set();
+/** No pins: the window's own until the org root is known. */
+const NO_PINS: ReadonlySet<string> = new Set();
 
 /** A doc ref's org, team and path, or null for any other key and for one the group store's
  *  leaf-id grammar refuses. */
@@ -160,28 +164,42 @@ const DocFrame = memo(function DocFrame({
   onBadge(badge: DocBadge | null): void;
 }) {
   return (
-    <HtmlViewer
-      filePath={filePath}
-      teamContentPath={teamContentPath}
-      refreshKey={0}
-      visible={context.visible}
-      onPageStart={() => context.reportLoading(true)}
-      onPageLoad={() => context.reportLoading(false)}
-      onBadge={onBadge}
-    />
+    <ViewerPath filePath={filePath}>
+      <HtmlViewer
+        filePath={filePath}
+        teamContentPath={teamContentPath}
+        refreshKey={0}
+        visible={context.visible}
+        onPageStart={() => context.reportLoading(true)}
+        onPageLoad={() => context.reportLoading(false)}
+        onBadge={onBadge}
+      />
+    </ViewerPath>
   );
 });
+
+/** A doc body's file as the viewer element names it (`[data-viewer-path]`), as a viewer tab's
+ *  is: a move finds the frames the file's tile hosts by it (`frameOf`), to flush them first. */
+function ViewerPath({ filePath, children }: { filePath: string; children: ReactNode }) {
+  return (
+    <div data-viewer-path={filePath} className="h-full w-full">
+      {children}
+    </div>
+  );
+}
 
 /** A markdown file in its team's content, in the viewer an `.md` tab opens. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useDocFile(tileKey);
   if (!file) return null;
   return (
-    <StoryAwareMarkdown
-      hostTeamKey={file.teamKey}
-      filePath={file.filePath}
-      teamContentPath={file.teamContentPath}
-    />
+    <ViewerPath filePath={file.filePath}>
+      <StoryAwareMarkdown
+        hostTeamKey={file.teamKey}
+        filePath={file.filePath}
+        teamContentPath={file.teamContentPath}
+      />
+    </ViewerPath>
   );
 }
 
@@ -263,8 +281,16 @@ const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?
 
 /** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
  *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. */
-function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+ *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+function TabFrame({
+  tileKey,
+  overlay,
+  children,
+}: {
+  tileKey: string;
+  overlay: boolean;
+  children: ReactNode;
+}) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
   // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
@@ -272,7 +298,9 @@ function TabFrame({ tileKey, children }: { tileKey: string; children: ReactNode 
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
-        <TileTabFrame tileKey={tileKey}>{children}</TileTabFrame>
+        <TileTabFrame tileKey={tileKey} overlay={overlay}>
+          {children}
+        </TileTabFrame>
       </DiffWorktreesProvider>
     </TileSizeProvider>
   );
@@ -405,6 +433,13 @@ function ActiveTeamHost({
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
+  // The window's pins mount for their overlay only, and none until the org root is known, so a
+  // pinned doc never mounts against an empty root.
+  const pinKeys = usePinnedEdge((s) => s.pins);
+  const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
+  const overlay = usePinnedEdge((s) => s.open);
+  // Halved while the renderer is under memory pressure; keep predicates still win.
+  const keepAliveCap = useTileKeepAliveCap();
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
@@ -473,8 +508,12 @@ function ActiveTeamHost({
                 wrapBody={TabFrame}
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
-                pins={PINS}
+                pins={pins}
+                keepAliveCap={keepAliveCap}
+                overlay={overlay}
                 widthFloor={widthFloor}
+                ownerGate={TILE_OWNER_GATE}
+                renderSurface={renderShowingElsewhere}
               />
             </TileTabsContext.Provider>
           </DocBadgeContext.Provider>

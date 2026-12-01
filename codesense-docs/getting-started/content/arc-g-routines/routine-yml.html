@@ -104,6 +104,9 @@ routine pauses itself with one inbox note; resuming starts a new count.</td></tr
 inside it is coalesced or skipped per `overlap`.</td></tr>
 <tr><td><code>policy.missed</code></td><td>string</td><td>optional</td><td></td></tr>
 <tr><td><code>policy.overlap</code></td><td>string</td><td>optional</td><td></td></tr>
+<tr><td><code>policy.runs_while_team_paused</code></td><td>boolean</td><td>optional</td><td>Whether an agent fire still runs while the routine's team is paused (its
+`team-control` records). For a routine a pause must not stop, such as a health
+check. Set in routine.yml only; the routine tools neither set nor clear it.</td></tr>
 <tr><td><code>policy.visible</code></td><td>boolean</td><td>optional</td><td></td></tr>
 <tr><td><code>result_schema</code></td><td>any</td><td>optional</td><td>Optional bounded inline JSON Schema for a private dashboard snapshot.</td></tr>
 <tr><td><code>revision</code></td><td>integer</td><td>optional</td><td></td></tr>

@@ -14,11 +14,13 @@ Choose **Move to New Window** from a tab's menu, or from the palette (<kbd>⌘K<
 
 The new window shows the tab full-window under a small caption bar with its name and team. The bar's **⋯** menu has **Move into Main Window** and **Close**, and the palette there offers **Move into Main Window** too. The window's title is the tab's name and its team, such as "invoice-flow.md · billing".
 
+A moved tab is read-only: to edit it, move it back. Anything it opens, such as a link in a file or a file a dashboard opens, opens in the main window, which comes forward. A dashboard there has no **Edit source**. **Move into Main Window** puts the tab back in its team in the main window. **Close** closes the tab: it doesn't go back to the main window.
+
 Some tabs can't move, and their row stays in the menu, dimmed, with the reason:
 
 - An agent or terminal tab moves with its workspace: open the workspace in a new window instead.
-- A tab with an unsaved edit says "‹name› has an unsaved edit; finish or discard it first".
-- A tab that can't be reopened elsewhere says "This tab can't be reopened in another window".
+- A tab with an unsaved edit says "Couldn't move ‹name›: it has an unsaved edit; finish or discard it first".
+- A tab that can't be reopened elsewhere, such as Settings or a file from a worktree, says "This tab can't be reopened in another window".
 
 ## Open a workspace or group in a new window
 
@@ -36,6 +38,17 @@ A tile is live in one window at a time. Where it's live elsewhere, it shows "Sho
 - **Go to window** brings the window that has it forward.
 
 When **Bring here** can't move it, the tile keeps **Go to window** and says why.
+
+## Find a window
+
+On a Mac, the **Window** menu, the last one in the menu bar, lists every open window. Choose one to bring it forward. **Minimize**, **Zoom** and **Bring All to Front** are there too, and <kbd>⌘\`</kbd> cycles through the windows. macOS keeps <kbd>⌘\`</kbd> and <kbd>⌘⇧\`</kbd> for that, so neither can be set as a shortcut.
+
+On every platform, the main window's command palette (<kbd>⌘⇧P</kbd>) lists the other windows while one is open:
+
+- **Go to Window ▸ ‹title›** brings that window forward, even when it's minimized. Two windows with the same title each add their window number, such as "Release prep · 2" and "Release prep · 5", and the list runs in window-number order. A window with no title reads "Window".
+- **Next Window** brings forward the window after the one you're in, then wraps round to the main window. It has no shortcut until you set one in Settings → Shortcuts.
+
+Bringing a window forward changes nothing in it: what it shows stays as it was.
 
 ## When a move is refused
 

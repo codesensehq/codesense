@@ -249,6 +249,7 @@ async fn own_folder_inherited_epic_matches_first_paint_fixture() {
         )
         .await
         .unwrap();
+        filled(fixture.app.handle()).await;
         let hub = fixture.app.state::<super::super::LiveHub>();
         let model = hub.model.lock().unwrap();
         let folder = model.files.views[&key]
@@ -351,6 +352,7 @@ async fn prepared_fixture(
         .projections
         .subscribe_window("regression", "files", &key, None, None)
         .unwrap();
+    filled(fixture.app.handle()).await;
     (fixture, key, changed)
 }
 async fn saved(
@@ -442,6 +444,7 @@ async fn absolute_inherited_directory_keeps_merged_summaries_equal_to_snapshot()
     let key = file_surface_prepare_view(fixture.app.handle().clone(), frame.frame_id, args)
         .await
         .unwrap();
+    filled(fixture.app.handle()).await;
     let before = fixture
         .app
         .state::<super::super::LiveHub>()
@@ -510,6 +513,7 @@ async fn save_preserves_siblings(nested: bool, child_override: bool) {
         .projections
         .subscribe_window("regression", "files", &key, None, None)
         .unwrap();
+    filled(fixture.app.handle()).await;
     let logical = format!("{relative}/a.md");
     let sibling_key = format!("{relative}/b.md");
     let child_rows = |view: &FileView| {
@@ -610,6 +614,8 @@ async fn file_replaced_by_folder_rebuilds_parent_summary() {
                 .unwrap();
         }
         saved(&fixture, &folder).await;
+        // The folder replaced a file row, so the view relists and its fill reads the folder.
+        filled(fixture.app.handle()).await;
         {
             let hub = fixture.app.state::<super::super::LiveHub>();
             let model = hub.model.lock().unwrap();
@@ -703,6 +709,7 @@ async fn inherited_by_refreshes_the_childs_gated_rows() {
                 root: PathBuf::new(),
                 rows: initial,
                 folder_rows: BTreeMap::new(),
+                fill: Default::default(),
             },
         );
     }
@@ -749,6 +756,7 @@ async fn watcher_batch_publishes_rename_and_clears_deleted_roots_without_cross_t
         team_key: "team:acme/a".into(),
         root: PathBuf::from("folder"),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
         rows: rows(
             json!({"rows":ContentAccess::new(temporary.path().canonicalize().unwrap(), None, crate::context_repo::caller_scope::CallerScope::Human).list_rows(Some("folder")).unwrap()}),
         ),
@@ -891,6 +899,7 @@ async fn agent_definition_event_refreshes_want_set_without_a_content_event() {
                 team_key: "team:acme/a".into(),
                 root: PathBuf::new(),
                 folder_rows: BTreeMap::new(),
+                fill: Default::default(),
                 rows: [("old".into(), json!({"id":"old","relativePath":"old"}))].into(),
             },
         );
@@ -970,6 +979,7 @@ fn watcher_rename_is_one_remove_and_one_upsert_and_does_not_reach_another_team()
         team_key: "team:acme/a".into(),
         root: PathBuf::new(),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
         rows: ContentAccess::new(
             dir.clone(),
             None,
@@ -1651,6 +1661,7 @@ fn plain_view(own: PathBuf) -> FileView {
         root: PathBuf::new(),
         rows: BTreeMap::new(),
         folder_rows: BTreeMap::new(),
+        fill: Default::default(),
     }
 }
 
@@ -1680,7 +1691,7 @@ fn tinted_folders(folder_rows: &BTreeMap<String, BTreeMap<String, Value>>) -> us
 }
 
 #[tokio::test]
-async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
+async fn one_fill_runs_one_git_status_whatever_the_folder_count() {
     use crate::commands::file_surface::{tests::committed_repo, TINT_STATUSES};
     use crate::routines::test_support::TEAM;
     for folders in [1, 5, 12] {
@@ -1689,7 +1700,9 @@ async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
         let mut view = plain_view(own);
         TINT_STATUSES.take();
         reset(&mut view);
-        assert_eq!(TINT_STATUSES.take().len(), 1, "reset at {folders} folders");
+        assert_eq!(TINT_STATUSES.take().len(), 0, "reset at {folders} folders");
+        settle(&mut view);
+        assert_eq!(TINT_STATUSES.take().len(), 1, "fill at {folders} folders");
         assert_eq!(view.folder_rows.len(), folders);
         assert_eq!(
             tinted_folders(&view.folder_rows),
@@ -1706,30 +1719,34 @@ async fn one_reset_runs_one_git_status_whatever_the_folder_count() {
             dir: Some("docs".into()),
             ..Default::default()
         };
-        TINT_STATUSES.take();
         let key = file_surface_prepare_view(fixture.app.handle().clone(), frame.frame_id, args)
             .await
             .unwrap();
-        assert_eq!(
-            TINT_STATUSES.take().len(),
-            1,
-            "first paint at {folders} folders"
-        );
         let hub = fixture.app.state::<super::super::LiveHub>();
+        {
+            let model = hub.model.lock().unwrap();
+            let view = &model.files.views[&key];
+            assert!(
+                view.folder_rows.is_empty(),
+                "first paint at {folders} folders"
+            );
+            assert!(view.rows["docs/a.md"].get("gitState").is_none());
+        }
+        filled(fixture.app.handle()).await;
         let model = hub.model.lock().unwrap();
         let view = &model.files.views[&key];
         assert_eq!(view.folder_rows.len(), folders);
         assert_eq!(
             tinted_folders(&view.folder_rows),
             folders,
-            "first paint at {folders} folders"
+            "fill at {folders} folders"
         );
         assert_eq!(view.rows["docs/a.md"]["gitState"], "added");
     }
 }
 
 #[test]
-fn reset_tints_match_the_per_listing_result() {
+fn fill_tints_match_the_per_listing_result() {
     use crate::commands::file_surface::tests::{committed_repo, stage_move};
     let (_dir, repo, own) = committed_repo(&[
         ("tracked.md", "first"),
@@ -1743,7 +1760,8 @@ fn reset_tints_match_the_per_listing_result() {
     stage_move(&repo, &own, "before.md", "after.md");
     let mut view = plain_view(own);
     reset(&mut view);
-    // What the per-listing tint gave before one status fed the whole reset.
+    settle(&mut view);
+    // What the per-listing tint gave before one status fed the whole fill.
     assert_eq!(view.rows["tracked.md"]["gitState"], "modified");
     assert_eq!(view.rows["untracked.md"]["gitState"], "added");
     assert_eq!(view.rows["after.md"]["gitState"], "renamed");
@@ -1761,9 +1779,448 @@ fn reset_tints_match_the_per_listing_result() {
     );
     for (folder, children) in &view.folder_rows {
         assert_eq!(
-            children,
-            &rows(json!({"rows":view.access.list_rows(Some(folder)).unwrap()})),
+            file_rows(children),
+            file_rows(&rows(
+                json!({"rows":view.access.list_rows(Some(folder)).unwrap()})
+            )),
             "{folder}"
         );
     }
+}
+
+/// Fill `view` until it wants no more fill, as the hub's refreshes do, on this thread.
+fn settle(view: &mut FileView) {
+    while view.fill.needed {
+        let job = begin_fill(view);
+        apply(view, compute(&job));
+    }
+}
+
+/// The complete listing of `view`'s root, which the settled view must equal.
+fn eager(view: &FileView) -> BTreeMap<String, Value> {
+    rows(json!({"rows":view.access.list_rows(view.root.to_str()).unwrap()}))
+}
+
+fn view_of(access: ContentAccess, root: &str) -> FileView {
+    FileView {
+        access,
+        root: PathBuf::from(root),
+        ..plain_view(PathBuf::new())
+    }
+}
+
+fn file_rows(rows: &BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    rows.iter()
+        .filter(|(_, row)| !file_surface::is_folder(row))
+        .map(|(key, row)| (key.clone(), row.clone()))
+        .collect()
+}
+
+/// Refresh until no view waits on a fill: each fill job's landing invalidates the hub.
+async fn filled(app: &tauri::AppHandle<tauri::test::MockRuntime>) {
+    let hub = app.state::<super::super::LiveHub>();
+    loop {
+        refresh_with(app, |_| async { unreachable!() })
+            .await
+            .unwrap();
+        let waiting = hub
+            .model
+            .lock()
+            .unwrap()
+            .files
+            .views
+            .values()
+            .any(|view| view.fill.needed || view.fill.running.is_some());
+        if !waiting {
+            return;
+        }
+        tokio::time::timeout(std::time::Duration::from_secs(30), hub.next_batch())
+            .await
+            .expect("a fill job never landed");
+    }
+}
+
+#[test]
+fn paint_reads_the_roots_own_files_and_the_fill_one_level() {
+    use crate::commands::file_surface::{tests::story_tree, ROW_READS};
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own);
+    ROW_READS.take();
+    reset(&mut view);
+    assert_eq!(ROW_READS.take(), 2, "the root's story.md and notes.md");
+    assert!(view.rows["e"].get("storyCount").is_none());
+    assert!(view.fill.needed);
+    let job = begin_fill(&mut view);
+    let fill = compute(&job);
+    assert_eq!(
+        ROW_READS.take(),
+        3,
+        "e's README.md and s1.md and plain's x.md, never e/n/deep.md"
+    );
+    apply(&mut view, fill);
+    assert_eq!(
+        view.folder_rows.keys().collect::<Vec<_>>(),
+        ["e", "plain"],
+        "one listing per child folder"
+    );
+    for (folder, children) in &view.folder_rows {
+        let listed = rows(json!({"rows":view.access.list_rows(Some(folder)).unwrap()}));
+        assert_eq!(file_rows(children), file_rows(&listed), "{folder}");
+    }
+    // A folder listing holds entries only: its folders' summaries were never delivered.
+    assert!(view.folder_rows["e"]["e/n"].get("storyCount").is_none());
+}
+
+#[test]
+fn the_settled_view_equals_the_eager_listing() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    std::fs::write(own.join("notes.md"), "# Notes, edited").unwrap();
+    std::fs::write(
+        own.join("e/s1.md"),
+        "---\nstory_id: E-2\n---\n# First, edited",
+    )
+    .unwrap();
+    std::fs::write(own.join("plain/new.md"), "new").unwrap();
+    let mut view = plain_view(own.clone());
+    reset(&mut view);
+    settle(&mut view);
+    let epic = &view.rows["e"];
+    assert_eq!(epic["kind"], "epic");
+    assert_eq!(epic["isDirectory"], true);
+    assert_eq!(epic["storyCount"], 1);
+    assert_eq!(epic["storyId"], "E-1");
+    assert_eq!(epic["title"], "Epic one");
+    assert_eq!(epic["status"], "review");
+    assert_eq!(epic["epicFilePath"], json!(own.join("e/README.md")));
+    let plain = &view.rows["plain"];
+    assert_eq!(plain["kind"], "dir");
+    assert_eq!(plain["storyCount"], 0);
+    assert!(plain.get("title").is_none());
+    assert_eq!(view.rows["notes.md"]["gitState"], "modified");
+    assert_eq!(view.rows["story.md"]["kind"], "story");
+    assert_eq!(view.rows["story.md"]["title"], "Root story");
+    assert!(view.rows["story.md"].get("gitState").is_none());
+    assert_eq!(view.folder_rows["e"]["e/s1.md"]["gitState"], "modified");
+    assert_eq!(
+        view.folder_rows["plain"]["plain/new.md"]["gitState"],
+        "added"
+    );
+    assert!(view.folder_rows["plain"]["plain/x.md"]
+        .get("gitState")
+        .is_none());
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[test]
+fn an_inherited_view_settles_to_the_eager_listing() {
+    use crate::commands::file_surface::tests::inherited_docs;
+    let (_tmp, root, access) = inherited_docs();
+    std::fs::write(
+        root.join("parent/content/docs/ep/s.md"),
+        "---\nstory_id: P-2\n---\n# Parent story, edited",
+    )
+    .unwrap();
+    std::fs::write(root.join("child/content/docs/own.md"), "own, edited").unwrap();
+    let mut view = view_of(access, "docs");
+    reset(&mut view);
+    settle(&mut view);
+    let epic = &view.rows["docs/ep"];
+    assert_eq!(epic["inheritedFrom"], "parent");
+    assert_eq!(epic["kind"], "epic");
+    assert_eq!(epic["storyCount"], 1);
+    assert_eq!(epic["title"], "Parent epic");
+    assert_eq!(view.rows["docs/own.md"]["gitState"], "modified");
+    assert!(view.rows["docs/inherited.md"].get("gitState").is_none());
+    assert_eq!(
+        view.folder_rows["docs/ep"]["docs/ep/s.md"]["gitState"],
+        "modified"
+    );
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[test]
+fn a_reset_carries_summaries_and_tints_over_until_its_fill_lands() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    std::fs::write(own.join("notes.md"), "# Notes, edited").unwrap();
+    let mut view = plain_view(own);
+    reset(&mut view);
+    settle(&mut view);
+    let settled = view.rows.clone();
+    assert_eq!(settled["e"]["storyCount"], 1);
+    assert_eq!(settled["notes.md"]["gitState"], "modified");
+    reset(&mut view);
+    assert!(view.fill.needed);
+    assert_eq!(
+        view.rows, settled,
+        "no settled field goes missing before the fill"
+    );
+    settle(&mut view);
+    assert_eq!(view.rows, settled);
+}
+
+#[test]
+fn the_fill_keeps_a_staged_move_into_the_folder_renamed() {
+    use crate::commands::file_surface::tests::{committed_repo, human, stage_move};
+    let (_dir, repo, own) = committed_repo(&[
+        ("from/before.md", "identical bytes"),
+        ("sub/other.md", "other"),
+    ]);
+    stage_move(&repo, &own, "from/before.md", "sub/after.md");
+    let mut view = view_of(human(own), "sub");
+    reset(&mut view);
+    settle(&mut view);
+    assert_eq!(view.rows["sub/after.md"]["gitState"], "renamed");
+    assert_eq!(view.rows["sub/after.md"]["oldName"], "before.md");
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[test]
+fn the_fill_runs_one_status_scoped_to_the_listed_folder() {
+    use crate::commands::file_surface::{tests::committed_repo, TINT_STATUSES};
+    for folders in [1, 5, 12] {
+        let (_dir, _repo, own) = committed_repo(&[("tracked.md", "tracked")]);
+        untracked_folders(&own, folders);
+        let mut view = plain_view(own);
+        reset(&mut view);
+        TINT_STATUSES.take();
+        settle(&mut view);
+        assert_eq!(
+            TINT_STATUSES.take(),
+            vec![Some(PathBuf::from("content"))],
+            "the fill at {folders} folders"
+        );
+        assert_eq!(view.folder_rows.len(), folders);
+        assert_eq!(tinted_folders(&view.folder_rows), folders);
+        reset(&mut view);
+        assert_eq!(TINT_STATUSES.take(), vec![], "the paint runs no status");
+    }
+}
+
+#[test]
+fn an_edit_between_compute_and_apply_is_kept() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own.clone());
+    reset(&mut view);
+    let job = begin_fill(&mut view);
+    let fill = compute(&job);
+    std::fs::write(own.join("notes.md"), "# Notes, edited mid-fill").unwrap();
+    update(
+        &mut view,
+        &[(own.join("notes.md"), PathBuf::from("notes.md"))].into(),
+    );
+    apply(&mut view, fill);
+    assert_eq!(
+        view.rows["notes.md"]["size"],
+        "# Notes, edited mid-fill".len()
+    );
+    assert_eq!(view.rows["notes.md"]["gitState"], "modified");
+    assert_eq!(
+        view.rows["e"]["storyCount"], 1,
+        "the rest of the fill lands"
+    );
+    settle(&mut view);
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[test]
+fn an_event_under_a_folder_mid_fill_reruns_its_fill() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own.clone());
+    reset(&mut view);
+    let job = begin_fill(&mut view);
+    let fill = compute(&job);
+    std::fs::write(own.join("e/s1.md"), "# No longer a story").unwrap();
+    update(
+        &mut view,
+        &[(own.join("e/s1.md"), PathBuf::from("e/s1.md"))].into(),
+    );
+    apply(&mut view, fill);
+    assert!(
+        view.rows["e"].get("storyCount").is_none(),
+        "a summary computed before the event is never applied"
+    );
+    assert_eq!(view.rows["plain"]["storyCount"], 0);
+    assert!(view.fill.needed, "the folder's fill re-runs");
+    settle(&mut view);
+    assert_eq!(view.rows["e"]["storyCount"], 0);
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[test]
+fn an_update_under_an_unfilled_folder_leaves_it_to_the_fill() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own.clone());
+    reset(&mut view);
+    settle(&mut view);
+    reset(&mut view);
+    assert!(view.folder_rows.is_empty());
+    let carried = view.rows.clone();
+    std::fs::write(own.join("e/s1.md"), "# No longer a story").unwrap();
+    update(
+        &mut view,
+        &[(own.join("e/s1.md"), PathBuf::from("e/s1.md"))].into(),
+    );
+    assert_eq!(view.rows, carried);
+    assert!(view.folder_rows.is_empty());
+    assert!(view.fill.needed);
+    settle(&mut view);
+    assert_eq!(view.rows["e"]["storyCount"], 0);
+    assert_eq!(view.rows, eager(&view));
+}
+
+#[tokio::test]
+async fn a_fill_landing_before_the_first_subscriber_reaches_its_snapshot() {
+    use crate::routines::test_support::TEAM;
+    let (fixture, _) = content_fixture(false);
+    let epic = fixture.team_root.join("docs/ep");
+    std::fs::create_dir_all(&epic).unwrap();
+    std::fs::write(
+        epic.join("README.md"),
+        "---\ntype: epic\nstory_id: E-1\ntitle: Roadmap\n---\n",
+    )
+    .unwrap();
+    std::fs::write(epic.join("s.md"), "---\nstory_id: S-1\n---\n# First").unwrap();
+    let frame = fixture.frame("file-nav", Some(TEAM), "open");
+    let key = file_surface_prepare_view(
+        fixture.app.handle().clone(),
+        frame.frame_id,
+        ListFiles {
+            dir: Some("docs".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let hub = fixture.app.state::<super::super::LiveHub>();
+    assert!(
+        hub.model.lock().unwrap().files.views[&key].rows["docs/ep"]
+            .get("storyCount")
+            .is_none(),
+        "first paint leaves summaries to the fill"
+    );
+    filled(fixture.app.handle()).await;
+    let reply = hub
+        .model
+        .lock()
+        .unwrap()
+        .projections
+        .subscribe_window("late", "files", &key, None, None)
+        .unwrap();
+    let rows = reply.snapshot.unwrap();
+    let epic = rows.iter().find(|row| row["name"] == "ep").unwrap();
+    assert_eq!(epic["kind"], "epic");
+    assert_eq!(epic["storyCount"], 1);
+    assert_eq!(epic["title"], "Roadmap");
+}
+
+#[tokio::test]
+async fn a_fill_and_an_edit_through_the_hub_keep_the_edit() {
+    use crate::routines::test_support::TEAM;
+    use tauri::Emitter;
+    let (fixture, changed) = content_fixture(false);
+    std::fs::create_dir_all(fixture.team_root.join("docs/folder")).unwrap();
+    std::fs::write(fixture.team_root.join("docs/folder/b.md"), "b").unwrap();
+    let frame = fixture.frame("file-nav", Some(TEAM), "open");
+    let key = file_surface_prepare_view(
+        fixture.app.handle().clone(),
+        frame.frame_id,
+        ListFiles {
+            dir: Some("docs".into()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let hub = fixture.app.state::<super::super::LiveHub>();
+    hub.model
+        .lock()
+        .unwrap()
+        .projections
+        .subscribe_window("race", "files", &key, None, None)
+        .unwrap();
+    // Start the fill, then save while it may still be running.
+    refresh_with(fixture.app.handle(), |_| async { unreachable!() })
+        .await
+        .unwrap();
+    std::fs::write(&changed, "saved during the fill").unwrap();
+    fixture
+        .app
+        .emit("context-file-change", json!({"file_path":changed}))
+        .unwrap();
+    filled(fixture.app.handle()).await;
+    let model = hub.model.lock().unwrap();
+    let view = &model.files.views[&key];
+    assert_eq!(
+        view.rows["docs/a.md"]["size"],
+        "saved during the fill".len()
+    );
+    assert_eq!(view.rows["docs/folder"]["storyCount"], 0);
+    assert_eq!(view.rows, eager(view));
+}
+
+#[test]
+fn an_older_fill_landing_after_a_newer_one_is_dropped() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own);
+    reset(&mut view);
+    // A re-prepared view starts a second fill while the first still reads.
+    let older = begin_fill(&mut view);
+    view.fill.running = None;
+    view.fill.needed = true;
+    let newer = begin_fill(&mut view);
+    let mut files = Files::default();
+    files.in_flight.extend([older.id, newer.id]);
+    land(&mut files, "view".into(), compute(&newer));
+    land(&mut files, "view".into(), compute(&older));
+    assert!(files.in_flight.is_empty());
+    let fill = files.fills.remove("view").unwrap();
+    assert_eq!(fill.id, newer.id, "the newer fill is kept");
+    apply(&mut view, fill);
+    assert_eq!(view.fill.running, None);
+    assert_eq!(view.rows["e"]["storyCount"], 1);
+}
+
+#[test]
+fn a_fill_that_can_no_longer_land_is_rearmed() {
+    use crate::commands::file_surface::tests::story_tree;
+    let (_dir, _repo, own) = story_tree();
+    let mut view = plain_view(own);
+    reset(&mut view);
+    let job = begin_fill(&mut view);
+    let mut files = Files::default();
+    files.views.insert("view".into(), view);
+    // Still reading, then landed: the fill can still land, so the view waits.
+    files.in_flight.insert(job.id);
+    rearm(&mut files);
+    assert_eq!(files.views["view"].fill.running, Some(job.id));
+    land(&mut files, "view".into(), compute(&job));
+    rearm(&mut files);
+    assert_eq!(files.views["view"].fill.running, Some(job.id));
+    // Its result taken by a refresh that then failed: the view fills again.
+    files.fills.clear();
+    rearm(&mut files);
+    let state = &files.views["view"].fill;
+    assert_eq!(state.running, None);
+    assert!(state.startable());
+}
+
+#[test]
+fn a_dropped_in_flight_guard_gives_up_its_place() {
+    let app = tauri::test::mock_builder()
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    app.manage(super::super::LiveHub::default());
+    let hub = app.state::<super::super::LiveHub>();
+    hub.model.lock().unwrap().files.in_flight.insert(7);
+    drop(InFlight {
+        app: app.handle().clone(),
+        id: 7,
+    });
+    assert!(hub.model.lock().unwrap().files.in_flight.is_empty());
 }

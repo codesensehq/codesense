@@ -39,11 +39,13 @@ export interface ListenerRow {
 
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
+  { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "every-window", why: "the watchdog samples every window's web content, and each window's tile host halves its cap" },
   { file: "app/App.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status for this window's gate" },
   { file: "app/App.tsx", event: "worktree-file-change", scope: "main-only", why: "path event, broadcast by Rust until it is routed to one window" },
   { file: "app/App.tsx", event: "local-profiles-changed", scope: "every-window", why: "profile event: each window re-reads auth" },
   { file: "shared/windows/quit-flush.ts", event: "QUIT_FLUSH_EVENT", scope: "every-window", why: "Rust waits for every window's flush ack" },
   { file: "shared/windows/main-close.ts", event: "QUIT_REFUSED_EVENT", scope: "main-only", why: "Rust tells main why its close did not quit" },
+  { file: "shared/windows/open-in-main.ts", event: "OPEN_IN_MAIN_EVENT", scope: "main-only", why: "Rust sends a satellite's open to the main window, which opens it" },
   { file: "shared/windows/return-check.ts", event: "RETURN_CHECK_EVENT", scope: "every-window", why: "Rust asks the satellite it closes; only a satellite mounts it" },
   { file: "shared/windows/return-check.ts", event: "RETURN_CHECK_CANCEL_EVENT", scope: "every-window", why: "ends the round Rust asked this satellite" },
   { file: "app/App.tsx", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
@@ -95,6 +97,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_REFUSED_EVENT", scope: "main-only", why: "one install prompt, in main" },
   { file: "features/shell/components/terminal-server-prompt.tsx", event: "TERMINAL_SERVER_RESTARTED_EVENT", scope: "main-only", why: "one restart toast, in main" },
   { file: "features/shell/hooks/use-epic-assembly-listener.ts", event: "WORKTREE_RUN_COMPLETED_EVENT", scope: "every-window", why: "this window's sync chip" },
+  { file: "features/shell/lib/inbox-waiting.ts", event: "AGENT_INBOX_CHANGED_EVENT", scope: "every-window", why: "re-reads the Inbox count this window draws (the pinned edge and the title bar draw it in main only)" },
   { file: "features/shell/right-pane/panes/use-register-pane-panels.ts", event: "PANE_OPEN_EVENT", scope: "main-only", why: "pane-open opens in main (AC 3)" },
   { file: "features/story-launch/use-story-agent-launch.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status" },
   { file: "features/viewer/components/agent-result-panel.tsx", event: "{mcp:agent-output-*}", scope: "every-window", why: "one run's output, for the panel showing it" },
@@ -138,6 +141,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:set-viewer-state", scope: "main-only", why: "an agent's viewer patch applies to main only (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-groups-changed", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-retired", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
+  { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-close-keep", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-open-workspace-reveal.ts", event: "OPEN_WORKSPACE_REVEAL_EVENT", scope: "main-only", why: "an MCP reveal (mcp:open-workspace-reveal) acts on main" },
   { file: "shared/hooks/use-role-configs.ts", event: "roles:changed", scope: "every-window", why: "re-reads role configs" },
   { file: "shared/hooks/use-role-configs.ts", event: "sync-wave-completed", scope: "every-window", why: "re-reads role configs" },
@@ -158,4 +162,5 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/terminal/terminal-manager.ts", event: "TERMINAL_STREAMS_LOST_EVENT", scope: "every-window", why: "session-server reconnect: each window reconnects its own streams" },
   { file: "shared/terminal/terminal-manager.ts", event: "{channel}", scope: "this-window", why: "pty-output-stream: one terminal stream's output, emitted to the window that subscribed it" },
   { file: "shared/windows/path-listeners.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "owning-window", why: "Rust routes it here; refreshes this satellite's held tab" },
+  { file: "features/shell/lib/pinned-edge-store.ts", event: "WINDOW_PINS_CHANGED_EVENT", scope: "every-window", why: "re-reads this window's own pins after a rename rewrote them" },
 ];

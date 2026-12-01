@@ -847,6 +847,11 @@ pub(crate) struct LaunchCli<'a> {
     pub version: Option<&'a str>,
     /// Whether the selected terminal host trusts injected Codex checkpoint hooks.
     pub attribution_hook_trust: bool,
+    /// Test builds only: when `Some`, the MCP inventory read returns this listing and
+    /// runs no child, so a fixture's projection cannot run out the inventory timeout
+    /// on a loaded machine. `None` runs the CLI, as every non-test build does.
+    #[cfg(test)]
+    inventory: Option<&'static [u8]>,
 }
 
 impl<'a> LaunchCli<'a> {
@@ -860,6 +865,8 @@ impl<'a> LaunchCli<'a> {
             // Direct/headless launches run this desktop's current core. Interactive
             // app callers replace this with the selected terminal host's capability.
             attribution_hook_trust: true,
+            #[cfg(test)]
+            inventory: None,
         }
     }
 
