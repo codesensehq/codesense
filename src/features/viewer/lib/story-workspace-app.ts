@@ -28,7 +28,7 @@ function sessions(): readonly SessionListRow[] | null {
 const tree = (teamKey: string) => selectForegroundTileRoot(useViewerStore.getState(), teamKey);
 
 /** The app's dependencies for {@link openStoryWorkspace}. */
-export function liveStoryWorkspaceDeps(): StoryWorkspaceDeps {
+function liveStoryWorkspaceDeps(): StoryWorkspaceDeps {
   return {
     resolveTeam: async (storyId) => {
       const { team } = await resolveStoryPath(storyId);
@@ -47,7 +47,7 @@ export function liveStoryWorkspaceDeps(): StoryWorkspaceDeps {
 }
 
 /** The app's dependencies for {@link closeAndKeep}. */
-export function liveCloseAndKeepDeps(): CloseAndKeepDeps {
+function liveCloseAndKeepDeps(): CloseAndKeepDeps {
   return {
     tree,
     commit: (teamKey, next) =>
@@ -69,7 +69,7 @@ export function openStoryWorkspaceInApp(storyId: string): Promise<StoryWorkspace
 }
 
 /** `workspace.closeAndKeep` in the app, for the workspace `workspaceId` of `teamKey`. */
-export function closeAndKeepInApp(
+function closeAndKeepInApp(
   teamKey: string,
   workspaceId: string,
   storyId: string,

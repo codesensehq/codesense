@@ -37,7 +37,7 @@ export interface CloseAndKeepDeps {
 }
 
 /** A busy agent the closing line names. */
-export interface BusyAgent {
+interface BusyAgent {
   handle: string;
   name: string;
 }
