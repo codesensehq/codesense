@@ -539,7 +539,7 @@ const PROBE_DEADLINE: Duration = Duration::from_secs(3);
 mod probe_stub {
     use std::{
         cell::{Cell, RefCell},
-        time::{Duration, Instant},
+        time::Duration,
     };
 
     type Answer = Box<dyn Fn(&str) -> String>;
@@ -548,15 +548,24 @@ mod probe_stub {
         static TIMED: Cell<bool> = const { Cell::new(false) };
     }
 
-    /// Hold the calling thread's probes to their deadline. A test that has not asked waits
-    /// for its fixture to exit instead, so machine load can slow it but not fail it; a
-    /// fixture that never exits is ended by nextest's slow-timeout (`.config/nextest.toml`).
+    /// What a test's probe waits for its fixture when the test is not about the deadline:
+    /// long past any start a loaded machine delays, and under nextest's 300 s slow-timeout
+    /// (`.config/nextest.toml`), so a fixture that never answers fails with its own label.
+    pub(super) const BACKSTOP: Duration = Duration::from_secs(120);
+
+    /// Hold the calling thread's probes to the budget they are given. A test that has not
+    /// asked gives its probes [`BACKSTOP`], so machine load can slow it but not fail it.
     pub(super) fn timed() {
         TIMED.with(|timed| timed.set(true));
     }
 
-    pub(super) fn deadline(start: Instant, budget: Duration) -> Option<Instant> {
-        TIMED.with(Cell::get).then(|| start + budget)
+    /// The budget the calling thread's probe runs to, for a probe given `budget`.
+    pub(super) fn budget(budget: Duration) -> Duration {
+        if TIMED.with(Cell::get) {
+            budget
+        } else {
+            BACKSTOP
+        }
     }
 
     /// Answer the calling thread's probes with `answer(label)` from now on.
@@ -626,10 +635,9 @@ fn bounded_output_within(
             return Err("runtime probe output unavailable".into());
         }
     }
-    #[cfg(not(test))]
-    let deadline = Some(Instant::now() + budget);
     #[cfg(test)]
-    let deadline = probe_stub::deadline(Instant::now(), budget);
+    let budget = probe_stub::budget(budget);
+    let deadline = Instant::now() + budget;
     let mut bytes = Vec::new();
     loop {
         let mut buffer = [0; 8192];
@@ -670,7 +678,7 @@ fn bounded_output_within(
             }
             return String::from_utf8(bytes).map_err(|_| format!("{label} output is not UTF8"));
         }
-        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+        if Instant::now() >= deadline {
             return Err(format!(
                 "{label} preflight timed out; check the remote login environment"
             ));
@@ -1547,6 +1555,14 @@ esac
             .get_argv()
             .iter()
             .any(|arg| arg.to_string_lossy().starts_with("--settings")));
+    }
+
+    /// A test's probes run to the backstop unless its thread asked for their own budget.
+    #[test]
+    fn a_tests_probes_keep_their_budget_only_when_timed() {
+        assert_eq!(probe_stub::budget(PROBE_DEADLINE), probe_stub::BACKSTOP);
+        probe_stub::timed();
+        assert_eq!(probe_stub::budget(PROBE_DEADLINE), PROBE_DEADLINE);
     }
 
     /// A loaded machine can start a fixture later than any probe deadline; a test's probe
