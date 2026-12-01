@@ -277,6 +277,7 @@ fn the_projection_gauges_count_entries_views_and_fold_ui_topics() {
     assert_eq!(gauges["live_hub.delta_log_bytes"], 0);
     assert_eq!(gauges["live_hub.subscription_log_entries"], 0);
     assert_eq!(gauges["live_hub.inbox_messages"], 0);
+    assert_eq!(gauges["live_hub.inbox_indexed"], 0);
     assert_eq!(gauges["live_hub.subscriptions"], 0);
     assert_eq!(gauges["live_hub.agent_views"], 1);
     assert!(!gauges.keys().any(|name| name.contains("ui:")));

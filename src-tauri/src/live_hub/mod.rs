@@ -2326,6 +2326,10 @@ fn projection_gauges(model: &Model) -> Vec<(String, usize)> {
             model.inbox.message_count(),
         ),
         (
+            "live_hub.inbox_indexed".to_owned(),
+            inbox::InboxProjection::indexed_count(&model.inbox),
+        ),
+        (
             "live_hub.subscription_log_entries".to_owned(),
             metrics.subscription_log_entries,
         ),
@@ -2603,6 +2607,8 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
         updates.retain(|(scope, _)| scope.as_ref().is_some_and(|key| allowed.contains(key)));
     }
     inbox.fill_session_fields(&rows);
+    // Mail outside the windows whose row changed without a read; a retired team's is gone.
+    let rereads = inbox::InboxProjection::take_rereads(&mut inbox);
     // Each projected message the human sent to a session patches its delivery row.
     let (deliveries, undelivered) = inbox.delivery_patch(&updates, &removes);
     let counts = inbox.count_rows();
@@ -2664,6 +2670,10 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
         publish_subscriptions(app, resets);
     }
     publish(app, deltas);
+    // The next pass reads them by id against the projection just published.
+    if !BTreeMap::is_empty(&rereads) {
+        restore_pending(&hub, rereads);
+    }
     // Legacy readers must see the committed cache when their refresh starts.
     if committed.is_empty() {
         if notify_legacy {

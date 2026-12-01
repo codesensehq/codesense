@@ -154,15 +154,18 @@ pub(crate) async fn read(
         org: team.org.clone(),
         team: team.team.clone(),
     };
+    // Only a human-only read filters rows: any other is the inbox read as it is.
+    let keep: Option<&(dyn Fn(&crate::commands::agent_inbox::InboxRow) -> bool + Sync)> =
+        if *human { Some(&is_human) } else { None };
     let view = if let Some(host) = &ctx.inbox {
         let sessions = agents::host_of(ctx)?
             .sessions()
             .await
             .map_err(|_| failed())?;
-        agent_read_model::inbox_matching(host.as_ref(), &team, query, &sessions, &is_human).await
+        agent_read_model::inbox_matching(host.as_ref(), &team, query, &sessions, keep).await
     } else {
         let app = ctx.app.as_ref().ok_or_else(failed)?;
-        agent_read_model::app_inbox_matching(app, &team, query, &is_human).await
+        agent_read_model::app_inbox_matching(app, &team, query, keep).await
     }
     .map_err(|_| failed())?;
     let matched = view.matched;

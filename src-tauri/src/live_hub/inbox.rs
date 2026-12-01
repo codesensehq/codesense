@@ -63,7 +63,7 @@ pub fn delivery_key(team: &LaunchTeam, id: i64) -> String {
 /// `deliveredAtMs` (when told, else when read: mail read before any notice still has a
 /// delivered time). `None` for any other message; role mail and withdrawn mail carry their
 /// own `delivery`.
-pub fn delivery_row(team: &LaunchTeam, m: &InboxMessage) -> Option<Value> {
+pub fn delivery_row(team: &LaunchTeam, m: &IndexRecord) -> Option<Value> {
     if m.from != HUMAN
         || m.to == HUMAN
         || Option::is_some(&m.delivery)
@@ -82,9 +82,120 @@ pub fn delivery_row(team: &LaunchTeam, m: &InboxMessage) -> Option<Value> {
         json!({"id":delivery_key(team,m.id),"messageId":m.id,"team":team,"to":m.to,"state":state,"toldAtMs":m.told_at_ms,"deliveredAtMs":delivered_at}),
     )
 }
+/// How many full rows a team keeps per recipient class: the newest this many messages to the
+/// human and the newest this many to agents, the readers' cap.
+pub(crate) const INBOX_WINDOW: usize = crate::weft::inbox::INBOX_LIST_LIMIT as usize;
+/// The recipient classes `InboxScope` splits mail into: to the human, and to agents.
+const CLASSES: usize = 2;
+fn class_of(to: &str) -> usize {
+    usize::from(to != HUMAN)
+}
+/// What the projection keeps of every message of a team's history, in its window or not: the
+/// fields the unread and needs sets, the delivery rows, the kind, the conversation keys and the
+/// summaries read. No text and no attachments.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct IndexRecord {
+    pub id: i64,
+    pub created_at_ms: i64,
+    pub from: String,
+    pub to: String,
+    pub role: Option<String>,
+    /// The kind the sender set, as stored.
+    pub kind: Option<MessageKind>,
+    pub reply_to: Option<String>,
+    pub via: Option<String>,
+    /// The kind it counts as, for the holders and sessions it was last projected with.
+    pub resolved: MessageKind,
+    /// Its delivery's state, when it carries one.
+    pub delivery: Option<crate::weft::inbox::InboxDeliveryState>,
+    pub read_at_ms: Option<i64>,
+    pub withdrawn_at_ms: Option<i64>,
+    pub archived_at_ms: Option<i64>,
+    pub told_at_ms: Option<i64>,
+    pub in_reply_to: Option<i64>,
+    pub story_id: Option<String>,
+    /// Its conversation key over the team's whole history.
+    pub conversation: String,
+    /// The summaries' preview, kept only on a record they count.
+    pub preview: Option<String>,
+}
+impl IndexRecord {
+    fn of(m: &InboxMessage, resolved: MessageKind, conversation: String) -> Self {
+        use crate::commands::agent_read_model::{summarized, Conversed};
+        IndexRecord {
+            id: m.id,
+            created_at_ms: m.created_at_ms,
+            from: m.from.clone(),
+            to: m.to.clone(),
+            role: m.role.clone(),
+            kind: m.kind,
+            reply_to: m.reply_to.clone(),
+            via: m.via.clone(),
+            resolved,
+            delivery: Option::map(Option::as_ref(&m.delivery), |d| d.state),
+            read_at_ms: m.read_at_ms,
+            withdrawn_at_ms: m.withdrawn_at_ms,
+            archived_at_ms: m.archived_at_ms,
+            told_at_ms: m.told_at_ms,
+            in_reply_to: m.in_reply_to,
+            story_id: m.story_id.clone(),
+            conversation,
+            preview: summarized(&Conversed::parts(m)).then(|| Conversed::preview(m)),
+        }
+    }
+    /// [`crate::commands::agent_inbox::message_kind`] of the message it records.
+    fn kind_for(
+        &self,
+        holders: &crate::weft::inbox::RoleHolders,
+        sessions: &crate::commands::agent_inbox::KnownSessions,
+    ) -> MessageKind {
+        crate::commands::agent_inbox::resolved_kind(
+            &self.from,
+            self.kind,
+            self.reply_to.as_deref(),
+            self.via.as_deref(),
+            holders,
+            sessions,
+        )
+    }
+}
+impl crate::commands::agent_read_model::Conversed for IndexRecord {
+    fn parts(&self) -> crate::commands::agent_read_model::ConversationParts<'_> {
+        crate::commands::agent_read_model::ConversationParts {
+            id: self.id,
+            in_reply_to: self.in_reply_to,
+            from: &self.from,
+            to: &self.to,
+            role: self.role.as_deref(),
+            created_at_ms: self.created_at_ms,
+            read_at_ms: self.read_at_ms,
+            withdrawn_at_ms: self.withdrawn_at_ms,
+            archived_at_ms: self.archived_at_ms,
+        }
+    }
+    fn preview(&self) -> String {
+        self.preview.clone().unwrap_or_default()
+    }
+}
+/// A pending needs-you card older than its window: what `team_cards` shows of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PinnedCard {
+    summary: Option<String>,
+    text: String,
+}
 #[derive(Default, Clone)]
 struct TeamInbox {
-    messages: BTreeMap<i64, (InboxMessage, MessageKind)>,
+    /// Full messages, only those in their class's window: per class, the newest run of it.
+    windows: [BTreeMap<i64, (InboxMessage, MessageKind)>; CLASSES],
+    /// Per class, the newest id its window left out. A message newer than it joins the window;
+    /// no older one does, so each window stays the newest run of its class.
+    left_out: [Option<i64>; CLASSES],
+    /// Per class, how many messages of the team's whole history it has.
+    totals: [usize; CLASSES],
+    /// Every message of the team's history.
+    records: BTreeMap<i64, IndexRecord>,
+    /// The pending needs-you cards no window holds.
+    pinned: BTreeMap<i64, PinnedCard>,
     unread: BTreeMap<String, BTreeSet<(i64, i64)>>,
     needs: BTreeMap<String, BTreeSet<i64>>,
     announced: BTreeMap<String, Announced>,
@@ -92,6 +203,30 @@ struct TeamInbox {
     conversations: Arc<Vec<crate::commands::agent_read_model::ConversationSummary>>,
 }
 impl TeamInbox {
+    /// The full message `id`, when its window holds it.
+    fn held(&self, id: i64) -> Option<&(InboxMessage, MessageKind)> {
+        let record = self.records.get(&id)?;
+        self.windows[class_of(&record.to)].get(&id)
+    }
+    /// Whether `record` is a pending needs-you card: in the needs set.
+    fn is_card(&self, record: &IndexRecord) -> bool {
+        self.needs
+            .get(&record.from)
+            .is_some_and(|ids| BTreeSet::contains(ids, &record.id))
+    }
+    /// Gives the record `id` the kind `kind` in the index: its needs-you card comes or goes.
+    fn rekind(&mut self, id: i64, kind: MessageKind) {
+        let Some(mut record) = self.records.remove(&id) else {
+            return;
+        };
+        self.index(&record, false);
+        record.resolved = kind;
+        self.index(&record, true);
+        if !self.is_card(&record) {
+            self.pinned.remove(&id);
+        }
+        self.records.insert(id, record);
+    }
     fn session_unread(&self, team: &LaunchTeam, recipient: &str) -> Option<SessionUnread> {
         let entries = self
             .unread
@@ -105,13 +240,12 @@ impl TeamInbox {
             announced: self.announced.get(recipient).cloned(),
         })
     }
-    fn index(&mut self, m: &InboxMessage, kind: MessageKind, add: bool) {
-        let pending = m
-            .delivery
-            .as_ref()
-            .map_or(m.read_at_ms.is_none() && m.withdrawn_at_ms.is_none(), |d| {
-                d.state == crate::weft::inbox::InboxDeliveryState::Queued
-            });
+    fn index(&mut self, m: &IndexRecord, add: bool) {
+        let kind = m.resolved;
+        let pending = m.delivery.map_or(
+            m.read_at_ms.is_none() && m.withdrawn_at_ms.is_none(),
+            |state| state == crate::weft::inbox::InboxDeliveryState::Queued,
+        );
         if !pending {
             return;
         }
@@ -146,30 +280,47 @@ impl TeamInbox {
 fn team_cards(team: &LaunchTeam, state: &TeamInbox) -> Vec<super::needs_you::CardInput> {
     state
         .needs
-        .values()
-        .flatten()
-        .filter_map(|id| {
-            let (m, _) = state.messages.get(id)?;
+        .iter()
+        .flat_map(|(from, ids)| ids.iter().map(move |id| (from, *id)))
+        .filter_map(|(from, id)| {
+            let (summary, text) = match TeamInbox::held(state, id) {
+                Some((m, _)) => (m.summary.clone(), m.text.clone()),
+                None => {
+                    let card = state.pinned.get(&id)?;
+                    (card.summary.clone(), card.text.clone())
+                }
+            };
             Some(super::needs_you::CardInput {
-                message_id: m.id,
-                from: m.from.clone(),
+                message_id: id,
+                from: from.clone(),
                 org: Some(team.org.clone()),
                 team: Some(team.team.clone()),
-                summary: m.summary.clone(),
-                text: m.text.clone(),
+                summary,
+                text,
                 work_item: None,
             })
         })
         .collect()
 }
-#[derive(Default, Clone)]
+#[derive(Clone)]
 pub(crate) struct InboxProjection {
     /// Team history is shared copy-on-write: ordinary no-mail refreshes never deep-copy messages.
     teams: BTreeMap<String, (LaunchTeam, Arc<TeamInbox>)>,
     pub session_fields: BTreeMap<String, Value>,
     known_sessions: Vec<crate::commands::agent_inbox::KnownSession>,
     session_unread: UnreadByHandle,
+    /// The rows of the messages the windows hold.
     pub bridge_rows: BTreeMap<String, TeamRows>,
+    /// How many full rows each team keeps per recipient class.
+    window: usize,
+    /// Per team, the messages outside the windows whose `inbox` row changed without a read: the
+    /// pass reads them again by id.
+    rereads: BTreeMap<String, (LaunchTeam, BTreeSet<i64>)>,
+}
+impl Default for InboxProjection {
+    fn default() -> Self {
+        Self::with_window(INBOX_WINDOW)
+    }
 }
 /// A team's message rows. Rows are shared, so a reader takes handles under the hub lock and
 /// builds its view after releasing it.
@@ -179,9 +330,11 @@ pub(crate) struct ViewParts {
     rows: Option<TeamRows>,
     human_unread: u32,
     conversations: Arc<Vec<crate::commands::agent_read_model::ConversationSummary>>,
+    truncated: bool,
+    class_counts: crate::commands::agent_inbox::InboxClassCounts,
 }
 impl ViewParts {
-    /// Clones every row; call it with the hub lock released.
+    /// Clones every held row; call it with the hub lock released.
     pub(crate) fn build(self) -> crate::commands::agent_inbox::InboxView {
         #[cfg(test)]
         VIEW_HOOK.with(|hook| {
@@ -200,10 +353,25 @@ impl ViewParts {
             has_more: false,
             matched: 0,
             thread_sessions: None,
+            truncated: self.truncated,
+            class_counts: self.class_counts,
         }
     }
 }
 impl InboxProjection {
+    /// A projection keeping `window` full rows per team and recipient class (`usize::MAX`:
+    /// every row).
+    pub(crate) fn with_window(window: usize) -> Self {
+        InboxProjection {
+            teams: BTreeMap::new(),
+            session_fields: BTreeMap::new(),
+            known_sessions: Vec::new(),
+            session_unread: UnreadByHandle::default(),
+            bridge_rows: BTreeMap::new(),
+            window,
+            rereads: BTreeMap::new(),
+        }
+    }
     pub(crate) fn view_parts(&self, team: &LaunchTeam) -> ViewParts {
         let key = team_key(team);
         let state = self.teams.get(&key).map(|(_, s)| s);
@@ -211,28 +379,46 @@ impl InboxProjection {
             .and_then(|s| s.unread.get(HUMAN))
             .map(|set| set.len() as u32)
             .unwrap_or(0);
+        let totals = state.map_or([0; CLASSES], |s| s.totals);
         ViewParts {
             rows: self.bridge_rows.get(&key).cloned(),
             human_unread,
             conversations: state.map(|s| s.conversations.clone()).unwrap_or_default(),
+            truncated: state.is_some_and(|s| {
+                s.records.len() > s.windows.iter().map(BTreeMap::len).sum::<usize>()
+            }),
+            class_counts: crate::commands::agent_inbox::InboxClassCounts {
+                to_human: totals[0],
+                to_agents: totals[1],
+            },
         }
     }
+    /// Rebuilds the summaries and the conversation keys over every record of `team`, then
+    /// re-keys the held rows whose key moved.
     fn index_conversations(&mut self, team: &LaunchTeam) {
         let key = team_key(team);
-        let (messages, conversations) = {
-            let (team, state) = self.teams.get(&key).expect("team exists");
-            let messages: BTreeMap<i64, InboxMessage> = state
-                .messages
-                .iter()
-                .map(|(id, (m, _))| (*id, m.clone()))
-                .collect();
-            let conversations = Arc::new(crate::commands::agent_read_model::conversation_summaries(
-                team, &messages,
-            ));
-            (messages, conversations)
-        };
-        let state = Arc::make_mut(&mut self.teams.get_mut(&key).unwrap().1);
-        state.conversations = conversations;
+        let (team, state) = self.teams.get_mut(&key).expect("team exists");
+        let state = Arc::make_mut(state);
+        state.conversations = Arc::new(crate::commands::agent_read_model::conversation_summaries(
+            team,
+            &state.records,
+        ));
+        let moved: Vec<(i64, String)> = state
+            .records
+            .values()
+            .map(|record| {
+                (
+                    record.id,
+                    crate::commands::agent_read_model::conversation_key(record, &state.records),
+                )
+            })
+            .filter(|(id, conversation)| state.records[id].conversation != *conversation)
+            .collect();
+        for (id, conversation) in moved {
+            if let Some(record) = state.records.get_mut(&id) {
+                record.conversation = conversation;
+            }
+        }
         let Some(rows) = self.bridge_rows.get_mut(&key) else {
             return;
         };
@@ -240,20 +426,29 @@ impl InboxProjection {
         // cloning only rows whose conversation key actually changed.
         let rows = Arc::make_mut(rows);
         for (id, row) in rows.iter_mut() {
-            let new_key =
-                crate::commands::agent_read_model::conversation_key(&messages[id], &messages);
-            if row.conversation != new_key {
+            let Some(record) = state.records.get(id) else {
+                continue;
+            };
+            if row.conversation != record.conversation {
                 let mut cloned = (**row).clone();
-                cloned.conversation = new_key;
+                cloned.conversation = record.conversation.clone();
                 *row = Arc::new(cloned);
             }
         }
     }
-    /// Messages held across every team's history.
+    /// Full message rows held across every team: its class windows.
     pub fn message_count(&self) -> usize {
         self.teams
             .values()
-            .map(|(_, inbox)| inbox.messages.len())
+            .flat_map(|(_, inbox)| inbox.windows.iter())
+            .map(BTreeMap::len)
+            .sum()
+    }
+    /// Messages indexed across every team's whole history.
+    pub fn indexed_count(&self) -> usize {
+        self.teams
+            .values()
+            .map(|(_, inbox)| inbox.records.len())
             .sum()
     }
     pub fn contains_team(&self, team: &LaunchTeam) -> bool {
@@ -283,9 +478,10 @@ impl InboxProjection {
         let mut removes = Vec::new();
         for key in retired {
             let (team, state) = self.teams.remove(&key).unwrap();
-            removes.extend(state.messages.keys().map(|id| message_key(&team, *id)));
+            removes.extend(state.records.keys().map(|id| message_key(&team, *id)));
             removes.push(format!("counts:{key}"));
             self.bridge_rows.remove(&key);
+            self.rereads.remove(&key);
             self.session_fields
                 .retain(|_, fields| fields["team"] != json!(team));
         }
@@ -323,10 +519,10 @@ impl InboxProjection {
             let Some((team, state)) = self.teams.get(scope) else {
                 continue;
             };
-            let Some((message, _)) = state.messages.get(&id) else {
+            let Some(record) = state.records.get(&id) else {
                 continue;
             };
-            match delivery_row(team, message) {
+            match delivery_row(team, record) {
                 Some(row) => rows.push((Some(scope.clone()), row)),
                 None => gone.push(delivery_key(team, id)),
             }
@@ -334,16 +530,68 @@ impl InboxProjection {
         (rows, gone)
     }
     pub fn put(&mut self, team: &LaunchTeam, message: InboxMessage, kind: MessageKind) {
+        self.place(team, message, kind);
+    }
+    /// [`Self::put`], answering whether its class window holds the message. A message joins
+    /// its window when it is newer than every message the window left out, and the window
+    /// then drops its oldest row past `window`. A message outside it is indexed only: an
+    /// update never brings it back, and a pending needs-you card keeps its summary and text.
+    fn place(&mut self, team: &LaunchTeam, message: InboxMessage, kind: MessageKind) -> bool {
+        let window = self.window;
+        let (id, class) = (message.id, class_of(&message.to));
         let state = self.ensure_team(team);
-        if state.messages.get(&message.id) == Some(&(message.clone(), kind)) {
-            return;
+        if state.windows[class].get(&id) == Some(&(message.clone(), kind)) {
+            return true;
         }
         let state = Arc::make_mut(state);
-        if let Some((old, kind)) = state.messages.remove(&message.id) {
-            state.index(&old, kind, false);
+        let conversation = match state.records.remove(&id) {
+            Some(old) => {
+                state.index(&old, false);
+                old.conversation
+            }
+            None => {
+                state.totals[class] += 1;
+                String::new()
+            }
+        };
+        let record = IndexRecord::of(&message, kind, conversation);
+        state.index(&record, true);
+        let card = state.is_card(&record);
+        state.records.insert(id, record);
+        let held = state.windows[class].contains_key(&id)
+            || Option::is_none_or(state.left_out[class], |left_out| id > left_out);
+        let mut evicted = None;
+        if held {
+            state.pinned.remove(&id);
+            state.windows[class].insert(id, (message, kind));
+            if state.windows[class].len() > window {
+                if let Some((old, (m, _))) = state.windows[class].pop_first() {
+                    state.left_out[class] = Some(old);
+                    if state.records.get(&old).is_some_and(|r| state.is_card(r)) {
+                        let card = PinnedCard {
+                            summary: m.summary,
+                            text: m.text,
+                        };
+                        state.pinned.insert(old, card);
+                    }
+                    evicted = Some(old);
+                }
+            }
+        } else if card {
+            let card = PinnedCard {
+                summary: message.summary,
+                text: message.text,
+            };
+            state.pinned.insert(id, card);
+        } else {
+            state.pinned.remove(&id);
         }
-        state.index(&message, kind, true);
-        state.messages.insert(message.id, (message, kind));
+        if let Some(old) = evicted {
+            if let Some(rows) = self.bridge_rows.get_mut(&team_key(team)) {
+                Arc::make_mut(rows).remove(&old);
+            }
+        }
+        held
     }
     pub fn remove(&mut self, team: &LaunchTeam, id: i64) {
         if let Some(rows) = self.bridge_rows.get_mut(&team_key(team)) {
@@ -351,10 +599,26 @@ impl InboxProjection {
         }
         if let Some((_, state)) = self.teams.get_mut(&team_key(team)) {
             let state = Arc::make_mut(state);
-            if let Some((old, kind)) = state.messages.remove(&id) {
-                state.index(&old, kind, false);
+            if let Some(old) = state.records.remove(&id) {
+                state.index(&old, false);
+                let class = class_of(&old.to);
+                state.totals[class] -= 1;
+                state.windows[class].remove(&id);
+                state.pinned.remove(&id);
             }
         }
+    }
+    /// The messages outside the windows whose `inbox` rows the next pass must read again, per
+    /// team; taking them clears them.
+    pub fn take_rereads(&mut self) -> BTreeMap<String, (LaunchTeam, BTreeSet<i64>)> {
+        std::mem::take(&mut self.rereads)
+    }
+    fn reread(&mut self, team: &LaunchTeam, id: i64) {
+        self.rereads
+            .entry(team_key(team))
+            .or_insert_with(|| (team.clone(), BTreeSet::new()))
+            .1
+            .insert(id);
     }
     pub fn set_announced(&mut self, team: &LaunchTeam, announced: BTreeMap<String, Announced>) {
         let state = Arc::make_mut(self.ensure_team(team));
@@ -466,15 +730,36 @@ impl InboxProjection {
         self.set_announced(team, batch.announced);
         let state = Arc::make_mut(&mut self.teams.get_mut(&team_key(team)).unwrap().1);
         let mut messages: BTreeMap<_, _> = batch.messages.into_iter().map(|m| (m.id, m)).collect();
+        let mut rekinded = Vec::new();
         if state.holders != batch.holders {
             // Only messages whose kind is inferred can change when a sender joins a role.
-            for (message, _) in state.messages.values().filter(|(m, _)| m.kind.is_none()) {
+            for (message, _) in state
+                .windows
+                .iter()
+                .flat_map(BTreeMap::values)
+                .filter(|(m, _)| m.kind.is_none())
+            {
                 messages
                     .entry(message.id)
                     .or_insert_with(|| message.clone());
             }
+            // One outside the windows changes kind in the index now; its row is read again.
+            rekinded = state
+                .records
+                .values()
+                .filter(|r| r.kind.is_none() && !messages.contains_key(&r.id))
+                .filter(|r| TeamInbox::held(state, r.id).is_none())
+                .map(|r| (r.id, IndexRecord::kind_for(r, &batch.holders, sessions)))
+                .filter(|(id, kind)| state.records[id].resolved != *kind)
+                .collect::<Vec<_>>();
+            for (id, kind) in &rekinded {
+                state.rekind(*id, *kind);
+            }
         }
         state.holders = batch.holders.clone();
+        for (id, _) in rekinded {
+            self.reread(team, id);
+        }
         let reactions = batch.reactions;
         let mut updates: Vec<(Option<String>, Value)> = messages
             .into_values()
@@ -498,14 +783,14 @@ impl InboxProjection {
             })
             .collect();
         self.index_conversations(team);
+        // Every projected row takes its key from the index, in its window or not.
+        let state = &self.teams[&team_key(team)].1;
         for (_, row) in &mut updates {
-            if let Some(bridge) = row["messageId"].as_i64().and_then(|id| {
-                self.bridge_rows
-                    .get(&team_key(team))
-                    .and_then(|rows| rows.get(&id))
-            }) {
-                row["message"]["conversation"] = json!(bridge.conversation);
-                row["conversation"]["conversation"] = json!(bridge.conversation);
+            if let Some(record) =
+                Value::as_i64(&row["messageId"]).and_then(|id| state.records.get(&id))
+            {
+                row["message"]["conversation"] = json!(record.conversation);
+                row["conversation"]["conversation"] = json!(record.conversation);
             }
         }
         (updates, removes)
@@ -545,10 +830,12 @@ impl InboxProjection {
         }
         conversation.reactions = bridge.reactions.clone();
         let (id, created_at, told_at) = (message.id, message.created_at_ms, message.told_at_ms);
-        self.put(team, message, kind);
+        let held = self.place(team, message, kind);
         let row = json!({"id":message_key(team,id),"rowType":"message","team":team,"messageId":id,"createdAt":created_at,"toldAtMs":told_at,"message":bridge,"conversation":conversation});
-        Arc::make_mut(self.bridge_rows.entry(team_key(team)).or_default())
-            .insert(id, Arc::new(bridge));
+        if held {
+            Arc::make_mut(self.bridge_rows.entry(team_key(team)).or_default())
+                .insert(id, Arc::new(bridge));
+        }
         (Some(team_key(team)), row)
     }
     pub fn refresh_sessions(
@@ -577,21 +864,32 @@ impl InboxProjection {
             .collect();
         self.known_sessions = next.clone();
         let sessions = KnownSessions::new(next);
-        let affected: Vec<_> = self
-            .teams
-            .values()
-            .flat_map(|(team, state)| {
-                state
-                    .messages
-                    .values()
-                    .filter(|(m, _)| {
-                        changed.contains(&m.from)
-                            || changed.contains(&m.to)
-                            || m.reply_to.as_ref().is_some_and(|to| changed.contains(to))
-                    })
-                    .map(|(m, _)| (team.clone(), state.holders.clone(), m.clone()))
-            })
-            .collect();
+        // A held message is reprojected; one outside the windows changes kind in the index
+        // now, and its row is read again.
+        let mut affected = Vec::new();
+        let mut outside = Vec::new();
+        for (team, state) in self.teams.values() {
+            for record in state.records.values().filter(|r| {
+                changed.contains(&r.from)
+                    || changed.contains(&r.to)
+                    || r.reply_to.as_ref().is_some_and(|to| changed.contains(to))
+            }) {
+                match TeamInbox::held(state, record.id) {
+                    Some((m, _)) => affected.push((team.clone(), state.holders.clone(), m.clone())),
+                    None => outside.push((
+                        team.clone(),
+                        record.id,
+                        IndexRecord::kind_for(record, &state.holders, &sessions),
+                    )),
+                }
+            }
+        }
+        for (team, id, kind) in outside {
+            if let Some((_, state)) = self.teams.get_mut(&team_key(&team)) {
+                Arc::make_mut(state).rekind(id, kind);
+            }
+            self.reread(&team, id);
+        }
         affected
             .into_iter()
             .map(|(team, holders, m)| {
@@ -663,6 +961,10 @@ pub(crate) async fn read_batch(
     })
     .await?
 }
+
+#[cfg(test)]
+#[path = "inbox_window_tests.rs"]
+mod window_tests;
 
 #[cfg(test)]
 mod tests {

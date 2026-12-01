@@ -45,22 +45,30 @@ async fn serve(
                 .collect()
         };
     let mut allowed = None;
-    for team in teams {
-        if let Ok(view) = crate::commands::agent_inbox::list_messages_unbounded(
-            &*host,
-            &team,
-            crate::commands::agent_inbox::InboxScope::All,
-            None,
-            &[],
-        )
-        .await
-        {
+    'teams: for team in teams {
+        // The rows the projection holds first; a team with older mail then reads it all.
+        for newest in [Some(0), None] {
+            let Ok(view) = crate::commands::agent_inbox::list_messages_unbounded(
+                &*host,
+                &team,
+                crate::commands::agent_inbox::InboxScope::All,
+                None,
+                &[],
+                newest,
+            )
+            .await
+            else {
+                break;
+            };
             if let Some(attachment) = view
                 .messages
                 .iter()
                 .find_map(|m| crate::media::cached_attachment(&m.attachments, &sha))
             {
                 allowed = Some((team, attachment.clone()));
+                break 'teams;
+            }
+            if !view.truncated {
                 break;
             }
         }
