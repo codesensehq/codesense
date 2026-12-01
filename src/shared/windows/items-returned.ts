@@ -62,7 +62,8 @@ function contentOfItem(key: ItemKey) {
  *  else (or with every tile full) pinned, or as the preview tab when it was one. */
 export function openItemTab(key: ItemKey, repoPath: string, preview = false): void {
   const tileKey = tileKeysOn() ? tileKeyOfItem(key) : null;
-  if (tileKey !== null && tryOpenKeyInTiles(key.team, tileKey) === "opened") return;
+  const opened = tileKey === null ? "off" : tryOpenKeyInTiles(key.team, tileKey);
+  if (opened === "opened" || opened === "held") return;
   const store = useViewerStore.getState();
   const open = preview ? store.openFilePreview : store.openFile;
   open(key.team, repoPath, key.id, { keepLayout: true });

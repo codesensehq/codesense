@@ -24,6 +24,7 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import {
   activeRailKey,
+  focusSatelliteHolding,
   foregroundTarget,
   selectForegroundTileRoot,
   useViewerStore,
@@ -54,6 +55,7 @@ import {
 } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
@@ -292,8 +294,9 @@ export function tileNameOf(teamKey: string, key: string): string {
  * copied, and like a tab pick records nothing; anything else opens as a tab of the focused tile,
  * else of the tile focused last (focus is outside the tiles, or in a workspace), else of the
  * first with room, never in a workspace, and records once for layout undo. Keyboard focus goes to
- * it. When every tile is full the status line says so. False with the flag off, no tile on screen
- * or a tree of workspaces alone, so today's open runs.
+ * it. A file another window holds focuses that window instead. When every tile is full the status
+ * line says so. False with the flag off, no tile on screen or a tree of workspaces alone, so
+ * today's open runs.
  */
 export function openKeyInTiles(teamKey: string, key: string): boolean {
   const opened = tryOpenKeyInTiles(teamKey, key);
@@ -304,14 +307,18 @@ export function openKeyInTiles(teamKey: string, key: string): boolean {
   return opened !== "off";
 }
 
-/** What `tryOpenKeyInTiles` did: opened it, found every tile full, or had no tiles to open in. */
-export type TileOpen = "opened" | "full" | "off";
+/** What `tryOpenKeyInTiles` did: opened it, focused the window that holds it, found every tile
+ *  full, or had no tiles to open in. */
+export type TileOpen = "opened" | "held" | "full" | "off";
 
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
  *  to open the key. */
 export function tryOpenKeyInTiles(teamKey: string, key: string): TileOpen {
   const scope = scopeOf(teamKey);
   if (!scope) return "off";
+  // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
+  const item = itemKeyOfTileTab(teamKey, key);
+  if (item && focusSatelliteHolding(teamKey, item.id)) return "held";
   const { layout, workspaces } = scope;
   const leaves = leafWorkspaceIds(layout.tree);
   const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);

@@ -18,6 +18,9 @@ import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-ki
 import type { Placed } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { windowFocusOwner } from "@/tauri/commands";
+import { canonicalItemKey } from "@/shared/windows/item-key";
+import { applyOwnerMap } from "@/shared/windows/owner-map";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -27,6 +30,7 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
   getTilesEnabled: vi.fn(async () => backend.tiles),
+  windowFocusOwner: vi.fn(async () => {}),
 }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -849,5 +853,23 @@ describe("a file opened with the tiles on", () => {
     expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+  it("focuses the window that holds a file instead of opening it here", () => {
+    seed(TREE, PLAN);
+    const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
+    applyOwnerMap({ [canonicalItemKey(item)]: "w2" });
+    try {
+      expect(openFileInTiles(TEAM, item.id)).toBe(true);
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(windowFocusOwner).toHaveBeenCalledWith(item);
+      expect(tryOpenKeyInTiles(TEAM, "doc:acme:default/docs/spec.md")).toBe("held");
+      // The guard keeps a copy with an unsaved edit in main, so the tiles open it.
+      useViewerStore.setState({ editingDirtyPaths: { [TEAM]: [item.id] } });
+      expect(openFileInTiles(TEAM, item.id)).toBe(true);
+      expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/docs/spec.md");
+    } finally {
+      applyOwnerMap({});
+      useViewerStore.setState({ editingDirtyPaths: {} });
+    }
   });
 });
