@@ -609,7 +609,7 @@ mod tests {
     /// A `TEAMS` pass and the rebuild after it project through one helper: the rebuild's
     /// projection of the same read and sessions is quiet, and its lead change publishes once.
     #[tokio::test]
-    async fn project_now_then_rebuild_publishes_each_change_once() {
+    async fn refresh_and_project_then_rebuild_publishes_each_change_once() {
         use super::super::LiveHub;
         let f = Fixture::new();
         f.agent("child", "reader");
