@@ -73,8 +73,10 @@ this OS (git-ai on macOS and Linux; starship on Linux), each from its pin in
 SHA-256 matches its pin. `bash scripts/fetch-bundled.sh --dry-run` prints the URLs
 it would fetch. Every Tauri build and dev run first runs it with `--if-missing`,
 which fetches only what is missing and warns, keeping the file, when a binary there
-doesn't match its pin; run it without the flag to replace that binary. If a step
-fails on a clean checkout, please open an issue.
+doesn't match its pin; run it without the flag to replace that binary. Linux's
+starship comes out of an archive whose hash is the one pinned, so a starship already
+in place is kept without a check; after a starship pin bump, run it without the flag.
+If a step fails on a clean checkout, please open an issue.
 
 A build from source uses the `internal` update channel by default and leaves out
 dashboard publishing. The DMG from codesense.ai/download includes dashboard

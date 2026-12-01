@@ -102,11 +102,44 @@ test("a wrong checksum is refused and nothing is installed", (t) => {
   const file = path.join(f.dir, "tool-linux");
   fs.writeFileSync(file, binary);
   const pin = f.pin({ asset: "tool-linux", sha256: "0".repeat(64) });
-  const run = f.run(pin, f.dest, "--from", file);
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /SHA-256 mismatch/);
-  assert.equal(fs.existsSync(path.dirname(f.dest)), false);
+  for (const flags of [[], ["--if-missing"]]) {
+    const run = f.run(pin, f.dest, ...flags, "--from", file);
+    assert.equal(run.status, 1);
+    assert.match(run.stderr, /SHA-256 mismatch/);
+    // Fetching again would not help, so the precheck's hint is left out.
+    assert.doesNotMatch(run.stderr, /fetch-bundled/);
+    assert.equal(fs.existsSync(path.dirname(f.dest)), false);
+  }
 });
+
+test("--if-missing refuses a destination that is not a regular file", (t) => {
+  const f = fixture(t);
+  const file = path.join(f.dir, "tool-linux");
+  fs.writeFileSync(file, binary);
+  const pin = f.pin({ asset: "tool-linux", sha256: f.sha256(file) });
+  fs.mkdirSync(f.dest, { recursive: true });
+  fs.symlinkSync(path.join(f.dir, "absent"), path.join(f.dir, "dangling"));
+  for (const dest of [f.dest, path.join(f.dir, "dangling")]) {
+    const run = f.run(pin, dest, "--if-missing", "--from", file);
+    assert.equal(run.status, 1, dest);
+    assert.equal(run.stderr, `${path.basename(dest)} at ${dest} is not a regular file\n`);
+  }
+  assert.deepEqual(fs.readdirSync(f.dest), []);
+});
+
+test(
+  "--if-missing stops when the present binary cannot be hashed",
+  { skip: process.getuid?.() === 0 },
+  (t) => {
+    const f = fixture(t);
+    const pin = f.pin({ asset: "tool-linux", sha256: "0".repeat(64) });
+    fs.mkdirSync(path.dirname(f.dest));
+    fs.writeFileSync(f.dest, binary, { mode: 0o000 });
+    const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent"));
+    assert.equal(run.status, 1);
+    assert.doesNotMatch(run.stderr, /warning:/);
+  },
+);
 
 test("--if-missing fetches a missing binary and keeps one that matches its pin", (t) => {
   const f = fixture(t);
@@ -439,28 +472,36 @@ test("the build's precheck fails fast, naming the fetch script, when a missing b
   });
   const precheck = (env) => {
     fs.rmSync(calls, { force: true });
-    const { DOWNLOAD_RETRY_BUDGET: _budget, DOWNLOAD_DEADLINE: _deadline, ...base } = process.env;
+    const {
+      DOWNLOAD_RETRY_BUDGET: _budget,
+      DOWNLOAD_DEADLINE: _deadline,
+      DOWNLOAD_RETRY_DELAYS: _delays,
+      ...base
+    } = process.env;
+    const started = Date.now();
     const run = spawnSync("bash", [path.join(tree, "scripts/fetch-bundled.sh"), "--if-missing"], {
       cwd: f.dir,
       encoding: "utf8",
-      // A 40 s pause would outlast the precheck's 30 s budget, so it must never start: without
-      // that budget (download-retry.sh's default is 360 s) the run sleeps and hits the timeout.
-      env: { ...base, PATH: `${bin}:${process.env.PATH}`, DOWNLOAD_RETRY_DELAYS: "40", ...env },
-      timeout: 20_000,
+      env: { ...base, PATH: `${bin}:${process.env.PATH}`, ...env },
+      timeout: 30_000,
     });
     const attempts = fs.existsSync(calls)
       ? fs.readFileSync(calls, "utf8").split("\n").length - 1
       : 0;
-    return { run, attempts };
+    return { run, attempts, seconds: (Date.now() - started) / 1000 };
   };
-  const { run, attempts } = precheck({});
+  // download-retry.sh's own pauses (5 s, 10 s, 20 s, ...) against the precheck's 30 s budget: an
+  // attempt, 5 s, an attempt, 10 s, an attempt, then the 20 s pause would cross the deadline.
+  // Without that budget (the default is 360 s) the run sleeps on and hits the timeout.
+  const { run, attempts, seconds } = precheck({});
   assert.equal(run.status, 1, run.error?.message ?? run.stderr);
-  assert.equal(attempts, 1);
+  assert.equal(attempts, 3);
+  assert.ok(seconds >= 14 && seconds < 25, `${seconds} s`);
   assert.match(run.stderr, /download: retry budget spent: /);
   assert.match(run.stderr, /git-ai download failed \(curl exit 6/);
   assert.match(
     run.stderr,
-    /The app bundle needs src-tauri\/resources\/git-ai and it could not be fetched; run scripts\/fetch-bundled\.sh\n$/,
+    /The app bundle needs src-tauri\/resources\/git-ai; run scripts\/fetch-bundled\.sh once the download can succeed\.\n$/,
   );
   assert.equal(fs.existsSync(path.join(tree, "src-tauri/resources")), false);
   // A budget the caller set is kept: none at all means no attempt.

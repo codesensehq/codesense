@@ -58,11 +58,5 @@ if [[ "${1:-}" == --if-missing ]]; then
 fi
 for entry in "${bundled[@]}"; do
   read -r _ pin dest <<<"$entry"
-  bash "$(dirname "$0")/fetch-pinned.sh" "$pin" "$dest" "$@" || {
-    status=$?
-    if [[ "${1:-}" == --if-missing ]]; then
-      printf 'The app bundle needs %s and it could not be fetched; run scripts/fetch-bundled.sh\n' "$dest" >&2
-    fi
-    exit "$status"
-  }
+  bash "$(dirname "$0")/fetch-pinned.sh" "$pin" "$dest" "$@"
 done
