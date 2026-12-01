@@ -56,7 +56,9 @@ fn classic_scenarios_report_true_counts() {
     let total = stories + docs;
     assert_eq!(total, 2_000);
 
-    let scenarios = classic_scenarios(&mut tree, &index, 1, true, APP_DEADLINE).unwrap();
+    let cache_dir = tmp.path().join("scan-cache");
+    let scenarios =
+        classic_scenarios(&mut tree, &index, 1, true, APP_DEADLINE, &cache_dir).unwrap();
     let got: Vec<_> = scenarios
         .iter()
         .map(|s| (s.scenario, counts(&s.runs[0])))
@@ -66,6 +68,7 @@ fn classic_scenarios_report_true_counts() {
         vec![
             ("cold", (stories, docs, 0)),
             ("warm", (total, 0, 0)),
+            ("relaunch", (total, 0, 0)),
             ("edit_1", (total - 1, 1, 0)),
             ("edit_10", (total - 10, 10, 0)),
             ("edit_100", (total - 100, 100, 0)),
@@ -75,6 +78,12 @@ fn classic_scenarios_report_true_counts() {
         ]
     );
     assert!(scenarios.iter().all(|s| !s.over_10s && s.runs.len() == 1));
+    for scenario in &scenarios {
+        let relaunch = scenario.runs[0].relaunch;
+        assert_eq!(relaunch.is_some(), scenario.scenario == "relaunch");
+    }
+    let cost = scenarios[2].runs[0].relaunch.unwrap();
+    assert!(cost.file_bytes > 0, "the relaunch loads a written file");
 
     assert_cache_matches_uncached(tree.root(), &index).unwrap();
 }
@@ -84,9 +93,11 @@ fn a_scan_past_the_deadline_still_reports_its_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut tree, _) = shaped(&tmp);
     let index = index_of(tree.stories());
-    let scenarios = classic_scenarios(&mut tree, &index, 2, false, Duration::ZERO).unwrap();
+    let cache_dir = tmp.path().join("scan-cache");
+    let scenarios =
+        classic_scenarios(&mut tree, &index, 2, false, Duration::ZERO, &cache_dir).unwrap();
     let names: Vec<_> = scenarios.iter().map(|s| s.scenario).collect();
-    assert_eq!(names, ["cold", "warm"]);
+    assert_eq!(names, ["cold", "warm", "relaunch"]);
     let cold = &scenarios[0];
     assert!(cold.over_10s);
     assert!(cold.runs.iter().all(|run| run.over_10s));
@@ -356,7 +367,7 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     let scenarios: Vec<_> = tree.classic.iter().map(|s| s.scenario).collect();
     assert_eq!(
         scenarios,
-        ["cold", "warm", "edit_1", "edit_10", "edit_100", "add_1", "delete_1"]
+        ["cold", "warm", "relaunch", "edit_1", "edit_10", "edit_100", "add_1", "delete_1"]
     );
     let folders: Vec<_> = tree
         .html
@@ -388,6 +399,23 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
         keys(&tree["classic"][0]["runs"][0]),
         ["hits", "inline", "ms", "over_10s", "stale"]
     );
+    assert_eq!(tree["classic"][2]["scenario"], "relaunch");
+    assert_eq!(
+        keys(&tree["classic"][2]["runs"][0]),
+        [
+            "file_bytes",
+            "hits",
+            "inline",
+            "load_ms",
+            "ms",
+            "over_10s",
+            "snapshot_ms",
+            "stale",
+            "write_ms"
+        ]
+    );
+    assert_eq!(tree["classic"][2]["runs"][0]["inline"], 0);
+    assert!(report.table().contains("load ms"));
     assert_eq!(keys(&tree["html"]), ["dirty", "first_paint", "folders"]);
     assert_eq!(
         keys(&tree["html"]["first_paint"]),
@@ -439,7 +467,16 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     assert_eq!(measured.source, "root");
     assert_eq!(measured.files, 501);
     let names: Vec<_> = measured.classic.iter().map(|s| s.scenario).collect();
-    assert_eq!(names, ["cold", "warm"], "no mutation runs on the root");
+    assert_eq!(
+        names,
+        ["cold", "warm", "relaunch"],
+        "no mutation runs on the root"
+    );
+    assert_eq!(
+        counts(&measured.classic[2].runs[0]),
+        (measured.files, 0, 0),
+        "the relaunch reads nothing"
+    );
     assert_eq!(
         counts(&measured.classic[0].runs[0]),
         (tree.stories().len(), tree.docs().len() + 1, 0)
@@ -462,7 +499,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     ]))
     .unwrap();
     assert_eq!(snapshot(tree.root()), before, "the root is read only");
-    assert_eq!(report.trees[0].classic.len(), 7);
+    assert_eq!(report.trees[0].classic.len(), 8);
     assert!(
         report.trees[0].html.first_paint.edit_ms.is_some(),
         "the edits run on the copy"

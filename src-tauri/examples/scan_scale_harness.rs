@@ -24,10 +24,12 @@
 //! ```text
 //! { "runs": K, "seed": S, "trees": [ {
 //!     "source": "generated" | "root", "files", "stories", "docs",
-//!     "classic": [ { "scenario": "cold" | "warm" | "edit_1" | "edit_10" | "edit_100"
-//!                    | "add_1" | "delete_1",
+//!     "classic": [ { "scenario": "cold" | "warm" | "relaunch" | "edit_1" | "edit_10"
+//!                    | "edit_100" | "add_1" | "delete_1",
 //!                    "p50_ms", "p95_ms", "over_10s",
-//!                    "runs": [ { "ms", "hits", "inline", "stale", "over_10s" } ] } ],
+//!                    "runs": [ { "ms", "hits", "inline", "stale", "over_10s",
+//!                                relaunch only: "load_ms", "file_bytes", "snapshot_ms",
+//!                                "write_ms" } ] } ],
 //!     "html": { "dirty",
 //!               "first_paint": { "paint_ms", "warm_p50_ms", "warm_p95_ms", "fill_ms",
 //!                                "edit_ms", "rows", "files_read" },
