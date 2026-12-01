@@ -90,8 +90,8 @@ import { act, renderHook } from "@testing-library/react";
 import {
   actingTabTileOf,
   closeFocusedTab,
-  closeTabInTiles,
   closeTabIn,
+  closeTabInTiles,
   commitTileLayout,
   focusedTileOf,
   focusTileToward,

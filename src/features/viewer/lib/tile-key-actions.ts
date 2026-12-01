@@ -567,16 +567,6 @@ export function closeFocusedTab(): boolean {
   return true;
 }
 
-/** A file tab's ✕, or its unsaved dot: closes `key` of `teamKey`'s tile `cell` as ⌘W does, so
- *  ⇧⌘T reopens it. Focus moves only when it was on that tile. False with the flag off or no tile
- *  on screen, so the bar's own close runs. */
-export function closeTabInTiles(teamKey: string, cell: string, key: string): boolean {
-  const scope = scopeOf(teamKey);
-  if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
-  void closeTabOf(scope, cell, key, undefined, { refocus: scope.focused === cell });
-  return true;
-}
-
 /**
  * Closes `key`'s tab in `teamKey`'s tile `cell` as ⌘W closes the shown tab: the close checks, a
  * remembered entry for ⇧⌘T, and focus to the tile that took its space, recorded under `cause`.
@@ -589,7 +579,17 @@ export async function closeTabIn(
   cause: LayoutCause,
 ): Promise<boolean> {
   const scope = scopeOf(teamKey);
-  return !!scope && closeTabOf(scope, cell, key, cause);
+  return !!scope && closeTabOf(scope, cell, key, { cause });
+}
+
+/** A file tab's ✕, or its unsaved dot: closes `key` of `teamKey`'s tile `cell` as ⌘W does, so
+ *  ⇧⌘T reopens it. Focus moves only when it was on that tile. False with the flag off or no tile
+ *  on screen, so the bar's own close runs. */
+export function closeTabInTiles(teamKey: string, cell: string, key: string): boolean {
+  const scope = scopeOf(teamKey);
+  if (!scope || !leafWorkspaceIds(scope.layout.tree).includes(cell)) return false;
+  void closeTabOf(scope, cell, key, { refocus: scope.focused === cell });
+  return true;
 }
 
 /** Whether `key` is open in a tile of `teamKey`'s tiles. */
@@ -616,8 +616,10 @@ async function closeTabOf(
   scope: TileScope,
   cell: string,
   key: string,
-  cause: LayoutCause = { gesture: "tile.closeKey" },
-  { refocus = true }: { refocus?: boolean } = {},
+  {
+    cause = { gesture: "tile.closeKey" },
+    refocus = true,
+  }: { cause?: LayoutCause; refocus?: boolean } = {},
 ): Promise<boolean> {
   if (!closeKey(scope.layout, cell, key)) return false;
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
