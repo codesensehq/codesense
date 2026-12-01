@@ -23,7 +23,7 @@ import { useNow } from "@/shared/hooks/use-now";
 import { structurallyEqual } from "@/shared/lib/structural-equal";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
-import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
+import { useCarriesAsk, useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tauri/commands";
@@ -131,6 +131,8 @@ export function ChatOverlay({
   const status = row ? statusOf(row) : null;
   const subagents = useSubagentsOpen(sessionId);
   const cliNeeds = useCliNeedsYou(sessionId);
+  // A permission card in the slot answers for the CLI in place of the "Input needed" line.
+  const carriesAsk = useCarriesAsk(sessionId);
   const rootRef = useRef<HTMLElement>(null);
   const layout = overlayLayout(size.width, size.height);
   const tall = layout.height === "tall";
@@ -569,7 +571,7 @@ export function ChatOverlay({
             </button>
           </div>
         )}
-        {cliNeeds && !activity && (
+        {cliNeeds && !activity && !(slot && carriesAsk) && (
           // Chrome, not a message: the CLI's own prompt, which only the CLI can answer.
           <div className="ibx-ov-needs" role="status" data-testid="chat-overlay-needs">
             <b>Input needed</b>

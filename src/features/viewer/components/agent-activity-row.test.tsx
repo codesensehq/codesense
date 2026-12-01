@@ -136,6 +136,22 @@ describe("an agent tile's activity row", () => {
     expect(actions.openAgentCli).toHaveBeenCalledWith(KEY);
   });
 
+  it("leaves the ask to a permission card shown above the chat: no Input needed, no Open its CLI", () => {
+    facts.mark = "permission";
+    facts.label = "Needs approval · 1m";
+    facts.needs = "permission";
+    seed("paused");
+    const view = render(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} cardShown />);
+    expect(rows()).toHaveLength(1);
+    expect(row().dataset.state).toBe("working");
+    expect(words()).not.toContain("Input needed");
+    expect(screen.queryByRole("button", { name: "Open its CLI" })).toBeNull();
+    // The card goes and the row asks again.
+    view.rerender(<AgentActivityRow tileKey={KEY} sessionId={SID} live={false} />);
+    expect(row().dataset.state).toBe("input-needed");
+    expect(screen.getByRole("button", { name: "Open its CLI" })).toBeInTheDocument();
+  });
+
   it("reads Crashed with Restart, which restarts this agent", () => {
     facts.mark = "crashed";
     facts.label = "Crashed · exit 137 · 5m";

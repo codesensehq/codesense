@@ -31,6 +31,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
 import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { useCarriesAsk } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
@@ -56,6 +57,7 @@ import { AgentFlipHint } from "./agent-flip-hint";
 import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
+import { usePermissionStackSlot } from "./permission-card";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
 /** How many of its newest messages a short agent tile's chat keeps. */
@@ -154,6 +156,9 @@ export function AgentTileBody({
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
+  const chatSlot = usePermissionStackSlot(tileKey, tileTeam);
+  const carriesAsk = useCarriesAsk(tabId);
+  const cardShown = !!chatSlot && carriesAsk;
   const [focusWithin, setFocusWithin] = useState(false);
   const { short } = useTileSizeClass();
   const waiting = useAgentWaiting(tabId);
@@ -174,12 +179,12 @@ export function AgentTileBody({
       activity: tabId ? (
         <>
           <AgentFlipHint />
-          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} cardShown={cardShown} />
         </>
       ) : null,
       composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
     }),
-    [tileKey, tabId, live, crashed, name],
+    [tileKey, tabId, live, cardShown, crashed, name],
   );
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
@@ -211,6 +216,7 @@ export function AgentTileBody({
             tabId={tabId}
             context={context}
             chatShown={view === "chat"}
+            chatSlot={chatSlot}
           />
         </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
