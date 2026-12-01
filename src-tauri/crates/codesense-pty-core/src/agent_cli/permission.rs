@@ -99,6 +99,9 @@ pub struct AskChoice {
     pub id: &'static str,
     pub label: std::borrow::Cow<'static, str>,
     pub keys: &'static str,
+    /// It answers this ask alone: false for a choice that saves a rule or changes a mode for
+    /// later asks, which only a person may pick.
+    pub once: bool,
 }
 
 /// `text` cut to at most `max` bytes at the last line end that fits; a first line longer

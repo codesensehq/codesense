@@ -526,11 +526,16 @@ pub fn permission_ask(
     let choices = if tool.is_empty() {
         Vec::new()
     } else {
-        let once = AskChoice { id: "allow-once", label: Cow::Borrowed("Allow once"), keys: "1" };
+        let once = AskChoice {
+            id: "allow-once",
+            label: Cow::Borrowed("Allow once"),
+            keys: "1",
+            once: true,
+        };
         let mut choices = vec![once];
         choices.extend(suggested_choice(hook.permission_suggestions));
         let deny = Cow::Borrowed("No, tell it what to do");
-        choices.push(AskChoice { id: "deny", label: deny, keys: "\u{1b}" });
+        choices.push(AskChoice { id: "deny", label: deny, keys: "\u{1b}", once: true });
         choices
     };
     PermissionAsk {
@@ -568,7 +573,12 @@ fn suggested_choice(suggestions: Option<&serde_json::Value>) -> Option<permissio
     if label.len() > SUGGESTED_LABEL_MAX {
         return None;
     }
-    Some(permission::AskChoice { id: "allow-suggested", label: label.into(), keys: "2" })
+    Some(permission::AskChoice {
+        id: "allow-suggested",
+        label: label.into(),
+        keys: "2",
+        once: false,
+    })
 }
 
 /// The longest second option the card names; a longer one is left to the CLI.
@@ -687,6 +697,18 @@ mod tests {
                 ("deny", "No, tell it what to do", "\u{1b}"),
             ]
         );
+    }
+
+    /// Allow once and deny answer this ask alone; the option the suggestions add saves a rule
+    /// or a mode for later asks, so it is not once.
+    #[test]
+    fn only_the_suggested_option_outlives_its_ask() {
+        for raw in [PERMISSION_BASH, PERMISSION_EDIT, PERMISSION_RULES] {
+            let ask = ask_of(raw);
+            for choice in &ask.choices {
+                assert_eq!(choice.once, choice.id != "allow-suggested", "{}", choice.id);
+            }
+        }
     }
 
     /// An allow rule saved to the project's local settings holds in this project from now on,
