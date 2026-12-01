@@ -5,7 +5,6 @@ import { AGENTS_VIRTUAL_PATH } from "@/features/agents/agents-virtual-tab";
 import { SOURCE_REPOS_VIRTUAL_PATH } from "@/features/dashboard/source-repos-virtual-tab";
 import { DASHBOARDS_VIRTUAL_PATH } from "@/features/dashboard-publishing/dashboards-virtual-tab";
 import { WORKSPACES_VIRTUAL_PATH } from "@/features/org/lib/open-workspaces";
-import { ROUTINES_VIRTUAL_PATH } from "@/features/routines/routines-virtual-tab";
 import { SCRATCH_SPACE_VIRTUAL_PATH } from "@/features/scratch-space/scratch-space-virtual-tab";
 import { SETTINGS_VIRTUAL_PATH } from "@/features/settings/lib/open-settings-tab";
 import { MACHINES_VIRTUAL_PATH } from "@/features/shell/machines-virtual-tab";
@@ -28,7 +27,7 @@ describe("isRehydratable", () => {
     for (const path of [
       AGENTS_VIRTUAL_PATH,
       MACHINES_VIRTUAL_PATH,
-      ROUTINES_VIRTUAL_PATH,
+      "virtual://routines",
       SETTINGS_VIRTUAL_PATH,
       WORKSPACES_VIRTUAL_PATH,
       MANAGE_TEAMS_VIRTUAL_PATH,
