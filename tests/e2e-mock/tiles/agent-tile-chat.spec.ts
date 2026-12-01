@@ -222,9 +222,12 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
 }) => {
   test.setTimeout(90_000);
   await page.setViewportSize({ width: 1600, height: 950 });
-  await page.goto(WORLD);
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
-  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  // A step of its own, so a report gives the cold start's share of the test's time.
+  await test.step("boot", async () => {
+    await page.goto(WORLD);
+    await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+    await expect.poll(() => viewerLoaded(page)).toBe(true);
+  });
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
 
