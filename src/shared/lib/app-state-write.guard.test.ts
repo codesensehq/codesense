@@ -14,7 +14,7 @@ import { relative, resolve, sep } from "path";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
-import { sourceFiles } from "./__test-utils__/copy-strings";
+import { filesDropped, filesMentioning, keptByNeedle } from "./__test-utils__/copy-strings";
 
 const SRC = resolve(__dirname, "../..");
 const WRITER = "shared/lib/app-state-write.ts";
@@ -27,6 +27,8 @@ interface Call {
 }
 
 function calls(file: string, text: string, names: Set<string>): Call[] {
+  const unlisted = [...names].filter((name) => !CALLED.includes(name));
+  if (unlisted.length > 0) throw new Error(`add ${unlisted.join(", ")} to CALLED`);
   const source = ts.createSourceFile(
     file,
     text,
@@ -58,11 +60,18 @@ function calls(file: string, text: string, names: Set<string>): Call[] {
   return hits;
 }
 
+// Every name a case looks for; `calls` refuses any other. A call names its function, written or
+// escaped, so a file without these names holds none.
+const CALLED = ["saveAppState", "patchAppState", "serializeAppStateWrite"];
+const CALLED_NAMES = new RegExp(CALLED.join("|"));
+const NEEDLE = (text: string) => CALLED_NAMES.test(text);
+const appFile = (path: string) => relative(SRC, path).split(sep).join("/");
+const inScope = (file: string) => !file.startsWith("app/mock/");
+
 const appFiles = () =>
-  sourceFiles(SRC)
-    .map((path) => relative(SRC, path).split(sep).join("/"))
-    .filter((file) => !file.startsWith("app/mock/"))
-    .map((file) => ({ file, text: readFileSync(resolve(SRC, file), "utf8") }));
+  filesMentioning(SRC, NEEDLE)
+    .map(({ path, text }) => ({ file: appFile(path), text }))
+    .filter(({ file }) => inScope(file));
 
 describe("app-state writes go through patchAppState", () => {
   it("no file but app-state-write.ts calls saveAppState, and the one call there is a patch", () => {
@@ -93,16 +102,28 @@ describe("app-state writes go through patchAppState", () => {
   });
 
   it("catches a call, a method call and the patch flag, but not a comment", () => {
-    const planted = [
-      "// saveAppState(raw) in a comment is not a call",
+    // Each planted call, an escaped name included, passes the needle on its own.
+    const hits = [
       "await saveAppState(raw);",
       "void commands.saveAppState(raw, true);",
-    ].join("\n");
+      String.raw`void \u0073aveAppState(raw);`,
+    ];
+    for (const hit of hits) expect(keptByNeedle(hit, NEEDLE, "planted.ts")).toBe(hit);
+    const planted = ["// saveAppState(raw) in a comment is not a call", ...hits].join("\n");
     expect(
       calls("planted.ts", planted, new Set(["saveAppState"])).map((c) => [c.line, c.args]),
     ).toEqual([
       [2, ["raw"]],
       [3, ["raw", "true"]],
+      [4, ["raw"]],
     ]);
+  });
+
+  it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {
+    const names = new Set(CALLED);
+    const hits = filesDropped(SRC, NEEDLE)
+      .filter((path) => inScope(appFile(path)))
+      .flatMap((path) => calls(appFile(path), readFileSync(path, "utf8"), names));
+    expect(hits).toEqual([]);
   });
 });
