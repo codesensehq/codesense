@@ -16,8 +16,8 @@ const WARM_DEADLINE_MS = 90_000;
 export type WarmBrowser = Pick<Browser, "newPage" | "close" | "browserType">;
 
 export type WarmOptions = {
-  /** Resolves to a launched browser, or undefined when no engine launches here. */
-  launch?: () => Promise<WarmBrowser | undefined>;
+  /** Resolves to a launched browser; rejects, saying why, when no engine launches here. */
+  launch?: () => Promise<WarmBrowser>;
   deadlineMs?: number;
   modules?: () => string[];
   log?: (line: string) => void;
@@ -41,20 +41,31 @@ export function tileSpecModules(dir = TILES_DIR): string[] {
   return [...found].sort();
 }
 
-/** Chromium, else WebKit (nightly tile specs install WebKit only), else undefined. */
-async function launchInstalled(): Promise<WarmBrowser | undefined> {
-  const { chromium, webkit } = await import("@playwright/test");
-  for (const engine of [chromium, webkit]) {
+const firstLine = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
+
+type Engine = { name: () => string; launch: () => Promise<WarmBrowser> };
+
+/**
+ * The first of `engines` that launches. When none does, it rejects with each one's first error
+ * line, so a broken launch reads differently from an engine that isn't installed.
+ */
+export async function launchFirst(engines: Engine[]): Promise<WarmBrowser> {
+  const errors: string[] = [];
+  for (const engine of engines) {
     try {
       return await engine.launch();
-    } catch {
-      // Not installed here; try the next.
+    } catch (e) {
+      errors.push(`${engine.name()}: ${firstLine(e)}`);
     }
   }
-  return undefined;
+  throw new Error(errors.join("; "));
 }
 
-const firstLine = (e: unknown) => (e instanceof Error ? e.message.split("\n")[0] : String(e));
+/** Chromium, else WebKit (nightly tile specs install WebKit only). */
+async function launchInstalled(): Promise<WarmBrowser> {
+  const { chromium, webkit } = await import("@playwright/test");
+  return launchFirst([chromium, webkit]);
+}
 
 /**
  * Loads the tile world once, before any worker starts, so the first test of each worker and
@@ -80,7 +91,6 @@ export async function warmMockServer(baseURL: string, options: WarmOptions = {})
     } catch (e) {
       return `skipped: no engine launches here (${firstLine(e)})`;
     }
-    if (!browser) return "skipped: neither chromium nor webkit launches here";
     const page = await browser.newPage({ baseURL });
     await page.goto(WORLD, { timeout: left() });
     await page.waitForFunction(

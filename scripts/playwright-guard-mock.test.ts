@@ -4,7 +4,12 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { tileSpecModules, warmMockServer, type WarmBrowser } from "./playwright-guard-mock";
+import {
+  launchFirst,
+  tileSpecModules,
+  warmMockServer,
+  type WarmBrowser,
+} from "./playwright-guard-mock";
 
 type FakePage = {
   goto?: () => Promise<unknown>;
@@ -28,7 +33,7 @@ function fakeBrowser(page: FakePage = {}) {
 }
 
 /** Runs the warm-up with `launch`, and returns the lines it logged. */
-async function warm(launch: () => Promise<WarmBrowser | undefined>, deadlineMs = 1_000) {
+async function warm(launch: () => Promise<WarmBrowser>, deadlineMs = 1_000) {
   const lines: string[] = [];
   await warmMockServer("http://localhost:1", {
     launch,
@@ -50,14 +55,28 @@ it("skips with one line, launching nothing, when BASE_URL names the server", asy
   expect(launch).not.toHaveBeenCalled();
 });
 
-it("skips with one line when no engine launches", async () => {
+it("skips with one line naming each engine's launch error when none launches", async () => {
   vi.stubEnv("BASE_URL", "");
-  expect(await warm(async () => undefined)).toEqual([
-    "skipped: neither chromium nor webkit launches here",
+  const engine = (name: string, error?: string) => ({
+    name: () => name,
+    launch: async () => {
+      if (error) throw new Error(error);
+      return fakeBrowser().browser;
+    },
+  });
+  const notInstalled = "browserType.launch: Executable doesn't exist at /ms-playwright/x\n╔═══";
+  const crashed = "browserType.launch: Target page, context or browser has been closed\nlog: …";
+  expect(
+    await warm(() => launchFirst([engine("chromium", notInstalled), engine("webkit", crashed)])),
+  ).toEqual([
+    "skipped: no engine launches here (chromium: browserType.launch: Executable doesn't exist " +
+      "at /ms-playwright/x; webkit: browserType.launch: Target page, context or browser has been closed)",
   ]);
-  expect(await warm(() => Promise.reject(new Error("Executable doesn't exist\nat …")))).toEqual([
-    "skipped: no engine launches here (Executable doesn't exist)",
-  ]);
+  // The first engine that launches is used.
+  const [line] = await warm(() =>
+    launchFirst([engine("chromium", notInstalled), engine("webkit")]),
+  );
+  expect(line).toMatch(/^chromium loaded the tile world/);
 });
 
 it("logs the modules it loaded, naming any that failed, and closes the browser", async () => {
