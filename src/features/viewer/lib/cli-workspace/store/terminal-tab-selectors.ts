@@ -21,7 +21,6 @@ import {
 export {
   selectCliNeedsYouKind,
   selectNeedsYouKind,
-  selectSessionAiStatus,
   type NeedsYouState,
   type PendingAsks,
 } from "@/features/viewer/lib/session-status-signals";

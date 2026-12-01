@@ -1,22 +1,29 @@
 // SPDX-License-Identifier: MIT
-import { createElement } from "react";
-import { act, cleanup, render, renderHook, screen } from "@testing-library/react";
-import { Toaster } from "sonner";
+import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AttentionBoardDto, AttentionRowDto } from "@/tauri/commands";
+import type { AttentionBoardDto, AttentionRowDto, InboxMessageRow } from "@/tauri/commands";
 
-// ── The board seam (AC-4: reuse the board's YOU-OWE read, no separate source) ──
+// ── The board seam: board rows are not a notification source ──
 let board: AttentionBoardDto | null = null;
-const useAttentionBoardMock = vi.fn(() => ({
-  board,
-  error: null,
-  degraded: null,
-  reload: () => {},
-  leaseStatus: null,
-}));
 vi.mock("./use-attention-board", () => ({
-  useAttentionBoard: () => useAttentionBoardMock(),
+  useAttentionBoard: () => ({ board, error: null, degraded: null, reload: () => {} }),
+}));
+
+// ── The IPC: the inbox read is answered from `inbox`; every command is recorded ──
+const ipc = vi.hoisted(() => ({
+  invoke: vi.fn(),
+  listeners: [] as { event: string; scope: string; handler: () => void }[],
+}));
+vi.mock("@tauri-apps/api/core", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/core")>()),
+  invoke: ipc.invoke,
+}));
+vi.mock("@/shared/windows/listen-scoped", () => ({
+  listenScoped: (event: string, scope: string, handler: () => void) => {
+    ipc.listeners.push({ event, scope, handler });
+    return Promise.resolve(() => {});
+  },
 }));
 
 // ── The OS boundary: the Tauri notification plugin and window ──
@@ -27,11 +34,6 @@ const os = vi.hoisted(() => ({
   focusCb: null as null | ((e: { payload: boolean }) => void),
 }));
 vi.mock("@/features/shell/slots/reveal-slot", () => ({ revealSlot: os.revealSlot }));
-const expectInboxReveal = () =>
-  expect(os.revealSlot).toHaveBeenCalledWith("right-pane", {
-    surface: "inbox",
-    intent: { focusComposer: false },
-  });
 vi.mock("@tauri-apps/plugin-notification", () => ({
   isPermissionGranted: () => Promise.resolve(true),
   requestPermission: () => Promise.resolve("granted"),
@@ -54,6 +56,7 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import {
   BURST_MS,
@@ -67,11 +70,7 @@ function row(id: number, summary = `item ${id}`): AttentionRowDto {
   return { id, summary, source: null, ref: null, initiator: "agent" };
 }
 
-function boardOf(youOwe: AttentionRowDto[]): AttentionBoardDto {
-  return { youOwe, owedToYou: [], onAgent: [], parked: [], doneUnacked: [] };
-}
-
-describe("SW-WA-E11 · selectNewNeedsYou (de-dup core, AC-5)", () => {
+describe("selectNewNeedsYou (the de-dup core)", () => {
   it("returns only ids not already seen and rebuilds the seen-set from current rows", () => {
     const first = selectNewNeedsYou(new Set(), [row(1), row(2)]);
     expect(first.newRows.map((r) => r.id)).toEqual([1, 2]);
@@ -88,35 +87,79 @@ describe("SW-WA-E11 · selectNewNeedsYou (de-dup core, AC-5)", () => {
 
   it("forgets a resolved id so its later return re-notifies", () => {
     const seen = new Set([1]);
-    // Row 1 leaves YOU-OWE → nextSeen drops it.
     const gone = selectNewNeedsYou(seen, []);
     expect(gone.nextSeen.has(1)).toBe(false);
-    // Row 1 returns → treated as a genuinely new arrival.
     const back = selectNewNeedsYou(gone.nextSeen, [row(1)]);
     expect(back.newRows.map((r) => r.id)).toEqual([1]);
   });
 });
 
+/** A message to the person in the one team. */
+function mail(id: number, over: Partial<InboxMessageRow> = {}): InboxMessageRow {
+  return {
+    conversation: `conv-${id}`,
+    messageId: id,
+    from: `agent-${id}`,
+    fromName: "Lead",
+    to: "human",
+    toName: "You",
+    text: `Message ${id}`,
+    createdAtMs: id,
+    inReplyTo: null,
+    inReplyToTeam: null,
+    toHuman: true,
+    unread: true,
+    summary: `summary ${id}`,
+    kind: "needs-you",
+    ...over,
+  };
+}
+
 /**
- * Seam: board arrivals → the app's one "needs you" stream (real controller) → the
- * notification plugin, and the notification's return → the Activity board.
+ * Seam: the person's inbox → the notifier → the app's one "needs you" stream (real
+ * controller) → the notification plugin, and the notification's return → the Inbox.
  */
-describe("SW-WA-E11 · useNeedsYouNotifications through the one needs-you stream", () => {
+describe("useNeedsYouNotifications: needs-you mail through the one needs-you stream", () => {
+  let inbox: InboxMessageRow[] = [];
   let stop: () => void = () => {};
   const setFocused = (f: boolean) => os.focusCb?.({ payload: f });
   const bodies = () =>
     os.sendNotification.mock.calls.map((c) => c[0] as { title: string; body: string });
+  /** New mail lands: the inbox changes and the notifier hears it. */
+  const arrive = async (...rows: InboxMessageRow[]) => {
+    inbox = rows;
+    await act(async () => {
+      for (const l of ipc.listeners) l.handler();
+      await vi.advanceTimersByTimeAsync(0);
+    });
+  };
+  const mount = async () => {
+    renderHook(() => useNeedsYouNotifications());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+  };
 
   beforeEach(async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    inbox = [];
     board = null;
+    ipc.listeners = [];
+    ipc.invoke.mockReset().mockImplementation(async (cmd: string) => {
+      if (cmd === "agent_read_inbox")
+        return { conversations: [], hasMore: false, messages: inbox, humanUnread: 0 };
+      return undefined;
+    });
     os.sendNotification.mockReset();
     os.setFocus.mockReset();
     os.revealSlot.mockReset();
-    // SLW-TL-4: Inbox OS notifications are opt-in — turn them ON so these tests
-    // exercise the notify/reveal path. (The default-off behavior is its own test.)
+    useOrgStore.setState({
+      activeOrgSlug: "acme",
+      activeTeamName: "default",
+      orgs: [{ slug: "acme", teams: [{ name: "default" }] }] as ReturnType<
+        typeof useOrgStore.getState
+      >["orgs"],
+    });
     useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: true },
+      settings: { ...s.settings, osNotifications: undefined, needsYouMailNotifications: undefined },
     }));
     stop = startAttentionAlerts();
     await vi.advanceTimersByTimeAsync(0);
@@ -124,248 +167,173 @@ describe("SW-WA-E11 · useNeedsYouNotifications through the one needs-you stream
   afterEach(() => {
     stop();
     cleanup();
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: undefined },
-    }));
     vi.useRealTimers();
     vi.restoreAllMocks();
   });
 
-  it("SLW-TL-4: ambient Inbox arrivals are OPT-IN — no OS notification by default (badge is the floor)", async () => {
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: false },
-    }));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("re-reads on every inbox change, in main only (one window notifies)", async () => {
+    await mount();
+    expect(ipc.listeners.map(({ event, scope }) => ({ event, scope }))).toEqual([
+      { event: "agent-inbox-changed", scope: "main-only" },
+    ]);
+  });
+
+  it("does NOT notify for mail already unread at launch (the baseline)", async () => {
+    inbox = [mail(1), mail(2)];
     setFocused(false);
-    // No declared `need` → ambient, respects the opt-in.
-    board = boardOf([row(7, "Agent blocked — needs your call")]);
-    rerender();
-    rerender();
+    await mount();
+    await arrive(mail(1), mail(2));
+    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
+    expect(os.sendNotification).not.toHaveBeenCalled();
+  });
+
+  it("one notification per new needs-you message while unfocused, never twice", async () => {
+    await mount();
+    setFocused(false);
+    await arrive(mail(7, { fromName: "Planner", summary: "Pick a plan" }));
+    await arrive(mail(7, { fromName: "Planner", summary: "Pick a plan" }));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
+    expect(bodies()).toEqual([{ title: "Planner", body: "Pick a plan" }]);
+  });
+
+  it("with no sender name or summary: 'An agent' and the first line, trimmed", async () => {
+    await mount();
+    setFocused(false);
+    await arrive(
+      mail(8, { fromName: "  ", summary: null, text: "\n  Approve the deploy?  \nmore" }),
+    );
+    await vi.advanceTimersByTimeAsync(BURST_MS);
+    expect(bodies()).toEqual([{ title: "An agent", body: "Approve the deploy?" }]);
+  });
+
+  it.each<[string, Partial<InboxMessageRow>]>([
+    ["an update", { kind: "update" }],
+    ["a read message", { unread: false }],
+    ["an archived message", { archivedAtMs: 5 }],
+    ["mail not to the person", { toHuman: false }],
+  ])("%s does not notify", async (_label, over) => {
+    await mount();
+    setFocused(false);
+    await arrive(mail(9, over));
     await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
     expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
-  it("a BLOCKING `needs-approval` arrival ALWAYS notifies, even with the opt-in Inbox toggle OFF (barb regression)", async () => {
-    // The user filed: barb entered 'Needs approval' / 'Waiting for your approval'
-    // but produced NO OS notification. Root cause was `inboxNotifications` default
-    // off eating this row. Blocking needs MUST notify at the agent floor.
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: false },
-    }));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("a burst in one read is one notification: N messages need you", async () => {
+    await mount();
     setFocused(false);
-    board = {
-      ...boardOf([]),
-      youOwe: [
-        {
-          id: 101,
-          summary: "barb: Waiting for your approval",
-          source: "post",
-          ref: "run-barb-1",
-          initiator: "agent",
-          need: "needs-approval",
-        },
-      ],
-    };
-    rerender();
-    rerender();
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
+    await arrive(mail(1), mail(2));
+    await vi.advanceTimersByTimeAsync(BURST_MS);
     expect(bodies()).toEqual([
-      { title: "Something needs you", body: "barb: Waiting for your approval" },
+      { title: "2 messages need you", body: "Lead: summary 1\nLead: summary 2" },
     ]);
   });
 
-  it.each<["awaiting-answer" | "needs-approval" | "awaiting-validation"]>([
-    ["awaiting-answer"],
-    ["needs-approval"],
-    ["awaiting-validation"],
-  ])("a BLOCKING `%s` arrival notifies with Inbox toggle OFF", async (need) => {
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: false },
-    }));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("shares the throttle: what arrives during the cooldown is summarised once it ends", async () => {
+    await mount();
     setFocused(false);
-    board = {
-      ...boardOf([]),
-      youOwe: [
-        {
-          id: 11,
-          summary: `agent: ${need}`,
-          source: "post",
-          ref: "r1",
-          initiator: "agent",
-          need,
-        },
-      ],
-    };
-    rerender();
-    rerender();
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
+    await arrive(mail(1));
+    await vi.advanceTimersByTimeAsync(BURST_MS);
+    await arrive(mail(1), mail(2));
+    await arrive(mail(1), mail(2), mail(3));
+    await vi.advanceTimersByTimeAsync(BURST_MS);
     expect(os.sendNotification).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+    expect(bodies().map((b) => b.title)).toEqual(["Lead", "2 messages need you"]);
   });
 
-  it("an AMBIENT `needs-attention` arrival still respects the opt-in (does NOT notify by default)", async () => {
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: false },
-    }));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("a message read before the burst ends never notifies", async () => {
+    await mount();
     setFocused(false);
-    board = {
-      ...boardOf([]),
-      youOwe: [
-        {
-          id: 12,
-          summary: "fyi: a thing happened",
-          source: "post",
-          ref: "r2",
-          initiator: "agent",
-          need: "needs-attention",
-        },
-      ],
-    };
-    rerender();
-    rerender();
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-
-  it("SLW-TL-4: a posted item (universal board) flows through the same reveal/notify path", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
-    setFocused(false);
-    // A CLI/agent post lands as a YOU-OWE row (source "post") — not weft-native.
-    board = {
-      ...boardOf([]),
-      youOwe: [
-        {
-          id: 42,
-          summary: "I need you: approve the deploy",
-          source: "post",
-          ref: "run-1",
-          initiator: "agent",
-          need: "needs-approval",
-        },
-      ],
-    };
-    rerender();
-    rerender();
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
-    expect(bodies()).toEqual([
-      { title: "Something needs you", body: "I need you: approve the deploy" },
-    ]);
-  });
-
-  it("does NOT notify for pre-existing items on the first board settle (baseline seed)", async () => {
-    setFocused(false);
-    board = boardOf([row(1), row(2)]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
-    rerender();
-    await vi.advanceTimersByTimeAsync(BURST_MS * 2);
-    expect(os.sendNotification).not.toHaveBeenCalled();
-  });
-
-  it("AC-1: one notification for a new arrival while unfocused, never twice", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
-    setFocused(false);
-    board = boardOf([row(7, "Agent blocked — needs your call")]);
-    rerender();
-    rerender();
-    await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
-    expect(bodies()).toEqual([
-      { title: "Something needs you", body: "Agent blocked — needs your call" },
-    ]);
-  });
-
-  it("an item that leaves YOU-OWE before the burst ends never notifies", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
-    setFocused(false);
-    board = boardOf([row(5)]);
-    rerender();
+    await arrive(mail(5));
     await vi.advanceTimersByTimeAsync(BURST_MS / 2);
-    board = boardOf([]);
-    rerender();
+    await arrive(mail(5, { unread: false }));
     await vi.advanceTimersByTimeAsync(BURST_MS * 2);
     expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
-  it("AC-2: no notification for a new arrival while focused, even if the user then leaves", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
-    board = boardOf([row(9)]);
-    rerender();
-    await vi.advanceTimersByTimeAsync(100);
+  it("no notification for mail that arrives while focused, even if the user then leaves", async () => {
+    await mount();
+    await arrive(mail(9));
     setFocused(false);
     await vi.advanceTimersByTimeAsync(BURST_MS * 2);
     expect(os.sendNotification).not.toHaveBeenCalled();
   });
 
-  it("shares the throttle: arrivals within the burst collapse into one summary", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("the quick return opens that message's Inbox thread", async () => {
+    await mount();
     setFocused(false);
-    board = boardOf([row(1)]);
-    rerender();
-    board = boardOf([row(1), row(2)]);
-    rerender();
+    await arrive(mail(3));
     await vi.advanceTimersByTimeAsync(BURST_MS);
-    expect(bodies()).toEqual([
-      {
-        title: "2 items need you",
-        body: "Inbox: item 1\nInbox: item 2",
+    act(() => setFocused(true));
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(os.setFocus).toHaveBeenCalled();
+    expect(os.revealSlot).toHaveBeenCalledWith("right-pane", {
+      surface: "inbox",
+      intent: {
+        conversation: "conv-3",
+        org: "acme",
+        team: "default",
+        messageId: 3,
+        focusComposer: false,
       },
-    ]);
+    });
   });
 
-  it("the notification's quick return lands on the Inbox", async () => {
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("after a notification naming several messages, the quick return opens the Inbox", async () => {
+    await mount();
     setFocused(false);
-    board = boardOf([row(3)]);
-    rerender();
+    await arrive(mail(1), mail(2));
     await vi.advanceTimersByTimeAsync(BURST_MS);
     act(() => setFocused(true));
-    await vi.advanceTimersByTimeAsync(200);
-    expectInboxReveal();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(os.revealSlot).toHaveBeenCalledWith("right-pane", {
+      surface: "inbox",
+      intent: { focusComposer: false },
+    });
   });
 
-  it("SLW-TL-4: the in-app reveal is ALWAYS-ON — it fires on return even with the OS push opted out", async () => {
-    useViewerStore.setState((s) => ({
-      settings: { ...(s.settings ?? {}), inboxNotifications: false },
-    }));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it("reveals only for a notified item: with the mail switch off, the return opens nothing", async () => {
+    useViewerStore.getState().updateSettings({ needsYouMailNotifications: false });
+    await mount();
     setFocused(false);
-    board = boardOf([row(3)]);
-    rerender();
-    await vi.advanceTimersByTimeAsync(BURST_MS);
-    // No OS/push notification (opt-out), but the reveal still lands on return.
+    await arrive(mail(3));
+    await vi.advanceTimersByTimeAsync(BURST_MS + LAND_WINDOW_MS / 2);
     expect(os.sendNotification).not.toHaveBeenCalled();
     act(() => setFocused(true));
-    await vi.advanceTimersByTimeAsync(200);
-    expectInboxReveal();
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(os.revealSlot).not.toHaveBeenCalled();
   });
 
-  it("a late return offers a pill, and it goes away once the item leaves YOU-OWE", async () => {
-    render(createElement(Toaster));
-    board = boardOf([]);
-    const { rerender } = renderHook(() => useNeedsYouNotifications());
+  it.each(["awaiting-answer", "needs-approval", "awaiting-validation", "needs-attention"] as const)(
+    "a board arrival (`%s`) raises no OS notification",
+    async (need) => {
+      board = { youOwe: [], owedToYou: [], onAgent: [], parked: [], doneUnacked: [] };
+      await mount();
+      setFocused(false);
+      board = { ...board, youOwe: [{ ...row(11, `agent: ${need}`), source: "post", need }] };
+      await arrive();
+      await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
+      expect(os.sendNotification).not.toHaveBeenCalled();
+    },
+  );
+
+  it("the read marks nothing read: the inbox read is the only inbox command", async () => {
+    await mount();
     setFocused(false);
-    board = boardOf([row(4, "Approve the rollout")]);
-    rerender();
-    await vi.advanceTimersByTimeAsync(BURST_MS + LAND_WINDOW_MS + 1);
+    await arrive(mail(4));
+    await vi.advanceTimersByTimeAsync(BURST_MS);
     act(() => setFocused(true));
-    await vi.advanceTimersByTimeAsync(200);
-    const text = "Inbox: Approve the rollout";
-    await vi.waitFor(() => expect(screen.getByText(text)).toBeInTheDocument());
-    board = boardOf([]);
-    rerender();
-    await act(() => vi.advanceTimersByTimeAsync(1000));
-    await vi.waitFor(() => expect(screen.queryByText(text)).not.toBeInTheDocument());
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(os.sendNotification).toHaveBeenCalledTimes(1);
+    const commands = ipc.invoke.mock.calls.map((c) => c[0] as string);
+    expect(commands).toContain("agent_read_inbox");
+    expect(commands.filter((c) => /inbox|read|mark|ack|archive/.test(c))).toEqual(
+      commands.filter((c) => c === "agent_read_inbox"),
+    );
+    expect(ipc.invoke).toHaveBeenCalledWith("agent_read_inbox", {
+      team: { org: "acme", team: "default" },
+      query: { scope: "to-human", kind: "needs-you" },
+    });
   });
 });

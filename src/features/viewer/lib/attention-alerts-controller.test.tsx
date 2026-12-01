@@ -300,9 +300,10 @@ describe("OS notifications fire only for an Ask or a person's permission prompt,
     [
       "an API error from a StopFailure hook",
       () =>
-        useAgentStateStore
-          .getState()
-          .recordSignal("sid-a", { tier: 1, signal: { kind: "claude-hook", event: "StopFailure" } }),
+        useAgentStateStore.getState().recordSignal("sid-a", {
+          tier: 1,
+          signal: { kind: "claude-hook", event: "StopFailure" },
+        }),
     ],
     [
       "an observed API error",
@@ -403,9 +404,7 @@ describe("OS notifications fire only for an Ask or a person's permission prompt,
     expect(os.sendNotification.mock.calls.map((c) => c[0])).toEqual([
       {
         title: "2 agents need you",
-        body: ["W1 · Tab a needs your permission", "W1 · Tab b has a question for you"].join(
-          "\n",
-        ),
+        body: ["W1 · Tab a needs your permission", "W1 · Tab b has a question for you"].join("\n"),
       },
     ]);
   });

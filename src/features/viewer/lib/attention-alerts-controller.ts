@@ -228,10 +228,7 @@ let active: Controller | null = null;
  * focus gate, burst, cooldown and landing). `openInbox` opens the Inbox, for a
  * notification that names several messages.
  */
-export function reportNeedsYouMail(
-  rows: readonly NeedsYouMailRow[],
-  openInbox: () => void,
-): void {
+export function reportNeedsYouMail(rows: readonly NeedsYouMailRow[], openInbox: () => void): void {
   active?.reportMail(rows, openInbox);
 }
 

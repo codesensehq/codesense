@@ -180,9 +180,7 @@ export function composeNotification(batch: readonly AlertItem[]): { title: strin
   const mail = batch.filter((i) => i.kind === "mail").length;
   return {
     title:
-      mail === batch.length
-        ? `${mail} messages need you`
-        : needCount(batch.length, mail === 0),
+      mail === batch.length ? `${mail} messages need you` : needCount(batch.length, mail === 0),
     body: lines.join("\n"),
   };
 }

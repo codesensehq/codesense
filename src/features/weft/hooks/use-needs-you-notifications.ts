@@ -39,7 +39,7 @@ export function selectNewNeedsYou<K, T extends { id: K }>(
 }
 
 /** One unread needs-you message to the person, named across teams. */
-export interface NeedsYouMail {
+interface NeedsYouMail {
   id: string;
   team: InboxTeam;
   message: InboxMessageRow;
@@ -52,7 +52,7 @@ function needsYou(m: InboxMessageRow): boolean {
 
 /** The unread needs-you mail to the person in each of `teams`, by team. The read marks
  *  nothing read. A team whose read fails is left out. */
-export async function readNeedsYouMail(
+async function readNeedsYouMail(
   teams: readonly InboxTeam[],
   read: typeof agentReadInbox = agentReadInbox,
 ): Promise<Map<string, NeedsYouMail[]>> {
@@ -80,7 +80,7 @@ export async function readNeedsYouMail(
 
 /** The words a notification says for a message: its sender, and its summary or else
  *  its first line. */
-export function mailWords(m: InboxMessageRow): { from: string; summary: string } {
+function mailWords(m: InboxMessageRow): { from: string; summary: string } {
   const firstLine =
     m.text
       .split("\n")
