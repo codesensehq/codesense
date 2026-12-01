@@ -1197,7 +1197,7 @@ mod rehydrate {
         ] {
             assert!(!rehydratable(id), "{id}");
         }
-        assert!(rehydratable("team/stories/a.md"));
+        assert!(rehydratable("team/pages/a.md"));
     }
 
     #[test]

@@ -23,7 +23,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
 
 import { onOpenInMain, type OpenInMain } from "./open-in-main";
 
-const PATH = "/home/me/.codesense/acme/docs/content/plans/a.html";
+const PATH = "/home/me/work/acme/docs/content/plans/a.html";
 
 function open(overrides: Partial<OpenInMain> = {}): OpenInMain {
   return {
@@ -74,7 +74,7 @@ describe("onOpenInMain", () => {
 
   it("drops edit for a path main doesn't show, such as one a satellite holds", () => {
     spies.openFileInTeam.mockImplementation(() => {
-      spies.activeTab["acme:docs"] = "/home/me/.codesense/acme/docs/content/other.md";
+      spies.activeTab["acme:docs"] = "/home/me/work/acme/docs/content/other.md";
     });
     onOpenInMain(open({ edit: true }));
     expect(spies.requestEdit).not.toHaveBeenCalled();

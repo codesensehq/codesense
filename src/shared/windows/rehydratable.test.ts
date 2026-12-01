@@ -54,7 +54,7 @@ describe("isRehydratable", () => {
   });
 
   it("lets files, dashboards and story pages move", () => {
-    for (const path of ["content/mockups.html", "stories/a.md", "notes.txt"]) {
+    for (const path of ["content/mockups.html", "pages/a.md", "notes.txt"]) {
       expect(isRehydratable(path), path).toBe(true);
     }
   });

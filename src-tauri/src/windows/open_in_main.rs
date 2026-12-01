@@ -136,7 +136,7 @@ mod tests {
     use crate::windows::lifecycle::Lifecycle;
     use crate::windows::MAIN_LABEL;
 
-    const ROOT: &str = "/home/me/.codesense/acme/docs/content";
+    const ROOT: &str = "/home/me/work/acme/docs/content";
 
     fn known(org: &str, team: &str) -> Option<PathBuf> {
         (org == "acme" && team == "docs").then(|| PathBuf::from(ROOT))
