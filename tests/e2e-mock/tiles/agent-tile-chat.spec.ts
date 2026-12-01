@@ -105,6 +105,22 @@ const displayOf = (page: Page) =>
   );
 const textOf = async (page: Page) => (await displayOf(page)).text;
 
+/** The webview's renderer, the override that chose it, and whether the worker's display holds a
+ *  WebGL lease. */
+const rendererOf = (page: Page) =>
+  page.evaluate(
+    async ([module, session]) => {
+      const { terminalManager } = await import(/* @vite-ignore */ module);
+      const choice = terminalManager.chooseRenderer();
+      return {
+        renderer: choice?.renderer as string | undefined,
+        override: choice?.override as string | undefined,
+        leased: (terminalManager.webglLease(session)?.leased ?? null) as boolean | null,
+      };
+    },
+    [MANAGER, SESSION] as const,
+  );
+
 /** The team's tree after `change` (`append` or `prune` of `key`), as another writer saves it. */
 const treeWith = (page: Page, change: "append" | "prune" | "same", key = "") =>
   page.evaluate(
@@ -203,8 +219,19 @@ async function expectView(page: Page, view: "chat" | "cli") {
 
 test("an agent in a tile flips Chat and CLI over one display, through the tile gestures @p0", async ({
   page,
+  browserName,
 }) => {
   test.setTimeout(90_000);
+  // WebKit draws on the DOM renderer, as the app picks on Linux. The Safari device reads as a Mac,
+  // so on the GPU-less Linux runner its terminals took WebGL, drawn in software at 2x: a frame a
+  // second, and every click's stable wait and frame wait ran seconds long. Chromium keeps WebGL,
+  // so its flips still exercise the WebGL lease swap.
+  const domRenderer = browserName === "webkit";
+  if (domRenderer) {
+    await page.addInitScript(() => {
+      window.__CODESENSE_TERMINAL_RENDERER__ = "dom";
+    });
+  }
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto(WORLD);
   await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
@@ -251,6 +278,10 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   // Focus followed the view into the CLI: the tile says it is focused, as the agent-open timing
   // reads it.
   await expect(page.locator(`[data-session-id="${SESSION}"][data-focused="true"]`)).toHaveCount(1);
+  // WebKit's shown CLI draws on the DOM renderer the override chose, with no WebGL lease.
+  if (domRenderer) {
+    expect(await rendererOf(page)).toEqual({ renderer: "dom", override: "dom", leased: false });
+  }
   await flipKey(page);
   await expectView(page, "chat");
   expect(await same(page, XTERM, "xterm")).toBe(true);

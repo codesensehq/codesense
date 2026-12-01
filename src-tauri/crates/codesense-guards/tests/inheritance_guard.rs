@@ -211,6 +211,8 @@ const OWN_TEAM_BOUNDARIES: &[(&str, usize)] = &[
     ("src-tauri/src/context_repo/team_pause.rs", 1),
     ("src-tauri/src/context_repo/team_rename.rs", 5),
     ("src-tauri/src/context_repo/workdir_write.rs", 1),
+    // A doc ref's own team's content folder: a moved file's place in the team it is in.
+    ("src-tauri/src/groups/rewrite_refs.rs", 1),
     ("src-tauri/src/http/routes/viewer.rs", 1),
     ("src-tauri/src/install/attachment_resolver.rs", 1),
     ("src-tauri/src/mcp/avatar_tools.rs", 1),
