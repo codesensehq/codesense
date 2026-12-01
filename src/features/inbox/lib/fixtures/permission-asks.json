@@ -1,0 +1,31 @@
+{
+  "about": "The asks the hook route emits for the Claude Code PermissionRequest fixtures (src-tauri/src/http/routes/fixtures/claude-hooks), as its cargo test asserts them.",
+  "bash": {
+    "runtime": "claude",
+    "tool": "Bash",
+    "preview": { "kind": "command", "text": "touch created.txt", "cut": false, "lines": 1 },
+    "choices": [
+      { "id": "allow-once", "label": "Allow once", "keys": "1" },
+      { "id": "allow-session", "label": "Allow for this session", "keys": "2" },
+      { "id": "deny", "label": "No, tell it what to do", "keys": "\u001b" }
+    ],
+    "at_ms": 1000
+  },
+  "edit": {
+    "runtime": "claude",
+    "tool": "Edit",
+    "preview": {
+      "kind": "diff",
+      "text": "-hello\n+goodbye",
+      "cut": false,
+      "path": "/tmp/claude-hook-capture/notes.txt",
+      "lines": 2
+    },
+    "choices": [
+      { "id": "allow-once", "label": "Allow once", "keys": "1" },
+      { "id": "allow-session", "label": "Allow for this session", "keys": "2" },
+      { "id": "deny", "label": "No, tell it what to do", "keys": "\u001b" }
+    ],
+    "at_ms": 1000
+  }
+}

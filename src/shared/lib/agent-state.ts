@@ -20,6 +20,7 @@
  * Design note: `_bmad-output/03-terminal/36-agent-state-detection/agent-state-model.md`.
  */
 
+import type { PermissionAsk } from "./permission-ask";
 import type { Phase } from "./roles";
 import { isMac } from "./shortcuts/keystroke";
 import type { TerminalAiStatus, TerminalWireStatus } from "./terminal-ai-status";
@@ -789,4 +790,46 @@ export function agentRecordDot(rec: SessionAgentRecord | undefined): TerminalAiS
   if (rec == null || rec.state === "idle") return null;
   if (endedByExit(rec) && deathDot(rec) === undefined) return null;
   return AGENT_STATE_DOT[rec.state] ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// The carried permission ask
+// ---------------------------------------------------------------------------
+
+/** What ended a carried ask: the hook that cleared its approval, or the session's end. */
+type AskClearedBy = ClaudeHookEvent | "exit";
+
+/**
+ * The permission ask a session's open hook approval carries, beside its record. It is kept apart
+ * from the record because the record is the host's while its activity is authoritative, and the
+ * ask comes only on the hook route: so it folds the session's Claude hooks itself, by the same
+ * rule that clears the record's approval ({@link hookClearsPermission}).
+ */
+export interface CarriedAsk {
+  /** The open ask, while its approval is open (an `ask_user` over it keeps it). */
+  ask?: PermissionAsk;
+  /** The last ask that cleared, what cleared it, and when (ms). */
+  cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number };
+}
+
+/** One input to a session's carried ask: a Claude hook (a `PermissionRequest`'s with its ask),
+ *  or the session's end. */
+export type CarriedAskInput =
+  | { kind: "hook"; event: ClaudeHookEvent; ask?: PermissionAsk }
+  | { kind: "exit" };
+
+/** `prev` after `input` at `atMs`; `prev` itself when nothing changes. */
+export function advanceCarriedAsk(
+  prev: CarriedAsk | undefined,
+  input: CarriedAskInput,
+  atMs: number,
+): CarriedAsk | undefined {
+  const open = prev?.ask;
+  if (input.kind === "hook" && input.event === "PermissionRequest") {
+    if (!open && !input.ask) return prev;
+    const cleared = open ? { ask: open, by: input.event, atMs } : prev?.cleared;
+    return { ...(input.ask ? { ask: input.ask } : {}), ...(cleared ? { cleared } : {}) };
+  }
+  if (!open || (input.kind === "hook" && !hookClearsPermission(input.event))) return prev;
+  return { cleared: { ask: open, by: input.kind === "hook" ? input.event : "exit", atMs } };
 }

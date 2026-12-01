@@ -291,6 +291,7 @@ describe("kit.chat", () => {
       "parseCard",
       "parseCardLine",
       "parseNext",
+      "permissionPeek",
       "pinCapLabel",
       "pinCapNote",
       "pinChooserHeading",

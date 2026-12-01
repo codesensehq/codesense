@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 use utoipa::ToSchema;
 
+use codesense_pty_core::agent_cli::permission::PermissionAsk;
+
 use crate::http::AppState;
 
 /// Claude Code hook payload. All hook events share these common fields.
@@ -23,6 +25,18 @@ pub struct HookPayload {
     /// The CLI's own session id, which a hook payload carries.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The tool a `PermissionRequest` (or a tool hook) names.
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    /// That tool's input, as the runtime sends it. Only a `PermissionRequest`'s is read: its
+    /// bounded preview rides on the emitted event, held in memory and never logged.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub tool_input: Option<serde_json::Value>,
+    /// The choices a `PermissionRequest`'s prompt adds beside allow-once and reject.
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<Object>>)]
+    pub permission_suggestions: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -97,6 +111,11 @@ struct TerminalStatusEvent {
     /// `agent_state::status_hooks`). The frontend feeds it to the agent-state
     /// resolver, which keeps what the dot flattens: `thinking` vs `working`.
     hook_event: String,
+    /// A `PermissionRequest`'s ask: the tool, a bounded preview and the runtime's choices.
+    /// Only on the host window's event, never on a live-hub topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    ask: Option<PermissionAsk>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -176,7 +195,31 @@ async fn terminal_status(
             .await
             .may_be_true();
 
-    match classify_terminal_status(tab_session_id, is_live, &payload) {
+    post_status(
+        &state.app_handle,
+        crate::mcp::agent_dot::ledger(),
+        tab_session_id,
+        is_live,
+        &payload,
+        now_ms(),
+        || record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref()),
+    )
+    .map(|action| Json(StatusResponse { action }))
+}
+
+/// The route past its liveness probe: classify the post, and emit an actionable one through
+/// the dot ledger with the ask a `PermissionRequest` carries. `on_update` runs first for an
+/// actionable post. Returns the response action.
+fn post_status<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    ledger: &crate::mcp::agent_dot::DotLedger,
+    tab_session_id: &str,
+    is_live: bool,
+    payload: &HookPayload,
+    at_ms: u64,
+    on_update: impl FnOnce(),
+) -> Result<&'static str, StatusCode> {
+    match classify_terminal_status(tab_session_id, is_live, payload) {
         TerminalStatusAction::BadRequest => Err(StatusCode::BAD_REQUEST),
         TerminalStatusAction::UnknownSession => {
             log::warn!(
@@ -184,23 +227,37 @@ async fn terminal_status(
                 "terminal-status: dropping post for unknown/placeholder session id {:?} (not a live PTY session)",
                 tab_session_id
             );
-            Ok(Json(StatusResponse {
-                action: "unknown-session",
-            }))
+            Ok("unknown-session")
         }
-        TerminalStatusAction::Ignored => Ok(Json(StatusResponse { action: "ignored" })),
+        TerminalStatusAction::Ignored => Ok("ignored"),
         TerminalStatusAction::Update(hook) => {
-            record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref());
-            Ok(Json(StatusResponse {
-            action: emit_hook_status(
-                &state.app_handle,
-                crate::mcp::agent_dot::ledger(),
-                tab_session_id,
-                hook,
-            ),
-        }))
+            on_update();
+            let ask = hook_ask(payload, hook, at_ms);
+            Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask))
         }
     }
+}
+
+/// The ask a mapped `PermissionRequest` carries, made by Claude Code's adapter; `None` for
+/// every other hook.
+fn hook_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<PermissionAsk> {
+    if hook.event != "PermissionRequest" {
+        return None;
+    }
+    let raw = serde_json::json!({
+        "hook_event_name": hook.event,
+        "agent_id": payload.agent_id,
+        "tool_name": payload.tool_name,
+        "tool_input": payload.tool_input,
+        "permission_suggestions": payload.permission_suggestions,
+    });
+    codesense_pty_core::agent_cli::claude::permission_ask(&raw, at_ms)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// What the reply reminder reads at a Claude `Stop`.
@@ -307,8 +364,10 @@ fn emit_hook_status<R: tauri::Runtime>(
     ledger: &crate::mcp::agent_dot::DotLedger,
     tab_session_id: &str,
     hook: ResolvedHook,
+    ask: Option<PermissionAsk>,
 ) -> &'static str {
-    let event = terminal_status_event(tab_session_id, hook);
+    let mut event = terminal_status_event(tab_session_id, hook);
+    event.ask = ask;
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             if let Err(e) = app.emit("terminal-status-update", &event) {
@@ -327,6 +386,7 @@ fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalSt
         tab_session_id: tab_session_id.to_string(),
         status: hook.status.to_string(),
         hook_event: hook.event.to_string(),
+        ask: None,
     }
 }
 
@@ -410,6 +470,9 @@ mod tests {
             stop_reason: stop_reason.map(|s| s.to_string()),
             agent_id: None,
             session_id: None,
+            tool_name: None,
+            tool_input: None,
+            permission_suggestions: None,
         }
     }
 
@@ -493,6 +556,9 @@ mod tests {
             stop_reason: None,
             agent_id: None,
             session_id: None,
+            tool_name: None,
+            tool_input: None,
+            permission_suggestions: None,
         };
         assert_eq!(resolve_status(&p), None);
     }
@@ -750,13 +816,13 @@ mod tests {
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         let before = seen.lock().unwrap().len();
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "latched", stop),
+            emit_hook_status(app.handle(), &ledger, "latched", stop, None),
             "suppressed"
         );
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
 
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "free", stop),
+            emit_hook_status(app.handle(), &ledger, "free", stop, None),
             "updated"
         );
         assert_eq!(
@@ -802,7 +868,7 @@ mod tests {
         if let TerminalStatusAction::Update(hook) =
             classify_terminal_status(session, is_live, &real_payload(event))
         {
-            emit_hook_status(app.handle(), ledger, session, hook);
+            emit_hook_status(app.handle(), ledger, session, hook, None);
         }
     }
 
@@ -960,6 +1026,125 @@ mod tests {
         post_hook(&app, &ledger, sid, true, "PostToolUse");
         post_hook(&app, &ledger, sid, true, "PreToolUse");
         agree(sid, "running", SessionState::Running);
+    }
+
+    /// A mock app recording every `terminal-status-update` it emits.
+    fn app_recording_status() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    ) {
+        use tauri::Listener;
+        let app = app_with_launch_registry();
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> =
+            std::sync::Arc::default();
+        let sink = seen.clone();
+        app.listen("terminal-status-update", move |e| {
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_str(e.payload()).unwrap());
+        });
+        (app, seen)
+    }
+
+    /// Post `raw` through the route past its liveness probe.
+    fn post_raw(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        ledger: &crate::mcp::agent_dot::DotLedger,
+        session: &str,
+        is_live: bool,
+        raw: &str,
+    ) -> &'static str {
+        let payload: HookPayload = serde_json::from_str(raw).unwrap();
+        post_status(app.handle(), ledger, session, is_live, &payload, 1_000, || {}).unwrap()
+    }
+
+    const PERMISSION_EDIT: &str = include_str!("fixtures/claude-hooks/PermissionRequest-Edit.json");
+
+    /// The `PermissionRequest` fixture posted for a live session emits its ask beside the
+    /// status: the tool, the bounded command preview and the prompt's choices.
+    #[test]
+    fn a_permission_request_carries_its_ask_to_the_app() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        assert_eq!(post_raw(&app, &ledger, "shell-ask", true, raw), "updated");
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(event["status"], "needs-permission");
+        assert_eq!(
+            event["ask"],
+            serde_json::json!({
+                "runtime": "claude",
+                "tool": "Bash",
+                "preview": {"kind": "command", "text": "touch created.txt", "cut": false, "lines": 1},
+                "choices": [
+                    {"id": "allow-once", "label": "Allow once", "keys": "1"},
+                    {"id": "allow-session", "label": "Allow for this session", "keys": "2"},
+                    {"id": "deny", "label": "No, tell it what to do", "keys": "\u{1b}"},
+                ],
+                "at_ms": 1_000,
+            })
+        );
+
+        assert_eq!(post_raw(&app, &ledger, "shell-ask", true, PERMISSION_EDIT), "updated");
+        let edit = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(edit["ask"]["preview"]["kind"], "diff");
+        assert_eq!(edit["ask"]["preview"]["path"], "/tmp/claude-hook-capture/notes.txt");
+        assert_eq!(edit["ask"]["preview"]["text"], "-hello\n+goodbye");
+    }
+
+    /// Only a `PermissionRequest` carries an ask: every other hook's event is as before, even
+    /// a `PreToolUse` that names the same tool and input.
+    #[test]
+    fn no_other_hook_carries_an_ask() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        for (event, raw) in REAL_HOOK_PAYLOADS.iter().filter(|(e, _)| *e != "PermissionRequest") {
+            post_raw(&app, &ledger, "shell-other", true, raw);
+            let last = seen.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(last["hook_event"], *event);
+            assert!(last.get("ask").is_none(), "{event} carries no ask");
+        }
+    }
+
+    /// A suppressed hook, a subagent's own hook and an unknown session emit nothing, so they
+    /// carry no ask.
+    #[test]
+    fn a_suppressed_subagent_or_unknown_ask_carries_nothing() {
+        use crate::mcp::agent_dot::{on_signal_done, DotLedger};
+        let (app, seen) = app_recording_status();
+        let ledger = DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        let live = |_: &tauri::AppHandle<tauri::test::MockRuntime>, _: &str| true;
+
+        on_signal_done(app.handle(), &ledger, "latched", "failed", live);
+        let before = seen.lock().unwrap().len();
+        assert_eq!(post_raw(&app, &ledger, "latched", true, raw), "suppressed");
+
+        let mut sub: serde_json::Value = serde_json::from_str(raw).unwrap();
+        sub["agent_id"] = serde_json::json!("sub-1");
+        assert_eq!(post_raw(&app, &ledger, "shell-sub", true, &sub.to_string()), "ignored");
+
+        assert_eq!(post_raw(&app, &ledger, "shell-gone", false, raw), "unknown-session");
+        assert_eq!(post_raw(&app, &ledger, "__warm_pool_1", true, raw), "unknown-session");
+        assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
+    }
+
+    /// An input past 8 KB is cut on a line boundary, marked cut, and still counts its lines.
+    #[test]
+    fn a_large_ask_is_bounded_on_a_line_boundary() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_EDIT).unwrap();
+        let line = "y".repeat(63);
+        hook["tool_input"]["new_string"] = serde_json::json!(vec![line.as_str(); 400].join("\n"));
+        post_raw(&app, &ledger, "shell-big", true, &hook.to_string());
+        let preview = seen.lock().unwrap().last().unwrap()["ask"]["preview"].clone();
+        let text = preview["text"].as_str().unwrap();
+        let path = preview["path"].as_str().unwrap();
+        assert_eq!(preview["cut"], true);
+        assert!(text.len() + path.len() <= 8 * 1024, "at most 8 KB carried");
+        assert!(text.lines().skip(1).all(|l| l == format!("+{line}")), "whole lines only");
+        assert_eq!(preview["lines"], 401);
     }
 
     #[test]

@@ -163,3 +163,27 @@ export function pinTitleOf(
   m: { text?: string | null; contentType?: string | null; summary?: string | null },
   sender: string,
 ): string;
+/** A permission ask as the hook route carries it. */
+export interface ChatPermissionAsk {
+  runtime: string;
+  tool: string;
+  preview: { kind: string; text: string; cut: boolean; path?: string; lines: number };
+  choices: ReadonlyArray<{ id: string; label: string; keys: string }>;
+  at_ms: number;
+}
+/** What a permission card shows before Allow, and whether it may offer Allow. */
+export interface ChatPermissionPeek {
+  kind: "diff" | "command" | "none";
+  /** The diff's first 6 lines, or the command's lines (at most 4 and 400 characters). */
+  lines: string[];
+  /** The diff lines past the ones shown. */
+  moreLines: number;
+  /** The file a diff changes, whole. */
+  path: string | null;
+  /** The preview is not whole: a command cut offers only "Open its CLI". */
+  cut: boolean;
+  /** Allow may be offered: only beside a peek it shows. */
+  allowOffered: boolean;
+}
+/** What a permission card shows before Allow: a diff's first lines with its path, or a command; anything else offers only "Open its CLI". */
+export function permissionPeek(ask: ChatPermissionAsk | null | undefined): ChatPermissionPeek;

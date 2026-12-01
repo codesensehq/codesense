@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 
 use super::hooks::{self, HookInput};
+use super::permission::{self, PermissionAsk};
 use super::*;
 
 pub(super) struct Claude;
@@ -454,10 +455,175 @@ impl AgentCliAdapter for Claude {
     }
 }
 
+/// Claude Code's permission ask from its `PermissionRequest` hook: the tool, a bounded preview
+/// (the command of a shell call, the path and diff lines of a file change) and its prompt's
+/// choices. `None` for any other hook and for a subagent's own.
+///
+/// The choices mirror the prompt captured in `permission-menu.json`: a digit picks its option
+/// at once, so `1` allows this call; `2` is the option the hook's `permission_suggestions` add
+/// (allow for the session), offered only when the hook carries one; a reject is Esc, the
+/// prompt's own cancel, since its digit moves when the account adds an option before it. With
+/// no tool named, the menu can't be derived and there are no choices.
+pub fn permission_ask(hook: &serde_json::Value, at_ms: u64) -> Option<PermissionAsk> {
+    use serde_json::Value;
+    use permission::{line_diff, AskChoice, AskPreview, PreviewKind};
+    if hook.get("hook_event_name").and_then(Value::as_str) != Some("PermissionRequest")
+        || hook.get("agent_id").is_some_and(|id| !id.is_null())
+    {
+        return None;
+    }
+    let tool = hook.get("tool_name").and_then(Value::as_str).unwrap_or_default();
+    let input = hook.get("tool_input");
+    let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
+    let preview = match tool {
+        "Bash" => text("command").map(|c| AskPreview::bounded(PreviewKind::Command, c, None)),
+        "Edit" => text("file_path").map(|path| {
+            let diff = line_diff(text("old_string").unwrap_or(""), text("new_string").unwrap_or(""));
+            AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()))
+        }),
+        "MultiEdit" => text("file_path").map(|path| {
+            let edits = input.and_then(|i| i.get("edits")).and_then(Value::as_array);
+            let diff = edits
+                .into_iter()
+                .flatten()
+                .map(|e| {
+                    let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("");
+                    line_diff(s("old_string"), s("new_string"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()))
+        }),
+        "Write" => text("file_path").map(|path| {
+            let diff = line_diff("", text("content").unwrap_or(""));
+            AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()))
+        }),
+        _ => None,
+    }
+    .unwrap_or_else(AskPreview::none);
+    let suggested = hook
+        .get("permission_suggestions")
+        .and_then(Value::as_array)
+        .is_some_and(|s| !s.is_empty());
+    let choices = if tool.is_empty() {
+        Vec::new()
+    } else {
+        let mut choices = vec![AskChoice { id: "allow-once", label: "Allow once", keys: "1" }];
+        if suggested {
+            choices.push(AskChoice { id: "allow-session", label: "Allow for this session", keys: "2" });
+        }
+        choices.push(AskChoice { id: "deny", label: "No, tell it what to do", keys: "\u{1b}" });
+        choices
+    };
+    Some(PermissionAsk {
+        runtime: AgentCli::Claude.to_string(),
+        tool: tool.to_owned(),
+        preview,
+        choices,
+        at_ms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::activity::Scope;
+
+    const PERMISSION_BASH: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/PermissionRequest.json");
+    const PERMISSION_EDIT: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/PermissionRequest-Edit.json");
+    const PERMISSION_MENU: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/permission-menu.json");
+
+    fn ask_of(raw: &str) -> Option<PermissionAsk> {
+        permission_ask(&serde_json::from_str(raw).unwrap(), 7)
+    }
+
+    #[test]
+    fn a_bash_ask_carries_its_command_and_the_prompts_choices() {
+        let ask = ask_of(PERMISSION_BASH).expect("an ask");
+        assert_eq!((ask.runtime.as_str(), ask.tool.as_str(), ask.at_ms), ("claude", "Bash", 7));
+        assert_eq!(ask.preview.kind, permission::PreviewKind::Command);
+        assert_eq!(ask.preview.text, "touch created.txt");
+        assert_eq!(ask.preview.path, None);
+        let ids: Vec<_> = ask.choices.iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["allow-once", "allow-session", "deny"]);
+    }
+
+    #[test]
+    fn an_edit_ask_carries_its_path_and_diff_lines() {
+        let ask = ask_of(PERMISSION_EDIT).expect("an ask");
+        assert_eq!(ask.preview.kind, permission::PreviewKind::Diff);
+        assert_eq!(ask.preview.path.as_deref(), Some("/tmp/claude-hook-capture/notes.txt"));
+        assert_eq!(ask.preview.text, "-hello\n+goodbye");
+        assert_eq!(ask.preview.lines, 2);
+    }
+
+    /// Each choice's keys are the captured prompt's answer for it.
+    #[test]
+    fn every_choice_types_the_captured_prompts_key() {
+        let menu: serde_json::Value = serde_json::from_str(PERMISSION_MENU).unwrap();
+        let answers = menu["answers"].as_array().unwrap();
+        for raw in [PERMISSION_BASH, PERMISSION_EDIT] {
+            for choice in ask_of(raw).unwrap().choices {
+                let captured = answers.iter().find(|a| a["id"] == choice.id).expect(choice.id);
+                assert_eq!(captured["keys"], choice.keys, "{}", choice.id);
+            }
+        }
+    }
+
+    #[test]
+    fn the_session_choice_needs_a_suggestion() {
+        let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_BASH).unwrap();
+        hook["permission_suggestions"] = serde_json::json!([]);
+        let ids: Vec<_> = permission_ask(&hook, 0).unwrap().choices.iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["allow-once", "deny"]);
+    }
+
+    #[test]
+    fn an_ask_without_a_payload_has_no_preview_and_no_choices() {
+        let ask = permission_ask(&serde_json::json!({"hook_event_name": "PermissionRequest"}), 0)
+            .expect("still an ask");
+        assert_eq!(ask.preview, permission::AskPreview::none());
+        assert!(ask.choices.is_empty());
+        let other = permission_ask(
+            &serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "WebFetch",
+                "tool_input": {"url": "https://example.com"}}),
+            0,
+        )
+        .unwrap();
+        assert_eq!(other.preview.kind, permission::PreviewKind::None);
+    }
+
+    #[test]
+    fn only_the_main_agents_permission_request_is_an_ask() {
+        let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_BASH).unwrap();
+        hook["agent_id"] = serde_json::json!("sub-1");
+        assert_eq!(permission_ask(&hook, 0), None, "a subagent's own hook");
+        hook["agent_id"] = serde_json::Value::Null;
+        hook["hook_event_name"] = serde_json::json!("PreToolUse");
+        assert_eq!(permission_ask(&hook, 0), None, "not a PermissionRequest");
+    }
+
+    #[test]
+    fn a_write_or_multi_edit_ask_is_a_diff() {
+        let write = permission_ask(
+            &serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "Write",
+                "tool_input": {"file_path": "/w/a.txt", "content": "one\ntwo"}}),
+            0,
+        )
+        .unwrap();
+        assert_eq!(write.preview.text, "+one\n+two");
+        let multi = permission_ask(
+            &serde_json::json!({"hook_event_name": "PermissionRequest", "tool_name": "MultiEdit",
+                "tool_input": {"file_path": "/w/a.txt", "edits": [
+                    {"old_string": "a", "new_string": "b"}, {"old_string": "c", "new_string": "d"}]}}),
+            0,
+        )
+        .unwrap();
+        assert_eq!(multi.preview.text, "-a\n+b\n-c\n+d");
+    }
 
     #[test]
     fn the_observer_listens_on_every_folded_hook() {

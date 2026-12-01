@@ -1,0 +1,37 @@
+{
+  "about": "Claude Code 2.1.296's permission prompt, captured in a terminal for a Bash and an Edit ask in the default (manual) permission mode, with the keys that answer it and the hooks it sends after each answer. A digit picks its option at once; Esc is the prompt's own cancel, which rejects the call and asks what to do instead. The digit of the rejecting option moves (an account may add a 'switch to auto mode' option before it), so a reject is sent as Esc. The second option exists only when the hook carries permission_suggestions.",
+  "prompts": {
+    "Bash": {
+      "hook": "PermissionRequest.json",
+      "rendered": [
+        " Bash command",
+        " touch created.txt",
+        " Do you want to proceed?",
+        " ❯ 1. Yes",
+        "   2. Yes, and always allow access to /tmp/claude-hook-capture from this project",
+        "   3. Yes, and switch to auto mode · auto mode handles these prompts for you",
+        "   4. No",
+        " Esc to cancel · Tab to amend"
+      ]
+    },
+    "Edit": {
+      "hook": "PermissionRequest-Edit.json",
+      "rendered": [
+        " Edit file",
+        " notes.txt",
+        " 1 -hello",
+        " 1 +goodbye",
+        " Do you want to make this edit to notes.txt?",
+        " ❯ 1. Yes",
+        "   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+        "   3. No",
+        " Esc to cancel · Tab to amend"
+      ]
+    }
+  },
+  "answers": [
+    { "id": "allow-once", "keys": "1", "hooks_after": ["PostToolUse", "Stop"] },
+    { "id": "allow-session", "keys": "2", "hooks_after": ["PostToolUse", "Stop"] },
+    { "id": "deny", "keys": "\u001b", "hooks_after": [] }
+  ]
+}

@@ -30,6 +30,7 @@ import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { AgentRunOutputBody } from "./agent-result-panel";
+import { usePermissionStackSlot } from "./permission-card";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
 /** The agents list's row for the agent `tileKey` names, or undefined, read now. */
@@ -87,6 +88,7 @@ export function AgentTileBody({
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
+  const chatSlot = usePermissionStackSlot(tileKey, tileTeam);
   const [focusWithin, setFocusWithin] = useState(false);
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
@@ -114,6 +116,7 @@ export function AgentTileBody({
         tabId={tabId}
         context={context}
         chatShown={view === "chat"}
+        chatSlot={chatSlot}
       />
     </div>
   );

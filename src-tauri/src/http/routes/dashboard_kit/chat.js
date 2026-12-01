@@ -303,6 +303,25 @@
     if (summary) return summary;
     return pinFirstSentence(String(m && m.text || "")) || `Message from ${sender}`;
   }
+  var PEEK_DIFF_LINES = 6;
+  var PEEK_COMMAND_LINES = 4;
+  var PEEK_COMMAND_CHARS = 400;
+  function permissionPeek(ask) {
+    const none = { kind: "none", lines: [], moreLines: 0, path: null, cut: false, allowOffered: false };
+    const p = ask && ask.preview;
+    if (!p || ask.runtime !== "claude" || !Array.isArray(ask.choices) || !ask.choices.length || typeof p.text !== "string") return none;
+    if (p.kind === "diff") {
+      const all = p.text ? p.text.split("\n") : [];
+      const lines = all.slice(0, PEEK_DIFF_LINES), whole = Math.max(Number(p.lines) || 0, all.length);
+      return { kind: "diff", lines, moreLines: whole - lines.length, path: typeof p.path === "string" ? p.path : null, cut: Boolean(p.cut), allowOffered: Boolean(p.path) && lines.length > 0 };
+    }
+    if (p.kind === "command") {
+      const all = p.text.slice(0, PEEK_COMMAND_CHARS).split("\n");
+      const cut = Boolean(p.cut) || p.text.length > PEEK_COMMAND_CHARS || all.length > PEEK_COMMAND_LINES;
+      return { kind: "command", lines: all.slice(0, PEEK_COMMAND_LINES), moreLines: 0, path: null, cut, allowOffered: !cut && p.text.trim() !== "" };
+    }
+    return none;
+  }
 
   // src-tauri/src/http/routes/dashboard_kit/chat/launch.js
   var parseFailure = (error) => {
@@ -2636,6 +2655,6 @@
   // src-tauri/src/http/routes/dashboard_kit/chat/index.js
   var cs = window.codesense;
   if (cs && cs.kit && !cs.kit.chat) {
-    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage };
+    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage };
   }
 })();

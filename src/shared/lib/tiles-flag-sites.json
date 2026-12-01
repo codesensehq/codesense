@@ -93,5 +93,9 @@
     "file": "src-tauri/src/groups/rewrite_refs.rs",
     "fn": "GroupStore::rewrite_refs",
     "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
+  },
+  {
+    "file": "src/features/viewer/components/permission-card.tsx",
+    "what": "mounts an agent cell's permission cards and their stack in the shown agent tab's chat"
   }
 ]

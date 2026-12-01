@@ -72,7 +72,11 @@ A terminal moves into a tile only in the main window, until terminals can move b
 
 ### Agents in tiles
 
-An agent in a tile shows its chat over its terminal. The agent's tab in the tile's bar has a **Chat | CLI** switch, drawn as two icons, and <kbd>⌘I</kbd> flips the focused tile between them. The terminal keeps running under the chat, so nothing is lost while it's covered: the switch's CLI side counts the lines that arrived, and they're all there when you switch back. When the CLI needs you, for example at a permission prompt, the chat shows **Input needed** with **Show CLI**. Answer it in the CLI.
+An agent in a tile shows its chat over its terminal. The agent's tab in the tile's bar has a **Chat | CLI** switch, drawn as two icons, and <kbd>⌘I</kbd> flips the focused tile between them. The terminal keeps running under the chat, so nothing is lost while it's covered: the switch's CLI side counts the lines that arrived, and they're all there when you switch back. When the CLI needs you, for example at a permission prompt, the chat shows **Input needed** with **Show CLI**.
+
+When a Claude Code agent asks for permission, its chat shows a card in place of **Input needed**. The card names the agent and when it asked, then shows what it wants to do before any choice: the first 6 lines of a file edit, with the file's path and how many lines are left, or the command it wants to run. Below that are Claude Code's own choices, such as **Allow once**, **Allow for this session** and **No, tell it what to do**. Clicking one answers the agent exactly as typing that choice in its CLI would. **Open its CLI** switches the tile to the agent's terminal instead. A command longer than 400 characters, an ask with nothing to show and a Codex agent's ask offer only **Open its CLI**, so nothing is allowed unseen.
+
+When several agents in a tile ask at once, the agent tab the tile shows holds all their cards, oldest first. The first is open and the rest wait behind **+N more ▾**. Answering a card shows the next one in its place. If you answer an ask in the agent's CLI instead, its card resolves in place, with **Allowed in its CLI** or **Answered in its CLI**, and its buttons go. A card you answered reads **Answered here**. An agent that exits takes its card with it.
 
 A tile remembers the view you last chose in it, on this Mac. An agent whose tile opens again, after a move or a restart, opens on that view. Outside tiles, a reattached tab still opens on its CLI.
 

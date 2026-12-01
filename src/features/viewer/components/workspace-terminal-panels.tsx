@@ -1530,6 +1530,8 @@ interface PaneView {
   /** What an agent tile shows (its chat covering the terminal, or not), in place of the
    *  session's chat state. Unset, the chat state decides. */
   chatShown?: boolean;
+  /** What an agent tile's chat shows above its conversation (its permission asks). */
+  chatSlot?: ReactNode;
   /** Its workspace is a tile: a press on its caption drags the terminal into a tile. */
   inTile?: boolean;
 }
@@ -1642,7 +1644,13 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
       {/* `isCell`-only behavior (cell-focus marker, keyboard close targeting
           via `data-pane-id`) remains gated above; the caption itself is now
           universal. Hidden tiles keep their existing rail; warm neighbours do not. */}
-      <InboxSplit tab={tab} teamKey={teamKey} visible={view.inboxVisible} shown={view.chatShown}>
+      <InboxSplit
+        tab={tab}
+        teamKey={teamKey}
+        visible={view.inboxVisible}
+        shown={view.chatShown}
+        chatSlot={view.chatSlot}
+      >
         {tab.origin && ws ? (
           <RemoteTerminalPane
             tab={tab}
@@ -2051,6 +2059,8 @@ export interface TerminalTabBodyProps {
   /** An agent's tile: its chat over the terminal, covering it while true. Unset, a tile shows
    *  the terminal alone. */
   chatShown?: boolean;
+  /** What its chat shows above the conversation. */
+  chatSlot?: ReactNode;
 }
 
 const NO_CONTEXT_HOLD = () => {};
@@ -2067,6 +2077,7 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   tabId,
   context,
   chatShown,
+  chatSlot,
 }: TerminalTabBodyProps) {
   const tab = useSessionTab(tabId);
   const tiled = useSessionTiled(tabId);
@@ -2089,6 +2100,7 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       // A hidden agent tile keeps its chat mounted, as a hidden strip does.
       inboxVisible: chatShown !== undefined,
       chatShown,
+      chatSlot,
       paneFocus: undefined,
       tileFocusIndicator: undefined,
       // A tile's context says nothing of its focus yet; a press in the terminal focuses it.

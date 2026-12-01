@@ -481,6 +481,28 @@ declare namespace CodesenseSdk {
     reason: string | null;
   }
   /** A message's trailing `Next:` line: the text above it and the suggested prompts. */
+  /** A permission ask as the hook route carries it. */
+  interface ChatPermissionAsk {
+    runtime: string;
+    tool: string;
+    preview: { kind: string; text: string; cut: boolean; path?: string; lines: number };
+    choices: ReadonlyArray<{ id: string; label: string; keys: string }>;
+    at_ms: number;
+  }
+  /** What a permission card shows before Allow (`core.permissionPeek`). */
+  interface ChatPermissionPeek {
+    kind: "diff" | "command" | "none";
+    /** The diff's first 6 lines, or the command's lines (at most 4 and 400 characters). */
+    lines: string[];
+    /** The diff lines past the ones shown. */
+    moreLines: number;
+    /** The file a diff changes, whole. */
+    path: string | null;
+    /** The preview is not whole: a command cut offers only "Open its CLI". */
+    cut: boolean;
+    /** Allow may be offered: only beside a peek it shows. */
+    allowOffered: boolean;
+  }
   interface ChatNext {
     text: string;
     chips: string[];
@@ -771,6 +793,8 @@ declare namespace CodesenseSdk {
       PIN_ROOM_NOW: string;
       PIN_UNDO_FULL: string;
       PIN_UNDO_GONE: string;
+      /** What a permission card shows before Allow: a diff's first lines with its path, or a command; anything else offers only "Open its CLI". */
+      permissionPeek(ask: ChatPermissionAsk | null | undefined): ChatPermissionPeek;
     };
     thread: {
       mergeThread(...lists: unknown[]): ChatRow[];

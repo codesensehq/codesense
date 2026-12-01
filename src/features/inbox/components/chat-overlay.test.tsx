@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { ReactNode } from "react";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -192,7 +193,12 @@ function roster(extra: Partial<AgentSessionRow> = {}) {
   });
 }
 
-async function renderOverlay(width: number, height: number, paneAttrs: object = {}) {
+async function renderOverlay(
+  width: number,
+  height: number,
+  paneAttrs: object = {},
+  slot?: ReactNode,
+) {
   const utils = render(
     <div {...paneAttrs}>
       <ChatOverlay
@@ -201,6 +207,7 @@ async function renderOverlay(width: number, height: number, paneAttrs: object = 
         teamKey={TEAM_KEY}
         composeRequest={0}
         size={{ width, height }}
+        slot={slot}
       />
     </div>,
   );
@@ -314,6 +321,7 @@ beforeEach(() => {
     bySession: {},
     activityBySession: {},
     exitBySession: {},
+    askBySession: {},
     processAgentBySession: { [SESSION]: "claude" },
   });
   roster();
@@ -977,6 +985,42 @@ describe("ChatOverlay", () => {
       askUser();
       cliQuestion();
       await waitFor(() => expect(line()).not.toBeNull());
+    });
+
+    // The ask a PermissionRequest carries, which a permission card in the slot answers.
+    const carriedApproval = () =>
+      act(() =>
+        useAgentStateStore.getState().recordAsk(SESSION, {
+          kind: "hook",
+          event: "PermissionRequest",
+          ask: {
+            runtime: "claude",
+            tool: "Bash",
+            preview: { kind: "command", text: "ls", cut: false, lines: 1 },
+            choices: [{ id: "allow-once", label: "Allow once", keys: "1" }],
+            at_ms: 1,
+          },
+        }),
+      );
+
+    it("a permission card in the slot takes the line's place while its ask is carried", async () => {
+      act(() => openAgentInboxRail(SESSION));
+      roster({ needsYouKind: "permission" });
+      await renderOverlay(600, 300, {}, <div data-testid="card" />);
+      expect(await screen.findByTestId("chat-overlay-needs")).toBeInTheDocument();
+      carriedApproval();
+      expect(line()).toBeNull();
+      expect(screen.getByTestId("card")).toBeInTheDocument();
+    });
+
+    it("with no card in the slot (the tiles flag off), the line stays with an ask carried", async () => {
+      act(() => openAgentInboxRail(SESSION));
+      roster({ needsYouKind: "permission" });
+      await renderOverlay(600, 300);
+      carriedApproval();
+      expect(await screen.findByTestId("chat-overlay-needs")).toHaveTextContent(
+        "it is asking for permission",
+      );
     });
 
     it("is chrome, never a message in the thread", async () => {
