@@ -3948,6 +3948,7 @@ pub async fn trigger_hydrate_from_inbox(
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub(crate) mod crash_notice;
 pub mod pins;
 
 /// Refresh role delivery rows through the same typed inbox event as direct mail.

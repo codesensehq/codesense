@@ -42,6 +42,7 @@ pub fn spawn_scheduler(app: AppHandle) {
         move || {
             crate::commands::dashboard_launch::run_deadline_sweep(&sweep_app);
             crate::commands::dashboard_launch::run_startup_sweep(&sweep_app);
+            crate::commands::agent_inbox::crash_notice::run_crash_sweep(&sweep_app);
         },
     );
 }

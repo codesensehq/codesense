@@ -283,7 +283,7 @@ fn note_target<'a>(
 }
 
 /// Post `text` to the launch's live launcher, else to the human of its team. True once stored.
-fn deliver_note(
+pub(crate) fn deliver_note(
     app: &tauri::AppHandle,
     handle: &str,
     launched_by: Option<&str>,
