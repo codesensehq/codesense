@@ -246,28 +246,71 @@ test("--if-missing fetches an archive member again when its pin stamp is missing
   }
 });
 
-test("--if-missing keeps a stale archive member, warning, when fetching it again fails", (t) => {
-  for (const [stamp, reason] of [
-    [undefined, noStamp],
-    ["0".repeat(64), otherStamp],
-  ]) {
-    const f = fixture(t);
-    const { pin } = staleMember(f, stamp);
-    const run = f.run(pin, f.dest, "--if-missing", "--from", path.join(f.dir, "absent.tar.gz"));
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout, "");
-    assert.ok(
-      run.stderr.endsWith(
-        `warning: tool at ${f.dest} may be stale (${reason}, pin ${pin} 1.0.0) and fetching it ` +
-          "again failed; building with it anyway. Run scripts/fetch-bundled.sh once the download can succeed.\n",
-      ),
-      run.stderr,
-    );
-    assert.equal(fs.readFileSync(f.dest, "utf8"), "an older build\n");
-    assert.equal(fs.existsSync(stampOf(f)), stamp !== undefined);
-    if (stamp !== undefined) assert.equal(fs.readFileSync(stampOf(f), "utf8"), `${stamp}\n`);
-    assert.equal(fs.readdirSync(path.dirname(f.dest)).length, stamp === undefined ? 1 : 2);
-  }
+// Runs the script with an offline curl first on PATH and short retry pauses, so a download fails
+// as it does with no network. Returns the run and how many times curl was called.
+function runOffline(f, ...args) {
+  const bin = path.join(f.dir, "bin");
+  const calls = path.join(f.dir, "curl-calls");
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, "curl"), `#!/bin/sh\necho curl >>"${calls}"\nexit 6\n`, {
+    mode: 0o755,
+  });
+  fs.rmSync(calls, { force: true });
+  const {
+    DOWNLOAD_RETRY_BUDGET: _budget,
+    DOWNLOAD_DEADLINE: _deadline,
+    DOWNLOAD_RETRY_DELAYS: _delays,
+    ...base
+  } = process.env;
+  const run = spawnSync("bash", [script, ...args], {
+    cwd: f.dir,
+    encoding: "utf8",
+    env: { ...base, PATH: `${bin}:${process.env.PATH}`, DOWNLOAD_RETRY_DELAYS: "0 0" },
+  });
+  const attempts = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\n").length - 1 : 0;
+  return { run, attempts };
+}
+
+test("--if-missing keeps an unstamped archive member, warning, after one failed attempt to fetch it again", (t) => {
+  // Every member installed before stamps has none: offline, each build tries once, not for the
+  // whole retry budget, and builds with what it has.
+  const f = fixture(t);
+  const { pin } = staleMember(f, undefined);
+  const { run, attempts } = runOffline(f, pin, f.dest, "--if-missing");
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(attempts, 1);
+  assert.equal(run.stdout, "");
+  assert.doesNotMatch(run.stderr, /retrying/);
+  assert.ok(
+    run.stderr.endsWith(
+      `warning: tool at ${f.dest} may be stale (${noStamp}, pin ${pin} 1.0.0) and fetching it ` +
+        "again failed; building with it anyway. Run scripts/fetch-bundled.sh once the download can succeed.\n",
+    ),
+    run.stderr,
+  );
+  assert.equal(fs.readFileSync(f.dest, "utf8"), "an older build\n");
+  assert.deepEqual(fs.readdirSync(path.dirname(f.dest)), ["tool"]);
+});
+
+test("--if-missing stops, after its retries, when an archive member stamped for another pin can't be fetched again", (t) => {
+  const f = fixture(t);
+  const oldStamp = "0".repeat(64);
+  const { pin } = staleMember(f, oldStamp);
+  const { run, attempts } = runOffline(f, pin, f.dest, "--if-missing");
+  assert.equal(run.status, 1);
+  assert.equal(attempts, 3);
+  assert.equal(run.stdout, "");
+  assert.ok(
+    run.stderr.endsWith(
+      `tool at ${f.dest} is stale (${otherStamp}, pin ${pin} 1.0.0) and fetching the pinned one ` +
+        "failed. Run scripts/fetch-bundled.sh once the download can succeed.\n",
+    ),
+    run.stderr,
+  );
+  assert.doesNotMatch(run.stderr, /warning:/);
+  assert.equal(fs.readFileSync(f.dest, "utf8"), "an older build\n");
+  assert.equal(fs.readFileSync(stampOf(f), "utf8"), `${oldStamp}\n`);
+  assert.deepEqual(fs.readdirSync(path.dirname(f.dest)).sort(), [".tool.pin-sha256", "tool"]);
 });
 
 test("--if-missing leaves a stale archive member and its stamp alone when the new one fails its checks", (t) => {

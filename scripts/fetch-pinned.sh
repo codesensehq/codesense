@@ -6,14 +6,17 @@
 #
 # Usage: scripts/fetch-pinned.sh <pin> <dest> [--dry-run | [--if-missing] [--from <file>]]
 #   --dry-run      print the URL it would fetch and exit
-#   --if-missing   fetch only when <dest> is missing. A present <dest> is kept: silently when its
-#                  SHA-256 matches the pin, with a warning naming both hashes when it doesn't.
+#   --if-missing   fetch when <dest> is missing, or is an archive member not stamped with this
+#                  pin. A present raw binary is kept: silently when its SHA-256 matches the pin,
+#                  with a warning naming both hashes when it doesn't.
 #                  An archive pin's hash is the archive's, not its member's, so an install writes
 #                  the pin's sha256 to a stamp beside the member (<dest dir>/.<name>.pin-sha256).
-#                  A present member whose stamp matches is kept; one with no stamp or another
-#                  pin's is fetched again, and kept with a warning if that download fails. It
-#                  exits 1 when <dest> exists but isn't a regular file, or can't be hashed.
-#                  After a failed download it also names scripts/fetch-bundled.sh.
+#                  A present member whose stamp matches is kept. One with another pin's stamp
+#                  is fetched again, and the run exits 1 if that download fails. One with no
+#                  stamp (installed before stamps) gets one quick download attempt, and is kept
+#                  with a warning, still unstamped, if it fails. It exits 1 when <dest> exists
+#                  but isn't a regular file, or can't be hashed. After a failed download it also
+#                  names scripts/fetch-bundled.sh.
 #   --from <file>  use a local file instead of downloading (tests); the SHA-256 check still applies
 # A relative <pin> or <dest> is relative to the repository root, so it runs from any directory.
 # scripts/fetch-bundled.sh picks the pins for this host; call that rather than this.
@@ -108,6 +111,7 @@ name="${dest##*/}"
 stamp="${dest%/*}/.$name.pin-sha256"
 # Why a present archive member is fetched again under --if-missing, or empty.
 replacing=''
+no_stamp='it has no pin stamp'
 if (( if_missing )) && [[ -e "$dest" || -L "$dest" ]]; then
   if [[ ! -f "$dest" ]]; then
     printf '%s at %s is not a regular file\n' "$name" "${dest#"$root"/}" >&2
@@ -115,7 +119,7 @@ if (( if_missing )) && [[ -e "$dest" || -L "$dest" ]]; then
   fi
   if [[ -n "$archive" ]]; then
     if [[ ! -f "$stamp" ]]; then
-      replacing='it has no pin stamp'
+      replacing=$no_stamp
     elif [[ "$(<"$stamp")" != "$sha256" ]]; then
       replacing='its pin stamp names another SHA-256'
     else
@@ -144,17 +148,30 @@ else
   # CDN redirect. Transient failures are retried (scripts/lib/download-retry.sh).
   # shellcheck source-path=SCRIPTDIR source=lib/download-retry.sh
   . "$root/scripts/lib/download-retry.sh"
-  download_with_retry "$scratch/$asset" "$url" --proto '=https' --proto-redir '=https' --tlsv1.2 || status=$?
+  curl_args=(--proto '=https' --proto-redir '=https' --tlsv1.2)
+  if [[ "$replacing" == "$no_stamp" ]]; then
+    # One quick attempt, no retries: every member installed before stamps has none, and an
+    # offline build mustn't wait out the retry budget on every run until it gets one.
+    DOWNLOAD_RETRY_DELAYS=' ' download_with_retry "$scratch/$asset" "$url" "${curl_args[@]}" --connect-timeout 10 || status=$?
+  else
+    download_with_retry "$scratch/$asset" "$url" "${curl_args[@]}" || status=$?
+  fi
   if (( status != 0 )); then
     printf '%s download failed (curl exit %s, HTTP %s): %s\n' "$name" "$status" "${DOWNLOAD_HTTP_CODE:-none}" "$url" >&2
   fi
 fi
 if (( status != 0 )); then
-  # An offline build keeps working with the member it has, and is told it may be stale.
-  if [[ -n "$replacing" ]]; then
+  # A member from before stamps is most likely the pinned one: an offline build keeps working
+  # with it, is told it may be stale, and tries again next run. One stamped for another pin is
+  # known stale, so the build stops.
+  if [[ "$replacing" == "$no_stamp" ]]; then
     printf 'warning: %s at %s may be stale (%s, pin %s %s) and fetching it again failed; building with it anyway. Run scripts/fetch-bundled.sh once the download can succeed.\n' \
       "$name" "${dest#"$root"/}" "$replacing" "${pin#"$root"/}" "$version" >&2
     exit 0
+  elif [[ -n "$replacing" ]]; then
+    printf '%s at %s is stale (%s, pin %s %s) and fetching the pinned one failed. Run scripts/fetch-bundled.sh once the download can succeed.\n' \
+      "$name" "${dest#"$root"/}" "$replacing" "${pin#"$root"/}" "$version" >&2
+    exit 1
   fi
   if (( if_missing )) && [[ -z "$from" ]]; then
     printf 'The app bundle needs %s; run scripts/fetch-bundled.sh once the download can succeed.\n' "${dest#"$root"/}" >&2
