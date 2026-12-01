@@ -46,7 +46,7 @@ import {
 } from "@/shared/tiling/mosaic-tree";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 import { groupCommit, groupRead, type GroupFileRef, type GroupHead } from "@/tauri/commands";
-import { CONTEXT_INDEX_CHANGED_EVENT } from "@/tauri/events";
+import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
 import type { ViewerState } from "./viewer-store";
@@ -194,6 +194,9 @@ let launchRoots: Map<string, unknown> | null = null;
 /** Stops the context index listener, once it is made. */
 let indexWatch: Promise<() => void> | null = null;
 let indexTimer: ReturnType<typeof setTimeout> | null = null;
+let indexChange: IndexChange | null = null;
+/** The orgs of the doc refs in the head each file was read at, by `fileKey`. */
+let headDocOrgs = new Map<string, Set<string>>();
 /** Stops each live-hub watch the client holds. */
 let watches: Array<() => void> = [];
 /** The orgs whose `groups` view is watched. */
@@ -264,6 +267,7 @@ async function readHead(f: LayoutFile): Promise<void> {
 }
 
 function takeHead(f: LayoutFile, head: GroupHead | null): void {
+  headDocOrgs.set(fileKey(f), docOrgsOfSaved(head?.tree));
   f.rev = head?.rev ?? 0;
   f.tree = parseMosaicNode(head?.tree ?? null);
   f.shown = f.tree;
@@ -332,6 +336,7 @@ async function applyFile(f: LayoutFile, row: HubRow | undefined): Promise<void> 
     await readHead(f);
   } else {
     if (file.rev <= f.rev) return;
+    headDocOrgs.set(fileKey(f), docOrgsOfSaved(file.root));
     f.rev = file.rev;
     f.tree = parseMosaicNode(file.root);
     f.closed = closedOfHead(file.closed);
@@ -351,35 +356,91 @@ async function applyIndex(org: string, rows: HubRow[]): Promise<void> {
   }
 }
 
+/** The org of the doc ref `key` (`doc:<org>:<team>/<path>`), or null for any other key. */
+function docOrgOf(key: unknown): string | null {
+  if (typeof key !== "string" || !key.startsWith("doc:")) return null;
+  const end = key.indexOf(":", 4);
+  return end > 4 ? key.slice(4, end) : null;
+}
+
+/** The orgs of the doc refs in the saved tree `root`, its tiles and their tabs. */
+function docOrgsOfSaved(root: unknown, into = new Set<string>()): Set<string> {
+  if (!root || typeof root !== "object") return into;
+  const node = root as { id?: unknown; tabs?: unknown; children?: unknown };
+  for (const key of [node.id, ...(Array.isArray(node.tabs) ? node.tabs : [])]) {
+    const org = docOrgOf(key);
+    if (org) into.add(org);
+  }
+  if (Array.isArray(node.children)) for (const child of node.children) docOrgsOfSaved(child, into);
+  return into;
+}
+
+/** The orgs of the doc refs `f` holds: in the head it read last, tabs too, and on screen. */
+function docOrgsOf(f: LayoutFile): Set<string> {
+  const orgs = new Set(headDocOrgs.get(fileKey(f)));
+  for (const key of f.shown ? leafIds(f.shown) : []) {
+    const org = docOrgOf(key);
+    if (org) orgs.add(org);
+  }
+  return orgs;
+}
+
+/** What changed in the context index since the heads were last re-read. */
+interface IndexChange {
+  orgs: Set<string>;
+  /** Every org may have changed: the change list was capped, or all-orgs content changed. */
+  all: boolean;
+}
+
 /**
- * Re-reads each file's head once the context index has changed: a sync can move, delete or
+ * Re-reads the heads of the files a context index change can touch: a sync can move, delete or
  * restore a file a tile names, and the index's first build brings the matches. The host's rows
- * are only sent on a group change, so they would keep naming a ref as gone, or miss one. A head
- * at the rev the window holds updates only what it names as not found; a newer one is shown as
- * {@link applyIndex} shows it.
+ * are only sent on a group change, so they would keep naming a ref as gone, or miss one. A file
+ * is re-read only when it holds a doc ref of a changed org. A head at the rev the window holds
+ * updates only what it names as not found; a newer one is shown as {@link applyIndex} shows it.
+ * A read that fails leaves its file as it was and the others are still read.
  */
-async function rereadHeads(): Promise<void> {
+async function rereadHeads(change: IndexChange): Promise<void> {
   for (const f of files.values()) {
-    const before = f.shown;
-    const held = f.rev;
-    const head = await groupRead(f.org, f.file);
-    const rev = head?.rev ?? 0;
-    if (rev === held) setNotFound(fileKey(f), head?.notFound);
-    if (rev <= held) continue;
-    takeHead(f, head);
-    reshow(f, before);
+    const orgs = docOrgsOf(f);
+    if (orgs.size === 0) continue;
+    if (!change.all && ![...orgs].some((org) => change.orgs.has(org))) continue;
+    try {
+      const before = f.shown;
+      const held = f.rev;
+      const head = await groupRead(f.org, f.file);
+      const rev = head?.rev ?? 0;
+      if (rev === held) setNotFound(fileKey(f), head?.notFound);
+      if (rev <= held) continue;
+      takeHead(f, head);
+      reshow(f, before);
+    } catch (error) {
+      logger.warn("tiling", `A layout's file couldn't be read again: ${String(error)}`);
+    }
   }
 }
 
 /** Listens for context index changes once, re-reading the heads when they settle. */
 function watchIndex(): void {
   if (indexWatch) return;
-  indexWatch = listenScoped(CONTEXT_INDEX_CHANGED_EVENT, "every-window", () => {
-    if (indexTimer !== null) clearTimeout(indexTimer);
-    indexTimer = setTimeout(() => {
-      indexTimer = null;
-      void inLane(rereadHeads);
-    }, INDEX_SETTLE_MS);
+  indexWatch = listenScoped<ContextIndexChangedPayload>(
+    CONTEXT_INDEX_CHANGED_EVENT,
+    "every-window",
+    ({ payload }) => {
+      const change = (indexChange ??= { orgs: new Set(), all: false });
+      for (const org of payload.orgs) change.orgs.add(org);
+      if (payload.truncated || payload.allOrgs) change.all = true;
+      if (indexTimer !== null) clearTimeout(indexTimer);
+      indexTimer = setTimeout(() => {
+        indexTimer = null;
+        const settled = indexChange;
+        indexChange = null;
+        if (settled) void inLane(() => rereadHeads(settled));
+      }, INDEX_SETTLE_MS);
+    },
+  ).catch((error) => {
+    logger.warn("tiling", `Context index changes can't be heard: ${String(error)}`);
+    return () => {};
   });
 }
 
@@ -627,6 +688,8 @@ export function resetLayoutClientForTests(): void {
   indexWatch = null;
   if (indexTimer !== null) clearTimeout(indexTimer);
   indexTimer = null;
+  indexChange = null;
+  headDocOrgs = new Map();
   files = new Map();
   lane = Promise.resolve();
   seed = null;

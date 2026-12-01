@@ -19,11 +19,13 @@ export interface NotFoundRow {
 let byFile = new Map<string, readonly NotFoundRow[]>();
 const listeners = new Set<() => void>();
 
-/** Replaces what the file `fileKey` names as not found. */
+/** Replaces what the file `fileKey` names as not found; rows equal to what it holds are a
+ *  no-op. */
 export function setNotFound(fileKey: string, rows: readonly NotFoundRow[] | undefined): void {
   const before = byFile.get(fileKey) ?? [];
   const after = rows ?? [];
-  if (before.length === 0 && after.length === 0) return;
+  // A re-read that names the same rows changes nothing, so no tile re-renders.
+  if (JSON.stringify(before) === JSON.stringify(after)) return;
   if (after.length === 0) byFile.delete(fileKey);
   else byFile.set(fileKey, after);
   for (const listener of listeners) listener();
