@@ -97,35 +97,43 @@ fn a_scan_past_the_deadline_still_reports_its_counts() {
 // ----- the file view ------------------------------------------------------
 
 #[test]
-fn first_paint_reads_the_root_and_each_child_folder() {
+fn first_paint_reads_the_root_and_its_fill_one_level_below() {
     let tmp = tempfile::tempdir().unwrap();
     let (tree, mix) = shaped(&tmp);
     assert_eq!(
         commit_and_dirty(&tree, mix.wide_folder()).unwrap(),
         DIRTY_FILES
     );
+    fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
     let access = ContentAccess::new(
         tree.root().canonicalize().unwrap(),
         None,
         CallerScope::Human,
     );
 
-    // Every file sits two folders below the root: the root's listing opens
-    // none, and its child folders' listings open each file once, for their
-    // folders' summaries.
-    let (rows, files_read) = first_paint(&access).unwrap();
-    assert_eq!(files_read, 2_000);
-    // The root's 3 folders, then 3 review folders, 4 epics and `docs/area-big`.
-    assert_eq!(rows, 3 + 3 + 4 + 1);
+    // Every generated file sits two folders below the root: the paint opens
+    // only the root's notes, and the fill, which lists each child folder's
+    // entries, opens none.
+    let paint = first_paint(&access, 2).unwrap();
+    assert_eq!(paint.files_read, 1);
+    // The root's 3 folders and notes, then 3 review folders, 4 epics and
+    // `docs/area-big`.
+    assert_eq!(paint.rows, 4 + 3 + 4 + 1);
+    assert!(paint.edit_ms.is_some(), "the notes are edited");
 
     let report = measure_html(tree.root(), &[String::new()], 2).unwrap();
-    assert_eq!(report.first_paint.files_read, 2_000);
-    assert_eq!(report.first_paint.rows, rows);
-    assert!(report.first_paint.cold_ms > 0.0);
+    assert_eq!(report.first_paint.files_read, 1);
+    assert_eq!(report.first_paint.rows, paint.rows);
+    assert!(report.first_paint.paint_ms > 0.0);
+    assert!(report.first_paint.fill_ms > 0.0);
+    assert!(report.first_paint.edit_ms.unwrap() > 0.0);
     assert!(
         report.first_paint.warm_p50_ms > 0.0,
         "a second run is timed warm"
     );
+    // The root's eager listing opens the same: its files and its child
+    // folders' own files.
+    assert_eq!(report.folders[0].files_read, 1);
 }
 
 #[test]
@@ -242,7 +250,11 @@ fn the_listing_walk_lists_what_the_file_view_lists_and_ends_on_a_link_loop() {
     );
     // Listing `a` reads its two files, `b`'s file and, through the link, the
     // root's listed files (none: its only file is a secret).
-    assert_eq!(listing_reads(&root.join("a")), 3);
+    crate::commands::file_surface::ROW_READS.take();
+    ContentAccess::new(root.canonicalize().unwrap(), None, CallerScope::Human)
+        .untinted_rows(Some("a"))
+        .unwrap();
+    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 3);
 }
 
 #[cfg(unix)]
@@ -368,8 +380,10 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     assert_eq!(
         keys(&tree["html"]["first_paint"]),
         [
-            "cold_ms",
+            "edit_ms",
             "files_read",
+            "fill_ms",
+            "paint_ms",
             "rows",
             "warm_p50_ms",
             "warm_p95_ms"

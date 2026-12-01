@@ -2,7 +2,7 @@
 //! The file view's open path without an app, for the scan scale harness: the first paint, the
 //! fill that completes it, and one edit landing on the settled view.
 use super::{apply, begin_fill, compute, reset, update, FileView, FillState};
-use crate::commands::file_surface::{ContentAccess, ListFiles};
+use crate::commands::file_surface::{self, ContentAccess, ListFiles};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
@@ -46,6 +46,18 @@ pub(crate) fn fill(view: &mut View) {
         let fill = compute(&job);
         apply(&mut view.0, fill);
     }
+}
+
+/// The path of a file the view lists: a child folder's first, else the root's.
+pub(crate) fn a_listed_file(view: &View) -> Option<PathBuf> {
+    view.0
+        .folder_rows
+        .values()
+        .flat_map(BTreeMap::values)
+        .chain(view.0.rows.values())
+        .find(|row| !file_surface::is_folder(row))
+        .and_then(|row| row["path"].as_str())
+        .map(PathBuf::from)
 }
 
 /// Apply an event on `physical`, a file under the view's root.

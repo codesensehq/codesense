@@ -27,7 +27,8 @@
 //!                    "p50_ms", "p95_ms", "over_10s",
 //!                    "runs": [ { "ms", "hits", "inline", "stale", "over_10s" } ] } ],
 //!     "html": { "dirty",
-//!               "first_paint": { "cold_ms", "warm_p50_ms", "warm_p95_ms", "rows", "files_read" },
+//!               "first_paint": { "paint_ms", "warm_p50_ms", "warm_p95_ms", "fill_ms",
+//!                                "edit_ms", "rows", "files_read" },
 //!               "folders": [ { "folder", "rows", "files_read", "list_p50_ms", "list_p95_ms",
 //!                              "whole":  { "pathspec", "paths", "p50_ms", "p95_ms" },
 //!                              "scoped": { "pathspec", "paths", "p50_ms", "p95_ms" } } ] }
