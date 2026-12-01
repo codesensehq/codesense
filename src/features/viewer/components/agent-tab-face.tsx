@@ -5,28 +5,27 @@
  * tab while it waits on the person. Its model, folder and what it is doing now follow its name in
  * the tab's tooltip (`tile-tab-live.ts`); nothing about them is drawn in the bar.
  *
- * Every read is this agent's own (its session's face, mark, progress and needs-you state), so
- * another agent's change redraws nothing here. An agent of another team keeps its own team's
+ * Every read is this agent's own (its session's face, mark and progress) but whether it waits on
+ * the person, which it reads from the one needs-you set, so another agent's change redraws
+ * nothing here unless that set changes. An agent of another team keeps its own team's
  * face; its chip is the tab's (`tabFaceOfKey`), and nothing on the tab switches team.
  */
 import { Bot } from "lucide-react";
 import { useMemo } from "react";
 
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { modelLabel, useSessionRecord } from "@/features/inbox/hooks/use-session-record";
 import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
-import {
-  useSessionNeedsYou,
-  useSessionProgress,
-} from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { useSessionProgress } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
+import { useSessionsNeedingYou } from "@/features/weft/hooks/use-sessions-needing-you";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
-import { handleOfAgentKey } from "../lib/session-of-agent-key";
+import { activityLine } from "../lib/agent-list-search";
+import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { useReportTileTabDetail, useTabArrived } from "../lib/tile-tab-live";
 import { TabFace } from "./agent-tab-label";
-import { useRunningSessionOfAgentKey } from "./agent-tile-body";
-import { activityLine } from "./agents-tree-view";
 import { SessionStatusMark } from "./session-status-mark";
 import { useTabFace } from "./terminal-tab-bar";
 
@@ -64,10 +63,14 @@ function useAgentTabDetail(sessionId: string, handle: string | null): string | n
 }
 
 export function AgentTabIcon({ tileKey }: { tileKey: string }) {
-  const sessionId = useRunningSessionOfAgentKey(tileKey);
+  const sessionId = useInboxSessionsStore(
+    (s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "",
+  );
   const face = useTabFace(sessionId);
   const shown = useAgentTabShown(tileKey);
-  const needs = useSessionNeedsYou(sessionId);
+  // The one needs-you set, the list every needs-you surface reads.
+  const waiting = useSessionsNeedingYou(null);
+  const needs = !!sessionId && waiting.some((w) => w.sessionId === sessionId);
   const arrived = useTabArrived(tileKey);
   useReportTileTabDetail(tileKey, useAgentTabDetail(sessionId, handleOfAgentKey(tileKey)));
   const mark = sessionId ? (
