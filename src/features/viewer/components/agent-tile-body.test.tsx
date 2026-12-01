@@ -6,6 +6,7 @@
  * permission card the tile's running session.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { HubRow } from "@/features/dashboard/lib/live-hub";
@@ -305,6 +306,46 @@ describe("an agent tile's states", () => {
       { id: "p", kind: "merge", session: "sid-ux" },
     ]);
     expect(seen.terminal).toHaveBeenCalledTimes(renders);
+  });
+
+  it("per tile: the other agent's waiting or turn changes commit nothing in this tile, and its own commit only its own", () => {
+    const QA = "agent:acme:default/qa";
+    const QA_HANDLE = "_worker/acme/default/qa";
+    useInboxSessionsStore.setState({
+      sessions: [
+        running,
+        { handle: QA_HANDLE, sessionId: "sid-qa", state: "running" } as SessionListRow,
+      ],
+    });
+    useAgentListProjectionStore.setState({
+      sessions: [
+        { handle: HANDLE, alive: true, ...LIVE } as AgentSessionRow,
+        { handle: QA_HANDLE, alive: true, ...LIVE, sessionId: "sid-qa" } as AgentSessionRow,
+      ],
+    });
+    useAgentStateStore.setState({
+      processAgentBySession: { "sid-dev": "claude", "sid-qa": "claude" },
+    });
+    const commits = { dev: 0, qa: 0 };
+    render(
+      <>
+        <Profiler id="tile:dev" onRender={() => (commits.dev += 1)}>
+          <AgentTileBody tileKey={DEV} context={CONTEXT} place={PLACE} />
+        </Profiler>
+        <Profiler id="tile:qa" onRender={() => (commits.qa += 1)}>
+          <AgentTileBody tileKey={QA} context={CONTEXT} place={PLACE} />
+        </Profiler>
+      </>,
+    );
+    const devNode = screen.getAllByTestId("terminal")[0];
+    commits.dev = commits.qa = 0;
+    waitOn([{ id: "q", kind: "question", session: "sid-qa", question: "which branch?" }]);
+    expect(commits).toEqual({ dev: 0, qa: 1 });
+    waitOn([]);
+    commits.dev = commits.qa = 0;
+    waitOn([QUESTION]);
+    expect(commits).toEqual({ dev: 1, qa: 0 });
+    expect(screen.getAllByTestId("terminal")[0]).toBe(devNode);
   });
 
   describe("its forms by size", () => {
