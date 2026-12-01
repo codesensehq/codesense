@@ -10,7 +10,6 @@ import {
   openStoryWorkspace,
   placeStoryArrangement,
   storyArrangementTarget,
-  storyIdOfMarkdown,
   storyLead,
   storyLeadKey,
   storyPageKey,
@@ -51,14 +50,6 @@ describe("storyLead", () => {
     expect(storyLead("434", sampleDayRows())?.state).toBe("exited");
     expect(storyLead("999", sampleDayRows())).toBeNull();
     expect(storyLead("431", null)).toBeNull();
-  });
-});
-
-describe("storyIdOfMarkdown", () => {
-  it("reads story_id from the front matter only", () => {
-    expect(storyIdOfMarkdown("---\ntype: story\nstory_id: AB-12\n---\n# x")).toBe("AB-12");
-    expect(storyIdOfMarkdown('---\nstory_id: "AB-12"\n---')).toBe("AB-12");
-    expect(storyIdOfMarkdown("# no front matter\nstory_id: AB-12")).toBeNull();
   });
 });
 

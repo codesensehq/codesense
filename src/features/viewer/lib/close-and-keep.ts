@@ -18,7 +18,7 @@ import { leafWorkspaceIds, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import type { SessionListRow } from "@/tauri/commands";
 
 import { agentKeyOfHandle } from "./session-of-agent-key";
-import { storyArrangementTarget, storyPageKey, withoutLeaves } from "./story-workspace";
+import { ENDED, storyArrangementTarget, storyPageKey, withoutLeaves } from "./story-workspace";
 
 /** What closing and keeping needs from the app. */
 export interface CloseAndKeepDeps {
@@ -44,10 +44,16 @@ interface BusyAgent {
 
 export type CloseAndKeepResult =
   | { closed: true; ended: string[] }
-  | { closed: false; reason: "busyAgent"; busy: BusyAgent[] };
-
-/** The states of a session that has ended or is not known to run. */
-const ENDED = new Set<SessionListRow["state"]>(["exited", "offline", "unknown"]);
+  | { closed: false; reason: "busyAgent"; busy: BusyAgent[] }
+  /** The session list has not loaded, so which agents closing ends is not known. */
+  | { closed: false; reason: "sessionsUnknown" }
+  /** An agent would not end: the ones listed in `ended` did, and the workspace stays open. */
+  | {
+      closed: false;
+      reason: "notEnded";
+      ended: string[];
+      failed: { handle: string; name: string; error: string }[];
+    };
 
 /** The story's agents that closing a merged workspace ends: its live sessions. */
 export function agentsClosingEnds(
@@ -78,6 +84,10 @@ function storyTiles(
 /**
  * Closes story workspace `workspaceId` of `teamKey` and keeps its arrangement. `merged` ends the
  * story's agents (refusing on a working one unless `endBusy`); without it no session ends.
+ *
+ * The merged path refuses while the session list is unloaded, rather than end terminals it can't
+ * name. It ends the agents before it touches the tiles, so when one will not end the workspace
+ * stays open with its tiles and its saved arrangement as they were.
  */
 export async function closeAndKeep(
   teamKey: string,
@@ -87,6 +97,7 @@ export async function closeAndKeep(
   opts: { merged?: boolean; endBusy?: boolean } = {},
 ): Promise<CloseAndKeepResult> {
   const rows = deps.sessions();
+  if (opts.merged && rows === null) return { closed: false, reason: "sessionsUnknown" };
   const ending = opts.merged ? agentsClosingEnds(storyId, rows) : [];
   const busy = ending.filter((row) => row.state === "running");
   if (busy.length > 0 && !opts.endBusy) {
@@ -97,16 +108,22 @@ export async function closeAndKeep(
     };
   }
   const tiles = storyTiles(storyId, workspaceId, rows);
-  const root = deps.tree(teamKey);
-  const others = new Set(leafWorkspaceIds(root).filter((id) => !tiles.has(id)));
-  const arrangement = withoutLeaves(root, others);
-  if (arrangement) deps.saveArrangement(storyArrangementTarget(teamKey, storyId), arrangement);
-  deps.commit(teamKey, withoutLeaves(root, tiles));
+  const before = deps.tree(teamKey);
+  const others = new Set(leafWorkspaceIds(before).filter((id) => !tiles.has(id)));
+  const arrangement = withoutLeaves(before, others);
   const ended: string[] = [];
+  const failed: { handle: string; name: string; error: string }[] = [];
   for (const row of ending) {
-    await deps.endSession(row.handle);
-    ended.push(row.handle);
+    try {
+      await deps.endSession(row.handle);
+      ended.push(row.handle);
+    } catch (error) {
+      failed.push({ handle: row.handle, name: row.displayName, error: String(error) });
+    }
   }
+  if (failed.length > 0) return { closed: false, reason: "notEnded", ended, failed };
+  if (arrangement) deps.saveArrangement(storyArrangementTarget(teamKey, storyId), arrangement);
+  deps.commit(teamKey, withoutLeaves(deps.tree(teamKey), tiles));
   deps.closeWorkspace(teamKey, workspaceId, { killTerminals: opts.merged === true });
   return { closed: true, ended };
 }

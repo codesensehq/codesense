@@ -20,12 +20,6 @@ import type { SessionListRow } from "@/tauri/commands";
 
 import { agentKeyOfHandle } from "./session-of-agent-key";
 
-/** A story file's `story_id` from its front matter, or null. */
-export function storyIdOfMarkdown(text: string): string | null {
-  const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1] ?? "";
-  return /^story_id:[ \t]*["']?([^"'\s]+)["']?[ \t]*$/m.exec(front)?.[1] ?? null;
-}
-
 /** The story page's tile key. */
 export const storyPageKey = (storyId: string) => tileKeyOf({ kind: "story", storyId });
 
@@ -37,7 +31,7 @@ export function storyArrangementTarget(teamKey: string, storyId: string): Layout
 }
 
 /** The states of a session that has ended or is not known to run. */
-const ENDED = new Set<SessionListRow["state"]>(["exited", "offline", "unknown"]);
+export const ENDED = new Set<SessionListRow["state"]>(["exited", "offline", "unknown"]);
 
 /**
  * The story's lead: of the sessions working on the story, the one no other session on the story

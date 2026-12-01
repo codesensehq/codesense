@@ -65,13 +65,10 @@ describe("closeAndKeep once merged", () => {
     const { deps, tree } = harness();
     const before = tree();
     const result = await closeAndKeep(TEAM, "ws-431", "431", deps, { merged: true });
-    expect(result.closed).toBe(false);
-    expect(!result.closed && result.busy.map((b) => b.name)).toEqual([
-      "431 story lead",
-      "ux",
-      "design",
-      "architect",
-    ]);
+    expect(result).toMatchObject({ closed: false, reason: "busyAgent" });
+    expect(
+      result.closed === false && result.reason === "busyAgent" && result.busy.map((b) => b.name),
+    ).toEqual(["431 story lead", "ux", "design", "architect"]);
     expect(tree()).toBe(before);
     expect(deps.endSession).not.toHaveBeenCalled();
     expect(deps.closeWorkspace).not.toHaveBeenCalled();
@@ -92,6 +89,50 @@ describe("closeAndKeep once merged", () => {
       endBusy: true,
     });
     expect(result.closed && result.ended).toContain(handleOf("story-431"));
+  });
+});
+
+describe("closeAndKeep once merged, when it can't end everything", () => {
+  it("refuses while the session list is unloaded and touches nothing", async () => {
+    const { deps, tree } = harness();
+    deps.sessions = () => null;
+    const before = tree();
+    const result = await closeAndKeep(TEAM, "ws-431", "431", deps, { merged: true });
+    expect(result).toEqual({ closed: false, reason: "sessionsUnknown" });
+    expect(deps.closeWorkspace).not.toHaveBeenCalled();
+    expect(deps.endSession).not.toHaveBeenCalled();
+    expect(deps.saveArrangement).not.toHaveBeenCalled();
+    expect(tree()).toBe(before);
+  });
+
+  it("closes before merge with the session list unloaded, ending nothing", async () => {
+    const { deps } = harness();
+    deps.sessions = () => null;
+    const result = await closeAndKeep(TEAM, "ws-431", "431", deps);
+    expect(result).toEqual({ closed: true, ended: [] });
+    expect(deps.closeWorkspace).toHaveBeenCalledWith(TEAM, "ws-431", { killTerminals: false });
+  });
+
+  it("reports an agent that would not end and leaves the workspace open as it was", async () => {
+    const { deps, tree } = harness(quiet431());
+    const rows = agentsClosingEnds("431", quiet431());
+    const live = rows.map((row) => row.handle);
+    expect(live.length).toBeGreaterThan(1);
+    deps.endSession = vi.fn(async (handle: string) => {
+      if (handle === live[0]) throw new Error("pty gone");
+    });
+    const before = tree();
+    const result = await closeAndKeep(TEAM, "ws-431", "431", deps, { merged: true });
+    expect(result).toEqual({
+      closed: false,
+      reason: "notEnded",
+      ended: live.slice(1),
+      failed: [{ handle: live[0], name: rows[0].displayName, error: "Error: pty gone" }],
+    });
+    expect(deps.closeWorkspace).not.toHaveBeenCalled();
+    expect(deps.commit).not.toHaveBeenCalled();
+    expect(deps.saveArrangement).not.toHaveBeenCalled();
+    expect(tree()).toBe(before);
   });
 });
 

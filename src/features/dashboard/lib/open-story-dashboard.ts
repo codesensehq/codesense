@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { toast } from "sonner";
 
-import { storyIdOfMarkdown } from "@/features/viewer/lib/story-workspace";
 import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
 import type { ActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { parseStoryIdFromFrontmatter } from "@/shared/lib/worktree/resolve";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org } from "@/shared/types/domain";
@@ -81,7 +81,7 @@ export function liveStoryDashboardDeps({
     tell: (message) => void toast.info(message),
     openStoryWorkspace: async (path) => {
       if (!(await tilesEnabled()) || !path.toLowerCase().endsWith(".md")) return false;
-      const storyId = storyIdOfMarkdown(await readFile(path).catch(() => ""));
+      const storyId = parseStoryIdFromFrontmatter(await readFile(path).catch(() => ""));
       return !!storyId && !!(await openStoryWorkspaceInApp(storyId));
     },
   };
