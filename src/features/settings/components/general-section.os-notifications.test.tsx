@@ -200,7 +200,12 @@ describe("GeneralSection — notify when an agent needs you", () => {
   it("names the rule: found by 'permission', no longer by 'crash'", () => {
     const { unmount } = render(<GeneralSection query="permission" />);
     expect(
-      screen.getByText("Notify when an agent asks you or needs your permission"),
+      screen.getByText("Notify when an agent asks you, needs your permission or messages you"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", {
+        name: "Notify when an agent asks you, needs your permission or messages you",
+      }),
     ).toBeInTheDocument();
     unmount();
     render(<GeneralSection query="crash" />);
@@ -250,6 +255,23 @@ describe("GeneralSection — notify when an agent needs you", () => {
     expect(useViewerStore.getState().settings.needsYouMailNotifications).toBe(false);
     fireEvent.click(screen.getByTestId("settings-needs-you-mail-notifications-on"));
     expect(useViewerStore.getState().settings.needsYouMailNotifications).toBe(true);
+  });
+
+  it("the master switch says it covers messages, and while it is off the mail row shows disabled and Off", () => {
+    useViewerStore.getState().updateSettings({ osNotifications: false });
+    render(<GeneralSection query="notification" />);
+    expect(
+      screen.getByTestId("settings-os-notifications").closest("div")?.parentElement,
+    ).toHaveTextContent(/sends you a message that\s+needs you/);
+    const mailRow = screen.getByTestId("settings-needs-you-mail-notifications");
+    expect(mailRow).toHaveAttribute("aria-disabled", "true");
+    expect(mailRow).toHaveAccessibleDescription(/Off while notifications are off/);
+    expect(screen.getByTestId("settings-needs-you-mail-notifications-off")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(screen.getByTestId("settings-needs-you-mail-notifications-on"));
+    expect(useViewerStore.getState().settings.needsYouMailNotifications).toBeUndefined();
   });
 
   it("sound: found by 'sound', defaults Off, and writes the chosen value", () => {
