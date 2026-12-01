@@ -113,5 +113,9 @@
   {
     "file": "src/features/viewer/lib/story-workspace-app.ts",
     "what": "closes a story workspace kept by close_workspace keepSessions and keeps its arrangement"
+  },
+  {
+    "file": "src/features/viewer/components/permission-card.tsx",
+    "what": "mounts an agent cell's permission cards and their stack in the shown agent tab's chat"
   }
 ]

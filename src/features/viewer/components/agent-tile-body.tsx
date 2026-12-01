@@ -6,11 +6,13 @@
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
- * as the agent-open timing reads a focused tile's first drawn frame.
+ * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
+ * came in under the chat, the caught-up pill offers the first new line. Until dismissed once, a
+ * tip above the activity row says the CLI is one ⌘I away.
  *
  * The chat reads its tile's state (`AgentChatStateContext`): ■ Interrupt in Send's place while a
- * turn runs, and "Waiting for you · ‹question›" above the composer while the host's needs-you
- * set holds the agent (`agent-waiting.ts`), whose body the host then keeps mounted. Under 320 px
+ * turn runs, and no Waiting line of its own: the activity row says it. While the host's needs-you
+ * set holds the agent (`agent-waiting.ts`), the host keeps its body mounted. Under 320 px
  * wide the tile takes its narrow form, the agent with its Chat | CLI in the one bar; under 360 px
  * tall its short form, the last three messages and the composer (`useTileSizeClass`).
  *
@@ -24,10 +26,12 @@ import { useShallow } from "zustand/react/shallow";
 import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
 import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
+import { ChatOverlayExtrasContext } from "@/features/inbox/components/chat-overlay-extras";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
 import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { useCarriesAsk } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
@@ -44,12 +48,16 @@ import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
-import { useAgentWaiting, useKeepWaitingAgents, waitingLine } from "../lib/agent-waiting";
+import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
+import { AgentCaughtUpPill } from "./agent-caught-up-pill";
+import { AgentFlipHint } from "./agent-flip-hint";
+import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
+import { usePermissionStackSlot } from "./permission-card";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
 /** How many of its newest messages a short agent tile's chat keeps. */
@@ -148,17 +156,36 @@ export function AgentTileBody({
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
+  const chatSlot = usePermissionStackSlot(tileKey, tileTeam);
+  const carriesAsk = useCarriesAsk(tabId);
+  const cardShown = !!chatSlot && carriesAsk;
   const [focusWithin, setFocusWithin] = useState(false);
   const { short } = useTileSizeClass();
   const waiting = useAgentWaiting(tabId);
-  const waitingText = waiting ? waitingLine(waiting) : null;
   const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
   const lastMessages = short ? SHORT_TILE_MESSAGES : null;
   const chatState = useMemo(
-    () => ({ interrupt, waiting: waitingText, lastMessages }),
-    [interrupt, waitingText, lastMessages],
+    // The activity row above the composer already says "Waiting for you · ‹question›", so the
+    // chat draws no second Waiting line in a tile.
+    () => ({ interrupt, waiting: null, lastMessages }),
+    [interrupt, lastMessages],
   );
   useKeepWaitingAgents();
+  const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");
+  const crashed = useAgentCrashed(tabId);
+  const live = focused || focusWithin;
+  const extras = useMemo(
+    () => ({
+      activity: tabId ? (
+        <>
+          <AgentFlipHint />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} cardShown={cardShown} />
+        </>
+      ) : null,
+      composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
+    }),
+    [tileKey, tabId, live, cardShown, crashed, name],
+  );
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -176,20 +203,24 @@ export function AgentTileBody({
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
       data-waiting={waiting ? "true" : undefined}
-      className="flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
       }}
     >
       <AgentChatStateContext.Provider value={chatState}>
-        <TerminalTabBody
-          teamKey={teamKey}
-          tabId={tabId}
-          context={context}
-          chatShown={view === "chat"}
-        />
+        <ChatOverlayExtrasContext.Provider value={extras}>
+          <TerminalTabBody
+            teamKey={teamKey}
+            tabId={tabId}
+            context={context}
+            chatShown={view === "chat"}
+            chatSlot={chatSlot}
+          />
+        </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
+      <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
     </div>
   );
 }

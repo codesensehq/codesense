@@ -1,0 +1,67 @@
+// SPDX-License-Identifier: MIT
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import type { SessionListRow } from "@/tauri/commands";
+
+const view = vi.hoisted(() => ({ choose: vi.fn() }));
+vi.mock("../stores/agent-tile-view", () => ({ chooseAgentTileView: view.choose }));
+const close = vi.hoisted(() => ({ restartTab: vi.fn() }));
+vi.mock("./terminal-close", () => close);
+const launcher = vi.hoisted(() => ({ relaunch: vi.fn(async () => ({ ok: true }) as const) }));
+vi.mock("@/shared/lib/agent-session-launcher", () => ({
+  relaunchAgentInLiveShell: launcher.relaunch,
+}));
+const home = vi.hoisted(() => ({ of: vi.fn() }));
+vi.mock("@/shared/stores/viewer-store", async (orig) => ({
+  ...(await orig<typeof import("@/shared/stores/viewer-store")>()),
+  selectSessionHome: home.of,
+}));
+
+import { openAgentCli, restartCrashedAgent } from "./agent-tile-actions";
+
+const KEY = "agent:acme:default/dev";
+const SID = "sid-dev";
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  useInboxSessionsStore.setState({
+    sessions: [
+      {
+        handle: "_worker/acme/default/dev",
+        sessionId: SID,
+        state: "running",
+        team: { org: "acme", team: "default" },
+      } as unknown as SessionListRow,
+    ],
+  });
+  useAgentStateStore.setState({ exitBySession: {}, launchBySession: {}, relaunchBySession: {} });
+  home.of.mockReturnValue({ teamKey: "acme:default", workspaceId: "w-dev" });
+});
+
+describe("an agent tile's row actions", () => {
+  it("Open its CLI shows the tile's CLI with the keyboard in it", () => {
+    openAgentCli(KEY);
+    expect(view.choose).toHaveBeenCalledWith(KEY, SID, "cli", "focus");
+  });
+
+  it("Restart launches the agent again in the shell it crashed in", () => {
+    useAgentStateStore.setState({
+      launchBySession: { [SID]: { line: "claude", agent: "claude", spec: {} as never } },
+    });
+    restartCrashedAgent(SID);
+    expect(launcher.relaunch).toHaveBeenCalledWith(SID, "claude");
+    expect(close.restartTab).not.toHaveBeenCalled();
+  });
+
+  it("Restart starts a new process in a tab whose process ended", () => {
+    useAgentStateStore.setState({
+      exitBySession: { [SID]: { code: 1 } as never },
+      launchBySession: { [SID]: { line: "claude", agent: "claude", spec: {} as never } },
+    });
+    restartCrashedAgent(SID);
+    expect(close.restartTab).toHaveBeenCalledWith("acme:default", "w-dev", SID);
+    expect(launcher.relaunch).not.toHaveBeenCalled();
+  });
+});

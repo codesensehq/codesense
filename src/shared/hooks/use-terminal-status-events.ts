@@ -17,6 +17,10 @@ import {
   SIGNAL_DONE_OUTCOMES,
   type SignalDoneOutcome,
 } from "@/shared/lib/agent-state";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import type { SessionListRow } from "@/tauri/commands";
+import { asPermissionAsk } from "@/shared/lib/permission-ask";
+import { onPersonInput } from "@/shared/terminal/person-input";
 import { asPhase } from "@/shared/lib/roles";
 import { admitsAgentUpdate, useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
@@ -32,6 +36,10 @@ interface TerminalStatusPayload {
   source?: string;
   /** With `source: "mcp"`: the Tier-1 input behind `status`. */
   agent_signal?: unknown;
+  /** With `hook_event: "PermissionRequest"`: what the agent asks to do and the runtime's choices. */
+  ask?: unknown;
+  /** With `hook_event`: the CLI's own session id, when its hook names one. */
+  cli_session?: unknown;
 }
 
 function asClaudeHookEvent(e: string | undefined): ClaudeHookEvent | null {
@@ -92,6 +100,34 @@ function numberOrNull(v: unknown): number | null {
 // Derived from `TERMINAL_WIRE_STATUSES` so the two never drift.
 const VALID_STATUSES = new Set<string>([...TERMINAL_WIRE_STATUSES, "idle"]);
 
+/** The sessions the list says are running. */
+function runningSessions(rows: readonly SessionListRow[] | null): Set<string> {
+  const ids = new Set<string>();
+  for (const row of rows ?? []) if (row.sessionId && row.state !== "exited") ids.add(row.sessionId);
+  return ids;
+}
+
+/** The person's own input to a session's CLI answers its open ask there. */
+function watchAskInput(): () => void {
+  return onPersonInput((sessionId) => {
+    const store = useAgentStateStore.getState();
+    if (store.askBySession[sessionId]) store.recordAsk(sessionId, { kind: "input" });
+  });
+}
+
+/** Ends the carried ask of each session that leaves the session list's running sessions. */
+function watchAskRoster(): () => void {
+  let running = runningSessions(useInboxSessionsStore.getState().sessions);
+  return useInboxSessionsStore.subscribe((s) => {
+    const now = runningSessions(s.sessions);
+    const store = useAgentStateStore.getState();
+    for (const id of running) {
+      if (!now.has(id) && store.askBySession[id]) store.recordAsk(id, { kind: "exit" });
+    }
+    running = now;
+  });
+}
+
 /**
  * Listens for terminal lifecycle events:
  *
@@ -114,6 +150,11 @@ const VALID_STATUSES = new Set<string>([...TERMINAL_WIRE_STATUSES, "idle"]);
  *   tab's shell, so its end is not a `pty-exit`), it is the agent's own exit
  *   code: a nonzero status (`137` for a `kill -9`) resolves `crashed`.
  *
+ * A hook also folds into the session's carried permission ask, before that gate: the ask comes
+ * only on this route, so it is kept while the host's activity speaks for the record. It ends
+ * with the session: at its exit, or once its running session leaves the session list. A person
+ * typing into the session's CLI answers it there.
+ *
  * While mounted it also has the liveness poller probe every session whose agent
  * turn is open (`watchOpenTurns`), so a plain CLI tab gets the heartbeat too, and
  * every terminal tab for each installed agent (`watchTerminalTabAgents`).
@@ -129,6 +170,8 @@ export function useTerminalStatusEvents() {
     const unwatchOpenTurns = watchOpenTurns();
     // Every terminal tab gets the dot floor for any installed agent running in it.
     const unwatchTabAgents = watchTerminalTabAgents();
+    const unwatchAskRoster = watchAskRoster();
+    const unwatchAskInput = watchAskInput();
 
     group.track(
       listenScoped<TerminalStatusPayload>(
@@ -137,13 +180,26 @@ export function useTerminalStatusEvents() {
         (event) => {
           if (cancelled) return;
           const { tab_session_id, status, hook_event } = event.payload;
+          const hookEvent = asClaudeHookEvent(hook_event);
+          // The ask is the hook route's alone, so it folds even while the host's activity
+          // speaks for the record and the update itself is not admitted.
+          if (hookEvent) {
+            const ask =
+              hookEvent === "PermissionRequest" ? asPermissionAsk(event.payload.ask) : null;
+            const cliSession = event.payload.cli_session;
+            useAgentStateStore.getState().recordAsk(tab_session_id, {
+              kind: "hook",
+              event: hookEvent,
+              ...(ask ? { ask } : {}),
+              ...(typeof cliSession === "string" && cliSession ? { cliSession } : {}),
+            });
+          }
           if (!admitsAgentUpdate(tab_session_id)) return;
           logger.debug(
             "http",
             `terminal-status-update: session=${tab_session_id} status=${status}`,
           );
 
-          const hookEvent = asClaudeHookEvent(hook_event);
           const signal: ExplicitSignal | null = hookEvent
             ? { kind: "claude-hook", event: hookEvent }
             : asMcpSignal(event.payload);
@@ -226,6 +282,8 @@ export function useTerminalStatusEvents() {
       cancelled = true;
       unwatchOpenTurns();
       unwatchTabAgents();
+      unwatchAskRoster();
+      unwatchAskInput();
       group.dispose();
     };
   }, []);

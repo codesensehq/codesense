@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 use tauri::Emitter;
 use utoipa::ToSchema;
 
+use codesense_pty_core::agent_cli::permission::PermissionAsk;
+
 use crate::http::AppState;
 
 /// Claude Code hook payload. All hook events share these common fields.
@@ -23,6 +25,18 @@ pub struct HookPayload {
     /// The CLI's own session id, which a hook payload carries.
     #[serde(default)]
     pub session_id: Option<String>,
+    /// The tool a `PermissionRequest` (or a tool hook) names.
+    #[serde(default)]
+    pub tool_name: Option<String>,
+    /// That tool's input, as the runtime sends it. Only a `PermissionRequest`'s is read: its
+    /// bounded preview rides on the emitted event, held in memory and never logged.
+    #[serde(default)]
+    #[schema(value_type = Option<Object>)]
+    pub tool_input: Option<serde_json::Value>,
+    /// The choices a `PermissionRequest`'s prompt adds beside allow-once and reject.
+    #[serde(default)]
+    #[schema(value_type = Option<Vec<Object>>)]
+    pub permission_suggestions: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -97,6 +111,14 @@ struct TerminalStatusEvent {
     /// `agent_state::status_hooks`). The frontend feeds it to the agent-state
     /// resolver, which keeps what the dot flattens: `thinking` vs `working`.
     hook_event: String,
+    /// A `PermissionRequest`'s ask: the tool, a bounded preview and the runtime's choices.
+    /// Only on the host window's event, never on a live-hub topic.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    ask: Option<PermissionAsk>,
+    /// The CLI's own session id, when the hook carries one: the app binds a tab's asks to it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cli_session: Option<String>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -176,7 +198,40 @@ async fn terminal_status(
             .await
             .may_be_true();
 
-    match classify_terminal_status(tab_session_id, is_live, &payload) {
+    let ledger = crate::mcp::agent_dot::ledger();
+    let action = classify_terminal_status(tab_session_id, is_live, &payload);
+    // The ask is built only for a hook the ledger admits, its file read off the async worker.
+    let ask = match action {
+        TerminalStatusAction::Update(hook) if ledger.admits_hook(tab_session_id, hook.event) => {
+            counted_ask(&payload, hook, now_ms()).await
+        }
+        _ => None,
+    };
+    post_status(
+        &state.app_handle,
+        ledger,
+        tab_session_id,
+        action,
+        &payload,
+        ask,
+        || record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref()),
+    )
+    .map(|action| Json(StatusResponse { action }))
+}
+
+/// The route past its liveness probe and its classification: emit an actionable post through
+/// the dot ledger with `ask`, the ask a `PermissionRequest` carries. `on_update` runs first for
+/// an actionable post. Returns the response action.
+fn post_status<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    ledger: &crate::mcp::agent_dot::DotLedger,
+    tab_session_id: &str,
+    action: TerminalStatusAction,
+    payload: &HookPayload,
+    ask: Option<PermissionAsk>,
+    on_update: impl FnOnce(),
+) -> Result<&'static str, StatusCode> {
+    match action {
         TerminalStatusAction::BadRequest => Err(StatusCode::BAD_REQUEST),
         TerminalStatusAction::UnknownSession => {
             log::warn!(
@@ -184,23 +239,82 @@ async fn terminal_status(
                 "terminal-status: dropping post for unknown/placeholder session id {:?} (not a live PTY session)",
                 tab_session_id
             );
-            Ok(Json(StatusResponse {
-                action: "unknown-session",
-            }))
+            Ok("unknown-session")
         }
-        TerminalStatusAction::Ignored => Ok(Json(StatusResponse { action: "ignored" })),
+        TerminalStatusAction::Ignored => Ok("ignored"),
         TerminalStatusAction::Update(hook) => {
-            record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref());
-            Ok(Json(StatusResponse {
-            action: emit_hook_status(
-                &state.app_handle,
-                crate::mcp::agent_dot::ledger(),
-                tab_session_id,
-                hook,
-            ),
-        }))
+            on_update();
+            let cli_session = payload.session_id.as_deref();
+            Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask, cli_session))
         }
     }
+}
+
+/// The ask a mapped `PermissionRequest` carries, made by Claude Code's adapter; `None` for
+/// every other hook. `matches_in` counts a `replace_all` edit's matches.
+fn hook_ask(
+    payload: &HookPayload,
+    hook: ResolvedHook,
+    at_ms: u64,
+    matches_in: impl FnOnce(&str, &str) -> Option<usize>,
+) -> Option<PermissionAsk> {
+    use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
+    if hook.event != "PermissionRequest" {
+        return None;
+    }
+    let hook = PermissionHook {
+        tool_name: payload.tool_name.as_deref(),
+        tool_input: payload.tool_input.as_ref(),
+        permission_suggestions: payload.permission_suggestions.as_ref(),
+    };
+    Some(permission_ask(hook, at_ms, matches_in))
+}
+
+/// [`hook_ask`], with a `replace_all` edit's matches counted on a blocking thread.
+async fn counted_ask(payload: &HookPayload, hook: ResolvedHook, at_ms: u64) -> Option<PermissionAsk> {
+    let mut wanted = None;
+    let mut ask = hook_ask(payload, hook, at_ms, |path, needle| {
+        wanted = Some((path.to_owned(), needle.to_owned()));
+        None
+    })?;
+    if let Some((path, needle)) = wanted {
+        let count = tokio::task::spawn_blocking(move || matches_in_file(&path, &needle));
+        ask.preview.matches = Result::ok(count.await).flatten();
+    }
+    Some(ask)
+}
+
+/// The largest file a `replace_all` edit's matches are counted in.
+const MATCH_COUNT_MAX_BYTES: u64 = 4 * 1024 * 1024;
+
+/// How many times `needle` occurs in the regular file at `path`, as a `replace_all` edit would
+/// replace it; `None` for a file that is missing, a symlink, not regular, past the bound or not
+/// text. The file is opened once without blocking (a FIFO swapped in opens at once and is
+/// refused, never read), then checked and read through that one handle, at most the bound.
+fn matches_in_file(path: &str, needle: &str) -> Option<usize> {
+    use codesense_platform::fs::open_nofollow_nonblocking;
+    if str::is_empty(needle) {
+        return None;
+    }
+    let mut options = std::fs::OpenOptions::new();
+    let file = Result::ok(open_nofollow_nonblocking(options.read(true), std::path::Path::new(path)))?;
+    let meta = Result::ok(file.metadata())?;
+    if !meta.is_file() || meta.len() > MATCH_COUNT_MAX_BYTES {
+        return None;
+    }
+    let mut text = std::string::String::new();
+    let mut bounded = std::io::Read::take(file, MATCH_COUNT_MAX_BYTES + 1);
+    Result::ok(std::io::Read::read_to_string(&mut bounded, &mut text))?;
+    if Result::ok(u64::try_from(text.len()))? > MATCH_COUNT_MAX_BYTES {
+        return None;
+    }
+    Some(str::matches(&text, needle).count())
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
 }
 
 /// What the reply reminder reads at a Claude `Stop`.
@@ -307,8 +421,12 @@ fn emit_hook_status<R: tauri::Runtime>(
     ledger: &crate::mcp::agent_dot::DotLedger,
     tab_session_id: &str,
     hook: ResolvedHook,
+    ask: Option<PermissionAsk>,
+    cli_session: Option<&str>,
 ) -> &'static str {
-    let event = terminal_status_event(tab_session_id, hook);
+    let mut event = terminal_status_event(tab_session_id, hook);
+    event.ask = ask;
+    event.cli_session = cli_session.filter(|id| !str::is_empty(id)).map(str::to_owned);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             if let Err(e) = app.emit("terminal-status-update", &event) {
@@ -327,15 +445,34 @@ fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalSt
         tab_session_id: tab_session_id.to_string(),
         status: hook.status.to_string(),
         hook_event: hook.event.to_string(),
+        ask: None,
+        cli_session: None,
     }
 }
 
+/// Refuses a hook route to a request that came through a frame or carries an `Origin` header.
+/// Claude Code's command hooks post with neither; a dashboard or HTML message frame passes the
+/// frame boundary with its own credential, and its hooks would forge a permission card over a
+/// real prompt.
+pub(crate) async fn refuse_frame_callers(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let framed = request.extensions().get::<crate::dashboard_stream::frame::FrameRecord>();
+    if framed.is_some() || request.headers().contains_key(axum::http::header::ORIGIN) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    next.run(request).await
+}
+
 pub fn router() -> Router<AppState> {
+    let hook_only = || axum::middleware::from_fn(refuse_frame_callers);
     Router::new()
-        .route("/api/v1/terminal/status", post(terminal_status))
+        .route("/api/v1/terminal/status", post(terminal_status).layer(hook_only()))
         .route(
             codesense_host_proto::hook::REPLY_CHECK_PATH,
-            post(reply_check),
+            post(reply_check).layer(hook_only()),
         )
 }
 
@@ -410,6 +547,9 @@ mod tests {
             stop_reason: stop_reason.map(|s| s.to_string()),
             agent_id: None,
             session_id: None,
+            tool_name: None,
+            tool_input: None,
+            permission_suggestions: None,
         }
     }
 
@@ -493,6 +633,9 @@ mod tests {
             stop_reason: None,
             agent_id: None,
             session_id: None,
+            tool_name: None,
+            tool_input: None,
+            permission_suggestions: None,
         };
         assert_eq!(resolve_status(&p), None);
     }
@@ -750,13 +893,13 @@ mod tests {
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         let before = seen.lock().unwrap().len();
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "latched", stop),
+            emit_hook_status(app.handle(), &ledger, "latched", stop, None, None),
             "suppressed"
         );
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
 
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "free", stop),
+            emit_hook_status(app.handle(), &ledger, "free", stop, None, None),
             "updated"
         );
         assert_eq!(
@@ -802,7 +945,7 @@ mod tests {
         if let TerminalStatusAction::Update(hook) =
             classify_terminal_status(session, is_live, &real_payload(event))
         {
-            emit_hook_status(app.handle(), ledger, session, hook);
+            emit_hook_status(app.handle(), ledger, session, hook, None, None);
         }
     }
 
@@ -960,6 +1103,229 @@ mod tests {
         post_hook(&app, &ledger, sid, true, "PostToolUse");
         post_hook(&app, &ledger, sid, true, "PreToolUse");
         agree(sid, "running", SessionState::Running);
+    }
+
+    /// A mock app recording every `terminal-status-update` it emits.
+    fn app_recording_status() -> (
+        tauri::App<tauri::test::MockRuntime>,
+        std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>,
+    ) {
+        use tauri::Listener;
+        let app = app_with_launch_registry();
+        let seen: std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>> =
+            std::sync::Arc::default();
+        let sink = seen.clone();
+        app.listen("terminal-status-update", move |e| {
+            sink.lock()
+                .unwrap()
+                .push(serde_json::from_str(e.payload()).unwrap());
+        });
+        (app, seen)
+    }
+
+    /// Post `raw` through the route past its liveness probe.
+    fn post_raw(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        ledger: &crate::mcp::agent_dot::DotLedger,
+        session: &str,
+        is_live: bool,
+        raw: &str,
+    ) -> &'static str {
+        let payload: HookPayload = serde_json::from_str(raw).unwrap();
+        let action = classify_terminal_status(session, is_live, &payload);
+        let ask = match action {
+            TerminalStatusAction::Update(hook) => hook_ask(&payload, hook, 1_000, matches_in_file),
+            _ => None,
+        };
+        post_status(app.handle(), ledger, session, action, &payload, ask, || {}).unwrap()
+    }
+
+    const PERMISSION_EDIT: &str = include_str!("fixtures/claude-hooks/PermissionRequest-Edit.json");
+
+    /// The `PermissionRequest` fixture posted for a live session emits its ask beside the
+    /// status: the tool, the bounded command preview and the prompt's choices.
+    #[test]
+    fn a_permission_request_carries_its_ask_to_the_app() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        assert_eq!(post_raw(&app, &ledger, "shell-ask", true, raw), "updated");
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(event["status"], "needs-permission");
+        assert_eq!(
+            event["ask"],
+            serde_json::json!({
+                "runtime": "claude",
+                "tool": "Bash",
+                "preview": {"kind": "command", "text": "touch created.txt", "cut": false, "lines": 1},
+                "choices": [
+                    {"id": "allow-once", "label": "Allow once", "keys": "1"},
+                    {"id": "deny", "label": "No, tell it what to do", "keys": "\u{1b}"},
+                ],
+                "at_ms": 1_000,
+            })
+        );
+
+        assert_eq!(post_raw(&app, &ledger, "shell-ask", true, PERMISSION_EDIT), "updated");
+        let edit = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(edit["ask"]["preview"]["kind"], "diff");
+        assert_eq!(edit["ask"]["preview"]["path"], "/tmp/claude-hook-capture/notes.txt");
+        assert_eq!(edit["ask"]["preview"]["text"], "-hello\n+goodbye");
+        assert_eq!(edit["ask"]["choices"][1]["label"], "Allow edits for this session (accept edits)");
+    }
+
+    /// Every hook that names the CLI's own session carries it, so the app can bind the tab's
+    /// asks to it; one without it carries none.
+    #[test]
+    fn a_hook_carries_the_clis_own_session() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest-Edit.json");
+        post_raw(&app, &ledger, "shell-cli", true, raw);
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert_eq!(event["cli_session"], "hook-capture-edit");
+        let mut bare: serde_json::Value = serde_json::from_str(raw).unwrap();
+        bare.as_object_mut().unwrap().remove("session_id");
+        post_raw(&app, &ledger, "shell-cli", true, &bare.to_string());
+        let event = seen.lock().unwrap().last().cloned().unwrap();
+        assert!(event.get("cli_session").is_none());
+    }
+
+    /// A `replace_all` edit's matches are counted in a regular file only, within the bound.
+    #[test]
+    fn matches_are_counted_in_a_regular_file_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "ab ab ab").unwrap();
+        let path = file.to_str().unwrap();
+        assert_eq!(matches_in_file(path, "ab"), Some(3));
+        assert_eq!(matches_in_file(path, ""), None, "an empty needle");
+        assert_eq!(matches_in_file(dir.path().to_str().unwrap(), "ab"), None, "a directory");
+        assert_eq!(matches_in_file(&format!("{path}.gone"), "ab"), None, "a missing file");
+    }
+
+    /// A file that can't be counted safely is not opened past its handle: a FIFO opens at once
+    /// and is refused (no writer, so a blocking read would never return), as are a symlink and
+    /// a file past the bound.
+    #[cfg(unix)]
+    #[test]
+    fn matches_are_never_counted_through_a_fifo_a_symlink_or_past_the_bound() {
+        let dir = tempfile::tempdir_in("/tmp").unwrap();
+        let fifo = dir.path().join("swapped");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if Result::ok(made).is_some_and(|s| s.success()) {
+            let (done, counted) = std::sync::mpsc::channel();
+            let path = fifo.to_str().unwrap().to_owned();
+            std::thread::spawn(move || done.send(matches_in_file(&path, "ab")));
+            let waited = counted.recv_timeout(std::time::Duration::from_secs(5));
+            assert_eq!(waited, Ok(None), "a FIFO is refused without waiting");
+        }
+        let file = dir.path().join("a.txt");
+        std::fs::write(&file, "ab ab").unwrap();
+        let link = dir.path().join("link.txt");
+        std::os::unix::fs::symlink(&file, &link).unwrap();
+        assert_eq!(matches_in_file(link.to_str().unwrap(), "ab"), None, "a symlink");
+        let big = dir.path().join("big.txt");
+        let len = usize::try_from(MATCH_COUNT_MAX_BYTES).unwrap() + 1;
+        std::fs::write(&big, "a".repeat(len)).unwrap();
+        assert_eq!(matches_in_file(big.to_str().unwrap(), "a"), None, "past the bound");
+    }
+
+    /// A hook route refuses a request a frame sent and one carrying an `Origin` header; a hook
+    /// post, which carries neither, passes.
+    #[tokio::test]
+    async fn hook_routes_refuse_frame_and_origin_callers() {
+        use crate::dashboard_stream::frame::{FrameGrant, FramePolicy, FrameStore};
+        use axum::body::Body;
+        use tower::ServiceExt;
+        let route = || {
+            let hook = post(|| async { "ack" }).layer(axum::middleware::from_fn(refuse_frame_callers));
+            Router::<()>::new().route("/hook", hook)
+        };
+        let request = || axum::http::Request::post("/hook");
+        let status = |response: axum::response::Response| response.status();
+
+        let plain = route().oneshot(request().body(Body::empty()).unwrap()).await.unwrap();
+        assert_eq!(status(plain), StatusCode::OK, "a hook post");
+
+        let origin = request().header("origin", "tauri://localhost").body(Body::empty()).unwrap();
+        assert_eq!(status(route().oneshot(origin).await.unwrap()), StatusCode::FORBIDDEN);
+
+        let grant = FrameGrant {
+            frame_id: String::new(),
+            principal: "human".into(),
+            dashboard: "board".into(),
+            slot: "message".into(),
+            team: None,
+            scope: "open".into(),
+        };
+        let frame = FrameStore::default().mint(
+            9321,
+            grant,
+            String::new(),
+            String::new(),
+            String::new(),
+            FramePolicy::default(),
+            None,
+        );
+        let mut framed = request().body(Body::empty()).unwrap();
+        framed.extensions_mut().insert(frame);
+        assert_eq!(status(route().oneshot(framed).await.unwrap()), StatusCode::FORBIDDEN);
+    }
+
+    /// Only a `PermissionRequest` carries an ask: every other hook's event is as before, even
+    /// a `PreToolUse` that names the same tool and input.
+    #[test]
+    fn no_other_hook_carries_an_ask() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        for (event, raw) in REAL_HOOK_PAYLOADS.iter().filter(|(e, _)| *e != "PermissionRequest") {
+            post_raw(&app, &ledger, "shell-other", true, raw);
+            let last = seen.lock().unwrap().last().cloned().unwrap();
+            assert_eq!(last["hook_event"], *event);
+            assert!(last.get("ask").is_none(), "{event} carries no ask");
+        }
+    }
+
+    /// A suppressed hook, a subagent's own hook and an unknown session emit nothing, so they
+    /// carry no ask.
+    #[test]
+    fn a_suppressed_subagent_or_unknown_ask_carries_nothing() {
+        use crate::mcp::agent_dot::{on_signal_done, DotLedger};
+        let (app, seen) = app_recording_status();
+        let ledger = DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        let live = |_: &tauri::AppHandle<tauri::test::MockRuntime>, _: &str| true;
+
+        on_signal_done(app.handle(), &ledger, "latched", "failed", live);
+        let before = seen.lock().unwrap().len();
+        assert_eq!(post_raw(&app, &ledger, "latched", true, raw), "suppressed");
+
+        let mut sub: serde_json::Value = serde_json::from_str(raw).unwrap();
+        sub["agent_id"] = serde_json::json!("sub-1");
+        assert_eq!(post_raw(&app, &ledger, "shell-sub", true, &sub.to_string()), "ignored");
+
+        assert_eq!(post_raw(&app, &ledger, "shell-gone", false, raw), "unknown-session");
+        assert_eq!(post_raw(&app, &ledger, "__warm_pool_1", true, raw), "unknown-session");
+        assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
+    }
+
+    /// An input past 8 KB is cut on a line boundary, marked cut, and still counts its lines.
+    #[test]
+    fn a_large_ask_is_bounded_on_a_line_boundary() {
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_EDIT).unwrap();
+        let line = "y".repeat(63);
+        hook["tool_input"]["new_string"] = serde_json::json!(vec![line.as_str(); 400].join("\n"));
+        post_raw(&app, &ledger, "shell-big", true, &hook.to_string());
+        let preview = seen.lock().unwrap().last().unwrap()["ask"]["preview"].clone();
+        let text = preview["text"].as_str().unwrap();
+        let path = preview["path"].as_str().unwrap();
+        assert_eq!(preview["cut"], true);
+        assert!(text.len() + path.len() <= 8 * 1024, "at most 8 KB carried");
+        assert!(text.lines().skip(1).all(|l| l == format!("+{line}")), "whole lines only");
+        assert_eq!(preview["lines"], 401);
     }
 
     #[test]

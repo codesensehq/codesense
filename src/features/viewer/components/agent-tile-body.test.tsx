@@ -5,7 +5,7 @@
  * headless agent, its run output with no composer and no switch. `agentTileSession` gives the
  * permission card the tile's running session.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -20,14 +20,17 @@ const seen = vi.hoisted(() => ({
   subs: new Set<() => void>(),
 }));
 vi.mock("./workspace-terminal-panels", async () => {
-  const { memo } = await import("react");
+  const { memo, useContext } = await import("react");
   const { useAgentChatState } = await import("@/features/inbox/components/agent-chat-state");
+  const { ChatOverlayExtrasContext } =
+    await import("@/features/inbox/components/chat-overlay-extras");
   return {
     // Memoized as the real one is, so a render it is asked for counts. It draws what the chat
-    // reads of its tile's state.
+    // reads of its tile's state, and what the tile hands its chat, as the chat overlay would.
     TerminalTabBody: memo((props: { tabId: string; chatShown?: boolean }) => {
       seen.terminal(props);
       const state = useAgentChatState();
+      const extras = useContext(ChatOverlayExtrasContext);
       return (
         <div
           data-testid="terminal"
@@ -36,6 +39,8 @@ vi.mock("./workspace-terminal-panels", async () => {
           data-last={state?.lastMessages ?? undefined}
         >
           {state?.interrupt && <button onClick={state.interrupt}>Interrupt, Esc</button>}
+          {extras?.activity}
+          {extras?.composerClosed}
         </div>
       );
     }),
@@ -58,6 +63,19 @@ vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOrigin
       useSyncExternalStore(subscribe, () => seen.status[sessionId]),
   };
 });
+const crash = vi.hoisted(() => ({ crashed: false }));
+vi.mock("./agent-activity-row", async (orig) => ({
+  ...(await orig<typeof import("./agent-activity-row")>()),
+  AgentActivityRow: (props: { tileKey: string; sessionId: string; live: boolean }) => (
+    <div
+      data-testid="activity"
+      data-tile={props.tileKey}
+      data-session={props.sessionId}
+      data-live={String(props.live)}
+    />
+  ),
+  useAgentCrashed: () => crash.crashed,
+}));
 vi.mock("./agent-result-panel", () => ({
   AgentRunOutputBody: (props: unknown) => {
     seen.run(props);
@@ -82,6 +100,7 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import { useFirstNewLineReporter } from "../stores/held-output-store";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import {
   chooseAgentTileView,
@@ -119,6 +138,7 @@ beforeEach(() => {
   seen.interrupted.mockClear();
   seen.status = {};
   useAgentWaitingStore.setState({ bySession: new Map() });
+  crash.crashed = false;
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
   useAgentStateStore.setState({
@@ -143,6 +163,17 @@ describe("an agent tile's body", () => {
     act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));
     expect(screen.getByTestId("terminal").dataset.chat).toBe("true");
     expect(screen.queryByTestId("run-output")).toBeNull();
+  });
+
+  it("offers the first new line over its CLI, not under its chat", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const report = renderHook(() => useFirstNewLineReporter("sid-dev", true));
+    body();
+    act(() => report.result.current!(vi.fn()));
+    const pill = () => screen.queryByRole("button", { name: "Show first new line" });
+    expect(pill()).not.toBeNull();
+    act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));
+    expect(pill()).toBeNull();
   });
 
   it("mounts on its stored view: a reattached agent opens where its tile was left", () => {
@@ -252,6 +283,32 @@ describe("an agent tile's body", () => {
   });
 });
 
+describe("an agent tile's activity row and composer", () => {
+  it("hands its chat one activity row for its own session, live only while the tile is focused", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });
+    body();
+    const row = screen.getByTestId("activity");
+    expect(screen.getAllByTestId("activity")).toHaveLength(1);
+    expect(row.dataset).toMatchObject({ tile: DEV, session: "sid-dev", live: "false" });
+    act(() => {
+      screen
+        .getByTestId("terminal")
+        .parentElement!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(screen.getByTestId("activity").dataset.live).toBe("true");
+    expect(screen.queryByTestId("agent-composer-closed")).toBeNull();
+  });
+
+  it("closes a crashed agent's composer, naming the way back", () => {
+    crash.crashed = true;
+    seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });
+    body();
+    expect(screen.getByTestId("agent-composer-closed").textContent).toBe(
+      "Dev crashed: Restart to continue",
+    );
+  });
+});
+
 describe("agentTileSession", () => {
   it("is the running session of an agent tile, by key or by its cell", () => {
     seed(running);
@@ -336,17 +393,17 @@ describe("an agent tile's states", () => {
     expect(stop()).toBeNull();
   });
 
-  it("waiting: the Waiting line with its question, and Send in place of Interrupt; then back to working", () => {
+  it("waiting: Send in place of Interrupt, and no second Waiting line under the activity row; then back to working", () => {
     seed(running, LIVE);
     seen.status["sid-dev"] = "running";
     body();
     expect(stop()).not.toBeNull();
     waitOn([QUESTION]);
-    expect(term().dataset.waiting).toBe("Waiting for you · pins per window or per group?");
+    expect(term().dataset.waiting).toBeUndefined();
     expect(term().parentElement!.dataset.waiting).toBe("true");
     expect(stop()).toBeNull();
     waitOn([]);
-    expect(term().dataset.waiting).toBeUndefined();
+    expect(term().parentElement!.dataset.waiting).toBeUndefined();
     expect(stop()).not.toBeNull();
   });
 

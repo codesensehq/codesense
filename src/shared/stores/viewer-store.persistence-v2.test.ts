@@ -996,6 +996,31 @@ describe("viewer persistence round-trip", () => {
     expect(useViewerStore.getState().cliShortcutsHintSeen).toBe(true);
   });
 
+  it("the agent tile's first-run tip stays dismissed across a reload", async () => {
+    seedOrg([SLUG_A]);
+    useViewerStore.setState({
+      workspaces: { [TEAM_KEY]: [] },
+      activeWorkspace: {},
+      agentFlipHintSeen: true,
+    });
+
+    let capturedPayload: string | null = null;
+    saveAppStateMock.mockImplementation(async (payload: string) => {
+      capturedPayload = payload;
+    });
+    useViewerStore.getState().persistState();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+
+    expect(JSON.parse(capturedPayload!).viewer.agentFlipHintSeen).toBe(true);
+
+    resetViewer();
+    seedOrg([SLUG_A]);
+    loadAppStateMock.mockResolvedValue(capturedPayload!);
+    await useViewerStore.getState().loadPersistedState();
+
+    expect(useViewerStore.getState().agentFlipHintSeen).toBe(true);
+  });
+
   it("SW-AGR-19: dismissed out-of-date terminal servers survive a reload", async () => {
     seedOrg([SLUG_A]);
     useViewerStore.setState({

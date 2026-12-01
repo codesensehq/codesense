@@ -54,6 +54,7 @@ import {
   useAgentTileInterrupt,
   useRunningSessionOfAgentKey,
 } from "./agent-tile-body";
+import { useCliInputNeeded } from "./agent-activity-row";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 
 /** The agent tile's switch: icon only, its tile's view, and the person's choice kept by tile.
@@ -62,6 +63,8 @@ export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
   const sessionId = useRunningSessionOfAgentKey(tileKey);
   const view = useAgentTileView(tileKey, sessionId);
   const overridden = useAgentTileViewOverride(tileKey) !== null;
+  // Its asks come from the needs-you set, as the activity row and the tab read them.
+  const inputNeeded = useCliInputNeeded(sessionId);
   if (!sessionId) return null;
   return (
     <SessionChatCliSwitch
@@ -69,6 +72,8 @@ export function AgentTileSwitch({ tileKey }: { tileKey: string }) {
       sessionId={sessionId}
       mode={view}
       iconOnly
+      party
+      inputNeeded={inputNeeded}
       disabledReason={overridden ? OVERRIDDEN_VIEW_REASON : null}
       // A click moves the keyboard into the chosen view; an arrow key keeps it on the switch.
       onChange={(next, how) =>

@@ -491,6 +491,34 @@ test("loopback health, Claude hooks and authenticated API clients still work", a
   expect((await request.get(`${url}/api/v1/sprints`)).status()).toBe(401);
 });
 
+test("hook routes refuse a frame's same-origin post and any request carrying an Origin", async ({
+  page,
+  request,
+}) => {
+  const hooks = ["/api/v1/terminal/status", "/api/v1/terminal/reply-check"];
+  await page.goto(`${hostUrl}/?index=2`);
+  const own = page.frames()[1];
+  await own.waitForFunction(() => !!(window as any).__codesenseProxy);
+  const framed = await own.evaluate(async (hooks) => {
+    const token = (window as any).__codesenseProxy.token;
+    const statuses: number[] = [];
+    for (const path of hooks) {
+      for (const headers of [{}, { "x-codesense-proxy-token": token }]) {
+        const body = JSON.stringify({ event: "PermissionRequest" });
+        statuses.push((await fetch(path, { method: "POST", headers, body })).status);
+      }
+    }
+    return statuses;
+  }, hooks);
+  expect(framed).toEqual([403, 403, 403, 403]);
+  for (const path of hooks) {
+    const url = `http://127.0.0.1:${port}${path}`;
+    const headers = { origin: "tauri://localhost" };
+    expect((await request.post(url, { data: { event: "Stop" }, headers })).status()).toBe(403);
+    expect((await request.post(url, { data: { event: "Stop" } })).status()).toBe(200);
+  }
+});
+
 for (const baseline of [false, true]) {
   for (const [tag, file] of [
     ["audio", "silence.wav"],

@@ -374,7 +374,7 @@ const GENERAL_ROW_SPECS = {
   },
   osNotifications: {
     key: "osNotifications",
-    label: "Notify when an agent needs you",
+    label: "Notify when an agent asks you, needs your permission or messages you",
     keywords: [
       "notification",
       "notifications",
@@ -384,22 +384,9 @@ const GENERAL_ROW_SPECS = {
       "badge",
       "permission",
       "question",
-      "crash",
-      "background",
-      "agent",
-    ],
-  },
-  notifyOnFinish: {
-    key: "notifyOnFinish",
-    label: "Notify when an agent finishes while you're away",
-    keywords: [
-      "notification",
-      "notifications",
-      "notify",
-      "finished",
-      "finish",
-      "done",
-      "away",
+      "ask",
+      "message",
+      "mail",
       "background",
       "agent",
     ],
@@ -409,17 +396,18 @@ const GENERAL_ROW_SPECS = {
     label: "Notification sound",
     keywords: ["notification", "notifications", "sound", "audio", "chime", "alert", "mute"],
   },
-  inboxNotifications: {
-    key: "inboxNotifications",
-    label: "Notify when a new Inbox item arrives",
+  needsYouMailNotifications: {
+    key: "needsYouMailNotifications",
+    label: "Notify when an agent's message needs you",
     keywords: [
       "inbox",
+      "mail",
+      "message",
       "notification",
       "notifications",
       "notify",
       "alert",
-      "post",
-      "attention",
+      "needs you",
       "background",
       "away",
     ],
@@ -501,9 +489,8 @@ export function GeneralSection({ query }: { query: string }) {
           {visibleSet.has("terminalServerMenuBar") && <TerminalServerMenuBarRow />}
           {visibleSet.has("openForemanOnStart") && <OpenForemanOnStartRow />}
           {visibleSet.has("osNotifications") && <OsNotificationsRow />}
-          {visibleSet.has("notifyOnFinish") && <NotifyOnFinishRow />}
           {visibleSet.has("notificationSound") && <NotificationSoundRow />}
-          {visibleSet.has("inboxNotifications") && <InboxNotificationsRow />}
+          {visibleSet.has("needsYouMailNotifications") && <NeedsYouMailNotificationsRow />}
           {visibleSet.has("fileNavPreview") && (
             <ClassicSurfaceRow
               slot="file-nav"
@@ -546,6 +533,9 @@ interface RadioGroupRowProps<T extends string> {
    *  actually happens on this OS), its radios stay focusable but never write the setting, and
    *  the off note replaces `footer`. */
   capability?: { cap: CapabilityKey; offValue: T };
+  /** Another setting has turned this one off: the row shows `value` the same way as an off
+   *  capability, with `reason` in place of `footer`. */
+  disabledBy?: { value: T; reason: string };
 }
 
 /**
@@ -557,6 +547,7 @@ interface RadioGroupRowProps<T extends string> {
  * With `capability` off, the group is `aria-disabled` with the off sentence as its tooltip and
  * is described by one `CapabilityOffNote` in place of the footer. Only the radios dim: the note
  * sits outside them at full opacity, and a focused radio comes back to full opacity with a ring.
+ * `disabledBy` disables the row the same way, with its reason as the note.
  */
 function RadioGroupRow<T extends string>({
   label,
@@ -569,13 +560,15 @@ function RadioGroupRow<T extends string>({
   buttonPaddingClassName = "px-2 py-1",
   footer,
   capability,
+  disabledBy,
 }: RadioGroupRowProps<T>) {
   const noteId = useId();
   const platformCaps = useConfigStore((s) => s.platformCaps);
   const capState = capability ? selectCapability(platformCaps, capability.cap) : undefined;
   const offCap = capState && !capState.on ? capability : undefined;
   const offCapability = offCap ? capState : undefined;
-  const shown = offCap ? offCap.offValue : value;
+  const off = offCap !== undefined || disabledBy !== undefined;
+  const shown = offCap ? offCap.offValue : disabledBy ? disabledBy.value : value;
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
     const isNext = e.key === "ArrowRight" || e.key === "ArrowDown";
@@ -584,7 +577,7 @@ function RadioGroupRow<T extends string>({
     const isEnd = e.key === "End";
     if (!isNext && !isPrev && !isHome && !isEnd) return;
     e.preventDefault();
-    if (offCap) return;
+    if (off) return;
     const currentIdx = options.findIndex((o) => o.value === value);
     const last = options.length - 1;
     let nextIdx = currentIdx;
@@ -610,9 +603,9 @@ function RadioGroupRow<T extends string>({
         data-testid={testId}
         className={`grid gap-1 ${gridClassName}`}
         onKeyDown={onKeyDown}
-        aria-disabled={offCap ? true : undefined}
-        title={offCapability ? notYetAvailableSentence(offCapability) : undefined}
-        aria-describedby={offCap ? noteId : undefined}
+        aria-disabled={off ? true : undefined}
+        title={offCapability ? notYetAvailableSentence(offCapability) : disabledBy?.reason}
+        aria-describedby={off ? noteId : undefined}
       >
         {options.map((opt) => {
           const isActive = shown === opt.value;
@@ -624,16 +617,16 @@ function RadioGroupRow<T extends string>({
               aria-checked={isActive}
               tabIndex={isActive ? 0 : -1}
               data-testid={`${testId}-${opt.value}`}
-              title={offCap ? undefined : opt.title}
-              onClick={offCap ? undefined : () => onChange(opt.value)}
+              title={off ? undefined : opt.title}
+              onClick={off ? undefined : () => onChange(opt.value)}
               className={`rounded ${buttonPaddingClassName} text-xs transition-colors ${
                 isActive
                   ? "bg-accent text-accent-foreground"
-                  : offCap
+                  : off
                     ? "bg-muted text-muted-foreground"
                     : "bg-muted text-muted-foreground hover:text-foreground"
               }${
-                offCap
+                off
                   ? " cursor-default opacity-50 outline-none focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                   : ""
               }`}
@@ -643,7 +636,15 @@ function RadioGroupRow<T extends string>({
           );
         })}
       </div>
-      {offCap ? <CapabilityOffNote cap={offCap.cap} id={noteId} className="mt-1" /> : footer}
+      {offCap ? (
+        <CapabilityOffNote cap={offCap.cap} id={noteId} className="mt-1" />
+      ) : disabledBy ? (
+        <p id={noteId} className="mt-1 text-[10px] text-muted-foreground">
+          {disabledBy.reason}
+        </p>
+      ) : (
+        footer
+      )}
     </SettingRow>
   );
 }
@@ -1813,7 +1814,7 @@ function OsNotificationsRow() {
   return (
     <RadioGroupRow
       label={GENERAL_ROW_SPECS.osNotifications.label}
-      ariaLabel="Notify when an agent needs you"
+      ariaLabel={GENERAL_ROW_SPECS.osNotifications.label}
       testId="settings-os-notifications"
       value={active ? "on" : "off"}
       options={[
@@ -1827,11 +1828,11 @@ function OsNotificationsRow() {
         <>
           <p className="mt-1 text-[10px] text-muted-foreground">
             While codesense is in the background, a system notification tells you when an agent asks
-            for permission, asks you a question, crashes, or stops on an error, including agents
-            with no tab open, such as one on another machine. Click it right away to go straight to
-            that agent; otherwise a Jump button waits for you in the app. While you're in the app on
-            another tab, the Jump button appears instead of a notification. The dock badge counts
-            those agents either way.
+            you a question, asks for permission in a session you opened, or sends you a message that
+            needs you (its own switch is below). That includes agents with no tab open, such as one
+            on another machine. Click it right away to go straight to that agent or message.
+            Crashes, errors and finished agents show in the app only. Turning this off stops every
+            notification. The dock badge counts the agents that need you either way.
           </p>
           <TestNotificationButton />
         </>
@@ -1888,34 +1889,6 @@ function TestNotificationButton() {
   );
 }
 
-function NotifyOnFinishRow() {
-  // undefined means "use default (on)".
-  const active = useViewerStore((s) => s.settings.notifyOnFinish) ?? true;
-  const updateSettings = useViewerStore((s) => s.updateSettings);
-  return (
-    <RadioGroupRow
-      label={GENERAL_ROW_SPECS.notifyOnFinish.label}
-      ariaLabel="Notify when an agent finishes while you're away"
-      testId="settings-notify-on-finish"
-      value={active ? "on" : "off"}
-      options={[
-        { value: "on", label: "On" },
-        { value: "off", label: "Off" },
-      ]}
-      onChange={(v) => updateSettings({ notifyOnFinish: v === "on" })}
-      gridClassName="grid-cols-2"
-      buttonPaddingClassName="px-2 py-1.5"
-      footer={
-        <p className="mt-1 text-[10px] text-muted-foreground">
-          When an agent you started finishes work that took 30 seconds or more and you never had its
-          tab in view while it worked: a notification if codesense is in the background, else a Jump
-          pill in the app. It includes the agent&apos;s summary when it left one.
-        </p>
-      }
-    />
-  );
-}
-
 function NotificationSoundRow() {
   // undefined means "use default (off)".
   const active = useViewerStore((s) => s.settings.notificationSound) ?? "off";
@@ -1936,40 +1909,49 @@ function NotificationSoundRow() {
       buttonPaddingClassName="px-2 py-1.5"
       footer={
         <p className="mt-1 text-[10px] text-muted-foreground">
-          Plays your system&apos;s notification sound. Needs you: questions, permission prompts,
-          crashes and errors. All: also when an agent finishes. Focus and Do Not Disturb still
-          silence it.
+          Plays your system&apos;s notification sound with each notification. Every notification is
+          for something that needs you, so Needs you and All both play it. Focus and Do Not Disturb
+          still silence it.
         </p>
       }
     />
   );
 }
 
-// ---------- Inbox arrival notifications (SLW-TL-4, opt-in) ----------
+// ---------- Needs-you mail notifications ----------
 
-function InboxNotificationsRow() {
-  // undefined means "use default (off)" — Inbox notifications are OPT-IN (§2.3).
-  const raw = useViewerStore((s) => s.settings.inboxNotifications);
-  const active = raw === true;
+function NeedsYouMailNotificationsRow() {
+  // undefined means "use default (on)".
+  const active = useViewerStore((s) => s.settings.needsYouMailNotifications) ?? true;
+  const masterOn = useViewerStore((s) => s.settings.osNotifications) ?? true;
   const updateSettings = useViewerStore((s) => s.updateSettings);
   return (
     <RadioGroupRow
-      label={GENERAL_ROW_SPECS.inboxNotifications.label}
-      ariaLabel="Notify when a new Inbox item arrives"
-      testId="settings-inbox-notifications"
+      label={GENERAL_ROW_SPECS.needsYouMailNotifications.label}
+      ariaLabel={GENERAL_ROW_SPECS.needsYouMailNotifications.label}
+      testId="settings-needs-you-mail-notifications"
       value={active ? "on" : "off"}
       options={[
         { value: "on", label: "On" },
         { value: "off", label: "Off" },
       ]}
-      onChange={(v) => updateSettings({ inboxNotifications: v === "on" })}
+      onChange={(v) => updateSettings({ needsYouMailNotifications: v === "on" })}
       gridClassName="grid-cols-2"
       buttonPaddingClassName="px-2 py-1.5"
+      disabledBy={
+        masterOn
+          ? undefined
+          : {
+              value: "off",
+              reason:
+                "Off while notifications are off. Turn on the notification setting above to get these.",
+            }
+      }
       footer={
         <p className="mt-1 text-[10px] text-muted-foreground">
-          Covers AMBIENT Inbox posts only. Blocking items an agent needs you to answer (approve,
-          answer, validate) ALWAYS notify in the background — the system has to tell you. Turn this
-          on to also hear about plain “needs attention” posts; the nav badge counts both either way.
+          Notify when an agent&apos;s message needs you: while codesense is in the background, a
+          system notification names the sender and what they need. Click it to open that thread in
+          the Inbox. Updates never notify, and the Inbox count shows either way.
         </p>
       }
     />

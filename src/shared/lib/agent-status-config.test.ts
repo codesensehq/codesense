@@ -43,7 +43,7 @@ describe("AGENT_STATUS_WORDS — the single vocabulary", () => {
       "tool-running": ["Running a tool", "tool"],
       paused: ["Needs approval", "permission"],
       blocked: ["Blocked", "blocked"],
-      "awaiting-answer": ["Needs answer", "question"],
+      "awaiting-answer": ["Input needed", "question"],
       idle: ["Ready", "ready"],
       stalled: ["Stalled", "stalled"],
       unknown: ["Activity unknown", "unknown"],
