@@ -168,4 +168,36 @@ mod tests {
         drop(separate);
         assert!(snapshots.lock().unwrap().last().unwrap().is_empty());
     }
+
+    #[test]
+    fn the_last_connection_drop_starts_one_grace_per_generation() {
+        let connections = Arc::new(Connections::default());
+        let publish: Publish = Arc::new(|_| {});
+        let drops = Arc::new(Mutex::new(Vec::new()));
+        let (seen, probe) = (drops.clone(), connections.clone());
+        let idle: Idle = Arc::new(move |session: &str, generation| {
+            // Runs outside the connections lock: taking it here does not deadlock.
+            assert!(!probe.settle_idle("unrelated", generation));
+            seen.lock().unwrap().push((session.to_string(), generation));
+        });
+        let first = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
+        let second = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
+        drop(first);
+        assert!(drops.lock().unwrap().is_empty(), "another connection still serves the tab");
+        drop(second);
+        let first_drop = drops.lock().unwrap()[0].1;
+        // A reconnect inside the grace: the first drop's timer finds the tab connected.
+        let back = connections.connect_noting_idle("s".into(), publish.clone(), idle.clone());
+        assert!(!connections.settle_idle("s", first_drop));
+        drop(back);
+        let second_drop = drops.lock().unwrap()[1].1;
+        assert_ne!(first_drop, second_drop);
+        // A stale timer never removes a member that reconnected; the newest drop leaves once.
+        assert!(!connections.settle_idle("s", first_drop));
+        assert!(connections.settle_idle("s", second_drop));
+        assert!(!connections.settle_idle("s", second_drop));
+        // A plain connection starts no grace.
+        drop(connections.connect("s".into(), publish));
+        assert_eq!(drops.lock().unwrap().len(), 2);
+    }
 }
