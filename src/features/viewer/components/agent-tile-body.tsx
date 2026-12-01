@@ -6,7 +6,8 @@
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
- * as the agent-open timing reads a focused tile's first drawn frame.
+ * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
+ * came in under the chat, the caught-up pill offers the first new line.
  *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited, or one the session list does not know yet, renders nothing.
@@ -30,6 +31,7 @@ import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
+import { AgentCaughtUpPill } from "./agent-caught-up-pill";
 import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { TerminalTabBody } from "./workspace-terminal-panels";
@@ -115,7 +117,7 @@ export function AgentTileBody({
     <div
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
-      className="flex h-full min-h-0 flex-col"
+      className="relative flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
@@ -129,6 +131,7 @@ export function AgentTileBody({
           chatShown={view === "chat"}
         />
       </ChatOverlayExtrasContext.Provider>
+      <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
     </div>
   );
 }

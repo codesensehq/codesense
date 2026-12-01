@@ -5,7 +5,7 @@
  * headless agent, its run output with no composer and no switch. `agentTileSession` gives the
  * permission card the tile's running session.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, render, renderHook, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { AgentSessionRow, SessionListRow } from "@/tauri/commands";
@@ -66,6 +66,7 @@ import { useTileFocus } from "@/shared/stores/tile-focus";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
+import { useFirstNewLineReporter } from "../stores/held-output-store";
 import {
   chooseAgentTileView,
   resetAgentTileViewsForTests,
@@ -120,6 +121,17 @@ describe("an agent tile's body", () => {
     act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));
     expect(screen.getByTestId("terminal").dataset.chat).toBe("true");
     expect(screen.queryByTestId("run-output")).toBeNull();
+  });
+
+  it("offers the first new line over its CLI, not under its chat", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const report = renderHook(() => useFirstNewLineReporter("sid-dev"));
+    body();
+    act(() => report.result.current(vi.fn()));
+    const pill = () => screen.queryByRole("button", { name: "Show first new line" });
+    expect(pill()).not.toBeNull();
+    act(() => chooseAgentTileView(DEV, "sid-dev", "chat", "keep"));
+    expect(pill()).toBeNull();
   });
 
   it("mounts on its stored view: a reattached agent opens where its tile was left", () => {

@@ -21,7 +21,10 @@ import { onPrivateAuthorityRetired } from "@/shared/lib/private-terminal-authori
 import { getErrorMessage } from "@/shared/lib/error-message";
 import { TerminalSlot } from "@/shared/terminal/terminal-slot";
 import { useChatCovers } from "@/features/viewer/stores/agent-inbox-rail-store";
-import { useHeldLinesReporter } from "@/features/viewer/stores/held-output-store";
+import {
+  useFirstNewLineReporter,
+  useHeldLinesReporter,
+} from "@/features/viewer/stores/held-output-store";
 import { terminalManager, type TerminalFindState } from "@/shared/terminal/terminal-manager";
 import { TerminalFindBar, type TerminalSearch } from "./terminal-find-bar";
 import { RemoteServerUpdateAction, useRemoteServerUpdate } from "./remote-server-update";
@@ -131,6 +134,7 @@ export function RemoteTerminalPane({
   const origin = tab.origin!;
   const covered = useChatCovers(tab.sessionId);
   const reportHeld = useHeldLinesReporter(tab.sessionId);
+  const reportFirstNewLine = useFirstNewLineReporter(tab.sessionId);
   const machine = useMachine(origin.machineId);
   const label = machine?.label ?? origin.machineId;
   // The Machine's color tints the terminal's own background (and every notice
@@ -439,6 +443,7 @@ export function RemoteTerminalPane({
           display={{ fontSizePx, themeConfig }}
           active={visible && !covered}
           onHeldChange={reportHeld}
+          onCaughtUp={reportFirstNewLine}
           className="min-h-0 flex-1"
           focusOnReveal={() =>
             autoFocus &&
