@@ -8,7 +8,7 @@
 import { useEffect } from "react";
 import { windowHandOffAck } from "@/tauri/commands";
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
-import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { createListenerGroup } from "@/shared/lib/tauri-listeners";
 import { createHandOff, mainTabSide } from "./hand-off";
 import { receiveItemsReturned } from "./items-returned";
 import { listenForOpenInMain } from "./open-in-main";
@@ -25,20 +25,25 @@ export function useMainWindowMoves() {
   useEffect(() => {
     if (!isMainWindow()) return;
     const handOff = createHandOff(mainTabSide(), windowHandOffAck);
-    const offs = [
+    // A group: a listen that fails to register (no Tauri runtime) is caught when it fails,
+    // not at unmount, and one still pending at unmount unlistens when it lands.
+    const listeners = createListenerGroup();
+    listeners.track(
       currentWebviewWindow().listen<HandOffRequest>(HAND_OFF_EVENT, (event) => {
         void handOff.onHandOff(event.payload);
       }),
+    );
+    listeners.track(
       currentWebviewWindow().listen<MoveAborted>(MOVE_ABORTED_EVENT, (event) =>
         handOff.onAborted(event.payload),
       ),
+    );
+    listeners.track(
       currentWebviewWindow().listen<ItemsReturned>(ITEMS_RETURNED_EVENT, (event) => {
         void receiveItemsReturned(event.payload);
       }),
-      listenForOpenInMain(),
-    ];
-    return () => {
-      for (const off of offs) void off.then(safeUnlisten, () => {});
-    };
+    );
+    listeners.track(listenForOpenInMain());
+    return () => listeners.dispose();
   }, []);
 }
