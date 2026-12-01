@@ -572,3 +572,25 @@ fn a_bound_launch_writes_the_root_launcher_its_launcher_holds() {
         "a launcher that is not an agent is a root, by its person"
     );
 }
+
+/// The batched read gives each handle what `work_item` gives it, in order, unknown and
+/// repeated handles included.
+#[test]
+fn work_items_read_every_handle_at_once() {
+    let state = DashboardLaunchState::new(16);
+    launch_agent(&state, "lead", "s-lead", by(None));
+    launch_agent(&state, "lead#worker", "s-worker", by(Some("s-lead")));
+    launch_agent(&state, "other", "s-other", by(None));
+    state.register("shell", "s-shell", Some("codesense"));
+    let handles = ["lead", "shell", "nowhere", "lead#worker", "other", "lead"];
+    let one_by_one: Vec<_> = handles.iter().map(|h| state.work_item(h)).collect();
+    let lead = state.work_item("lead").unwrap();
+    let other = state.work_item("other").unwrap();
+    assert_eq!(
+        one_by_one,
+        [Some(lead.clone()), None, None, Some(lead.clone()), Some(other), Some(lead)]
+    );
+    assert_eq!(state.work_items(handles), one_by_one);
+    let none: [&str; 0] = [];
+    assert!(state.work_items(none).is_empty());
+}

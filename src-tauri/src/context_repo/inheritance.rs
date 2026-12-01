@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use crate::agents::content_reader::{ContentReader, FsContentReader, Node};
 use crate::content_engine::validate_path_segment;
-use crate::domain::parse_org_yml;
+use crate::domain::{parse_org_yml, RawTeamEntry};
 use globset::{GlobBuilder, GlobSet, GlobSetBuilder};
 use serde::Deserialize;
 
@@ -664,6 +664,9 @@ pub(crate) struct TeamView {
     pub(crate) diagnostics: Vec<String>,
     /// Ancestors with no `config/sharing.yml`, nearest first.
     undeclared: Vec<String>,
+    /// The team's `teams.yml` row, from the org load's own parse of `teams.yml`, which reads
+    /// it even when the org as a whole doesn't load.
+    teams_yml_row: Option<RawTeamEntry>,
 }
 impl TeamView {
     /// The files [`team_view`] stamps this view by: the org's `teams.yml` and `org.yml`
@@ -691,6 +694,10 @@ impl TeamView {
     }
     pub(crate) fn org(&self) -> &str {
         &self.org
+    }
+    /// The team's `teams.yml` row, when `teams.yml` can be read and lists it.
+    pub(crate) fn teams_yml_row(&self) -> Option<&RawTeamEntry> {
+        self.teams_yml_row.as_ref()
     }
     pub(crate) fn reader_team(&self) -> &str {
         &self.team
@@ -1035,7 +1042,12 @@ pub(crate) fn team_view(root: &Path, slug: &str, team: &str) -> Arc<TeamView> {
         (root.join("teams.yml"), stamp(&root.join("teams.yml"))),
         (root.join("org.yml"), stamp(&root.join("org.yml"))),
     ];
-    let org = crate::domain::load_org(slug, root, None).org;
+    let loaded = crate::domain::load_org(slug, root, None);
+    let teams_yml_row = loaded
+        .partial
+        .teams_yml
+        .and_then(|teams_yml| teams_yml.teams.into_iter().find(|row| row.name == team));
+    let org = loaded.org;
     let reader_known = super::scratch_space::is_scratch_team(team)
         || org.as_ref().is_some_and(|o| o.team(team).is_some());
     let chain = org.map(|o| o.team_chain(team)).unwrap_or_default();
@@ -1077,6 +1089,7 @@ pub(crate) fn team_view(root: &Path, slug: &str, team: &str) -> Arc<TeamView> {
         reader_known,
         diagnostics,
         undeclared,
+        teams_yml_row,
     });
     if let Ok(mut cache) = cache.lock() {
         cache.insert(

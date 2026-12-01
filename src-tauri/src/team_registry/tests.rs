@@ -151,7 +151,7 @@ fn invalid_declarations_keep_their_reason() {
     let agents = agents(&f);
     for (yaml, reason) in table {
         declare(&f, "child", &yaml);
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert_eq!(entry.reason, reason, "{yaml}");
         assert_eq!(entry.valid, reason.is_none(), "{yaml}");
         assert!(entry.declared);
@@ -159,6 +159,30 @@ fn invalid_declarations_keep_their_reason() {
         let refused = yaml.starts_with("version: 2");
         assert_eq!(entry.declaration.is_none(), refused, "{yaml}");
     }
+}
+
+#[test]
+fn an_invalid_declaration_lists_no_escaping_view() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    declare(
+        &f,
+        "child",
+        "title: Child\nhandles: [story]\nlead:\n  agent: reader\nviews:\n  story_page: ../other/x.md\n  lead: [pipeline]\n",
+    );
+    let entries = read_all(&f);
+    let child = team(&entries, "child");
+    assert!(!child.valid);
+    assert_eq!(
+        child.reason.as_deref(),
+        Some("view story_page leaves the team folder: ../other/x.md")
+    );
+    let declaration = child.declaration.as_ref().unwrap();
+    assert_eq!(declaration.views, TeamViews::default());
+    assert_eq!(child.views, TeamViews::default());
+    let wire = serde_json::to_value(child).unwrap();
+    assert_eq!(wire["declaration"]["views"], json!({}));
+    assert_eq!(wire["declaration"]["title"], "Child");
 }
 
 #[test]
@@ -173,7 +197,7 @@ fn an_unreadable_declaration_is_invalid_with_why() {
         "origin: elsewhere\ntitle: x\nhandles: [a]\nlead: {agent: reader}\n",
     ] {
         declare(&f, "child", yaml);
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert!(!entry.valid, "{yaml:?}");
         assert!(
             entry
@@ -187,6 +211,35 @@ fn an_unreadable_declaration_is_invalid_with_why() {
         assert_eq!(entry.declaration, None);
         assert_eq!(entry.title, "child");
     }
+}
+
+#[test]
+fn a_team_error_names_the_field_path() {
+    let reason = |yaml: &str| parse(yaml).unwrap_err();
+    assert!(
+        reason("title: x\nhandles: [a]\nlead: 7\n")
+            .starts_with("team.yaml can't be read at `lead`: invalid type: integer `7`, expected "),
+        "{}",
+        reason("title: x\nhandles: [a]\nlead: 7\n")
+    );
+    // Through a struct that keeps unknown keys, the path goes on to the nested field.
+    assert!(
+        reason("title: x\nhandles: [a]\nlead:\n  agent: [reader]\n")
+            .starts_with("team.yaml can't be read at `lead.agent`: invalid type: sequence"),
+        "{}",
+        reason("title: x\nhandles: [a]\nlead:\n  agent: [reader]\n")
+    );
+    assert!(
+        reason("title: x\nhandles: [a, 3]\nlead: {agent: reader}\n")
+            .starts_with("team.yaml can't be read at `handles[1]`: invalid type: integer `3`"),
+        "{}",
+        reason("title: x\nhandles: [a, 3]\nlead: {agent: reader}\n")
+    );
+    // A missing field has no field to name below the root.
+    assert_eq!(
+        reason("handles: [a]\nlead: {agent: reader}\n"),
+        "team.yaml can't be read: missing field `title`"
+    );
 }
 
 /// A team.yaml that is a link is read only where it stays inside the team folder.
@@ -213,7 +266,7 @@ fn a_linked_declaration_is_read_only_inside_the_team_folder() {
     ] {
         let _ = std::fs::remove_file(&link);
         std::os::unix::fs::symlink(&target, &link).unwrap();
-        let entry = entry(ORG, "child", &f.root, None, &agents);
+        let entry = entry(ORG, "child", &f.root, &agents);
         assert!(entry.declared, "{}", target.display());
         assert_eq!(entry.reason, reason, "{}", target.display());
         assert_eq!(entry.declaration.is_some(), reason.is_none());
@@ -286,6 +339,45 @@ fn a_team_with_only_its_teams_yml_row_is_derived_and_marked() {
     assert_eq!(names, ["child", "grand", "parent", "sibling"]);
 }
 
+/// The rows come from the org load's tolerant parse of `teams.yml`, so an org that doesn't
+/// load as a whole (no `people.yml`, a parent that names no team) keeps them. Built through
+/// `entry()`: the read lists no team of an org that doesn't load, since none syncs.
+#[test]
+fn an_org_without_people_yml_keeps_its_team_rows() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    let agents = agents(&f);
+    declare(&f, "child", VALID);
+    std::fs::remove_file(f.root.join("people.yml")).unwrap();
+    std::fs::write(
+        f.root.join("teams.yml"),
+        "teams:\n  - name: child\n    parent_team: parent\n    source_repos:\n      - owner: acme\n        repo: app\n  - name: parent\n    parent_team: nowhere\n  - name: grand\n  - name: sibling\n    parent_team: grand\n    landing_page: README.md\n    source_repos:\n      - owner: codesensehq\n        repo: docs\n",
+    )
+    .unwrap();
+    assert!(crate::domain::load_org("acme/ctx", &f.root, None)
+        .org
+        .is_none());
+    let read = |name: &str| entry(ORG, name, &f.root, &agents);
+    let sibling = read("sibling");
+    assert_eq!(sibling.source_repos, vec!["codesensehq/docs".to_string()]);
+    assert_eq!(sibling.parent.as_deref(), Some("grand"));
+    assert_eq!(
+        sibling.mark.as_deref(),
+        Some("No team file yet; gets work for codesensehq/docs")
+    );
+    assert_eq!(sibling.views_base, ViewsBase::ContentRoot);
+    assert_eq!(sibling.views.landing_page.as_deref(), Some("README.md"));
+    let parent = read("parent");
+    assert_eq!(parent.parent.as_deref(), Some("nowhere"));
+    assert_eq!(parent.mark.as_deref(), Some("No team file yet"));
+    // A declared team keeps its teams.yml fields beside its declaration.
+    let child = read("child");
+    assert!(child.declared);
+    assert_eq!(child.source_repos, vec!["acme/app".to_string()]);
+    assert_eq!(child.parent.as_deref(), Some("parent"));
+    assert_eq!(child.mark, None);
+}
+
 #[test]
 fn the_read_ignores_the_tiles_flag_and_writes_nothing() {
     let f = Fixture::new();
@@ -328,6 +420,53 @@ fn the_read_ignores_the_tiles_flag_and_writes_nothing() {
     assert_eq!(replies(&on), off_replies);
     assert_eq!(off_replies.1["data"]["team"], "child");
     assert_eq!(tree(), before, "a read with tiles on writes no file");
+}
+
+#[test]
+fn get_equals_the_list_row_for_every_fixture_team() {
+    let f = Fixture::new();
+    f.agent("child", "reader");
+    f.agent("sibling", "helper");
+    declare(&f, "child", VALID);
+    declare(
+        &f,
+        "parent",
+        "title: Parent\nhandles: [story]\nlead: {agent: rt-lead}\n",
+    );
+    std::fs::write(
+        f.root.join("teams.yml"),
+        "teams:\n  - name: child\n    parent_team: parent\n  - name: parent\n    parent_team: grand\n  - name: grand\n  - name: sibling\n    parent_team: grand\n    landing_page: README.md\n    source_repos:\n      - owner: codesensehq\n        repo: docs\n",
+    )
+    .unwrap();
+    let all = read_all(&f);
+    assert_eq!(all.len(), 4);
+    let sessions = Ok(sample_sessions());
+    let list = list_reply(&all, &sessions);
+    for (entry, row) in all.iter().zip(list["data"]["teams"].as_array().unwrap()) {
+        let one = read_one(&f.home, &me(), &CallerScope::default(), ORG, &entry.team)
+            .unwrap()
+            .unwrap_or_else(|| panic!("{} is read on its own", entry.team));
+        assert_eq!(&one, entry);
+        let params = AgentTeamGetParams {
+            org: ORG.into(),
+            team: entry.team.clone(),
+        };
+        let mut got = get_reply(&[one], &params, &sessions)["data"].clone();
+        let got = got.as_object_mut().unwrap();
+        for key in ["views", "viewsBase", "starters"] {
+            got.remove(key);
+        }
+        assert_eq!(&Value::Object(got.clone()), row, "{}", entry.team);
+    }
+    // A team that isn't synced here, another org's and the scratch space read as none.
+    for (org, name) in [
+        (ORG, "nowhere"),
+        ("acme/other", "child"),
+        (ORG, crate::context_repo::scratch_space::SCRATCH_TEAM),
+    ] {
+        let none = read_one(&f.home, &me(), &CallerScope::default(), org, name).unwrap();
+        assert_eq!(none, None, "{org}/{name}");
+    }
 }
 
 /// The fixture's agents as the launch registry and session list would hand them over:
@@ -538,6 +677,50 @@ fn a_lead_the_foreman_or_a_predecessor_launched_is_running() {
         handles(&sessions, "delivery", "sprint-lead"),
         ["sprint-3-seat"]
     );
+}
+
+#[test]
+fn a_launcher_matches_by_its_tab_session_id_and_only_in_the_same_work_item() {
+    let lead = "acme/delivery/sprint-lead";
+    let seat = |work_item: &str, by: &str| LiveSession {
+        handle: "sprint-3-seat".into(),
+        session: Some("tab-sprint-3-seat".into()),
+        agent: Some(lead.into()),
+        org: Some("acme".into()),
+        team: Some("delivery".into()),
+        work_item: Some(work_item.into()),
+        launched_by: Some(by.into()),
+        state: SessionState::Running,
+        crashed: false,
+    };
+    let handles = |extra: LiveSession| {
+        let mut sessions = sample_sessions();
+        sessions.push(extra);
+        running_leads("acme", "delivery", lead, &sessions)
+            .into_iter()
+            .map(|l| l.handle)
+            .collect::<Vec<_>>()
+    };
+    // Launched by the running sprint lead's tab session id, not its handle, in its work
+    // item: the seat leads nothing.
+    assert_eq!(
+        handles(seat("wi_00000000000000a1", "tab-sprint-lead")),
+        ["sprint-3"]
+    );
+    // A launcher id that names no running session doesn't hold the seat back.
+    assert_eq!(
+        handles(seat("wi_00000000000000a1", "tab-gone")),
+        ["sprint-3", "sprint-3-seat"]
+    );
+    // The same launcher, by handle or session id, in another work item: the seat leads its
+    // own item.
+    for by in ["sprint-3", "tab-sprint-lead"] {
+        assert_eq!(
+            handles(seat("wi_00000000000000a9", by)),
+            ["sprint-3", "sprint-3-seat"],
+            "{by}"
+        );
+    }
 }
 
 #[test]
