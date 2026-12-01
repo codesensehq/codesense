@@ -69,7 +69,7 @@ export function openStoryWorkspaceInApp(storyId: string): Promise<StoryWorkspace
 }
 
 /** `workspace.closeAndKeep` in the app, for the workspace `workspaceId` of `teamKey`. */
-function closeAndKeepInApp(
+export function closeAndKeepInApp(
   teamKey: string,
   workspaceId: string,
   storyId: string,

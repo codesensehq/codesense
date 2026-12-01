@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A story workspace's header, above its tiles while tiles are on: who launched the story's lead,
+ * the story's id, title and stage, a needs chip while something about the story waits on the
+ * person, the Diff button, and ⋯ (the story's team and its threads). Once the story merged it
+ * also reads the merged line and offers "Close and keep the workspace".
+ *
+ * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the needs
+ * chip shortens first, then the chain (down to "story lead ›"), then the title, which keeps
+ * 160 px: the order comes from how much each part shrinks, so it follows the header's own fit and
+ * not the window's width.
+ *
+ * Each part reads only what it shows: the chip reads the needs-you set narrowed to this story, so
+ * another team's agent starting or asking re-renders the chip and nothing else here.
+ */
+import { MoreHorizontal } from "lucide-react";
+import { memo, useEffect, useMemo, useState } from "react";
+import { useShallow } from "zustand/react/shallow";
+
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { liveHub } from "@/features/dashboard/lib/live-hub";
+import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
+import { goToSession } from "@/features/inbox/actions";
+import {
+  useInboxSessionsStore,
+  useWatchInboxSessions,
+} from "@/features/inbox/hooks/use-inbox-sessions";
+import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
+import { parseTeamKey } from "@/shared/lib/team-key";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { useLandmark } from "@/shared/tiling/landmarks";
+import { tileKeyOf } from "@/shared/tiling/tile-kinds";
+import { readFile } from "@/tauri/commands";
+
+import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
+import { closeAndKeepInApp } from "../lib/story-workspace-app";
+import { isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
+import { storyLead } from "../lib/story-workspace";
+import { storySummary } from "../lib/story-summary";
+import { openKeyInTiles } from "../lib/tile-key-actions";
+import {
+  diffFace,
+  diffState,
+  leadChain,
+  mergedLine,
+  needsChipText,
+  storyPr,
+  storyNeeds,
+  type NeedsYouRow,
+} from "../lib/workspace-header-model";
+
+/** The header of `teamKey`'s active workspace, when it is a story's; nothing otherwise. */
+export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
+  const activeId = useActiveWorkspaceId(teamKey ?? "");
+  const workspace = useViewerStore((s) =>
+    teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
+  );
+  if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
+  return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+}
+
+interface StoryFacts {
+  title: string | null;
+  stage: string | null;
+  /** The PR it merged in, from the front matter's `pr`, when it names one. */
+  pr: number | null;
+}
+
+const NO_FACTS: StoryFacts = { title: null, stage: null, pr: null };
+
+/** The story file's title, stage and PR, read again when its path changes. */
+function useStoryFacts(path: string | undefined): StoryFacts {
+  const [facts, setFacts] = useState<StoryFacts & { path?: string }>(NO_FACTS);
+  useEffect(() => {
+    if (!path) return;
+    let live = true;
+    readFile(path)
+      .then((text) => {
+        const { title, stage } = storySummary(text);
+        if (live) setFacts({ path, title, stage, pr: storyPr(text) });
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, [path]);
+  return facts.path === path ? facts : NO_FACTS;
+}
+
+export function WorkspaceHeader({
+  teamKey,
+  workspace,
+  storyId,
+}: {
+  teamKey: string;
+  workspace: Workspace;
+  storyId: string;
+}) {
+  const landmarkRef = useLandmark("workspace-header");
+  const facts = useStoryFacts(workspace.storyFilePath);
+  const title = facts.title ?? workspace.storyTitle ?? null;
+  const merged = isMergedStage(facts.stage);
+  return (
+    <div
+      ref={landmarkRef}
+      role="toolbar"
+      aria-label="Workspace header"
+      data-testid="workspace-header"
+      className="flex h-8 min-w-0 shrink-0 items-center gap-2 overflow-hidden border-b border-border px-2 text-xs"
+    >
+      <LeadChain storyId={storyId} />
+      <span className="shrink-0 font-medium" data-testid="workspace-header-id">
+        {storyId}
+      </span>
+      {title && (
+        <span
+          className="min-w-[160px] shrink truncate"
+          style={{ flexShrink: 1 }}
+          data-testid="workspace-header-title"
+          title={title}
+        >
+          {title}
+        </span>
+      )}
+      {facts.stage && (
+        <span
+          className="shrink-0 rounded-full border border-border px-1.5 text-muted-foreground"
+          data-testid="workspace-header-stage"
+        >
+          {merged ? "Done" : facts.stage}
+        </span>
+      )}
+      <NeedsChip teamKey={teamKey} storyId={storyId} />
+      <span className="ml-auto" />
+      <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
+      <HeaderMenu teamKey={teamKey} workspaceId={workspace.id} />
+      {merged && (
+        <MergedClose teamKey={teamKey} workspaceId={workspace.id} storyId={storyId} pr={facts.pr} />
+      )}
+    </div>
+  );
+}
+
+/** "Foreman › ‹lead› › story lead": who launched the story's lead, root first. It shrinks after
+ *  the chip, clipping from the left so "story lead" stays. */
+const LeadChain = memo(function LeadChain({ storyId }: { storyId: string }) {
+  useWatchInboxSessions();
+  const names = useInboxSessionsStore(
+    useShallow((s) => {
+      const lead = storyLead(storyId, s.sessions);
+      return lead ? leadChain(lead, s.sessions) : null;
+    }),
+  );
+  if (names === null) {
+    return (
+      <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-chain">
+        no story lead
+      </span>
+    );
+  }
+  return (
+    <span
+      className="flex min-w-0 justify-end overflow-hidden whitespace-nowrap text-muted-foreground"
+      style={{ flexShrink: 10 }}
+      data-testid="workspace-header-chain"
+    >
+      {[...names, "story lead"].join(" › ")}
+    </span>
+  );
+});
+
+/** The story's needs-you items: the host's set for the team, narrowed to the story's sessions. */
+function useStoryNeeds(teamKey: string, storyId: string): NeedsYouRow[] {
+  const { orgSlug, teamName } = parseTeamKey(teamKey);
+  const viewKey = teamName ? `team:${orgSlug}/${teamName}` : null;
+  const [items, setItems] = useState<{ key: string; rows: NeedsYouRow[] }>();
+  useEffect(() => {
+    if (!viewKey) return;
+    return liveHub.watch("needsYou", viewKey, (snapshot) =>
+      setItems({ key: viewKey, rows: snapshot.snapshot as unknown as NeedsYouRow[] }),
+    );
+  }, [viewKey]);
+  const sessions = useInboxSessionsStore((s) => s.sessions);
+  const rows = items && items.key === viewKey ? items.rows : null;
+  return useMemo(
+    () => (rows ? storyNeeds(rows, sessions, storyId) : []),
+    [rows, sessions, storyId],
+  );
+}
+
+/** "‹N› ‹kind›: ‹summary›" with Answer, only while something about the story waits. */
+const NeedsChip = memo(function NeedsChip({
+  teamKey,
+  storyId,
+}: {
+  teamKey: string;
+  storyId: string;
+}) {
+  const items = useStoryNeeds(teamKey, storyId);
+  const text = needsChipText(items);
+  const sessions = useInboxSessionsStore((s) => s.sessions);
+  if (!text) return null;
+  const first = items[0];
+  const answer = () => {
+    const row = sessions?.find((r) => r.sessionId === first.session || r.handle === first.session);
+    if (row) void goToSession(row.handle);
+  };
+  return (
+    <span
+      className="flex min-w-0 items-center gap-1 rounded-full bg-muted px-1.5"
+      style={{ flexShrink: 100 }}
+      data-testid="workspace-header-needs"
+    >
+      <span className="truncate" title={text}>
+        {text}
+      </span>
+      <button type="button" className="shrink-0 underline" onClick={answer}>
+        Answer
+      </button>
+    </span>
+  );
+});
+
+/** The Diff button: one plain button in five states. A live one opens or focuses the Diff tile;
+ *  a dimmed one is `aria-disabled` and does nothing. */
+const DiffButton = memo(function DiffButton({
+  teamKey,
+  storyId,
+  merged,
+}: {
+  teamKey: string;
+  storyId: string;
+  merged: boolean;
+}) {
+  const { rows } = useStoryWorktrees(storyId, true);
+  const diff = diffState({ rows, merged, storyId });
+  const face = diffFace(diff);
+  const key = diff.state === "changes" || diff.state === "merged" ? diff.worktree : null;
+  return (
+    <button
+      type="button"
+      data-testid="workspace-header-diff"
+      data-state={diff.state}
+      aria-disabled={face.live ? undefined : "true"}
+      title={face.tip}
+      className={`shrink-0 rounded px-1.5 hover:bg-muted ${face.live ? "" : "opacity-50"}`}
+      onClick={() => {
+        if (face.live && key) openKeyInTiles(teamKey, key);
+      }}
+    >
+      {face.label}
+    </button>
+  );
+});
+
+/** ⋯: "Team: ‹team›" (the story's own team) and "Story threads (N)". */
+function HeaderMenu({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) {
+  const [open, setOpen] = useState(false);
+  const { orgSlug, teamName } = parseTeamKey(teamKey);
+  return (
+    <DropdownMenu open={open} onOpenChange={setOpen}>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          aria-label="More"
+          data-testid="workspace-header-more"
+          className="shrink-0 rounded p-0.5 hover:bg-muted"
+        >
+          <MoreHorizontal className="size-4" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuLabel data-testid="workspace-header-team">
+          Team: {teamName ?? "none"}
+        </DropdownMenuLabel>
+        {open && <StoryThreadsItem teamKey={teamKey} org={orgSlug} workspaceId={workspaceId} />}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** "Story threads (N)": the workspace's chat, read only while ⋯ is open. Opens the Inbox. */
+function StoryThreadsItem({
+  teamKey,
+  org,
+  workspaceId,
+}: {
+  teamKey: string;
+  org: string;
+  workspaceId: string;
+}) {
+  const chat = useWorkspaceChat(workspaceId);
+  return (
+    <DropdownMenuItem onSelect={() => openKeyInTiles(teamKey, tileKeyOf({ kind: "inbox", org }))}>
+      Story threads ({chat.messages?.length ?? 0})
+    </DropdownMenuItem>
+  );
+}
+
+/** Once merged: the merged line, and "Close and keep the workspace", which ends the story's
+ *  agents and keeps the arrangement. A working agent is never ended silently: the closing line
+ *  names it and asks, and "Close when ‹agent› is done" closes once none of them is working. */
+function MergedClose({
+  teamKey,
+  workspaceId,
+  storyId,
+  pr,
+}: {
+  teamKey: string;
+  workspaceId: string;
+  storyId: string;
+  pr: number | null;
+}) {
+  const [refused, setRefused] = useState<Extract<CloseAndKeepResult, { closed: false }> | null>(
+    null,
+  );
+  const [waiting, setWaiting] = useState(false);
+  const busyNow = useInboxSessionsStore((s) =>
+    refused
+      ? refused.busy.some(
+          (b) => s.sessions?.find((r) => r.handle === b.handle)?.state === "running",
+        )
+      : false,
+  );
+  const close = async (endBusy: boolean) => {
+    const result = await closeAndKeepInApp(teamKey, workspaceId, storyId, {
+      merged: true,
+      endBusy,
+    });
+    setRefused(result.closed ? null : result);
+  };
+  useEffect(() => {
+    if (!waiting || busyNow) return;
+    setWaiting(false);
+    void close(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- closes once, when the wait ends
+  }, [waiting, busyNow]);
+  const line = (
+    <span className="shrink-0 text-muted-foreground" data-testid="workspace-header-merged">
+      {mergedLine({ pr })}
+    </span>
+  );
+  if (refused) {
+    const names = refused.busy.map((b) => b.name).join(", ");
+    return (
+      <span className="flex shrink-0 items-center gap-1" data-testid="workspace-header-closing">
+        {line}
+        <Button size="sm" variant="outline" disabled={waiting} onClick={() => setWaiting(true)}>
+          Close when {names} is done
+        </Button>
+        <Button size="sm" variant="outline" onClick={() => void close(true)}>
+          End {names} now
+        </Button>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setWaiting(false);
+            setRefused(null);
+          }}
+        >
+          Not now
+        </Button>
+      </span>
+    );
+  }
+  return (
+    <span className="flex shrink-0 items-center gap-1">
+      {line}
+      <Button size="sm" variant="outline" onClick={() => void close(false)}>
+        Close and keep the workspace
+      </Button>
+    </span>
+  );
+}
