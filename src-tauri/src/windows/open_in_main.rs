@@ -7,6 +7,10 @@
 //! command checks what it is given itself: the caller is a registered window, the team is a
 //! known team and the path is relative inside that team's content root (no `..`, no
 //! absolute path, no `virtual://` tab). A refusal emits nothing and raises nothing.
+//!
+//! `window_team_content_root` answers a satellite's one other question about a team: where
+//! its content root is. A satellite runs no org discovery, so it has no org list to find it
+//! in; this reads it from the same known roots, and writes nothing.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -57,13 +61,13 @@ pub struct OpenInMain {
 /// `path` joined to `root`, when it is a plain relative path: not empty, not a
 /// `virtual://` tab, not absolute, and with no `..`.
 fn resolve_inside(root: &Path, path: &str) -> Option<PathBuf> {
-    if path.is_empty() || path.contains("://") || path.contains('\\') {
+    if str::is_empty(path) || path.contains("://") || path.contains('\\') {
         return None;
     }
     let relative = Path::new(path);
-    let plain = relative
-        .components()
-        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    let plain = Iterator::all(&mut relative.components(), |c| {
+        matches!(c, Component::Normal(_) | Component::CurDir)
+    });
     plain.then(|| root.join(relative))
 }
 
@@ -79,13 +83,7 @@ pub fn open_in_main(
     if !Locked::has_window(&WindowRegistry::locked(registry), caller) {
         return Err(reason::UNKNOWN_CALLER.to_owned());
     }
-    let root = match request.team.split_once(':') {
-        Some((org, team)) if !org.is_empty() && !team.is_empty() && team != "_none" => {
-            content_root(org, team)
-        }
-        _ => None,
-    }
-    .ok_or(reason::UNKNOWN_TEAM)?;
+    let root = team_root(&request.team, content_root).ok_or(reason::UNKNOWN_TEAM)?;
     let path = resolve_inside(&root, &request.path).ok_or(reason::BAD_PATH)?;
     let target = resolve_target(registry, TargetAction::Viewer, None, &MainOnly)?;
     let open = OpenInMain {
@@ -99,6 +97,17 @@ pub fn open_in_main(
     lifecycle::show_main(host);
     MoveHost::send_event(host, &target, OPEN_IN_MAIN_EVENT, payload);
     Ok(())
+}
+
+/// The content root of the team key `team` (`org:team`), `None` for a key with no team or
+/// a team `content_root` doesn't know.
+fn team_root(team: &str, content_root: impl Fn(&str, &str) -> Option<PathBuf>) -> Option<PathBuf> {
+    match str::split_once(team, ':') {
+        Some((org, name)) if !str::is_empty(org) && !str::is_empty(name) && name != "_none" => {
+            content_root(org, name)
+        }
+        _ => None,
+    }
 }
 
 /// The team's own content root among the known roots.
@@ -127,6 +136,14 @@ pub fn window_open_in_main(
     open_in_main(&app, &registry, window.label(), request, |org, team| {
         team_content_root(&app, org, team)
     })
+}
+
+/// The content root of the team key `team`, for a satellite's item. Any window may call it.
+#[tauri::command]
+pub fn window_team_content_root(app: tauri::AppHandle, team: String) -> Result<String, String> {
+    team_root(&team, |org, name| team_content_root(&app, org, name))
+        .map(|root| root.to_string_lossy().into_owned())
+        .ok_or_else(|| reason::UNKNOWN_TEAM.to_owned())
 }
 
 #[cfg(test)]
@@ -219,6 +236,14 @@ mod tests {
             assert_eq!(out, Err(why.to_owned()), "{team} {path}");
         }
         assert!(host.fx.borrow().is_empty(), "{:?}", host.fx.borrow());
+    }
+
+    #[test]
+    fn a_team_key_finds_its_root_and_a_key_with_no_team_finds_none() {
+        assert_eq!(team_root("acme:docs", known), Some(PathBuf::from(ROOT)));
+        for team in ["acme:other", "acme", "acme:_none", ":docs", "acme:", ""] {
+            assert_eq!(team_root(team, known), None, "{team}");
+        }
     }
 
     #[test]

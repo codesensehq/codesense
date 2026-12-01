@@ -10,6 +10,7 @@ import {
   MOCK_TEAM_NAME,
   mockAppState,
   mockCodesenseLoadedOrg,
+  mockCodesenseOrg,
   mockCodesenseOrgSummary,
   mockDependencyStatus,
   mockFirstRunAppState,
@@ -112,6 +113,12 @@ export function bootHandlers(scenario: MockScenario): HandlerRegistry {
     window_remap_item: () => ({ status: "notHeld" }),
     window_close_item: () => false,
     window_open_in_main: () => undefined,
+    window_team_content_root: (args) => {
+      const [slug, name] = String(args.team).split(":");
+      const org = [mockOrg, mockCodesenseOrg].find((each) => each.slug === slug);
+      if (!org?.teams.some((team) => team.name === name)) throw new Error("unknown_team");
+      return `${org.org_root}/${name}/content`;
+    },
     window_team_removed: () => [],
     window_rekey_team: () => ({
       label: "main",

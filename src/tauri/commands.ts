@@ -10936,6 +10936,11 @@ export interface OpenInMainRequest {
 export const windowOpenInMain = (request: OpenInMainRequest) =>
   invoke<void>("window_open_in_main", { request });
 
+/** The content root of the team key `team`; rejects `unknown_team`. A satellite has no org
+ *  list to find it in. */
+export const windowTeamContentRoot = (team: string) =>
+  invoke<string>("window_team_content_root", { team });
+
 /** One window in `window_list`: `main` first, then satellites by window number. An empty
  *  native title reads "Window". */
 export interface WindowRow {

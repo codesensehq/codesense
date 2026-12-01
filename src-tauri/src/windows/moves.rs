@@ -106,9 +106,10 @@ pub fn rehydratable(id: &str) -> bool {
     if !id.starts_with(VIRTUAL_SCHEME) {
         return true;
     }
-    REHYDRATABLE_VIRTUAL.iter().any(|entry| {
-        id.strip_prefix(entry.as_str())
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    REHYDRATABLE_VIRTUAL.iter().any(|entry: &String| {
+        let entry: &str = entry;
+        id.strip_prefix(entry)
+            .is_some_and(|rest: &str| str::is_empty(rest) || rest.starts_with('/'))
     })
 }
 

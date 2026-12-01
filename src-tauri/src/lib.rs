@@ -1955,6 +1955,7 @@ pub fn run() {
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
             windows::open_in_main::window_open_in_main,
+            windows::open_in_main::window_team_content_root,
             // The two-window e2e driver's commands, in webdriver builds only.
             #[cfg(feature = "e2e-webdriver")]
             windows::e2e::e2e_open_window,
