@@ -324,8 +324,8 @@ fn keeper_process_fixture() {
 }
 
 /// An engine that serves on `<home>/orion.sock` (`unix`) or on a TCP port it names in
-/// `<home>/orion.addr` (`tcp`), records its pid in `<home>/engine.pid`, echoes one client
-/// and waits.
+/// `<home>/orion.addr` (`tcp`), marks itself serving by creating `<home>/ready` (in one
+/// step, so it is never seen half made), echoes one client and waits.
 const ENGINE: &str = r#"
 import os, pathlib, signal, socket, sys
 home, kind = pathlib.Path(sys.argv[1]), sys.argv[2]
@@ -333,7 +333,7 @@ s = socket.socket(socket.AF_UNIX if kind == 'unix' else socket.AF_INET)
 s.bind(str(home / 'orion.sock') if kind == 'unix' else ('127.0.0.1', 0))
 s.listen()
 if kind == 'tcp': (home / 'orion.addr').write_text('127.0.0.1:' + str(s.getsockname()[1]))
-(home / 'engine.pid').write_text(str(os.getpid()))
+(home / 'ready').touch()
 c, _ = s.accept()
 c.sendall(c.recv(1024))
 c.close()
@@ -371,31 +371,98 @@ fn keeper_run_by(mut cli: Command, home: &Path, kind: &str, endpoint: &Path) -> 
         .env("CODESENSE_TEST_KEEPER_ENDPOINT", endpoint)
         .env("ORION_HOME", home)
         .stdin(Stdio::null())
-        .stdout(Stdio::null());
+        .stdout(Stdio::piped());
     cli
 }
 
-/// The pid of the engine a keeper started from `home` once it is published at `endpoint`,
-/// while `running` says its keeper's CLI still runs.
-fn published(home: &Path, endpoint: &Path, mut running: impl FnMut() -> bool) -> u32 {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while !home.join("engine.pid").exists() || !is_socket(endpoint) {
-        assert!(running(), "keeper exited before publishing");
-        assert!(Instant::now() < deadline, "engine never published");
+/// How long a test waits on a keeper's own signal (its engine's line, its engine serving,
+/// its exit) before calling it lost: a guard against a hang, never a bound a keeper is
+/// held to.
+const LOST: Duration = Duration::from_secs(60);
+
+/// The engine a keeper names on its `stdout`, read whole: the last word of the first line
+/// that ends in a pid, after the test harness's own lines. `None` once the keeper closes
+/// its stdout (it exited) without naming one, or after [`LOST`].
+fn engine_named(stdout: impl Read + Send + 'static) -> Option<u32> {
+    let (named, engine) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut lines = io::BufReader::new(stdout).lines();
+        for line in lines.by_ref() {
+            let Ok(line) = line else {
+                return;
+            };
+            let pid = line.split_whitespace().last().map(str::parse::<u32>);
+            if let Some(Ok(pid)) = pid {
+                let _ = named.send(pid);
+                break;
+            }
+        }
+        // Read on to the end, so nothing written after the line meets a closed pipe.
+        lines.for_each(drop);
+    });
+    engine.recv_timeout(LOST).ok()
+}
+
+/// The pid of the engine a keeper started from `home`, named on the keeper's `stdout` once
+/// it is published at `endpoint`, and returned once the engine serves there, while
+/// `running` says its keeper's CLI still runs.
+fn published(
+    stdout: impl Read + Send + 'static,
+    home: &Path,
+    endpoint: &Path,
+    mut running: impl FnMut() -> bool,
+) -> u32 {
+    let engine = engine_named(stdout).expect("keeper exited before naming its engine");
+    // The keeper publishes once its engine runs, which may not serve yet.
+    let deadline = Instant::now() + LOST;
+    while !home.join("ready").exists() || !is_socket(endpoint) {
+        assert!(running(), "keeper exited before its engine served");
+        assert!(Instant::now() < deadline, "engine never served");
         std::thread::sleep(Duration::from_millis(10));
     }
-    std::fs::read_to_string(home.join("engine.pid"))
-        .unwrap()
-        .parse()
-        .unwrap()
+    engine
+}
+
+/// Asks `keeper` to end and waits until it has: it ends its engine first, however long
+/// that takes. Never killed here; one still running after [`LOST`] fails the test.
+fn end(keeper: &mut std::process::Child) {
+    // SAFETY: signalling our own child, which we then reap.
+    unsafe {
+        libc::kill(keeper.id() as i32, libc::SIGTERM);
+    }
+    let deadline = Instant::now() + LOST;
+    while keeper.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < deadline, "keeper never ended");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn a_keepers_engine_is_read_whole_from_its_line_and_an_early_exit_names_none() {
+    // The harness's lines first; on a one-thread runner its test line ends in the pid.
+    let (mut keeper, stdout) = UnixStream::pair().unwrap();
+    keeper
+        .write_all(b"\nrunning 1 test\ntest keeper_process_fixture ... 12")
+        .unwrap();
+    keeper.flush().unwrap();
+    keeper.write_all(b"345\n").unwrap();
+    assert_eq!(engine_named(stdout), Some(12345));
+    // A keeper that exits before naming its engine closes its stdout.
+    let (mut keeper, stdout) = UnixStream::pair().unwrap();
+    keeper.write_all(b"\nrunning 1 test\n").unwrap();
+    drop(keeper);
+    assert_eq!(engine_named(stdout), None);
 }
 
 #[test]
 fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
+    /// Killed when dropped, should the row fail before it ends.
     struct Keeper(std::process::Child);
     impl Drop for Keeper {
         fn drop(&mut self) {
-            stop(&mut self.0, KEEPER_STOP);
+            if let Ok(None) = self.0.try_wait() {
+                stop(&mut self.0, KEEPER_STOP);
+            }
         }
     }
     for kind in ["unix", "tcp"] {
@@ -407,7 +474,8 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
                 .spawn()
                 .unwrap(),
         );
-        let pid = published(dir.path(), &endpoint, || {
+        let stdout = keeper.0.stdout.take().unwrap();
+        let pid = published(stdout, dir.path(), &endpoint, || {
             keeper.0.try_wait().unwrap().is_none()
         });
         let mut client = peer(&endpoint);
@@ -415,7 +483,7 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
         let mut answer = [0; 9];
         client.read_exact(&mut answer).unwrap();
         assert_eq!(&answer, b"roundtrip");
-        stop(&mut keeper.0, KEEPER_STOP);
+        end(&mut keeper.0);
         assert!(!endpoint.exists());
         assert!(
             codesense_platform::process::Identity::inspect(pid).is_none(),
@@ -452,7 +520,8 @@ fn the_real_keeper_ends_its_engine_once_the_cli_that_started_it_is_gone() {
             .unwrap(),
         Vec::new(),
     );
-    let engine = published(dir.path(), &endpoint, || {
+    let stdout = cli.0.stdout.take().unwrap();
+    let engine = published(stdout, dir.path(), &endpoint, || {
         cli.0.try_wait().unwrap().is_none()
     });
     let engine = Process::inspect(engine).expect("the engine runs");
