@@ -809,19 +809,32 @@ test("a tool call arms only when no waiter is waiting; a turn's end replaces the
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "Stop"]);
 });
 
+/**
+ * Makes tool calls in `plugin` until `host` has `count` waiters armed, then waits for every
+ * call's report to reach the log, so none is left to land in a later test. Until the plugin
+ * has heard the live waiter end, a tool call leaves it be, so the arm proves it ended on its own.
+ */
+async function toolCallsUntilArmed(plugin, host, count) {
+  const deadline = Date.now() + 5000;
+  const reported = () => host.lines().filter((line) => line.hook_event_name === "PostToolUse").length;
+  const before = reported();
+  let calls = 0;
+  while (host.armed().length < count) {
+    assert.ok(Date.now() < deadline, `timed out waiting for waiter ${count} to arm: ${JSON.stringify(host.armed())}`);
+    await plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: `c${calls}` });
+    calls += 1;
+    await pause(20);
+  }
+  await until(reported, (seen) => seen >= before + calls, (seen) => `${seen - before} of ${calls} tool calls reported`);
+}
+
 test("a tool call re-arms a session whose waiter ended", async () => {
   const host = fakeHost(`[ "$n" = 1 ] && exit 0; sleep 3`);
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
   await host.armedCount(1);
-  // Until the plugin has heard the first waiter end, a tool call leaves it be; call until
-  // one re-arms.
-  await until(
-    () => (plugin["tool.execute.after"]({ tool: "bash", sessionID: "main", id: "c1" }), host.armed()),
-    (seen) => seen.length >= 2,
-    JSON.stringify,
-  );
+  await toolCallsUntilArmed(plugin, host, 2);
   assert.deepEqual((await host.armedCount(2)).map((line) => line.split(" ")[0]), ["SessionStart", "PostToolUse"]);
 });
 
@@ -858,12 +871,8 @@ test("a waiter that ends with nothing to say, or fails, submits nothing", async 
   const plugin = await CodeSense({ client });
   await plugin.event(created("main"));
   await host.armedCount(1);
-  for (const id of ["a", "b"]) {
-    await pause(200);
-    await plugin["session.prompt"]({ sessionID: "main" });
-    await plugin.event(raised("session.execution.succeeded", { sessionID: "main" }));
-  }
-  await host.armedCount(3);
+  // Each waiter exits on its own, 0, 1 and then 2, and is heard before the next arms.
+  for (const count of [2, 3, 4]) await toolCallsUntilArmed(plugin, host, count);
   await pause(300);
   assert.deepEqual(prompts, []);
 });
@@ -1054,7 +1063,7 @@ test("a named session is armed at boot, a fresh launch is not", async () => {
   fakePs("opencode -s ses_named");
   await CodeSense({ client: listing });
   assert.deepEqual(names(await host.settled(1)), [["SessionStart", "ses_named", undefined]]);
-  assert.equal(host.armed().length, 1);
+  assert.equal((await host.armedCount(1)).length, 1);
   const fresh = fakeHost();
   fakePs("opencode");
   await CodeSense({ client: listing });
@@ -1087,8 +1096,11 @@ test("moving the tab back to a session arms it again", async () => {
   const host = fakeHost();
   const { client } = fakeClient();
   const plugin = await CodeSense({ client });
+  // Each waiter records itself before the next move retires it; killed sooner, it never would.
   await plugin.event(created("A"));
+  await host.armedCount(1);
   await plugin.event(created("B"));
+  await host.armedCount(2);
   await plugin["session.prompt"]({ sessionID: "A" });
   await host.armedCount(3);
   assert.deepEqual(host.armed().map((line) => line.split(" ")[0]), ["SessionStart", "SessionStart", "SessionStart"]);
