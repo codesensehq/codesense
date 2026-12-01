@@ -10,6 +10,13 @@ import type { SessionListRow } from "@/tauri/commands";
 vi.mock("@/features/dashboard/lib/live-hub", () => ({
   liveHub: { watch: () => () => {} },
 }));
+vi.mock("@/tauri/commands", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/tauri/commands")>()),
+  pushViewerState: vi.fn().mockResolvedValue(undefined),
+}));
+
+import { useCellTabs } from "@/features/shell/components/use-cell-tabs";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
 import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { useWaitingTabMark } from "./agent-tab-waiting";
@@ -95,5 +102,16 @@ describe("a waiting agent's tab mark", () => {
     commits.c1 = commits.c2 = 0;
     waitOn("s-qa", "s-ux");
     expect(commits).toEqual({ c1: 0, c2: 0 });
+  });
+
+  it("the window's cell tabs hand the frames the same view while the waiting set changes", () => {
+    useTileCellTabs.setState({ byTeam: {} });
+    useTileCellTabs.getState().update("acme:default", () => new Map(cells));
+    const { result } = renderHook(() => useCellTabs("acme:default"));
+    const before = result.current.view;
+    waitOn("s-dev");
+    waitOn("s-dev", "s-qa");
+    waitOn();
+    expect(result.current.view).toBe(before);
   });
 });

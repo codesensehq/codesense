@@ -354,37 +354,39 @@ describe("TileTabBar in a narrow tile", () => {
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-4.md"]);
   });
 
-  it.each([250, 300])(
-    "at %i px keeps a waiting agent's tab in view beside the active one, past what fits",
-    (width) => {
-      const waiting: TileTab = {
-        key: "agent:acme:core/dev",
-        kind: "agent",
-        name: "dev",
-        waiting: true,
-      };
-      narrow(width, { tabs: [tab(1), tab(2), tab(3), waiting] });
-      expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
-        "docs/plans/tab-1.md",
-        "dev, waiting for you",
-      ]);
-      expect(screen.getByRole("button", { name: "2 more tabs" })).toBeInTheDocument();
-    },
-  );
+  const waitingTab = (name: string): TileTab => ({
+    key: `agent:acme:core/${name}`,
+    kind: "agent",
+    name,
+    waiting: true,
+    badge: <span data-testid={`mark-${name}`} />,
+  });
 
-  it("at 420 px a waiting tab takes a slot ahead of the other tabs", () => {
-    const waiting: TileTab = {
-      key: "agent:acme:core/dev",
-      kind: "agent",
-      name: "dev",
-      waiting: true,
-    };
-    narrow(420, { tabs: [tab(1), tab(2), tab(3), waiting] });
+  it("at 250 px with three waiting tabs and the active one last, keeps the active one; +N says who waits", async () => {
+    const tabs = [waitingTab("dev"), waitingTab("qa"), waitingTab("ux"), tab(1)];
+    narrow(250, { tabs, activeKey: tab(1).key });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-1.md"]);
+    const more = screen.getByRole("button", { name: "3 more tabs, 3 waiting for you" });
+    expect(more.querySelector("[data-tile-tab-more-waiting]")).not.toBeNull();
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "dev, waiting for you",
+      "qa, waiting for you",
+      "ux, waiting for you",
+    ]);
+    expect(within(items[0]).getByTestId("mark-dev")).toBeInTheDocument();
+  });
+
+  it("at 420 px the waiting tabs take the slots after the active one, ahead of the others", () => {
+    const tabs = [tab(1), tab(2), tab(3), waitingTab("dev")];
+    narrow(420, { tabs });
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
       "docs/plans/tab-1.md",
       "docs/plans/tab-2.md",
       "dev, waiting for you",
     ]);
+    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
   });
 
   it("+N lists the folded tabs and picks one through onSelect", async () => {

@@ -17,6 +17,7 @@ const seen = vi.hoisted(() => ({
   run: vi.fn((_props: unknown) => null),
   interrupted: vi.fn((_row: unknown, _runtime: unknown) => {}),
   status: {} as Record<string, string>,
+  subs: new Set<() => void>(),
 }));
 vi.mock("./workspace-terminal-panels", async () => {
   const { memo } = await import("react");
@@ -44,10 +45,19 @@ vi.mock("@/shared/lib/interrupt-agent", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/shared/lib/interrupt-agent")>()),
   interruptAgent: seen.interrupted,
 }));
-vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
-  useSessionAiStatus: (sessionId: string) => seen.status[sessionId],
-}));
+// Each session's turn status, as a store a test changes through `setTurn`.
+vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (on: () => void) => {
+    seen.subs.add(on);
+    return () => seen.subs.delete(on);
+  };
+  return {
+    ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
+    useSessionAiStatus: (sessionId: string) =>
+      useSyncExternalStore(subscribe, () => seen.status[sessionId]),
+  };
+});
 vi.mock("./agent-result-panel", () => ({
   AgentRunOutputBody: (props: unknown) => {
     seen.run(props);
@@ -238,6 +248,12 @@ describe("an agent tile's states", () => {
   } as Partial<AgentSessionRow>;
   const term = () => screen.getByTestId("terminal");
   const stop = () => screen.queryByRole("button", { name: "Interrupt, Esc" });
+  /** Sets session `id`'s turn status and tells the tiles reading it. */
+  const setTurn = (id: string, status: string) =>
+    act(() => {
+      seen.status = { ...seen.status, [id]: status };
+      seen.subs.forEach((on) => on());
+    });
   const waitOn = (rows: HubRow[]) =>
     act(() => useAgentWaitingStore.setState({ bySession: waitingBySession(rows) }));
   const QUESTION = {
@@ -350,6 +366,13 @@ describe("an agent tile's states", () => {
     waitOn([]);
     commits.dev = commits.qa = 0;
     waitOn([QUESTION]);
+    expect(commits).toEqual({ dev: 1, qa: 0 });
+    waitOn([]);
+    commits.dev = commits.qa = 0;
+    setTurn("sid-qa", "running");
+    expect(commits).toEqual({ dev: 0, qa: 1 });
+    commits.dev = commits.qa = 0;
+    setTurn("sid-dev", "thinking");
     expect(commits).toEqual({ dev: 1, qa: 0 });
     expect(screen.getAllByTestId("terminal")[0]).toBe(devNode);
   });
