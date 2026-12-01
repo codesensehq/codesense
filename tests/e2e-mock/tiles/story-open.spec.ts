@@ -6,8 +6,9 @@ import { leaf, split } from "./fixtures/tile-host";
 
 /**
  * Opening a story lays out its arrangement in its workspace's region of the app's tiles
- * (`?tiles=on`): the story page, the story lead's tile and the workspace's content cell. A tile
- * already on screen beside it keeps its node and its rect, and a second open lays out nothing.
+ * (`?tiles=on`): the story page, the story lead's tile and the workspace's content cell. The tiles
+ * already on screen beside it, another team's agent among them, keep their nodes and rects, and a
+ * second open lays out nothing.
  */
 
 // The agents world's team.
@@ -15,6 +16,9 @@ const TEAM_KEY = "acme/widgets:default";
 const STORY = "431";
 const STORY_WS = `story:${STORY}`;
 const NOTES = "notes:scratch";
+// An agent of another team than the window's.
+const OTHER_AGENT = "agent:acme:core/dev";
+const BESIDE = [NOTES, OTHER_AGENT];
 const STORY_PAGE = `story-page:${STORY}`;
 
 /** The viewer has read its saved state and the terminal layout. */
@@ -53,8 +57,8 @@ const openStory = (page: Page) =>
     [TEAM_KEY, STORY, STORY_WS] as const,
   );
 
-/** The Notes tile's body node, marked so a remount shows, and its rect. */
-const notesBody = (page: Page, mark?: boolean) =>
+/** A tile's body node, marked so a remount shows, and its rect. */
+const tileBody = (page: Page, key: string, mark?: boolean) =>
   page.evaluate(
     ([key, mark]) => {
       const el = document.querySelector<HTMLElement & { __kept?: boolean }>(
@@ -65,14 +69,17 @@ const notesBody = (page: Page, mark?: boolean) =>
       const { x, y, width, height } = el.getBoundingClientRect();
       return { kept: el.__kept === true, rect: { x, y, width, height } };
     },
-    [NOTES, mark ?? false] as const,
+    [key, mark ?? false] as const,
   );
 
-test("opening a story leaves the tile beside its workspace where it was @p0", async ({ page }) => {
+test("opening a story leaves the tiles beside its workspace where they were @p0", async ({
+  page,
+}) => {
   await page.setViewportSize({ width: 1600, height: 950 });
   await page.goto("/?agents=team&tiles=on");
   await expect.poll(() => viewerLoaded(page), { timeout: 60_000 }).toBe(true);
-  // The story's workspace is open (no shell), alone in the team's tiles beside a Notes tile.
+  // The story's workspace is open (no shell), alone in the team's tiles beside a Notes tile and
+  // another team's agent.
   await page.evaluate(
     ([teamKey, story, storyWs]) => {
       const store = window.__stores!.useViewerStore;
@@ -92,22 +99,31 @@ test("opening a story leaves the tile beside its workspace where it was @p0", as
     [TEAM_KEY, STORY, STORY_WS] as const,
   );
   await holdLayout(page, TEAM_KEY);
-  await writeLayout(page, TEAM_KEY, split("row", [leaf(STORY_WS), leaf(NOTES)]));
-  await expect(page.locator(`[data-tile-body="${NOTES}"]`)).toHaveCount(1);
-  const before = await notesBody(page, true);
-  expect(before).not.toBeNull();
+  await writeLayout(
+    page,
+    TEAM_KEY,
+    split("row", [leaf(STORY_WS), split("column", [leaf(NOTES), leaf(OTHER_AGENT)])]),
+  );
+  const before = new Map<string, Awaited<ReturnType<typeof tileBody>>>();
+  for (const key of BESIDE) {
+    await expect(page.locator(`[data-tile-body="${key}"]`)).toHaveCount(1);
+    before.set(key, await tileBody(page, key, true));
+    expect(before.get(key), key).not.toBeNull();
+  }
 
   expect(await openStory(page)).toBe("built-in");
   await expect(page.locator(`[data-tile-body="${STORY_PAGE}"]`)).toHaveCount(1);
   await page.evaluate(() => new Promise(requestAnimationFrame));
-  const after = await notesBody(page);
-  expect(after?.kept, "the Notes tile keeps its node").toBe(true);
-  // Within a pixel: the dividers round to half pixels as the story page splits in beside it.
-  for (const side of ["x", "y", "width", "height"] as const)
-    expect(
-      Math.abs(after!.rect[side] - before!.rect[side]),
-      `Notes keeps its ${side}`,
-    ).toBeLessThanOrEqual(1);
+  for (const key of BESIDE) {
+    const after = await tileBody(page, key);
+    expect(after?.kept, `${key} keeps its node`).toBe(true);
+    // Within a pixel: the dividers round to half pixels as the story page splits in beside it.
+    for (const side of ["x", "y", "width", "height"] as const)
+      expect(
+        Math.abs(after!.rect[side] - before.get(key)!.rect[side]),
+        `${key} keeps its ${side}`,
+      ).toBeLessThanOrEqual(1);
+  }
 
   // A second open lays out nothing and makes no second story page.
   expect(await openStory(page)).toBe("nothing");
