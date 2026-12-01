@@ -57,7 +57,7 @@ export function satelliteItemTitle(key: ItemKey, teamName: string): string {
 }
 
 /** Sets this satellite's native title. Every satellite sets it here, and nothing else does. */
-export function useSatelliteTitle(title: string): void {
+function useSatelliteTitle(title: string): void {
   useEffect(() => {
     currentWindow()
       .setTitle(title)
@@ -66,7 +66,7 @@ export function useSatelliteTitle(title: string): void {
 }
 
 /** Drops this satellite's item: it goes nowhere, now or at the next boot. */
-export function closeSatelliteItem(key: ItemKey): void {
+function closeSatelliteItem(key: ItemKey): void {
   windowCloseItem(key).catch((e: unknown) =>
     logger.warn("windows", `close item failed: ${String(e)}`),
   );
@@ -146,7 +146,7 @@ function SatelliteTabBody({ item }: { item: ItemKey }): ReactNode {
 }
 
 /** The slim bar above the item: its name, its team, and ⋯. It is the drag region. */
-export function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
+function SatelliteCaptionBar({ item }: { item: ItemKey }): ReactNode {
   const name = satelliteItemName(item);
   const team = parseTeamKey(item.team).teamName ?? "";
   return (
