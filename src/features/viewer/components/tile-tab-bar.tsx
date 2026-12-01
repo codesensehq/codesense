@@ -82,6 +82,8 @@ export interface TileTab {
   fullName?: string;
   /** In place of the kind's icon (an agent's face, an HTML file's glyph). */
   icon?: ReactNode;
+  /** An agent waiting on the person: kept among the tabs a narrow bar draws, and said so. */
+  waiting?: boolean;
   /** The tab's team chip, for a tab from another team. Never shrinks. */
   chip?: ReactNode;
   /** A mark after the name (an unread count, a stage pill). */
@@ -148,15 +150,16 @@ const PLUS =
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
-/** The tabs drawn in a bar that fits `fits`: the first ones, with the active one always among
- *  them, in bar order; and the rest, for +N. */
+/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
+ *  first others, in bar order; and the rest, for +N. */
 function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
   if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const keep = new Set(tabs.slice(0, fits).map((t) => t.key));
-  if (!keep.has(activeKey) && tabs.some((t) => t.key === activeKey)) {
-    keep.delete(tabs[fits - 1].key);
-    keep.add(activeKey);
-  }
+  const first = [
+    ...tabs.filter((t) => t.key === activeKey),
+    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
+    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
+  ];
+  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
   return {
     shown: tabs.filter((t) => keep.has(t.key)),
     folded: tabs.filter((t) => !keep.has(t.key)),
@@ -370,7 +373,7 @@ export function TileTabBar({
                 id={ids?.tab}
                 aria-controls={ids?.panel}
                 aria-selected={isActive}
-                aria-label={full}
+                aria-label={tab.waiting ? `${full}, waiting for you` : full}
                 aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
                 title={full}
                 tabIndex={tab.key === stopKey ? 0 : -1}

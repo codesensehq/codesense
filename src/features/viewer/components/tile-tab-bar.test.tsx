@@ -354,6 +354,26 @@ describe("TileTabBar in a narrow tile", () => {
     expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-4.md"]);
   });
 
+  it("keeps a waiting agent's tab among the tabs it draws, with its mark, before the others", () => {
+    const waiting: TileTab = {
+      key: "agent:acme:core/dev",
+      kind: "agent",
+      name: "dev",
+      waiting: true,
+    };
+    const tabs = [tab(1), tab(2), tab(3), waiting];
+    const { unmount } = narrow(300, { tabs });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual(["docs/plans/tab-1.md"]);
+    unmount();
+    narrow(420, { tabs });
+    expect(shownTabs().map((t) => t.getAttribute("aria-label"))).toEqual([
+      "docs/plans/tab-1.md",
+      "docs/plans/tab-2.md",
+      "dev, waiting for you",
+    ]);
+    expect(screen.getByRole("button", { name: "1 more tabs" })).toBeInTheDocument();
+  });
+
   it("+N lists the folded tabs and picks one through onSelect", async () => {
     const onSelect = vi.fn();
     const tabs = [tab(1), tab(2), tab(3)];
