@@ -309,8 +309,9 @@ fn lite_rows_read_only_the_listed_folders_own_heads() {
         "e's README.md and s1.md, never e/n/deep.md"
     );
     // The summaries are what the complete listing reads on top: each child folder's own files.
+    // The root's and `e`'s heads are kept from the listings above, so only plain's x.md.
     access.untinted_rows(None).unwrap();
-    assert_eq!(ROW_READS.take(), 5);
+    assert_eq!(ROW_READS.take(), 1);
 }
 
 #[test]
@@ -626,5 +627,124 @@ fn a_failed_read_lists_plain_and_is_not_kept() {
     assert_eq!(
         (&row["kind"], &row["storyId"]),
         (&json!("story"), &json!("S-1"))
+    );
+}
+
+#[test]
+fn row_meta_cap_is_150k() {
+    assert_eq!(ROW_META_CAP, 150_000);
+}
+
+#[test]
+fn cached_rows_equal_uncached() {
+    let (_tmp, own) = doc_folder();
+    let names = [
+        "story.md",
+        "epic.md",
+        "notes.md",
+        "page.html",
+        "data.txt",
+        "folder",
+    ];
+    let same_as_a_fresh_read = |when: &str| {
+        for name in names {
+            let path = own.join(name);
+            row(&path).unwrap();
+            assert_eq!(
+                row(&path).unwrap(),
+                row_with(&RowMetaCache::new(ROW_META_CAP), &path).unwrap(),
+                "{when}: {name}"
+            );
+        }
+    };
+    same_as_a_fresh_read("unchanged");
+    std::fs::write(own.join("notes.md"), "# Notes, edited\n").unwrap();
+    std::fs::write(own.join("page.html"), "<title>Another page</title>").unwrap();
+    same_as_a_fresh_read("edited");
+}
+
+#[test]
+fn non_doc_and_dir_never_stored() {
+    let (_tmp, own) = doc_folder();
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    for name in ["data.txt", "folder"] {
+        assert_eq!(counting(|| row_with(&cache, &own.join(name)).unwrap()).1, 0);
+    }
+    assert_eq!(RowMetaCache::len(&cache), 0);
+    assert_eq!(
+        counting(|| row_with(&cache, &own.join("notes.md")).unwrap()).1,
+        1
+    );
+    assert_eq!(RowMetaCache::len(&cache), 1, "a doc's head is kept");
+}
+
+#[test]
+fn row_meta_overflow_starts_over_and_stays_correct() {
+    let tmp = tempfile::tempdir().unwrap();
+    let own = tmp.path().canonicalize().unwrap();
+    let names = ["a.md", "b.md", "c.md", "d.md"];
+    for name in names {
+        std::fs::write(own.join(name), format!("# Title {name}")).unwrap();
+    }
+    // Never the process-wide cache: starting it over would make a parallel test read again.
+    let cache = RowMetaCache::new(3);
+    let rows = |names: &[&str]| {
+        counting(|| {
+            names
+                .iter()
+                .map(|name| row_with(&cache, &own.join(name)).unwrap())
+                .collect::<Vec<_>>()
+        })
+    };
+    let fresh = |names: &[&str]| {
+        names
+            .iter()
+            .map(|name| row_with(&RowMetaCache::new(3), &own.join(name)).unwrap())
+            .collect::<Vec<_>>()
+    };
+    let (first, reads) = rows(&names[..3]);
+    assert_eq!((reads, RowMetaCache::len(&cache)), (3, 3));
+    assert_eq!(rows(&names[..3]).1, 0, "all three kept");
+    // A fourth file is past the cap: the map starts over with it alone.
+    let (fourth, reads) = rows(&names[3..]);
+    assert_eq!((reads, RowMetaCache::len(&cache)), (1, 1));
+    assert_eq!(fourth, fresh(&names[3..]));
+    assert_eq!(rows(&names[3..]).1, 0, "the fourth is kept");
+    // The three it cleared are read again, and their rows are unchanged.
+    let (again, reads) = rows(&names[..3]);
+    assert_eq!(reads, 3);
+    assert_eq!(again, first);
+    assert_eq!(first, fresh(&names[..3]));
+}
+
+#[test]
+fn moved_stamp_serves_but_not_stored() {
+    use crate::commands::pipeline_scanner::scan_cache::seams;
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    // Between the read and its re-stat, the file grows.
+    let grown = story.clone();
+    seams::set_before_restat(Some(Box::new(move |path: &Path| {
+        if path == grown {
+            let mut text = std::fs::read_to_string(path).unwrap();
+            text.push_str("# Later\n");
+            std::fs::write(path, text).unwrap();
+        }
+    })));
+    let (served, reads) = counting(|| row_with(&cache, &story).unwrap());
+    seams::set_before_restat(None);
+    assert_eq!(reads, 1);
+    assert_eq!(
+        (&served["storyId"], &served["title"]),
+        (&json!("S-1"), &json!("Root story")),
+        "the row is served from the read"
+    );
+    assert_eq!(RowMetaCache::len(&cache), 0, "but its head isn't kept");
+    assert_eq!(counting(|| row_with(&cache, &story).unwrap()).1, 1);
+    assert_eq!(
+        counting(|| row_with(&cache, &story).unwrap()).1,
+        0,
+        "a read whose stamp held is kept"
     );
 }
