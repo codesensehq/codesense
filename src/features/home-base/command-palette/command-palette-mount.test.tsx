@@ -10,7 +10,11 @@ import { useLocalProfileStore, type LocalProfile } from "@/shared/stores/local-p
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { setDynamicShortcutActions, type ShortcutAction } from "@/shared/lib/shortcuts/registry";
+import {
+  setDynamicShortcutActions,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { EMPTY_CONTEXT_HISTORY, useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org, Team } from "@/shared/types/domain";
@@ -85,6 +89,7 @@ import { openAppSettings } from "@/features/settings/lib/open-settings";
 import { openManageTeams } from "@/features/shell/manage-teams-virtual-tab";
 
 import { CommandPaletteMount } from "./command-palette-mount";
+import { MOVE_ITEM_TO_NEW_WINDOW_ACTION } from "@/shared/windows/move-item";
 
 const mockListContextFiles = vi.mocked(listContextFiles);
 const mockListAttachmentsByRemote = vi.mocked(listAttachmentsByRemote);
@@ -508,5 +513,26 @@ describe("the tab menu's moves", () => {
     expect(screen.queryByText("Split Tab Right")).toBeNull();
     expect(screen.queryByText("Split Tab Down")).toBeNull();
     expect(screen.queryByText("Move Tab to…")).toBeNull();
+  });
+});
+
+describe("an action that names what it acts on", () => {
+  it("reads its palette label, and runs as itself", async () => {
+    // The registry lists a copy of each action; its `run` calls the action's own.
+    const listed = SHORTCUT_ACTIONS.find((a) => a.id === MOVE_ITEM_TO_NEW_WINDOW_ACTION.id)!;
+    const available = vi.spyOn(listed, "available").mockReturnValue(true);
+    const label = vi.spyOn(listed, "paletteLabel").mockReturnValue("Move to New Window: plan.md");
+    const run = vi.spyOn(MOVE_ITEM_TO_NEW_WINDOW_ACTION, "run").mockImplementation(() => {});
+    try {
+      render(<CommandPaletteMount />);
+      fireEvent.change(screen.getByRole("combobox"), { target: { value: "new window" } });
+      // The dialog strips a viewer extension from every row, as it does from a file's.
+      fireEvent.click(await screen.findByText("Move to New Window: plan"));
+      expect(run).toHaveBeenCalledTimes(1);
+    } finally {
+      available.mockRestore();
+      label.mockRestore();
+      run.mockRestore();
+    }
   });
 });

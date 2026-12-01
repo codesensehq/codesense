@@ -13,6 +13,8 @@ import {
   fileSurfacePrepareView,
 } from "@/tauri/commands";
 import { buildTeamKey } from "@/shared/lib/team-key";
+import { isMainWindow } from "@/shared/lib/current-window";
+import { openInMain } from "@/shared/windows/move-commands";
 import { openRoutineDraft } from "@/features/routines/routines-virtual-tab";
 import { openSettingsTab } from "@/features/settings/lib/open-settings-tab";
 import { messageDocKey, INITIAL_MESSAGE_HEIGHT } from "@/features/weft/lib/inbox-message-frame";
@@ -2441,6 +2443,16 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         : await bridgeResolveOpenTarget(page, path, team, frame?.frameId);
     };
     const { target, hash } = await resolveOpenPath(a.path, resolvePath);
+    // A satellite holds one item: the open goes to `main`.
+    if (!isMainWindow()) {
+      await openInMain({
+        team: buildTeamKey(target.org, target.team),
+        path: target.path,
+        ...(a.preview === false || a.newTab === true ? { openInNewTab: true } : {}),
+        ...(hash ? { hash } : {}),
+      });
+      return { path: target.path, org: target.org, team: target.team };
+    }
     openFileInTeam(target, {
       newTab: a.preview === false || a.newTab === true,
       navigate: ctx?.navigate,

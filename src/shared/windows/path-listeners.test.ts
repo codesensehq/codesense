@@ -8,6 +8,7 @@ const bus = vi.hoisted(() => new Map<string, Set<(event: { payload: unknown }) =
 
 vi.mock("@/shared/lib/current-window", async (importActual) => ({
   ...(await importActual<typeof import("@/shared/lib/current-window")>()),
+  currentWindow: () => ({ setTitle: async () => {} }),
   isMainWindow: () => host.main,
 }));
 
@@ -28,6 +29,7 @@ const reads = vi.hoisted(() => ({ count: 0 }));
 vi.mock("@/tauri/commands", async (importActual) => ({
   ...(await importActual<typeof import("@/tauri/commands")>()),
   readFile: vi.fn(async () => `read ${++reads.count}`),
+  windowTeamContentRoot: vi.fn(async () => "/repo"),
 }));
 
 vi.mock("@/shared/components/code-editor", async (importActual) => {

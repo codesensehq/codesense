@@ -83,9 +83,9 @@ jobs:
       # Real-browser layout of the agent chat in the mock backend's agents world: its boot, the
       # chat's fit at the design's pane sizes, long logs and reduced motion; and the file diff's
       # focus ring with the app's real styles; an image card's chip targets; the story chat's GIF
-      # picker in the overlay and a tile at each size; and a satellite window's boot, which saves
-      # and pushes nothing. One worker: the chat's open-time budget is measured, and parallel boots
-      # would skew it.
+      # picker in the overlay and a tile at each size; a satellite window's boot, which saves
+      # and pushes nothing; and a moved tab's fit in a satellite. One worker: the chat's open-time
+      # budget is measured, and parallel boots would skew it.
       - name: Run the mock layout specs
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts --project=chromium --workers=1
@@ -99,6 +99,7 @@ jobs:
           tests/e2e-mock/chat-media-chip-target.spec.ts
           tests/e2e-mock/gif-composer.spec.ts
           tests/e2e-mock/satellite-boot.spec.ts
+          tests/e2e-mock/satellite-item-fit.spec.ts
           tests/e2e-mock/status-line.axe.spec.ts
       - name: Upload failure traces
         if: failure()
