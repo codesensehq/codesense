@@ -16,7 +16,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use super::index::ChatIndexEntry;
 use super::media::{ChatSender, MediaRefusal};
-use super::model::{MessageContentType, MessageKind, MessageOnClick, WorkspaceChatMessage};
+use super::model::{MessageContentType, MessageKind, MessageOnClick, WorkspaceChatMessage, HUMAN};
 use super::send::{ChatPost, SendRefusal};
 use super::store::{ChatAppend, ChatStoreError, WorkspaceChatStore};
 
@@ -92,14 +92,16 @@ async fn resolve_human_from(app: &AppHandle) -> String {
     display
 }
 
-/// A committed post updates every view and offers native notices to its bound recipients.
-/// Lifecycle rows update the transcript without notifying agents.
+/// A committed post updates every view and offers native notices to the members it wakes
+/// (see [`notify_workspace_members`]). Lifecycle rows update the transcript without
+/// notifying agents.
 pub fn fire_fanout(
     app: &AppHandle,
     workspace_id: &str,
     head_id: i64,
     kind: MessageKind,
     from: &str,
+    text: &str,
 ) {
     let payload = ChatUpdatedPayload {
         workspace_id: workspace_id.to_string(),
@@ -114,23 +116,33 @@ pub fn fire_fanout(
         );
     }
     let launch = app.state::<super::super::dashboard_launch::DashboardLaunchState>();
-    notify_workspace_members(&launch, workspace_id, kind, from, |handle| {
+    notify_workspace_members(&launch, workspace_id, kind, from, text, |handle| {
         super::super::host_inbox::mail_stored(app, handle)
     });
 }
 
+/// Tell the members a post wakes: every other member for the person's post, and only the
+/// members an agent's post @mentions (see [`super::mention`]). The poster and lifecycle
+/// rows tell no one. An untold member is not skipped for good: its next notice (mail, an
+/// arm or a reconnect) announces the post, since what a notice announces is unchanged.
 pub(crate) fn notify_workspace_members(
     launch: &super::super::dashboard_launch::DashboardLaunchState,
     workspace: &str,
     kind: MessageKind,
     from: &str,
+    text: &str,
     mut tell: impl FnMut(&str),
 ) {
     if kind == MessageKind::System {
         return;
     }
-    for handle in launch.chat_recipients(workspace, Some(from)) {
-        tell(&handle);
+    let members = launch.chat_members(workspace);
+    let named = (from != HUMAN).then(|| super::mention::mentioned(text, &members));
+    for (handle, _) in &members {
+        let woken = named.as_ref().is_none_or(|named| named.contains(handle.as_str()));
+        if handle != from && woken {
+            tell(handle);
+        }
     }
 }
 
@@ -163,6 +175,7 @@ async fn append_and_emit(
         message.message_id,
         message.kind,
         &message.from,
+        &message.text,
     );
     Ok(message)
 }
@@ -215,6 +228,7 @@ pub async fn ensure_chat_started(app: &AppHandle, workspace_id: &str) {
                 message.message_id,
                 message.kind,
                 &message.from,
+                &message.text,
             );
         }
         Ok(Ok(None)) => {
@@ -322,7 +336,7 @@ pub async fn workspace_chat_send(
     // First-use: `Chat started.` is message id=1, written only once the send is checked.
     let started = ensure_chat_started(&app, &workspace_id);
     let fanout = |m: &WorkspaceChatMessage| {
-        fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from)
+        fire_fanout(&app, &m.workspace_id, m.message_id, m.kind, &m.from, &m.text)
     };
     let msg = super::send::send(&host, &store, sender, post, started, fanout)
         .await
