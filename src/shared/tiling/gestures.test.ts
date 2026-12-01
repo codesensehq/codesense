@@ -59,6 +59,8 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.splitDown": { verb: "tile_move", owner: "tile-verbs" },
   "tile.moveTo": { verb: "tile_move", owner: "tile-verbs" },
   "tile.pinnedEdge": { verb: "tile_move", owner: "tile-verbs" },
+  "notFound.openMatch": { verb: "tile_move", owner: "tile-verbs" },
+  "notFound.remove": { verb: "tile_close", owner: "tile-verbs" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);
