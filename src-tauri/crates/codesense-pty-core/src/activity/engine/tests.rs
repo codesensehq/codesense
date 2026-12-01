@@ -325,10 +325,12 @@ fn keeper_process_fixture() {
 
 /// An engine that serves on `<home>/orion.sock` (`unix`) or on a TCP port it names in
 /// `<home>/orion.addr` (`tcp`), marks itself serving by creating `<home>/ready` (in one
-/// step, so it is never seen half made), echoes one client and waits.
+/// step, so it is never seen half made), echoes one client and waits. A `stubborn` one
+/// ignores SIGTERM, so its keeper stops it only by killing it once [`ENGINE_STOP`] is up.
 const ENGINE: &str = r#"
 import os, pathlib, signal, socket, sys
 home, kind = pathlib.Path(sys.argv[1]), sys.argv[2]
+if sys.argv[3:] == ['stubborn']: signal.signal(signal.SIGTERM, signal.SIG_IGN)
 s = socket.socket(socket.AF_UNIX if kind == 'unix' else socket.AF_INET)
 s.bind(str(home / 'orion.sock') if kind == 'unix' else ('127.0.0.1', 0))
 s.listen()
@@ -342,18 +344,28 @@ signal.pause()
 
 /// The real keeper of [`ENGINE`] serving as `kind` from `home`, at `endpoint`, run by
 /// `cli`: this test binary itself, or a program that runs it as its last arguments.
-fn keeper_run_by(mut cli: Command, home: &Path, kind: &str, endpoint: &Path) -> Command {
+fn keeper_run_by(
+    mut cli: Command,
+    home: &Path,
+    kind: &str,
+    stubborn: bool,
+    endpoint: &Path,
+) -> Command {
+    let mut engine = vec![
+        "-c".into(),
+        ENGINE.into(),
+        home.to_str().unwrap().into(),
+        kind.into(),
+    ];
+    if stubborn {
+        engine.push("stubborn".into());
+    }
     let launch = EngineLaunch {
         provider: crate::agent_cli::orion::ORION,
         serves_at: true,
         end_on_loss: false,
         program: "/usr/bin/python3".into(),
-        engine: vec![
-            "-c".into(),
-            ENGINE.into(),
-            home.to_str().unwrap().into(),
-            kind.into(),
-        ],
+        engine,
         standalone: vec![format!("--serves-at={kind}")],
         attached: vec![],
         operands: vec![],
@@ -380,27 +392,44 @@ fn keeper_run_by(mut cli: Command, home: &Path, kind: &str, endpoint: &Path) -> 
 /// held to.
 const LOST: Duration = Duration::from_secs(60);
 
-/// The engine a keeper names on its `stdout`, read whole: the last word of the first line
-/// that ends in a pid, after the test harness's own lines. `None` once the keeper closes
-/// its stdout (it exited) without naming one, or after [`LOST`].
-fn engine_named(stdout: impl Read + Send + 'static) -> Option<u32> {
+/// Why a keeper named no engine.
+#[derive(Debug, PartialEq)]
+enum Unnamed {
+    /// It closed its stdout first: it exited.
+    Exited,
+    /// It said nothing for [`LOST`].
+    Silent,
+}
+
+/// The engine a keeper names on its `stdout`, read whole: the first line whose last word
+/// parses as start_engine parses the keeper's line, after the test harness's own lines.
+/// Read to the end on a thread of its own either way, so the keeper (and its harness)
+/// never writes to a closed pipe.
+fn engine_named(stdout: impl Read + Send + 'static) -> Result<u32, Unnamed> {
     let (named, engine) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        let mut lines = io::BufReader::new(stdout).lines();
-        for line in lines.by_ref() {
-            let Ok(line) = line else {
-                return;
-            };
-            let pid = line.split_whitespace().last().map(str::parse::<u32>);
-            if let Some(Ok(pid)) = pid {
-                let _ = named.send(pid);
-                break;
+        let mut named = Some(named);
+        let mut stdout = io::BufReader::new(stdout);
+        let mut line = Vec::new();
+        while stdout
+            .read_until(b'\n', &mut line)
+            .is_ok_and(|read| read > 0)
+        {
+            let pid = String::from_utf8_lossy(&line)
+                .split_whitespace()
+                .last()
+                .and_then(|word| word.trim().parse::<u32>().ok());
+            if let (Some(pid), Some(sender)) = (pid, &named) {
+                let _ = sender.send(pid);
+                named = None;
             }
+            line.clear();
         }
-        // Read on to the end, so nothing written after the line meets a closed pipe.
-        lines.for_each(drop);
     });
-    engine.recv_timeout(LOST).ok()
+    engine.recv_timeout(LOST).map_err(|lost| match lost {
+        std::sync::mpsc::RecvTimeoutError::Disconnected => Unnamed::Exited,
+        std::sync::mpsc::RecvTimeoutError::Timeout => Unnamed::Silent,
+    })
 }
 
 /// The pid of the engine a keeper started from `home`, named on the keeper's `stdout` once
@@ -412,7 +441,11 @@ fn published(
     endpoint: &Path,
     mut running: impl FnMut() -> bool,
 ) -> u32 {
-    let engine = engine_named(stdout).expect("keeper exited before naming its engine");
+    let engine = match engine_named(stdout) {
+        Ok(engine) => engine,
+        Err(Unnamed::Exited) => panic!("keeper exited before naming its engine"),
+        Err(Unnamed::Silent) => panic!("keeper never named its engine"),
+    };
     // The keeper publishes once its engine runs, which may not serve yet.
     let deadline = Instant::now() + LOST;
     while !home.join("ready").exists() || !is_socket(endpoint) {
@@ -423,35 +456,56 @@ fn published(
     engine
 }
 
-/// Asks `keeper` to end and waits until it has: it ends its engine first, however long
-/// that takes. Never killed here; one still running after [`LOST`] fails the test.
-fn end(keeper: &mut std::process::Child) {
+/// Asks `keeper` to end and waits until it has, calling `watch` as it waits: it ends its
+/// engine first, however long that takes. Never killed here; one still running after
+/// [`LOST`] fails the test. How long it took.
+fn end(keeper: &mut std::process::Child, mut watch: impl FnMut()) -> Duration {
+    let asked = Instant::now();
     // SAFETY: signalling our own child, which we then reap.
     unsafe {
         libc::kill(keeper.id() as i32, libc::SIGTERM);
     }
-    let deadline = Instant::now() + LOST;
     while keeper.try_wait().unwrap().is_none() {
-        assert!(Instant::now() < deadline, "keeper never ended");
+        watch();
+        assert!(asked.elapsed() < LOST, "keeper never ended");
         std::thread::sleep(Duration::from_millis(10));
+    }
+    asked.elapsed()
+}
+
+/// A keeper's stdout as a pipe hands it over: one chunk per read, and then its end.
+struct Chunks(std::collections::VecDeque<&'static [u8]>);
+
+impl Read for Chunks {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let Some(chunk) = self.0.pop_front() else {
+            return Ok(0);
+        };
+        let (now, later) = chunk.split_at(chunk.len().min(buf.len()));
+        buf[..now.len()].copy_from_slice(now);
+        if !later.is_empty() {
+            self.0.push_front(later);
+        }
+        Ok(now.len())
     }
 }
 
 #[test]
-fn a_keepers_engine_is_read_whole_from_its_line_and_an_early_exit_names_none() {
-    // The harness's lines first; on a one-thread runner its test line ends in the pid.
-    let (mut keeper, stdout) = UnixStream::pair().unwrap();
-    keeper
-        .write_all(b"\nrunning 1 test\ntest keeper_process_fixture ... 12")
-        .unwrap();
-    keeper.flush().unwrap();
-    keeper.write_all(b"345\n").unwrap();
-    assert_eq!(engine_named(stdout), Some(12345));
+fn a_keepers_engine_is_read_whole_from_its_line_and_an_early_exit_is_told_apart() {
+    // The harness's lines first; on a one-thread runner its test line ends in the pid,
+    // which arrives in two reads.
+    let split = Chunks(
+        [
+            b"\nrunning 1 test\n".as_slice(),
+            b"test keeper_process_fixture ... 12".as_slice(),
+            b"345\n".as_slice(),
+        ]
+        .into(),
+    );
+    assert_eq!(engine_named(split), Ok(12345));
     // A keeper that exits before naming its engine closes its stdout.
-    let (mut keeper, stdout) = UnixStream::pair().unwrap();
-    keeper.write_all(b"\nrunning 1 test\n").unwrap();
-    drop(keeper);
-    assert_eq!(engine_named(stdout), None);
+    let exited = Chunks([b"\nrunning 1 test\n".as_slice()].into());
+    assert_eq!(engine_named(exited), Err(Unnamed::Exited));
 }
 
 #[test]
@@ -465,14 +519,22 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
             }
         }
     }
-    for kind in ["unix", "tcp"] {
+    // A stubborn engine makes its keeper wait out ENGINE_STOP and kill it: the slowest
+    // stop a keeper has.
+    for (kind, stubborn) in [("unix", false), ("tcp", false), ("unix", true)] {
         let dir = tempfile::tempdir_in("/tmp").unwrap();
         let endpoint = dir.path().join("engine-keeper.sock");
         // `env` execs the keeper: this process is its CLI.
         let mut keeper = Keeper(
-            keeper_run_by(Command::new("/usr/bin/env"), dir.path(), kind, &endpoint)
-                .spawn()
-                .unwrap(),
+            keeper_run_by(
+                Command::new("/usr/bin/env"),
+                dir.path(),
+                kind,
+                stubborn,
+                &endpoint,
+            )
+            .spawn()
+            .unwrap(),
         );
         let stdout = keeper.0.stdout.take().unwrap();
         let pid = published(stdout, dir.path(), &endpoint, || {
@@ -483,12 +545,20 @@ fn the_real_keeper_publishes_unix_and_tcp_and_reaps_its_engine_when_stopped() {
         let mut answer = [0; 9];
         client.read_exact(&mut answer).unwrap();
         assert_eq!(&answer, b"roundtrip");
-        end(&mut keeper.0);
-        assert!(!endpoint.exists());
-        assert!(
-            codesense_platform::process::Identity::inspect(pid).is_none(),
-            "engine outlived keeper"
-        );
+        let took = end(&mut keeper.0, || {
+            // The keeper reaps its engine before it drops the publication, so a host that
+            // finds the endpoint gone never finds the engine still running.
+            if std::fs::symlink_metadata(&endpoint).is_err() {
+                assert!(
+                    Process::inspect(pid).is_none(),
+                    "endpoint gone before engine"
+                );
+            }
+        });
+        // Reported, not checked: a host kills a keeper still running at KEEPER_STOP.
+        eprintln!("{kind}, stubborn {stubborn}: ended in {took:?} of {KEEPER_STOP:?}");
+        assert!(std::fs::symlink_metadata(&endpoint).is_err());
+        assert!(Process::inspect(pid).is_none(), "engine outlived keeper");
     }
 }
 
@@ -515,7 +585,7 @@ fn the_real_keeper_ends_its_engine_once_the_cli_that_started_it_is_gone() {
     let mut shell = Command::new("/bin/sh");
     shell.args(["-c", r#""$0" "$@" & wait"#]);
     let mut cli = Left(
-        keeper_run_by(shell, dir.path(), "unix", &endpoint)
+        keeper_run_by(shell, dir.path(), "unix", false, &endpoint)
             .spawn()
             .unwrap(),
         Vec::new(),
