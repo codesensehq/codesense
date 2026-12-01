@@ -123,6 +123,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  useInboxSessionsStore.setState({ sessions: [] });
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
 });
