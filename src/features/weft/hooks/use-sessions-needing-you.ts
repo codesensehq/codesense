@@ -27,7 +27,8 @@ export interface SessionNeedingYou {
   seen: boolean;
   /** The workspace's name ({@link workspaceLabel}). */
   label: string;
-  /** The terminal tab's name, for telling two sessions of one workspace apart. */
+  /** The terminal tab's name, for telling two sessions of one workspace apart; empty
+   *  when the tab has none. */
   tabName: string;
   /** Why it waits, in plain words (see {@link waitingReason}). */
   reason: string;
@@ -52,16 +53,21 @@ export function waitingReason(kind: NeedsYouKind, progress: SessionProgress | un
 /** What an alert calls a workspace it cannot name. */
 const UNNAMED_WORKSPACE = "Workspace";
 
-/** A workspace's name as its tile shows it. Never a context workspace's raw `cw_` id:
- *  an unnamed one, or one no longer open, is "Workspace". */
-export function workspaceLabel(ws: Workspace | undefined, workspaceId: string): string {
+/** A name fit to show the person, trimmed: never blank, never a raw `cw_` workspace id. */
+export function safeLabel(name: string | null | undefined): string | undefined {
+  const trimmed = name?.trim();
+  return trimmed && !trimmed.startsWith("cw_") ? trimmed : undefined;
+}
+
+/** What an alert calls a workspace: a context workspace's worktree name, a folder's
+ *  name, a story's id or title. Never a raw id: an unnamed workspace, or one no longer
+ *  open, is "Workspace". */
+export function workspaceLabel(ws: Workspace | undefined): string {
   if (!ws) return UNNAMED_WORKSPACE;
-  if (ws.kind === "context") return ws.contextWorktreeName?.trim() || UNNAMED_WORKSPACE;
+  if (ws.kind === "context") return safeLabel(ws.contextWorktreeName) ?? UNNAMED_WORKSPACE;
   // A plain folder workspace is named like its tile, never by its raw `generic:<dir>` id.
-  if (ws.kind === "generic") return workspaceDisplayLabel(ws);
-  const named = ws.storyId?.trim() || ws.storyTitle?.trim();
-  if (named) return named;
-  return workspaceId.startsWith("cw_") ? UNNAMED_WORKSPACE : workspaceId;
+  if (ws.kind === "generic") return safeLabel(workspaceDisplayLabel(ws)) ?? UNNAMED_WORKSPACE;
+  return safeLabel(ws.storyId) ?? safeLabel(ws.storyTitle) ?? UNNAMED_WORKSPACE;
 }
 
 /** Name the canonical needs-you rows for display: workspace label and tab name. */
@@ -73,8 +79,8 @@ export function labelSessionsNeedingYou(
     const home = selectSessionHome(s, row.sessionId);
     return {
       ...row,
-      label: workspaceLabel(home?.workspace, row.workspaceId),
-      tabName: home?.tab.name ?? row.tabId,
+      label: workspaceLabel(home?.workspace),
+      tabName: safeLabel(home?.tab.name) ?? "",
       reason: waitingReason(row.kind, s.progressBySession?.[row.sessionId]),
     };
   });

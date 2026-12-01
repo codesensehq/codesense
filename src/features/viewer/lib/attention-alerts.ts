@@ -29,11 +29,10 @@ export interface MailAlert {
 export type TerminalAlert = Pick<
   SessionNeedingYou,
   "sessionId" | "teamKey" | "workspaceId" | "tabId" | "hidden" | "kind" | "label" | "tabName"
-> &
-  Partial<Pick<SessionNeedingYou, "seen">> & {
-    /** The question text, the crash's exit status, or the error's reason, when known. */
-    detail?: string;
-  };
+> & {
+  /** The question an Ask waits on, when known. */
+  detail?: string;
+};
 
 /** An agent that needs you but has no tab in the terminal layout: one running on
  *  another machine that only the Agents pane lists, or one whose workspace is
@@ -43,7 +42,7 @@ export interface AgentAlert {
   sessionId: string;
   /** The agent's name. */
   label: string;
-  seen?: boolean;
+  /** The question an Ask waits on, when known. */
   detail?: string;
   agent: AgentSessionRow;
 }
@@ -61,25 +60,19 @@ export function entryKey(item: AlertItem): string {
   return `${item.sessionId}:${item.kind}`;
 }
 
-export interface AlertGate {
-  /** The user's "notify when an agent needs you" setting. */
-  enabled: boolean;
-  /** Entries notified too recently to notify again (a flapping tab). */
-  recentlyNotified?: ReadonlySet<string>;
-}
-
 /**
  * Which entries are new. `known` holds the entries already accounted for
- * (notified, or absorbed because the window was focused, notifications were off
- * or the entry notified too recently). Whether a fresh entry becomes an OS
- * notification is the controller's call (it knows the focus and the rule). Returns the entries that should
- * notify now and the next `known` set, rebuilt from the current items so an
- * entry that resolves is forgotten and a later re-entry is considered again.
+ * (notified, or absorbed because the window was focused or the entry notified
+ * too recently, in `recentlyNotified`: a flapping tab). Whether a fresh entry
+ * becomes an OS notification is the controller's call (it knows the focus, the
+ * settings and the rule). Returns the fresh entries and the next `known` set,
+ * rebuilt from the current items so an entry that resolves is forgotten and a
+ * later re-entry is considered again.
  */
 export function planAlerts<T extends AlertItem>(
   known: ReadonlySet<string>,
   items: readonly T[],
-  gate: AlertGate,
+  recentlyNotified: ReadonlySet<string> = new Set(),
 ): { fresh: T[]; known: Set<string> } {
   const next = new Set<string>();
   const fresh: T[] = [];
@@ -87,7 +80,7 @@ export function planAlerts<T extends AlertItem>(
     const key = entryKey(item);
     next.add(key);
     if (known.has(key)) continue;
-    if (!gate.enabled || gate.recentlyNotified?.has(key)) continue;
+    if (recentlyNotified.has(key)) continue;
     fresh.push(item);
   }
   return { fresh, known: next };
@@ -112,6 +105,11 @@ function clip(text: string, max: number): string {
   return flat.length > max ? `${flat.slice(0, max - 1)}…` : flat;
 }
 
+/** What a notification says of a message: its summary, clipped, or that it came. */
+function mailText(item: MailAlert): string {
+  return clip(item.summary, MAX_SUMMARY) || "Sent you a message";
+}
+
 /** Where: "SW-1 · Tab 2" for a tab, the agent's name for one without. */
 function placeOf(item: NeedsYouAlert): string {
   const tabName = "tabName" in item ? item.tabName : undefined;
@@ -120,7 +118,7 @@ function placeOf(item: NeedsYouAlert): string {
 
 /** One line naming where and what: "SW-1 · Tab 2 needs your permission". */
 export function alertLine(item: AlertItem): string {
-  if (item.kind === "mail") return `${item.from}: ${clip(item.summary, MAX_SUMMARY)}`;
+  if (item.kind === "mail") return `${item.from}: ${mailText(item)}`;
   return `${placeOf(item)} ${STATE_WORDS[item.kind]}`;
 }
 
@@ -130,47 +128,20 @@ function needCount(n: number, agentsOnly: boolean): string {
 }
 
 /**
- * The notification for a batch of new entries: one entry gets its own message
- * (where, and the state in words); several collapse into one summary.
+ * The notification for a batch of new entries, which the rule has let through (a
+ * message, an Ask or a permission prompt): one entry gets its own message (where,
+ * and the state in words); several collapse into one summary.
  */
 export function composeNotification(batch: readonly AlertItem[]): { title: string; body: string } {
   if (batch.length === 1) {
     const item = batch[0];
-    if (item.kind === "mail") return { title: item.from, body: item.summary };
+    if (item.kind === "mail") return { title: item.from, body: mailText(item) };
     const title = alertLine(item);
     if (item.kind === "question" && item.detail) {
       return { title, body: `“${clip(item.detail, MAX_QUESTION)}”` };
     }
-    if (item.kind === "crashed") {
-      return {
-        title,
-        body: item.detail ? `The agent crashed (${item.detail}).` : "The agent crashed.",
-      };
-    }
-    if (item.kind === "failed") {
-      return {
-        title,
-        body: item.detail
-          ? `The agent stopped on an error: ${clip(item.detail, MAX_QUESTION)}`
-          : "The agent stopped on an error.",
-      };
-    }
-    if (item.kind === "attention") {
-      return {
-        title,
-        body: item.detail
-          ? clip(item.detail, MAX_QUESTION)
-          : "The agent stopped and asked for a look.",
-      };
-    }
     if (item.kind === "permission") {
       return { title, body: "The agent is waiting for you to approve a step." };
-    }
-    if (item.kind === "blocked") {
-      return {
-        title,
-        body: item.detail ? `Blocked: ${clip(item.detail, MAX_SUMMARY)}` : "The agent is blocked.",
-      };
     }
     return { title, body: "The agent is waiting for your answer." };
   }

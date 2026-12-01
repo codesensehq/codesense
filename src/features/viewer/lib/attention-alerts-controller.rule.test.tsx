@@ -14,6 +14,7 @@ import {
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
+import { osFake as os, resetOsFake, setFocused, titles } from "@/test/attention-os-fake";
 
 /**
  * The one rule for OS notifications: a notification fires only for needs-you mail
@@ -21,30 +22,12 @@ import type { AgentSessionRow } from "@/tauri/commands";
  * person opened. Real stores → the controller → a faked notification plugin.
  */
 
-const os = vi.hoisted(() => ({
-  sendNotification: vi.fn(),
-  focusCb: null as null | ((e: { payload: boolean }) => void),
-}));
-
-vi.mock("@tauri-apps/plugin-notification", () => ({
-  isPermissionGranted: () => Promise.resolve(true),
-  requestPermission: () => Promise.resolve("granted"),
-  sendNotification: os.sendNotification,
-}));
-
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({
-    isFocused: () => Promise.resolve(true),
-    onFocusChanged: (cb: (e: { payload: boolean }) => void) => {
-      os.focusCb = cb;
-      return Promise.resolve(() => {});
-    },
-    setBadgeCount: () => Promise.resolve(),
-    unminimize: () => Promise.resolve(),
-    show: () => Promise.resolve(),
-    setFocus: () => Promise.resolve(),
-  }),
-}));
+vi.mock("@tauri-apps/plugin-notification", async () =>
+  (await import("@/test/attention-os-fake")).notificationPluginMock(),
+);
+vi.mock("@tauri-apps/api/window", async () =>
+  (await import("@/test/attention-os-fake")).windowMock(),
+);
 
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -55,8 +38,15 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   killPty: vi.fn().mockResolvedValue(undefined),
 }));
 
-const { startAttentionAlerts, reportNeedsYouMail, setNeedsYouMailUnread, BURST_MS, COOLDOWN_MS } =
-  await import("./attention-alerts-controller");
+const {
+  startAttentionAlerts,
+  reportNeedsYouMail,
+  setNeedsYouMailUnread,
+  BURST_MS,
+  COOLDOWN_MS,
+  HOLD_MS,
+  isPersonOpenedSession,
+} = await import("./attention-alerts-controller");
 const { resetOsAttentionForTests } = await import("./os-attention");
 const { useAgentListProjectionStore } = await import("@/features/viewer/lib/agent-list-projection");
 
@@ -97,15 +87,12 @@ const hook = (sid: string, event: "UserPromptSubmit" | "Stop" | "StopFailure") =
     signal: { kind: "claude-hook", event },
   });
 const settle = () => vi.advanceTimersByTimeAsync(0);
-const setFocused = (f: boolean) => os.focusCb?.({ payload: f });
-const titles = () => os.sendNotification.mock.calls.map((c) => (c[0] as { title: string }).title);
 
 let stop: () => void = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  os.sendNotification.mockReset();
-  os.focusCb = null;
+  resetOsFake();
   resetOsAttentionForTests();
   useOrgStore.setState({ activeOrgSlug: "acme", activeTeamName: "default" });
   useViewerStore.setState({
@@ -188,6 +175,19 @@ describe("an agent finishing a turn or going idle interrupts no one", () => {
     setStatus("sid-c", undefined); // the wire's idle clears the stored status
     await settle();
     await noAlert();
+  });
+});
+
+describe("isPersonOpenedSession: whose permission prompt may notify", () => {
+  it.each<[string, Partial<AgentSessionRow>, boolean]>([
+    ["opened from the app", { launcher: "codesense" }, true],
+    ["launched from a dashboard", { launcher: "dashboards/home.html" }, true],
+    ["started by hand in a tab", { launcher: null }, true],
+    ["launched by an agent", { launchedBy: "lead-1" }, false],
+    ["dispatched by a reactor", { provenance: { runId: "r1", storyId: "DEMO-63" } }, false],
+    ["running in the background", { backgrounded: true }, false],
+  ])("a session %s: %s", (_label, over, expected) => {
+    expect(isPersonOpenedSession(row("sid-c", over))).toBe(expected);
   });
 });
 
@@ -332,11 +332,93 @@ describe("OS notifications follow the one rule", () => {
       expect(os.sendNotification).not.toHaveBeenCalled();
       setRoster(row("sid-a"), landed);
       await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
-      useViewerStore.setState({
-        aiStatusBySession: { ...useViewerStore.getState().aiStatusBySession },
-      });
-      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
       expect(titles()).toEqual(expected);
+    });
+
+    it("the roster's first load re-checks it: a person-opened row notifies once", async () => {
+      await startAway();
+      setStatus("sid-c", "needs-permission");
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      expect(os.sendNotification).not.toHaveBeenCalled();
+      setRoster(row("sid-c"));
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      expect(titles()).toEqual(["W2 · Tab c needs your permission"]);
+    });
+
+    it("a held prompt does not hold back an Ask in the same batch", async () => {
+      setRoster(row("sid-a"));
+      await startAway();
+      setStatus("sid-c", "needs-permission");
+      useManagedSessionStore
+        .getState()
+        .addPendingAsk({ correlationId: "ask-user-1", sessionId: "sid-a", question: "Ship?" });
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      expect(titles()).toEqual(["W1 · Tab a has a question for you"]);
+      setRoster(row("sid-a"), row("sid-c"));
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      expect(titles()).toEqual([
+        "W1 · Tab a has a question for you",
+        "W2 · Tab c needs your permission",
+      ]);
+    });
+
+    it("a row that lands after the hold has run out: nothing", async () => {
+      setRoster(row("sid-a"));
+      await startAway();
+      setStatus("sid-c", "needs-permission");
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      await vi.advanceTimersByTimeAsync(HOLD_MS);
+      // Any store change flushes again; the held entry has waited too long.
+      setRoster(row("sid-a", { displayName: "A" }));
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      setRoster(row("sid-a"), row("sid-c"));
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      expect(os.sendNotification).not.toHaveBeenCalled();
+    });
+
+    it("notifies with the tab's name as it is when the row lands, not as it was", async () => {
+      await startAway();
+      setStatus("sid-c", "needs-permission");
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      useViewerStore.getState().renameTerminalTab(TEAM, "sid-c", "Renamed", "w2");
+      await settle();
+      setRoster(row("sid-c"));
+      await vi.advanceTimersByTimeAsync(BURST_MS + COOLDOWN_MS);
+      expect(titles()).toEqual(["W2 · Renamed needs your permission"]);
+    });
+  });
+
+  describe("a title never shows a raw workspace id", () => {
+    const RAW = /cw_[0-9a-f]/;
+    const CW = "cw_0a1b2c3d-0000-4000-8000-000000000001";
+
+    it("a tab in an unnamed context workspace is in 'Workspace'", async () => {
+      useViewerStore.setState({
+        workspaces: {
+          [TEAM]: [ws("w1"), { id: CW, kind: "context", cwd: "/home/me/code", status: "ready" }],
+        },
+      });
+      seedTerminalTabs(TEAM, CW, [{ session: "sid-x", name: "Tab x" }], { active: "sid-x" });
+      setRoster(row("sid-x"));
+      await startAway();
+      setStatus("sid-x", "needs-permission");
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      expect(titles()).toEqual(["Workspace · Tab x needs your permission"]);
+      expect(titles()[0]).not.toMatch(RAW);
+    });
+
+    it.each<[string, Partial<AgentSessionRow>, string]>([
+      ["named by a raw id: its handle", { displayName: CW, handle: "reviewer" }, "reviewer"],
+      ["named by nothing but a raw id: 'An agent'", { displayName: CW, handle: CW }, "An agent"],
+    ])("an agent with no tab, %s", async (_label, over, name) => {
+      setRoster(row("sid-r", over));
+      await startAway();
+      useManagedSessionStore
+        .getState()
+        .addPendingAsk({ correlationId: "ask-user-1", sessionId: "sid-r", question: "Ship?" });
+      await vi.advanceTimersByTimeAsync(BURST_MS);
+      expect(titles()).toEqual([`${name} has a question for you`]);
+      expect(titles()[0]).not.toMatch(RAW);
     });
   });
 

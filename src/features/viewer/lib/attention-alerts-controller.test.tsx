@@ -26,6 +26,7 @@ import { useTileTabActions } from "../components/workspace-terminal-panels";
 import { switchContext } from "./context-switch";
 import { focusTileKey } from "./focus-indicator";
 import { TILE_QUESTION_ATTR, TILE_QUESTION_ASK_ATTR } from "./tile-question-focus";
+import { osFake as os, resetOsFake, setFocused, titles } from "@/test/attention-os-fake";
 
 /**
  * The seam: real stores → the controller → the OS boundary, and the return →
@@ -35,40 +36,12 @@ import { TILE_QUESTION_ATTR, TILE_QUESTION_ASK_ATTR } from "./tile-question-focu
  * notify at all is pinned by `attention-alerts-controller.rule.test.tsx`.
  */
 
-const os = vi.hoisted(() => ({
-  isPermissionGranted: vi.fn(),
-  requestPermission: vi.fn(),
-  sendNotification: vi.fn(),
-  setBadgeCount: vi.fn(),
-  setFocus: vi.fn(),
-  focusCb: null as null | ((e: { payload: boolean }) => void),
-}));
-
-vi.mock("@tauri-apps/plugin-notification", () => ({
-  isPermissionGranted: os.isPermissionGranted,
-  requestPermission: os.requestPermission,
-  sendNotification: os.sendNotification,
-}));
-
-vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: () => ({
-    isFocused: () => Promise.resolve(true),
-    onFocusChanged: (cb: (e: { payload: boolean }) => void) => {
-      os.focusCb = cb;
-      return Promise.resolve(() => {});
-    },
-    setBadgeCount: (n?: number) => {
-      os.setBadgeCount(n);
-      return Promise.resolve();
-    },
-    unminimize: () => Promise.resolve(),
-    show: () => Promise.resolve(),
-    setFocus: () => {
-      os.setFocus();
-      return Promise.resolve();
-    },
-  }),
-}));
+vi.mock("@tauri-apps/plugin-notification", async () =>
+  (await import("@/test/attention-os-fake")).notificationPluginMock(),
+);
+vi.mock("@tauri-apps/api/window", async () =>
+  (await import("@/test/attention-os-fake")).windowMock(),
+);
 
 const shown = vi.hoisted(() => ({
   showAgent: vi.fn(
@@ -91,6 +64,8 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
 const {
   startAttentionAlerts,
   routeToAttention,
+  reportNeedsYouMail,
+  setNeedsYouMailUnread,
   BURST_MS,
   COOLDOWN_MS,
   LAND_WINDOW_MS,
@@ -208,10 +183,8 @@ const crash = (sid: string) => {
   useAgentStateStore.getState().recordPtyExit(sid, { code: 139, signal: null, requested: false });
 };
 
-const setFocused = (f: boolean) => os.focusCb?.({ payload: f });
 const settle = () => vi.advanceTimersByTimeAsync(0);
 const lastBadge = () => os.setBadgeCount.mock.calls.at(-1)?.[0];
-const titles = () => os.sendNotification.mock.calls.map((c) => (c[0] as { title: string }).title);
 const view = () => {
   const v = useViewerStore.getState();
   const wsId = v.activeWorkspace[TEAM];
@@ -222,12 +195,7 @@ let stop: () => void = () => {};
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-  os.isPermissionGranted.mockReset().mockResolvedValue(true);
-  os.requestPermission.mockReset().mockResolvedValue("granted");
-  os.sendNotification.mockReset();
-  os.setBadgeCount.mockReset();
-  os.setFocus.mockReset();
-  os.focusCb = null;
+  resetOsFake();
   shown.showAgent.mockClear();
   resetOsAttentionForTests();
   seed();
@@ -598,6 +566,38 @@ describe("the return after a notification", () => {
       await eventually(() => expect(document.activeElement).toBe(frame));
       expect(view()).toEqual({ ws: "w2", tab: "sid-c" });
       expect(os.setFocus).toHaveBeenCalled();
+    });
+
+    it("a message and a permission prompt in one notification: lands on the prompt", async () => {
+      const { frame } = mountTile("w2");
+      const openThread = vi.fn();
+      await notifyThenReturn(() => {
+        setNeedsYouMailUnread(["m1"]);
+        reportNeedsYouMail(
+          [{ id: "m1", from: "Lead", summary: "Pick", open: openThread }],
+          vi.fn(),
+        );
+        setStatus("sid-c", "needs-permission");
+      });
+      expect(titles()).toEqual(["2 items need you"]);
+      await passGrace();
+      await eventually(() => expect(document.activeElement).toBe(frame));
+      expect(view()).toEqual({ ws: "w2", tab: "sid-c" });
+      expect(openThread).not.toHaveBeenCalled();
+    });
+
+    it("a message: brings the window forward, then opens its thread", async () => {
+      const order: string[] = [];
+      os.setFocus.mockImplementation(() => order.push("raise"));
+      await notifyThenReturn(() => {
+        setNeedsYouMailUnread(["m1"]);
+        reportNeedsYouMail(
+          [{ id: "m1", from: "Lead", summary: "Pick", open: () => order.push("open") }],
+          vi.fn(),
+        );
+      });
+      await passGrace();
+      await eventually(() => expect(order).toEqual(["raise", "open"]));
     });
 
     it("⌘-Tab back while typing: the keys and Enter reach no agent", async () => {

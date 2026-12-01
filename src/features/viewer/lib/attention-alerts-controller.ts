@@ -21,13 +21,9 @@ import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-pr
 import { cliHostRoot } from "./cli-host";
 import { focusTileKey, FOCUS_TILE_ATTR } from "./focus-indicator";
 import { focusTileFrame, focusTileQuestionBanner } from "@/features/viewer/lib/tile-question-focus";
-import { labelSessionsNeedingYou } from "@/features/weft/hooks/use-sessions-needing-you";
+import { labelSessionsNeedingYou, safeLabel } from "@/features/weft/hooks/use-sessions-needing-you";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
-import {
-  isSessionSeen,
-  type SeenSources,
-  useAgentStateStore,
-} from "@/shared/stores/agent-state-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useManagedSessionStore } from "@/shared/stores/use-managed-session-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
@@ -63,11 +59,11 @@ import { type OsAttention, tauriOsAttention } from "./os-attention";
  *
  * The rule. Only three things notify: needs-you mail to the person (while
  * `needsYouMailNotifications` is on), an Ask from any session, and a permission
- * prompt in a session the person opened (its roster row has no `launchedBy`, no
- * `provenance` and is not backgrounded). A permission prompt whose roster row
- * has not landed is held for the next flush. Everything else (a crash, an
- * error, a block, a finished or idle agent) stays in the app. A denied entry
- * never uses up the cooldown.
+ * prompt in a session the person opened ({@link isPersonOpenedSession}). A
+ * permission prompt whose roster row has not landed is held for the next flush,
+ * for at most `holdMs`. Everything else (a crash, an error, a block, a finished
+ * or idle agent) stays in the app and never enters a batch. The master switch,
+ * `osNotifications`, gates all three. A denied entry never uses up the cooldown.
  *
  * Landing. The desktop notification plugin reports no click, but clicking a
  * notification activates the app. So the return lands the user on the
@@ -75,15 +71,14 @@ import { type OsAttention, tauriOsAttention } from "./os-attention";
  * `landWindowMs` of the notification being posted, no pointer went down in the
  * window around the focus (a click into the app is the user choosing where to
  * go), and no dialog, palette, popover or menu is open. Any other return moves
- * nothing. A landing never puts keyboard focus in a terminal or on an answer: it
+ * nothing. A landing brings the window forward, and never puts keyboard focus in a terminal or on an answer: it
  * selects the tab — switching team or restoring a Hidden tab if needed — and
  * parks focus on its tile frame (a question's banner container, for a
  * question), so keys typed on the way back reach no agent. An agent with no tab
  * is shown the way the Agents pane shows it (adopted into a tab, or its run
  * output), else the Agents pane opens. Mail opens its Inbox thread.
  *
- * Which sessions need you is the shared needs-you list (seen rule applied: a
- * crash or failure the user has seen drops out), plus every live agent on the
+ * Which sessions need you is the shared needs-you list, plus every live agent on the
  * roster that needs you but has no tab in the layout (an agent on another
  * machine, a closed workspace), each session once. Both read the agents' own
  * `signal_done` outcomes, as the Agents pane does.
@@ -94,14 +89,20 @@ export const COOLDOWN_MS = 10_000;
 export const RENOTIFY_FLOOR_MS = 60_000;
 export const LAND_WINDOW_MS = 8_000;
 export const POINTER_GRACE_MS = 150;
+/** How long a permission prompt waits for its roster row before it is dropped. */
+export const HOLD_MS = 30_000;
 export interface AttentionAlertsOptions {
   os?: OsAttention;
   burstMs?: number;
   cooldownMs?: number;
   renotifyFloorMs?: number;
   landWindowMs?: number;
+  holdMs?: number;
   now?: () => number;
 }
+
+/** The session states the rule can let through; no other state is batched. */
+const NOTIFYING: ReadonlySet<NeedsYouKind> = new Set(["question", "permission"]);
 
 function activeTeamKey(): string | null {
   const { activeOrgSlug, activeTeamName } = useOrgStore.getState();
@@ -207,14 +208,7 @@ export async function routeToAttention(
 }
 
 /** A needs-you message to the person, as the Inbox notifier reports it. */
-export interface NeedsYouMailRow {
-  /** The message, named across teams. */
-  id: string;
-  from: string;
-  summary: string;
-  /** Open this message's Inbox thread. */
-  open: () => void;
-}
+export type NeedsYouMailRow = Omit<MailAlert, "kind" | "openInbox">;
 
 interface Controller {
   reportMail(rows: readonly NeedsYouMailRow[], openInbox: () => void): void;
@@ -233,7 +227,7 @@ export function reportNeedsYouMail(rows: readonly NeedsYouMailRow[], openInbox: 
 }
 
 /** The ids of the needs-you mail still unread: a message read elsewhere stops
- *  being notified or landed on. */
+ *  being notified or landed on. Set before reporting new mail. */
 export function setNeedsYouMailUnread(ids: Iterable<string>): void {
   active?.setMailUnread(ids);
 }
@@ -247,9 +241,9 @@ function withDetail<T extends NeedsYouAlert>(row: T): T {
   return asks[0] ? { ...row, detail: asks[0].question } : row;
 }
 
-/** The agent's name, from its roster row. */
+/** The agent's name, from its roster row; never a raw workspace id. */
 function agentName(row: AgentSessionRow): string {
-  return row.displayName?.trim() || formatSessionHandle(row.handle);
+  return safeLabel(row.displayName) ?? safeLabel(formatSessionHandle(row.handle)) ?? "An agent";
 }
 
 /**
@@ -259,7 +253,7 @@ function agentName(row: AgentSessionRow): string {
  * definition of needs-you as a tab ({@link selectNeedsYouKind}).
  */
 export function selectTablessAgentsNeedingYou(
-  state: NeedsYouState & { seen: SeenSources },
+  state: NeedsYouState,
   roster: readonly AgentSessionRow[] | null,
   listed: ReadonlySet<string>,
 ): AgentAlert[] {
@@ -275,7 +269,6 @@ export function selectTablessAgentsNeedingYou(
       kind,
       sessionId: sid,
       label: agentName(row),
-      seen: isSessionSeen(state.seen, sid),
       agent: row,
     });
   }
@@ -307,15 +300,22 @@ async function landOnSession(item: NeedsYouAlert, os: OsAttention): Promise<void
 }
 
 /**
- * Whether a permission prompt in this session may notify: only in a session the
- * person opened. "hold" when the roster has not loaded or the row has not landed
- * yet, so the caller asks again on the next flush.
+ * A session the person opened (from the app, a dashboard, or by hand in a tab), not
+ * one an agent launched, a reactor dispatched, or one running in the background:
+ * the only sessions whose permission prompt may notify.
+ */
+export function isPersonOpenedSession(row: AgentSessionRow): boolean {
+  return !row.launchedBy && !row.provenance && !row.backgrounded;
+}
+
+/**
+ * Whether a permission prompt in this session may notify. "hold" when the roster has
+ * not loaded or the row has not landed yet, so the caller asks again on the next flush.
  */
 function permissionVerdict(sessionId: string): "notify" | "deny" | "hold" {
-  const roster = useAgentListProjectionStore.getState().sessions;
-  const row = roster?.find((r) => r.sessionId === sessionId);
+  const row = rosterRowOf(sessionId);
   if (!row) return "hold";
-  return row.launchedBy || row.provenance || row.backgrounded ? "deny" : "notify";
+  return isPersonOpenedSession(row) ? "notify" : "deny";
 }
 
 /** Start driving the badge and notifications. Returns the stop function. */
@@ -325,6 +325,7 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
   const cooldownMs = options.cooldownMs ?? COOLDOWN_MS;
   const floorMs = options.renotifyFloorMs ?? RENOTIFY_FLOOR_MS;
   const landWindowMs = options.landWindowMs ?? LAND_WINDOW_MS;
+  const holdMs = options.holdMs ?? HOLD_MS;
   const now = options.now ?? Date.now;
 
   let focused = true;
@@ -333,6 +334,8 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
   let current: NeedsYouAlert[] = [];
   let badge = -1;
   const batch = new Map<string, AlertItem>();
+  /** When each held entry was first held. */
+  const heldSince = new Map<string, number>();
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
   let lastFiredAt = -Infinity;
   /** When each entry last notified; cleared once the user is back. */
@@ -362,7 +365,7 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
     return "deny";
   };
 
-  /** Still a valid landing target (a crash the user has seen still is). */
+  /** Still a valid landing target: the message is unread, the session still in that state. */
   const isLive = (item: AlertItem) => {
     if (item.kind === "mail") return mailUnread.has(item.id);
     return selectNeedsYouKind(getNeedsYouState(), item.sessionId) === item.kind;
@@ -376,6 +379,7 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
 
   const clearBatch = () => {
     batch.clear();
+    heldSince.clear();
     if (flushTimer !== null) clearTimeout(flushTimer);
     flushTimer = null;
   };
@@ -388,26 +392,35 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
   const flush = async () => {
     flushTimer = null;
     if (focused) {
-      batch.clear();
+      clearBatch();
       return;
     }
     // The rule runs before the cooldown: a denied entry is dropped without
-    // spending it, and a held one stays in the batch for the next flush.
+    // spending it, and a held one stays in the batch for the next flush (until
+    // it has waited `holdMs`).
+    const at = now();
     const items: AlertItem[] = [];
     for (const [key, item] of batch) {
-      const v = enabled() && isLive(item) ? verdict(item) : "deny";
-      if (v === "hold") continue;
+      let v = enabled() && isLive(item) ? verdict(item) : "deny";
+      if (v === "hold") {
+        const since = heldSince.get(key) ?? at;
+        heldSince.set(key, since);
+        if (at - since < holdMs) continue;
+        v = "deny";
+      }
       batch.delete(key);
-      if (v === "notify") items.push(item);
+      heldSince.delete(key);
+      // Named as it is now: a tab may have been renamed or moved while it waited.
+      if (v === "notify") items.push(item.kind === "mail" ? item : (latest(key) ?? item));
     }
     if (items.length === 0) return;
-    const at = now();
     lastFiredAt = at;
     for (const item of items) notifiedAt.set(entryKey(item), at);
     const { title, body } = composeNotification(items);
     const shown = await os.notify(title, body, withSound() ? { sound: true } : undefined);
     if (!shown || stopped || focused) return;
-    const lead = items[0];
+    // A session waiting on a prompt comes before a message, which keeps.
+    const lead = items.find((i) => i.kind !== "mail") ?? items[0];
     const mail = items.filter((i) => i.kind === "mail").length;
     posted = {
       item: lead.kind === "mail" && mail > 1 ? { ...lead, open: lead.openInbox } : lead,
@@ -421,13 +434,13 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
     flushTimer = setTimeout(() => void flush(), delay);
   };
 
-  const land = (item: AlertItem) => {
-    if (item.kind === "mail") {
-      item.open();
-      return;
-    }
-    void landOnSession(item, os);
+  const land = async (item: AlertItem) => {
+    if (item.kind !== "mail") return landOnSession(item, os);
+    await os.bringWindowForward();
+    item.open();
   };
+
+  const latest = (key: string) => current.find((c) => entryKey(c) === key);
 
   // Every input the evaluation reads: when none moved (the viewer store changes
   // for many unrelated reasons), there is nothing to do.
@@ -485,13 +498,12 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
       rosterLoaded = true;
       for (const a of tabless) known.add(entryKey(a));
     }
-    const plan = planAlerts(known, current, {
-      enabled: enabled(),
-      recentlyNotified: recentlyNotified(),
-    });
+    const plan = planAlerts(known, current, recentlyNotified());
     known = plan.known;
     // Focused, nothing fires: the app already shows what needs you.
-    if (!focused) for (const item of plan.fresh) batch.set(entryKey(item), item);
+    if (!focused) {
+      for (const item of plan.fresh) if (NOTIFYING.has(item.kind)) batch.set(entryKey(item), item);
+    }
     if (batch.size > 0) scheduleFlush();
   };
 
@@ -521,7 +533,7 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
           landTimer = null;
           if (stopped || !focused || !isLive(returned.item)) return;
           const clickedIn = pointerDownAt >= focusAt - POINTER_GRACE_MS;
-          if (!clickedIn && !isOverlayOpen()) land(returned.item);
+          if (!clickedIn && !isOverlayOpen()) void land(returned.item);
         }, POINTER_GRACE_MS);
       }
     }
@@ -537,10 +549,9 @@ export function startAttentionAlerts(options: AttentionAlertsOptions = {}): () =
 
   const controller: Controller = {
     reportMail(rows, openInbox) {
-      if (stopped || focused || !enabled()) return;
+      if (stopped || focused) return;
       const recent = recentlyNotified();
       for (const row of rows) {
-        mailUnread.add(row.id);
         const item: MailAlert = { kind: "mail", ...row, openInbox };
         if (!recent.has(entryKey(item))) batch.set(entryKey(item), item);
       }

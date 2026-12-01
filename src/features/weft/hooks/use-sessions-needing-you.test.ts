@@ -8,7 +8,6 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 import { useSessionsNeedingYou, waitingReason, workspaceLabel } from "./use-sessions-needing-you";
-import { composeNotification } from "@/features/viewer/lib/attention-alerts";
 import type { Workspace } from "@/shared/stores/viewer-store";
 
 installTerminalLayoutHarness();
@@ -72,44 +71,38 @@ describe("Weft's needs-you list reads the one definition", () => {
   });
 });
 
-describe("workspaceLabel never shows a context workspace's raw id", () => {
+describe("workspaceLabel never shows a raw workspace id", () => {
   const RAW = /cw_[0-9a-f]/;
+  const ID = "cw_3f2a9c1e-0b1d-4c2e-9f00-1234567890ab";
   const context = (over: Partial<Workspace> = {}): Workspace => ({
-    id: "cw_3f2a9c1e-0b1d-4c2e-9f00-1234567890ab",
+    id: ID,
     kind: "context",
     cwd: "/home/me/code",
     status: "ready",
     ...over,
   });
-
-  it.each<[string, Workspace | undefined, string, string]>([
-    [
-      "a named context workspace: its name",
-      context({ contextWorktreeName: "notes" }),
-      context().id,
-      "notes",
-    ],
-    ["an unnamed context workspace: Workspace", context(), context().id, "Workspace"],
-    ["an unknown workspace with a cw_ id: Workspace", undefined, context().id, "Workspace"],
-  ])("%s", (_label, ws, id, expected) => {
-    expect(workspaceLabel(ws, id)).toBe(expected);
-    expect(workspaceLabel(ws, id)).not.toMatch(RAW);
+  const story = (over: Partial<Workspace> = {}): Workspace => ({
+    id: ID,
+    kind: "story",
+    cwd: "/home/me/code",
+    status: "ready",
+    ...over,
   });
 
-  it("a notification title for a tab in an unnamed context workspace", () => {
-    const { title } = composeNotification([
-      {
-        sessionId: "sid-a",
-        teamKey: "acme:default",
-        workspaceId: context().id,
-        tabId: "a",
-        hidden: false,
-        kind: "permission",
-        label: workspaceLabel(context(), context().id),
-        tabName: "Tab a",
-      },
-    ]);
-    expect(title).toBe("Workspace · Tab a needs your permission");
-    expect(title).not.toMatch(RAW);
+  it.each<[string, Workspace | undefined, string]>([
+    ["a named context workspace: its name", context({ contextWorktreeName: "notes" }), "notes"],
+    ["an unnamed context workspace: Workspace", context(), "Workspace"],
+    [
+      "a context workspace named by its id: Workspace",
+      context({ contextWorktreeName: ID }),
+      "Workspace",
+    ],
+    ["a workspace no longer open: Workspace", undefined, "Workspace"],
+    ["a story workspace: its story id", story({ storyId: "DEMO-63" }), "DEMO-63"],
+    ["a story workspace with only a title: its title", story({ storyTitle: "Fix it" }), "Fix it"],
+    ["a story workspace with a cw_ id and no story name: Workspace", story(), "Workspace"],
+  ])("%s", (_label, ws, expected) => {
+    expect(workspaceLabel(ws)).toBe(expected);
+    expect(workspaceLabel(ws)).not.toMatch(RAW);
   });
 });

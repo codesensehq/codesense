@@ -31,58 +31,36 @@ const mail = (id: string, from = "Lead", summary = `message ${id}`): MailAlert =
   openInbox: () => {},
 });
 
-describe("planAlerts — state entry × setting × re-notify floor", () => {
+describe("planAlerts — state entry × re-notify floor", () => {
   const A = item("a");
   const known = (...xs: AlertItem[]) => new Set(xs.map(entryKey));
 
-  it.each<[string, Set<string>, TerminalAlert[], boolean, Set<string>, string[]]>([
-    ["new entry, on → fresh", known(), [A], true, new Set(), ["sid-a:permission"]],
-    ["new entry, setting off → absorbed", known(), [A], false, new Set(), []],
-    ["same entry again (a status tick) → nothing", known(A), [A], true, new Set(), []],
-    [
-      "re-entry notified too recently (a flapping tab) → absorbed",
-      known(),
-      [A],
-      true,
-      known(A),
-      [],
-    ],
+  it.each<[string, Set<string>, TerminalAlert[], Set<string>, string[]]>([
+    ["new entry → fresh", known(), [A], new Set(), ["sid-a:permission"]],
+    ["same entry again (a status tick) → nothing", known(A), [A], new Set(), []],
+    ["re-entry notified too recently (a flapping tab) → absorbed", known(), [A], known(A), []],
     [
       "same tab, different state → a new entry",
       known(A),
       [item("a", "question")],
-      true,
       new Set(),
       ["sid-a:question"],
     ],
-  ])("%s", (_label, k, items, enabled, recentlyNotified, fresh) => {
-    const out = planAlerts(k, items, { enabled, recentlyNotified });
+  ])("%s", (_label, k, items, recentlyNotified, fresh) => {
+    const out = planAlerts(k, items, recentlyNotified);
     expect(out.fresh.map(entryKey)).toEqual(fresh);
     expect([...out.known]).toEqual(items.map(entryKey));
   });
 
   it("an entry that resolves is forgotten, so re-entering it is considered again", () => {
-    const left = planAlerts(known(A), [], { enabled: true });
+    const left = planAlerts(known(A), []);
     expect(left.known.size).toBe(0);
-    const back = planAlerts(left.known, [A], { enabled: true });
+    const back = planAlerts(left.known, [A]);
     expect(back.fresh).toEqual([A]);
   });
 });
 
 describe("composeNotification", () => {
-  it("describes a self-reported block without requesting an answer or approval", () => {
-    expect(composeNotification([item("a", "blocked")])).toEqual({
-      title: "SW-1 · Tab a is blocked",
-      body: "The agent is blocked.",
-    });
-    expect(
-      composeNotification([{ ...item("a", "blocked"), detail: "Missing credentials" }]),
-    ).toEqual({
-      title: "SW-1 · Tab a is blocked",
-      body: "Blocked: Missing credentials",
-    });
-  });
-
   it("one tab: where, and the state in words", () => {
     expect(composeNotification([item("a")])).toEqual({
       title: "SW-1 · Tab a needs your permission",
@@ -92,28 +70,13 @@ describe("composeNotification", () => {
       title: "SW-1 · Tab a has a question for you",
       body: "“Merge now?”",
     });
-    expect(composeNotification([{ ...item("a", "crashed"), detail: "exit code 139" }])).toEqual({
-      title: "SW-1 · Tab a crashed",
-      body: "The agent crashed (exit code 139).",
-    });
+    expect(composeNotification([item("a", "question")]).body).toBe(
+      "The agent is waiting for your answer.",
+    );
     expect(composeNotification([mail("1", "Planner", "Review the plan")])).toEqual({
       title: "Planner",
       body: "Review the plan",
     });
-  });
-
-  it("an error says the agent hit one, with its reason — never an approval", () => {
-    expect(composeNotification([item("a", "failed")])).toEqual({
-      title: "SW-1 · Tab a hit an error",
-      body: "The agent stopped on an error.",
-    });
-    expect(composeNotification([{ ...item("a", "failed"), detail: "API error" }])).toEqual({
-      title: "SW-1 · Tab a hit an error",
-      body: "The agent stopped on an error: API error",
-    });
-    expect(composeNotification([item("a", "question")]).body).toBe(
-      "The agent is waiting for your answer.",
-    );
   });
 
   it("truncates a long question to about 80 characters", () => {
@@ -127,7 +90,7 @@ describe("composeNotification", () => {
     const out = composeNotification([
       item("a"),
       item("b", "question"),
-      item("c", "crashed"),
+      item("c", "question"),
       item("d"),
     ]);
     expect(out).toEqual({
@@ -135,7 +98,7 @@ describe("composeNotification", () => {
       body: [
         "SW-1 · Tab a needs your permission",
         "SW-1 · Tab b has a question for you",
-        "SW-1 · Tab c crashed",
+        "SW-1 · Tab c has a question for you",
         "+1 more",
       ].join("\n"),
     });
@@ -185,6 +148,17 @@ describe("needs-you mail", () => {
       title: "Lead",
       body: "Pick a plan",
     });
+  });
+
+  it("one message's body is clipped like a summary line, and never empty", () => {
+    expect(composeNotification([mail("1", "Lead", "y".repeat(200))]).body).toBe(
+      `${"y".repeat(79)}…`,
+    );
+    expect(composeNotification([mail("1", "Lead", "  ")])).toEqual({
+      title: "Lead",
+      body: "Sent you a message",
+    });
+    expect(alertLine(mail("1", "Lead", ""))).toBe("Lead: Sent you a message");
   });
 
   it("a burst of messages is one notification: N messages need you", () => {
