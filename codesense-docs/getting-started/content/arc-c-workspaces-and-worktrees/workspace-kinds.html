@@ -261,10 +261,10 @@
           is never ended silently.
         </p>
         <p>
-          A close that can't go ahead touches nothing and says why. In the header, while the agent
-          list hasn't loaded it reads "The agent list hasn't loaded yet, so nothing was closed.
-          Try again." If an agent won't end it reads "Couldn't end ‹agent›; the workspace stays
-          open.", and the workspace stays as it was. Over MCP, <code>close_workspace</code> refuses
+          A close that can't go ahead leaves the workspace's tiles and arrangement as they were
+          and says why. In the header, while the agent list hasn't loaded it reads "The agent list
+          hasn't loaded yet, so nothing was closed. Try again." If an agent won't end it reads
+          "Couldn't end ‹agent›; the workspace stays open."; agents that already ended stay ended. Over MCP, <code>close_workspace</code> refuses
           with <code>reason: "sessionListUnread"</code> when it can't read the session list, unless
           you pass <code>confirm: true</code> or <code>keepSessions: true</code>.
         </p>
