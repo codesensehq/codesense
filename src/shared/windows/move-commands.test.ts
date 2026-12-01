@@ -17,6 +17,11 @@ vi.mock("@/tauri/commands", () => ({
   getTilesEnabled: vi.fn(async () => h.tiles),
   windowMoveItem: vi.fn(),
   windowFocusOwner: vi.fn(),
+  windowOpenInMain: vi.fn(async () => undefined),
+  windowTeamContentRoot: vi.fn(async (team: string) => {
+    if (team !== "acme:docs") throw new Error("unknown_team");
+    return "/home/me/work/acme/docs/content";
+  }),
 }));
 vi.mock("@/shared/lib/current-window", () => ({
   isMainWindow: () => h.main,
@@ -26,7 +31,12 @@ vi.mock("sonner", () => ({ toast: { error: vi.fn() } }));
 
 import { toast } from "sonner";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
-import { windowFocusOwner, windowMoveItem } from "@/tauri/commands";
+import {
+  windowFocusOwner,
+  windowMoveItem,
+  windowOpenInMain,
+  windowTeamContentRoot,
+} from "@/tauri/commands";
 
 import type { ItemKey } from "./item-key";
 import {
@@ -36,6 +46,7 @@ import {
   moveItemTo,
   moveItemToMain,
   moveItemToNewWindow,
+  openInMain,
   resetMoveCommandsForTests,
   type CanMoveResult,
 } from "./move-commands";
@@ -311,5 +322,52 @@ describe("refusals", () => {
     moveItem.mockRejectedValue(new Error("ipc down"));
     expect(await moveItemToNewWindow(tab)).toBeNull();
     expect(toastError).toHaveBeenCalledExactlyOnceWith("Couldn’t move mockups.html");
+  });
+});
+
+describe("openInMain", () => {
+  const ROOT = "/home/me/work/acme/docs/content";
+  const openMain = vi.mocked(windowOpenInMain);
+
+  it("sends the path relative to the team's content root, with the options", async () => {
+    await openInMain({
+      team: "acme:docs",
+      path: `${ROOT}/plans/a.html`,
+      openInNewTab: true,
+      hash: "#plan",
+    });
+    expect(openMain).toHaveBeenCalledExactlyOnceWith({
+      team: "acme:docs",
+      path: "plans/a.html",
+      openInNewTab: true,
+      hash: "#plan",
+    });
+    expect(toastError).not.toHaveBeenCalled();
+  });
+
+  it("asks for a team's root once", async () => {
+    await openInMain({ team: "acme:docs", path: `${ROOT}/a.md` });
+    await openInMain({ team: "acme:docs", path: `${ROOT}/b.md` });
+    expect(windowTeamContentRoot).toHaveBeenCalledOnce();
+  });
+
+  it("a team this app doesn't know shows the toast and sends nothing", async () => {
+    await openInMain({ team: "acme:gone", path: "/elsewhere/a.md" });
+    expect(openMain).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith(
+      "Couldn’t open a.md: that team isn’t available",
+    );
+  });
+
+  it("a path outside the team's content root shows the toast and sends nothing", async () => {
+    await openInMain({ team: "acme:docs", path: "/home/me/work/acme/other/content/a.md" });
+    expect(openMain).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Couldn’t open a.md");
+  });
+
+  it("a refused open shows the toast", async () => {
+    openMain.mockRejectedValueOnce("bad_path");
+    await openInMain({ team: "acme:docs", path: `${ROOT}/a.md` });
+    expect(toastError).toHaveBeenCalledExactlyOnceWith("Couldn’t open a.md");
   });
 });

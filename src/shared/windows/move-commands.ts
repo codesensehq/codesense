@@ -18,14 +18,19 @@
  *
  * A tab's refusal reads "Couldn’t move ‹name›: ‹reason›" (`TAB_REASONS`), or "Couldn’t move
  * ‹name›" for a reason with no row; a tile's and a group's keep the texts below.
+ *
+ * `openInMain` is a satellite's open: a satellite holds one item, so a file it opens goes to
+ * `main` through `window_open_in_main`, which is sent the path relative to the team's content
+ * root (`main` shows itself and opens it).
  */
 import { toast } from "sonner";
 
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
+import { relative } from "@/shared/lib/path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { windowMoveItem } from "@/tauri/commands";
+import { windowMoveItem, windowOpenInMain, windowTeamContentRoot } from "@/tauri/commands";
 
-import { itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { itemKeyForTab, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { takeRefusalShown } from "./shown-refusals";
 import { MOVE_ABORTED_EVENT, type MoveAborted, type MoveStart } from "./window-slice";
@@ -194,6 +199,63 @@ function listenForAborts(): Promise<unknown> {
   return abortListener;
 }
 
+const contentRoots = new Map<string, Promise<string>>();
+const knownRoots = new Map<string, string>();
+
+/** The content root of the team key `team`, asked of Rust once per team: a satellite runs
+ *  no org discovery. Rejects for a team Rust doesn't know, and asks again next time. */
+export function teamContentRoot(team: string): Promise<string> {
+  let root = contentRoots.get(team);
+  if (!root) {
+    root = windowTeamContentRoot(team);
+    contentRoots.set(team, root);
+    root.then(
+      (path) => knownRoots.set(team, path),
+      () => contentRoots.delete(team),
+    );
+  }
+  return root;
+}
+
+/** The content root `teamContentRoot` has answered for `team`, if it has. */
+export function knownTeamContentRoot(team: string): string | undefined {
+  return knownRoots.get(team);
+}
+
+export interface OpenInMainOptions {
+  /** The team key. */
+  team: string;
+  /** The file's absolute path, inside the team's content root. */
+  path: string;
+  edit?: boolean;
+  openInNewTab?: boolean;
+  hash?: string;
+}
+
+/** Opens a file in `main`, from a satellite. A refusal shows one toast. */
+export async function openInMain({ team, path, ...options }: OpenInMainOptions): Promise<void> {
+  const name = itemName(itemKeyForTab(team, { path }));
+  let root: string;
+  try {
+    root = await teamContentRoot(team);
+  } catch {
+    toast.error(`Couldn’t open ${name}: that team isn’t available`);
+    return;
+  }
+  const inside = relative(root, path);
+  if (!inside) {
+    toast.error(`Couldn’t open ${name}`);
+    return;
+  }
+  try {
+    await windowOpenInMain({ team, path: inside, ...options });
+  } catch {
+    toast.error(`Couldn’t open ${name}`);
+  }
+}
+
 export function resetMoveCommandsForTests(): void {
   abortListener = null;
+  contentRoots.clear();
+  knownRoots.clear();
 }
