@@ -29,6 +29,9 @@ const hub = vi.hoisted(() => {
 });
 vi.mock("@/features/dashboard/lib/live-hub", () => ({ liveHub: { watch: hub.watch } }));
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(true) }));
+vi.mock("@/shared/windows/listen-scoped", () => ({
+  listenScoped: () => Promise.resolve(() => {}),
+}));
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("./tile-host.test-util")).resizableMock,

@@ -32,6 +32,14 @@ A shell's or an agent's tab can be renamed in place: double-click its name, pres
 
 - **Terminal.** A shell or agent terminal moved out of its workspace, below.
 
+## When a tile's file is gone
+
+If a file moves or is deleted without CodeSense seeing it, for example in a sync, its tile keeps its place and reads "Not found" with the file's team and path. It is never closed for you. When the team holds exactly one file of the same name, the tile names it as a likely match.
+
+- **Open match** opens that file in the tile's place.
+- **Find** puts you in the file list's search.
+- **Remove** closes the tile, with Undo on the status line.
+
 ## A terminal in a tile
 
 A terminal that moves into a tile is the same terminal: the same session, the same scrollback, and the same process. It shows in that tile only: it leaves its workspace's tabs and its Hidden tabs, so it is never on screen twice. Opening it again shows the tile that has it. Closing its workspace, or minimizing it, leaves it running. Moving a workspace's only tab into a tile minimizes that workspace. One team's tile does not show another team's terminal.
