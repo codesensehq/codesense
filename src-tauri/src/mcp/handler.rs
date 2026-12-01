@@ -8812,9 +8812,13 @@ impl CodesenseHandler {
             ClosePlan::Close { target, tabs } => (target, tabs),
         };
 
+        let on_close = sessions_on_close(
+            params.keep_sessions.unwrap_or(false),
+            params.confirm.unwrap_or(false),
+        );
         // Keep the sessions: the renderer closes the workspace's tiles and keeps its
         // arrangement, and no session ends.
-        if params.keep_sessions.unwrap_or(false) {
+        if on_close == SessionsOnClose::Keep {
             if let Err(error) = self
                 .app_handle
                 .emit("mcp:workspace-close-keep", retired_workspace_event(&target))
@@ -8830,7 +8834,7 @@ impl CodesenseHandler {
         }
 
         // A working agent is never ended silently: without {confirm} it refuses the close.
-        if !params.confirm.unwrap_or(false) {
+        if on_close == SessionsOnClose::EndIfNoneWorking {
             let running = super::session_list::read_session_list(&self.app_handle, None)
                 .await
                 .map(|rows| {
@@ -12731,6 +12735,27 @@ fn busy_agents(sessions: &[&str], running: &[(&str, &str, &str)]) -> Vec<serde_j
 /// one of `sessions` is a working agent, and `sessionListUnread` when the session list
 /// could not be read, since then no one can tell whether an agent is working.
 /// `running` is each running agent's (session id, handle, name).
+/// What a planned `close_workspace` does with the workspace's sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SessionsOnClose {
+    /// {keepSessions}: no session ends, whatever {confirm} says.
+    Keep,
+    /// {confirm}: the sessions end, a working agent's too.
+    End,
+    /// Neither: the sessions end only when no agent among them is working.
+    EndIfNoneWorking,
+}
+
+fn sessions_on_close(keep_sessions: bool, confirm: bool) -> SessionsOnClose {
+    if keep_sessions {
+        SessionsOnClose::Keep
+    } else if confirm {
+        SessionsOnClose::End
+    } else {
+        SessionsOnClose::EndIfNoneWorking
+    }
+}
+
 fn busy_guard(
     running: Result<Vec<(String, String, String)>, String>,
     sessions: &[&str],
@@ -19664,7 +19689,22 @@ pub(crate) mod tests {
         let kept = body.find("return ok_json(close_kept_reply())").unwrap();
         let refused = body.find("return ok_json(refusal)").unwrap();
         assert!(kept < teardown && refused < teardown);
-        assert!(body.contains("if !params.confirm.unwrap_or(false)"));
+        assert!(body.contains("if on_close == SessionsOnClose::Keep"));
+        assert!(body.contains("if on_close == SessionsOnClose::EndIfNoneWorking"));
+    }
+
+    /// {keepSessions} wins over {confirm}; {confirm} alone ends a working agent; neither
+    /// ends the sessions only when none is working.
+    #[test]
+    fn keep_sessions_and_confirm_choose_what_the_close_does_with_its_sessions() {
+        use super::{sessions_on_close, SessionsOnClose};
+        assert_eq!(sessions_on_close(true, false), SessionsOnClose::Keep);
+        assert_eq!(sessions_on_close(true, true), SessionsOnClose::Keep);
+        assert_eq!(sessions_on_close(false, true), SessionsOnClose::End);
+        assert_eq!(
+            sessions_on_close(false, false),
+            SessionsOnClose::EndIfNoneWorking
+        );
     }
 
     #[test]
