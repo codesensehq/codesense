@@ -55,6 +55,9 @@ import { NativeSlotProvider } from "./native-slot-context";
 import { useSlotDebugTrace, type SlotRefreshTrigger } from "./slot-debug";
 import { basename } from "@/shared/lib/path";
 import { useTileHosted } from "@/shared/tiling/hosted-frame";
+import { ViewFailedBody } from "@/features/viewer/components/view-failed-body";
+import { useTileProblemsFlag } from "@/features/viewer/lib/tile-problems-flag";
+import { useViewProblem } from "@/features/viewer/lib/view-problem";
 
 type PaneFrame = {
   attempt: number;
@@ -337,6 +340,10 @@ export function SlotDashboardHost({
   // Recovery swaps in the active team's built-in Inbox, which is the right pane's; a tile's Inbox
   // page keeps its own team and falls back like any other page.
   const tileHosted = useTileHosted();
+  // A tile's dashboard, with tiles on, says it failed or stopped updating in the tile's own body.
+  const problemBodies = useTileProblemsFlag() && tileHosted;
+  const view = useViewProblem(visible);
+  const clearStale = view.reload;
   const inbox =
     slotId === "right-pane" &&
     !tileHosted &&
@@ -697,9 +704,10 @@ export function SlotDashboardHost({
   const startAttempt = useCallback(() => {
     refreshTrigger.current = "reload";
     pendingSource.current = false;
+    clearStale();
     freezeForReload();
     mountPrepared();
-  }, [freezeForReload, mountPrepared]);
+  }, [clearStale, freezeForReload, mountPrepared]);
   const onDocProblem = useCallback(
     (problem: DocProblem) => {
       if (!isCurrentAttempt(attempts)) return;
@@ -970,7 +978,12 @@ export function SlotDashboardHost({
   useEffect(() => {
     if (failedKey && shownInPlace) setSlotDisplayedBody(slotId, failedKey, shownInPlace);
   }, [slotId, failedKey, shownInPlace]);
-  const strip = failure && !showingEntryFallback && (
+  // A failed tile dashboard with nothing in its place shows the tile's failed body instead.
+  const failedBody =
+    problemBodies && failure && !retained && !showingEntryFallback && !nativeBody
+      ? failure.technical
+      : null;
+  const strip = failure && !showingEntryFallback && failedBody === null && (
     <SlotFallbackStrip
       entry={entry}
       surface={
@@ -1093,6 +1106,9 @@ export function SlotDashboardHost({
       }}
       onDocLive={onDocLive}
       onDocProblem={onDocProblem}
+      onDocStale={(since) => {
+        if (isCurrentAttempt(attempts)) view.onDocStale(since);
+      }}
       onFrameViewKey={(key) => {
         actualViewKey.current = key;
         setViewKey(key);
@@ -1133,6 +1149,23 @@ export function SlotDashboardHost({
         />
       )}
       {fallbackTarget ? createPortal(fallback, fallbackTarget) : fallback}
+      {failedBody !== null ? (
+        <div className="absolute inset-0 z-10 bg-background">
+          <ViewFailedBody
+            problem={{ kind: "failed", message: failedBody }}
+            filePath={entry.path}
+            onReload={reload}
+          />
+        </div>
+      ) : (
+        problemBodies &&
+        !failure &&
+        view.problem?.kind === "stale" && (
+          <div className="absolute inset-0 z-10 bg-background">
+            <ViewFailedBody problem={view.problem} filePath={entry.path} onReload={reload} />
+          </div>
+        )
+      )}
       <PaneStartupSurface
         title={entry.title}
         state={

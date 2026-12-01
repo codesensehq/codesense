@@ -117,6 +117,10 @@
     "what": "opens the focused story's workspace for View > Dashboard instead of its file"
   },
   {
+    "file": "src/features/viewer/lib/tile-problems-flag.ts",
+    "what": "shows a tile's problem body (a crashed or offline agent, a failed or stopped view, a gone worktree) only with tiles on"
+  },
+  {
     "file": "src/features/viewer/lib/story-workspace-app.ts",
     "what": "closes a story workspace kept by close_workspace keepSessions and keeps its arrangement"
   },

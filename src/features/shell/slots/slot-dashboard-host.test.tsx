@@ -2071,3 +2071,67 @@ it.each([
   if (moveOut) expect(document.activeElement).toBe(terminal);
   else expect(document.activeElement?.textContent).toBe("Reload");
 });
+
+const boardEntry = {
+  ...entry,
+  id: "board",
+  title: "Board",
+  surface: undefined,
+  path: "/ctx/panes/board.html",
+  panelId: "pane:acme:dev/board",
+  dashboardRef: { scope: "team" as const, org: "acme", team: "dev", id: "board" },
+};
+const boardTile = (visible = true) => (
+  <TileKeyContext.Provider value="dashboard:team:acme:dev/board">
+    <SlotDashboardHost
+      slotId="right-pane"
+      panelId="tile:dashboard:team:acme:dev/board"
+      entry={boardEntry}
+      contentRoot="/ctx"
+      visible={visible}
+      headerless
+    />
+  </TileKeyContext.Provider>
+);
+
+it("a tile's dashboard that fails shows the tile's failed body with Reload, not the strip", async () => {
+  render(boardTile());
+  await act(async () => props.current.onDocProblem({ kind: "script", message: "broken page" }));
+  expect(await screen.findByText("This view failed to load.")).toBeTruthy();
+  expect(screen.getByText("broken page")).toBeTruthy();
+  expect(screen.queryByTestId("slot-fallback-strip")).toBeNull();
+  const before = props.mounts;
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(props.mounts).toBe(before + 1);
+});
+
+it("a tile's dashboard that stops updating on screen says so after the grace, until Reload", async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
+  render(boardTile());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  act(() => props.current.onDocStale(Date.UTC(2026, 11, 1, 14, 2)));
+  expect(screen.queryByText(/^Not updating since/)).toBeNull();
+  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  expect(screen.getByText(/^Not updating since/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+  expect(screen.queryByText(/^Not updating since/)).toBeNull();
+});
+
+it("a tile's dashboard that catches up within the grace never says it stopped", async () => {
+  vi.useFakeTimers();
+  render(boardTile());
+  await act(async () => vi.advanceTimersByTimeAsync(0));
+  act(() => props.current.onDocStale(Date.now()));
+  await act(async () => vi.advanceTimersByTimeAsync(2_000));
+  act(() => props.current.onDocStale(null));
+  await act(async () => vi.advanceTimersByTimeAsync(5_000));
+  expect(screen.queryByText(/^Not updating since/)).toBeNull();
+});
+
+it("a right pane dashboard keeps its strip: the problem bodies are a tile's", async () => {
+  render(<SlotDashboardHost slotId="right-pane" entry={boardEntry} contentRoot="/ctx" visible />);
+  await act(async () => props.current.onDocProblem({ kind: "script", message: "broken page" }));
+  expect(screen.getByTestId("slot-fallback-strip")).toBeTruthy();
+  expect(screen.queryByText("This view failed to load.")).toBeNull();
+});

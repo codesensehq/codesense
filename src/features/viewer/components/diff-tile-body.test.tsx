@@ -8,6 +8,8 @@ import { TileSizeClassContext } from "@/shared/tiling/use-tile-size-class";
 import { DiffTileBody, diffNavigatorOf } from "./diff-tile-body";
 import { DiffWorktreesContext, type DiffWorktreeRow } from "./tile-tab-faces";
 
+const PLACE = { team: null };
+
 const reads = vi.hoisted(() => ({
   changeset: [] as unknown[][],
   redline: [] as unknown[][],
@@ -48,7 +50,7 @@ const KEY = "diff:context:ctx-demo";
 function body(visible = true, rows = [row], tileKey = KEY) {
   return render(
     <DiffWorktreesContext.Provider value={rows}>
-      <DiffTileBody tileKey={tileKey} context={{ visible, reportLoading: vi.fn() }} />
+      <DiffTileBody tileKey={tileKey} context={{ visible, reportLoading: vi.fn() }} place={PLACE} />
     </DiffWorktreesContext.Provider>,
   );
 }
@@ -100,7 +102,11 @@ describe("DiffTileBody's small forms", () => {
     const ui = (w: number, h: number) => (
       <TileSizeClassContext.Provider value={tileSizeClass({ width: w, height: h })}>
         <DiffWorktreesContext.Provider value={[row]}>
-          <DiffTileBody tileKey={KEY} context={{ visible: true, reportLoading: vi.fn() }} />
+          <DiffTileBody
+            tileKey={KEY}
+            context={{ visible: true, reportLoading: vi.fn() }}
+            place={PLACE}
+          />
         </DiffWorktreesContext.Provider>
       </TileSizeClassContext.Provider>
     );

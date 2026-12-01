@@ -6,7 +6,7 @@
  * A diff key's worktree id is the context worktree's id, a source worktree's folder name, or a
  * machine's story workspace id: each is a local id, which a source worktree's path is not.
  */
-import { useMemo, type ReactNode } from "react";
+import { useEffect, useMemo, type ReactNode } from "react";
 
 import {
   diffWorktreeOfRow,
@@ -20,6 +20,7 @@ import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import type { WorktreeRow } from "@/tauri/commands";
 
+import { rememberDiffStory, rememberedDiffStory } from "../lib/diff-gone";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { DiffWorktreesContext, type DiffWorktreeRow } from "./tile-tab-faces";
 
@@ -105,10 +106,15 @@ function StoryDiffWorktrees({
 }) {
   const roster = useWorktreeRosterStore((s) => s.rows);
   const workspaces = useViewerStore((s) => s.workspaces);
-  const storyId = useMemo(
+  const liveStory = useMemo(
     () => storyOfDiffWorktree(roster ?? [], workspaces, worktree),
     [roster, workspaces, worktree],
   );
+  // A gone worktree's story is the one this window last saw it in.
+  useEffect(() => {
+    if (liveStory) rememberDiffStory(worktree, liveStory);
+  }, [liveStory, worktree]);
+  const storyId = liveStory ?? rememberedDiffStory(worktree);
   const { rows } = useStoryWorktrees(storyId ?? "", storyId !== null);
   const value = useMemo(
     () => rows.flatMap((row) => diffRowOf(row, (wsId) => handleIn(workspaces, wsId)) ?? []),

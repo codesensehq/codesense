@@ -2,9 +2,10 @@
 /**
  * An agent tab's parts in its tile's tab bar: the icon-only Chat | CLI switch in the controls
  * slot, and its ⋯ rows after the tab's own (Interrupt while a turn runs, Summary, Editor, Diff,
- * Agent page, then Stop… after a separator). Stop… asks first, through the agents list's confirmation; the dialog lives in
- * `AgentTileStopHost`, mounted once beside the tiles, since a menu's items unmount as it closes.
- * A failed agent's ⋯ has no Stop…: it reads Close tile. An agent on an offline machine keeps
+ * Agent page, then Stop… after a separator). Stop… asks first, through the agents list's
+ * confirmation; the dialog lives in `AgentTileStopHost`, mounted once beside the tiles, since a
+ * menu's items unmount as it closes. A failed agent's ⋯ has no Stop…: it reads Close tile, for an
+ * agent the tile shows crashed as well as one that has ended. An agent on an offline machine keeps
  * Stop… dimmed with the reason. The Foreman's tile has no Stop…: it is stopped from its page.
  */
 import { useEffect } from "react";
@@ -36,6 +37,8 @@ import { useEditorChoice } from "../lib/cli-workspace/store/terminal-selectors";
 import { editorLaunchLabel } from "../lib/editor-launch-label";
 import { sessionOfAgentKey } from "../lib/session-of-agent-key";
 import { confirmEnd } from "../lib/terminal-close";
+import { useAgentTileProblem } from "../lib/agent-tile-problem";
+import { agentStopRule, stopItemRule } from "../lib/tile-problems";
 import { closeTileTab } from "../lib/tile-terminal-close";
 import {
   chooseAgentTileView,
@@ -43,7 +46,7 @@ import {
   useAgentTileView,
   useAgentTileViewOverride,
 } from "../stores/agent-tile-view";
-import { OFFLINE_STOP_REASON, useAgentStop } from "./agent-stop-dialog";
+import { useAgentStop } from "./agent-stop-dialog";
 import { openAgentResult } from "./agent-result-panel";
 import {
   agentRowOfKey,
@@ -134,6 +137,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         handle: at.state === "unknown" ? "" : at.handle,
         sessionId: at.state === "running" ? at.sessionId : "",
         foreman: isForemanAgent(row?.agent),
+        machine: row?.machine ?? null,
       };
     }),
   );
@@ -146,6 +150,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
   }));
   const { sessionId } = found;
   const { ws, offline } = useAgentHome(sessionId);
+  const { problem } = useAgentTileProblem(tileKey);
   const interrupt = useAgentTileInterrupt(tileKey, useAgentWaiting(sessionId) !== null);
   const editor = useEditorChoice();
   const editorSet = editor.id !== "" && (editor.id !== "custom" || editor.customCmd.trim() !== "");
@@ -155,10 +160,15 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
   );
   if (ref?.kind !== "agent") return null;
 
-  const failed = found.state === "exited" || (row.listed && !row.alive);
+  // A crash inside a shell that still runs is a crash too: the tile's body says so.
+  const failed =
+    found.state === "exited" || (row.listed && !row.alive) || problem?.kind === "crashed";
   const { runId } = row;
   // The Foreman's tile has no Stop…, and then no separator before it.
   const ends = failed || !found.foreman;
+  const stopRule = failed
+    ? stopItemRule({ kind: "crashed" })
+    : agentStopRule(offline || problem?.kind === "offline", found.machine);
   const diffKey = diffKeyOfWorkspace(ws);
   const cellOfTab = () =>
     cellHoldingTab(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), tileKey);
@@ -204,7 +214,7 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         </DropdownMenuItem>
       )}
       {ends && <DropdownMenuSeparator />}
-      {failed ? (
+      {!stopRule.shown ? (
         <DropdownMenuItem
           onSelect={() => {
             const cell = cellOfTab();
@@ -218,8 +228,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         </DropdownMenuItem>
       ) : found.foreman ? null : (
         <DropdownMenuItem
-          disabled={offline || !row.listed}
-          title={offline ? OFFLINE_STOP_REASON : undefined}
+          disabled={stopRule.disabled || !row.listed}
+          title={stopRule.reason ?? undefined}
           onSelect={() => {
             const listed = agentRowOfKey(tileKey);
             if (listed) requestTileStop?.(listed);
@@ -227,8 +237,8 @@ export function AgentTileMenu({ tileKey, teamKey }: { tileKey: string; teamKey: 
         >
           <span className="flex flex-col">
             <span>Stop…</span>
-            {offline && (
-              <span className="text-xs text-muted-foreground">{OFFLINE_STOP_REASON}</span>
+            {stopRule.reason && (
+              <span className="text-xs text-muted-foreground">{stopRule.reason}</span>
             )}
           </span>
         </DropdownMenuItem>

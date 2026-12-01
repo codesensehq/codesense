@@ -7,7 +7,7 @@
  * A terminal moved into a tile mounts its one pane; a workspace leaf mounts its body only when the
  * host draws workspace leaves, and never reads as a terminal tab.
  */
-import { act, render } from "@/test-utils";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { readFileSync } from "fs";
 import { resolve } from "path";
 import { StrictMode, type ReactNode } from "react";
@@ -38,6 +38,7 @@ const viewers = vi.hoisted(() => ({
   mounts: [] as string[],
   renders: {} as Record<string, number>,
   badges: {} as Record<string, (badge: { count: number; severity: string } | null) => void>,
+  problems: {} as Record<string, (problem: { kind: string; message: string }) => void>,
   /** Each viewer's handler for a key pressed inside its frame, by file. */
   shortcuts: {} as Record<
     string,
@@ -64,17 +65,20 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
       filePath,
       visible,
       onBadge,
+      onDocProblem,
       onFrameElement,
       onFrameShortcut,
     }: {
       filePath: string;
       visible: boolean;
       onBadge(badge: { count: number; severity: string } | null): void;
+      onDocProblem?(problem: { kind: string; message: string }): void;
       onFrameElement?(element: HTMLIFrameElement | null): void;
       onFrameShortcut?(key: { key: string; code: string; metaKey?: boolean }): boolean;
     }) => {
       viewers.renders[filePath] = (viewers.renders[filePath] ?? 0) + 1;
       viewers.badges[filePath] = onBadge;
+      if (onDocProblem) viewers.problems[filePath] = onDocProblem;
       if (onFrameShortcut) viewers.shortcuts[filePath] = onFrameShortcut;
       useEffect(() => void viewers.mounts.push(filePath), [filePath]);
       // happy-dom gives an unloaded frame no window of its own: each frame here gets one.
@@ -152,7 +156,10 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
-  useInboxSessionsStore: (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+  useInboxSessionsStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+    { getState: () => ({ sessions: terminals.rows }) },
+  ),
 }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => void (terminals.reconciles += 1),
@@ -194,6 +201,7 @@ import {
   openPinOverlay,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
   resetTileFilePanelsForTests,
@@ -230,6 +238,8 @@ beforeEach(() => {
   viewers.mounts = [];
   viewers.renders = {};
   viewers.badges = {};
+  viewers.problems = {};
+  resetTileProblemsFlagForTests();
   viewers.shortcuts = {};
   store.roots = { "acme:core": TREE };
   store.state = {
@@ -258,6 +268,21 @@ describe("the tile host mount", () => {
     const { container } = await mount();
     expect(container.innerHTML).toBe("");
     expect(viewers.mounts).toEqual([]);
+  });
+
+  it("shows a view's failure over its kept frame, and Reload mounts the frame again", async () => {
+    flag.on = true;
+    const { container } = await mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => viewers.problems[BOARD]({ kind: "load", message: "The file couldn't be read." }));
+    const body = container.querySelector('[data-tile-body="doc:acme:core/board.html"]')!;
+    expect(body.querySelector('[data-tile-problem="view-failed"]')).toBeTruthy();
+    expect(body.querySelector("iframe")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(body.querySelector("[data-tile-problem]")).toBeNull();
+    expect(viewers.mounts).toEqual([BOARD, BOARD]);
   });
 
   it("with the flag on, mounts one viewer for the doc leaf and the workspace's own body", async () => {
