@@ -1,0 +1,190 @@
+// SPDX-License-Identifier: MIT
+import { expect, test, type Page } from "@playwright/test";
+
+import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { flipKey } from "./fixtures/flip-key";
+import { leaf, split } from "./fixtures/tile-host";
+
+/**
+ * Agents in tiles keep what the agent chat gives: with two or four agent tiles, each tile's
+ * Chat | CLI flips on its own and keeps its view as focus moves between them, and an agent tile
+ * at the 250 × 250 floor still shows its thread, composer and switch with nothing scrolling
+ * sideways.
+ */
+
+const TEAM_KEY = "acme/widgets:default";
+const ORG = "acme/widgets";
+const CONTENT_WS = "generic:/mock/users/4242/orgs/acme/widgets/default/content";
+const TILES = "/src/features/viewer/lib/tile-terminals.ts";
+const SESSIONS = "/src/features/inbox/hooks/use-inbox-sessions.ts";
+const STORE = "/src/shared/stores/viewer-store.ts";
+
+const WORKERS = ["scout", "lark", "wren", "finch"] as const;
+type Worker = (typeof WORKERS)[number];
+const keyOf = (name: Worker) => `agent:${ORG}:default/${name}`;
+const sessionOf = (name: Worker) => `sess-team-${name}`;
+const titled = (name: Worker) => name[0].toUpperCase() + name.slice(1);
+
+/** `openTerminalInTile` for the worker `name`, as a Move to ▸ or a drop will call it. */
+const openAgent = (page: Page, name: Worker, target: Record<string, unknown>) =>
+  page.evaluate(
+    async ([tiles, sessions, teamKey, org, name, target]) => {
+      const { openTerminalInTile } = await import(/* @vite-ignore */ tiles);
+      const { useInboxSessionsStore } = await import(/* @vite-ignore */ sessions);
+      const ref = { kind: "agent", org, team: "default", name };
+      const rows = useInboxSessionsStore.getState().sessions;
+      return openTerminalInTile(teamKey, ref, target, rows) as { status: string; key?: string };
+    },
+    [TILES, SESSIONS, TEAM_KEY, ORG, name, target] as const,
+  );
+
+const viewerLoaded = (page: Page) =>
+  page.evaluate(() => {
+    const s = window.__stores?.useViewerStore.getState();
+    return Boolean(s?.stateLoaded && s.terminalLayout.hydrated);
+  });
+
+async function openWorld(page: Page, workers: number, viewport = { width: 2200, height: 950 }) {
+  await page.setViewportSize(viewport);
+  await page.goto(`/?agents=team&tiles=on&worker=${workers}`);
+  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  await page.getByRole("button", { name: "Full screen" }).click();
+  await holdLayout(page, TEAM_KEY);
+}
+
+const tile = (page: Page, name: Worker) => page.locator(`[data-tile-body="${keyOf(name)}"]`);
+const radio = (page: Page, name: Worker, view: "chat" | "cli") =>
+  page.getByTestId(`chat-cli-switch-${sessionOf(name)}-${view}`);
+const focusTile = (page: Page, name: Worker) =>
+  tile(page, name)
+    .locator(`[data-tile-tab="${keyOf(name)}"]`)
+    .first()
+    .click();
+
+/** The worker's tile shows `view`: its switch says so, and its composer shows or not. */
+async function expectView(page: Page, name: Worker, view: "chat" | "cli") {
+  await expect(radio(page, name, view)).toHaveAttribute("aria-checked", "true");
+  const composer = tile(page, name).getByPlaceholder(`Message ${titled(name)}`);
+  if (view === "chat") await expect(composer).toBeVisible();
+  else await expect(composer).toBeHidden();
+}
+
+async function expectViews(page: Page, views: Partial<Record<Worker, "chat" | "cli">>) {
+  for (const [name, view] of Object.entries(views)) await expectView(page, name as Worker, view);
+}
+
+for (const count of [2, 4] as const) {
+  test(`${count} agent tiles flip Chat and CLI each on its own, through focus changes @p0`, async ({
+    page,
+  }) => {
+    test.setTimeout(90_000);
+    await openWorld(page, count);
+    const [a, b, c, d] = WORKERS;
+    const placed: [Worker, Record<string, unknown>][] = [
+      [a, { beside: CONTENT_WS, axis: "row", side: "after" }],
+      [b, { beside: keyOf(a), axis: "row", side: "after" }],
+      [c, { beside: keyOf(a), axis: "column", side: "after" }],
+      [d, { beside: keyOf(b), axis: "column", side: "after" }],
+    ];
+    for (const [name, target] of placed.slice(0, count)) {
+      expect(await openAgent(page, name, target)).toEqual({ status: "opened", key: keyOf(name) });
+      await expect(tile(page, name)).toHaveCount(1);
+    }
+    const shown = WORKERS.slice(0, count);
+    const all = (view: "chat" | "cli") => Object.fromEntries(shown.map((name) => [name, view]));
+    await expectViews(page, all("chat"));
+
+    // A click on one tile's switch flips that tile alone.
+    await radio(page, a, "cli").click();
+    await expectViews(page, { ...all("chat"), [a]: "cli" });
+
+    // ⌘I flips the focused tile alone; the first keeps its CLI as focus leaves it.
+    await focusTile(page, b);
+    await flipKey(page);
+    await expectViews(page, { ...all("chat"), [a]: "cli", [b]: "cli" });
+
+    // Focus back on the first: ⌘I turns it back to its chat, the second keeps its CLI.
+    await focusTile(page, a);
+    await flipKey(page);
+    await expectViews(page, { ...all("chat"), [b]: "cli" });
+
+    // Every other tile kept its chat through each focus change.
+    for (const name of shown.slice(2)) {
+      await focusTile(page, name);
+      await expectViews(page, { ...all("chat"), [b]: "cli" });
+    }
+  });
+}
+
+/** Elements in the tile whose content runs past their width with a sideways scroll, by test id
+ *  or tag, and whether the tile itself is wider than its frame. */
+const sidewaysScrolls = (page: Page, name: Worker) =>
+  tile(page, name).evaluate((body) => {
+    const over: string[] = [];
+    for (const el of [body, ...body.querySelectorAll<HTMLElement>("*")]) {
+      if (el.closest(".xterm")) continue;
+      const { overflowX } = getComputedStyle(el);
+      const scrolls = overflowX === "auto" || overflowX === "scroll" || el === body;
+      if (scrolls && el.scrollWidth > el.clientWidth + 1)
+        over.push(el.dataset.testid ?? el.className.toString().split(" ")[0] ?? el.tagName);
+    }
+    return over;
+  });
+
+test("an agent tile at the 250 × 250 floor keeps its thread, composer and switch @p0", async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  await openWorld(page, 1, { width: 1600, height: 950 });
+  expect(
+    await openAgent(page, "scout", { beside: CONTENT_WS, axis: "row", side: "after" }),
+  ).toEqual({ status: "opened", key: keyOf("scout") });
+  const body = tile(page, "scout");
+  await expect(body).toHaveCount(1);
+  await expectView(page, "scout", "chat");
+
+  // The content folder and the agent side by side, the row shared so the agent's tile is 255 px
+  // wide, then the window shortened until it is 255 px tall: just above the 250 px floor, where
+  // it would fold to a rail.
+  await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(keyOf("scout"))]));
+  const frame = page.locator(`[data-tile-frame="${keyOf("scout")}"]`);
+  const row = await page.locator("[data-tile-host]").boundingBox();
+  const share = (255 / row!.width) * 100;
+  await page.evaluate(
+    ([module, teamKey, sizes]) =>
+      import(/* @vite-ignore */ module).then(({ useViewerStore }) =>
+        useViewerStore.getState().setForegroundNodeSizes(teamKey, [], sizes),
+      ),
+    [STORE, TEAM_KEY, [100 - share, share]] as const,
+  );
+  const nearFloor = (px: number) => px >= 250 && px <= 262;
+  await expect.poll(async () => nearFloor((await frame.boundingBox())!.width)).toBe(true);
+  const tall = (await frame.boundingBox())!.height;
+  await page.setViewportSize({ width: 1600, height: Math.round(950 - (tall - 255)) });
+  await expect.poll(async () => nearFloor((await frame.boundingBox())!.height)).toBe(true);
+  const box = (await frame.boundingBox())!;
+  expect(box.width).toBeGreaterThanOrEqual(250);
+  expect(box.height).toBeGreaterThanOrEqual(250);
+
+  // The thread's latest message, the composer and both halves of the switch, inside the frame.
+  const inFrame = async (locator: ReturnType<Page["locator"]>) => {
+    await expect(locator).toBeVisible();
+    const at = (await locator.boundingBox())!;
+    expect(at.x).toBeGreaterThanOrEqual(box.x - 1);
+    expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 1);
+  };
+  await inFrame(body.getByText("only the session keeper retries"));
+  const composer = body.getByPlaceholder("Message Scout");
+  await inFrame(composer);
+  await composer.fill("Which caller retries twice?");
+  await expect(composer).toHaveValue("Which caller retries twice?");
+  await inFrame(radio(page, "scout", "chat"));
+  await inFrame(radio(page, "scout", "cli"));
+
+  // Nothing in the tile scrolls sideways, and its tab bar fits its width.
+  expect(await sidewaysScrolls(page, "scout")).toEqual([]);
+  const bar = frame.getByTestId("tile-tab-bar");
+  expect(await bar.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+  await expect(bar.getByRole("button", { name: /^(Summary|Editor|Diff)$/ })).toHaveCount(0);
+});

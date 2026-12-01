@@ -165,9 +165,10 @@ export function agentTeamActivitySnapshots(search: string): ActivitySnapshot[] {
 /** Every activity snapshot the team world's host holds: the subagent ones, and the agents it
  *  observes with none running. */
 export function agentTeamHostSnapshots(search: string): ActivitySnapshot[] {
-  const observed = hasTeamWorker(search)
-    ? [...AGENT_TEAM_OBSERVED, { session: WORKER_SESSION, state: "working" as const }]
-    : AGENT_TEAM_OBSERVED;
+  const observed = [
+    ...AGENT_TEAM_OBSERVED,
+    ...teamWorkers(search).map((w) => ({ session: w.session, state: "working" as const })),
+  ];
   return [
     ...agentTeamActivitySnapshots(search),
     ...observed.map((a) => activitySnapshot({ ...a, subagents: 0 })),
@@ -286,13 +287,21 @@ export function agentTeamsOrgHandlers(prior: HandlerRegistry): HandlerRegistry {
 export const TEAM_KEY = `${MOCK_ORG_SLUG}:${MOCK_TEAM_NAME}`;
 
 /** `?worker=1` adds a worker the team launched, so its handle is a team worker's (`_worker/…`),
- *  the one shape an agent tile key names: its tab is in the login story's workspace. */
-function hasTeamWorker(search: string): boolean {
-  return new URLSearchParams(search).get("worker") === "1";
+ *  the one shape an agent tile key names: its tab is in the login story's workspace. `?worker=2`
+ *  to `4` add more such workers after it, for worlds that tile several agents. */
+function teamWorkers(search: string): readonly (typeof WORKERS)[number][] {
+  const count = Number(new URLSearchParams(search).get("worker") ?? 0);
+  return WORKERS.slice(0, Number.isInteger(count) ? Math.max(0, count) : 0);
 }
-const WORKER_NAME = "scout";
-const WORKER_HANDLE = `_worker/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${WORKER_NAME}`;
-const WORKER_SESSION = "sess-team-scout";
+const hasTeamWorker = (search: string): boolean => teamWorkers(search).length > 0;
+const workerHandle = (name: string) => `_worker/${MOCK_ORG_SLUG}/${MOCK_TEAM_NAME}/${name}`;
+const WORKERS = [
+  { name: "scout", session: "sess-team-scout", displayName: "Scout" },
+  { name: "lark", session: "sess-team-lark", displayName: "Lark" },
+  { name: "wren", session: "sess-team-wren", displayName: "Wren" },
+  { name: "finch", session: "sess-team-finch", displayName: "Finch" },
+] as const;
+const WORKER_HANDLE = workerHandle(WORKERS[0].name);
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
 
@@ -366,7 +375,7 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
     story("BUG-151", HAND_STARTED_SESSION, "remote codesensemcp"),
     story("BUG-151", REATTACHED_CLAUDE_SESSION, "token audit"),
     story("BUG-151", HAND_CODEX_SESSION, "codex review"),
-    ...(hasTeamWorker(search) ? [story("BUG-142", WORKER_SESSION, "Scout")] : []),
+    ...teamWorkers(search).map((w) => story("BUG-142", w.session, w.displayName)),
   ];
 }
 
@@ -442,15 +451,15 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
     ...(isAgentTeamsWorld(search) ? secondTeamRows() : []),
     // `headless=1` adds a headless run: it has no tab, so it must offer no chat.
     ...(params.get("headless") === "1" ? [headlessRow()] : []),
-    ...(hasTeamWorker(search) ? [workerRow()] : []),
+    ...teamWorkers(search).map(workerRow),
   ].map((r) =>
     ended && (r.handle === ended || r.handle.endsWith(`#${ended}`)) ? { ...r, alive: false } : r,
   );
 }
 
-function workerRow(): AgentSessionRow {
-  return row(WORKER_HANDLE, WORKER_SESSION, 12, {
-    displayName: "Scout",
+function workerRow(worker: (typeof WORKERS)[number]): AgentSessionRow {
+  return row(workerHandle(worker.name), worker.session, 12, {
+    displayName: worker.displayName,
     agentRevision: "builtin/claude@13",
     startedWith: "Map every caller of the token refresh.",
   });
