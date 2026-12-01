@@ -91,6 +91,41 @@ describe("the close of a dirty file tile", () => {
   });
 });
 
+describe("Close Others", () => {
+  const SETUP = "doc:acme:core/guides/setup.md";
+
+  it("reaches the guard with the other tabs' keys: asks about the dirty ones it closes only", async () => {
+    // The kept tab is dirty too, but it isn't closing, so it is neither asked about nor cleared.
+    setTileFileDirty(PLAN, true);
+    setTileFileDirty(HANDBOOK, true);
+    const ask = vi.fn(async () => false);
+    const result = await beforeClose([PLAN, SETUP], { ask });
+    expect(ask).toHaveBeenCalledTimes(1);
+    expect(ask).toHaveBeenCalledWith({
+      title: "Discard unsaved edits?",
+      running: ["plan.md"],
+      confirmLabel: "Discard",
+    });
+    expect(result).toMatchObject({ closed: false, reason: "unsavedEdits", files: ["plan.md"] });
+    expect(isTileFileDirty(PLAN)).toBe(true);
+    expect(isTileFileDirty(HANDBOOK)).toBe(true);
+  });
+
+  it("refuses with no asker, and a discard closes them all, keeping the kept tab's edits", async () => {
+    setTileFileDirty(PLAN, true);
+    setTileFileDirty(SETUP, true);
+    setTileFileDirty(HANDBOOK, true);
+    await expect(beforeClose([PLAN, SETUP])).resolves.toMatchObject({
+      closed: false,
+      files: ["plan.md", "setup.md"],
+    });
+    await expect(beforeClose([PLAN, SETUP], { ask: async () => true })).resolves.toEqual(CLOSED);
+    expect(isTileFileDirty(PLAN)).toBe(false);
+    expect(isTileFileDirty(SETUP)).toBe(false);
+    expect(isTileFileDirty(HANDBOOK)).toBe(true);
+  });
+});
+
 describe("keep-alive", () => {
   it("never evicts a dirty file's hidden body", () => {
     const hidden = Array.from({ length: 15 }, (_, i) => `doc:acme:core/f${i}.md`);

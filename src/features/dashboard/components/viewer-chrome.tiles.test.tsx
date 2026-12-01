@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * With tiles on, the focused tile owns keyboard scroll and ⌘A: of two file viewers shown in two
- * tiles, only the one in the focused tile's frame scrolls or selects. A viewer in no tile keeps
+ * tiles, only the one in the focused tile's frame scrolls (PageDown, the arrows) or selects. A viewer in no tile keeps
  * today's keys.
  */
 import { render } from "@testing-library/react";
@@ -58,6 +58,21 @@ Object.defineProperty(HTMLElement.prototype, "offsetParent", {
 
 afterEach(() => window.getSelection()?.removeAllRanges());
 
+const press = (key: string) => document.dispatchEvent(new KeyboardEvent("keydown", { key }));
+
+/** Where each viewer's scroll asks to go, by id. */
+function scrollsOf(ids: readonly string[]) {
+  const asked: Record<string, number[]> = {};
+  for (const id of ids) {
+    asked[id] = [];
+    const el = document.querySelector<HTMLElement>(`[data-testid="scroll-${id}"]`)!;
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: 500 });
+    el.scrollTo = ((opts: ScrollToOptions) =>
+      asked[id].push(opts.top ?? NaN)) as typeof el.scrollTo;
+  }
+  return asked;
+}
+
 describe("keyboard scroll and ⌘A in tiles", () => {
   it("⌘A selects the focused tile's file only", () => {
     render(
@@ -79,5 +94,53 @@ describe("keyboard scroll and ⌘A in tiles", () => {
     render(<Viewer id="solo" />);
     selectAll();
     expect(selected()).toBe("solo text");
+  });
+
+  it("PageDown and the arrows scroll the focused tile's file only", () => {
+    render(
+      <>
+        <Tile cell="b" focused>
+          <Viewer id="b" />
+        </Tile>
+        <Tile cell="a" focused={false}>
+          <Viewer id="a" />
+        </Tile>
+      </>,
+    );
+    const asked = scrollsOf(["a", "b"]);
+    press("PageDown");
+    press("ArrowDown");
+    press("ArrowUp");
+    // A page is the viewer's height less 80 px; a line is 60 px.
+    expect(asked.b).toEqual([420, 60, -60]);
+    expect(asked.a).toEqual([]);
+  });
+
+  it("the keys follow focus to the other tile", () => {
+    const view = render(
+      <>
+        <Tile cell="b" focused>
+          <Viewer id="b" />
+        </Tile>
+        <Tile cell="a" focused={false}>
+          <Viewer id="a" />
+        </Tile>
+      </>,
+    );
+    view.rerender(
+      <>
+        <Tile cell="b" focused={false}>
+          <Viewer id="b" />
+        </Tile>
+        <Tile cell="a" focused>
+          <Viewer id="a" />
+        </Tile>
+      </>,
+    );
+    const asked = scrollsOf(["a", "b"]);
+    press("PageDown");
+    press("ArrowDown");
+    expect(asked.a).toEqual([420, 60]);
+    expect(asked.b).toEqual([]);
   });
 });
