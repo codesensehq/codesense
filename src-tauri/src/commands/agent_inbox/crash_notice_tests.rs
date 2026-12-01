@@ -7,7 +7,7 @@ use super::*;
 
 fn crashed(session: &str, crash: &str) -> CrashedSession {
     CrashedSession {
-        handle: format!("_worker/acme/delivery/{session}"),
+        handle: format!("dev-{session}"),
         session_id: session.to_string(),
         name: "dev".to_string(),
         launched_by: Some("H1".to_string()),

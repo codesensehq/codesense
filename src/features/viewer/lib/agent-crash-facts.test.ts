@@ -6,7 +6,7 @@ import type { ConversationMessage } from "@/tauri/commands";
 import { CRASH_NOTICE_SENDER, crashNoticeTime, lastLinesOf } from "./agent-crash-facts";
 
 const SESSION = "tab-dev";
-const LEAD = "_worker/acme/delivery/story-lead";
+const LEAD = "lead-1";
 
 const notice = (over: Partial<ConversationMessage> = {}) =>
   ({
@@ -29,12 +29,22 @@ describe("crashNoticeTime", () => {
     expect(crashNoticeTime(messages, { lead: LEAD, session: SESSION, sinceMs: 1_000 })).toBe(3_000);
   });
 
+  it("two crashes of one session: the tile reads the notice of the crash it shows", () => {
+    const first = notice({ createdAtMs: 1_500 });
+    const second = notice({ createdAtMs: 4_500 });
+    // The second crash before its notice lands: the first crash's notice is not this one's.
+    expect(crashNoticeTime([first], { lead: LEAD, session: SESSION, sinceMs: 4_000 })).toBeNull();
+    expect(crashNoticeTime([first, second], { lead: LEAD, session: SESSION, sinceMs: 4_000 })).toBe(
+      4_500,
+    );
+  });
+
   it("ignores a notice from before this crash, about another agent, to someone else, or from an agent", () => {
     const messages = [
       notice({ createdAtMs: 500 }),
       notice({ onClick: { type: "goto-agent", agent_id: "tab-qa" } }),
       notice({ to: "human" }),
-      notice({ from: "_worker/acme/delivery/dev" }),
+      notice({ from: "dev-1" }),
       notice({ onClick: { type: "show-message" } }),
     ];
     expect(crashNoticeTime(messages, { lead: LEAD, session: SESSION, sinceMs: 1_000 })).toBeNull();

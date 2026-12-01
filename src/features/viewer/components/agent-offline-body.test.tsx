@@ -46,6 +46,14 @@ describe("AgentOfflineBody", () => {
     expect(screen.getByRole("img", { name: "Machine offline" })).toBeTruthy();
   });
 
+  it("with no earlier read, says the machine is offline and shows no lines", () => {
+    render(<AgentOfflineBody {...props({ lastLines: null })} />);
+    expect(screen.queryByTestId("agent-offline-last-lines")).toBeNull();
+    expect(screen.getByTestId("agent-offline-reason").textContent).toBe(
+      "studio is offline. It may still be running there.",
+    );
+  });
+
   it("offers Retry first, then Machine settings", () => {
     const p = props();
     render(<AgentOfflineBody {...p} />);
