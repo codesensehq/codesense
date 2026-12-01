@@ -85,8 +85,10 @@ import {
   stepExpand,
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
-import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
-import { newShellInFocusedAgentTile } from "@/features/viewer/lib/agent-tile-shell";
+import {
+  newShellInFocusedAgentTile,
+  splitFocusedTileWithShell,
+} from "@/features/viewer/lib/tile-new-shell";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";

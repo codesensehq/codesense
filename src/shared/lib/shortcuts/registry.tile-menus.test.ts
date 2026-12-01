@@ -11,6 +11,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const tile = vi.hoisted(() => ({ on: false, splits: false, renames: false, agent: false }));
 const shell = vi.hoisted(() => ({
   splitFocusedTileWithShell: vi.fn(() => tile.on && tile.splits),
+  newShellInFocusedAgentTile: vi.fn(() => tile.on && tile.agent),
 }));
 vi.mock("@/features/viewer/lib/tile-new-shell", () => shell);
 const rename = vi.hoisted(() => ({ renameFocusedTileTab: vi.fn(() => tile.on && tile.renames) }));
@@ -23,11 +24,6 @@ vi.mock("@/features/viewer/lib/tile-new-tab-request", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/tile-new-tab-request")>()),
   ...newTab,
 }));
-
-const agentShell = vi.hoisted(() => ({
-  newShellInFocusedAgentTile: vi.fn(() => tile.on && tile.agent),
-}));
-vi.mock("@/features/viewer/lib/agent-tile-shell", () => agentShell);
 
 const today = vi.hoisted(() => ({
   newTerminalTab: vi.fn(),
@@ -78,7 +74,7 @@ describe("⌘T", () => {
     tile.on = true;
     tile.agent = true;
     action("viewer.new-terminal-tab").run();
-    expect(agentShell.newShellInFocusedAgentTile).toHaveBeenCalledWith("acme:default");
+    expect(shell.newShellInFocusedAgentTile).toHaveBeenCalledWith("acme:default");
     expect(today.newTerminalTab).not.toHaveBeenCalled();
   });
 
