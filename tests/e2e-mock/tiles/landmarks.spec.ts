@@ -9,8 +9,9 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
  * banner, the team nav a named navigation, the tiles the window's main, named for what they show,
  * the CLI workspace that holds them a named group, and the pinned edge (the window's default pins,
- * Inbox and Notes) a named complementary region. F6 visits the regions that show, in order, the
- * pinned edge after the tiles, wrapping at the end, and ⇧F6 goes back; a story workspace's header
+ * Inbox and Notes) a named complementary region, and the open-work strip a named navigation. F6
+ * visits the regions that show, in order, the pinned edge after the tiles and the strip after
+ * the pinned edge, wrapping at the end, and ⇧F6 goes back; a story workspace's header
  * is the stop after the nav and before the tiles. Another writer's change to the layout never
  * moves focus. Two tiles pass axe.
  */
@@ -49,6 +50,7 @@ const focusedRegion = (page: Page) =>
     const active = document.activeElement;
     if (!active || active === document.body) return "none";
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
+    if (active.closest('nav[aria-label="Open work"]')) return "strip";
     if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
     if (active.closest('[role="main"]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
@@ -96,6 +98,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   await expect(page.getByRole("main", { name: /^(Workspace|Group): \S/ })).toHaveCount(1);
   await expect(page.getByRole("group", { name: "CLI workspace" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Open work" })).toBeVisible();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, times: number) => {
@@ -107,9 +110,24 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     return seen;
   };
   // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
-  // comes after the tiles.
-  expect(await walk("F6", 6)).toEqual(["banner", "navigation", "main", "pinned", "cli", "banner"]);
-  expect(await walk("Shift+F6", 5)).toEqual(["cli", "pinned", "main", "navigation", "banner"]);
+  // comes after the tiles and the strip after the pinned edge.
+  expect(await walk("F6", 7)).toEqual([
+    "banner",
+    "navigation",
+    "main",
+    "pinned",
+    "strip",
+    "cli",
+    "banner",
+  ]);
+  expect(await walk("Shift+F6", 6)).toEqual([
+    "cli",
+    "strip",
+    "pinned",
+    "main",
+    "navigation",
+    "banner",
+  ]);
 });
 
 test("a story workspace's header is the F6 stop after the nav and before the tiles @p1", async ({
