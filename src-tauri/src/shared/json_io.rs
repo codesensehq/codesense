@@ -57,6 +57,13 @@ pub fn write_json_atomic_compact<T: Serialize>(path: &Path, value: &T) -> Result
     write_atomic_inner(path, &json, false)
 }
 
+/// Already-serialized JSON written atomically with the owner-only file and
+/// parent of [`write_json_atomic_private`], for a large machine-only cache
+/// that holds private content and checks its size before the write.
+pub fn write_text_atomic_private(path: &Path, json: &str) -> Result<(), JsonIoError> {
+    write_atomic_inner(path, json, true)
+}
+
 /// SW-CP-24: how an array at a given document path merges when a structured
 /// deep-merge encounters it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -343,6 +350,25 @@ mod tests {
         EVENTS.with(|events| events.borrow_mut().clear());
         write_json_atomic(&dir.path().join("b.json"), &val).unwrap();
         assert_eq!(EVENTS.with(|events| events.borrow().clone()), ["rename"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_text_writer_writes_the_text_owner_only() {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("priv").join("a.json");
+        EVENTS.with(|events| events.borrow_mut().clear());
+        write_text_atomic_private(&path, r#"{"name":"x","count":1}"#).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"name":"x","count":1}"#
+        );
+        assert_eq!(mode(&path), 0o600);
+        assert_eq!(mode(path.parent().unwrap()), 0o700);
+        let events = EVENTS.with(|events| events.borrow().clone());
+        assert_eq!(events, ["sync-file", "rename", "sync-dir"]);
     }
 
     #[cfg(unix)]
