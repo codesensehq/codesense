@@ -59,6 +59,7 @@ import { renderShowingElsewhere } from "@/features/viewer/components/showing-els
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
+import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
   TerminalTabBody,
   WorkspaceLeafBody,
@@ -96,6 +97,7 @@ import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
+import { useViewProblem } from "@/features/viewer/lib/view-problem";
 import { useLandmark } from "@/shared/tiling/landmarks";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
@@ -184,19 +186,27 @@ const DocFrame = memo(function DocFrame({
   onFrameElement(element: HTMLIFrameElement | null): void;
   onFrameShortcut: FrameShortcutHandler;
 }) {
+  // A failed or stopped view shows its problem body over the frame; Reload remounts the frame.
+  const view = useViewProblem(context.visible);
   return (
     <ViewerPath filePath={filePath}>
-      <HtmlViewer
-        filePath={filePath}
-        teamContentPath={teamContentPath}
-        refreshKey={0}
-        visible={context.visible}
-        onPageStart={() => context.reportLoading(true)}
-        onPageLoad={() => context.reportLoading(false)}
-        onBadge={onBadge}
-        onFrameElement={onFrameElement}
-        onFrameShortcut={onFrameShortcut}
-      />
+      <ViewProblemLayer problem={view.problem} filePath={filePath} onReload={view.reload}>
+        <HtmlViewer
+          key={view.attempt}
+          filePath={filePath}
+          teamContentPath={teamContentPath}
+          refreshKey={0}
+          visible={context.visible}
+          onPageStart={() => context.reportLoading(true)}
+          onPageLoad={() => context.reportLoading(false)}
+          onBadge={onBadge}
+          onDocProblem={view.onDocProblem}
+          onDocLoaded={view.onDocLoaded}
+          onDocStale={view.onDocStale}
+          onFrameElement={onFrameElement}
+          onFrameShortcut={onFrameShortcut}
+        />
+      </ViewProblemLayer>
     </ViewerPath>
   );
 });

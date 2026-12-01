@@ -13,6 +13,8 @@ import { DiffTileBody } from "./diff-tile-body";
 import { DiffWorktreesProvider, storyOfDiffWorktree } from "./diff-worktrees";
 import { useDiffWorktrees } from "./tile-tab-faces";
 
+const PLACE = { team: null };
+
 vi.mock("@/features/git-sync/lib/publish-set-source", () => ({
   getPublishSet: vi.fn(() => new Promise(() => {})),
 }));
@@ -100,6 +102,7 @@ describe("DiffWorktreesProvider", () => {
         <DiffTileBody
           tileKey="diff:source:demo-63-simplify"
           context={{ visible: true, reportLoading: vi.fn() }}
+          place={PLACE}
         />
       </DiffWorktreesProvider>,
     );
