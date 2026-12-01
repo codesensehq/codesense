@@ -593,15 +593,17 @@ mod tests {
         let landed = project_teams(&mut hub.model.lock().unwrap()).unwrap();
         assert_eq!(landed.len(), 1);
         assert_eq!(landed[0].upserts[0]["declared"], false);
+        super::super::publish(app.handle(), landed);
+        assert_eq!(sent.lock().unwrap().len(), 1);
 
         f.write("child", "config/team.yaml", DECLARED);
         hub.model.lock().unwrap().teams.set(me(), read(&f));
         refresh_and_project(app.handle()).await;
         let sent = sent.lock().unwrap();
-        assert_eq!(sent.len(), 1);
-        assert_eq!(sent[0]["upserts"][0]["declared"], true);
+        assert_eq!(sent.len(), 2);
+        assert_eq!(sent[1]["upserts"][0]["declared"], true);
         assert_eq!(
-            sent[0]["upserts"][0]["runningLeads"][0]["handle"],
+            sent[1]["upserts"][0]["runningLeads"][0]["handle"],
             "reader-1"
         );
     }
