@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The team registry MCP tools: `agent_team_list` and `agent_team_get`. Both read
-//! [`crate::team_registry`] through [`read_teams`] and write nothing. A team's running leads are the sessions that
-//! lead a work item and run its declared lead agent, found by the work item and its launch
-//! tree, never by a name.
+//! [`crate::team_registry`] through [`read_teams`] and write nothing. A team's running
+//! leads are the sessions that lead a work item and run its declared lead agent, found by
+//! the work item and its launch tree, never by a name.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
