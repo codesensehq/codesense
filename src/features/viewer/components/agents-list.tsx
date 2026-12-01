@@ -37,6 +37,7 @@ import { useCorrectedAgentRoster } from "@/features/viewer/hooks/use-corrected-a
 import { faceTagsFor } from "@/features/viewer/hooks/use-face-tags";
 import { useNowClock } from "@/features/viewer/hooks/use-now-clock";
 import { useRoleHoldings } from "@/features/viewer/hooks/use-role-holdings";
+import { useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import {
   managerOptions,
   teamAgentIdentitiesOf,
@@ -526,6 +527,7 @@ export function AgentsList({
     }),
   );
   // Every team's workspace cards get their own crew stack, from that team's agents.
+  const waiting = useWaitingSessions("all");
   const crewsByTeam = useMemo(
     () =>
       new Map(
@@ -544,6 +546,7 @@ export function AgentsList({
             tags: faceTagsOf(tk),
             memberMarks: memberMarksByTeam.get(tk) ?? {},
             qualifiers,
+            waiting,
           }),
         ]),
       ),
@@ -560,6 +563,7 @@ export function AgentsList({
       faceTagsOf,
       memberMarksByTeam,
       qualifiers,
+      waiting,
     ],
   );
   const crewsOf = useCallback((tk: string) => crewsByTeam.get(tk) ?? NO_CREWS, [crewsByTeam]);

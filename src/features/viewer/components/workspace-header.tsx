@@ -25,7 +25,6 @@ import {
   DropdownMenuLabel,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
 import { goToSession } from "@/features/inbox/actions";
 import {
@@ -39,6 +38,7 @@ import { useLandmark } from "@/shared/tiling/landmarks";
 import { tileKeyOf } from "@/shared/tiling/tile-kinds";
 import { readFile } from "@/tauri/commands";
 
+import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { isMergedStage, type CloseAndKeepResult } from "../lib/close-and-keep";
@@ -177,18 +177,9 @@ const LeadChain = memo(function LeadChain({ storyId }: { storyId: string }) {
 });
 
 /** The story's needs-you items: the host's set for the team, narrowed to the story's sessions. */
-function useStoryNeeds(teamKey: string, storyId: string): NeedsYouRow[] {
-  const { orgSlug, teamName } = parseTeamKey(teamKey);
-  const viewKey = teamName ? `team:${orgSlug}/${teamName}` : null;
-  const [items, setItems] = useState<{ key: string; rows: NeedsYouRow[] }>();
-  useEffect(() => {
-    if (!viewKey) return;
-    return liveHub.watch("needsYou", viewKey, (snapshot) =>
-      setItems({ key: viewKey, rows: snapshot.snapshot as unknown as NeedsYouRow[] }),
-    );
-  }, [viewKey]);
+function useStoryWaiting(teamKey: string, storyId: string): NeedsYouRow[] {
+  const rows = useWaitingItems(teamPlace(teamKey));
   const sessions = useInboxSessionsStore((s) => s.sessions);
-  const rows = items && items.key === viewKey ? items.rows : null;
   return useMemo(
     () => (rows ? storyNeeds(rows, sessions, storyId) : []),
     [rows, sessions, storyId],
@@ -203,7 +194,7 @@ const NeedsChip = memo(function NeedsChip({
   teamKey: string;
   storyId: string;
 }) {
-  const items = useStoryNeeds(teamKey, storyId);
+  const items = useStoryWaiting(teamKey, storyId);
   const text = needsChipText(items);
   const sessions = useInboxSessionsStore((s) => s.sessions);
   if (!text) return null;
