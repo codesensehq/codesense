@@ -47,6 +47,7 @@ impl Connections {
         last
     }
 
+    #[cfg(test)]
     pub(crate) fn connect(self: &Arc<Self>, session: String, publish: Publish) -> Connection {
         self.connect_noting_idle(session, publish, Arc::new(|_: &str, _: u64| {}))
     }
