@@ -467,6 +467,34 @@ pub fn renderer_heartbeat(
     }
 }
 
+/// The event the watchdog emits at each edge of a memory pressure episode, `{ over: bool }`:
+/// `true` once `main` is seen over [`RENDERER_PRESSURE_BYTES`], `false` when it clears. The
+/// tile host halves its hidden-body cap while it holds. It never reloads anything.
+pub const RENDERER_MEMORY_PRESSURE_EVENT: &str = "renderer-memory-pressure";
+
+/// The last memory pressure edge the watchdog emitted, for a listener that mounts, or a
+/// renderer that reloads, mid-episode: it reads this instead of waiting for the next edge.
+#[derive(Default)]
+pub struct RendererPressure {
+    over: AtomicBool,
+}
+
+impl RendererPressure {
+    pub fn is_over(&self) -> bool {
+        self.over.load(Ordering::Relaxed)
+    }
+
+    fn set(&self, over: bool) {
+        self.over.store(over, Ordering::Relaxed);
+    }
+}
+
+/// Whether the renderer is in a memory pressure episode, as last emitted.
+#[tauri::command]
+pub fn renderer_memory_pressure_state(state: tauri::State<'_, RendererPressure>) -> bool {
+    RendererPressure::is_over(&state)
+}
+
 /// Why the watchdog is reloading — the AC-4 forensic cause tag carried by
 /// [`WatchdogAction::Reload`]. The two **liveness** triggers (process death and
 /// render stall) share **one** anti-thrash backoff budget (AC-5) — the cause only
@@ -572,7 +600,7 @@ pub fn decide(
     // reload reclaims nothing). A stale ack means the JS context is gone → process
     // death; else a visible frozen paint tick → render stall. A liveness reload
     // takes precedence: on a tick that reloads, pressure is intentionally NOT
-    // separately surfaced (the reload resets the pressure sample count anyway).
+    // separately surfaced (the next tick that observes it does).
     let reload_cause = if !js_alive {
         Some(ReloadCause::ProcessDeath)
     } else if render_stalled {
@@ -609,6 +637,63 @@ fn accrue_pressure_samples(prev: u32, sample: Option<u64>, threshold_bytes: u64)
     match sample {
         Some(rss) if rss >= threshold_bytes => prev.saturating_add(1),
         _ => 0,
+    }
+}
+
+/// The pressure event to emit, given the last one emitted (`prev`, `false` before any) and
+/// what this tick saw (`now`): `Some(true)` on a rising edge, `Some(false)` on a falling one,
+/// `None` while it holds. A falling edge whose rising one never went emits nothing.
+pub fn pressure_edge(prev: bool, now: bool) -> Option<bool> {
+    (prev != now).then_some(now)
+}
+
+/// The app-wide memory pressure episode the loop folds: the run of over-threshold samples and
+/// the last edge emitted. Only a fresh sample moves the run. A reload leaves it alone, since a
+/// reload reclaims no renderer memory, so the falling edge waits for a sample under the
+/// ceiling (or one that can't be resolved).
+#[derive(Default)]
+pub struct PressureEpisode {
+    samples: u32,
+    emitted: bool,
+}
+
+impl PressureEpisode {
+    /// Folds a fresh RSS sample (`None` = unresolved) into the run.
+    pub fn sample(&mut self, rss: Option<u64>) {
+        self.samples = accrue_pressure_samples(self.samples, rss, RENDERER_PRESSURE_BYTES);
+    }
+
+    pub fn samples(&self) -> u32 {
+        self.samples
+    }
+
+    /// Whether the run has reached the K-sample floor.
+    pub fn over(&self) -> bool {
+        self.samples >= RENDERER_PRESSURE_MIN_SAMPLES
+    }
+
+    /// The edge to emit after `main`'s step, if any, recorded as the last emit.
+    pub fn edge(&mut self, step: &WatchStep) -> Option<bool> {
+        let seen = pressure_seen(self.emitted, PressureEpisode::over(self), step);
+        let edge = pressure_edge(self.emitted, seen);
+        if let Some(over) = edge {
+            self.emitted = over;
+        }
+        edge
+    }
+}
+
+/// What `main`'s tick saw of pressure, given the last emit. Over only on a tick that observed
+/// it: a stall reload or a backoff wait at episode start defers the rising edge to the next
+/// tick `main` is seen alive over the ceiling. Clear as soon as the episode ends, whatever the
+/// step. A reload or wait mid-episode keeps the last emit.
+pub fn pressure_seen(emitted: bool, pressure_over: bool, step: &WatchStep) -> bool {
+    if !pressure_over {
+        false
+    } else if matches!(step, WatchStep::PressureObserved { .. }) {
+        true
+    } else {
+        emitted
     }
 }
 
@@ -941,6 +1026,21 @@ pub fn sync_watches(
     }
 }
 
+/// Records a pressure edge for a late reader and emits it to every window.
+fn publish_pressure(app: &tauri::AppHandle, over: bool) {
+    RendererPressure::set(&Manager::state::<RendererPressure>(app), over);
+    if let Err(e) = tauri::Emitter::emit(
+        app,
+        RENDERER_MEMORY_PRESSURE_EVENT,
+        serde_json::json!({ "over": over }),
+    ) {
+        log::warn!(
+            target: "webview-watchdog",
+            "renderer memory pressure event (over={over}) not emitted: {e}"
+        );
+    }
+}
+
 /// Start the renderer-liveness watchdog. Seeds `main`'s ack to `now` (startup grace),
 /// then ticks every [`WATCHDOG_TICK_MS`] for the life of the process, stepping every
 /// registered, non-pending window ([`watch_step`]). Called once from Tauri `setup()`.
@@ -969,8 +1069,9 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
         );
         let mut tick: u64 = 0;
         // RF-perf-7 (AC-1) pressure reduction: consecutive over-threshold memory
-        // samples; `pressure_over` once it reaches the K-sample floor. One app-wide reading.
-        let mut pressure_samples: u32 = 0;
+        // samples; `pressure_over` once it reaches the K-sample floor, and the last edge
+        // emitted. One app-wide reading.
+        let mut pressure = <PressureEpisode as Default>::default();
         // SR-10 (AC-1): rising-edge guard so the "over ceiling, not reloading" warn
         // logs once per pressure episode, not every tick. Cleared when the episode
         // ends (`!pressure_over`), independent of what action the tick took.
@@ -1023,10 +1124,9 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
             if tick.is_multiple_of(4) {
                 let sample = crate::memory_metrics::sample(&app);
                 last_sample_rss = sample;
-                pressure_samples =
-                    accrue_pressure_samples(pressure_samples, sample, RENDERER_PRESSURE_BYTES);
+                PressureEpisode::sample(&mut pressure, sample);
             }
-            let pressure_over = pressure_samples >= RENDERER_PRESSURE_MIN_SAMPLES;
+            let pressure_over = PressureEpisode::over(&pressure);
             // SR-10 (AC-1): the pressure episode ended → re-arm the once-per-episode
             // warn. Tied to the pressure signal itself, not to any one action, so a
             // liveness reload/backoff in the middle of an episode can't strand the flag.
@@ -1143,9 +1243,6 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                             // post-reload `init` breadcrumb attributes its cause to the
                             // watchdog rather than reading as an external re-init.
                             RendererLiveness::mark_reload(&liveness, now);
-                            if is_main(&label) {
-                                pressure_samples = 0;
-                            }
                         } else if !is_main(&label) {
                             give_up = true;
                         }
@@ -1162,8 +1259,17 @@ pub fn start_renderer_watchdog(app: tauri::AppHandle) {
                         last_sample_rss.map_or_else(|| "unresolved".to_string(), |b| b.to_string());
                     log::warn!(
                         target: "webview-watchdog",
-                        "renderer over memory ceiling (RSS {rss} ≥ ceiling {RENDERER_PRESSURE_BYTES} bytes, {pressure_samples} samples) — NOT reloading (a reload reclaims no renderer memory)"
+                        "renderer over memory ceiling (RSS {rss} ≥ ceiling {RENDERER_PRESSURE_BYTES} bytes, {} samples) — NOT reloading (a reload reclaims no renderer memory)",
+                        PressureEpisode::samples(&pressure)
                     );
+                }
+                // One app-wide episode, so one emit site: `main`'s step. The rising emit waits
+                // for a tick that observes pressure (`pressure_seen`), and a falling emit needs
+                // a rising one.
+                if is_main(&label) {
+                    if let Some(over) = PressureEpisode::edge(&mut pressure, &step) {
+                        publish_pressure(&app, over);
+                    }
                 }
                 if give_up {
                     mark_giving_up(watch);
@@ -2443,5 +2549,187 @@ mod stall_cap {
             !stall_reloads(&steps).is_empty(),
             "a new stall reloads again: {steps:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod pressure_edges {
+    use super::*;
+
+    /// `main` acking and painting at `now`, with the app-wide pressure reading `over`.
+    fn alive(now: u64, over: bool) -> WatchReading {
+        WatchReading {
+            now,
+            last_ack: now,
+            visible: true,
+            render_tick: now / 1_000,
+            pressure_over: over,
+            ..<WatchReading as Default>::default()
+        }
+    }
+
+    /// Steps `main` and folds its step into the pressure emit, as the loop does. Returns the
+    /// step and the event emitted, if any.
+    fn tick(
+        watch: &mut WindowWatch,
+        emitted: &mut bool,
+        reading: &WatchReading,
+    ) -> (WatchStep, Option<bool>) {
+        let step = watch_step(MAIN_LABEL, watch, reading);
+        let edge = pressure_edge(
+            *emitted,
+            pressure_seen(*emitted, reading.pressure_over, &step),
+        );
+        if let Some(over) = edge {
+            *emitted = over;
+        }
+        (step, edge)
+    }
+
+    #[test]
+    fn one_emit_per_rising_edge_and_one_per_falling_edge() {
+        assert_eq!(pressure_edge(false, true), Some(true));
+        assert_eq!(pressure_edge(true, true), None);
+        assert_eq!(pressure_edge(true, false), Some(false));
+        assert_eq!(pressure_edge(false, false), None);
+    }
+
+    #[test]
+    fn an_episode_emits_over_once_then_clear_once() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        let mut edges = Vec::new();
+        for (i, over) in [false, true, true, true, false, false]
+            .into_iter()
+            .enumerate()
+        {
+            let (_, edge) = tick(
+                &mut watch,
+                &mut emitted,
+                &alive(15_000 * (i as u64 + 1), over),
+            );
+            Vec::extend(&mut edges, edge);
+        }
+        assert_eq!(edges, vec![true, false]);
+    }
+
+    #[test]
+    fn a_stall_reload_at_episode_start_defers_the_rising_emit() {
+        let mut watch = watch_from(0, 0, 0);
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let mut emitted = false;
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(step, WatchStep::Reload(ReloadCause::RenderStall));
+        assert_eq!(edge, None);
+        record_reload(&mut watch, 15_000, ReloadCause::RenderStall);
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(30_000, true));
+        assert!(
+            matches!(step, WatchStep::PressureObserved { .. }),
+            "{step:?}"
+        );
+        assert_eq!(edge, Some(true));
+    }
+
+    #[test]
+    fn a_backoff_wait_at_episode_start_defers_the_rising_emit() {
+        let mut watch = watch_from(0, 0, 0);
+        record_reload(&mut watch, 100_000, ReloadCause::ProcessDeath);
+        let mut emitted = false;
+        let silent = WatchReading {
+            now: 100_000 + 1_000,
+            last_ack: 0,
+            pressure_over: true,
+            ..<WatchReading as Default>::default()
+        };
+        let (step, edge) = tick(&mut watch, &mut emitted, &silent);
+        assert_eq!(step, WatchStep::Wait);
+        assert_eq!(edge, None);
+        assert!(!emitted);
+    }
+
+    #[test]
+    fn no_falling_emit_without_a_rising_one() {
+        let mut watch = watch_from(0, 0, 0);
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let mut emitted = false;
+        // Pressure starts on a stall reload and ends before `main` is seen over it.
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(edge, None);
+        record_reload(&mut watch, 15_000, ReloadCause::RenderStall);
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(30_000, false));
+        assert_eq!(edge, None);
+    }
+
+    #[test]
+    fn a_reload_mid_episode_keeps_the_emitted_state_until_pressure_ends() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(15_000, true));
+        assert_eq!(edge, Some(true));
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let (step, edge) = tick(&mut watch, &mut emitted, &alive(30_000, true));
+        assert_eq!(step, WatchStep::Reload(ReloadCause::RenderStall));
+        assert_eq!(edge, None);
+        assert!(emitted);
+        record_reload(&mut watch, 30_000, ReloadCause::RenderStall);
+        let (_, edge) = tick(&mut watch, &mut emitted, &alive(45_000, false));
+        assert_eq!(edge, Some(false));
+    }
+
+    /// Steps `main` with the episode's own reading, as the loop does, and records a reload the
+    /// step dispatches. Returns the step and the event emitted, if any.
+    fn episode_tick(
+        watch: &mut WindowWatch,
+        episode: &mut PressureEpisode,
+        now: u64,
+    ) -> (WatchStep, Option<bool>) {
+        let reading = alive(now, PressureEpisode::over(episode));
+        let step = watch_step(MAIN_LABEL, watch, &reading);
+        if let WatchStep::Reload(cause) = step {
+            record_reload(watch, now, cause);
+        }
+        let edge = PressureEpisode::edge(episode, &step);
+        (step, edge)
+    }
+
+    #[test]
+    fn a_main_stall_reload_mid_episode_clears_only_on_a_fresh_sample() {
+        let over = Some(RENDERER_PRESSURE_BYTES);
+        let mut watch = watch_from(0, 0, 0);
+        let mut episode = <PressureEpisode as Default>::default();
+        for _ in 0..RENDERER_PRESSURE_MIN_SAMPLES {
+            PressureEpisode::sample(&mut episode, over);
+        }
+        let (_, edge) = episode_tick(&mut watch, &mut episode, 15_000);
+        assert_eq!(edge, Some(true));
+
+        watch.render_stall_beats = RENDER_STALL_BEATS;
+        let (step, edge) = episode_tick(&mut watch, &mut episode, 30_000);
+        assert_eq!(step, WatchStep::Reload(ReloadCause::RenderStall));
+        assert_eq!(edge, None);
+        assert!(PressureEpisode::over(&episode), "a reload frees no memory");
+
+        // The ticks before the next sample: no falling edge.
+        for now in [45_000, 60_000, 75_000] {
+            let (_, edge) = episode_tick(&mut watch, &mut episode, now);
+            assert_eq!(edge, None, "tick at {now}");
+        }
+
+        PressureEpisode::sample(&mut episode, Some(RENDERER_PRESSURE_BYTES - 1));
+        let (_, edge) = episode_tick(&mut watch, &mut episode, 90_000);
+        assert_eq!(edge, Some(false));
+    }
+
+    #[test]
+    fn pressure_never_reloads_main() {
+        let mut watch = watch_from(0, 0, 0);
+        let mut emitted = false;
+        for i in 1..=40u64 {
+            let (step, _) = tick(&mut watch, &mut emitted, &alive(15_000 * i, true));
+            assert!(
+                matches!(step, WatchStep::PressureObserved { .. }),
+                "{step:?}"
+            );
+        }
     }
 }

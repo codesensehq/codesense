@@ -462,8 +462,48 @@ export function closeFocusedTab(): boolean {
   return true;
 }
 
-async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<void> {
-  if (!closeKey(scope.layout, cell, key)) return;
+/**
+ * Closes `key`'s tab in `teamKey`'s tile `cell` as ⌘W closes the shown tab: the close checks, a
+ * remembered entry for ⇧⌘T, and focus to the tile that took its space, recorded under `cause`.
+ * Resolves false when the tiles don't hold it or the close was declined.
+ */
+export async function closeTabIn(
+  teamKey: string,
+  cell: string,
+  key: string,
+  cause: LayoutCause,
+): Promise<boolean> {
+  const scope = scopeOf(teamKey);
+  return !!scope && closeTabOf(scope, cell, key, cause);
+}
+
+/** Whether `key` is open in a tile of `teamKey`'s tiles. */
+export function isKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  const { tree, cells } = scope.layout;
+  return leafWorkspaceIds(tree).some((leaf) => tabsOf(cells, leaf).keys.includes(key));
+}
+
+/** Closes `key` wherever it is in `teamKey`'s tiles, after the same close checks as ⌘W. False
+ *  when no tile holds it. */
+export function closeKeyInTiles(teamKey: string, key: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  if (!scope) return false;
+  const { tree, cells } = scope.layout;
+  const cell = leafWorkspaceIds(tree).find((leaf) => tabsOf(cells, leaf).keys.includes(key));
+  if (!cell) return false;
+  void closeTabOf(scope, cell, key);
+  return true;
+}
+
+async function closeTabOf(
+  scope: TileScope,
+  cell: string,
+  key: string,
+  cause: LayoutCause = { gesture: "tile.closeKey" },
+): Promise<boolean> {
+  if (!closeKey(scope.layout, cell, key)) return false;
   // The ask may wait: the close reads the tiles again after it, and closes only a tab still there.
   let left = null as { scope: TileScope; closed: TileClose } | null;
   const leave = (record: boolean) => {
@@ -473,7 +513,7 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
     const gesture: KitOp | undefined =
       closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
     const closes: KitOp[] = reopenable(key) ? [{ op: "remember", entry: closed.entry }] : [];
-    commit(now, closed.layout, { gesture: "tile.closeKey" }, gesture, { record, closes });
+    commit(now, closed.layout, cause, gesture, { record, closes });
     left = { scope: now, closed };
     return true;
   };
@@ -484,16 +524,17 @@ async function closeTabOf(scope: TileScope, cell: string, key: string): Promise<
       ask: confirmEnd,
       leave: () => leave(record),
     });
-    if (!result.closed) return;
+    if (!result.closed) return false;
   } else {
     const asked = await beforeClose([key], { ask: confirmEnd });
-    if (!asked.closed || !leave(true)) return;
+    if (!asked.closed || !leave(true)) return false;
   }
-  if (!left) return;
+  if (!left) return false;
   const { scope: now, closed } = left;
   // Focus stays in the tile, or passes to the one that took its space.
   const next = closed.entry.kind === "tile" ? closed.focus : closed.entry.tileKey;
   if (next) focusCell({ ...now, layout: closed.layout }, next);
+  return true;
 }
 
 /** Whether a tile of `teamKey`'s tiles holds `key` as a tab, with tiles on. */

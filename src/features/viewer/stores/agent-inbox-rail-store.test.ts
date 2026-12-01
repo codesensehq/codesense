@@ -89,6 +89,17 @@ describe("agent inbox rail store", () => {
     });
   });
 
+  it("asked on a shown chat the group request flips it back, unless asked to show the room", () => {
+    openAgentInboxRail(SID);
+    useAgentInboxRailStore.getState().openGroup(SID);
+    expect(useAgentInboxRailStore.getState().bySession[SID]?.groupOpens).toBe(false);
+    useAgentInboxRailStore.getState().openGroup(SID, { show: true });
+    expect(useAgentInboxRailStore.getState().bySession[SID]).toMatchObject({
+      groupRequest: 2,
+      groupOpens: true,
+    });
+  });
+
   it("the flip hides a shown chat and shows a hidden one, asking for the composer", () => {
     flipAgentView(SID);
     expect(useAgentInboxRailStore.getState().bySession[SID]).toEqual({

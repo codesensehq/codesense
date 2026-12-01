@@ -627,7 +627,13 @@ fn wake() -> &'static tokio::sync::Notify {
     static WAKE: std::sync::OnceLock<tokio::sync::Notify> = std::sync::OnceLock::new();
     WAKE.get_or_init(Default::default)
 }
+
+/// Set by anything that can change a cap or spend; the next wake evaluates. A separate
+/// fact from the wake's permit: a session-set event wakes the loop without setting it.
+static DIRECT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn changed() {
+    DIRECT.store(true, std::sync::atomic::Ordering::SeqCst);
     wake().notify_one();
 }
 
@@ -906,31 +912,76 @@ fn evaluate_sessions(
     Ok(result)
 }
 
+/// Events that can only change which sessions are live. They wake the loop, which
+/// evaluates when the session set differs from the last evaluation's.
+const SESSION_SET_EVENTS: [&str; 4] = [
+    crate::commands::pty_host::TERMINAL_LAYOUT_CHANGED_EVENT,
+    crate::commands::pty_backend::TERMINAL_LAYOUT_RESYNC_EVENT,
+    // Emitted on terminal activity (commands/pty_host.rs) and at webview boot
+    // (commands/pty_layout.rs).
+    "sessions-source-changed",
+    crate::commands::dashboard_launch::SESSION_STATE_CHANGED,
+];
+
+/// Events that can change a cap or spend, so they evaluate, filtered by [`direct_trigger`].
+/// Agent writes, usage ingest and routine commits call [`changed`] themselves.
+const DIRECT_EVENTS: [&str; 3] = [
+    // Emitted by commands/local_profile.rs.
+    "local-profiles-changed",
+    crate::routines::events::ROUTINES_CHANGED,
+    crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT,
+];
+
+/// Whether a [`DIRECT_EVENTS`] event can have changed a cap: a routine definition or local
+/// state write (an archive doesn't reach [`changed`]), or a git move that can rewrite a
+/// definition file. A payload that doesn't parse counts.
+fn direct_trigger(event: &str, payload: &str) -> bool {
+    #[derive(Deserialize)]
+    struct RoutineChanged {
+        run_id: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct GitMoved {
+        kinds: Vec<String>,
+    }
+    if event == crate::routines::events::ROUTINES_CHANGED {
+        serde_json::from_str::<RoutineChanged>(payload).map_or(true, |c| c.run_id.is_none())
+    } else if event == crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT {
+        // A fetch or a ref update alone moves no working-tree file.
+        serde_json::from_str::<GitMoved>(payload).map_or(true, |m| match &m.kinds[..] {
+            [] => true,
+            kinds => kinds.iter().any(|k| k != "fetch" && k != "refs"),
+        })
+    } else {
+        true
+    }
+}
+
 pub fn install(app: tauri::AppHandle) {
     use tauri::Listener;
-    for name in [
-        "routines:changed",
-        "agents-changed",
-        "agents:changed",
-        "context-index-changed",
-        "content-changed",
-        "terminal-layout-changed",
-        "terminal-layout-resync",
-        "sessions-source-changed",
-        "local-profiles-changed",
-    ] {
-        app.listen(name, |_| changed());
+    for name in SESSION_SET_EVENTS {
+        app.listen(name, |_| wake().notify_one());
+    }
+    for name in DIRECT_EVENTS {
+        app.listen(name, move |event| {
+            if direct_trigger(name, event.payload()) {
+                changed();
+            }
+        });
     }
     if let Some(host) = crate::commands::pty_backend::in_process_host_handle(&app) {
         host.activity().inbox().require_wake_holds();
     }
     tauri::async_runtime::spawn(async move {
+        let mut gate = WakeGate {
+            sessions: None,
+            due_at: None,
+        };
         loop {
-            let recheck = refresh(&app).await.unwrap_or_else(|error| {
+            if let Err(error) = refresh(&app, &mut gate).await {
                 log::warn!(target:"spend_caps","spend evaluation: {error}");
-                true
-            });
-            let wait = next_refresh(chrono::Local::now(), recheck);
+            }
+            let wait = gate.wait(chrono::Local::now());
             tokio::select! { _ = wake().notified() => {}, _ = tokio::time::sleep(wait) => {} }
             tokio::time::sleep(std::time::Duration::from_secs(2)).await;
         }
@@ -1023,9 +1074,69 @@ fn next_refresh(now: chrono::DateTime<chrono::Local>, recheck: bool) -> std::tim
     }
 }
 
-/// Evaluates spend and pushes each live session's wake decision: whether a decision was
-/// unavailable, so the next evaluation comes within [`RECHECK`].
-async fn refresh(app: &tauri::AppHandle) -> Result<bool, String> {
+/// Whether a wake of the evaluation loop evaluates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    Evaluate,
+    Skip,
+}
+
+/// Decides which wakes evaluate: a direct trigger, the deadline, or a changed session
+/// set (a new or restored session of a capped agent needs its hold). Anything else, such
+/// as a layout or activity event that moved no session, skips.
+#[derive(Debug, Default)]
+struct WakeGate {
+    /// Each live session's agent revision at the last evaluation; `None` before the first.
+    sessions: Option<BTreeMap<String, Option<String>>>,
+    /// When the next evaluation is due with no event, fixed by the last evaluation's own
+    /// time so wakes that skip never push it back.
+    due_at: Option<chrono::DateTime<chrono::Local>>,
+}
+
+impl WakeGate {
+    fn decide(
+        &self,
+        direct: bool,
+        sessions: &BTreeMap<String, Option<String>>,
+        now: chrono::DateTime<chrono::Local>,
+    ) -> Wake {
+        let evaluate = direct
+            || match (&self.sessions, self.due_at) {
+                (Some(last), Some(due_at)) => now >= due_at || last != sessions,
+                _ => true,
+            };
+        if evaluate {
+            Wake::Evaluate
+        } else {
+            Wake::Skip
+        }
+    }
+
+    /// Records an evaluation that started at `now`; a failed one reports `recheck`.
+    fn evaluated(
+        &mut self,
+        sessions: BTreeMap<String, Option<String>>,
+        recheck: bool,
+        now: chrono::DateTime<chrono::Local>,
+    ) {
+        // A wait chrono can't represent is due at once: the gate errs toward evaluating.
+        self.due_at = Some(
+            chrono::Duration::from_std(next_refresh(now, recheck)).map_or(now, |wait| now + wait),
+        );
+        self.sessions = Some(sessions);
+    }
+
+    /// How long the loop may sleep with no event before the deadline.
+    fn wait(&self, now: chrono::DateTime<chrono::Local>) -> std::time::Duration {
+        self.due_at.map_or(std::time::Duration::ZERO, |due_at| {
+            (due_at - now).to_std().unwrap_or_default()
+        })
+    }
+}
+
+/// Evaluates when the gate says this wake should, and reports the evaluation back to it; a
+/// failed one is due again within [`RECHECK`].
+async fn refresh(app: &tauri::AppHandle, gate: &mut WakeGate) -> Result<(), String> {
     use tauri::Manager;
     let layouts = crate::commands::pty_layout::webview_local_layout_snapshots(app.clone()).await;
     let launches = app
@@ -1033,6 +1144,23 @@ async fn refresh(app: &tauri::AppHandle) -> Result<bool, String> {
         .map(|launch| launch.snapshot())
         .unwrap_or_default();
     let decisions = session_revisions(layouts.and_then(Result::ok).unwrap_or_default(), launches);
+    // Taken just before deciding, so a change during the evaluation sets it for the next wake.
+    let direct = DIRECT.swap(false, std::sync::atomic::Ordering::SeqCst);
+    let now = chrono::Local::now();
+    if gate.decide(direct, &decisions, now) == Wake::Skip {
+        return Ok(());
+    }
+    let result = evaluate_live(app, decisions.clone()).await;
+    gate.evaluated(decisions, *result.as_ref().unwrap_or(&true), now);
+    result.map(|_| ())
+}
+
+/// Evaluates spend and pushes each live session's wake decision: whether a decision was
+/// unavailable, so the next evaluation comes within [`RECHECK`].
+async fn evaluate_live(
+    app: &tauri::AppHandle,
+    decisions: BTreeMap<String, Option<String>>,
+) -> Result<bool, String> {
     #[cfg(test)]
     let published = evaluate_and_publish(app, &decisions, None).await;
     #[cfg(not(test))]
@@ -2349,5 +2477,184 @@ mod live_identity_seams {
         // A session with no agent revision has nothing to decide.
         let sessions = [(uuid::Uuid::new_v4().to_string(), None)];
         assert!(!push_session_holds(&Err("usage unavailable".into()), sessions, &[]).unwrap());
+    }
+}
+
+#[cfg(test)]
+mod wake_gate_seams {
+    use super::*;
+    use chrono::TimeZone;
+
+    type Sessions = BTreeMap<String, Option<String>>;
+
+    fn at(day: u32, h: u32, m: u32, s: u32) -> chrono::DateTime<chrono::Local> {
+        chrono::Local
+            .with_ymd_and_hms(2026, 11, day, h, m, s)
+            .earliest()
+            .unwrap()
+    }
+
+    fn sessions(rows: &[(&str, Option<&str>)]) -> Sessions {
+        rows.iter()
+            .map(|(s, r)| (s.to_string(), r.map(str::to_string)))
+            .collect()
+    }
+
+    fn map_a() -> Sessions {
+        sessions(&[("s1", Some("acme/a@r1")), ("s2", None)])
+    }
+
+    /// Against a gate that evaluated map A at `t0` with nothing pending, only a direct
+    /// trigger or the deadline evaluates; a fresh gate always does.
+    #[test]
+    fn a_wake_evaluates_only_when_direct_due_or_never_evaluated() {
+        let t0 = at(15, 12, 0, 0);
+        let mut gate = WakeGate::default();
+        gate.evaluated(map_a(), false, t0);
+        let before = t0 + chrono::Duration::seconds(2);
+        let midnight = at(16, 0, 0, 0);
+        assert_eq!(gate.decide(true, &map_a(), before), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &map_a(), midnight), Wake::Evaluate);
+        assert_eq!(
+            gate.decide(false, &map_a(), midnight + chrono::Duration::seconds(1)),
+            Wake::Evaluate
+        );
+        assert_eq!(gate.decide(false, &map_a(), before), Wake::Skip);
+        for map in [Sessions::new(), map_a()] {
+            assert_eq!(
+                WakeGate::default().decide(false, &map, before),
+                Wake::Evaluate
+            );
+        }
+    }
+
+    /// A changed session set evaluates; the set is stored only by `evaluated`, so a skip
+    /// leaves the earlier answer standing.
+    #[test]
+    fn the_session_set_is_stored_only_after_an_evaluation() {
+        let t0 = at(15, 12, 0, 0);
+        let t = |s: i64| t0 + chrono::Duration::seconds(s);
+        let a = map_a();
+        let mut added = a.clone();
+        added.insert("s3".into(), Some("acme/capped@r1".into()));
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), false, t0);
+        assert_eq!(gate.decide(false, &a, t(2)), Wake::Skip);
+        assert_eq!(gate.decide(false, &added, t(4)), Wake::Evaluate);
+        // Asking again without evaluating stored nothing.
+        assert_eq!(gate.decide(false, &added, t(6)), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &a, t(6)), Wake::Skip);
+        gate.evaluated(added.clone(), false, t(8));
+        assert_eq!(gate.decide(false, &added, t(10)), Wake::Skip);
+        let mut removed = added.clone();
+        removed.remove("s1");
+        assert_eq!(gate.decide(false, &removed, t(12)), Wake::Evaluate);
+        let mut revised = added.clone();
+        revised.insert("s1".into(), Some("acme/a@r2".into()));
+        assert_eq!(gate.decide(false, &revised, t(12)), Wake::Evaluate);
+        assert_eq!(gate.decide(false, &added, t(14)), Wake::Skip);
+
+        // Before the webview boots the map is empty; the booted map evaluates.
+        let mut boot = WakeGate::default();
+        boot.evaluated(Sessions::new(), false, t0);
+        assert_eq!(boot.decide(false, &Sessions::new(), t(2)), Wake::Skip);
+        assert_eq!(boot.decide(false, &a, t(4)), Wake::Evaluate);
+    }
+
+    /// Wakes every settle never push the deadline back: midnight and the retry still come.
+    #[test]
+    fn the_deadline_survives_steady_activity() {
+        let a = map_a();
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), false, at(15, 23, 59, 57));
+        assert_eq!(
+            gate.wait(at(15, 23, 59, 59)),
+            std::time::Duration::from_secs(1)
+        );
+        assert_eq!(gate.decide(false, &a, at(15, 23, 59, 59)), Wake::Skip);
+        let after = at(16, 0, 0, 1);
+        assert_eq!(gate.wait(after), std::time::Duration::ZERO);
+        assert_eq!(gate.decide(false, &a, after), Wake::Evaluate);
+        gate.evaluated(a.clone(), false, after);
+        assert_eq!(gate.due_at, Some(at(17, 0, 0, 0)));
+
+        let t0 = at(15, 12, 0, 0);
+        let t = |s: i64| t0 + chrono::Duration::seconds(s);
+        // An unavailable decision, and a failed evaluation, both report `recheck`.
+        let mut gate = WakeGate::default();
+        gate.evaluated(a.clone(), true, t0);
+        assert_eq!(gate.decide(false, &a, t(30)), Wake::Skip);
+        assert_eq!(gate.decide(false, &a, t(59)), Wake::Skip);
+        assert_eq!(gate.decide(false, &a, t(61)), Wake::Evaluate);
+    }
+
+    /// A git move evaluates when it can have rewritten a definition file; a routine event
+    /// when the routine itself changed. Whatever doesn't parse evaluates.
+    #[test]
+    fn payload_filters_set_the_direct_flag_only_for_definition_changes() {
+        let git = crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT;
+        let routine = crate::routines::events::ROUTINES_CHANGED;
+        for (event, payload, direct) in [
+            (git, r#"{"repoPath":"/o","kinds":["head"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["index"]}"#, true),
+            (git, r#"{"repoPath":"/o","kinds":["mergeState"]}"#, true),
+            (
+                git,
+                r#"{"repoPath":"/o","kinds":["fetch","head","refs"]}"#,
+                true,
+            ),
+            (git, r#"{"repoPath":"/o","kinds":["fetch"]}"#, false),
+            (git, r#"{"repoPath":"/o","kinds":["refs"]}"#, false),
+            (git, r#"{"repoPath":"/o","kinds":["fetch","refs"]}"#, false),
+            (git, r#"{"repoPath":"/o"}"#, true),
+            (git, "null", true),
+            (git, "", true),
+            (git, "{not json", true),
+            (routine, r#"{"routine_key":"r","run_id":null}"#, true),
+            (routine, r#"{"routine_key":"r","run_id":"run-1"}"#, false),
+            (routine, r#"{"routine_key":"r"}"#, true),
+            (routine, "null", true),
+            (routine, "", true),
+            (routine, "{not json", true),
+            ("local-profiles-changed", "null", true),
+        ] {
+            assert_eq!(direct_trigger(event, payload), direct, "{event} {payload}");
+        }
+    }
+
+    /// Exactly these events wake the loop; the four that can't change spend or the session
+    /// set are gone.
+    #[test]
+    fn the_listener_list_is_pinned() {
+        use std::collections::BTreeSet;
+        let set = |names: &[&'static str]| names.iter().copied().collect::<BTreeSet<_>>();
+        assert_eq!(
+            set(&SESSION_SET_EVENTS),
+            set(&[
+                crate::commands::pty_host::TERMINAL_LAYOUT_CHANGED_EVENT,
+                crate::commands::pty_backend::TERMINAL_LAYOUT_RESYNC_EVENT,
+                "sessions-source-changed",
+                crate::commands::dashboard_launch::SESSION_STATE_CHANGED,
+            ])
+        );
+        assert_eq!(
+            set(&DIRECT_EVENTS),
+            set(&[
+                "local-profiles-changed",
+                crate::routines::events::ROUTINES_CHANGED,
+                crate::commands::context_git_watch::CONTEXT_GIT_MOVED_EVENT,
+            ])
+        );
+        for gone in [
+            "agents-changed",
+            "content-changed",
+            "agents:changed",
+            "context-index-changed",
+        ] {
+            assert!(
+                !SESSION_SET_EVENTS.contains(&gone) && !DIRECT_EVENTS.contains(&gone),
+                "{gone}"
+            );
+        }
     }
 }

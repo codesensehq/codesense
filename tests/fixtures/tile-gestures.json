@@ -382,6 +382,20 @@
     "gestureWork": "other-window"
   },
   {
+    "id": "notFound.openMatch",
+    "gesture": "Open a moved file's match in its tile",
+    "verb": "tile_move",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
+    "id": "notFound.remove",
+    "gesture": "Remove a tile whose file is gone",
+    "verb": "tile_close",
+    "owner": "tile-verbs",
+    "pending": true
+  },
+  {
     "id": "dashboard.pinConfirm",
     "gesture": "Confirm pinning a dashboard as a tile",
     "verb": "tile_open",
@@ -708,5 +722,13 @@
     "owner": null,
     "pending": false,
     "gestureWork": "split-and-move"
+  },
+  {
+    "id": "workspace.closeAndKeep",
+    "gesture": "Close and keep a story workspace",
+    "verb": "close_workspace",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "story-workspace"
   }
 ]

@@ -48,6 +48,16 @@ describe("perf worlds", () => {
   });
 });
 
+describe("the 12-tile world with tiles on", () => {
+  it("reads the tiles flag on only with ?tiles=on, and the renderer under no memory pressure", async () => {
+    const host = createMockBackend(resolveScenario(""), "?perf=tiles12&tiles=on");
+    expect(await host("tiles_enabled")).toBe(true);
+    expect(await host("renderer_memory_pressure_state")).toBe(false);
+    const plain = createMockBackend(resolveScenario(""), "?perf=tiles12");
+    expect(await plain("tiles_enabled")).toBe(false);
+  });
+});
+
 describe("the 100,000-file nav tree", () => {
   const tree = navTree100k("/root");
   /** The file rows directly in each folder, by its path under the root. */

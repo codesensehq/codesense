@@ -39,6 +39,7 @@ export interface ListenerRow {
 
 // prettier-ignore
 export const LISTENER_INVENTORY: readonly ListenerRow[] = [
+  { file: "shared/lib/tauri-listeners.ts", event: "renderer-memory-pressure", scope: "every-window", why: "the watchdog samples every window's web content, and each window's tile host halves its cap" },
   { file: "app/App.tsx", event: "dep-status-changed", scope: "every-window", why: "re-reads dependency status for this window's gate" },
   { file: "app/App.tsx", event: "worktree-file-change", scope: "main-only", why: "path event, broadcast by Rust until it is routed to one window" },
   { file: "app/App.tsx", event: "local-profiles-changed", scope: "every-window", why: "profile event: each window re-reads auth" },
@@ -140,6 +141,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:set-viewer-state", scope: "main-only", why: "an agent's viewer patch applies to main only (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-groups-changed", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-retired", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
+  { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-close-keep", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-open-workspace-reveal.ts", event: "OPEN_WORKSPACE_REVEAL_EVENT", scope: "main-only", why: "an MCP reveal (mcp:open-workspace-reveal) acts on main" },
   { file: "shared/hooks/use-role-configs.ts", event: "roles:changed", scope: "every-window", why: "re-reads role configs" },
   { file: "shared/hooks/use-role-configs.ts", event: "sync-wave-completed", scope: "every-window", why: "re-reads role configs" },
@@ -161,4 +163,5 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/terminal/terminal-manager.ts", event: "{channel}", scope: "this-window", why: "pty-output-stream: one terminal stream's output, emitted to the window that subscribed it" },
   { file: "shared/windows/path-listeners.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "owning-window", why: "Rust routes it here; refreshes this satellite's held tab" },
   { file: "features/shell/lib/pinned-edge-store.ts", event: "WINDOW_PINS_CHANGED_EVENT", scope: "every-window", why: "re-reads this window's own pins after a rename rewrote them" },
+  { file: "shared/stores/layout-store-client.ts", event: "CONTEXT_INDEX_CHANGED_EVENT", scope: "every-window", why: "re-reads this window's group heads when the index changes" },
 ];

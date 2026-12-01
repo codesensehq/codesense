@@ -12,11 +12,14 @@
 
 use serde::{Deserialize, Serialize};
 
+use super::not_found::NotFound;
 use super::ops::parse_op;
 use super::shape::{ClosedEntry, OwnerKind, SavedNode};
 use super::store::{GroupStore, StoreError, StoreWrite, Writer};
 use super::verb::Reply;
 use crate::commands::async_helpers::await_blocking;
+use crate::context_query::index::Snapshot;
+use crate::context_query::service::ContextIndexService;
 
 /// Which group file a command names.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -27,13 +30,16 @@ pub struct GroupFileRef {
 }
 
 /// A file's head as `group_read` returns it; `tree` is null for a deleted file. `closed` is what
-/// closed in it, newest last, and left out when nothing did.
+/// closed in it, newest last, and left out when nothing did. `notFound` names the tree's doc refs
+/// whose file is gone, and is left out when there are none.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct GroupHead {
     pub rev: u64,
     pub tree: Option<SavedNode>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub closed: Vec<ClosedEntry>,
+    #[serde(rename = "notFound", skip_serializing_if = "Vec::is_empty")]
+    pub not_found: Vec<NotFound>,
 }
 
 /// What `group_commit` did: `{rev}` when the ops were written, `{conflict}` when nothing was.
@@ -55,12 +61,21 @@ pub struct CommitConflict {
 }
 
 /// `group_read` on `store`.
-pub fn read(store: &GroupStore, file: &GroupFileRef) -> Result<Option<GroupHead>, String> {
+pub fn read(
+    store: &GroupStore,
+    file: &GroupFileRef,
+    files: Option<&Snapshot>,
+) -> Result<Option<GroupHead>, String> {
     if !GroupStore::tiles(store) {
         return Err(StoreError::TilesOff.to_string());
     }
     let head = GroupStore::group_head(store, &file.id).map_err(|e| e.to_string())?;
-    Ok(head.map(|(rev, tree, closed)| GroupHead { rev, tree, closed }))
+    Ok(Option::map(head, |(rev, tree, closed)| GroupHead {
+        not_found: GroupStore::not_found(store, Option::as_ref(&tree), files),
+        rev,
+        tree,
+        closed,
+    }))
 }
 
 /// `group_commit` on `store` from the window labelled `window`.
@@ -207,8 +222,16 @@ pub async fn group_read(
     file: GroupFileRef,
 ) -> Result<Option<GroupHead>, String> {
     let tiles = flag.is_on();
+    let files = Option::map(
+        tauri::Manager::try_state::<ContextIndexService>(&app),
+        |index| ContextIndexService::snapshot(&index),
+    );
     await_blocking("group_read", move || {
-        read(&store_for(&app, tiles, &org)?, &file)
+        read(
+            &store_for(&app, tiles, &org)?,
+            &file,
+            Option::as_deref(&files),
+        )
     })
     .await
 }

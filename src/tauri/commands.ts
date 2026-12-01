@@ -69,6 +69,9 @@ export const rendererHeartbeat = (
     rootEmpty,
   });
 
+/** Whether the renderer is in a memory pressure episode, as the watchdog last emitted. */
+export const rendererMemoryPressureState = () => invoke<boolean>("renderer_memory_pressure_state");
+
 // === SS-4c: content-engine wave triggers ===
 
 export type SourceRepoSlug = DomainSourceRepoSlug;
@@ -6097,6 +6100,8 @@ export interface GroupHead {
   rev: number;
   tree: SavedNode | null;
   closed?: ClosedEntry[];
+  /** The tree's doc refs whose file is gone, each with its one likely match. */
+  notFound?: { ref: string; path: string; match?: string }[];
 }
 /**
  * A commit's reply. `collided` is set only when an agent's write touched the op's tiles: reload

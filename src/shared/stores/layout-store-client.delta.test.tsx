@@ -29,6 +29,9 @@ const hub = vi.hoisted(() => ({
 
 vi.mock("@/tauri/commands", () => commands);
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(true) }));
+vi.mock("@/shared/windows/listen-scoped", () => ({
+  listenScoped: () => Promise.resolve(() => {}),
+}));
 vi.mock("@/features/dashboard/lib/live-hub", () => ({
   liveHub: {
     watch: (topic: string, viewKey: string, callback: (typeof hub.watches)[number]["callback"]) => {
