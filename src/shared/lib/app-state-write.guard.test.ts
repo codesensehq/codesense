@@ -27,6 +27,8 @@ interface Call {
 }
 
 function calls(file: string, text: string, names: Set<string>): Call[] {
+  const unlisted = [...names].filter((name) => !CALLED.includes(name));
+  if (unlisted.length > 0) throw new Error(`add ${unlisted.join(", ")} to CALLED`);
   const source = ts.createSourceFile(
     file,
     text,
@@ -58,8 +60,11 @@ function calls(file: string, text: string, names: Set<string>): Call[] {
   return hits;
 }
 
-// A call names its function, written or escaped, so a file without these names holds none.
-const NEEDLE = (text: string) => /saveAppState|patchAppState|serializeAppStateWrite/.test(text);
+// Every name a case looks for; `calls` refuses any other. A call names its function, written or
+// escaped, so a file without these names holds none.
+const CALLED = ["saveAppState", "patchAppState", "serializeAppStateWrite"];
+const CALLED_NAMES = new RegExp(CALLED.join("|"));
+const NEEDLE = (text: string) => CALLED_NAMES.test(text);
 const appFile = (path: string) => relative(SRC, path).split(sep).join("/");
 const inScope = (file: string) => !file.startsWith("app/mock/");
 
@@ -115,7 +120,7 @@ describe("app-state writes go through patchAppState", () => {
   });
 
   it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {
-    const names = new Set(["saveAppState", "patchAppState", "serializeAppStateWrite"]);
+    const names = new Set(CALLED);
     const hits = filesDropped(SRC, NEEDLE)
       .filter((path) => inScope(appFile(path)))
       .flatMap((path) => calls(appFile(path), readFileSync(path, "utf8"), names));

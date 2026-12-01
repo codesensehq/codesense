@@ -35,9 +35,10 @@ const HANDLE_CLASSES = new Set(["Window", "Webview", "WebviewWindow"]);
 const HANDLE_STATICS = new Set(["getCurrent", "getAll", "getByLabel"]);
 const ALLOWED = (file: string) =>
   file === "shared/lib/current-window.ts" || /^app\/e2e-[^/]*-control\.ts$/.test(file);
-// A hit names a handle function or static, or imports from a Tauri module: every
-// HANDLE_FUNCTIONS name starts with getCurrent or getAll, and an alias still names the module.
-const NEEDLE = (text: string) => /@tauri-apps\/api|getCurrent|getAll|getByLabel/.test(text);
+// A hit spells a handle function or static, written or escaped: an aliased import still spells
+// the name it imports. Built from the two sets, so the needle widens with them.
+const HANDLE_NAMES = new RegExp([...HANDLE_FUNCTIONS, ...HANDLE_STATICS].join("|"));
+const NEEDLE = (text: string) => HANDLE_NAMES.test(text);
 const appFile = (path: string) => relative(SRC, path).split(sep).join("/");
 const inScope = (file: string) => !file.startsWith("app/mock/") && !ALLOWED(file);
 

@@ -13,6 +13,7 @@ import { join, relative, resolve } from "path";
 import { describe, expect, it } from "vitest";
 
 import {
+  alternatives,
   copyStrings,
   filesDropped,
   filesMentioning,
@@ -21,11 +22,17 @@ import {
 
 const ROOT = resolve(__dirname, "../../..");
 const HELPER = join(ROOT, "src/shared/lib/local-machine.ts");
+// Keep NEEDLE in step with these bans: a sample of each alternative is checked against both below.
 const THIS_MAC = /\bthis mac\b/i;
 const MAC_NOUN = /\bMac\b/;
+const BANS = [THIS_MAC, MAC_NOUN];
 // Both bans hold the word "mac" whole, with the bans' own word bounds: a template's parts join
 // with a space, and a quote, `>`, `}` or `$` beside a copy string is not a word character.
 const NEEDLE = (text: string) => /\bmac\b/i.test(text);
+const SAMPLES: Record<string, string> = {
+  "\\bthis mac\\b": "Kept on This Mac",
+  "\\bMac\\b": "each teammate's Mac",
+};
 const inScope = (path: string) => path !== HELPER && !path.endsWith(".generated.ts");
 
 /**
@@ -61,6 +68,7 @@ describe("the local machine is named only through local-machine.ts", () => {
       "const c = <span>THIS MAC</span>;",
       String.raw`const e = "kept on this M\x61c";`,
       'const f = "kept on this Ma\\\nc";',
+      String.raw`const g = "kept on this M\ac";`,
     ];
     for (const hit of hits) expect(keptByNeedle(hit, NEEDLE)).toBe(hit);
     const planted = [
@@ -74,7 +82,18 @@ describe("the local machine is named only through local-machine.ts", () => {
       "src/planted.tsx:4: THIS MAC",
       "src/planted.tsx:5: kept on this Mac",
       "src/planted.tsx:6: kept on this Mac",
+      "src/planted.tsx:8: kept on this Mac",
     ]);
+  });
+
+  it("the needle passes a sample of each alternative of the bans", () => {
+    expect(Object.keys(SAMPLES)).toEqual(BANS.flatMap((ban) => alternatives(ban)));
+    for (const ban of BANS) {
+      for (const alternative of alternatives(ban)) {
+        expect(new RegExp(alternative, ban.flags).test(SAMPLES[alternative])).toBe(true);
+        expect(NEEDLE(SAMPLES[alternative])).toBe(true);
+      }
+    }
   });
 
   it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {

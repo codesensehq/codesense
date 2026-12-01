@@ -13,6 +13,7 @@ import { join, relative, resolve } from "path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  alternatives,
   copyStrings,
   filesDropped,
   filesMentioning,
@@ -20,10 +21,11 @@ import {
 } from "./__test-utils__/copy-strings";
 
 // The needle below still keeps about a quarter of src/ ("keep" and "sync" are common in code),
-// so this scan parses ~400 files: about a second alone, longer on a loaded CI runner.
+// so this scan parses ~400 files: well under a second alone, far longer on a loaded CI runner.
 vi.setConfig({ testTimeout: 20_000 });
 
 const ROOT = resolve(__dirname, "../../..");
+// Keep NEEDLE in step with BANNED: a sample of each alternative is checked against both below.
 const BANNED =
   /projected|materializ|propagat|every worktree|every workspace|fan(s|ned|ning)?[ -]?out|\bkeeps?\b[^.]{0,40}\bin sync|kept in sync/i;
 
@@ -36,6 +38,16 @@ const NEEDLE = (text: string) =>
   /fan(s|ned|ning)?[ -]?out/i.test(text) ||
   (/fan(s|ned|ning)?\$\{/i.test(text) && /\}out/i.test(text)) ||
   (/keep|kept/i.test(text) && /sync/i.test(text));
+const SAMPLES: Record<string, string> = {
+  projected: "Changes are projected",
+  materializ: "Files materialize there",
+  propagat: "Edits propagate",
+  "every worktree": "Copied to every worktree",
+  "every workspace": "Copied to every workspace",
+  "fan(s|ned|ning)?[ -]?out": "It fans out",
+  "\\bkeeps?\\b[^.]{0,40}\\bin sync": "It keeps your notes in sync",
+  "kept in sync": "Notes are kept in sync",
+};
 
 /** Copy only: a string without whitespace is an identifier (an event field, a test id). */
 const phrases = (path: string, text?: string) =>
@@ -70,6 +82,9 @@ describe("app copy promises no automatic sync (SW-XS-11)", () => {
       "const c = <p>It fans out to each team</p>;",
       String.raw`const d = "Changes are pr\x6fjected";`,
       'const e = "Your notes are kept in sy\\\nnc";',
+      String.raw`const f = "Changes are pro\jected";`,
+      "const g = `Copied to every$" + "{n}worktree`;",
+      "const h = `It fans$" + "{n}out`;",
     ];
     for (const hit of hits) expect(keptByNeedle(hit, NEEDLE)).toBe(hit);
     const planted = ["// keeps every worktree in sync: a comment, exempt.", ...hits].join("\n");
@@ -79,7 +94,18 @@ describe("app copy promises no automatic sync (SW-XS-11)", () => {
       "src/planted.tsx:4: It fans out to each team",
       "src/planted.tsx:5: Changes are projected",
       "src/planted.tsx:6: Your notes are kept in sync",
+      "src/planted.tsx:8: Changes are projected",
+      "src/planted.tsx:9: Copied to every worktree",
+      "src/planted.tsx:10: It fans out",
     ]);
+  });
+
+  it("the needle passes a sample of each alternative of the ban", () => {
+    expect(Object.keys(SAMPLES)).toEqual(alternatives(BANNED));
+    for (const alternative of alternatives(BANNED)) {
+      expect(new RegExp(alternative, BANNED.flags).test(SAMPLES[alternative])).toBe(true);
+      expect(NEEDLE(SAMPLES[alternative])).toBe(true);
+    }
   });
 
   it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {

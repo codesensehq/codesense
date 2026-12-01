@@ -5,6 +5,7 @@ import { join, relative, sep } from "path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import {
+  alternatives,
   copyStrings,
   filesDropped,
   filesMentioning,
@@ -35,6 +36,16 @@ describe("filesMentioning keeps every file that could hold a hit", () => {
     expect(names(filesDropped(dir, starter))).toEqual(["miss.ts"]);
   });
 
+  it("puts each file on exactly one side", () => {
+    writeFileSync(join(dir, "hit.ts"), 'export const a = "starter";');
+    writeFileSync(join(dir, "escaped.ts"), String.raw`export const a = "st\arter";`);
+    writeFileSync(join(dir, "miss.ts"), 'export const a = "landing";');
+    const kept = names(filesMentioning(dir, starter).map(({ path }) => path));
+    const dropped = names(filesDropped(dir, starter));
+    expect(kept).toEqual(["escaped.ts", "hit.ts"]);
+    expect([...kept, ...dropped].sort()).toEqual(names(sourceFiles(dir)));
+  });
+
   it.each([
     ["a \\u escape", String.raw`"st\u0061rter page"`],
     ["a \\x escape", String.raw`"st\x61rter page"`],
@@ -43,9 +54,13 @@ describe("filesMentioning keeps every file that could hold a hit", () => {
     ["an identity escape", String.raw`"st\arter page"`],
     ["a line continuation in a string", '"st\\\narter page"'],
     ["a line continuation in a template", "`st\\\r\narter page`"],
-  ])("keeps a file whose copy spells the word with %s", (_, literal) => {
+    ["a lone CR line continuation", '"st\\\rarter page"'],
+    ["a U+2028 line continuation", '"st\\\u2028arter page"'],
+    ["a U+2029 line continuation", '"st\\\u2029arter page"'],
+    ["an escape after an escaped backslash", String.raw`"\\\u0073tarter page"`, "\\starter page"],
+  ])("keeps a file whose copy spells the word with %s", (_, literal, copy = "starter page") => {
     const source = `export const a = ${literal};`;
-    expect(copyStrings("a.ts", source).map(({ text }) => text)).toEqual(["starter page"]);
+    expect(copyStrings("a.ts", source).map(({ text }) => text)).toEqual([copy]);
     expect(starter(source)).toBe(false);
     expect(keptByNeedle(source, starter, "a.ts")).toBe(source);
   });
@@ -66,5 +81,18 @@ describe("filesMentioning keeps every file that could hold a hit", () => {
       );
     }
     expect(names(sourceFiles(dir))).toEqual(["lib/a.ts"]);
+  });
+});
+
+describe("alternatives splits a pattern at its top-level bars", () => {
+  it("leaves a bar inside a group, a class or an escape alone", () => {
+    expect(alternatives(/a|b(c|d)e|[|x]|f\|g|\bh\b/i)).toEqual([
+      "a",
+      "b(c|d)e",
+      "[|x]",
+      "f\\|g",
+      "\\bh\\b",
+    ]);
+    expect(alternatives(/starter page/)).toEqual(["starter page"]);
   });
 });

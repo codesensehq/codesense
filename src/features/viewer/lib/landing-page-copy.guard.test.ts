@@ -9,6 +9,7 @@ import { join, relative, resolve } from "path";
 import { describe, expect, it } from "vitest";
 
 import {
+  alternatives,
   copyStrings,
   filesDropped,
   filesMentioning,
@@ -16,9 +17,11 @@ import {
 } from "@/shared/lib/__test-utils__/copy-strings";
 
 const ROOT = resolve(__dirname, "../../../..");
+// Keep NEEDLE in step with BANNED: a sample of each alternative is checked against both below.
 const BANNED = /starter page/i;
 // Every hit holds "starter" whole: a template's parts join with a space, so no word spans a `${}`.
 const NEEDLE = (text: string) => /starter/i.test(text);
+const SAMPLES: Record<string, string> = { "starter page": "Set as Starter Page" };
 
 const hitsIn = (path: string, text?: string) =>
   copyStrings(path, text)
@@ -39,6 +42,7 @@ describe("app copy calls the team's first page its landing page", () => {
       "export const Item = () => <span>Clear starter page</span>;",
       String.raw`export const escaped = "Set as St\u0061rter Page";`,
       'export const continued = "Set as st\\\narter page";',
+      String.raw`export const identity = "Set as st\arter page";`,
     ];
     for (const hit of planted) expect(keptByNeedle(hit, NEEDLE)).toBe(hit);
     const fixture = ["// Set as team starter page: a comment, exempt.", ...planted].join("\n");
@@ -47,7 +51,16 @@ describe("app copy calls the team's first page its landing page", () => {
       "src/fixture.tsx:3: Clear starter page",
       "src/fixture.tsx:4: Set as Starter Page",
       "src/fixture.tsx:5: Set as starter page",
+      "src/fixture.tsx:7: Set as starter page",
     ]);
+  });
+
+  it("the needle passes a sample of each alternative of the ban", () => {
+    expect(Object.keys(SAMPLES)).toEqual(alternatives(BANNED));
+    for (const alternative of alternatives(BANNED)) {
+      expect(new RegExp(alternative, BANNED.flags).test(SAMPLES[alternative])).toBe(true);
+      expect(NEEDLE(SAMPLES[alternative])).toBe(true);
+    }
   });
 
   it.runIf(process.env.COPY_SCAN_AGREEMENT)("the needle drops no file the full scan flags", () => {

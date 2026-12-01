@@ -31,9 +31,11 @@ const CONTROL: Record<string, string> = { n: "\n", r: "\r", t: "\t", b: "\b", f:
 
 /**
  * `text` with every backslash escape decoded as a string literal would cook it: `\u`, `\u{…}`,
- * `\x`, octal, control and identity escapes, and line continuations removed. Applied to a whole
- * file, a literal's cooked value is a substring of the result, since its opening quote is never
- * escaped; code and comments cooked the same way only add matches.
+ * `\x`, octal, control and identity escapes, and line continuations removed. A run of
+ * backslashes pairs up from its first backslash in the file just as it does in the literal, so
+ * each literal's cooked value is a substring of the result. Cooking can also remove a match
+ * (raw `mac\x41` holds the word "mac", cooked `macA` doesn't), and TypeScript never cooks JSX
+ * text or attributes, so a needle is tried on the raw text as well, never on this alone.
  */
 function cooked(text: string): string {
   return text.replace(
@@ -53,6 +55,25 @@ function cooked(text: string): string {
 }
 
 /**
+ * `sourceFiles(dir, skipDirs)` split by `needle`, each file read once: `kept` could hold a hit,
+ * `dropped` can't. Both exports below take their side of this one split.
+ */
+function partition(
+  dir: string,
+  needle: (text: string) => boolean,
+  skipDirs: readonly string[],
+): { kept: Array<{ path: string; text: string }>; dropped: string[] } {
+  const kept: Array<{ path: string; text: string }> = [];
+  const dropped: string[] = [];
+  for (const path of sourceFiles(dir, skipDirs)) {
+    const text = readFileSync(path, "utf8");
+    if (mentions(text, needle)) kept.push({ path, text });
+    else dropped.push(path);
+  }
+  return { kept, dropped };
+}
+
+/**
  * The files `sourceFiles(dir, skipDirs)` lists that could hold a guard's hit, each read once.
  * `needle` must be a necessary condition: true of any text holding a hit. It is tried on the raw
  * text and on the text with escapes cooked, so an escaped or line-continued word still counts.
@@ -63,9 +84,7 @@ export function filesMentioning(
   needle: (text: string) => boolean,
   skipDirs: readonly string[] = TEST_DIRS,
 ): Array<{ path: string; text: string }> {
-  return sourceFiles(dir, skipDirs)
-    .map((path) => ({ path, text: readFileSync(path, "utf8") }))
-    .filter(({ text }) => mentions(text, needle));
+  return partition(dir, needle, skipDirs).kept;
 }
 
 /**
@@ -77,7 +96,7 @@ export function filesDropped(
   needle: (text: string) => boolean,
   skipDirs: readonly string[] = TEST_DIRS,
 ): string[] {
-  return sourceFiles(dir, skipDirs).filter((path) => !mentions(readFileSync(path, "utf8"), needle));
+  return partition(dir, needle, skipDirs).dropped;
 }
 
 /** `text` if `filesMentioning` keeps a file holding it, else `undefined`. For planted fixtures. */
@@ -97,6 +116,32 @@ export function keptByNeedle(
 
 function mentions(text: string, needle: (text: string) => boolean): boolean {
   return needle(text) || (text.includes("\\") && needle(cooked(text)));
+}
+
+/**
+ * The top-level alternatives of `pattern`'s source, split at each `|` outside a group, a class
+ * or an escape. A guard checks that its needle passes a sample of each, so widening a ban
+ * without its needle fails in CI.
+ */
+export function alternatives(pattern: RegExp): string[] {
+  const source = pattern.source;
+  const found: string[] = [];
+  let depth = 0;
+  let inClass = false;
+  let start = 0;
+  for (let i = 0; i < source.length; i++) {
+    const char = source[i];
+    if (char === "\\") i++;
+    else if (inClass) inClass = char !== "]";
+    else if (char === "[") inClass = true;
+    else if (char === "(") depth++;
+    else if (char === ")") depth--;
+    else if (char === "|" && depth === 0) {
+      found.push(source.slice(start, i));
+      start = i + 1;
+    }
+  }
+  return [...found, source.slice(start)];
 }
 
 /**
