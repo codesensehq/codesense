@@ -4,7 +4,8 @@
  * and hand-off: the move flushes the frames the file's tile hosts before it lets the tab go (each
  * doc body names its file as the viewer element, `[data-viewer-path]`, as a viewer tab does), and
  * the tile that takes the moved tile's space keeps its body: same frame element, no remount. Only
- * the HTML viewer is a stand-in, an iframe that registers as a centre frame as the real one does.
+ * the viewers are stand-ins: the HTML one an iframe that registers as a centre frame as the real
+ * one does, the markdown one an element naming its file.
  */
 import { act, render } from "@/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,6 +66,10 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
   };
 });
 
+vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
+  StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <article title={filePath} />,
+}));
+
 import { readTileKeysFlag, resetTileKeysForTests } from "@/features/viewer/lib/tile-key-actions";
 import { createHandOff, mainTabSide } from "@/shared/windows/hand-off";
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
@@ -76,6 +81,7 @@ const TEAM = "acme:alpha";
 const ROOT = "/orgs/acme/alpha/content";
 const BOARD = "doc:acme:alpha/board.html";
 const PLAN = "doc:acme:alpha/plan.html";
+const NOTES = "doc:acme:alpha/notes.md";
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
 const TREE: MosaicNode = {
   kind: "split",
@@ -83,6 +89,22 @@ const TREE: MosaicNode = {
   children: [leaf(BOARD), leaf(PLAN)],
   sizes: [50, 50],
 };
+
+/** Whether a centre frame whose element is `element` is the frame of `path` to a move. */
+const isFrameOf = (element: Element, path: string) =>
+  frameOf(
+    {
+      frameId: "x",
+      dashboard: "",
+      slotId: "centre",
+      teamKey: TEAM,
+      element: element as HTMLElement,
+      hide() {},
+      post() {},
+    },
+    TEAM,
+    path,
+  );
 
 async function settle() {
   await act(async () => {
@@ -122,21 +144,7 @@ describe("a file tile's tab moving to another window", () => {
     expect(key).toEqual({ kind: "tab", team: TEAM, id: `${ROOT}/plan.html` });
     // The move finds the frame by its file, as it finds a viewer tab's.
     const plan = view.getByTitle(key.id) as HTMLIFrameElement;
-    expect(
-      frameOf(
-        {
-          frameId: "x",
-          dashboard: "",
-          slotId: "centre",
-          teamKey: TEAM,
-          element: plan,
-          hide() {},
-          post() {},
-        },
-        TEAM,
-        key.id,
-      ),
-    ).toBe(true);
+    expect(isFrameOf(plan, key.id)).toBe(true);
 
     const acks: HandOffAck[] = [];
     const handOff = createHandOff(mainTabSide(), async (reply) => {
@@ -154,5 +162,28 @@ describe("a file tile's tab moving to another window", () => {
     // The board took the space with no remount: the same frame element, mounted once.
     expect(view.getByTitle(`${ROOT}/board.html`)).toBe(board);
     expect(viewers.mounts.filter((path) => path.endsWith("board.html"))).toHaveLength(1);
+  });
+
+  it("finds a markdown tile's frames by its file, as an HTML tile's", async () => {
+    useViewerStore.setState({
+      foregroundLayout: {
+        [TEAM]: {
+          preset: "custom",
+          root: {
+            kind: "split",
+            axis: "row",
+            children: [leaf(BOARD), leaf(NOTES)],
+            sizes: [50, 50],
+          },
+        },
+      },
+    } as never);
+    const view = render(<TileHostMount teamKey={TEAM} />);
+    await settle();
+    const key = itemKeyOfTileTab(TEAM, NOTES)!;
+    const notes = view.getByTitle(key.id);
+    expect(notes.closest("[data-viewer-path]")?.getAttribute("data-viewer-path")).toBe(key.id);
+    expect(isFrameOf(notes, key.id)).toBe(true);
+    expect(isFrameOf(view.getByTitle(`${ROOT}/board.html`), key.id)).toBe(false);
   });
 });
