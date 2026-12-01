@@ -25,6 +25,10 @@ pub(crate) struct FakeInbox {
     media: std::sync::Mutex<Option<Arc<crate::media::MediaState>>>,
     /// Each role send's `(team, role, sender)`, as the app's seam hears it.
     queued: std::sync::Mutex<Vec<(String, String, String)>>,
+    /// The projected inbox per team, as the live hub keeps it; none by default.
+    projected: std::sync::Mutex<
+        std::collections::HashMap<String, crate::commands::agent_inbox::InboxView>,
+    >,
 }
 impl FakeInbox {
     fn new() -> Arc<Self> {
@@ -36,7 +40,23 @@ impl FakeInbox {
             read_gate: std::sync::Mutex::new(None),
             media: std::sync::Mutex::new(None),
             queued: Default::default(),
+            projected: Default::default(),
         })
+    }
+    /// Project `team`'s store as the live hub does, keeping `window` rows per recipient class.
+    async fn project(&self, team: &str, window: usize) {
+        let team = LaunchTeam {
+            org: "acme".into(),
+            team: team.into(),
+        };
+        let mut projection = crate::live_hub::inbox::InboxProjection::with_window(window);
+        let batch = crate::live_hub::inbox::read_batch(self.path(&team.team), true, vec![])
+            .await
+            .unwrap();
+        let sessions = self.sessions().await.unwrap();
+        projection.apply_batch(self, &sessions, &team, batch, &[]);
+        let view = projection.view_parts(&team).build();
+        self.projected.lock().unwrap().insert(team.team, view);
     }
     /// Serve media through a real media state over `fetch`, as the app does.
     pub(crate) fn use_media(
@@ -130,6 +150,17 @@ impl InboxHost for FakeInbox {
     }
     fn inbox_changed(&self, _changes: &[(LaunchTeam, Vec<i64>)]) {
         self.changed.fetch_add(1, Ordering::SeqCst);
+    }
+    fn projected_inbox(
+        &self,
+        team: &LaunchTeam,
+    ) -> Option<Result<crate::commands::agent_inbox::InboxView, String>> {
+        self.projected
+            .lock()
+            .unwrap()
+            .get(&team.team)
+            .cloned()
+            .map(Ok)
     }
     async fn cached_media(&self, team: &LaunchTeam, attachment: &crate::media::Attachment) -> Result<Vec<u8>, String> {
         let media = self.media.lock().unwrap().clone();
@@ -513,6 +544,54 @@ async fn inbox_total_counts_matches_before_a_size_cut() {
     let value = query(ctx, narrow).await.unwrap();
     assert_eq!(value["returned"], value["messages"].as_array().unwrap().len());
     assert_eq!(value["total"], 600);
+}
+
+/// A read of a team past its windows answers what the whole history does, reading at most
+/// `limit` rows the windows lack and never a page; a row read from the store has a
+/// window-answered row's keys.
+#[tokio::test]
+async fn a_windowed_team_answers_as_its_whole_history_reading_at_most_limit_rows() {
+    let (host, ctx, call) = fixture();
+    for i in 0..120 {
+        host.insert_from("emea", "agent", "human", &format!("to the human {i}"));
+        host.insert_from("emea", "human", "agent", &format!("from the human {i}"));
+        host.insert_from("emea", "agent", "foreign", &format!("agent to agent {i}"));
+    }
+    let path = host.path("emea");
+    let fields = vec![
+        "text".into(),
+        "meta".into(),
+        "media".into(),
+        "reactions".into(),
+    ];
+    for args in [
+        json!({"scope": "human", "limit": 30}),
+        json!({"scope": "all", "limit": 30}),
+        json!({"scope": "all", "agentId": "foreign", "limit": 40}),
+    ] {
+        let limit = args["limit"].as_u64().unwrap() as usize;
+        let read = Call {
+            args: args.clone(),
+            fields: fields.clone(),
+            ..call.clone()
+        };
+        host.projected.lock().unwrap().clear();
+        let whole = query(ctx.clone(), read.clone()).await.unwrap();
+        host.project("emea", 10).await;
+        let before = crate::live_hub::inbox::store_reads(&path);
+        let windowed = query(ctx.clone(), read).await.unwrap();
+        let after = crate::live_hub::inbox::store_reads(&path);
+        assert_eq!(windowed, whole, "{args}");
+        assert!(after.0 > before.0 && after.0 - before.0 <= limit, "{args}");
+        assert_eq!(after.1, before.1, "{args}: no page");
+        let rows = windowed["messages"].as_array().unwrap();
+        let keys = |row: &Value| {
+            let mut keys: Vec<String> = row.as_object().unwrap().keys().cloned().collect();
+            keys.sort();
+            keys
+        };
+        assert!(rows.iter().all(|row| keys(row) == keys(&rows[0])), "{args}");
+    }
 }
 
 #[tokio::test]

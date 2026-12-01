@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use super::await_blocking;
 use super::dashboard_launch::LaunchTeam;
 use super::route_to_context::ContextResolution;
+pub(crate) use crate::live_hub::inbox::select::InboxFilter;
 use crate::live_hub::inbox_events::{InboxChange, InboxEvent, INBOX_EVENT};
 use crate::weft::inbox::{
     self, InboxDelivery, InboxMessage, InboxReplyTeam, MessageOnClick, ReplyTo, HUMAN,
@@ -690,6 +691,11 @@ pub(crate) struct InboxView {
     /// of the serialized view.
     #[serde(skip)]
     pub class_counts: InboxClassCounts,
+    /// The projection's index the view was built from, under the same lock as its rows: a
+    /// read its window cannot answer selects from it. A view built from the store has none.
+    /// Not part of the serialized view.
+    #[serde(skip)]
+    pub index: crate::live_hub::inbox::InboxIndex,
 }
 
 /// A team's messages per recipient class, over its whole history.
@@ -2590,23 +2596,29 @@ pub(crate) async fn list_messages(
     recipient_agent_id: Option<&str>,
     sessions: &[String],
 ) -> Result<InboxView, String> {
-    let limit = crate::live_hub::inbox::INBOX_WINDOW;
-    let mut view =
-        list_messages_unbounded(host, team, scope, recipient_agent_id, sessions, Some(limit))
-            .await?;
-    // A view comes back truncated only when its window answered a read of the scope alone.
-    view.matched = if view.truncated {
-        view.in_scope(scope)
-    } else {
-        view.messages.len()
+    let agent = recipient_agent_id
+        .map(str::trim)
+        .filter(|id| !str::is_empty(id));
+    let filter = InboxFilter {
+        scope,
+        addresses: agent.map(|agent| {
+            std::iter::once(agent)
+                .chain(
+                    sessions
+                        .iter()
+                        .map(|s| s.trim())
+                        .filter(|s| !str::is_empty(s)),
+                )
+                .map(str::to_string)
+                .collect()
+        }),
+        ..Default::default()
     };
-    view.has_more = view.matched > limit;
-    view.messages.truncate(limit);
-    Ok(view)
+    read_inbox(host, team, &filter, crate::live_hub::inbox::INBOX_WINDOW).await
 }
 
-/// `team`'s whole inbox projected from its store, for a host that keeps no projection or a
-/// read its window cannot answer. It keeps every row, and nothing outlives the read.
+/// `team`'s whole inbox projected from its store, for a host that keeps no projection (or a
+/// windowed view without its index). It keeps every row, and nothing outlives the read.
 async fn fresh_projection(
     host: &dyn InboxHost,
     team: &LaunchTeam,
@@ -2631,58 +2643,77 @@ pub(crate) async fn needs_you_count(host: &dyn InboxHost, team: &LaunchTeam) -> 
     }
 }
 
-/// `team`'s inbox in `scope`, newest first, with no limit. `newest` is `Some(limit)` when the
-/// caller keeps the newest `limit` rows and filters nothing else (`Some(0)`: it keeps none):
-/// the projection's window answers when it holds them. Any other read of a team with older
-/// history than the window projects the whole store, as a host with no projection does.
-pub(crate) async fn list_messages_unbounded(
+/// `team`'s inbox as `filter` admits it: the newest `limit` rows, newest first, with `matched`
+/// over the whole history and `has_more`. A read of the scope alone whose window holds its
+/// newest rows reads no store rows, and a view keeps `truncated` only then. Any other read of
+/// a team with older history than the window selects over the projection's index and reads
+/// the selected rows the window lacks by id, at most `limit` of them. Only a host with no
+/// projection projects the whole store.
+pub(crate) async fn read_inbox(
     host: &dyn InboxHost,
     team: &LaunchTeam,
-    scope: InboxScope,
-    recipient_agent_id: Option<&str>,
-    sessions: &[String],
-    newest: Option<usize>,
+    filter: &InboxFilter,
+    limit: usize,
 ) -> Result<InboxView, String> {
-    let agent = recipient_agent_id
-        .map(str::trim)
-        .filter(|id| !id.is_empty());
     let mut view = match host.projected_inbox(team) {
         Some(view) => view?,
         None => fresh_projection(host, team).await?.view_parts(team).build(),
     };
-    let answers = Option::is_none(&agent)
-        && Option::is_some_and(newest, |limit| InboxView::holds_newest(&view, scope, limit));
-    if view.truncated && !answers {
-        view = fresh_projection(host, team).await?.view_parts(team).build();
+    if view.truncated
+        && InboxFilter::is_scope_only(filter)
+        && InboxView::holds_newest(&view, filter.scope, limit)
+    {
+        Vec::retain(&mut view.messages, |m| {
+            InboxScope::admits(&filter.scope, &m.to)
+        });
+        view.matched = view.in_scope(filter.scope);
+    } else {
+        if view.truncated && !view.index.is_some() {
+            view = fresh_projection(host, team).await?.view_parts(team).build();
+        }
+        let mut ids = if view.truncated {
+            view.index.select(filter).unwrap_or_default()
+        } else {
+            let fields: Vec<_> = view
+                .messages
+                .iter()
+                .rev()
+                .map(|m| InboxFilter::of_row(filter, m))
+                .collect();
+            InboxFilter::select(filter, &fields)
+        };
+        view.matched = ids.len();
+        ids.truncate(limit);
+        let mut held: std::collections::BTreeMap<i64, InboxRow> =
+            std::mem::take(&mut view.messages)
+                .into_iter()
+                .map(|m| (m.message_id, m))
+                .collect();
+        let missing: Vec<i64> = ids
+            .iter()
+            .filter(|id| !held.contains_key(id))
+            .copied()
+            .collect();
+        let mut read = if Vec::is_empty(&missing) {
+            Default::default()
+        } else {
+            let sessions = InboxHost::sessions(host).await?;
+            let path = InboxHost::team_store(host, team).await?;
+            view.index
+                .read_rows(host, &sessions, team, path, missing)
+                .await?
+        };
+        view.messages = ids
+            .iter()
+            .filter_map(|id| held.remove(id).or_else(|| read.remove(id)))
+            .collect();
+        view.truncated = false;
     }
+    view.has_more = view.matched > limit;
+    view.messages.truncate(limit);
     for row in &mut view.messages {
         host.present_media(team, &mut row.attachments);
     }
-    if let Some(agent) = agent {
-        let addresses: std::collections::HashSet<_> = std::iter::once(agent)
-            .chain(sessions.iter().map(|s| s.trim()).filter(|s| !s.is_empty()))
-            .collect();
-        let mut ids: std::collections::HashSet<_> = view
-            .messages
-            .iter()
-            .filter(|m| addresses.contains(m.from.as_str()) || addresses.contains(m.to.as_str()))
-            .map(|m| m.message_id)
-            .collect();
-        loop {
-            let old = ids.len();
-            for m in &view.messages {
-                if m.in_reply_to.is_some_and(|id| ids.contains(&id)) {
-                    ids.insert(m.message_id);
-                }
-            }
-            if ids.len() == old {
-                break;
-            }
-        }
-        view.messages.retain(|m| ids.contains(&m.message_id));
-    }
-    view.messages.retain(|m| scope.admits(&m.to));
-
     Ok(view)
 }
 

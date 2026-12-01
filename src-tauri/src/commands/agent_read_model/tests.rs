@@ -3431,21 +3431,16 @@ fn a_windowed_inbox_view_serializes_its_usual_keys() {
 async fn live_inbox_answers_from_the_window_as_from_the_whole_history() {
     let host = FakeHost::new();
     let deep = deep_history(&host).await;
-    let human_only =
-        |row: &crate::commands::agent_inbox::InboxRow| row.from == HUMAN || row.to == HUMAN;
     for human in [false, true] {
         let [(windowed, reads), (whole, _)] = on_both(&host, &deep.views, || {
             let host = host.clone();
             async move {
-                let keep: Option<
-                    &(dyn Fn(&crate::commands::agent_inbox::InboxRow) -> bool + Sync),
-                > = if human { Some(&human_only) } else { None };
                 let view = inbox_matching(
                     &*host,
                     &team("default"),
                     &InboxQuery::default(),
                     &listed(),
-                    keep,
+                    human,
                 )
                 .await
                 .unwrap();
@@ -3466,6 +3461,636 @@ async fn live_inbox_answers_from_the_window_as_from_the_whole_history() {
         })
         .await;
         assert_eq!(windowed, whole, "human: {human}");
-        assert_eq!(reads == 0, !human, "human: {human}");
+        // The newest mail to the human is all from or to the human: the window holds it.
+        assert_eq!(reads, 0, "human: {human}");
     }
+}
+
+/// The window of the bounded-read tests: small, so a seeded history overflows both classes.
+const W: usize = 50;
+
+/// The hash of the cached image an old message carries.
+const IMAGE_SHA: &str = "6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d";
+
+/// A history older than both test windows. Mail to the human is the busy class; mail to
+/// agents overflows its window by a little, so a parent to an agent stays in its window while
+/// an old reply under it, to the human, does not.
+struct Seeded {
+    /// The views of a projection keeping `W` rows per class and of one keeping every row.
+    views: [InboxView; 2],
+    /// An old needs-you card, pinned out of its window.
+    card: i64,
+    /// Old mail from H1, and a recent reply to it that names neither H1 nor its session.
+    old_h1: i64,
+    reply_h1: i64,
+    /// A parent to an agent inside its window, and an old reply to the human under it.
+    parent: i64,
+    old_reply: i64,
+    /// A thread from H6 crossing the window twice: an old root, a recent reply to it, and an
+    /// old message made a reply to the recent one.
+    chain: [i64; 3],
+    /// Two old messages replying to each other, one from H7.
+    cycle: [i64; 2],
+    /// Old rows with more to present: a role message whose sender came to hold the role
+    /// after sending it, a reaction and a cached image.
+    routed: i64,
+    reacted: i64,
+    imaged: i64,
+    /// Mail to the human about DEMO-8, newest first.
+    demo8: Vec<i64>,
+}
+
+impl Seeded {
+    /// How many of `ids` the windowed view does not hold: the rows a read of them reads.
+    fn missing(&self, ids: &[i64]) -> usize {
+        let held: std::collections::HashSet<i64> = self.views[0]
+            .messages
+            .iter()
+            .map(|m| m.message_id)
+            .collect();
+        ids.iter().filter(|id| !held.contains(id)).count()
+    }
+    /// The whole history's row `id`.
+    fn row(&self, id: i64) -> &crate::commands::agent_inbox::InboxRow {
+        self.views[1]
+            .messages
+            .iter()
+            .find(|m| m.message_id == id)
+            .unwrap()
+    }
+}
+
+fn image_attachment(sha: &str, state: &str) -> crate::media::Attachment {
+    let config = crate::media::Config::default();
+    let mut image =
+        crate::media::Attachment::remote("https://example.com/cat.gif", "cat", &config, false)
+            .unwrap();
+    image.sha256 = Some(sha.into());
+    image.state = state.into();
+    image
+}
+
+/// A message to the human with the given Reply-To and kind.
+fn insert_asking(
+    store: &WeftStore,
+    from: &str,
+    text: &str,
+    reply_to: Option<&str>,
+    kind: Option<inbox::MessageKind>,
+) -> i64 {
+    inbox::inbox_insert_with_reply_to(
+        store, from, HUMAN, text, None, None, None, None, None, reply_to, None, kind,
+    )
+    .unwrap()
+}
+
+/// Makes `id` a reply to `parent`, whichever is newer: the store only writes replies to older
+/// mail, so a test writes the column.
+fn set_reply(store: &WeftStore, id: i64, parent: i64) {
+    store
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE wv_inbox SET in_reply_to=?2 WHERE id=?1",
+            rusqlite::params![id, parent],
+        )
+        .unwrap();
+}
+
+async fn seeded(host: &Arc<FakeHost>) -> Seeded {
+    use crate::live_hub::inbox::{read_batch, InboxProjection};
+    use inbox::MessageKind::NeedsYou;
+    let store = host.store("default");
+    let card = insert_asking(&store, "H2", "decide", None, Some(NeedsYou));
+    let old_h1 = insert(&store, "H1", HUMAN, "old, from H1", None);
+    insert(
+        &store,
+        "H0",
+        HUMAN,
+        "old, from the thread's first session",
+        None,
+    );
+    insert(
+        &store,
+        HUMAN,
+        "H0",
+        "old, to the thread's first session",
+        None,
+    );
+    let root = insert(&store, "H6", "H2", "chain root", None);
+    let tail = insert(&store, "H2", "H3", "chain tail", None);
+    let cycle = [
+        insert(&store, "H7", "H2", "cycle x", None),
+        insert(&store, "H2", "H3", "cycle y", None),
+    ];
+    let story = insert_story(&store, "H2", HUMAN, "old story", None, Some("DEMO-9"));
+    insert_story(
+        &store,
+        HUMAN,
+        "H2",
+        "story answer",
+        Some(story),
+        Some("DEMO-9"),
+    );
+    let routed = insert_asking(&store, "H1", "which branch?", Some("role:manager"), None);
+    let reacted = insert(&store, "H2", HUMAN, "old, reacted to", None);
+    crate::weft::reactions::reaction_react(&store, reacted, HUMAN, "👍", None).unwrap();
+    let imaged = insert(&store, "H2", HUMAN, "old, with an image", None);
+    inbox::inbox_set_attachments(&store, imaged, &[image_attachment(IMAGE_SHA, "cached")]).unwrap();
+    insert(&store, HUMAN, "reviewer", "old, to the queue", None);
+    for n in 0..12 {
+        insert(&store, HUMAN, "H2", &format!("old, to H2 {n}"), None);
+    }
+    let parent = insert(&store, "H4", "H2", "a parent inside its window", None);
+    let old_reply = insert(&store, "H2", HUMAN, "an old reply under it", Some(parent));
+    let mut demo8 = Vec::new();
+    let mut to_agents = 0;
+    for n in 0..200 {
+        let text = format!("to the human {n}");
+        if n % 3 == 0 {
+            demo8.push(insert_story(
+                &store,
+                "H2",
+                HUMAN,
+                &text,
+                None,
+                Some("DEMO-8"),
+            ));
+        } else if n % 10 == 1 {
+            insert_asking(&store, "H2", &text, None, Some(NeedsYou));
+        } else {
+            insert(&store, "H2", HUMAN, &text, None);
+        }
+        // With the two replies below, `parent` stays the oldest row of its window.
+        if n % 4 == 0 && to_agents < W - 3 {
+            insert(&store, HUMAN, "H2", &format!("to H2 {n}"), None);
+            to_agents += 1;
+        }
+    }
+    let middle = insert(&store, "H3", "H2", "chain middle", Some(root));
+    let reply_h1 = insert(
+        &store,
+        "H3",
+        "H2",
+        "a recent reply to old mail",
+        Some(old_h1),
+    );
+    set_reply(&store, tail, middle);
+    set_reply(&store, cycle[0], cycle[1]);
+    set_reply(&store, cycle[1], cycle[0]);
+    inbox::inbox_mark_read(&store, old_h1, HUMAN).unwrap();
+    // `routed`'s sender comes to hold the role it named: an update, no longer needs-you.
+    crate::weft::role_inbox::register_role(&store, "manager", "H1", 1_000).unwrap();
+    thread_of(host, &[], &[("S0", "H0")]);
+    let sessions = host.sessions().await.unwrap();
+    let mut views = Vec::new();
+    for window in [W, usize::MAX] {
+        let mut projection = InboxProjection::with_window(window);
+        let batch = read_batch(host.path("default"), true, vec![])
+            .await
+            .unwrap();
+        projection.apply_batch(&**host, &sessions, &team("default"), batch, &[]);
+        views.push(projection.view_parts(&team("default")).build());
+    }
+    let views: [InboxView; 2] = views.try_into().unwrap();
+    assert!(views[0].truncated && !views[1].truncated);
+    let held = |id: i64| views[0].messages.iter().any(|m| m.message_id == id);
+    assert!(held(parent) && held(middle) && held(reply_h1));
+    for old in [card, old_h1, old_reply, root, tail, routed, reacted, imaged] {
+        assert!(!held(old), "{old} is older than its window");
+    }
+    assert!(!held(cycle[0]) && !held(cycle[1]));
+    demo8.reverse();
+    Seeded {
+        views,
+        card,
+        old_h1,
+        reply_h1,
+        parent,
+        old_reply,
+        chain: [root, middle, tail],
+        cycle,
+        routed,
+        reacted,
+        imaged,
+        demo8,
+    }
+}
+
+/// Each view's answer to `read` and the store rows and pages it read: windowed first.
+async fn reads_on_both<T, F, Fut>(
+    host: &Arc<FakeHost>,
+    views: &[InboxView; 2],
+    read: F,
+) -> [(T, (usize, usize)); 2]
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let path = host.path("default");
+    let mut out = Vec::new();
+    for view in views {
+        *host.projected.lock().unwrap() = Some(view.clone());
+        let (rows, pages) = crate::live_hub::inbox::store_reads(&path);
+        let answer = read().await;
+        let (rows_after, pages_after) = crate::live_hub::inbox::store_reads(&path);
+        out.push((answer, (rows_after - rows, pages_after - pages)));
+    }
+    let [windowed, whole] = <[(T, (usize, usize)); 2]>::try_from(out).ok().unwrap();
+    [windowed, whole]
+}
+
+fn agent_query(agent: &str) -> InboxQuery {
+    InboxQuery {
+        agent_id: Some(agent.into()),
+        ..Default::default()
+    }
+}
+
+/// Every filter over history older than both windows answers what the whole history does:
+/// the same rows, `hasMore` and `matched`, reading only the rows its window lacks, by id,
+/// and never a page.
+#[tokio::test]
+async fn filtered_reads_answer_over_the_index_as_over_the_whole_history() {
+    let host = FakeHost::new();
+    let seeded = seeded(&host).await;
+    let conversation = seeded.row(seeded.old_reply).conversation.clone();
+    let scoped = |scope: InboxScope, limit: Option<u32>| InboxQuery {
+        scope: Some(scope),
+        limit,
+        ..Default::default()
+    };
+    let queries = [
+        agent_query("H1"),
+        InboxQuery {
+            session_id: Some("S1".into()),
+            ..Default::default()
+        },
+        InboxQuery {
+            agent_id: Some(REVIEWER.into()),
+            story_id: Some("STORY-1".into()),
+            ..Default::default()
+        },
+        InboxQuery {
+            role: Some("reviewer".into()),
+            ..Default::default()
+        },
+        InboxQuery {
+            kind: Some(inbox::MessageKind::NeedsYou),
+            ..Default::default()
+        },
+        story_query("DEMO-9"),
+        InboxQuery {
+            limit: Some(10),
+            ..story_query("DEMO-8")
+        },
+        agent_query("H4"),
+        agent_query("H6"),
+        agent_query("H7"),
+        InboxQuery {
+            conversation: Some(conversation.clone()),
+            ..Default::default()
+        },
+        InboxQuery {
+            conversation: Some(conversation),
+            before: Some(seeded.old_reply),
+            ..Default::default()
+        },
+        InboxQuery {
+            before: Some(seeded.parent),
+            ..scoped(InboxScope::All, None)
+        },
+        InboxQuery::default(),
+        scoped(InboxScope::ToHuman, Some(50)),
+        scoped(InboxScope::ToAgents, None),
+        scoped(InboxScope::All, None),
+        scoped(InboxScope::All, Some(50)),
+    ];
+    for query in &queries {
+        for human_only in [false, true] {
+            let [(windowed, (rows, pages)), (whole, _)] =
+                reads_on_both(&host, &seeded.views, || {
+                    let (host, query) = (host.clone(), query.clone());
+                    async move {
+                        inbox_matching(&*host, &team("default"), &query, &listed(), human_only)
+                            .await
+                            .unwrap()
+                    }
+                })
+                .await;
+            let case = format!("{query:?}, human only: {human_only}");
+            assert_eq!(shape(&windowed), shape(&whole), "{case}");
+            assert_eq!(windowed.messages, whole.messages, "{case}");
+            assert_eq!(pages, 0, "{case}");
+            let limit = query.limit.map_or(INBOX_WINDOW, |l| l as usize);
+            assert!(rows <= limit, "{case}");
+            assert_eq!(rows, seeded.missing(&ids(&windowed)), "{case}");
+        }
+    }
+    // The threads across the window: a reply that names neither H1 nor its session, an old
+    // reply under a recent parent, a reply older than its parent, and a cycle.
+    *host.projected.lock().unwrap() = Some(seeded.views[0].clone());
+    let thread = |query: InboxQuery| {
+        let host = host.clone();
+        async move {
+            ids(&inbox(&*host, &team("default"), &query, &listed())
+                .await
+                .unwrap())
+        }
+    };
+    let h1 = vec![seeded.reply_h1, seeded.routed, seeded.old_h1];
+    assert_eq!(thread(agent_query("H1")).await, h1);
+    let session = InboxQuery {
+        session_id: Some("S1".into()),
+        ..Default::default()
+    };
+    assert_eq!(thread(session).await, h1);
+    assert_eq!(
+        thread(agent_query("H4")).await,
+        vec![seeded.old_reply, seeded.parent]
+    );
+    let [root, middle, tail] = seeded.chain;
+    assert_eq!(thread(agent_query("H6")).await, vec![middle, tail, root]);
+    assert_eq!(
+        thread(agent_query("H7")).await,
+        vec![seeded.cycle[1], seeded.cycle[0]]
+    );
+    // `list_messages` with an agent and its sessions, and an agent's `inbox_list`.
+    let [(windowed, (rows, pages)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+        let host = host.clone();
+        async move {
+            crate::commands::agent_inbox::list_messages(
+                &*host,
+                &team("default"),
+                InboxScope::All,
+                Some("H4"),
+                &["H1".to_string()],
+            )
+            .await
+            .unwrap()
+        }
+    })
+    .await;
+    assert_eq!(shape(&windowed), shape(&whole));
+    assert_eq!(windowed.messages, whole.messages);
+    assert_eq!((rows, pages), (seeded.missing(&ids(&windowed)), 0));
+    for args in [
+        serde_json::json!({"agentId": "H1"}),
+        serde_json::json!({"story": "DEMO-8", "limit": 5}),
+        serde_json::json!({"kind": "needs-you"}),
+        serde_json::json!({"scope": "all", "before": seeded.parent}),
+    ] {
+        let [(windowed, (_, pages)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+            let (host, args) = (host.clone(), args.clone());
+            async move { agent_answer(&host, args).await }
+        })
+        .await;
+        for key in ["messages", "total", "hasMore"] {
+            assert_eq!(windowed[key], whole[key], "{args}: {key}");
+        }
+        assert_eq!(pages, 0, "{args}");
+    }
+}
+
+/// Paging a conversation that crosses the window returns every id once, newest first.
+#[tokio::test]
+async fn a_conversation_pages_across_the_window_with_no_gap() {
+    let host = FakeHost::new();
+    let seeded = seeded(&host).await;
+    let conversation = seeded.row(seeded.reacted).conversation.clone();
+    let page = |before: Option<i64>, limit: u32| {
+        let (host, conversation) = (host.clone(), conversation.clone());
+        async move {
+            let query = InboxQuery {
+                conversation: Some(conversation),
+                before,
+                limit: Some(limit),
+                ..Default::default()
+            };
+            inbox(&*host, &team("default"), &query, &listed())
+                .await
+                .unwrap()
+        }
+    };
+    *host.projected.lock().unwrap() = Some(seeded.views[1].clone());
+    let whole = page(None, 500).await;
+    assert!(!whole.has_more);
+    assert!(whole.messages.len() > 2 * W);
+    *host.projected.lock().unwrap() = Some(seeded.views[0].clone());
+    let path = host.path("default");
+    let mut before = None;
+    let mut paged = Vec::new();
+    loop {
+        let (rows, pages) = crate::live_hub::inbox::store_reads(&path);
+        let next = page(before, 50).await;
+        let (rows_after, pages_after) = crate::live_hub::inbox::store_reads(&path);
+        assert!(next.messages.len() <= 50);
+        assert!(rows_after - rows <= 50);
+        assert_eq!(pages_after, pages);
+        assert_eq!(
+            next.matched,
+            ids(&whole)
+                .iter()
+                .filter(|id| before.is_none_or(|b| **id < b))
+                .count()
+        );
+        paged.extend(ids(&next));
+        before = next.messages.last().map(|m| m.message_id);
+        if !next.has_more {
+            break;
+        }
+    }
+    assert!(paged.windows(2).all(|w| w[0] > w[1]));
+    assert_eq!(paged, ids(&whole));
+}
+
+/// `hasMore` at exactly `limit` matches and one past it, over a filter whose matches the
+/// window mostly lacks: the read takes the matches it lacks by id, and nothing else.
+#[tokio::test]
+async fn has_more_sits_at_the_exact_boundary_and_a_sparse_filter_reads_only_its_misses() {
+    let host = FakeHost::new();
+    let seeded = seeded(&host).await;
+    let n = seeded.demo8.len();
+    let held = n - seeded.missing(&seeded.demo8);
+    assert!(held > 0 && held < n);
+    for (limit, has_more) in [(n, false), (n - 1, true)] {
+        let query = InboxQuery {
+            limit: Some(limit as u32),
+            ..story_query("DEMO-8")
+        };
+        let [(windowed, (rows, pages)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+            let (host, query) = (host.clone(), query.clone());
+            async move {
+                inbox(&*host, &team("default"), &query, &listed())
+                    .await
+                    .unwrap()
+            }
+        })
+        .await;
+        assert_eq!(shape(&windowed), shape(&whole), "limit {limit}");
+        assert_eq!(ids(&windowed), seeded.demo8[..limit].to_vec());
+        assert_eq!((windowed.has_more, windowed.matched), (has_more, n));
+        assert_eq!(rows, seeded.missing(&seeded.demo8[..limit]));
+        assert!(rows <= limit);
+        assert_eq!(pages, 0);
+        let answer = agent_answer(
+            &host,
+            serde_json::json!({"story": "DEMO-8", "limit": limit}),
+        )
+        .await;
+        assert_eq!(
+            (answer["total"].clone(), answer["hasMore"].clone()),
+            (serde_json::json!(n), serde_json::json!(has_more))
+        );
+    }
+}
+
+/// A row read from the store is the unbounded projection's row: its conversation key,
+/// reactions, presented image, names, kind (its sender came to hold the role it named),
+/// unread and delivery. Its keys in `inbox_list` are a window-answered row's.
+#[tokio::test]
+async fn a_row_read_from_the_store_equals_the_projections_row() {
+    let host = FakeHost::new();
+    let seeded = seeded(&host).await;
+    let query = InboxQuery {
+        scope: Some(InboxScope::All),
+        before: Some(seeded.parent),
+        ..Default::default()
+    };
+    let [(windowed, (rows, _)), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+        let (host, query) = (host.clone(), query.clone());
+        async move {
+            inbox(&*host, &team("default"), &query, &listed())
+                .await
+                .unwrap()
+        }
+    })
+    .await;
+    assert_eq!(
+        rows,
+        windowed.messages.len(),
+        "every row is older than its window"
+    );
+    let row = |id: i64| {
+        windowed
+            .messages
+            .iter()
+            .find(|m| m.message_id == id)
+            .unwrap()
+    };
+    for id in [
+        seeded.card,
+        seeded.old_h1,
+        seeded.routed,
+        seeded.reacted,
+        seeded.imaged,
+    ] {
+        assert_eq!(row(id), seeded.row(id), "{id}");
+    }
+    assert_eq!(windowed.messages, whole.messages);
+    assert_eq!(row(seeded.routed).kind, inbox::MessageKind::Update);
+    assert_eq!(row(seeded.card).kind, inbox::MessageKind::NeedsYou);
+    assert!(!row(seeded.old_h1).unread && row(seeded.card).unread);
+    assert_eq!(row(seeded.reacted).reactions.len(), 1);
+    assert_eq!(row(seeded.imaged).attachments[0].state, "cached");
+    assert_eq!(
+        row(seeded.old_reply).conversation,
+        seeded.row(seeded.parent).conversation
+    );
+    // `inbox_list`'s rows: a store-continued row has a window-answered row's keys.
+    let keys = |row: &serde_json::Value| {
+        let mut keys: Vec<String> = row.as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    let args = serde_json::json!({"scope": "all", "before": seeded.parent, "limit": 500});
+    let [(windowed, _), (whole, _)] = reads_on_both(&host, &seeded.views, || {
+        let (host, args) = (host.clone(), args.clone());
+        async move { agent_answer(&host, args).await }
+    })
+    .await;
+    let (windowed, whole) = (
+        windowed["messages"].as_array().unwrap(),
+        whole["messages"].as_array().unwrap(),
+    );
+    assert_eq!(windowed.len(), whole.len());
+    for (store_row, window_row) in windowed.iter().zip(whole) {
+        assert_eq!(
+            keys(store_row),
+            keys(window_row),
+            "{}",
+            window_row["messageId"]
+        );
+    }
+}
+
+/// A window short of its newest rows (a held row was deleted) reads only the rows it lacks,
+/// by id, for a read of the scope alone and for the rollup: never a page of the store.
+#[tokio::test]
+async fn a_short_window_reads_only_the_rows_it_lacks() {
+    use crate::live_hub::inbox::{read_batch, InboxProjection};
+    let host = FakeHost::new();
+    let deep = deep_history(&host).await;
+    let sessions = host.sessions().await.unwrap();
+    let newest = deep.recent_reply;
+    assert_eq!(deep.views[0].messages[0].message_id, newest);
+    let mut views = Vec::new();
+    for window in [INBOX_WINDOW, usize::MAX] {
+        let mut projection = InboxProjection::with_window(window);
+        let batch = read_batch(host.path("default"), true, vec![])
+            .await
+            .unwrap();
+        projection.apply_batch(&*host, &sessions, &team("default"), batch, &[]);
+        projection.remove(&team("default"), newest);
+        views.push(projection.view_parts(&team("default")).build());
+    }
+    host.store("default")
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM wv_inbox WHERE id=?1", [newest])
+        .unwrap();
+    let views: [InboxView; 2] = views.try_into().unwrap();
+    // The newest message was to an agent: that window is now one row short.
+    assert!(!InboxView::holds_newest(
+        &views[0],
+        InboxScope::ToAgents,
+        INBOX_WINDOW
+    ));
+    let held: std::collections::HashSet<i64> = ids(&views[0]).into_iter().collect();
+    let lacked = |ids: &[i64]| ids.iter().filter(|id| !held.contains(id)).count();
+    for scope in [InboxScope::ToHuman, InboxScope::ToAgents, InboxScope::All] {
+        let [(windowed, (rows, pages)), (whole, _)] = reads_on_both(&host, &views, || {
+            let host = host.clone();
+            async move {
+                crate::commands::agent_inbox::list_messages(
+                    &*host,
+                    &team("default"),
+                    scope,
+                    None,
+                    &[],
+                )
+                .await
+                .unwrap()
+            }
+        })
+        .await;
+        assert_eq!(shape(&windowed), shape(&whole), "{scope:?}");
+        assert_eq!(windowed.messages, whole.messages, "{scope:?}");
+        assert_eq!((rows, pages), (lacked(&ids(&windowed)), 0), "{scope:?}");
+    }
+    let [(windowed, (rows, pages)), (whole, _)] = reads_on_both(&host, &views, || {
+        let host = host.clone();
+        async move { inbox_rollup(&*host).await.unwrap() }
+    })
+    .await;
+    assert_eq!(windowed, whole);
+    let rolled: Vec<i64> = windowed
+        .messages
+        .iter()
+        .filter(|m| m.team.team == "default")
+        .map(|m| m.id)
+        .collect();
+    assert_eq!((rows, pages), (lacked(&rolled), 0));
+    *host.projected.lock().unwrap() = None;
+    assert_eq!(inbox_rollup(&*host).await.unwrap(), windowed);
 }

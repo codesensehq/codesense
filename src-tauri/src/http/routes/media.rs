@@ -44,36 +44,7 @@ async fn serve(
                 })
                 .collect()
         };
-    let mut allowed = None;
-    'teams: for team in teams {
-        // The rows the projection holds first; a team with older mail then reads it all.
-        for newest in [Some(0), None] {
-            let Ok(view) = crate::commands::agent_inbox::list_messages_unbounded(
-                &*host,
-                &team,
-                crate::commands::agent_inbox::InboxScope::All,
-                None,
-                &[],
-                newest,
-            )
-            .await
-            else {
-                break;
-            };
-            if let Some(attachment) = view
-                .messages
-                .iter()
-                .find_map(|m| crate::media::cached_attachment(&m.attachments, &sha))
-            {
-                allowed = Some((team, attachment.clone()));
-                break 'teams;
-            }
-            if !view.truncated {
-                break;
-            }
-        }
-    }
-    let Some((team, attachment)) = allowed else {
+    let Some((team, attachment)) = authorizing_attachment(&*host, teams, &sha).await else {
         return StatusCode::FORBIDDEN.into_response();
     };
     // Authorized: the bytes come from memory or the disk cache, or are fetched again
@@ -84,6 +55,39 @@ async fn serve(
     // The team is indexed before its media is served.
     crate::media::index_new_teams(&media, &*host, std::slice::from_ref(&team)).await;
     respond(&media, &host.media_config(&team), &attachment).await
+}
+
+/// The first of `teams` with a message carrying `sha` as a cached image, and that attachment
+/// as presented. Only those teams' messages authorize: of the messages that carry `sha`,
+/// the rows a window holds, and the rest read by id. A hash no message carries reads nothing.
+async fn authorizing_attachment(
+    host: &dyn crate::commands::agent_inbox::InboxHost,
+    teams: Vec<crate::commands::dashboard_launch::LaunchTeam>,
+    sha: &str,
+) -> Option<(
+    crate::commands::dashboard_launch::LaunchTeam,
+    crate::media::Attachment,
+)> {
+    let filter = crate::commands::agent_inbox::InboxFilter {
+        scope: crate::commands::agent_inbox::InboxScope::All,
+        media: Some(sha.to_string()),
+        ..Default::default()
+    };
+    for team in teams {
+        let limit = crate::live_hub::inbox::INBOX_WINDOW;
+        let Ok(view) = crate::commands::agent_inbox::read_inbox(host, &team, &filter, limit).await
+        else {
+            continue;
+        };
+        if let Some(attachment) = view
+            .messages
+            .iter()
+            .find_map(|m| crate::media::cached_attachment(&m.attachments, sha))
+        {
+            return Some((team, attachment.clone()));
+        }
+    }
+    None
 }
 
 /// The authorized image `attachment`: from memory or the disk cache, or fetched again
@@ -278,5 +282,176 @@ mod tests {
         assert!(!cache_control(&response).contains("no-store"));
         assert!(cache_control(&response).contains("immutable"));
         assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    /// One store per team under `dir`, each team projected with a window of `W` rows per
+    /// recipient class.
+    struct MediaHost {
+        dir: tempfile::TempDir,
+        views: std::sync::Mutex<
+            std::collections::HashMap<String, crate::commands::agent_inbox::InboxView>,
+        >,
+    }
+    const W: usize = 5;
+    type Team = crate::commands::dashboard_launch::LaunchTeam;
+    fn team(name: &str) -> Team {
+        Team {
+            org: "acme".into(),
+            team: name.into(),
+        }
+    }
+    impl MediaHost {
+        fn path(&self, team: &str) -> std::path::PathBuf {
+            self.dir.path().join(team).join("weft.sqlite3")
+        }
+        /// A message in `team` carrying the image `sha`, stored in `state`.
+        fn carrying(&self, team: &str, sha: &str, state: &str) -> i64 {
+            use crate::weft::inbox;
+            let store = crate::weft::WeftStore::open(self.path(team)).unwrap();
+            let id = inbox::inbox_insert(
+                &store,
+                "agent",
+                inbox::HUMAN,
+                "look",
+                None,
+                None,
+                None,
+                None,
+                None,
+            )
+            .unwrap();
+            let mut image = crate::media::Attachment::remote(
+                "https://example.com/cat.gif",
+                "cat",
+                &crate::media::Config::default(),
+                false,
+            )
+            .unwrap();
+            image.sha256 = Some(sha.into());
+            image.state = state.into();
+            inbox::inbox_set_attachments(&store, id, &[image]).unwrap();
+            id
+        }
+        /// `n` plain messages in `team` to the human and as many to an agent.
+        fn plain(&self, team: &str, n: usize) {
+            use crate::weft::inbox;
+            let store = crate::weft::WeftStore::open(self.path(team)).unwrap();
+            for i in 0..n {
+                for to in [inbox::HUMAN, "agent"] {
+                    inbox::inbox_insert(
+                        &store,
+                        "agent",
+                        to,
+                        &format!("note {i}"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        None,
+                    )
+                    .unwrap();
+                }
+            }
+        }
+        async fn project(&self, name: &str) {
+            use crate::commands::agent_inbox::InboxHost as _;
+            let mut projection = crate::live_hub::inbox::InboxProjection::with_window(W);
+            let batch = crate::live_hub::inbox::read_batch(self.path(name), true, vec![])
+                .await
+                .unwrap();
+            let sessions = self.sessions().await.unwrap();
+            projection.apply_batch(self, &sessions, &team(name), batch, &[]);
+            let view = projection.view_parts(&team(name)).build();
+            self.views.lock().unwrap().insert(name.into(), view);
+        }
+    }
+    #[async_trait::async_trait]
+    impl crate::commands::agent_inbox::InboxHost for MediaHost {
+        async fn team_store(&self, team: &Team) -> Result<std::path::PathBuf, String> {
+            Ok(self.path(&team.team))
+        }
+        async fn active_team(&self) -> Result<Team, String> {
+            Ok(team("a"))
+        }
+        fn launch_team(&self, _handle: &str) -> Option<Team> {
+            None
+        }
+        fn handle_for_session(&self, _session_id: &str) -> Option<String> {
+            None
+        }
+        async fn sessions(&self) -> Result<crate::commands::agent_inbox::KnownSessions, String> {
+            Ok(crate::commands::agent_inbox::KnownSessions::new(vec![]))
+        }
+        fn has_handle(&self, _handle: &str) -> bool {
+            false
+        }
+        fn display_name(&self, _handle: &str) -> Option<String> {
+            None
+        }
+        fn projected_inbox(
+            &self,
+            team: &Team,
+        ) -> Option<Result<crate::commands::agent_inbox::InboxView, String>> {
+            self.views.lock().unwrap().get(&team.team).cloned().map(Ok)
+        }
+        fn inbox_changed(&self, _changes: &[(Team, Vec<i64>)]) {}
+    }
+
+    /// Only a message in a granted team that carries the hash as a cached image authorizes
+    /// it. An image older than every window is found through the index, reading only the rows
+    /// that carry it; a hash no message carries reads nothing.
+    #[tokio::test]
+    async fn the_index_authorizes_an_old_image_and_reads_only_the_rows_that_carry_it() {
+        let host = MediaHost {
+            dir: tempfile::tempdir().unwrap(),
+            views: Default::default(),
+        };
+        let sha = |c: char| c.to_string().repeat(64);
+        host.carrying("a", &sha('1'), "cached");
+        host.carrying("a", &sha('2'), "pending");
+        host.plain("a", 2 * W);
+        host.carrying("a", &sha('3'), "cached");
+        host.carrying("b", &sha('4'), "cached");
+        host.plain("b", 2 * W);
+        host.project("a").await;
+        host.project("b").await;
+        let reads = || {
+            let a = crate::live_hub::inbox::store_reads(&host.path("a"));
+            let b = crate::live_hub::inbox::store_reads(&host.path("b"));
+            (a.0 + b.0, a.1 + b.1)
+        };
+        let authorize = |teams: &[&str], sha: String| {
+            let teams = teams.iter().copied().map(team).collect();
+            let (host, reads) = (&host, &reads);
+            async move {
+                let before = reads();
+                let found = authorizing_attachment(host, teams, &sha).await;
+                let after = reads();
+                (
+                    found.map(|(team, a)| (team.team, a.sha256.unwrap())),
+                    (after.0 - before.0, after.1 - before.1),
+                )
+            }
+        };
+        // Older than every window: the one row that carries it, by id.
+        assert_eq!(
+            authorize(&["a"], sha('1')).await,
+            (Some(("a".into(), sha('1'))), (1, 0))
+        );
+        // In the window: no store read.
+        assert_eq!(
+            authorize(&["a"], sha('3')).await,
+            (Some(("a".into(), sha('3'))), (0, 0))
+        );
+        // No message carries it.
+        assert_eq!(authorize(&["a", "b"], sha('5')).await, (None, (0, 0)));
+        // Only a team the frame is not granted carries it.
+        assert_eq!(authorize(&["a"], sha('4')).await, (None, (0, 0)));
+        assert_eq!(
+            authorize(&["a", "b"], sha('4')).await,
+            (Some(("b".into(), sha('4'))), (1, 0))
+        );
+        // Stored, but not as a cached image.
+        assert_eq!(authorize(&["a"], sha('2')).await, (None, (0, 0)));
     }
 }
