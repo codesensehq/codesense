@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useEffect } from "react";
 
+import { useWindowTeams } from "@/features/shell/lib/inbox-waiting";
 import { revealSlot } from "@/features/shell/slots/reveal-slot";
 import {
   reportNeedsYouMail,
@@ -8,12 +9,10 @@ import {
   type NeedsYouMailRow,
 } from "@/features/viewer/lib/attention-alerts-controller";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
-import { useOrgStore } from "@/shared/stores/org-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { agentReadInbox, type InboxMessageRow, type InboxTeam } from "@/tauri/commands";
 import { AGENT_INBOX_CHANGED_EVENT } from "@/tauri/events";
-
-import { focusAndRevealBoard, raiseWindow } from "./needs-you-notify";
 
 /**
  * SW-WA-E11 — pure de-dup core (AC-5). Given the ids the operator has already been
@@ -89,9 +88,8 @@ function mailWords(m: InboxMessageRow): { from: string; summary: string } {
   return { from: m.fromName?.trim() || "An agent", summary: m.summary?.trim() || firstLine };
 }
 
-/** Raise the window and open a message's Inbox thread. */
-async function openThread({ team, message }: NeedsYouMail): Promise<void> {
-  await raiseWindow();
+/** Open a message's Inbox thread. */
+function openThread({ team, message }: NeedsYouMail): void {
   revealSlot("right-pane", {
     surface: "inbox",
     intent: {
@@ -104,44 +102,51 @@ async function openThread({ team, message }: NeedsYouMail): Promise<void> {
   });
 }
 
-/** The active org's teams, as one key so a read reruns only when they change. */
-function useWindowTeams(): string {
-  return useOrgStore((s) => {
-    const org = s.orgs.find((o) => o.slug === s.activeOrgSlug);
-    return org ? JSON.stringify(org.teams.map((t) => ({ org: org.slug, team: t.name }))) : "[]";
-  });
+/** Open the Inbox, for a notification that names several messages. */
+function openInbox(): void {
+  revealSlot("right-pane", { surface: "inbox", intent: { focusComposer: false } });
+}
+
+/** Whether needs-you mail may notify at all: the master switch and the mail switch. */
+function useMailNotifies(): boolean {
+  return useViewerStore(
+    (s) => s.settings?.osNotifications !== false && s.settings?.needsYouMailNotifications !== false,
+  );
 }
 
 /**
  * Report each needs-you message to the person that arrives to the app's one "needs you"
  * stream ({@link reportNeedsYouMail}), which raises the OS notification only while the
- * window is unfocused and the `needsYouMailNotifications` setting is on, throttled
- * together with the terminal agents' alerts; clicking it opens the message's Inbox
- * thread. Mounted once at app root; re-reads the inbox on every inbox change (in main
- * only, so one window notifies).
+ * window is unfocused, throttled together with the terminal agents' alerts; clicking it
+ * opens the message's Inbox thread (several: the Inbox). Mounted once at app root;
+ * re-reads the inbox on every inbox change (in main only, so one window notifies), one
+ * read at a time: changes during a read run one more read after it.
  *
- * A team's first read is the baseline: mail already unread then never notifies. De-duped
- * one-per-arrival on the message via {@link selectNewNeedsYou}. Reads only: nothing is
- * marked read.
+ * Reads nothing while either switch is off; turning them back on starts afresh. A team's
+ * first good read is the baseline: mail already unread then never notifies. A team whose
+ * read fails keeps its last good read. De-duped one-per-arrival on the message via
+ * {@link selectNewNeedsYou}. Reads only: nothing is marked read.
  */
 export function useNeedsYouNotifications(): void {
   const teams = useWindowTeams();
+  const on = useMailNotifies();
   useEffect(() => {
+    if (!on) return;
     let live = true;
-    let seq = 0;
+    let inFlight = false;
+    let dirty = false;
     let seen = new Set<string>();
-    const baselined = new Set<string>();
-    const reread = async () => {
-      const mine = ++seq;
-      const byTeam = await readNeedsYouMail(JSON.parse(teams) as InboxTeam[]);
-      if (!live || mine !== seq) return;
-      const rows = [...byTeam.values()].flat();
-      setNeedsYouMailUnread(rows.map((r) => r.id));
+    /** Each team's last good read; a team is baselined once it has one. */
+    const last = new Map<string, NeedsYouMail[]>();
+    const readOnce = async () => {
+      const byTeam = await readNeedsYouMail(teams);
+      if (!live) return;
       for (const [key, mail] of byTeam) {
-        if (baselined.has(key)) continue;
-        baselined.add(key);
-        for (const r of mail) seen.add(r.id);
+        if (!last.has(key)) for (const r of mail) seen.add(r.id);
+        last.set(key, mail);
       }
+      const rows = [...last.values()].flat();
+      setNeedsYouMailUnread(rows.map((r) => r.id));
       const { newRows, nextSeen } = selectNewNeedsYou(seen, rows);
       seen = nextSeen;
       if (newRows.length === 0) return;
@@ -150,11 +155,26 @@ export function useNeedsYouNotifications(): void {
           (r): NeedsYouMailRow => ({
             id: r.id,
             ...mailWords(r.message),
-            open: () => void openThread(r),
+            open: () => openThread(r),
           }),
         ),
-        () => void focusAndRevealBoard(),
+        openInbox,
       );
+    };
+    const reread = async () => {
+      if (inFlight) {
+        dirty = true;
+        return;
+      }
+      inFlight = true;
+      try {
+        do {
+          dirty = false;
+          await readOnce();
+        } while (dirty && live);
+      } finally {
+        inFlight = false;
+      }
     };
     void reread();
     // No event bus (a plain browser, a test): the read still happens once.
@@ -165,5 +185,5 @@ export function useNeedsYouNotifications(): void {
       live = false;
       void sub.then(safeUnlisten).catch(() => {});
     };
-  }, [teams]);
+  }, [teams, on]);
 }
