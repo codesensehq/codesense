@@ -32,6 +32,12 @@ import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import { InboxTitleCount, PinnedEdge } from "@/features/shell/components/pinned-edge";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { sampleDayRows } from "@/features/viewer/lib/story-workspace.test-util";
+import {
+  needsChipText,
+  storyNeeds,
+  type NeedsYouRow,
+} from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
 
 /** Each count read the app has had answered. */
@@ -225,6 +231,26 @@ describe("needs-you parity on the 14:02 sample day", () => {
       question: "pins per window or per group?",
       messageId: 9102,
     });
+  });
+
+  it("the story workspace header's chip shows the set's items about each story, and only then", async () => {
+    const place: Place = "team:acme/delivery";
+    const view = (await invoke("live_hub_subscribe", {
+      topic: "needsYou",
+      viewKey: place,
+    })) as HubSnapshot;
+    const items = view.snapshot as unknown as NeedsYouRow[];
+    const sessions = sampleDayRows();
+    const stories = [...new Set(sessions.flatMap((row) => (row.story ? [row.story] : [])))];
+    const shown = stories.flatMap((story) => {
+      const narrowed = storyNeeds(items, sessions, story);
+      expect(needsChipText(narrowed) !== null, story).toBe(narrowed.length > 0);
+      return narrowed.map((item) => item.id);
+    });
+    expect(shown.length).toBeGreaterThan(0);
+    // Every item a chip shows is one of the set's, and none shows on two stories' chips.
+    for (const id of shown) expect(expected(place)).toContain(id);
+    expect(new Set(shown).size).toBe(shown.length);
   });
 
   it("tells a merge card from a question by the shared case table", () => {

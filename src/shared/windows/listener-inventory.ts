@@ -141,6 +141,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:set-viewer-state", scope: "main-only", why: "an agent's viewer patch applies to main only (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-groups-changed", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-retired", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
+  { file: "shared/hooks/use-mcp-actions.ts", event: "mcp:workspace-close-keep", scope: "main-only", why: "an MCP action on main's viewer (AC 3)" },
   { file: "shared/hooks/use-open-workspace-reveal.ts", event: "OPEN_WORKSPACE_REVEAL_EVENT", scope: "main-only", why: "an MCP reveal (mcp:open-workspace-reveal) acts on main" },
   { file: "shared/hooks/use-role-configs.ts", event: "roles:changed", scope: "every-window", why: "re-reads role configs" },
   { file: "shared/hooks/use-role-configs.ts", event: "sync-wave-completed", scope: "every-window", why: "re-reads role configs" },

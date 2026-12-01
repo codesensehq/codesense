@@ -9,6 +9,7 @@
 import { useMemo, type ReactNode } from "react";
 
 import {
+  diffWorktreeOfRow,
   namesStory,
   useStoryWorktrees,
   type StoryWorktreeRow,
@@ -60,7 +61,7 @@ function diffRowOf(
     path: row.path,
   };
   if (row.machine) {
-    const wsId = row.key.slice("machine:".length);
+    const wsId = diffWorktreeOfRow(row).id;
     const handle = handleOf(wsId);
     if (!handle) return null;
     return {
@@ -71,8 +72,7 @@ function diffRowOf(
       repo: { kind: "remote", machineId: row.machine.id, handle },
     };
   }
-  const id = row.kind === "context" ? row.key.slice("context:".length) : basename(row.path);
-  return { ...base, id, repo: { kind: "local", cwd: row.path } };
+  return { ...base, id: diffWorktreeOfRow(row).id, repo: { kind: "local", cwd: row.path } };
 }
 
 /** A machine story workspace's handle, by its id. */

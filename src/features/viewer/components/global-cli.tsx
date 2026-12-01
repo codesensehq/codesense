@@ -37,6 +37,7 @@ import { useWorkspaceCycleIntercept } from "../hooks/use-workspace-cycle-interce
 import { AgentRunOutputHost } from "./agent-run-output-host";
 import { EpicRepoOverlay } from "./epic-repo-overlay";
 import { TerminalEmptyState } from "./terminal-empty-state";
+import { StoryWorkspaceHeader } from "./workspace-header";
 import { WorkspaceInitOverlay, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
 
 /** The teams whose grid the CLI keeps mounted: the active one plus the other warm ones, in the
@@ -100,12 +101,16 @@ export function GlobalCli({
       {tiles === null ? (
         <div data-testid="global-cli-skeleton" aria-busy="true" className="flex-1 min-h-0" />
       ) : tiles ? (
-        <div className="relative flex flex-col flex-1 min-h-0">
-          {hostTiles && <TileHostMount teamKey={teamKey} />}
-          {teams.map((tk) => (
-            <CliTeam key={tk} teamKey={tk} active={tk === teamKey} hosted />
-          ))}
-        </div>
+        <>
+          {/* A story workspace's header: an F6 stop after the nav and before the tiles. */}
+          {hostTiles && <StoryWorkspaceHeader teamKey={teamKey} />}
+          <div className="relative flex flex-col flex-1 min-h-0">
+            {hostTiles && <TileHostMount teamKey={teamKey} />}
+            {teams.map((tk) => (
+              <CliTeam key={tk} teamKey={tk} active={tk === teamKey} hosted />
+            ))}
+          </div>
+        </>
       ) : (
         teams.map((tk) => <CliTeam key={tk} teamKey={tk} active={tk === teamKey} />)
       )}

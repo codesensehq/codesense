@@ -16,6 +16,23 @@ vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
     return <div data-testid="story-page" />;
   },
 }));
+vi.mock("./story-page-links", () => ({
+  StoryPageLinks: (p: any) => (
+    <nav
+      data-testid="story-links"
+      data-merged={String(p.merged)}
+      data-view={p.view}
+      data-tasks={p.tasks ? `${p.tasks.done}/${p.tasks.total}` : ""}
+    >
+      <button type="button" onClick={() => p.onView("tasks")}>
+        Tasks
+      </button>
+      <button type="button" onClick={() => p.onView("overview")}>
+        Overview
+      </button>
+    </nav>
+  ),
+}));
 const files = vi.hoisted(() => ({ text: {} as Record<string, string>, reads: [] as string[] }));
 vi.mock("@/tauri/commands", () => ({
   readFile: (path: string) => {
@@ -47,6 +64,8 @@ describe("StoryTileBody", () => {
     expect(page.props.hostTeamKey).toBe("acme:alpha");
     expect(page.props.filePath).toBe(`${ORG_ROOT}/alpha/content/stories/demo.md`);
     expect(page.props.teamContentPath).toBe(`${ORG_ROOT}/alpha/content`);
+    // Outside a story workspace the page carries no Diff or Story lead links.
+    expect(screen.queryByTestId("story-links")).toBeNull();
   });
 
   it("reads the story workspace's team, not the team on screen", () => {
@@ -61,6 +80,53 @@ describe("StoryTileBody", () => {
       />,
     );
     expect(page.props.hostTeamKey).toBe("acme:beta");
+  });
+
+  it("inside its story workspace carries the Diff and Story lead links, merged by its stage", async () => {
+    const path = `${ORG_ROOT}/beta/content/demo.md`;
+    publishTeamTree("acme:beta", tree({ "DEMO-63": path }));
+    files.text[path] = "---\nstatus: done\n---\n";
+    render(
+      <StoryTileBody
+        tileKey="story-page:DEMO-63"
+        context={context}
+        place={place}
+        storyTeam={{ org: "acme", team: "beta" }}
+      />,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId("story-links").dataset.merged).toBe("true");
+  });
+
+  it("Tasks shows the story's tasks in place of the page, which stays mounted for Overview", async () => {
+    const path = `${ORG_ROOT}/beta/content/demo.md`;
+    publishTeamTree("acme:beta", tree({ "DEMO-63": path }));
+    files.text[path] = "## Tasks / Subtasks\n\n- [x] 1. Tests (AC: 1)\n  - [ ] 1.1 Kit\n";
+    render(
+      <StoryTileBody
+        tileKey="story-page:DEMO-63"
+        context={context}
+        place={place}
+        storyTeam={{ org: "acme", team: "beta" }}
+      />,
+    );
+    await act(async () => {});
+    const links = screen.getByTestId("story-links");
+    expect(links.dataset.view).toBe("overview");
+    expect(links.dataset.tasks).toBe("1/2");
+    expect(screen.queryByTestId("story-tasks")).toBeNull();
+    const page = screen.getByTestId("story-page");
+    fireEvent.click(screen.getByRole("button", { name: "Tasks" }));
+    expect(links.dataset.view).toBe("tasks");
+    const list = screen.getByTestId("story-tasks");
+    expect([...list.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
+      "✓done1. Tests",
+      "○open1.1 Kit",
+    ]);
+    expect(page.closest("[hidden]")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Overview" }));
+    expect(screen.getByTestId("story-page")).toBe(page);
+    expect(page.closest("[hidden]")).toBeNull();
   });
 
   it("waits for the team's tree, then says when the story isn't there", () => {
