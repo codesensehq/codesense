@@ -472,6 +472,15 @@ pub fn run() {
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::Moved(_)
+                | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            // The person's move or size is saved; a move made by code applies while hidden.
+            windows::placement::window_geometry_event(window);
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();
             live_hub::drop_window(window.app_handle(), label);

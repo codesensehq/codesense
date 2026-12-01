@@ -14,6 +14,9 @@
 //! [`CoordSpace::native`] picks one at runtime, so both arms compile and test on every OS.
 
 use serde::{Deserialize, Serialize};
+
+use super::persist;
+use super::registry::WindowRegistry;
 use tauri::{
     LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Position, Runtime, Size,
 };
@@ -409,18 +412,61 @@ pub fn classify(visible: bool, minimized: bool, fullscreen: bool, maximized: boo
     }
 }
 
+/// The window-event hook's part for `Moved`, `Resized` and `ScaleFactorChanged`, on the main
+/// thread, where the getters are direct calls: reads the window's state before taking the
+/// registry lock, and records a placement only when the event is the person's.
+pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) {
+    let visible = tauri::Window::is_visible(window).unwrap_or(false);
+    let minimized = tauri::Window::is_minimized(window).unwrap_or(true);
+    let fullscreen = tauri::Window::is_fullscreen(window).unwrap_or(false);
+    let maximized = tauri::Window::is_maximized(window).unwrap_or(false);
+    let Classified::Person { maximized } = classify(visible, minimized, fullscreen, maximized)
+    else {
+        return;
+    };
+    let app = tauri::Manager::app_handle(window).clone();
+    let read = match (
+        tauri::Window::outer_position(window),
+        tauri::Window::inner_size(window),
+        tauri::Window::scale_factor(window),
+    ) {
+        (Ok(outer), Ok(inner), Ok(scale)) => to_placement(
+            outer,
+            inner,
+            scale,
+            CoordSpace::native(),
+            &read_monitors(&app),
+        ),
+        _ => None,
+    };
+    let registry = tauri::Manager::state::<WindowRegistry>(&app);
+    let arm = {
+        let mut locked = WindowRegistry::locked(&registry);
+        persist::person_placed(&mut locked, tauri::Window::label(window), maximized, read)
+    };
+    if arm {
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(
+                persist::GEOMETRY_DEBOUNCE_MS,
+            ))
+            .await;
+            persist::flush_geometry(&tauri::Manager::state::<WindowRegistry>(&app));
+        });
+    }
+}
+
 /// Every attached monitor: the one `available_monitors()` call.
 pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> {
     match tauri::AppHandle::available_monitors(app) {
         Ok(monitors) => Iterator::collect(monitors.iter().map(|m| {
-            let work = m.work_area();
+            let work = tauri::window::Monitor::work_area(m);
             MonitorInfo {
-                name: m.name().cloned(),
-                size: *m.size(),
-                position: *m.position(),
+                name: tauri::window::Monitor::name(m).cloned(),
+                size: *tauri::window::Monitor::size(m),
+                position: *tauri::window::Monitor::position(m),
                 work_area_position: work.position,
                 work_area_size: work.size,
-                scale: m.scale_factor(),
+                scale: tauri::window::Monitor::scale_factor(m),
             }
         })),
         Err(e) => {

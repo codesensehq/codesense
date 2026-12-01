@@ -50,6 +50,7 @@ use crate::domain::Principal;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveHost};
+use super::placement::Placement;
 use super::registry::{Frozen, Locked, SatelliteRecord, WindowRegistry};
 use super::returns;
 #[cfg(test)]
@@ -191,6 +192,13 @@ pub struct WindowsFile {
     pub journal_seq: u64,
     #[serde(default)]
     pub profiles: BTreeMap<String, Slot<ProfileSection>>,
+    /// `main`'s saved place, outside every section: `main` is no profile's.
+    #[serde(
+        default,
+        deserialize_with = "tolerant_placement",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub main_placement: Option<Placement>,
     #[serde(flatten)]
     pub extras: Map<String, Value>,
 }
@@ -216,9 +224,16 @@ pub struct PersistedWindow {
     #[serde(default)]
     pub layout_ref: Option<String>,
     pub items: Vec<Slot<ItemKey>>,
-    /// `null` until a later story sets it.
+    /// `null`: kept as written, never read; the window's place is `placement`.
     #[serde(default)]
     pub bounds: Value,
+    /// The window's saved place. Missing or unreadable reads as none.
+    #[serde(
+        default,
+        deserialize_with = "tolerant_placement",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub placement: Option<Placement>,
     #[serde(flatten)]
     pub extras: Map<String, Value>,
 }
@@ -251,7 +266,51 @@ fn empty_file() -> WindowsFile {
         schema_version: SCHEMA_VERSION,
         journal_seq: 0,
         profiles: BTreeMap::new(),
+        main_placement: None,
         extras: Map::new(),
+    }
+}
+
+/// A placement that does not parse (a missing `monitorKey` or `maximized` included) reads as
+/// none, so its entry keeps its items and is placed as a window with no saved place.
+fn tolerant_placement<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Placement>, D::Error> {
+    let raw = Value::deserialize(d)?;
+    Ok(Result::ok(serde_json::from_value::<Placement>(raw)))
+}
+
+/// Every window's placement, as the registry holds them: what each write carries.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Placements {
+    pub main: Option<Placement>,
+    pub windows: BTreeMap<String, Placement>,
+}
+
+/// Sets each entry's placement from `placements`. Returns whether one changed.
+fn stamp_section(section: &mut ProfileSection, placements: &Placements) -> bool {
+    let mut changed = false;
+    for slot in &mut section.windows {
+        let Slot::Read(window) = slot else {
+            continue;
+        };
+        let Some(placement) = BTreeMap::get(&placements.windows, &window.label) else {
+            continue;
+        };
+        if Option::as_ref(&window.placement) != Some(placement) {
+            window.placement = Some(Placement::clone(placement));
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Sets `mainPlacement` when the registry holds one. Returns whether it changed.
+fn stamp_main(file: &mut WindowsFile, placements: &Placements) -> bool {
+    match &placements.main {
+        Some(main) if Option::as_ref(&file.main_placement) != Some(main) => {
+            file.main_placement = Some(Placement::clone(main));
+            true
+        }
+        _ => false,
     }
 }
 
@@ -463,6 +522,7 @@ fn sweep_tmp(dir: &Path) {
 fn update_section(
     sink: &dyn PersistSink,
     principal: &Principal,
+    placements: Option<&Placements>,
     f: impl FnOnce(&mut ProfileSection, &mut u64) -> bool,
 ) -> io::Result<bool> {
     let Some(dir) = PersistSink::state_dir(sink) else {
@@ -492,7 +552,10 @@ fn update_section(
             "the profile's section is unreadable; left as it is",
         ));
     };
-    if !f(section, &mut file.journal_seq) {
+    let changed = f(section, &mut file.journal_seq);
+    let stamped = Option::is_some_and(placements, |p| stamp_section(section, p));
+    let main_stamped = Option::is_some_and(placements, |p| stamp_main(&mut file, p));
+    if !changed && !stamped && !main_stamped {
         return Ok(false);
     }
     file.schema_version = u64::max(file.schema_version, SCHEMA_VERSION);
@@ -509,7 +572,8 @@ pub fn write_section(
     f: impl FnOnce(&mut ProfileSection) -> bool,
 ) -> io::Result<bool> {
     let sink = Locked::sink(locked);
-    update_section(&*sink, principal, |section, _| f(section))
+    let placements = Locked::placements(locked);
+    update_section(&*sink, principal, Some(&placements), |section, _| f(section))
 }
 
 // ── The journal ──────────────────────────────────────────────────────────────────────────
@@ -592,6 +656,7 @@ fn hold_key(section: &mut ProfileSection, label: &str, layout_ref: Option<String
                 layout_ref,
                 items: vec![Slot::Read(key.clone())],
                 bounds: Value::Null,
+                placement: None,
                 extras: Map::new(),
             }),
         ),
@@ -642,7 +707,8 @@ pub fn move_write(locked: &mut Locked<'_>, key: &ItemKey, target: &str) -> io::R
     let mut before = None;
     let mut seq = None;
     let mut run_out = false;
-    update_section(sink, &principal, |section, journal_seq| {
+    let placements = Locked::placements(locked);
+    update_section(sink, &principal, Some(&placements), |section, journal_seq| {
         let old = section.clone();
         forget_key(section, key);
         if target == MAIN_LABEL {
@@ -673,7 +739,8 @@ pub fn undo_move_write(locked: &mut Locked<'_>, write: MoveWrite) -> io::Result<
         return Ok(());
     };
     let sink = Locked::sink(locked);
-    update_section(&*sink, &principal, |section, _| {
+    let placements = Locked::placements(locked);
+    update_section(&*sink, &principal, Some(&placements), |section, _| {
         let changed = *section != before;
         *section = before;
         changed
@@ -693,7 +760,8 @@ pub fn journal_return(locked: &mut Locked<'_>, items: &[ItemKey]) -> io::Result<
     }
     let principal = PersistSink::principal(sink).ok_or_else(no_principal)?;
     let mut run_out = false;
-    update_section(sink, &principal, |section, journal_seq| {
+    let placements = Locked::placements(locked);
+    update_section(sink, &principal, Some(&placements), |section, journal_seq| {
         for (key, seq) in items.iter().zip(seqs.iter_mut()) {
             *seq = journal_key(section, journal_seq, key);
             if Option::is_none(seq) {
@@ -750,7 +818,8 @@ pub fn drop_entry(locked: &mut Locked<'_>, label: &str) -> io::Result<bool> {
             .flat_map(|s| s.items),
     );
     let sink = Locked::sink(locked);
-    update_section(&*sink, &principal, |section, _| {
+    let placements = Locked::placements(locked);
+    update_section(&*sink, &principal, Some(&placements), |section, _| {
         let mut covered = elsewhere;
         let mut at = None;
         // A counted zip, not `enumerate`: crate types define that name too.
@@ -860,7 +929,8 @@ pub fn confirm_main_flush(
         return Ok(false);
     }
     let sink = Locked::sink(locked);
-    update_section(&*sink, &principal, |section, _| {
+    let placements = Locked::placements(locked);
+    update_section(&*sink, &principal, Some(&placements), |section, _| {
         let before = section.returning.len();
         Vec::retain(
             &mut section.returning,
@@ -923,7 +993,7 @@ fn return_section(section: &mut ProfileSection, seq: &mut u64) -> usize {
 /// The profile switch calls it for the new section. Call under the registry's lock.
 pub fn boot_return(sink: &dyn PersistSink, principal: &Principal) -> io::Result<usize> {
     let mut moved = 0;
-    update_section(sink, principal, |section, seq| {
+    update_section(sink, principal, None, |section, seq| {
         moved = return_section(section, seq);
         moved > 0
     })?;
@@ -1190,15 +1260,16 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
     }
     for s in satellites {
         let prior = BTreeMap::remove(&mut old, &s.label);
-        let (bounds, extras, raw_items) = match prior {
+        let (bounds, placement, extras, raw_items) = match prior {
             Some(p) => (
                 p.bounds,
+                p.placement,
                 p.extras,
                 Iterator::collect::<Vec<_>>(
                     p.items.into_iter().filter(|k| matches!(k, Slot::Raw(_))),
                 ),
             ),
-            None => (Value::Null, Map::new(), Vec::new()),
+            None => (Value::Null, None, Map::new(), Vec::new()),
         };
         let mut items: Vec<Slot<ItemKey>> =
             Iterator::collect(s.items.iter().cloned().map(Slot::Read));
@@ -1211,6 +1282,7 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
                 layout_ref: s.layout_ref.clone(),
                 items,
                 bounds,
+                placement,
                 extras,
             }),
         );
@@ -1218,18 +1290,24 @@ fn rewrite_windows(section: &mut ProfileSection, satellites: &[SatelliteRecord])
     Vec::extend(&mut section.windows, kept);
 }
 
-/// The quit write, in the drain's last hook: the active section's windows from the registry,
-/// `returning` as it is, logged with its duration. With no active profile it writes nothing.
+/// The quit write, in the drain's last hook: a waiting geometry write first, then the active
+/// section's windows from the registry with their placements, `returning` as it is, logged
+/// with its duration. With no active profile it writes nothing.
 pub fn quit_write(registry: &WindowRegistry) {
     let started = std::time::Instant::now();
-    let locked = WindowRegistry::locked(registry);
+    let mut locked = WindowRegistry::locked(registry);
+    // A geometry write still waiting goes first, to the profile it was made in.
+    if let Some(waiting) = Option::take(Locked::geometry(&mut locked)) {
+        write_geometry(&locked, waiting);
+    }
     let sink = Locked::sink(&locked);
     let Some(principal) = PersistSink::principal(&*sink) else {
         log::info!(target: "windows", "no active profile: quit writes nothing");
         return;
     };
     let satellites = Locked::satellite_records(&locked);
-    let outcome = update_section(&*sink, &principal, |section, _| {
+    let placements = Locked::placements(&locked);
+    let outcome = update_section(&*sink, &principal, Some(&placements), |section, _| {
         let before = section.clone();
         rewrite_windows(section, &satellites);
         *section != before
@@ -1241,6 +1319,111 @@ pub fn quit_write(registry: &WindowRegistry) {
         }
         Err(e) => log::warn!(target: "windows", "quit write failed after {ms} ms: {e}"),
     }
+}
+
+// ── Geometry ─────────────────────────────────────────────────────────────────────────────
+
+/// The geometry debounce: at most one write per this long, and the last placement wins.
+pub const GEOMETRY_DEBOUNCE_MS: u64 = 500;
+
+/// A geometry write waiting for its debounce: the profile whose section it goes to, bound when
+/// it was scheduled, and the placements it carries.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingGeometry {
+    principal: Option<Principal>,
+    placements: Placements,
+}
+
+/// The person moved, sized or maximized `label`, under the held lock. `read` is the placement
+/// the hook read from the window; when `maximized` the normal bounds already saved are kept and
+/// only `maximized` changes. Records the placement and schedules its write. Returns whether the
+/// caller arms the debounce timer ([`GEOMETRY_DEBOUNCE_MS`], then [`flush_geometry`]).
+pub fn person_placed(
+    locked: &mut Locked<'_>,
+    label: &str,
+    maximized: bool,
+    read: Option<Placement>,
+) -> bool {
+    let saved = Locked::placement_of(locked, label);
+    let placement = match (maximized, Option::clone(&saved), read) {
+        (true, Some(mut normal), _) | (true, None, Some(mut normal)) => {
+            normal.maximized = true;
+            normal
+        }
+        (false, _, Some(placement)) => placement,
+        (_, _, None) => return false,
+    };
+    if Option::as_ref(&saved) == Some(&placement) {
+        return false;
+    }
+    geometry_changed(locked, label, placement)
+}
+
+/// Records `label`'s placement and schedules the debounced write, binding the active profile
+/// now: a write still waiting for another profile is written first. Returns whether the caller
+/// arms the timer (none was armed).
+pub fn geometry_changed(locked: &mut Locked<'_>, label: &str, placement: Placement) -> bool {
+    if !Locked::set_placement(locked, label, placement) {
+        return false;
+    }
+    let principal = active_principal(locked);
+    let placements = Locked::placements(locked);
+    let waiting = Option::take(Locked::geometry(locked));
+    let armed = Option::is_some(&waiting);
+    if let Some(waiting) = waiting {
+        if waiting.principal != principal {
+            write_geometry(locked, waiting);
+        }
+    }
+    *Locked::geometry(locked) = Some(PendingGeometry {
+        principal,
+        placements,
+    });
+    !armed
+}
+
+/// Writes a waiting geometry write now: the debounce's timer, the quit, and a profile switch
+/// before its principal changes. Nothing waiting writes nothing.
+pub fn flush_geometry(registry: &WindowRegistry) {
+    let mut locked = WindowRegistry::locked(registry);
+    if let Some(waiting) = Option::take(Locked::geometry(&mut locked)) {
+        write_geometry(&locked, waiting);
+    }
+}
+
+/// One geometry write: the bound profile's section gets its windows' placements, and the file
+/// `mainPlacement`. With no profile bound only `mainPlacement` is written.
+fn write_geometry(locked: &Locked<'_>, waiting: PendingGeometry) {
+    let sink = Locked::sink(locked);
+    let outcome = match &waiting.principal {
+        Some(principal) => {
+            update_section(&*sink, principal, Some(&waiting.placements), |_, _| false)
+        }
+        None => write_main_placement(&*sink, &waiting.placements),
+    };
+    if let Err(e) = outcome {
+        log::warn!(target: "windows", "window places not saved: {e}");
+    }
+}
+
+/// Writes only `mainPlacement`, for a write with no active profile.
+fn write_main_placement(sink: &dyn PersistSink, placements: &Placements) -> io::Result<bool> {
+    let Some(dir) = PersistSink::state_dir(sink) else {
+        return Ok(false);
+    };
+    let (mut file, source) = read_windows_file(&dir);
+    if !matches!(source, ReadSource::Main | ReadSource::Missing) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "the windows file was not read cleanly; nothing written until the next launch recovers it",
+        ));
+    }
+    if !stamp_main(&mut file, placements) {
+        return Ok(false);
+    }
+    file.schema_version = u64::max(file.schema_version, SCHEMA_VERSION);
+    write_windows_file(sink, &dir, &file)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -1264,6 +1447,8 @@ pub(crate) mod bench {
         pub stage_then_die: Mutex<bool>,
         pub dead: Mutex<bool>,
         pub writes: Mutex<Vec<PathBuf>>,
+        /// Each `windows.json` written, parsed, in write order.
+        pub written: Mutex<Vec<Value>>,
     }
 
     impl Fake {
@@ -1282,6 +1467,7 @@ pub(crate) mod bench {
                 stage_then_die: Mutex::new(false),
                 dead: Mutex::new(false),
                 writes: Mutex::new(Vec::new()),
+                written: Mutex::new(Vec::new()),
             })
         }
 
@@ -1349,6 +1535,11 @@ pub(crate) mod bench {
                 return Err(io::Error::other("killed between stage and rename"));
             }
             self.writes.lock().unwrap().push(dest.to_path_buf());
+            if dest.file_name() == Some(std::ffi::OsStr::new(WINDOWS_FILE)) {
+                if let Ok(value) = serde_json::from_slice::<Value>(bytes) {
+                    self.written.lock().unwrap().push(value);
+                }
+            }
             crate::content_engine::atomic_io::write_tmp_plain_fsync_rename(dest, bytes)
                 .map_err(|e| io::Error::other(e.to_string()))
         }
@@ -3889,5 +4080,239 @@ mod writer_team_rekey {
         assert_eq!(reg.owner(&old), "pane-1");
         *sink.fail_writes.lock().unwrap() = false;
         assert_eq!(held(&sink.file(), "A")["pane-1"], vec![old]);
+    }
+}
+
+#[cfg(test)]
+mod geometry {
+    use super::bench::*;
+    use super::*;
+    use crate::windows::lifecycle::bench::{run, satellite, Answer, Host, WAIT};
+    use crate::windows::lifecycle::{self, Lifecycle};
+    use crate::windows::placement::fixtures::{a, b, saved};
+
+    fn at(x: f64) -> Placement {
+        saved(&b(), x, 50.0, 1000.0, 700.0, false)
+    }
+
+    fn placement_in(file: &Value, principal: &str, label: &str) -> Option<Placement> {
+        let windows = file["profiles"][principal]["windows"].as_array()?;
+        let entry = windows.iter().find(|w| w["label"] == label)?;
+        serde_json::from_value(entry["placement"].clone()).ok()
+    }
+
+    fn main_placement(file: &Value) -> Option<Placement> {
+        serde_json::from_value(file["mainPlacement"].clone()).ok()
+    }
+
+    fn written(sink: &Fake) -> Vec<Value> {
+        sink.written.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn ten_moves_write_once_with_the_last_placement() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        let before = written(&sink).len();
+        let mut armed = 0;
+        for i in 0..10 {
+            if person_placed(&mut reg.locked(), "pane-1", false, Some(at(f64::from(i)))) {
+                armed += 1;
+            }
+        }
+        assert_eq!(armed, 1, "one timer for the burst");
+        assert_eq!(written(&sink).len(), before, "nothing written before the debounce");
+        flush_geometry(&reg);
+        let after = written(&sink);
+        assert_eq!(after.len(), before + 1);
+        assert_eq!(placement_in(&sink.file(), "A", "pane-1"), Some(at(9.0)));
+        flush_geometry(&reg);
+        assert_eq!(written(&sink).len(), before + 1, "the timer finds nothing left");
+    }
+
+    #[test]
+    fn a_membership_write_in_between_is_not_delayed_and_carries_the_placement() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md"), tab("b.md")])]);
+        assert!(person_placed(&mut reg.locked(), "pane-1", false, Some(at(7.0))));
+        let before = written(&sink).len();
+        assert!(drop_item(&mut reg.locked(), &tab("b.md")).unwrap());
+        assert_eq!(written(&sink).len(), before + 1, "written at once");
+        let file = sink.file();
+        assert_eq!(held(&file, "A")["pane-1"], vec![tab("a.md")]);
+        assert_eq!(placement_in(&file, "A", "pane-1"), Some(at(7.0)));
+    }
+
+    #[test]
+    fn quit_flushes_a_pending_placement() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(3.0)));
+        let mut locked = reg.locked();
+        assert!(Locked::set_placement(&mut locked, MAIN_LABEL, saved(&a(), 10.0, 20.0, 1200.0, 800.0, false)));
+        drop(locked);
+        quit_write(&reg);
+        let file = sink.file();
+        assert_eq!(placement_in(&file, "A", "pane-1"), Some(at(3.0)));
+        assert_eq!(
+            main_placement(&file),
+            Some(saved(&a(), 10.0, 20.0, 1200.0, 800.0, false))
+        );
+        assert_eq!(*Locked::geometry(&mut reg.locked()), None);
+    }
+
+    #[test]
+    fn profile_switch_flushes_pending() {
+        let sink = Fake::new("A");
+        let reg = WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn PersistSink>);
+        let life = Lifecycle::default();
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-1", &[tab("a.md")]);
+        quit_write(&reg);
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(5.0)));
+        let before = written(&sink).len();
+        host.answer("pane-1", Answer::Clean);
+        run(lifecycle::return_all(&host, &reg, &life, WAIT)).unwrap();
+        let writes = written(&sink);
+        // The first write of the switch is the placement, while A's satellite still holds its
+        // item: the returns come after it.
+        let first = &writes[before];
+        assert_eq!(placement_in(first, "A", "pane-1"), Some(at(5.0)));
+        assert_eq!(held(first, "A")["pane-1"], vec![tab("a.md")]);
+        assert!(writes.len() > before + 1, "the returns write after the placement");
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        lifecycle::after_profile_selected(&reg);
+        flush_geometry(&reg);
+        let file = sink.file();
+        assert!(file["profiles"]["B"]["windows"]
+            .as_array()
+            .map_or(true, |w| w.iter().all(|e| e.get("placement").is_none())));
+        for later in &written(&sink)[before + 1..] {
+            assert!(later["profiles"]["B"]["windows"]
+                .as_array()
+                .map_or(true, |w| w.iter().all(|e| e["label"] != "pane-1")));
+        }
+    }
+
+    #[test]
+    fn debounce_binds_principal() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        assert!(person_placed(&mut reg.locked(), "pane-1", false, Some(at(4.0))));
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        flush_geometry(&reg);
+        let file = sink.file();
+        assert_eq!(placement_in(&file, "A", "pane-1"), Some(at(4.0)));
+        assert!(file["profiles"].get("B").is_none(), "B's section is untouched");
+    }
+
+    #[test]
+    fn a_change_under_another_profile_writes_the_waiting_one_first() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(1.0)));
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        let armed = person_placed(&mut reg.locked(), MAIN_LABEL, false, Some(at(2.0)));
+        assert!(!armed, "the timer is already armed");
+        assert_eq!(placement_in(&sink.file(), "A", "pane-1"), Some(at(1.0)));
+    }
+
+    #[test]
+    fn an_entry_without_or_with_an_unreadable_placement_keeps_its_items() {
+        let entry = |placement: Value| {
+            serde_json::json!({
+                "label": "pane-1", "kind": "satellite", "layoutRef": null,
+                "items": [tab("a.md")], "bounds": null, "placement": placement,
+            })
+        };
+        let no_key = serde_json::json!({"x": 1.0, "y": 2.0, "width": 3.0, "height": 4.0, "maximized": false});
+        let mut no_max = serde_json::to_value(at(1.0)).unwrap();
+        no_max.as_object_mut().unwrap().remove("maximized");
+        for raw in [Value::Null, Value::String("x".into()), no_key, no_max] {
+            let window: PersistedWindow = serde_json::from_value(entry(raw)).unwrap();
+            assert_eq!(window.placement, None);
+            assert_eq!(window.items, vec![Slot::Read(tab("a.md"))]);
+        }
+        let missing: PersistedWindow = serde_json::from_value(serde_json::json!({
+            "label": "pane-1", "kind": "satellite", "items": [tab("a.md")],
+        }))
+        .unwrap();
+        assert_eq!(missing.placement, None);
+        let file: WindowsFile = serde_json::from_value(serde_json::json!({
+            "schemaVersion": SCHEMA_VERSION, "mainPlacement": {"x": 1},
+        }))
+        .unwrap();
+        assert_eq!(file.main_placement, None);
+    }
+
+    #[test]
+    fn a_rewrite_keeps_placement_and_main_placement() {
+        let sink = Fake::new("A");
+        let mut window = section(&[("pane-1", None, &[tab("a.md")])], &[]);
+        window["windows"][0]["placement"] = serde_json::to_value(at(8.0)).unwrap();
+        let mut file = file_of(0, serde_json::json!({ "A": window }));
+        file["mainPlacement"] = serde_json::to_value(saved(&a(), 1.0, 2.0, 900.0, 600.0, true)).unwrap();
+        sink.put_file(&file);
+        // An older build's reader keeps both through its extras; this one reads them.
+        let parsed: WindowsFile = serde_json::from_value(file.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), file);
+        let (reg, _) = reg(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        quit_write(&reg);
+        let after = sink.file();
+        assert_eq!(placement_in(&after, "A", "pane-1"), Some(at(8.0)));
+        assert_eq!(main_placement(&after), Some(saved(&a(), 1.0, 2.0, 900.0, 600.0, true)));
+    }
+
+    #[test]
+    fn maximize_then_unmaximize_keeps_the_normal_bounds() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(6.0)));
+        let zoomed = saved(&b(), 0.0, 0.0, 1920.0, 1052.0, false);
+        person_placed(&mut reg.locked(), "pane-1", true, Some(zoomed));
+        let mut maximized = at(6.0);
+        maximized.maximized = true;
+        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(maximized));
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(6.0)));
+        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(6.0)));
+    }
+
+    #[test]
+    fn skipped_events_record_nothing() {
+        use crate::windows::placement::{classify, Classified};
+        // A `Moved` while minimized, a `Resized` in full screen, any event of a hidden window.
+        for (visible, minimized, fullscreen) in
+            [(true, true, false), (true, false, true), (false, false, false)]
+        {
+            assert_eq!(classify(visible, minimized, fullscreen, false), Classified::Skip);
+        }
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        assert!(!person_placed(&mut reg.locked(), "pane-1", false, None));
+        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), None);
+    }
+
+    #[test]
+    fn set_placement_bumps_no_version() {
+        let sink = Fake::new("A");
+        let (reg, rec) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        let version = Locked::slice_of(&reg.locked(), "pane-1").unwrap().version;
+        let main_version = Locked::slice_of(&reg.locked(), MAIN_LABEL).unwrap().version;
+        rec.clear();
+        person_placed(&mut reg.locked(), "pane-1", false, Some(at(2.0)));
+        person_placed(&mut reg.locked(), MAIN_LABEL, false, Some(at(2.0)));
+        assert_eq!(Locked::slice_of(&reg.locked(), "pane-1").unwrap().version, version);
+        assert_eq!(Locked::slice_of(&reg.locked(), MAIN_LABEL).unwrap().version, main_version);
+        assert!(rec.fx.borrow().is_empty(), "no slice sent");
+    }
+
+    #[test]
+    fn main_placement_is_written_with_no_active_profile() {
+        let sink = Fake::new("A");
+        let (reg, _) = reg(&sink, &[]);
+        *sink.principal.lock().unwrap() = None;
+        person_placed(&mut reg.locked(), MAIN_LABEL, false, Some(at(9.0)));
+        flush_geometry(&reg);
+        assert_eq!(main_placement(&sink.file()), Some(at(9.0)));
     }
 }

@@ -725,6 +725,11 @@ pub async fn select_local_profile(
     // SW-OC-26: stop serving the current profile's context before the switch …
     crate::context_query::reset_footprint(&app);
     super::await_blocking("select local profile", move || {
+        // Window places still waiting are written to the profile they were made in, before the
+        // principal changes.
+        if let Some(registry) = handle.try_state::<crate::windows::registry::WindowRegistry>() {
+            crate::windows::persist::flush_geometry(&registry);
+        }
         let state = handle.state::<LocalProfileState>();
         state.select_after_with_activation(
             &principal,

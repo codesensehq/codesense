@@ -560,6 +560,9 @@ pub async fn return_all(
     life: &Lifecycle,
     wait: u64,
 ) -> Result<ReturnedAll, ReturnRefusal> {
+    // Step 0 of the switch: a geometry write still waiting goes to the profile it was made in,
+    // before any return writes the section.
+    persist::flush_geometry(registry);
     let (labels, destroy) = {
         let mut locked = WindowRegistry::locked(registry);
         if Locked::frozen(&locked) == Some(Frozen::Quit) {

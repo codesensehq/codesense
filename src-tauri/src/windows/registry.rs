@@ -35,7 +35,8 @@ use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
-use super::persist::PersistSink;
+use super::persist::{PendingGeometry, PersistSink, Placements};
+use super::placement::Placement;
 use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
@@ -68,6 +69,8 @@ pub struct WindowEntry {
     pending: bool,
     incoming: Option<Incoming>,
     version: u64,
+    /// Where the window is saved to come back: in no slice, so a change re-renders nothing.
+    placement: Option<Placement>,
 }
 
 impl WindowEntry {
@@ -81,6 +84,7 @@ impl WindowEntry {
             pending,
             incoming: None,
             version: 1,
+            placement: None,
         }
     }
 }
@@ -191,6 +195,8 @@ struct State {
     frozen: Option<Frozen>,
     /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
     notices: Vec<String>,
+    /// The geometry write waiting for its debounce (`persist::geometry_changed`).
+    geometry: Option<PendingGeometry>,
     /// Fails the next `reassign_item`, for the move commit's restore row.
     #[cfg(test)]
     fail_next_reassign: bool,
@@ -744,6 +750,48 @@ impl Locked<'_> {
         std::mem::take(&mut self.state.notices)
     }
 
+    /// Sets `label`'s placement. Bumps no slice: placement is in no window's slice. Returns
+    /// whether the window has an entry.
+    pub fn set_placement(&mut self, label: &str, placement: Placement) -> bool {
+        match BTreeMap::get_mut(&mut self.state.entries, label) {
+            Some(entry) => {
+                entry.placement = Some(placement);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn placement_of(&self, label: &str) -> Option<Placement> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.placement))
+    }
+
+    /// Every window's placement: `main`'s and each satellite's that has one.
+    pub fn placements(&self) -> Placements {
+        let mut placements = <Placements as Default>::default();
+        for entry in self.state.entries.values() {
+            let Some(placement) = &entry.placement else {
+                continue;
+            };
+            match entry.kind {
+                WindowKind::Main => placements.main = Some(Placement::clone(placement)),
+                WindowKind::Satellite => {
+                    BTreeMap::insert(
+                        &mut placements.windows,
+                        String::clone(&entry.label),
+                        Placement::clone(placement),
+                    );
+                }
+            }
+        }
+        placements
+    }
+
+    /// The geometry write waiting for its debounce.
+    pub fn geometry(&mut self) -> &mut Option<PendingGeometry> {
+        &mut self.state.geometry
+    }
+
     /// Every satellite with its Layout and items, by label.
     pub fn satellite_records(&self) -> Vec<SatelliteRecord> {
         self.state
@@ -789,6 +837,7 @@ impl WindowRegistry {
                 sink: Sink(sink),
                 frozen: None,
                 notices: Vec::new(),
+                geometry: None,
                 #[cfg(test)]
                 fail_next_reassign: false,
             }),
