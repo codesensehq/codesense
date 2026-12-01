@@ -1098,4 +1098,23 @@ mod main_boot {
         assert!(!placed.record, "the saved home stays as it was");
         assert_eq!(placed.monitor, Some(a()));
     }
+
+    /// tauri's mock runtime records no window calls, so the order is read from the setup itself:
+    /// `main` is created hidden, and `.setup()` places it right after boot loads its placement,
+    /// before the frontend can show it (after `report_main_state_applied`).
+    #[test]
+    fn main_is_placed_in_setup_after_boot_while_still_hidden() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../../tauri.conf.json")).unwrap();
+        let main = &conf["app"]["windows"][0];
+        assert!(main.get("label").is_none() || main["label"] == MAIN_LABEL);
+        assert_eq!(main["visible"], false, "main starts hidden");
+        let lib = include_str!("../lib.rs");
+        let setup = lib.find(".setup(move |app|").expect(".setup(");
+        let boot = lib.find("windows::persist::boot(&handle").expect("boot");
+        let place = lib.find("windows::placement::place_main(&handle").expect("place_main");
+        assert!(setup < boot && boot < place, "placed in setup, after boot");
+        let between = &lib[boot..place];
+        assert!(!between.contains(".show("), "nothing shows main before it is placed");
+    }
 }

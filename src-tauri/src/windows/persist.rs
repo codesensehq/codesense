@@ -1635,6 +1635,8 @@ pub(crate) mod bench {
         pub principal: Mutex<Option<Principal>>,
         pub known: Mutex<Option<Vec<Principal>>>,
         pub fail_writes: Mutex<bool>,
+        /// How many of the next writes fail before writes work again.
+        pub fail_next: Mutex<usize>,
         pub kill_at: Mutex<Option<KillPoint>>,
         pub stage_then_die: Mutex<bool>,
         pub dead: Mutex<bool>,
@@ -1655,6 +1657,7 @@ pub(crate) mod bench {
                 principal: Mutex::new(Some(Principal::from(principal))),
                 known: Mutex::new(None),
                 fail_writes: Mutex::new(false),
+                fail_next: Mutex::new(0),
                 kill_at: Mutex::new(None),
                 stage_then_die: Mutex::new(false),
                 dead: Mutex::new(false),
@@ -1718,6 +1721,13 @@ pub(crate) mod bench {
         fn write(&self, dest: &Path, bytes: &[u8]) -> io::Result<()> {
             if *self.dead.lock().unwrap() || *self.fail_writes.lock().unwrap() {
                 return Err(io::Error::other("injected write failure"));
+            }
+            {
+                let mut fail_next = self.fail_next.lock().unwrap();
+                if *fail_next > 0 {
+                    *fail_next -= 1;
+                    return Err(io::Error::other("injected write failure"));
+                }
             }
             if *self.stage_then_die.lock().unwrap() {
                 let mut tmp = dest.as_os_str().to_owned();
@@ -4486,6 +4496,49 @@ mod geometry {
     }
 
     #[test]
+    fn a_newer_build_s_fields_at_every_level_survive_a_rewrite() {
+        let sink = Fake::new("A");
+        let key = serde_json::to_value(tab("a.md")).unwrap();
+        let file = serde_json::json!({
+            "schemaVersion": SCHEMA_VERSION,
+            "journalSeq": 1,
+            "top": "t",
+            "mainPlacement": {
+                "monitorKey": {
+                    "name": "DELL",
+                    "size": {"width": 1920, "height": 1080},
+                    "position": {"x": 1440, "y": 0},
+                    "displayId": "d-0",
+                },
+                "x": 1.0, "y": 2.0, "width": 900.0, "height": 600.0, "maximized": false,
+                "space": 1,
+            },
+            "profiles": {"A": {
+                "section": "s",
+                "windows": [{
+                    "label": "pane-1", "kind": "satellite", "layoutRef": null,
+                    "items": [key], "bounds": null, "entry": "e",
+                    "placement": {
+                        "monitorKey": {
+                            "name": "DELL",
+                            "size": {"width": 1920, "height": 1080},
+                            "position": {"x": 1440, "y": 0},
+                            "displayId": "d-1",
+                        },
+                        "x": 8.0, "y": 50.0, "width": 1000.0, "height": 700.0,
+                        "maximized": false, "space": 2,
+                    },
+                }],
+                "returning": [{"seq": 1, "key": serde_json::to_value(tab("b.md")).unwrap(), "journal": "j"}],
+            }},
+        });
+        sink.put_file(&file);
+        let (reg, _) = reg(&sink, &[("pane-1", None, &[tab("a.md")])]);
+        quit_write(&reg);
+        assert_eq!(sink.file(), file, "the rewrite writes back every field it did not read");
+    }
+
+    #[test]
     fn maximize_then_unmaximize_keeps_the_normal_bounds() {
         let sink = Fake::new("A");
         let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
@@ -5119,6 +5172,51 @@ mod restore {
         assert!(host.created().is_empty(), "nothing opens twice");
         // The file still holds the section as it was, for the next try.
         assert_eq!(held(&sink.file(), "B")[P1], vec![tab("a.md")]);
+    }
+
+    #[test]
+    fn a_failed_seed_write_falls_back_to_boot_return_once_writes_work() {
+        let sink = Fake::new("A");
+        put(
+            &sink,
+            &[("B", &[(P1, None, &[tab("a.md")], None), (P2, None, &[], None)])],
+        );
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot(&host, &reg, true);
+        *sink.principal.lock().unwrap() = Some(Principal::from("B"));
+        // The seeding write fails; the boot_return after it works.
+        *sink.fail_next.lock().unwrap() = 1;
+        restore_active_section(&host, &reg, true);
+        assert_eq!(*sink.fail_next.lock().unwrap(), 0);
+        assert_eq!(Locked::window_labels(&reg.locked()), vec![MAIN_LABEL]);
+        let file = sink.file();
+        assert_eq!(returning(&file, "B"), vec![tab("a.md")], "the fallback returned it");
+        assert!(held(&file, "B")[P1].is_empty());
+        moves::window_ready(&host, &reg, MAIN_LABEL).unwrap();
+        build_restored(&host, &reg);
+        assert!(host.created().is_empty());
+    }
+
+    #[test]
+    fn a_window_rescued_at_first_boot_comes_back_at_the_same_home() {
+        let sink = Fake::new("A");
+        // A home on "DELL" at a position no monitor has: a name match, so a rescue.
+        let mut moved = home(100.0);
+        moved.monitor_key.position = tauri::PhysicalPosition::new(5000, 0);
+        put(&sink, &[("A", &[(P1, None, &[tab("a.md")], Some(moved.clone()))])]);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        moves::window_ready(&host, &reg, P1).unwrap();
+        quit_write(&reg);
+        let reg = registry(&sink);
+        let host = Probe::new(&reg);
+        boot_and_build(&host, &reg);
+        assert_eq!(host.created(), vec![P1.to_owned()]);
+        assert_eq!(Locked::placement_of(&reg.locked(), P1), Some(moved.clone()));
+        let entry = &sink.file()["profiles"]["A"]["windows"][0];
+        assert_eq!(entry["placement"], serde_json::to_value(&moved).unwrap(), "home kept");
     }
 
     #[test]
