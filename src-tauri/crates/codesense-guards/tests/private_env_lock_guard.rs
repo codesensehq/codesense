@@ -90,11 +90,11 @@ fn raw_string_hashes(chars: &[char], i: usize) -> Option<usize> {
 /// `None` for a lifetime.
 fn char_literal_len(chars: &[char], i: usize) -> Option<usize> {
     match chars.get(i + 1) {
-        Some('\\') => chars[i + 2..]
+        Some('\\') => chars[(i + 3).min(chars.len())..]
             .iter()
             .take(10)
             .position(|&c| c == '\'')
-            .map(|end| end + 3),
+            .map(|end| end + 4),
         Some(_) => (chars.get(i + 2) == Some(&'\'')).then_some(3),
         None => None,
     }
@@ -736,7 +736,7 @@ fn self_test_strings_comments_and_fn_local_statics_are_not_names() {
         user("let chip = \"M-series\";"),
         user("let _g = M.lock();"),
         user("let chip = r#\"G \"quoted\" here\"#;"),
-        user("let chip = \"say \\\"G\\\" twice\"; let c = '\"'; let d = \"G\";"),
+        user("let chip = \"say \\\"G\\\" twice\"; let c = '\"'; let q = ['\\\'','G']; let d = \"G\";"),
         user("/* G.lock() */ let s = \"/* G */\";"),
         "fn t() {\n    let _g = G.lock();\n    let s = \"std::env::set_var(\";\n}\n".to_owned(),
     ] {
