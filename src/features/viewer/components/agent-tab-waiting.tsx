@@ -25,7 +25,7 @@ const waitingMark = (
 );
 
 /** `face` marked as waiting on the person. */
-export function waitingTabFace(face: TileTab): TileTab {
+function waitingTabFace(face: TileTab): TileTab {
   return { ...face, waiting: true, badge: waitingMark };
 }
 

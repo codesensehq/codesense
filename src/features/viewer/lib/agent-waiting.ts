@@ -20,7 +20,7 @@ import { runningSessionOfAgentKey } from "./session-of-agent-key";
 const TOPIC = "needsYou";
 
 /** What an item of the set asks of the person, as the host names it. */
-export type WaitKind = "question" | "permission" | "merge" | "capped" | "failed";
+type WaitKind = "question" | "permission" | "merge" | "capped" | "failed";
 
 /** What one session waits on: the first item about it, or the first that asks a question. */
 export interface AgentWaiting {
