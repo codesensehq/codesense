@@ -18,7 +18,7 @@ The tile's ⋯ has no Stop… while the agent has crashed: nothing is running.
 
 When the machine an agent runs on goes offline, its tile says "‹machine› is offline. It may still be running there." The agent may well be fine: CodeSense just can't reach it. The tile keeps the last lines it read before the machine went away, greyed.
 
-Its buttons are **Retry connection** and **Machine settings**, which opens Machines with that machine picked. Stop… in the ⋯ is dimmed until the machine reconnects.
+Its buttons are **Retry** and **Machine settings**, which opens Machines with that machine picked. Stop… in the ⋯ is dimmed until the machine reconnects.
 
 ## A view that failed or stopped updating
 
