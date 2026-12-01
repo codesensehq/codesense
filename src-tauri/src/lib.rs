@@ -1827,6 +1827,7 @@ pub fn run() {
             groups::commands::group_commit,
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
+            groups::commands::group_show,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,

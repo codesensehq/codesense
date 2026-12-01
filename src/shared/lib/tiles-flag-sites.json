@@ -83,5 +83,10 @@
   {
     "file": "src/features/shell/host-inbox-menu.ts",
     "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
+  },
+  {
+    "file": "src-tauri/src/groups/commands.rs",
+    "fn": "group_show",
+    "what": "shows a group file in the calling window for group_show, refused while another window shows it"
   }
 ]

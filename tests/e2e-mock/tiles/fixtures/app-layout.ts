@@ -12,6 +12,7 @@ type GroupsWindow = Window & {
   __mockGroups: {
     write: (teamKey: string, root: unknown) => Promise<void>;
     rev: (teamKey: string) => Promise<number>;
+    liveIn: (tileKey: string, label: string, number: number) => void;
   };
 };
 
@@ -45,3 +46,11 @@ export const activeTeamKey = (page: Page) =>
 /** The revision of the team's layout file: every write and every commit moves it. */
 export const layoutRev = (page: Page, teamKey: string) =>
   page.evaluate((teamKey) => (window as unknown as GroupsWindow).__mockGroups.rev(teamKey), teamKey);
+
+/** Puts `tileKey`'s live body in the window `label`, numbered `number`, as the registry would. */
+export const liveIn = (page: Page, tileKey: string, label: string, number: number) =>
+  page.evaluate(
+    ([tileKey, label, number]) =>
+      (window as unknown as GroupsWindow).__mockGroups.liveIn(tileKey, label, number),
+    [tileKey, label, number] as const,
+  );
