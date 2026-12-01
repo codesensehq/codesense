@@ -88,5 +88,10 @@
     "file": "src-tauri/src/groups/shown_in.rs",
     "fn": "show",
     "what": "shows a group file in the calling window for group_show, refused while another window shows it"
+  },
+  {
+    "file": "src-tauri/src/groups/rewrite_refs.rs",
+    "fn": "GroupStore::rewrite_refs",
+    "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
   }
 ]

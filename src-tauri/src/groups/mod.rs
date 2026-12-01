@@ -10,6 +10,7 @@ pub mod file_id;
 pub mod leaf_id;
 pub mod not_found;
 pub mod ops;
+pub mod rewrite_refs;
 pub mod shape;
 pub mod shown_in;
 pub mod store;

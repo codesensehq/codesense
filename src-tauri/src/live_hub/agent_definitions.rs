@@ -904,8 +904,15 @@ pub(crate) fn note_path<R: tauri::Runtime>(
                 .unwrap()
                 .agent_definitions
                 .note(&key.to_string(), false);
-            // A lead's agent file decides its team's `lead.agent` validity.
-            hub.invalidate(super::REBUILD | super::DEFINITIONS | super::TEAMS);
+            // Any agent file of a team changes its default member list, and a lead's file
+            // also decides its `lead.agent` validity. The registry never lists the scratch
+            // space, so its agent files change no team.
+            let teams = if crate::context_repo::scratch_space::is_scratch_team(team) {
+                0
+            } else {
+                super::TEAMS
+            };
+            hub.invalidate(super::REBUILD | super::DEFINITIONS | teams);
         }
     }
 }
