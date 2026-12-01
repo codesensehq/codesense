@@ -34,6 +34,8 @@ test("a tile live in window 2 reads Showing in window 2, Bring here leaves the f
   await watchProbeLoads(page);
   for (const id of [live, kept]) await writeProbe(page, TEAM, id);
   await page.goto("/?tiles=on");
+  // A loaded machine can take more than the default 5 s to boot the mock app; a true hang still
+  // fails here.
   await expect.poll(() => activeTeamKey(page), { timeout: 30_000 }).toBe(TEAM_KEY);
   await holdLayout(page, TEAM_KEY);
   await writeLayout(

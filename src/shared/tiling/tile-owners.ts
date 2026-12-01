@@ -8,8 +8,9 @@
  * window holds, and draws the "Showing in window" surface over its skeleton instead.
  *
  * A stand-in: the window registry's owner map holds viewer tabs, not tile bodies, and its change
- * names no keys, so the gate keeps this map until the registry's body owners replace it. Nothing
- * on main fills it yet; the mock fills it for the two-window e2e.
+ * names no keys, so the gate keeps this map until the registry's `ownerOfBody` replaces it; move
+ * the gate onto `ownerOfBody` then and delete this file. Nothing on main fills it yet; the mock
+ * fills it for the two-window e2e.
  */
 
 import { useSyncExternalStore } from "react";

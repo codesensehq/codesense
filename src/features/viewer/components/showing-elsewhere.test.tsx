@@ -3,7 +3,6 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { setTileOwners, TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
-import type { GroupShowReply } from "@/tauri/commands";
 
 import {
   bringHere,
@@ -69,17 +68,9 @@ describe("ShowingElsewhereBody", () => {
     expect(s.goToWindow).toHaveBeenCalledWith("sat-1");
   });
 
-  it("names the window a shownIn refusal names, or another window when it can't tell", async () => {
-    const refusal: GroupShowReply = {
-      status: "refused",
-      reason: "shownIn",
-      message: "One workspace or group can't show in two windows at once.",
-      fix: { windows: [3] },
-    };
+  it("names the window by number, or another window when it has no number", async () => {
     const { s } = seams("refused");
-    s.windowNumberOf.mockImplementation(async () =>
-      refusal.status === "refused" ? (refusal.fix?.windows[0] ?? null) : null,
-    );
+    s.windowNumberOf.mockImplementation(async () => 3);
     const { unmount } = render(<ShowingElsewhereBody tileKey={KEY} owner="sat-2" seams={s} />);
     expect(await screen.findByText("Showing in window 3")).toBeInTheDocument();
     unmount();
