@@ -5,7 +5,7 @@
  * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason;
  * the Foreman's has no Stop…. A click on the switch hands the keyboard to the view, an arrow key
  * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
- * tile.
+ * tile. Under 480 px the bar holds no Summary, Editor or Diff: they stay in ⋯.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
@@ -48,6 +48,33 @@ vi.mock("@/features/inbox/api", async (importOriginal) => ({
     (await import("@/features/inbox/hooks/use-inbox-sessions")).useInboxSessionsStore.getState()
       .sessions,
 }));
+// The host's needs-you set: the dev agent's item in it, or none.
+const openItem = vi.hoisted(() => ({ kind: null as string | null }));
+vi.mock("@/features/weft/hooks/use-needs-you-set", () => ({
+  useOpenItemOf: (sessionId: string) => ({
+    kind: sessionId === "sid-dev" ? openItem.kind : null,
+    question: null,
+  }),
+}));
+const room = vi.hoisted(() => ({
+  unread: {} as Record<string, number>,
+  listeners: new Set<() => void>(),
+}));
+vi.mock("@/features/workspace-chat/hooks/use-room-unread-for-you", async () => {
+  const { useSyncExternalStore } = await import("react");
+  const subscribe = (l: () => void) => {
+    room.listeners.add(l);
+    return () => room.listeners.delete(l);
+  };
+  return {
+    useRoomUnreadForYou: (workspace: string | null) =>
+      useSyncExternalStore(subscribe, () => (workspace ? (room.unread[workspace] ?? 0) : 0)),
+  };
+});
+const setRoomUnread = (unread: Record<string, number>) => {
+  room.unread = unread;
+  room.listeners.forEach((l) => l());
+};
 vi.mock("@/shared/hooks/use-detected-editors", () => ({ useDetectedEditors: () => [] }));
 
 import {
@@ -55,10 +82,15 @@ import {
   DropdownMenuContent,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { AGENT_BAR_FOLD_BELOW_PX, TILE_FLOOR_PX, tabBarFit } from "@/shared/tiling/size-class";
+import { TabBarFitContext } from "@/shared/tiling/use-tile-size-class";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import { projectSessionStatus, resetSessionProjection } from "@/test/session-projection-fixture";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
@@ -72,6 +104,7 @@ import {
 } from "../stores/agent-tile-view";
 import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
+import { TileTabBar } from "./tile-tab-bar";
 
 const TEAM = "acme:default";
 const DEV = "agent:acme:default/dev";
@@ -122,6 +155,7 @@ function seed({ exited = false } = {}) {
 
 beforeEach(() => {
   home.offline = false;
+  openItem.kind = null;
   stop.end.mockClear();
   opened.result.mockClear();
   opened.page.mockClear();
@@ -206,11 +240,77 @@ describe("an agent tile's switch", () => {
     expect((chat as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("flags its covered CLI from the needs-you set, as the activity row reads it", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    const view = render(<AgentTileSwitch tileKey={DEV} />);
+    const cli = () => screen.getByRole("radio", { name: /^CLI/ });
+    expect(cli()).not.toHaveAttribute("data-needs");
+    // A permission ask: the row's Input needed, answered only in the CLI.
+    openItem.kind = "permission";
+    view.rerender(<AgentTileSwitch tileKey={DEV} />);
+    expect(cli()).toHaveAttribute("data-needs", "true");
+    // A question is answered in the chat: the CLI is not flagged.
+    openItem.kind = "question";
+    view.rerender(<AgentTileSwitch tileKey={DEV} />);
+    expect(cli()).not.toHaveAttribute("data-needs");
+  });
+
+  it("is not flagged by what the viewer alone says the CLI needs", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    act(() => {
+      projectSessionStatus("sid-dev", "paused", { needsYouKind: "permission" });
+    });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(screen.getByRole("radio", { name: /^CLI/ })).not.toHaveAttribute("data-needs");
+    resetSessionProjection();
+  });
+
+  it("flags a CLI the host lists as stuck on a startup screen, which the needs-you set leaves out", () => {
+    chooseAgentTileView(DEV, "sid-dev", "chat", "keep");
+    act(() => {
+      projectSessionStatus("sid-dev", "dropped", { needsYouKind: "startup" });
+    });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(screen.getByRole("radio", { name: /^CLI/ })).toHaveAttribute("data-needs", "true");
+    resetSessionProjection();
+  });
+
   it("draws nothing for an agent that is not running", () => {
     seed({ exited: true });
     const { container } = render(<AgentTileSwitch tileKey={DEV} />);
     expect(container.textContent).toBe("");
     expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+});
+
+describe("an agent tile's Party badge", () => {
+  const withMail = (row: Partial<SessionListRow>) =>
+    useInboxSessionsStore.setState((s) => ({
+      sessions: s.sessions!.map((r) =>
+        r.sessionId === "sid-dev" ? ({ ...r, ...row } as SessionListRow) : r,
+      ),
+    }));
+  const chat = () => screen.getByRole("radio", { name: /^Chat/ });
+
+  it("counts the person's unread in its workspace's Party chat on the Chat icon, apart from its direct mail", () => {
+    withMail({ chatWorkspaceId: "story:S-1", unread: 1, groupUnread: 7 });
+    setRoomUnread({ "story:S-1": 4, "story:S-2": 9 });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    // The room's count for the person, not the posts the agent has yet to read (groupUnread).
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread, 4 in Party chat");
+    expect(chat().querySelector("[data-party-count]")!.textContent).toBe("4");
+    // Opening the room reads it: the badge goes with the count.
+    act(() => setRoomUnread({ "story:S-1": 0, "story:S-2": 9 }));
+    expect(chat().querySelector("[data-party-count]")).toBeNull();
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
+  });
+
+  it("has no badge for a session in no workspace's chat", () => {
+    withMail({ chatWorkspaceId: null, unread: 1, groupUnread: 0 });
+    setRoomUnread({ "story:S-1": 4 });
+    render(<AgentTileSwitch tileKey={DEV} />);
+    expect(chat().querySelector("[data-party-count]")).toBeNull();
+    expect(chat().getAttribute("aria-label")).toBe("Chat, 1 unread");
   });
 });
 
@@ -304,4 +404,40 @@ describe("an agent tile's ⋯", () => {
     });
     expect(renders).toBe(before);
   });
+});
+
+describe("an agent tile's bar under 480 px", () => {
+  // Summary, Editor and Diff fold into the tab's ⋯. In a tile they live there at every width, so a
+  // narrow bar holds only the tab, the switch, ⋯ and ✕.
+  it.each([AGENT_BAR_FOLD_BELOW_PX - 1, TILE_FLOOR_PX])(
+    "at %i px keeps Summary, Editor and Diff in ⋯ and none in the bar",
+    async (width) => {
+      render(
+        <TooltipProvider>
+          <TabBarFitContext.Provider value={tabBarFit(width)}>
+            <TileTabBar
+              tabs={[{ key: DEV, kind: "agent", name: "dev" }]}
+              activeKey={DEV}
+              onSelect={vi.fn()}
+              onClose={vi.fn()}
+              controls={<AgentTileSwitch tileKey={DEV} />}
+              menuOf={(key) => <AgentTileMenu tileKey={key} teamKey={TEAM} />}
+            />
+          </TabBarFitContext.Provider>
+        </TooltipProvider>,
+      );
+      const inBar = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+      expect(inBar.filter((name) => /Summary|Editor|Diff|Code/i.test(name ?? ""))).toEqual([]);
+      expect(screen.getByRole("radiogroup", { name: "Chat or CLI" })).toBeTruthy();
+
+      fireEvent.pointerDown(screen.getByRole("button", { name: "More for dev" }), {
+        button: 0,
+        ctrlKey: false,
+      });
+      const items = within(await screen.findByRole("menu"))
+        .getAllByRole("menuitem")
+        .map((item) => item.textContent);
+      expect(items.slice(0, 3)).toEqual(["Summary", expect.any(String), "Diff"]);
+    },
+  );
 });

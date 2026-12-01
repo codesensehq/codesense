@@ -31,3 +31,40 @@ export function useHeldLinesReporter(sessionId: string): (lines: number) => void
   useEffect(() => () => setHeld(sessionId, 0), [sessionId]);
   return useCallback((lines: number) => setHeld(sessionId, lines), [sessionId]);
 }
+
+/**
+ * For each terminal tab shown again after held output, by tab `sessionId`: the slot's way to
+ * scroll to the first line that came in while it was covered, until the person types or scrolls.
+ * The agent tile's caught-up pill reads it. Not persisted.
+ */
+const useFirstNewLineStore = create<{ bySession: Record<string, (() => void) | undefined> }>(
+  () => ({ bySession: {} }),
+);
+
+function setFirstNewLine(sessionId: string, show: (() => void) | null): void {
+  useFirstNewLineStore.setState((s) =>
+    (s.bySession[sessionId] ?? null) === show
+      ? s
+      : { bySession: { ...s.bySession, [sessionId]: show ?? undefined } },
+  );
+}
+
+/** Scrolls `sessionId`'s terminal to the first line held while it was covered; null when none. */
+export function useFirstNewLine(sessionId: string): (() => void) | null {
+  return useFirstNewLineStore((s) => s.bySession[sessionId] ?? null);
+}
+
+/** The callback a tab's terminal slot offers its first new line to (`onCaughtUp`), for a pane
+ *  that offers it (`on`: an agent tile's); none otherwise. It clears the tab's offer when the
+ *  pane goes. */
+export function useFirstNewLineReporter(
+  sessionId: string,
+  on: boolean,
+): ((show: (() => void) | null) => void) | undefined {
+  useEffect(() => (on ? () => setFirstNewLine(sessionId, null) : undefined), [sessionId, on]);
+  const report = useCallback(
+    (show: (() => void) | null) => setFirstNewLine(sessionId, show),
+    [sessionId],
+  );
+  return on ? report : undefined;
+}

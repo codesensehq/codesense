@@ -18,7 +18,9 @@ import {
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { StatusMark } from "@/shared/components/status-mark";
+import { useEqualSelector } from "@/shared/hooks/use-equal-selector";
 import { useNow } from "@/shared/hooks/use-now";
+import { structurallyEqual } from "@/shared/lib/structural-equal";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useSubagentsOpen } from "@/shared/stores/agent-state-store";
@@ -34,7 +36,7 @@ import { useAgentPins } from "../hooks/use-agent-pins";
 import { usePersonPins } from "../hooks/use-person-pins";
 import { capLabel, pinTitleOf, quoteOf, whoPinned } from "../lib/person-pins";
 import { useDocumentVisible } from "../hooks/use-document-visible";
-import { useInboxSessions } from "../hooks/use-inbox-sessions";
+import { useInboxSessionOf, useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { useMessageDelivery } from "../hooks/use-message-delivery";
 import { useAgentInbox } from "../hooks/use-session-inbox";
 import { formatCost, modelLabel, useSessionRecord } from "../hooks/use-session-record";
@@ -44,6 +46,7 @@ import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
 import { HUMAN, formatClock, labelOf, msgKey, sameTeam } from "../model";
 import { InboxViewProvider, type InboxView } from "./inbox-view-context";
+import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
 import { PinPreview, type OwnPinCard } from "./pin-preview";
@@ -64,7 +67,10 @@ const CLI_NEEDS_WORDS = {
  * reads the pane's width and height through {@link overlayLayout}, so one markup serves a
  * 250 × 250 tile and a 900 × 250 strip. Shown, it covers its tab; flipped to the CLI, it stays
  * mounted out of sight (`visible` false). `slot` sits above the conversation, under the chat's
- * chrome lines: a card that answers for the CLI goes there.
+ * chrome lines: a card that answers for the CLI goes there. `rooms` (an agent tile's chat) puts
+ * a Dev | Party switch in the head, between its own chat and its workspace's room. `activity`
+ * (an agent tile's activity row) sits above the composer and takes the place of the head's
+ * status word and the CLI's Input needed line; `composerClosed` stands in the composer's place.
  */
 export function ChatOverlay({
   tabId,
@@ -75,6 +81,9 @@ export function ChatOverlay({
   visible = true,
   style,
   slot,
+  rooms = false,
+  activity,
+  composerClosed,
 }: {
   tabId: string;
   sessionId: string;
@@ -85,15 +94,22 @@ export function ChatOverlay({
   visible?: boolean;
   style?: React.CSSProperties;
   slot?: React.ReactNode;
+  rooms?: boolean;
+  activity?: React.ReactNode;
+  composerClosed?: React.ReactNode;
 }) {
-  const roster = useAgentListProjectionStore((s) => s.sessions);
-  const row = roster?.find((r) => r.sessionId === sessionId) ?? null;
-  const sessions = useInboxSessions();
+  // This session's own row only: in a tile, another agent's roster change redraws no chat.
+  const row = useAgentListProjectionStore(
+    useEqualSelector(
+      (s) => s.sessions?.find((r) => r.sessionId === sessionId) ?? null,
+      structurallyEqual,
+    ),
+  );
   // The thread is the saved agent and story the session was launched with, keyed by the one
   // thread rule the engine keys it by (its pins and its mail): the launch's agent, else the one
   // its tab says it runs. It is known before any mail is read, so a successor opens on its
   // predecessor's mail.
-  const launched = sessions?.find((s) => s.handle === row?.handle) ?? null;
+  const launched = useInboxSessionOf(row?.handle);
   const pinThread = threadOf(launched?.agent ?? row?.agentRevision, row?.story ?? launched?.story);
   const pinAgent = pinThread.agentId || null;
   const pinStory = pinThread.storyId || null;
@@ -131,12 +147,15 @@ export function ChatOverlay({
     });
   // Queued or Delivered on what you send here, by the kit's rule: each message's own
   // messageDelivery row where the host pushes it, else the lead's sessions() row.
-  const lead = sessions?.find((s) => s.handle === handle) ?? null;
+  // Its own session's row and counts only: another agent's unread redraws no chat.
+  const lead = useInboxSessionOf(handle);
   const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
-  const setupRunning =
-    foreman && setupLive.some((h) => roster?.some((r) => r.handle === h && r.alive) ?? false);
+  const setupRunning = useAgentListProjectionStore(
+    (s) =>
+      foreman && setupLive.some((h) => s.sessions?.some((r) => r.handle === h && r.alive) ?? false),
+  );
   const pinTeam = foreman ? FOREMAN_TEAM : (team ?? home);
   const delivery = useMessageDelivery(team ?? home);
   const [tracked, setTracked] = useState({ chatKey, tracker: createDeliveryTracker() });
@@ -223,7 +242,7 @@ export function ChatOverlay({
   const groupRequest = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupRequest ?? 0);
   const groupHandled = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupHandled ?? 0);
   const groupOpens = useAgentInboxRailStore((s) => s.bySession[sessionId]?.groupOpens === true);
-  const roomKnown = sessions !== null;
+  const roomKnown = useInboxSessionsStore((s) => s.sessions !== null);
   const hasRoom = room !== null;
   useEffect(() => {
     if (groupRequest <= groupHandled || !loaded || !roomKnown) return;
@@ -334,7 +353,8 @@ export function ChatOverlay({
   }, [visible, loaded, groupShown]);
 
   const now = useNow(visible, 60_000);
-  const statusWord = status ? agentStatusWords(status, subagents) : null;
+  // An activity row says the state itself: the head does not repeat it.
+  const statusWord = status && !activity ? agentStatusWords(status, subagents) : null;
   // The model, cost and files come from the agent's session record; a fact it does not have
   // is left out, never guessed.
   const facts = useSessionRecord(handle || null, sessionId);
@@ -438,6 +458,12 @@ export function ChatOverlay({
             )}
             {layout.record === "in-head" && record}
             <span className="ibx-ov-sp" />
+            {rooms && room && (
+              <ChatOverlayRooms
+                party={groupShown}
+                onChange={(party) => setGroup((g) => ({ ...g, shown: party }))}
+              />
+            )}
             {foreman
               ? button("Full view", Maximize2, openForeman)
               : agentPage &&
@@ -543,7 +569,7 @@ export function ChatOverlay({
             </button>
           </div>
         )}
-        {cliNeeds && (
+        {cliNeeds && !activity && (
           // Chrome, not a message: the CLI's own prompt, which only the CLI can answer.
           <div className="ibx-ov-needs" role="status" data-testid="chat-overlay-needs">
             <b>Input needed</b>
@@ -568,7 +594,9 @@ export function ChatOverlay({
             ) : groupShown && room ? (
               <GroupChatPane
                 room={room}
-                onBack={() => setGroup((g) => ({ ...g, shown: false }))}
+                // With rooms, the head's switch is the way back.
+                onBack={rooms ? undefined : () => setGroup((g) => ({ ...g, shown: false }))}
+                team={rooms ? team : undefined}
                 focusRequest={group.focus}
                 visible={visible}
                 human
@@ -583,6 +611,8 @@ export function ChatOverlay({
                 avatars={layout.avatars}
                 compact={compact}
                 threadHidden={composerOnly}
+                aboveComposer={activity}
+                composerClosed={composerClosed}
                 marks={marks}
                 pins={personPins}
                 // The placeholder and the route hint already say where a message goes.

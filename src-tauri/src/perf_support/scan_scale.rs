@@ -7,6 +7,10 @@
 //!   scenario but `cold` starts from a warm cache; each mutation is made after
 //!   the warm-up scan and before the timed one. `over_10s` says whether the
 //!   app's 10 s deadline would have stopped the scan.
+//! - **Relaunch.** `relaunch` writes the warm cache's file to a temp dir, loads
+//!   a fresh cache from it as a relaunched app does, then times the first scan
+//!   on it. Its runs add the load, the write's snapshot and write, and the
+//!   file's size.
 //! - **File view.** `first_paint` runs the live hub's open path through its
 //!   bench seam: the paint (the root's entries), the fill (each child folder's
 //!   entries and one status scoped to the root) and, on a tree the harness
@@ -163,6 +167,21 @@ pub struct ScanRun {
     #[serde(flatten)]
     pub counts: ScanCounts,
     pub over_10s: bool,
+    /// On a `relaunch` run only; absent from the JSON otherwise.
+    #[serde(flatten)]
+    pub relaunch: Option<RelaunchCost>,
+}
+
+/// What a relaunch costs before its first scan: loading the file, and the
+/// write that made it.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct RelaunchCost {
+    pub load_ms: f64,
+    pub file_bytes: u64,
+    /// The write's snapshot of the cache, under its lock.
+    pub snapshot_ms: f64,
+    /// The write's serialize and write, off the lock.
+    pub write_ms: f64,
 }
 
 /// The file view on one tree.
@@ -223,16 +242,13 @@ pub struct TintCall {
 pub fn run(args: &Args) -> Result<Report, String> {
     let mut trees = Vec::new();
     for &files in &args.generate {
-        let work = match &args.work_dir {
-            Some(dir) => tempfile::tempdir_in(dir),
-            None => tempfile::tempdir(),
-        }
-        .map_err(|error| format!("temp dir: {error}"))?;
+        let work = work_dir(args)?;
         let root = work.path().join("content");
         let mix = ShapeMix::measured();
         let tree = ShapedTree::write_with(&root, files, &mix, args.seed)
             .map_err(|error| format!("writing the {files}-file tree: {error}"))?;
-        trees.push(measure_generated(tree, &mix, args.runs)?);
+        let cache_dir = work.path().join("scan-cache");
+        trees.push(measure_generated(tree, &mix, args.runs, &cache_dir)?);
     }
     if let Some(root) = &args.root {
         trees.push(measure_root(root, args)?);
@@ -249,14 +265,24 @@ pub fn run(args: &Args) -> Result<Report, String> {
     Ok(report)
 }
 
+/// A temp dir for the run, under `--work-dir` when it is set.
+fn work_dir(args: &Args) -> Result<tempfile::TempDir, String> {
+    match &args.work_dir {
+        Some(dir) => tempfile::tempdir_in(dir),
+        None => tempfile::tempdir(),
+    }
+    .map_err(|error| format!("temp dir: {error}"))
+}
+
 fn measure_generated(
     mut tree: ShapedTree,
     mix: &ShapeMix,
     runs: usize,
+    cache_dir: &Path,
 ) -> Result<TreeReport, String> {
     let index = index_of(tree.stories());
     let (stories, docs) = (tree.stories().len(), tree.docs().len());
-    let classic = classic_scenarios(&mut tree, &index, runs, true, APP_DEADLINE)?;
+    let classic = classic_scenarios(&mut tree, &index, runs, true, APP_DEADLINE, cache_dir)?;
     assert_cache_matches_uncached(tree.root(), &index)?;
 
     let dirtied = commit_and_dirty(&tree, mix.wide_folder())?;
@@ -287,11 +313,20 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
     let (stories, docs) = classify(&root);
     let index = index_of(&stories);
     let (story_count, doc_count) = (stories.len(), docs.len());
+    let work = work_dir(args)?;
+    let cache_dir = work.path().join("scan-cache");
 
     let (classic, copy) = match &args.mutate_copy {
         None => {
             let mut tree = ShapedTree::from_parts(root.clone(), stories, docs, args.seed);
-            let classic = classic_scenarios(&mut tree, &index, args.runs, false, APP_DEADLINE)?;
+            let classic = classic_scenarios(
+                &mut tree,
+                &index,
+                args.runs,
+                false,
+                APP_DEADLINE,
+                &cache_dir,
+            )?;
             (classic, None)
         }
         Some(copy) => {
@@ -299,7 +334,8 @@ fn measure_root(root: &Path, args: &Args) -> Result<TreeReport, String> {
             let (stories, docs) = classify(&copy);
             let index = index_of(&stories);
             let mut tree = ShapedTree::from_parts(copy.clone(), stories, docs, args.seed);
-            let classic = classic_scenarios(&mut tree, &index, args.runs, true, APP_DEADLINE)?;
+            let classic =
+                classic_scenarios(&mut tree, &index, args.runs, true, APP_DEADLINE, &cache_dir)?;
             assert_cache_matches_uncached(tree.root(), &index)?;
             (classic, Some(copy))
         }
@@ -334,20 +370,22 @@ fn index_of(stories: &[PathBuf]) -> FrontmatterCache {
     index
 }
 
-/// The classic scenarios. With `mutate` false only `cold` and `warm` run, and
-/// nothing under the tree is written.
+/// The classic scenarios. With `mutate` false only `cold`, `warm` and
+/// `relaunch` run, and nothing under the tree is written. `relaunch` writes
+/// its cache file in `cache_dir`.
 fn classic_scenarios(
     tree: &mut ShapedTree,
     index: &FrontmatterCache,
     runs: usize,
     mutate: bool,
     deadline: Duration,
+    cache_dir: &Path,
 ) -> Result<Vec<Scenario>, String> {
     type Mutation = fn(&mut ShapedTree, usize) -> std::io::Result<Vec<PathBuf>>;
     let (edit, add, delete): (Mutation, Mutation, Mutation) =
         (ShapedTree::edit, ShapedTree::add, ShapedTree::delete);
     let mut plan: Vec<(&'static str, Option<(Mutation, usize)>)> =
-        vec![("cold", None), ("warm", None)];
+        vec![("cold", None), ("warm", None), ("relaunch", None)];
     if mutate {
         plan.extend([
             ("edit_1", Some((edit, 1))),
@@ -364,6 +402,16 @@ fn classic_scenarios(
             let cache = BenchScanCache::new();
             if name != "cold" {
                 scan_for_bench(tree.root(), index, &cache)?;
+            }
+            if name == "relaunch" {
+                scans.push(timed_relaunch(
+                    tree.root(),
+                    index,
+                    &cache,
+                    cache_dir,
+                    deadline,
+                )?);
+                continue;
             }
             if let Some((mutate, n)) = mutation {
                 mutate(tree, n).map_err(|error| format!("{name}: {error}"))?;
@@ -388,7 +436,31 @@ fn timed_scan(
         ms: ms(elapsed),
         counts,
         over_10s: elapsed > deadline,
+        relaunch: None,
     })
+}
+
+/// Write `warm`'s file, load a fresh cache from it as a relaunched app does,
+/// then time the first scan on it.
+fn timed_relaunch(
+    root: &Path,
+    index: &FrontmatterCache,
+    warm: &BenchScanCache,
+    cache_dir: &Path,
+    deadline: Duration,
+) -> Result<ScanRun, String> {
+    let saved = warm.save(root, cache_dir)?;
+    let start = Instant::now();
+    let cache = BenchScanCache::load(root, cache_dir);
+    let load = start.elapsed();
+    let mut run = timed_scan(root, index, &cache, deadline)?;
+    run.relaunch = Some(RelaunchCost {
+        load_ms: ms(load),
+        file_bytes: saved.bytes,
+        snapshot_ms: ms(saved.snapshot),
+        write_ms: ms(saved.write),
+    });
+    Ok(run)
 }
 
 fn scenario(name: &'static str, runs: Vec<ScanRun>) -> Scenario {
@@ -834,15 +906,36 @@ impl Report {
                 tree.source, tree.files, tree.stories, tree.docs, self.runs
             ));
             out.push_str(&format!(
-                "{:<10} {:>10} {:>10} {:>8} {:>8} {:>6} {:>9}\n",
-                "scenario", "p50 ms", "p95 ms", "hits", "inline", "stale", "over 10s"
+                "{:<10} {:>10} {:>10} {:>8} {:>8} {:>6} {:>9} {:>9} {:>9} {:>9} {:>9}\n",
+                "scenario",
+                "p50 ms",
+                "p95 ms",
+                "hits",
+                "inline",
+                "stale",
+                "over 10s",
+                "load ms",
+                "snap ms",
+                "write ms",
+                "file KB"
             ));
             for scenario in &tree.classic {
-                let counts = scenario.runs.last().map(|run| run.counts);
+                let last = scenario.runs.last();
+                let counts = last.map(|run| run.counts);
                 let (hits, inline, stale) =
                     counts.map_or((0, 0, 0), |c| (c.hits, c.inline, c.stale));
+                let relaunch = match last.and_then(|run| run.relaunch) {
+                    Some(cost) => format!(
+                        " {:>9.1} {:>9.1} {:>9.1} {:>9}",
+                        cost.load_ms,
+                        cost.snapshot_ms,
+                        cost.write_ms,
+                        cost.file_bytes / 1024
+                    ),
+                    None => String::new(),
+                };
                 out.push_str(&format!(
-                    "{:<10} {:>10.1} {:>10.1} {:>8} {:>8} {:>6} {:>9}\n",
+                    "{:<10} {:>10.1} {:>10.1} {:>8} {:>8} {:>6} {:>9}{relaunch}\n",
                     scenario.scenario,
                     scenario.p50_ms,
                     scenario.p95_ms,

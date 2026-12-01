@@ -2,6 +2,7 @@
 import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
 import { SAMPLE_DAY } from "../sample-day";
 import type { SampleDay } from "../sample-day";
+import type { MockEventBus } from "../mock-events";
 import type { HandlerRegistry } from "../mock-router";
 
 /** One row of the `needsYou` topic, as the host publishes it. */
@@ -103,11 +104,42 @@ function admits(viewKey: string, row: NeedsYouRow): boolean {
   return row.org !== null && row.team !== null && viewKey === `team:${row.org}/${row.team}`;
 }
 
-/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`. */
+/** The mock backend's `needsYou` topic, served from the 14:02 sample day or another `day`.
+ *  With `events`, `window.__mockNeedsYou` puts and removes rows of the topic's `all` view, as
+ *  the host's hooks would, for the e2e worlds. */
 export function needsYouHandlers(
   fallback: HandlerRegistry,
   day: SampleDay = SAMPLE_DAY,
+  events?: MockEventBus,
 ): HandlerRegistry {
+  const added = new Map<string, NeedsYouRow>();
+  let rev = 1;
+  const rowsOf = () => [
+    ...needsYouRows(day).filter((row) => !added.has(row.id)),
+    ...added.values(),
+  ];
+  if (events && typeof window !== "undefined") {
+    const send = (upserts: NeedsYouRow[], removes: string[]) =>
+      events.emit("codesense:delta", {
+        topic: "needsYou",
+        viewKey: "all",
+        rev: ++rev,
+        upserts,
+        removes,
+      });
+    Object.assign(window, {
+      __mockNeedsYou: {
+        put: (row: NeedsYouRow) => {
+          added.set(row.id, row);
+          send([row], []);
+        },
+        remove: (id: string) => {
+          added.delete(id);
+          send([], [id]);
+        },
+      },
+    });
+  }
   return {
     live_hub_subscribe: (args) => {
       if (args.topic !== "needsYou") return fallback.live_hub_subscribe(args);
@@ -115,8 +147,8 @@ export function needsYouHandlers(
       const snapshot: HubSnapshot = {
         topic: "needsYou",
         viewKey,
-        rev: 1,
-        snapshot: needsYouRows(day).filter((row) => admits(viewKey, row)),
+        rev,
+        snapshot: rowsOf().filter((row) => admits(viewKey, row)),
       };
       return snapshot;
     },

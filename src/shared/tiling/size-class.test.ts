@@ -69,16 +69,18 @@ describe("the table", () => {
 
 describe("tabBarFit", () => {
   it.each([
-    [250, false, 1],
-    [280, false, 1],
-    [300, false, 1],
-    [419, false, 3],
-    [420, true, 3],
-  ])("a %i px bar: folders %s, %i tab(s)", (width, folders, fits) => {
-    expect(tabBarFit(width)).toEqual({ folders, fits });
+    [250, false, false, 1],
+    [280, false, false, 1],
+    [300, false, false, 1],
+    [419, false, false, 3],
+    [420, true, false, 3],
+    [559, true, false, 4],
+    [560, true, true, 4],
+  ])("a %i px bar: folders %s, agent names %s, %i tab(s)", (width, folders, agentNames, fits) => {
+    expect(tabBarFit(width)).toEqual({ folders, agentNames, fits });
   });
 
   it("outside a tile a bar has room for everything", () => {
-    expect(FULL_BAR).toEqual({ folders: true, fits: Infinity });
+    expect(FULL_BAR).toEqual({ folders: true, agentNames: true, fits: Infinity });
   });
 });

@@ -39,7 +39,7 @@ export interface SessionNeedingYou {
  * reported blocked without one, else "Needs approval" (a prompt is open).
  */
 export function waitingReason(kind: NeedsYouKind, progress: SessionProgress | undefined): string {
-  if (kind === "question") return "Needs answer";
+  if (kind === "question") return "Input needed";
   if (kind === "crashed") return "Crashed";
   if (kind === "failed") return "Error";
   if (kind === "attention") return "Needs you";

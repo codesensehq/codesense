@@ -616,7 +616,7 @@ function tabRingColor(hue: number | null): string {
 
 /** A tab's agent face, its number when another running agent of its team wears the same face,
  *  and its names; null for a plain shell. */
-interface TabFaceView {
+export interface TabFaceView {
   face: AgentFace;
   tag: number | undefined;
   names: ReturnType<typeof agentRowNames>;
@@ -666,7 +666,7 @@ function tabAgentNames(sessionId: string): ReturnType<typeof agentRowNames> | un
 /** One tab's face, from its own session row and its own team (a tile can hold tabs of two
  *  teams): that team's packs, the look chosen for its handle and its number among that team's
  *  agents. It redraws only when one of these changes for this tab. */
-function useTabFace(sessionId: string): TabFaceView | null {
+export function useTabFace(sessionId: string): TabFaceView | null {
   const fields = useAgentListProjectionStore(
     useShallow((s) => tabAgentFields(s.sessions, sessionId)),
   );

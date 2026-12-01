@@ -377,6 +377,10 @@ pub fn truncate_to_char_boundary(body: &str, n: usize) -> String {
 ///   2. (Optional) New accessor method on `CacheEntry` for ergonomic access.
 ///   3. Bump `CACHE_VERSION` if the field's serde shape isn't `#[serde(default)]`
 ///      backward-compat.
+///   4. Bump the scan cache's `SCAN_CACHE_VERSION` on any change to these
+///      fields, `#[serde(default)]` or not, and on any parser change that alters
+///      a parse (the persisted scan cache holds this struct; its golden test
+///      fails until the bump).
 #[derive(Default, Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct FrontmatterFields {
     #[serde(default)]
