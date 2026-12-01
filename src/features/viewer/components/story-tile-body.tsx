@@ -10,7 +10,8 @@
  * stage and next step. The form reads the story's file when it first shows, and again on each
  * new scan of the team's tree.
  *
- * Inside a story workspace the page carries its Diff and Story lead links (`StoryPageLinks`).
+ * Inside a story workspace the page carries its Overview · Tasks strip and its Diff and Story lead
+ * links (`StoryPageLinks`). Tasks lists the story's tasks over the page, which stays mounted.
  */
 import { useEffect, useState } from "react";
 
@@ -24,9 +25,9 @@ import { readFile, type FrameTeam } from "@/tauri/commands";
 
 import type { TilePlace } from "@/features/shell/components/tile-body-kinds";
 
-import { StoryPageLinks } from "./story-page-links";
+import { StoryPageLinks, type StoryPageView } from "./story-page-links";
 import { isMergedStage } from "../lib/close-and-keep";
-import { storySummary, type StorySummary } from "../lib/story-summary";
+import { storySummary, type StorySummary, type StoryTask } from "../lib/story-summary";
 import { useTeamTree } from "../lib/team-surface-store";
 
 const STORY_PAGE = /^story-page:(.+)$/;
@@ -52,8 +53,11 @@ export function StoryTileBody({
 
   const size = useTileSizeClass();
   const form = size.xs ? "xs" : size.short ? "short" : null;
-  // Inside a story workspace the links need the stage at every size, for the merged Diff.
+  // Inside a story workspace the strip needs the stage and tasks at every size.
   const summary = useSummary(form || storyTeam ? filePath : null, tree);
+  const [view, setView] = useState<StoryPageView>("overview");
+  const tasks = summary?.tasks ?? null;
+  const showTasks = !!storyTeam && view === "tasks";
 
   const { reportLoading } = context;
   const waiting = !!teamKey && !tree;
@@ -77,9 +81,13 @@ export function StoryTileBody({
             teamKey={teamKey}
             storyId={storyId}
             merged={isMergedStage(summary?.stage ?? null)}
+            view={view}
+            onView={setView}
+            tasks={tasks && { done: tasks.filter((t) => t.done).length, total: tasks.length }}
           />
         )}
-        <div className="min-h-0 w-full flex-1">
+        {showTasks && <StoryTasks tasks={tasks} />}
+        <div hidden={showTasks} className="min-h-0 w-full flex-1">
           <StoryAwareMarkdown
             hostTeamKey={teamKey}
             filePath={filePath}
@@ -107,6 +115,33 @@ function useSummary(filePath: string | null, tree: unknown): StorySummary | null
     };
   }, [filePath, tree]);
   return read && read.path === filePath ? read.summary : null;
+}
+
+function StoryTasks({ tasks }: { tasks: StoryTask[] | null }) {
+  if (tasks === null) return <div className="min-h-0 flex-1" />;
+  if (tasks.length === 0)
+    return (
+      <p className="min-h-0 flex-1 p-3 text-sm text-muted-foreground">The story lists no tasks.</p>
+    );
+  return (
+    <ul data-testid="story-tasks" className="min-h-0 flex-1 overflow-auto p-3 text-sm">
+      {tasks.map((task, i) => (
+        <li
+          key={i}
+          className="flex items-baseline gap-2 py-0.5"
+          style={{ paddingLeft: `${task.depth * 1.25}rem` }}
+        >
+          <span className={task.done ? "text-green-600" : "text-muted-foreground"}>
+            <span aria-hidden>{task.done ? "✓" : "○"}</span>
+            <span className="sr-only">{task.done ? "done" : "open"}</span>
+          </span>
+          <span className={task.done ? "text-muted-foreground" : "text-foreground"}>
+            {task.text}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 function StorySmallForm({

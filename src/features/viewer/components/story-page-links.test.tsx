@@ -35,8 +35,18 @@ const wt = (count: number): StoryWorktreeRow => ({
   error: null,
 });
 
+const onView = vi.fn();
 const links = (merged = false, storyId = "431") =>
-  render(<StoryPageLinks teamKey={TEAM} storyId={storyId} merged={merged} />);
+  render(
+    <StoryPageLinks
+      teamKey={TEAM}
+      storyId={storyId}
+      merged={merged}
+      view="overview"
+      onView={onView}
+      tasks={{ done: 6, total: 14 }}
+    />,
+  );
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -45,6 +55,16 @@ beforeEach(() => {
 });
 
 describe("StoryPageLinks", () => {
+  it("reads Overview · Tasks before its links, Overview selected and Tasks with its count", () => {
+    links();
+    const tabs = screen.getAllByRole("tab");
+    expect(tabs.map((tab) => tab.textContent)).toEqual(["Overview", "Tasks 6/14"]);
+    expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+    expect(tabs[1].getAttribute("aria-selected")).toBe("false");
+    fireEvent.click(tabs[1]);
+    expect(onView).toHaveBeenCalledWith("tasks");
+  });
+
   it("a Diff link with changes opens the Diff tile", () => {
     worktrees.rows = [wt(3)];
     links();
