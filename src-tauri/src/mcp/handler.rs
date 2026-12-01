@@ -15666,13 +15666,32 @@ impl ServerHandler for CodesenseHandler {
         Ok(server_info(&server_instructions(allowed.only())))
     }
 
-    async fn on_initialized(&self, _: rmcp::service::NotificationContext<RoleServer>) {
+    async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
         if self.remote_authority.is_none() {
             super::local_tools::initialized(
                 &self.local_tools,
                 self.connection_session(),
                 |session| super::local_tools::connected(&self.app_handle, session),
             );
+        }
+        // A CLI started by hand joins its tab's workspace chat now, named by its client.
+        if let Some(session) = super::local_identity::hand_join_session(
+            super::local_identity::stored(&self.caller_session),
+            self.remote_authority.is_some(),
+        ) {
+            let client = context
+                .peer
+                .peer_info()
+                .map(|info| info.client_info.name.clone());
+            let app = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::commands::dashboard_launch::join_hand_chat_on_bind(
+                    &app,
+                    &session,
+                    client.as_deref(),
+                )
+                .await;
+            });
         }
     }
 

@@ -308,6 +308,17 @@ pub fn known_label(binary: &str) -> Option<&'static str> {
     }
 }
 
+/// The runtime label of a known MCP client, by the exact `clientInfo.name` it sends at
+/// initialize. A closed table: anything else is no label, so raw client text never names
+/// a chat member.
+pub fn client_label(client_name: &str) -> Option<&'static str> {
+    match client_name {
+        "claude-code" => Some("Claude"),
+        "codex-mcp-client" => Some("Codex"),
+        _ => None,
+    }
+}
+
 /// The time a CLI's --version has to answer unless its adapter says otherwise.
 pub const DEFAULT_VERSION_BUDGET: std::time::Duration = std::time::Duration::from_secs(1);
 

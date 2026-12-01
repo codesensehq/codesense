@@ -614,11 +614,17 @@ async fn offer(app: &AppHandle, session: &str, why: Offer, attempt: u32) {
     {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    if app
-        .try_state::<DashboardLaunchState>()
-        .is_some_and(|l| l.workspace_for_session(session).is_none())
-    {
-        super::dashboard_launch::refresh_chat_binding(app, session).await;
+    if let Some(launch) = app.try_state::<DashboardLaunchState>() {
+        if launch.is_agent_launch(session) || launch.remote_handle_for_session(session).is_some() {
+            if launch.workspace_for_session(session).is_none() {
+                super::dashboard_launch::refresh_chat_binding(app, session).await;
+            }
+        } else if !launch.is_hand_member(session)
+            && HostInboxes::armed(&launch.host_inboxes(), LOCAL_MACHINE_ID, session) == Some(true)
+        {
+            // A CLI started by hand whose waiter armed before its MCP bind joined it.
+            super::dashboard_launch::join_hand_chat_on_bind(app, session, None).await;
+        }
     }
     let again = offer_once(&host, session, why, attempt, |notice, token| {
         push(app, session, notice, token)

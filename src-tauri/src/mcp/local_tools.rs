@@ -8,32 +8,74 @@ use codesense_pty_core::domain::PtySessionId;
 use tauri::{AppHandle, Manager};
 
 type Publish = Arc<dyn Fn(Vec<PtySessionId>) + Send + Sync>;
+/// Told, outside the connections lock, that a session's last connection dropped, with the
+/// generation [`Connections::settle_idle`] checks once its grace is over.
+type Idle = Arc<dyn Fn(&str, u64) + Send + Sync>;
 
 #[derive(Default)]
-pub(crate) struct Connections(Mutex<BTreeMap<String, usize>>);
+pub(crate) struct Connections(Mutex<Links>);
+
+#[derive(Default)]
+struct Links {
+    counts: BTreeMap<String, usize>,
+    /// Each session whose last connection dropped, by the drop's generation; a reconnect
+    /// takes it out.
+    idle: BTreeMap<String, u64>,
+    generation: u64,
+}
 
 impl Connections {
-    fn change(&self, session: &str, connected: bool, publish: &Publish) {
-        let mut sessions = self.0.lock().unwrap_or_else(|p| p.into_inner());
+    /// The drop's generation when it was `session`'s last connection.
+    fn change(&self, session: &str, connected: bool, publish: &Publish) -> Option<u64> {
+        let mut links = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let mut last = None;
         if connected {
-            *sessions.entry(session.into()).or_default() += 1;
-        } else if let Some(count) = sessions.get_mut(session) {
+            *links.counts.entry(session.into()).or_default() += 1;
+            links.idle.remove(session);
+        } else if let Some(count) = links.counts.get_mut(session) {
             *count -= 1;
             if *count == 0 {
-                sessions.remove(session);
+                links.counts.remove(session);
+                links.generation += 1;
+                let generation = links.generation;
+                links.idle.insert(session.into(), generation);
+                last = Some(generation);
             }
         }
         // Keep publication ordered with changes and reconnect snapshots.
-        publish(sessions.keys().map(PtySessionId::new).collect());
+        publish(links.counts.keys().map(PtySessionId::new).collect());
+        last
     }
 
     pub(crate) fn connect(self: &Arc<Self>, session: String, publish: Publish) -> Connection {
+        self.connect_noting_idle(session, publish, Arc::new(|_: &str, _: u64| {}))
+    }
+
+    /// [`Self::connect`], telling `idle` when this was the session's last connection.
+    pub(crate) fn connect_noting_idle(
+        self: &Arc<Self>,
+        session: String,
+        publish: Publish,
+        idle: Idle,
+    ) -> Connection {
         self.change(&session, true, &publish);
         Connection {
             connections: self.clone(),
             session,
             publish,
+            idle,
         }
+    }
+
+    /// Whether `session` has had no connection since the drop of `generation`; `true` once
+    /// per drop, so one grace ends in one leave.
+    pub(crate) fn settle_idle(&self, session: &str, generation: u64) -> bool {
+        let mut links = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        if links.idle.get(session) != Some(&generation) {
+            return false;
+        }
+        links.idle.remove(session);
+        true
     }
 }
 
@@ -41,11 +83,14 @@ pub(crate) struct Connection {
     connections: Arc<Connections>,
     session: String,
     publish: Publish,
+    idle: Idle,
 }
 
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.connections.change(&self.session, false, &self.publish);
+        if let Some(generation) = self.connections.change(&self.session, false, &self.publish) {
+            (self.idle)(&self.session, generation);
+        }
     }
 }
 
@@ -109,18 +154,37 @@ pub(crate) fn initialized(
     }
 }
 
+/// A hand-started CLI's tab leaves its workspace's chat once its last connection has been
+/// gone for the grace: the timer only starts here, and checks the drop's generation, the
+/// registry and the tab when it ends.
+fn hand_leaver(app: &AppHandle) -> Idle {
+    let app = app.clone();
+    Arc::new(move |session: &str, generation: u64| {
+        let (app, session) = (app.clone(), session.to_string());
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(crate::commands::dashboard_launch::HAND_LEAVE_GRACE).await;
+            let settled = app
+                .try_state::<Arc<Connections>>()
+                .is_some_and(|connections| connections.settle_idle(&session, generation));
+            crate::commands::dashboard_launch::leave_hand_chat_on_exit(&app, &session, settled)
+                .await;
+        });
+    })
+}
+
 pub(crate) fn connected(app: &AppHandle, session: String) -> Option<Connection> {
-    Some(Connections::connect(
+    Some(Connections::connect_noting_idle(
         &*app.try_state::<Arc<Connections>>()?,
         session,
         publisher(app),
+        hand_leaver(app),
     ))
 }
 
 pub(crate) fn refresh(app: &AppHandle) {
     if let Some(state) = app.try_state::<Arc<Connections>>() {
-        let sessions = state.0.lock().unwrap_or_else(|p| p.into_inner());
-        publisher(app)(sessions.keys().map(PtySessionId::new).collect());
+        let links = state.0.lock().unwrap_or_else(|p| p.into_inner());
+        publisher(app)(links.counts.keys().map(PtySessionId::new).collect());
     }
 }
 
@@ -172,10 +236,10 @@ mod tests {
     #[test]
     fn the_last_connection_drop_starts_one_grace_per_generation() {
         let connections = Arc::new(Connections::default());
-        let publish: Publish = Arc::new(|_| {});
+        let publish: Publish = Arc::new(|_: Vec<PtySessionId>| {});
         let drops = Arc::new(Mutex::new(Vec::new()));
         let (seen, probe) = (drops.clone(), connections.clone());
-        let idle: Idle = Arc::new(move |session: &str, generation| {
+        let idle: Idle = Arc::new(move |session: &str, generation: u64| {
             // Runs outside the connections lock: taking it here does not deadlock.
             assert!(!probe.settle_idle("unrelated", generation));
             seen.lock().unwrap().push((session.to_string(), generation));
