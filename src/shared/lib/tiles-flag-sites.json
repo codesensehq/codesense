@@ -83,5 +83,17 @@
   {
     "file": "src/features/shell/host-inbox-menu.ts",
     "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
+  },
+  {
+    "file": "src/features/inbox/actions.ts",
+    "what": "opens a story's one workspace with its arrangement instead of its file"
+  },
+  {
+    "file": "src/features/dashboard/lib/open-story-dashboard.ts",
+    "what": "opens the focused story's workspace for View > Dashboard instead of its file"
+  },
+  {
+    "file": "src/features/viewer/lib/story-workspace-app.ts",
+    "what": "closes a story workspace kept by close_workspace keepSessions and keeps its arrangement"
   }
 ]
