@@ -15,7 +15,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { resetTileFilePanelsForTests, useTileFilePanel } from "../lib/tile-file-panels";
 
-const STORY = "/orgs/acme/core/content/epic-a/SW-1.md";
+const STORY = "/orgs/acme/core/content/epic-a/login.md";
 const CONTENT = "/orgs/acme/core/content";
 const DIAGRAM = "/orgs/acme/core/content/epic-a/diagram.md";
 
@@ -25,11 +25,11 @@ vi.mock("@/shared/lib/pipeline-graph/derived-tree-to-react-flow", () => ({
   derivedTreeToReactFlow: () => ({
     nodes: [
       {
-        id: "SW-1",
+        id: "login",
         type: "story",
         data: {
-          storyId: "SW-1",
-          storyFile: "/orgs/acme/core/content/epic-a/SW-1.md",
+          storyId: "login",
+          storyFile: "/orgs/acme/core/content/epic-a/login.md",
           resolvedSupportingDocs: [
             {
               fileName: "diagram.md",
@@ -60,7 +60,7 @@ vi.mock("@/features/shell/slots/reveal-slot", () => ({ revealSlot: reveal.reveal
 import { FileRelatedMenu } from "./file-related-menu";
 
 const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core", private: false };
-const KEY = "doc:acme:core/epic-a/SW-1.md";
+const KEY = "doc:acme:core/epic-a/login.md";
 
 let createNote: ReturnType<typeof vi.fn>;
 let setActiveNote: ReturnType<typeof vi.fn>;
@@ -165,7 +165,7 @@ describe("a file tab's Related ▸", () => {
     await openRelated();
     fireEvent.click(screen.getByRole("menuitem", { name: "New note about this" }));
     await waitFor(() => expect(createNote).toHaveBeenCalled());
-    expect(createNote.mock.calls[0][0]).toBe("Note about SW-1.md");
+    expect(createNote.mock.calls[0][0]).toBe("Note about login.md");
     expect(createNote.mock.calls[0][1]).toContain("cs:");
   });
 

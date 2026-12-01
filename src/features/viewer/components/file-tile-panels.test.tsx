@@ -11,7 +11,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { resetTileFileEditForTests, setTileFileEditing } from "../lib/tile-file-edit";
 import { resetTileFilePanelsForTests, setTileFilePanel } from "../lib/tile-file-panels";
 
-const STORY = "/orgs/acme/core/content/epic-a/SW-1.md";
+const STORY = "/orgs/acme/core/content/epic-a/login.md";
 const CONTENT = "/orgs/acme/core/content";
 
 const band = vi.hoisted(() => ({ props: null as Record<string, unknown> | null }));
@@ -57,7 +57,7 @@ vi.mock("@/features/dashboard/lib/relate-doc", () => ({
 }));
 vi.mock("@/features/dashboard/lib/relate-candidates", () => ({
   collectRelateCandidates: (_tree: unknown, exclude: Set<string>) =>
-    ["/orgs/acme/core/content/a.md", "/orgs/acme/core/content/epic-a/SW-1.md"]
+    ["/orgs/acme/core/content/a.md", "/orgs/acme/core/content/epic-a/login.md"]
       .filter((p) => !exclude.has(p))
       .map((filePath) => ({ filePath, fileName: filePath.split("/").pop() })),
 }));
@@ -73,7 +73,7 @@ vi.mock("@/shared/hooks/use-team-pipeline-repo-path", () => ({
 
 import { FileTilePanels } from "./file-tile-panels";
 
-const KEY = "doc:acme:core/epic-a/SW-1.md";
+const KEY = "doc:acme:core/epic-a/login.md";
 const FILE = { filePath: STORY, teamContentPath: CONTENT, teamKey: "acme:core", private: false };
 
 beforeEach(() => {

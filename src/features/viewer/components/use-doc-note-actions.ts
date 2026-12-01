@@ -18,7 +18,7 @@ export function useDocNoteActions(docPath: string, docIdentity: DocIdentity) {
   const openNote = useCallback(
     (id: string) => {
       // Reveal the notes pane FIRST (setActiveNote alone won't open a closed
-      // pane), then focus the note (SN-3 reveal seam + SN-2 rail auto-lands it).
+      // pane), then focus the note.
       revealSlot("right-pane", { surface: "notes", intent: { noteId: id } });
       void setActiveNote(id);
     },
