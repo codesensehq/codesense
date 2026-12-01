@@ -313,6 +313,16 @@ struct AskSlot {
 }
 
 impl AskSlot {
+    /// A slot holding `held`, with nothing before it kept.
+    fn holding(held: HeldAsk) -> Self {
+        AskSlot {
+            held: Some(held),
+            answered: None,
+            dropped: None,
+            reported: false,
+        }
+    }
+
     fn lookup(slot: Option<&AskSlot>) -> AskLookup {
         let Some(slot) = slot else {
             return AskLookup::None;
@@ -509,14 +519,11 @@ impl SessionTurnState {
         let mut asks = self.lock_asks();
         let slot = asks.entry(session_id.to_owned()).or_default();
         let replaced = slot.held.is_some();
-        *slot = AskSlot {
-            held: Some(HeldAsk {
-                ask_id: ask_id.clone(),
-                ask,
-                replaced,
-            }),
-            ..AskSlot::default()
-        };
+        *slot = AskSlot::holding(HeldAsk {
+            ask_id: ask_id.clone(),
+            ask,
+            replaced,
+        });
         ask_id
     }
 
@@ -545,8 +552,10 @@ impl SessionTurnState {
         let mut asks = self.lock_asks();
         let (value, answer) = decide(AskSlot::lookup(asks.get(session_id)))?;
         *asks.entry(session_id.to_owned()).or_default() = AskSlot {
+            held: None,
             answered: Some(answer),
-            ..AskSlot::default()
+            dropped: None,
+            reported: false,
         };
         Ok(value)
     }
@@ -560,10 +569,7 @@ impl SessionTurnState {
         };
         let ours = slot.answered.as_ref().is_some_and(|a| a.ask_id == held.ask_id);
         if ours && slot.held.is_none() && !slot.reported {
-            *slot = AskSlot {
-                held: Some(held),
-                ..AskSlot::default()
-            };
+            *slot = AskSlot::holding(held);
         }
     }
 

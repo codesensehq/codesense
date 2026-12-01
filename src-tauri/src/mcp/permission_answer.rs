@@ -91,7 +91,7 @@ fn asker_session(
     }
     let chain = |of: &str| {
         launch.launch_chain(of).map_err(|hop| {
-            let past = hop.launcher.map_or_else(String::new, |l| format!(" to {l}"));
+            let past = hop.launcher.map(|l| format!(" to {l}")).unwrap_or_default();
             refused_with(
                 RefusalReason::OwnLaunchChain,
                 format!(
@@ -107,7 +107,10 @@ fn asker_session(
         return Err(refused(RefusalReason::OwnLaunchChain));
     }
     // Both teams recorded at launch, org and team alike; the handles are never parsed.
-    match (launch.launch_team(handle), launch.launch_team(&caller_handle)) {
+    match (
+        launch.launch_team(handle),
+        launch.launch_team(&caller_handle),
+    ) {
         (Some(asks), Some(calls)) if asks == calls => Ok(asker),
         _ => Err(refused(RefusalReason::OtherTeam)),
     }
@@ -133,13 +136,13 @@ fn no_open_ask(lookup: &AskLookup) -> Reply {
     refused_with(RefusalReason::NoOpenAsk, message)
 }
 
-/// The held ask an agent may answer from its card's choices, or the refusal.
+/// The held ask an agent may answer from its card's choices, or the refusal. An ask whose
+/// runtime's menu its adapter can't derive has no choices, and is answered only in its CLI.
 fn answerable(lookup: AskLookup) -> Result<HeldAsk, Reply> {
     let AskLookup::Held(held) = lookup else {
         return Err(no_open_ask(&lookup));
     };
-    let claude = held.ask.runtime == codesense_pty_core::agent_cli::AgentCli::Claude.to_string();
-    if held.replaced || !claude || held.ask.choices.is_empty() {
+    if held.replaced || matches!(held.ask.choices.as_slice(), []) {
         return Err(refused(RefusalReason::CliOnly));
     }
     Ok(held)
@@ -221,7 +224,7 @@ where
             if held.ask_id != ask_id {
                 return Err(refused(RefusalReason::StaleAsk));
             }
-            let Some(picked) = held.ask.choices.iter().find(|c| c.id == choice) else {
+            let Some(picked) = held.ask.choice(choice) else {
                 let choices = held.ask.choices.iter().map(|c| c.id.to_owned()).collect();
                 let ids = held.ask.choices.iter().map(|c| c.id).collect::<Vec<_>>();
                 return Err(Reply::Refused {

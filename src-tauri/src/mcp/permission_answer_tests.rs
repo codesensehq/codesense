@@ -73,7 +73,10 @@ impl Spy {
     fn write(&self) -> impl FnOnce(String, &'static str) -> std::future::Ready<Result<(), String>> {
         let spy = self.clone();
         move |session, keys| {
-            spy.0.lock().unwrap().push((session, keys.as_bytes().to_vec()));
+            spy.0
+                .lock()
+                .unwrap()
+                .push((session, keys.as_bytes().to_vec()));
             std::future::ready(Ok(()))
         }
     }
@@ -144,13 +147,21 @@ fn a_sibling_reads_the_held_ask() {
 async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
     let state = team_tree();
     let ask = ask_of(PERMISSION_BASH);
-    let card_keys = ask.choices.iter().find(|c| c.id == "allow-once").unwrap().keys;
+    let card_keys = ask
+        .choices
+        .iter()
+        .find(|c| c.id == "allow-once")
+        .unwrap()
+        .keys;
     let ask_id = state.turns().hold_ask("s-w1", ask);
     let spy = Spy::default();
     let answered = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
         .await
         .unwrap();
-    assert_eq!(spy.written(), [("s-w1".to_owned(), card_keys.as_bytes().to_vec())]);
+    assert_eq!(
+        spy.written(),
+        [("s-w1".to_owned(), card_keys.as_bytes().to_vec())]
+    );
     let record = AskAnswer {
         ask_id: ask_id.clone(),
         ask_at_ms: 7,
@@ -167,10 +178,16 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
         }
     );
     assert_eq!(answer_line(&record), "w2 answered: Allow once");
-    assert_eq!(state.turns().ask_lookup("s-w1"), AskLookup::Answered(record.clone()));
+    assert_eq!(
+        state.turns().ask_lookup("s-w1"),
+        AskLookup::Answered(record.clone())
+    );
     // The clearing hook's status event carries it once; a sibling tool call's doesn't.
     assert_eq!(state.turns().report_answer("s-w1", "PreToolUse"), None);
-    assert_eq!(state.turns().report_answer("s-w1", "PostToolUse"), Some(record));
+    assert_eq!(
+        state.turns().report_answer("s-w1", "PostToolUse"),
+        Some(record)
+    );
     assert_eq!(state.turns().report_answer("s-w1", "PostToolUse"), None);
 
     // A second answer to the same ask names who answered it.
@@ -181,7 +198,10 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
     let Reply::Refused { message, .. } = reply else {
         unreachable!()
     };
-    assert!(message.contains("w2 answered its last one: Allow once"), "{message}");
+    assert!(
+        message.contains("w2 answered its last one: Allow once"),
+        "{message}"
+    );
 }
 
 /// A deny writes the card's Esc; another lead outside the chain (no `_worker/` handle) may
@@ -203,7 +223,16 @@ async fn a_failed_write_holds_the_ask_again() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     let failing = |_: String, _: &'static str| std::future::ready(Err("gone".to_owned()));
-    let failed = answer(true, &state, caller("s-w2"), "w1", &ask_id, "allow-once", 99, failing);
+    let failed = answer(
+        true,
+        &state,
+        caller("s-w2"),
+        "w1",
+        &ask_id,
+        "allow-once",
+        99,
+        failing,
+    );
     assert_eq!(failed.await, Err(AnswerError::Write("gone".into())));
     let spy = Spy::default();
     answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
@@ -216,7 +245,13 @@ async fn a_failed_write_holds_the_ask_again() {
 #[tokio::test]
 async fn the_asker_and_its_launch_chain_are_refused() {
     let state = team_tree();
-    launch(&state, "r1", "s-r1", Some("routine:acme/core/nightly"), team("core"));
+    launch(
+        &state,
+        "r1",
+        "s-r1",
+        Some("routine:acme/core/nightly"),
+        team("core"),
+    );
     for (asker, asker_session, by) in [
         ("w1", "s-w1", "s-w1"),     // itself
         ("w1", "s-w1", "s-lead"),   // its launcher
@@ -225,13 +260,23 @@ async fn the_asker_and_its_launch_chain_are_refused() {
         ("r1", "s-r1", "s-w2"),     // a routine launched it
         ("w2", "s-w2", "s-r1"),     // the caller's chain ends at a routine
     ] {
-        let ask_id = state.turns().hold_ask(asker_session, ask_of(PERMISSION_BASH));
+        let ask_id = state
+            .turns()
+            .hold_ask(asker_session, ask_of(PERMISSION_BASH));
         let read = read_ask(true, &state, caller(by), asker);
-        assert_eq!(reason_of(&read), RefusalReason::OwnLaunchChain, "{by} reads {asker}");
+        assert_eq!(
+            reason_of(&read),
+            RefusalReason::OwnLaunchChain,
+            "{by} reads {asker}"
+        );
         let spy = Spy::default();
         let outcome = answer_as(&state, caller(by), asker, &ask_id, "allow-once", &spy).await;
         let reply = refusal(outcome, &spy);
-        assert_eq!(reason_of(&reply), RefusalReason::OwnLaunchChain, "{by} answers {asker}");
+        assert_eq!(
+            reason_of(&reply),
+            RefusalReason::OwnLaunchChain,
+            "{by} answers {asker}"
+        );
     }
 }
 
@@ -242,8 +287,19 @@ async fn an_exited_middle_hop_refuses() {
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     state.release_for_session("s-lead");
     let spy = Spy::default();
-    let outcome = answer_as(&state, caller("s-lead-b"), "w1", &ask_id, "allow-once", &spy).await;
-    assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::OwnLaunchChain);
+    let outcome = answer_as(
+        &state,
+        caller("s-lead-b"),
+        "w1",
+        &ask_id,
+        "allow-once",
+        &spy,
+    )
+    .await;
+    assert_eq!(
+        reason_of(&refusal(outcome, &spy)),
+        RefusalReason::OwnLaunchChain
+    );
 }
 
 /// Two teams of one org, or no team on one side, refuse `otherTeam`.
@@ -256,7 +312,11 @@ async fn another_team_or_none_refuses() {
         let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
         let spy = Spy::default();
         let outcome = answer_as(&state, caller(by), "w1", &ask_id, "allow-once", &spy).await;
-        assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::OtherTeam, "{by}");
+        assert_eq!(
+            reason_of(&refusal(outcome, &spy)),
+            RefusalReason::OtherTeam,
+            "{by}"
+        );
     }
 }
 
@@ -282,10 +342,18 @@ async fn the_caller_and_the_asker_must_be_local_tabs() {
         (Caller::Remote, "w1", RefusalReason::RemoteSession),
         (caller("s-w2"), "remote", RefusalReason::RemoteSession),
     ] {
-        assert_eq!(reason_of(&read_ask(true, &state, who, handle)), reason, "{who:?}");
+        assert_eq!(
+            reason_of(&read_ask(true, &state, who, handle)),
+            reason,
+            "{who:?}"
+        );
         let spy = Spy::default();
         let outcome = answer_as(&state, who, handle, &ask_id, "allow-once", &spy).await;
-        assert_eq!(reason_of(&refusal(outcome, &spy)), reason, "{who:?} {handle}");
+        assert_eq!(
+            reason_of(&refusal(outcome, &spy)),
+            reason,
+            "{who:?} {handle}"
+        );
     }
     let spy = Spy::default();
     let raw = answer_as(&state, caller("s-w2"), "s-w1", &ask_id, "allow-once", &spy).await;
@@ -310,16 +378,33 @@ async fn the_ask_and_the_choice_are_checked() {
     assert_eq!(reason_of(&refusal(stale, &spy)), RefusalReason::StaleAsk);
 
     let unknown = answer_as(&state, caller("s-w2"), "w1", &ask_id, "always", &spy).await;
-    let Reply::Refused { reason, message, fix } = refusal(unknown, &spy) else {
+    let Reply::Refused {
+        reason,
+        message,
+        fix,
+    } = refusal(unknown, &spy)
+    else {
         unreachable!()
     };
     assert_eq!(reason, RefusalReason::UnknownChoice);
-    let ids = ["allow-once", "allow-suggested", "deny"].map(String::from).to_vec();
+    let ids = ["allow-once", "allow-suggested", "deny"]
+        .map(String::from)
+        .to_vec();
     assert_eq!(fix, Some(Fix::Choices { choices: ids }));
-    assert!(message.ends_with("Its choices: allow-once, allow-suggested, deny."), "{message}");
+    assert!(
+        message.ends_with("Its choices: allow-once, allow-suggested, deny."),
+        "{message}"
+    );
 
-    let persistent =
-        answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-suggested", &spy).await;
+    let persistent = answer_as(
+        &state,
+        caller("s-w2"),
+        "w1",
+        &ask_id,
+        "allow-suggested",
+        &spy,
+    )
+    .await;
     let reply = refusal(persistent, &spy);
     assert_eq!(reason_of(&reply), RefusalReason::PersonOnly);
     let Reply::Refused { message, .. } = reply else {
@@ -331,9 +416,10 @@ async fn the_ask_and_the_choice_are_checked() {
     );
 
     // A hook with no tool names no menu: only its CLI answers it.
-    let bare = state
-        .turns()
-        .hold_ask("s-w2", permission_ask(PermissionHook::default(), 8, |_, _| None));
+    let bare = state.turns().hold_ask(
+        "s-w2",
+        permission_ask(PermissionHook::default(), 8, |_, _| None),
+    );
     let cli = answer_as(&state, caller("s-w1"), "w2", &bare, "allow-once", &spy).await;
     assert_eq!(reason_of(&refusal(cli, &spy)), RefusalReason::CliOnly);
     assert_eq!(
@@ -349,9 +435,21 @@ async fn the_flag_off_refuses_in_its_own_words() {
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     let read = read_ask(false, &state, caller("s-w2"), "w1");
     let spy = Spy::default();
-    let outcome = answer(false, &state, caller("s-w2"), "w1", &ask_id, "allow-once", 1, spy.write());
+    let outcome = answer(
+        false,
+        &state,
+        caller("s-w2"),
+        "w1",
+        &ask_id,
+        "allow-once",
+        1,
+        spy.write(),
+    );
     for reply in [read, refusal(outcome.await, &spy)] {
-        let Reply::Refused { reason, message, .. } = reply else {
+        let Reply::Refused {
+            reason, message, ..
+        } = reply
+        else {
             panic!("not refused");
         };
         assert_eq!(reason, RefusalReason::FlagOff);
@@ -368,7 +466,10 @@ async fn a_persons_keystroke_drops_the_ask() {
     state.turns().drop_ask("s-w1", AskDropped::Input);
     let spy = Spy::default();
     let outcome = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy).await;
-    let Reply::Refused { reason, message, .. } = refusal(outcome, &spy) else {
+    let Reply::Refused {
+        reason, message, ..
+    } = refusal(outcome, &spy)
+    else {
         unreachable!()
     };
     assert_eq!(reason, RefusalReason::NoOpenAsk);
@@ -382,9 +483,15 @@ async fn a_newer_ask_supersedes_the_held_one() {
     let state = team_tree();
     let first = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     state.turns().record_hook("s-w1", "PreToolUse");
-    assert!(matches!(state.turns().ask_lookup("s-w1"), AskLookup::Held(_)));
+    assert!(matches!(
+        state.turns().ask_lookup("s-w1"),
+        AskLookup::Held(_)
+    ));
     state.turns().record_hook("s-w1", "PostToolUse");
-    assert_eq!(state.turns().ask_lookup("s-w1"), AskLookup::Dropped(AskDropped::Hook));
+    assert_eq!(
+        state.turns().ask_lookup("s-w1"),
+        AskLookup::Dropped(AskDropped::Hook)
+    );
     let second = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     assert_ne!(first, second);
     let spy = Spy::default();

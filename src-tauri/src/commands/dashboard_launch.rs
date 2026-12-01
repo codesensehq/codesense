@@ -3431,8 +3431,8 @@ impl DashboardLaunchState {
     /// came back from a prior app run, or a loop.
     pub(crate) fn launch_chain(&self, handle: &str) -> Result<Vec<String>, UnresolvedHop> {
         let inner = self.lock();
-        let mut chain: Vec<(String, String)> = Vec::new();
-        let mut seen = HashSet::from([handle.to_string()]);
+        let mut chain: Vec<(String, String)> = vec![];
+        let mut seen: HashSet<String> = [handle.to_string()].into_iter().collect();
         let mut at = handle.to_string();
         loop {
             let entry = inner.by_handle.get(&at).ok_or_else(|| UnresolvedHop {
@@ -3458,7 +3458,7 @@ impl DashboardLaunchState {
             at = launcher;
         }
         drop(inner);
-        let mut handles = Vec::with_capacity(chain.len());
+        let mut handles: Vec<String> = vec![];
         for (launcher, session) in chain {
             if self
                 .turns

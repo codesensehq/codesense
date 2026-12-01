@@ -24,6 +24,13 @@ pub struct PermissionAsk {
     pub at_ms: u64,
 }
 
+impl PermissionAsk {
+    /// The choice with id `id`, if its menu has one.
+    pub fn choice(&self, id: &str) -> Option<&AskChoice> {
+        self.choices.iter().find(|choice| choice.id == id)
+    }
+}
+
 /// What the ask's preview shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
