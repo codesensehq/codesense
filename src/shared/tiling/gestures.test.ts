@@ -21,7 +21,7 @@ const MIN_ROWS: Record<string, number> = {
   "story-workspace": 5,
   "cli-group": 8,
   "named-groups": 5,
-  "other-window": 2,
+  "other-window": 3,
   "pin-dashboard": 1,
   "agent-arrange": 4,
   "tile-errors": 5,
@@ -59,8 +59,8 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "tile.splitDown": { verb: "tile_move", owner: "tile-verbs" },
   "tile.moveTo": { verb: "tile_move", owner: "tile-verbs" },
   "tile.pinnedEdge": { verb: "tile_move", owner: "tile-verbs" },
-  "otherWindow.openMatch": { verb: "tile_move", owner: "tile-verbs" },
-  "otherWindow.remove": { verb: "tile_close", owner: "tile-verbs" },
+  "notFound.openMatch": { verb: "tile_move", owner: "tile-verbs" },
+  "notFound.remove": { verb: "tile_close", owner: "tile-verbs" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);

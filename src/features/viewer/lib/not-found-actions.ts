@@ -2,20 +2,21 @@
 /**
  * What a "Not found" tile's buttons do on the active team's tiles. Open match puts the match in
  * the gone file's place, a tab in its tab's place, so the tile keeps its place and size. Remove
- * closes the gone file's tab, or its tile when it is the last, with Undo on the status line. Find
- * focuses the nav's search. Each commits through `commitTileLayout`, the person path every tile
- * op takes, and records one layout undo step.
+ * closes the gone file's tab, or its tile when it is the last, as ⌘W does, with Undo on the status
+ * line. Find focuses the nav's search. Each commits on the person path every tile op takes, and
+ * records one layout undo step.
  */
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import { leafWorkspaceIds, replaceLeafWorkspaceId } from "@/shared/tiling/mosaic-tree";
-import { closeKey, type TileLayout } from "@/shared/tiling/tile-keys";
+import type { TileLayout } from "@/shared/tiling/tile-keys";
 import { parseTileRef, tileKeyOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { replaceTab, tabsOf, withCell } from "@/shared/tiling/tile-tabs";
 
 import {
+  closeTabIn,
   commitTileLayout,
   openKeyInTiles,
   tileLayoutOf,
@@ -74,23 +75,18 @@ export function openMatch(ref: string, match: string): boolean {
     cell === ref && tabsOf(layout.cells, cell).keys.length === 1
       ? { op: "replace", from: ref, to }
       : undefined;
-  return commitTileLayout(teamKey, next, { gesture: "otherWindow.openMatch" }, gesture);
+  return commitTileLayout(teamKey, next, { gesture: "notFound.openMatch" }, gesture);
 }
 
-/** Closes the gone `ref`'s tab, or its tile when it is the last, with Undo on the status line.
- *  False when the active team's tiles don't hold `ref`. */
-export function removeNotFound(ref: string): boolean {
+/** Closes the gone `ref`'s tab, or its tile when it is the last, as ⌘W does, with Undo on the
+ *  status line. False when the active team's tiles don't hold `ref`. */
+export async function removeNotFound(ref: string): Promise<boolean> {
   const teamKey = getActiveTeamKey();
   if (!teamKey) return false;
-  const layout = tileLayoutOf(teamKey);
-  const cell = cellHolding(layout, ref);
-  const closed = cell && closeKey(layout, cell, ref);
-  if (!closed) return false;
+  const cell = cellHolding(tileLayoutOf(teamKey), ref);
+  if (!cell) return false;
   const name = tileNameOf(teamKey, ref);
-  const gesture: KitOp | undefined =
-    closed.entry.kind === "tile" ? { op: "closeToNeighbour", leafId: cell } : undefined;
-  if (!commitTileLayout(teamKey, closed.layout, { gesture: "otherWindow.remove" }, gesture))
-    return false;
+  if (!(await closeTabIn(teamKey, cell, ref, { gesture: "notFound.remove" }))) return false;
   postStatusLine({
     kind: "undo",
     text: `Removed ${name}`,

@@ -7,11 +7,13 @@ import type { TileLayout } from "@/shared/tiling/tile-keys";
 const actions = vi.hoisted(() => ({
   layout: null as TileLayout | null,
   commitTileLayout: vi.fn(() => true),
+  closeTabIn: vi.fn(async () => true),
   openKeyInTiles: vi.fn(() => true),
   undoTileLayout: vi.fn(() => true),
 }));
 vi.mock("./tile-key-actions", () => ({
   commitTileLayout: actions.commitTileLayout,
+  closeTabIn: actions.closeTabIn,
   openKeyInTiles: actions.openKeyInTiles,
   undoTileLayout: actions.undoTileLayout,
   tileLayoutOf: () => actions.layout,
@@ -86,7 +88,7 @@ describe("openMatch", () => {
     const [team, next, cause, gesture] = actions.commitTileLayout.mock.calls[0] as unknown[];
     expect(team).toBe("acme:core");
     expect(cellHolding(next as TileLayout, MATCH)).toBe(MATCH);
-    expect(cause).toEqual({ gesture: "otherWindow.openMatch" });
+    expect(cause).toEqual({ gesture: "notFound.openMatch" });
     expect(gesture).toEqual({ op: "replace", from: GONE, to: MATCH });
   });
 
@@ -99,21 +101,26 @@ describe("openMatch", () => {
 });
 
 describe("removeNotFound", () => {
-  it("closes the tile and offers Undo on the status line", () => {
-    expect(removeNotFound(GONE)).toBe(true);
-    const [, next, cause, gesture] = actions.commitTileLayout.mock.calls[0] as unknown[];
-    expect(cellHolding(next as TileLayout, GONE)).toBeNull();
-    expect(cause).toEqual({ gesture: "otherWindow.remove" });
-    expect(gesture).toEqual({ op: "closeToNeighbour", leafId: GONE });
+  it("closes the tab as ⌘W does and offers Undo on the status line", async () => {
+    expect(await removeNotFound(GONE)).toBe(true);
+    expect(actions.closeTabIn).toHaveBeenCalledWith("acme:core", GONE, GONE, {
+      gesture: "notFound.remove",
+    });
     const line = posted.mock.calls[0][0];
     expect(line).toMatchObject({ kind: "undo", text: "Removed pipeline.html" });
     line.action.run();
     expect(actions.undoTileLayout).toHaveBeenCalledWith("acme:core");
   });
 
-  it("does nothing for a ref the tiles don't hold", () => {
-    expect(removeNotFound("doc:acme:core/elsewhere.md")).toBe(false);
-    expect(actions.commitTileLayout).not.toHaveBeenCalled();
+  it("says nothing when the close is declined", async () => {
+    actions.closeTabIn.mockResolvedValueOnce(false);
+    expect(await removeNotFound(GONE)).toBe(false);
+    expect(posted).not.toHaveBeenCalled();
+  });
+
+  it("does nothing for a ref the tiles don't hold", async () => {
+    expect(await removeNotFound("doc:acme:core/elsewhere.md")).toBe(false);
+    expect(actions.closeTabIn).not.toHaveBeenCalled();
     expect(posted).not.toHaveBeenCalled();
   });
 });

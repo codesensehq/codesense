@@ -47,6 +47,12 @@ describe("NotFoundTile", () => {
     expect(screen.getByRole("button", { name: "Find" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Remove" })).toBeInTheDocument();
   });
+
+  it("is a tile kind, so the tile host lets pointer input through to it", () => {
+    render(<NotFoundTile row={{ ref: GONE, path: "core/gone.md" }} seams={seams()} />);
+    // The host mount turns pointer input off for a tile body that holds no `[data-tile-kind]`.
+    expect(screen.getByRole("group").matches("[data-tile-kind]")).toBe(true);
+  });
 });
 
 describe("NotFoundBody", () => {

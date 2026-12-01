@@ -39,8 +39,11 @@ export function NotFoundBody({ tileKey }: { tileKey: string }) {
 export function NotFoundTile({ row, seams = SEAMS }: { row: NotFoundRow; seams?: NotFoundSeams }) {
   const { match } = row;
   return (
+    // `data-tile-kind` opts the body into pointer input: the tile host mount turns it off for a
+    // tile body that holds no kind.
     <div
       data-tile-not-found={row.ref}
+      data-tile-kind=""
       role="group"
       aria-label={`Not found: ${row.path}`}
       className="flex h-full w-full flex-col items-center justify-center gap-3 p-6 text-center"
