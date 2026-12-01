@@ -15,15 +15,37 @@ const seen = vi.hoisted(() => ({
   run: vi.fn((_props: unknown) => null),
 }));
 vi.mock("./workspace-terminal-panels", async () => {
-  const { memo } = await import("react");
+  const { memo, useContext } = await import("react");
+  const { ChatOverlayExtrasContext } =
+    await import("@/features/inbox/components/chat-overlay-extras");
   return {
-    // Memoized as the real one is, so a render it is asked for counts.
+    // Memoized as the real one is, so a render it is asked for counts. It shows what the tile
+    // hands its chat, as the chat overlay under it would.
     TerminalTabBody: memo((props: { tabId: string; chatShown?: boolean }) => {
       seen.terminal(props);
-      return <div data-testid="terminal" data-chat={String(props.chatShown)} />;
+      const extras = useContext(ChatOverlayExtrasContext);
+      return (
+        <div data-testid="terminal" data-chat={String(props.chatShown)}>
+          {extras?.activity}
+          {extras?.composerClosed}
+        </div>
+      );
     }),
   };
 });
+const crash = vi.hoisted(() => ({ crashed: false }));
+vi.mock("./agent-activity-row", async (orig) => ({
+  ...(await orig<typeof import("./agent-activity-row")>()),
+  AgentActivityRow: (props: { tileKey: string; sessionId: string; live: boolean }) => (
+    <div
+      data-testid="activity"
+      data-tile={props.tileKey}
+      data-session={props.sessionId}
+      data-live={String(props.live)}
+    />
+  ),
+  useAgentCrashed: () => crash.crashed,
+}));
 vi.mock("./agent-result-panel", () => ({
   AgentRunOutputBody: (props: unknown) => {
     seen.run(props);
@@ -73,6 +95,7 @@ const body = (place: typeof PLACE = PLACE) =>
 beforeEach(() => {
   seen.terminal.mockClear();
   seen.run.mockClear();
+  crash.crashed = false;
   resetAgentTileViewsForTests();
   useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
   useAgentStateStore.setState({
@@ -175,6 +198,32 @@ describe("an agent tile's body", () => {
         teamKey: TEAM,
         run: { runId: "run-7", sessionId: "sid-dev", storyId: "S-7" },
       }),
+    );
+  });
+});
+
+describe("an agent tile's activity row and composer", () => {
+  it("hands its chat one activity row for its own session, live only while the tile is focused", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });
+    body();
+    const row = screen.getByTestId("activity");
+    expect(screen.getAllByTestId("activity")).toHaveLength(1);
+    expect(row.dataset).toMatchObject({ tile: DEV, session: "sid-dev", live: "false" });
+    act(() => {
+      screen
+        .getByTestId("terminal")
+        .parentElement!.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    });
+    expect(screen.getByTestId("activity").dataset.live).toBe("true");
+    expect(screen.queryByTestId("agent-composer-closed")).toBeNull();
+  });
+
+  it("closes a crashed agent's composer, naming the way back", () => {
+    crash.crashed = true;
+    seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });
+    body();
+    expect(screen.getByTestId("agent-composer-closed").textContent).toBe(
+      "Dev crashed: Restart to continue",
     );
   });
 });

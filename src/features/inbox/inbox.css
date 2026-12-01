@@ -442,6 +442,43 @@
 .ibx-ov-needs .ibx-ov-pins-retry {
   white-space: nowrap;
 }
+/* An agent tile's one activity row, above its composer: mark, state and what it does now,
+   wrapping to two lines at most; its action never splits. */
+.ibx-ov-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  color: var(--ibx-mfg);
+  border-top: 1px solid var(--ibx-border);
+}
+.ibx-ov-activity-words {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.ibx-ov-activity[data-state="input-needed"] .ibx-ov-activity-words,
+.ibx-ov-activity[data-state="crashed"] .ibx-ov-activity-words {
+  color: var(--ibx-fg);
+  font-weight: 600;
+}
+.ibx-ov-activity .ibx-ov-pins-retry {
+  flex: none;
+  white-space: nowrap;
+}
+/* A crashed agent's composer: closed, with the way back named. */
+.ibx-ov-closed {
+  padding: 8px 10px;
+  font-size: 12px;
+  color: var(--ibx-mfg);
+  border-top: 1px solid var(--ibx-border);
+}
 /* A pins read that failed: one line in the zone, with Retry. */
 .ibx-ov-pins.ibx-ov-pins-failed {
   display: flex;

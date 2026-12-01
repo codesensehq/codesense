@@ -66,7 +66,9 @@ const CLI_NEEDS_WORDS = {
  * 250 × 250 tile and a 900 × 250 strip. Shown, it covers its tab; flipped to the CLI, it stays
  * mounted out of sight (`visible` false). `slot` sits above the conversation, under the chat's
  * chrome lines: a card that answers for the CLI goes there. `rooms` (an agent tile's chat) puts
- * a Dev | Party switch in the head, between its own chat and its workspace's room.
+ * a Dev | Party switch in the head, between its own chat and its workspace's room. `activity`
+ * (an agent tile's activity row) sits above the composer and takes the place of the head's
+ * status word and the CLI's Input needed line; `composerClosed` stands in the composer's place.
  */
 export function ChatOverlay({
   tabId,
@@ -78,6 +80,8 @@ export function ChatOverlay({
   style,
   slot,
   rooms = false,
+  activity,
+  composerClosed,
 }: {
   tabId: string;
   sessionId: string;
@@ -89,6 +93,8 @@ export function ChatOverlay({
   style?: React.CSSProperties;
   slot?: React.ReactNode;
   rooms?: boolean;
+  activity?: React.ReactNode;
+  composerClosed?: React.ReactNode;
 }) {
   const roster = useAgentListProjectionStore((s) => s.sessions);
   const row = roster?.find((r) => r.sessionId === sessionId) ?? null;
@@ -338,7 +344,8 @@ export function ChatOverlay({
   }, [visible, loaded, groupShown]);
 
   const now = useNow(visible, 60_000);
-  const statusWord = status ? agentStatusWords(status, subagents) : null;
+  // An activity row says the state itself: the head does not repeat it.
+  const statusWord = status && !activity ? agentStatusWords(status, subagents) : null;
   // The model, cost and files come from the agent's session record; a fact it does not have
   // is left out, never guessed.
   const facts = useSessionRecord(handle || null, sessionId);
@@ -553,7 +560,7 @@ export function ChatOverlay({
             </button>
           </div>
         )}
-        {cliNeeds && (
+        {cliNeeds && !activity && (
           // Chrome, not a message: the CLI's own prompt, which only the CLI can answer.
           <div className="ibx-ov-needs" role="status" data-testid="chat-overlay-needs">
             <b>Input needed</b>
@@ -595,6 +602,8 @@ export function ChatOverlay({
                 avatars={layout.avatars}
                 compact={compact}
                 threadHidden={composerOnly}
+                aboveComposer={activity}
+                composerClosed={composerClosed}
                 marks={marks}
                 pins={personPins}
                 // The placeholder and the route hint already say where a message goes.
