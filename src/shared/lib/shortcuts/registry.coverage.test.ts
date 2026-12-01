@@ -83,7 +83,9 @@ describe("SHORTCUT_ACTIONS", () => {
     // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
     // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(88);
+    // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
+    // window.close-item — the focused item, unbound).
+    expect(SHORTCUT_ACTIONS).toHaveLength(91);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {

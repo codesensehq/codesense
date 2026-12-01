@@ -38,7 +38,8 @@ import { percentile } from "../../scripts/perf-baseline.mjs";
  * (`fps_12_tiles_scroll`), after a 1 s idle control, once the tiles have settled, that refuses a page pacing under 30
  * fps; then,
  * on macOS, Playwright WebKit's WebContent memory (`rss_12_tiles_renderer`,
- * `footprint_12_tiles_webcontent`, MiB). `nav_5k` (`?perf=nav5k`, a 5,000-file team): the nav's
+ * `footprint_12_tiles_webcontent`, MiB). `tiles_12_host` runs the same case with the tiles flag
+ * on (`&tiles=on`), the tile host drawing the 12 workspaces, and writes each key with `_host`. `nav_5k` (`?perf=nav5k`, a 5,000-file team): the nav's
  * first paint from the mock's scan answer (`nav_first_paint`) and the p95 of input to the next
  * painted frame while scrolling the fully expanded nav to its end (`nav_scroll`). A third serial
  * `describe` holds `nav_100k`, so neither world's failure skips the other's: `nav_100k`
@@ -609,11 +610,16 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
   test.skip(!ENABLED, "opt-in: set MEASURE_PERF_BASELINE=1");
   test.describe.configure({ mode: "serial" });
 
-  test("tiles_12", async ({ browser }) => {
-    test.setTimeout(30_000 + RUNS * 120_000);
+  /**
+   * The 12-tile case. `host`: the same world with the tiles flag on (`&tiles=on`, as the local
+   * setting would set it), so the tile host draws the 12 workspaces, and every key gets `_host`.
+   */
+  const tiles12 = async (browser: Browser, host: boolean) => {
+    const key = (name: string) => (host ? `${name}_host` : name);
     for (let run = 0; run < RUNS; run++) {
       const known = new Set(webContentProcesses().map((each) => each.pid));
-      const { context, page } = await freshPage(browser, "/?perf=tiles12", tilesReady);
+      const url = host ? "/?perf=tiles12&tiles=on" : "/?perf=tiles12";
+      const { context, page } = await freshPage(browser, url, tilesReady);
       try {
         // Guard: the mosaic holds exactly the world's 12 tiles, each terminal drawn.
         await expect(page.locator(TILE_PANELS)).toHaveCount(12);
@@ -687,11 +693,11 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
           `frames:${f.frames} worst:${f.worst.toFixed(1)}ms idle:${idle.toFixed(1)}`;
         // Read before recording, so a memory fault records nothing for this run.
         const memory = webContentMemory(known);
-        record("fps_12_tiles_resize", "fps", fpsOf(resize), ends(resize));
-        record("fps_12_tiles_scroll", "fps", fpsOf(scroll), ends(scroll));
+        record(key("fps_12_tiles_resize"), "fps", fpsOf(resize), ends(resize));
+        record(key("fps_12_tiles_scroll"), "fps", fpsOf(scroll), ends(scroll));
         if (memory) {
-          record("rss_12_tiles_renderer", "MiB", memory.rssMiB, memory.endState);
-          record("footprint_12_tiles_webcontent", "MiB", memory.footprintMiB, memory.endState);
+          record(key("rss_12_tiles_renderer"), "MiB", memory.rssMiB, memory.endState);
+          record(key("footprint_12_tiles_webcontent"), "MiB", memory.footprintMiB, memory.endState);
         } else if (run === 0) {
           test.info().annotations.push({
             type: "skip",
@@ -702,6 +708,16 @@ test.describe("perf baseline: 12 tiles and a 5,000-file nav (measurement)", () =
         await context.close();
       }
     }
+  };
+
+  test("tiles_12", async ({ browser }) => {
+    test.setTimeout(30_000 + RUNS * 120_000);
+    await tiles12(browser, false);
+  });
+
+  test("tiles_12_host", async ({ browser }) => {
+    test.setTimeout(30_000 + RUNS * 120_000);
+    await tiles12(browser, true);
   });
 
   test("nav_5k", async ({ browser }) => {

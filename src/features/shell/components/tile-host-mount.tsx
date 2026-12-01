@@ -51,6 +51,7 @@ import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktre
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -165,28 +166,42 @@ const DocFrame = memo(function DocFrame({
   onBadge(badge: DocBadge | null): void;
 }) {
   return (
-    <HtmlViewer
-      filePath={filePath}
-      teamContentPath={teamContentPath}
-      refreshKey={0}
-      visible={context.visible}
-      onPageStart={() => context.reportLoading(true)}
-      onPageLoad={() => context.reportLoading(false)}
-      onBadge={onBadge}
-    />
+    <ViewerPath filePath={filePath}>
+      <HtmlViewer
+        filePath={filePath}
+        teamContentPath={teamContentPath}
+        refreshKey={0}
+        visible={context.visible}
+        onPageStart={() => context.reportLoading(true)}
+        onPageLoad={() => context.reportLoading(false)}
+        onBadge={onBadge}
+      />
+    </ViewerPath>
   );
 });
+
+/** A doc body's file as the viewer element names it (`[data-viewer-path]`), as a viewer tab's
+ *  is: a move finds the frames the file's tile hosts by it (`frameOf`), to flush them first. */
+function ViewerPath({ filePath, children }: { filePath: string; children: ReactNode }) {
+  return (
+    <div data-viewer-path={filePath} className="h-full w-full">
+      {children}
+    </div>
+  );
+}
 
 /** A markdown file in its team's content, in the viewer an `.md` tab opens. */
 function MarkdownDocBody({ tileKey }: { tileKey: string }) {
   const file = useDocFile(tileKey);
   if (!file) return null;
   return (
-    <StoryAwareMarkdown
-      hostTeamKey={file.teamKey}
-      filePath={file.filePath}
-      teamContentPath={file.teamContentPath}
-    />
+    <ViewerPath filePath={file.filePath}>
+      <StoryAwareMarkdown
+        hostTeamKey={file.teamKey}
+        filePath={file.filePath}
+        teamContentPath={file.teamContentPath}
+      />
+    </ViewerPath>
   );
 }
 
@@ -425,6 +440,8 @@ function ActiveTeamHost({
   const pinKeys = usePinnedEdge((s) => s.pins);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   const overlay = usePinnedEdge((s) => s.open);
+  // Halved while the renderer is under memory pressure; keep predicates still win.
+  const keepAliveCap = useTileKeepAliveCap();
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
@@ -494,6 +511,7 @@ function ActiveTeamHost({
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
                 pins={pins}
+                keepAliveCap={keepAliveCap}
                 overlay={overlay}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}

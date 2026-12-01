@@ -1,0 +1,17 @@
+/* SPDX-License-Identifier: MIT */
+/* A satellite's one item (`[data-satellite-item]`, `satellite-item-host.tsx`) is a size container,
+   so a short window trims its caption bar: 24 px, the name alone, the team label hidden. */
+
+[data-satellite-item] {
+  container-type: size;
+  container-name: satellite-item;
+}
+
+@container satellite-item (max-height: 640px) {
+  [data-satellite-caption] {
+    height: 24px;
+  }
+  [data-satellite-team] {
+    display: none;
+  }
+}

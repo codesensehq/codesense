@@ -57,6 +57,8 @@ import { toast } from "sonner";
 import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tauri/commands";
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { isMainWindow } from "@/shared/lib/current-window";
+import { openInMain } from "@/shared/windows/move-commands";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
   BASELINE_SANDBOX,
@@ -1401,11 +1403,16 @@ export function HtmlViewer({
       pane && filePath
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
+            // A satellite holds one item: its opens go to `main`.
+            else if (!isMainWindow())
+              void openInMain({ team: teamKey, path: filePath, openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
           }
         : undefined,
+    // Hidden in a satellite: its item is read-only there, and an edit here would land on
+    // whichever tab is active in this window's store.
     editSource:
-      !message && filePath && paneRef?.scope !== "built-in"
+      !message && filePath && paneRef?.scope !== "built-in" && isMainWindow()
         ? () => {
             if (onNavigate) onNavigate(filePath, { openInNewTab: true });
             else useViewerStore.getState().openFile(teamKey, teamContentPath, filePath);
@@ -2210,6 +2217,15 @@ export function HtmlViewer({
         if (live && isAbsolute(hrefPath) && resolved !== hrefPath) {
           bridgeResolveOpenTarget(queryAnchor ?? filePath, hrefPath)
             .then((target) => {
+              // A satellite has no active team to compare: it sends every such open to `main`.
+              if (!isMainWindow()) {
+                return openInMain({
+                  team: buildTeamKey(target.org, target.team),
+                  path: target.path,
+                  ...(openInNewTab ? { openInNewTab: true } : {}),
+                  ...(fragment ? { hash: `#${fragment}` } : {}),
+                });
+              }
               const org = useOrgStore.getState();
               if (org.activeOrgSlug === target.org && org.activeTeamName === target.team) {
                 navigate(target.path);

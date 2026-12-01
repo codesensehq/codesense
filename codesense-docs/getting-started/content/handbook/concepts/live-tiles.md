@@ -24,6 +24,10 @@ Some tiles are never unloaded:
 - every tile on screen, and the tab each tile shows
 - a tile whose content asks to be kept
 
+## When memory runs high
+
+If the app's web content uses more than 6 GB of memory for about three minutes, each window keeps only 5 hidden tiles, unloading the ones shown least recently first. The tiles above that are never unloaded stay loaded even if they come to more than 5. Nothing on screen reloads or redraws. When its memory falls back under 6 GB, the limit returns to 10 and nothing reloads; a tile that was unloaded loads again when you show it, with its placeholder first. CodeSense never reloads the app to free memory.
+
 A hidden tile still updates its badge, at most once every 2 seconds. It doesn't take clicks, and menus, dialogs and drags always sit above every tile.
 
 With the tiles preview off, CodeSense shows your workspaces as before and keeps no tile loaded.

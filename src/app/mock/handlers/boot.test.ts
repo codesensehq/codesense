@@ -69,3 +69,30 @@ describe("bootHandlers scenario projection", () => {
     expect(numericPrincipal(status.active!.principal)).toBe(MOCK_USER.userId);
   });
 });
+
+describe("the window registry's slice", () => {
+  it("is main's, with no satellite item asked for", () => {
+    for (const search of ["", "?window=main&item=a.md", "?window=pane-x"]) {
+      expect(bootHandlers(resolveScenario(""), search).window_get_slice({})).toMatchObject({
+        label: "main",
+        items: [],
+      });
+    }
+  });
+
+  it("holds the ?item= tab for the satellite ?window= names", () => {
+    const slice = bootHandlers(resolveScenario(""), "?window=pane-x&item=dashboards/story.html");
+    expect(slice.window_get_slice({})).toMatchObject({
+      label: "pane-x",
+      kind: "satellite",
+      layoutRef: null,
+      items: [
+        {
+          kind: "tab",
+          team: "acme/widgets:default",
+          id: expect.stringMatching(/\/default\/content\/dashboards\/story\.html$/),
+        },
+      ],
+    });
+  });
+});

@@ -90,6 +90,11 @@ import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
+import {
+  CLOSE_ITEM_ACTION,
+  MOVE_ITEM_TO_MAIN_ACTION,
+  MOVE_ITEM_TO_NEW_WINDOW_ACTION,
+} from "@/shared/windows/move-item";
 
 /**
  * Canonical action registry for every configurable keyboard shortcut +
@@ -215,6 +220,9 @@ export interface ShortcutAction {
   /** The command palette lists the action under this group name while `available` allows it.
    *  Unset, the palette does not list it (a dashboard command lists by its own `command`). */
   palette?: string;
+  /** The palette row's text, read as the palette opens, when it names what the action acts on;
+   *  unset, the row reads `label`. */
+  paletteLabel?: () => string;
   /** A slot dashboard's declared command (the dynamic layer). */
   command?: DashboardCommandInfo;
   /** Checked by the dispatch gate: whether the action may fire now. */
@@ -1393,6 +1401,9 @@ const shortcutActions: readonly ShortcutAction[] = [
   },
   SHOW_MAIN_ACTION,
   NEXT_WINDOW_ACTION,
+  MOVE_ITEM_TO_NEW_WINDOW_ACTION,
+  MOVE_ITEM_TO_MAIN_ACTION,
+  CLOSE_ITEM_ACTION,
 ];
 
 // Every registry dispatch is an explicit keyboard/menu command, including

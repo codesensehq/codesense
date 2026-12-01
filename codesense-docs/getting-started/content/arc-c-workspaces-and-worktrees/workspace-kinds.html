@@ -203,6 +203,73 @@
         </div>
       </section>
 
+      <!-- =============== Story workspaces in tiles =============== -->
+      <section data-search="Story workspaces in tiles: header, Diff, closing a merged story" id="story-workspaces-in-tiles">
+        <h2>Story workspaces in tiles</h2>
+        <p>
+          With tiles on, a story has one workspace. Opening the story (from its page, the pipeline or
+          an inbox message's <strong>Go to sender</strong>) opens that workspace and lays out its
+          arrangement: the story page beside its agents. A second open finds the same workspace and
+          moves nothing, and opening never launches an agent. An agent whose session ended shows
+          <strong>Resume</strong> (the launch sheet, filled in) and <strong>Remove</strong>
+          instead.
+        </p>
+        <p>The workspace's header reads, left to right:</p>
+        <ul>
+          <li>
+            the chain of who launched the story lead, ending in <strong>story lead</strong>
+            (or <strong>no story lead</strong>);
+          </li>
+          <li>the story id, title and stage;</li>
+          <li>
+            a needs chip with <strong>Answer</strong> while something about the story waits on
+            you;
+          </li>
+          <li>
+            the <strong>Diff</strong> button: <strong>Diff · N</strong> with changes,
+            <strong>Diff</strong> (dimmed) for a clean worktree, <strong>Diff</strong> (dimmed)
+            when only the story lead's worktree exists and it holds nothing for this story,
+            <strong>Diff · merged</strong> once merged, and <strong>No worktree yet</strong>. A
+            live Diff opens the diff of the worktree with changes;
+          </li>
+          <li>
+            a <strong>⋯</strong> menu with the story's team and <strong>Story threads (N)</strong>,
+            which shows the story lead's tile with the story's own thread open. With no live lead
+            it is dimmed.
+          </li>
+        </ul>
+        <p>
+          As the header narrows it drops the needs chip first, then the chain, then shortens the
+          title.
+        </p>
+        <p>
+          The story page in the workspace has a strip that reads <strong>Overview</strong> ·
+          <strong>Tasks N/M</strong>, then its <strong>Diff</strong> and
+          <strong>Story lead</strong> links. Overview is the page. Tasks lists the story's tasks
+          with their ticks, and N/M counts the ticked ones. With no story lead the link is absent
+          and the strip reads "no story lead".
+        </p>
+        <p>
+          Once the story merges the header reads <strong>Done</strong> with
+          <strong>Merged in #‹n› after ‹duration›, $‹cost›</strong>, from the story's totals. The
+          duration runs from the story's first activity to its merge. Any part that isn't known
+          is left out. Next to it is <strong>Close and keep</strong>, with a line that names the
+          agents closing ends (<strong>Closing ends ‹agents›</strong>). Close and keep saves the
+          workspace's arrangement, ends those agents and closes its tiles. If an agent is still
+          working you choose <strong>End ‹agent› now</strong>,
+          <strong>Close when ‹agent› is done</strong> or <strong>Not now</strong>; a working agent
+          is never ended silently.
+        </p>
+        <p>
+          A close that can't go ahead leaves the workspace's tiles and arrangement as they were
+          and says why. In the header, while the agent list hasn't loaded it reads "The agent list
+          hasn't loaded yet, so nothing was closed. Try again." If an agent won't end it reads
+          "Couldn't end ‹agent›; the workspace stays open."; agents that already ended stay ended. Over MCP, <code>close_workspace</code> refuses
+          with <code>reason: "sessionListUnread"</code> when it can't read the session list, unless
+          you pass <code>confirm: true</code> or <code>keepSessions: true</code>.
+        </p>
+      </section>
+
       <!-- =============== How to tell =============== -->
       <section data-search="How to tell workspace kinds apart" id="tell-them-apart">
         <h2>How to tell them apart</h2>

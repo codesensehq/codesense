@@ -9,7 +9,7 @@
 import "@/test/prefs-state-fixture";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement } from "react";
-import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, expectTypeOf, it, vi } from "vitest";
 
 vi.mock("@/tauri/commands", () => ({
   saveAppState: vi.fn().mockResolvedValue(undefined),
@@ -19,10 +19,15 @@ vi.mock("@/tauri/commands", () => ({
   windowGetSlice: vi.fn().mockRejectedValue(new Error("no registry")),
   windowFocusOwner: vi.fn().mockResolvedValue(null),
   windowHandOffAck: vi.fn(),
+  windowTeamContentRoot: vi.fn().mockResolvedValue("/acme"),
 }));
 
 const closeCurrentWindow = vi.hoisted(() => vi.fn());
-vi.mock("@/shared/lib/current-window", () => ({ closeCurrentWindow, isMainWindow: () => false }));
+vi.mock("@/shared/lib/current-window", () => ({
+  closeCurrentWindow,
+  currentWindow: () => ({ setTitle: vi.fn(async () => {}) }),
+  isMainWindow: () => false,
+}));
 const warn = vi.hoisted(() => vi.fn());
 vi.mock("@/shared/lib/logger", () => ({
   logger: { warn, info: vi.fn(), debug: vi.fn(), error: vi.fn() },
@@ -54,6 +59,7 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import { createHandOff, createReleasedItems, mainTabSide } from "./hand-off";
 import { resetWaitingItemsForTests } from "./items-returned";
+import { teamContentRoot } from "./move-commands";
 import { markRefusalShown, takeRefusalShown } from "./shown-refusals";
 import { itemKeyForTab, type ItemKey } from "./item-key";
 import {
@@ -118,6 +124,9 @@ function acker(outcome: AckOutcome = "committed") {
 }
 
 const request = (key: ItemKey, moveId = "mv-1") => ({ key, moveId, budgetMs: 200 });
+
+// The team's content root is known before the item mounts, so its frame mounts at once.
+beforeAll(() => teamContentRoot(TEAM));
 
 beforeEach(() => {
   log = [];

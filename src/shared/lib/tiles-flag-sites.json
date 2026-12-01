@@ -85,6 +85,10 @@
     "what": "orders the Inbox row's conversation menu for the pinned Inbox: Go to the sender, Open thread and Mark as read first"
   },
   {
+    "file": "src/features/shell/lib/use-tile-keep-alive-cap.ts",
+    "what": "listens for the renderer's memory pressure and halves the tile host's hidden-body cap while it holds"
+  },
+  {
     "file": "src-tauri/src/groups/shown_in.rs",
     "fn": "show",
     "what": "shows a group file in the calling window for group_show, refused while another window shows it"
@@ -93,5 +97,17 @@
     "file": "src-tauri/src/groups/rewrite_refs.rs",
     "fn": "GroupStore::rewrite_refs",
     "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"
+  },
+  {
+    "file": "src/features/inbox/actions.ts",
+    "what": "opens a story's one workspace with its arrangement instead of its file"
+  },
+  {
+    "file": "src/features/dashboard/lib/open-story-dashboard.ts",
+    "what": "opens the focused story's workspace for View > Dashboard instead of its file"
+  },
+  {
+    "file": "src/features/viewer/lib/story-workspace-app.ts",
+    "what": "closes a story workspace kept by close_workspace keepSessions and keeps its arrangement"
   }
 ]

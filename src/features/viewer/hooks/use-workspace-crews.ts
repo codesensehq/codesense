@@ -16,6 +16,7 @@ import { useMachinesStore } from "@/features/machines/stores/machines-store";
 import type { CrewMember } from "@/features/viewer/components/agent-identity";
 import { useAgentStatusOf } from "@/features/viewer/hooks/use-agent-status-of";
 import { useFaceTags } from "@/features/viewer/hooks/use-face-tags";
+import { teamPlace, useWaitingSessions } from "@/features/viewer/hooks/use-waiting-set";
 import { useAgentIdentityChoices } from "@/features/viewer/hooks/use-listed-agents";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import {
@@ -33,7 +34,6 @@ import { useAvatarPacks } from "@/shared/hooks/use-avatar-packs";
 import { activityQualifier, withActivityQualifiers } from "@/shared/lib/agent-activity-words";
 import type { AgentIdentityChoice } from "@/shared/lib/agent-identity-choice";
 import type { AgentStatus } from "@/shared/lib/agent-status-config";
-import { isNeedsYouStatus } from "@/shared/lib/agent-status-config";
 import {
   isQuietMark,
   markOfAgentStatus,
@@ -70,7 +70,7 @@ export interface PillCrew {
   mark: StatusMarkKind;
   /** The crew in words, for the pill's accessible description. */
   summary: string;
-  /** Agents working in the workspace, and how many of them need a person. */
+  /** Agents working in the workspace, and how many of them the needs-you set holds an item about. */
   count: number;
   needCount: number;
 }
@@ -103,6 +103,8 @@ export interface CrewInput {
   tags: ReadonlyMap<string, number>;
   memberMarks: Readonly<Record<string, StatusMarkKind>>;
   qualifiers: Readonly<Record<string, string | undefined>>;
+  /** The sessions the needs-you set holds an item about (`useWaitingSessions`). */
+  waiting: ReadonlySet<string>;
 }
 
 function workspaceSourcesFor(
@@ -172,8 +174,18 @@ export function qualifiersFor(
  * led by the highest of them in the launch tree. Pure, so the agents list can read every team's.
  */
 export function crewsFor(input: CrewInput): ReadonlyMap<string, PillCrew> {
-  const { teamKey, workspaces, live, statusOf, choices, faces, tags, memberMarks, qualifiers } =
-    input;
+  const {
+    teamKey,
+    workspaces,
+    live,
+    statusOf,
+    choices,
+    faces,
+    tags,
+    memberMarks,
+    qualifiers,
+    waiting,
+  } = input;
   if (live.length === 0) return EMPTY;
   const src = workspaceSourcesFor(input);
   // How many agents each one launched, across every workspace.
@@ -226,7 +238,8 @@ export function crewsFor(input: CrewInput): ReadonlyMap<string, PillCrew> {
       more: crew.more,
       mark: crew.mark,
       count,
-      needCount: rows.filter((row) => isNeedsYouStatus(statusOf(row))).length,
+      needCount: rows.filter((row) => waiting.has(row.sessionId ?? "") || waiting.has(row.handle))
+        .length,
       summary: withActivityQualifiers(
         `${count} agent${count === 1 ? "" : "s"}, led by ${agentRowLabel(crew.lead)}${
           isQuietMark(crew.mark) ? "" : `: ${rollupWords(crew.counts, ", ")}`
@@ -299,6 +312,7 @@ export function useWorkspaceCrews(teamKey: string): ReadonlyMap<string, PillCrew
     () => JSON.parse(qualifierKey) as Record<string, string | undefined>,
     [qualifierKey],
   );
+  const waiting = useWaitingSessions(teamPlace(teamKey));
   return useMemo(
     () =>
       crewsFor({
@@ -314,6 +328,7 @@ export function useWorkspaceCrews(teamKey: string): ReadonlyMap<string, PillCrew
         tags,
         memberMarks,
         qualifiers,
+        waiting,
       }),
     [
       workspaceSources,
@@ -329,6 +344,7 @@ export function useWorkspaceCrews(teamKey: string): ReadonlyMap<string, PillCrew
       memberMarks,
       qualifiers,
       machines,
+      waiting,
     ],
   );
 }

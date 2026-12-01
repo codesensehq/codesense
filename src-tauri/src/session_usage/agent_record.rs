@@ -468,6 +468,7 @@ pub(crate) fn assemble(
         "charges": half.charges.iter().map(|c| json!({"story": c.story_id, "fromMs": c.from_ms, "chargedBy": c.charged_by})).collect::<Vec<_>>(),
         "runId": record.and_then(|r| r.run_id.clone()).or_else(|| report.sessions.iter().find_map(|s| s.run_id.clone())),
         "branch": record.and_then(|r| r.branch.clone()),
+        "workItem": record.and_then(|r| r.work_item.clone()),
         "worktree": record.and_then(|r| r.worktree.clone()),
         "files": files,
         "unavailable": unavailable,

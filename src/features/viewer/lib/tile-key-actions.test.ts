@@ -18,6 +18,9 @@ import { applyClosed, CLOSED_KEPT, kitOpProblem } from "@/shared/tiling/apply-ki
 import type { Placed } from "@/shared/stores/layout-store-client";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
+import { windowFocusOwner } from "@/tauri/commands";
+import { canonicalItemKey } from "@/shared/windows/item-key";
+import { applyOwnerMap } from "@/shared/windows/owner-map";
 
 const backend = vi.hoisted(() => ({ tiles: true }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({
@@ -27,6 +30,7 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
   getTilesEnabled: vi.fn(async () => backend.tiles),
+  windowFocusOwner: vi.fn(async () => {}),
 }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
@@ -82,7 +86,9 @@ import {
   commitTileLayout,
   focusedTileOf,
   focusTileToward,
+  holdsTileTab,
   layoutUndoKeyOf,
+  letTileTabGo,
   moveFocusedTabToward,
   openFileInTiles,
   openKeyInTiles,
@@ -92,6 +98,8 @@ import {
   resetTileKeysForTests,
   shiftFocusedTab,
   stepFocusedTab,
+  takeTileTabBack,
+  tryOpenKeyInTiles,
 } from "./tile-key-actions";
 
 installTerminalLayoutHarness();
@@ -396,6 +404,50 @@ describe("tab keys in the focused tile", () => {
     expect(shiftFocusedTab(-1)).toBe(true);
     expect(cells().get(BOARD)?.keys).toEqual([NOTES, BOARD]);
     expect(nextLayoutUndo(KEY)?.before.tabs[BOARD]).toEqual([BOARD, NOTES]);
+  });
+});
+
+describe("a tab moving to another window", () => {
+  it("lets a tab go with no undo step and nothing for ⇧⌘T, and takes it back in its cell", () => {
+    seed();
+    expect(holdsTileTab(TEAM, NOTES)).toBe(true);
+    const entry = letTileTabGo(TEAM, NOTES);
+    expect(entry).toMatchObject({ kind: "tab", tab: NOTES, tileKey: BOARD });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(holdsTileTab(TEAM, NOTES)).toBe(false);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+  });
+
+  it("lets a tile's last tab go with its tile, and puts the tile back where it was", () => {
+    seed(TREE, PLAN);
+    const entry = letTileTabGo(TEAM, PLAN);
+    expect(entry).toMatchObject({ kind: "tile", tileKey: PLAN, tabs: [PLAN] });
+    expect(tree()).toEqual({ ...TREE, sizes: [40, 60], children: [leaf("w1"), leaf(BOARD)] });
+    expect(client.saveLayout.mock.calls.at(-1)?.slice(2, 4)).toEqual([
+      { gesture: "tab.close" },
+      { op: "closeToNeighbour", leafId: PLAN },
+    ]);
+    expect(takeTileTabBack(TEAM, entry!)).toBe(true);
+    expect(tree()).toEqual(TREE);
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(client.closed).toEqual([]);
+  });
+
+  it("lets go nothing no tile holds, and nothing with the flag off", async () => {
+    seed();
+    expect(letTileTabGo(TEAM, SPEC)).toBeNull();
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    expect(holdsTileTab(TEAM, NOTES)).toBe(false);
+    expect(letTileTabGo(TEAM, NOTES)).toBeNull();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
   });
 });
 
@@ -788,6 +840,11 @@ describe("content opened with the tiles on", () => {
     expect(status.post).toHaveBeenCalledWith(
       expect.objectContaining({ text: "Every tile is full. Close a tab to open spec.md." }),
     );
+    // A caller with somewhere else to open it hears "full", and the status line says nothing.
+    status.post.mockClear();
+    expect(tryOpenKeyInTiles(TEAM, SPEC)).toBe("full");
+    expect(cells()).toBe(before);
+    expect(status.post).not.toHaveBeenCalled();
   });
 });
 
@@ -811,5 +868,23 @@ describe("a file opened with the tiles on", () => {
     expect(openFileInTiles(TEAM, "/elsewhere/notes.md")).toBe(false);
     expect(openFileInTiles(TEAM, `${content}/../secret.md`)).toBe(false);
     expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+  });
+  it("focuses the window that holds a file instead of opening it here", () => {
+    seed(TREE, PLAN);
+    const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
+    applyOwnerMap({ [canonicalItemKey(item)]: "w2" });
+    try {
+      expect(openFileInTiles(TEAM, item.id)).toBe(true);
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(windowFocusOwner).toHaveBeenCalledWith(item);
+      expect(tryOpenKeyInTiles(TEAM, "doc:acme:default/docs/spec.md")).toBe("held");
+      // The guard keeps a copy with an unsaved edit in main, so the tiles open it.
+      useViewerStore.setState({ editingDirtyPaths: { [TEAM]: [item.id] } });
+      expect(openFileInTiles(TEAM, item.id)).toBe(true);
+      expect(tabsOf(cells(), PLAN).active).toBe("doc:acme:default/docs/spec.md");
+    } finally {
+      applyOwnerMap({});
+      useViewerStore.setState({ editingDirtyPaths: {} });
+    }
   });
 });
