@@ -1012,6 +1012,19 @@ describe("a file tab closed with the tiles on", () => {
     expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
   });
 
+  it("leaves a closed tile's tab that is open again elsewhere as it is on ⇧⌘T", () => {
+    seed();
+    const OLD = "doc:acme:default/old.md";
+    client.closed = [{ kind: "tile", tileKey: OLD, tabs: [OLD, NOTES], active: OLD, place: null }];
+    setTilePrivateOverride(OLD, MINE);
+    setTilePrivateOverride(NOTES, MINE);
+    focusIn(BOARD);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), OLD).keys).toEqual([OLD]);
+    expect(tilePrivateOverrideOf(OLD)).toBeNull();
+    expect(tilePrivateOverrideOf(NOTES)).toEqual(MINE);
+  });
+
   it("starts every open of a file not yet open from a clean override", () => {
     // Left behind by a close that forgot nothing, as a close outside the tile keys may.
     seed(TREE, PLAN);

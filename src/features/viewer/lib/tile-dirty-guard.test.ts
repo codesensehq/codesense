@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * Unsaved edits in file tiles: a dirty file's close asks or refuses naming the file, a confirmed
- * close keeps the mark for the close itself to drop once the tab has left, the keep-alive never evicts a dirty body, and a window move reads and
- * hears a tile's dirty state, a cell's tabs included.
+ * close keeps the mark for the close itself to drop once the tab has left, the keep-alive never
+ * evicts a dirty body, and a window move reads and hears a tile's dirty state, a cell's tabs
+ * included.
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
 

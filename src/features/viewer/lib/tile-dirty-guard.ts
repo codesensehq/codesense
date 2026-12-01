@@ -8,8 +8,8 @@
  *   its unsaved dot, ⌘W, Close Others, a verb) asks before the tab leaves its cell. A dirty file
  *   asks through the scope's `ask` ("Discard"); with no asker it refuses, naming the files and
  *   the fix (`confirm`, a verb's `{discard:true}`). The check drops no mark: the close drops it
-  once the tab has left its cell (`tile-terminal-close.ts`, the tile keys), so a close that a
-  later check refuses, or that fails, keeps the dot and the keep-alive.
+ *   once the tab has left its cell (`tile-terminal-close.ts`, the tile keys), so a close that a
+ *   later check refuses, or that fails, keeps the dot and the keep-alive.
  * - The host's keep-alive: a keep predicate, so a dirty file's body is never evicted, even when
  *   its leaf left the shown tree with no close (a rebased group file, a launch read).
  * - A window move: `isTileDirty` and `subscribeTileDirty` say whether a tile, or any tab its cell

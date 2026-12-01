@@ -627,8 +627,10 @@ export function reopenLastClosed(): boolean {
       skipped.push({ op: "forget", entry });
       continue;
     }
-    // What comes back starts clean, however it closed.
-    for (const key of entry.kind === "tab" ? [entry.tab] : entry.tabs) forgetFileTileState(key);
+    // What comes back starts clean, however it closed; a tab open again elsewhere keeps its state.
+    const back =
+      entry.kind === "tab" ? [entry.tab] : tabsOf(reopened.layout.cells, reopened.cell).keys;
+    for (const key of back) forgetFileTileState(key);
     // The ref it puts back: a tab's own, or the tile's it comes back named for.
     const leafId = entry.kind === "tab" ? entry.tab : reopened.cell;
     const op: KitOp = { op: "reopen", entry, leafId };
