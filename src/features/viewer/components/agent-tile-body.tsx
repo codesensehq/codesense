@@ -9,11 +9,13 @@
  * as the agent-open timing reads a focused tile's first drawn frame.
  *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
- * switch. An agent that exited, or one the session list does not know yet, renders nothing.
+ * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
+ * workspace never launches one; one the session list does not know yet renders nothing.
  */
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
@@ -24,12 +26,16 @@ import { tabsOf } from "@/shared/tiling/tile-tabs";
 import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
 
 import { useCliRepoPath } from "../hooks/use-cli-repo-path";
+import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
+import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
+import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
 import { AgentRunOutputBody } from "./agent-result-panel";
+import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
 import { usePermissionStackSlot } from "./permission-card";
 import { TerminalTabBody } from "./workspace-terminal-panels";
 
@@ -100,6 +106,7 @@ export function AgentTileBody({
       <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} context={context} />
     ) : null;
   }
+  if (!tabId && tileTeam) return <EndedAgentTile tileKey={tileKey} teamKey={tileTeam} />;
   if (!tabId || !teamKey || teamKey !== tileTeam) return null;
   return (
     <div
@@ -156,5 +163,38 @@ function HeadlessAgentTileBody({
         run={run}
       />
     </div>
+  );
+}
+
+/** The tile of an agent whose session ended: its placeholder. Nothing while the agent is not an
+ *  ended one (the session list is not read, or does not list it). */
+function EndedAgentTile({ tileKey, teamKey }: { tileKey: string; teamKey: string }) {
+  const handle = handleOfAgentKey(tileKey);
+  const ended = useInboxSessionsStore(
+    useShallow((s) => {
+      const row = handle ? s.sessions?.find((r) => r.handle === handle) : undefined;
+      return row?.state === "exited" ? { name: row.displayName, story: row.story ?? null } : null;
+    }),
+  );
+  const row = useAgentListProjectionStore((s) =>
+    handle ? s.sessions?.find((r) => r.handle === handle) : undefined,
+  );
+  // A story agent's worktree is gone once the loaded worktree list holds none for its story (it
+  // merged). While the list loads, or after its read failed, nothing is claimed and Resume stays.
+  const worktrees = useStoryWorktrees(ended?.story ?? "", false);
+  const rosterRead = useWorktreeRosterStore((s) => s.rows !== null && s.error === null);
+  const isGone = !!ended?.story && rosterRead && worktrees.rows.length === 0;
+  const merged = useMergedFacts(ended?.story ?? "", isGone);
+  if (!ended) return null;
+  const gone = isGone ? { pr: merged.pr } : null;
+  return (
+    <EndedAgentPlaceholder
+      teamKey={teamKey}
+      name={ended.name}
+      storyId={ended.story}
+      row={row}
+      worktreeGone={gone}
+      onRemove={() => closeKeyInTiles(teamKey, tileKey)}
+    />
   );
 }

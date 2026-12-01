@@ -58,6 +58,12 @@ ui_only:
       so the renderer watchdog can detect a frozen webview. Not a user
       action; an MCP mirror would be nonsensical.
 
+  - name: renderer_memory_pressure_state
+    rationale: >-
+      The tile host's read of the renderer watchdog's memory pressure
+      state when it mounts, so it needn't wait for the next edge. Not a
+      user action; an MCP mirror would be nonsensical.
+
   - name: push_viewer_state
     rationale: >-
       The FE push half of the viewer-state subscription — the complement

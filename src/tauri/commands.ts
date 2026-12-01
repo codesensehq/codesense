@@ -69,6 +69,9 @@ export const rendererHeartbeat = (
     rootEmpty,
   });
 
+/** Whether the renderer is in a memory pressure episode, as the watchdog last emitted. */
+export const rendererMemoryPressureState = () => invoke<boolean>("renderer_memory_pressure_state");
+
 // === SS-4c: content-engine wave triggers ===
 
 export type SourceRepoSlug = DomainSourceRepoSlug;

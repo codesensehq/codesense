@@ -50,6 +50,7 @@ import { AgentTileStopHost } from "@/features/viewer/components/agent-tile-parts
 import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktrees";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import {
   TerminalTabBody,
@@ -437,6 +438,8 @@ function ActiveTeamHost({
   const pinKeys = usePinnedEdge((s) => s.pins);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   const overlay = usePinnedEdge((s) => s.open);
+  // Halved while the renderer is under memory pressure; keep predicates still win.
+  const keepAliveCap = useTileKeepAliveCap();
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
   useEffect(() => (teamKey ? feedTileFocus(teamKey) : undefined), [teamKey]);
   const focused = useTileFocus((s) => (teamKey ? focusOfTeam(s.byTeam, teamKey).focused : null));
@@ -506,6 +509,7 @@ function ActiveTeamHost({
                 cellTabs={tabs.cells}
                 onSizesCommit={onSizesCommit}
                 pins={pins}
+                keepAliveCap={keepAliveCap}
                 overlay={overlay}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}

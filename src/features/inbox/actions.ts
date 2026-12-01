@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { toast } from "sonner";
 
+import { openStoryWorkspaceInApp } from "@/features/viewer/lib/story-workspace-app";
 import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { resolveStoryPath, type InboxTeam } from "@/tauri/commands";
 
@@ -23,9 +25,12 @@ export async function goToSession(handle: string): Promise<boolean> {
 }
 
 /** Open story `storyId` where its file opens (its team's story page, else as markdown). The
- *  path comes from the managed story cache, in the active org; a story it can't find says so. */
+ *  path comes from the managed story cache, in the active org; a story it can't find says so.
+ *  With tiles on it opens the story's one workspace instead, and the file only when that
+ *  workspace did not open. */
 export async function openStory(storyId: string): Promise<void> {
   try {
+    if ((await tilesEnabled()) && (await openStoryWorkspaceInApp(storyId))) return;
     const { storyFilePath, team } = await resolveStoryPath(storyId);
     const org = useOrgStore.getState().activeOrgSlug;
     if (!org) throw new Error("no active org");
