@@ -28,10 +28,12 @@ function listedSpecs(report) {
   return specs;
 }
 
-// A spec that draws a terminal, and the import that sets its renderer
-// (tests/e2e-mock/tiles/fixtures/terminal-renderer.ts).
-const DRAWS_TERMINAL = /\.xterm\b|\bopenTerminalInTile\b/;
-const IMPORTS_RENDERER = /\bfrom\s+["']\.\/fixtures\/terminal-renderer["']/;
+// A spec that draws a terminal (an .xterm, openTerminalInTile, or a saved layout's demo-shell
+// leaf), and the import of `test` that sets its renderer
+// (tests/e2e-mock/tiles/fixtures/terminal-renderer.ts). Importing only its helpers isn't enough.
+const DRAWS_TERMINAL = /\.xterm\b|\bopenTerminalInTile\b|\bdemo-shell\b/;
+const IMPORTS_RENDERER =
+  /\bimport\s*\{[^}]*\btest\b[^}]*\}\s*from\s*["']\.\/fixtures\/terminal-renderer["']/;
 
 // A listed spec file's source, by its path in the report (relative to the config's test dir).
 const readFromRoot = (report) => (file) =>
@@ -50,7 +52,7 @@ export function rendererFixtureErrors(report, readSpec = readFromRoot(report)) {
     }
     if (DRAWS_TERMINAL.test(source) && !IMPORTS_RENDERER.test(source))
       errors.push(
-        `${file}: draws a terminal (.xterm or openTerminalInTile) but does not import test from ./fixtures/terminal-renderer, which sets the tile specs' renderer`,
+        `${file}: draws a terminal (.xterm, openTerminalInTile or a demo-shell leaf) but does not import test from ./fixtures/terminal-renderer, which sets the tile specs' renderer`,
       );
   }
   return errors;

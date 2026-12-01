@@ -23,10 +23,11 @@ export const domRendererHost = (browserName: string, platform: string = process.
  */
 export const test = base.extend<{ domRenderer: boolean }>({
   domRenderer: [
-    async ({ page, browserName }, use) => {
+    // On the context, so a second page or a popup draws on the same renderer.
+    async ({ context, browserName }, use) => {
       const dom = domRendererHost(browserName);
       if (dom) {
-        await page.addInitScript(() => {
+        await context.addInitScript(() => {
           window.__CODESENSE_TERMINAL_RENDERER__ = "dom";
         });
       }

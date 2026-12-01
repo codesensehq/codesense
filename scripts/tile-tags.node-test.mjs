@@ -96,16 +96,21 @@ test("a list error (a spec that fails to load) fails", () => {
 test("a spec file that draws a terminal must import the shared renderer fixture", () => {
   const listed = report(both("mounts @p0", ["p0"]));
   const check = (source) => rendererFixtureErrors(listed, () => source);
-  // It adopts the fixture: by .xterm, by openTerminalInTile, and with either quote.
+  // It adopts the fixture: by .xterm, by openTerminalInTile, by a demo-shell leaf, and with
+  // either quote.
   for (const source of [
     'import { expect, test } from "./fixtures/terminal-renderer";\npage.locator(".xterm");\n',
     "import { test } from './fixtures/terminal-renderer';\nopenTerminalInTile(key);\n",
+    'import {\n  domRendererHost,\n  test,\n} from "./fixtures/terminal-renderer";\nconst SHELL = "demo-shell";\n',
   ])
     assert.deepEqual(check(source), [], source);
-  // It draws a terminal on its own test: one error naming the file and the fixture.
+  // It draws a terminal on its own test, even one that takes the fixture's helpers: one error
+  // naming the file and the fixture.
   for (const source of [
     'import { expect, test } from "../../support/quarantine-playwright";\npage.locator(".xterm");\n',
     'import { test } from "@playwright/test";\nawait openTerminalInTile(key);\n',
+    'import { test } from "@playwright/test";\nconst root = leaf("demo-shell");\n',
+    'import { domRendererHost } from "./fixtures/terminal-renderer";\nimport { test } from "@playwright/test";\npage.locator(".xterm");\n',
   ]) {
     const errors = check(source);
     assert.equal(errors.length, 1, source);
