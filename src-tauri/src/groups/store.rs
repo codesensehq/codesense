@@ -849,7 +849,7 @@ fn plan_write(path: &Path, head: &Head, write: &StoreWrite) -> Result<Planned, S
         }
         _ => Cow::Borrowed(Vec::as_slice(&write.ops)),
     };
-    if let Some(why) = Iterator::find_map(<[KitOp]>::iter(&ops), closed_op_problem) {
+    if let Some(why) = Iterator::find_map(&mut <[KitOp]>::iter(&ops), closed_op_problem) {
         return Err(StoreError::InvalidOp(why));
     }
     let stale = StoreError::Conflict {
