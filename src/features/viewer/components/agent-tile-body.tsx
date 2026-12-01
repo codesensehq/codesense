@@ -11,8 +11,8 @@
  * tip above the activity row says the CLI is one ⌘I away.
  *
  * The chat reads its tile's state (`AgentChatStateContext`): ■ Interrupt in Send's place while a
- * turn runs, and "Waiting for you · ‹question›" above the composer while the host's needs-you
- * set holds the agent (`agent-waiting.ts`), whose body the host then keeps mounted. Under 320 px
+ * turn runs, and no Waiting line of its own: the activity row says it. While the host's needs-you
+ * set holds the agent (`agent-waiting.ts`), the host keeps its body mounted. Under 320 px
  * wide the tile takes its narrow form, the agent with its Chat | CLI in the one bar; under 360 px
  * tall its short form, the last three messages and the composer (`useTileSizeClass`).
  *
@@ -47,7 +47,7 @@ import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
-import { useAgentWaiting, useKeepWaitingAgents, waitingLine } from "../lib/agent-waiting";
+import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
@@ -157,12 +157,13 @@ export function AgentTileBody({
   const [focusWithin, setFocusWithin] = useState(false);
   const { short } = useTileSizeClass();
   const waiting = useAgentWaiting(tabId);
-  const waitingText = waiting ? waitingLine(waiting) : null;
   const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
   const lastMessages = short ? SHORT_TILE_MESSAGES : null;
   const chatState = useMemo(
-    () => ({ interrupt, waiting: waitingText, lastMessages }),
-    [interrupt, waitingText, lastMessages],
+    // The activity row above the composer already says "Waiting for you · ‹question›", so the
+    // chat draws no second Waiting line in a tile.
+    () => ({ interrupt, waiting: null, lastMessages }),
+    [interrupt, lastMessages],
   );
   useKeepWaitingAgents();
   const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");

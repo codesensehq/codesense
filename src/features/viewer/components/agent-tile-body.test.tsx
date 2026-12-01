@@ -393,17 +393,17 @@ describe("an agent tile's states", () => {
     expect(stop()).toBeNull();
   });
 
-  it("waiting: the Waiting line with its question, and Send in place of Interrupt; then back to working", () => {
+  it("waiting: Send in place of Interrupt, and no second Waiting line under the activity row; then back to working", () => {
     seed(running, LIVE);
     seen.status["sid-dev"] = "running";
     body();
     expect(stop()).not.toBeNull();
     waitOn([QUESTION]);
-    expect(term().dataset.waiting).toBe("Waiting for you · pins per window or per group?");
+    expect(term().dataset.waiting).toBeUndefined();
     expect(term().parentElement!.dataset.waiting).toBe("true");
     expect(stop()).toBeNull();
     waitOn([]);
-    expect(term().dataset.waiting).toBeUndefined();
+    expect(term().parentElement!.dataset.waiting).toBeUndefined();
     expect(stop()).not.toBeNull();
   });
 
