@@ -4902,7 +4902,7 @@
             sending ||
             !prefsReady ||
             !!s.disabled ||
-            (gifStaged ? !gifStaged.valid() : !$("draft").value.trim());
+            (!gifStaged && !$("draft").value.trim());
           $("fallback").replaceChildren();
           $("fallback").hidden = !s.disabled || !s.role;
           if (s.disabled && s.role)
@@ -6284,35 +6284,24 @@
             cs.unsubscribe?.("ui:gif")?.catch?.(() => {});
           }
         }
-        // Enter in the alt field moves to the message and never sends, so the hint row says so
-        // while it has focus.
-        const COMPOSER_HINT = "Enter to send · Shift+Enter for a new line",
-          ALT_HINT = "Enter to go to your message";
-        const hintAlt = (on) => ($("composer-hint").textContent = on ? ALT_HINT : COMPOSER_HINT);
+        // A pick is described by its title; the stage's ⋯ › Edit description changes that, and
+        // Enter or Esc there goes back to the message.
         function stageGif(pick) {
           unstageGif();
           gifStaged = cs.kit?.chat?.gifStage?.($("draft").closest(".ib-box"), {
             pick,
             onRemove: () => {
               gifStaged = null;
-              hintAlt(false);
               drawComposer();
               $("draft").focus({ preventScroll: true });
             },
-            onChange: drawComposer,
-            onEnter: () => $("draft").focus({ preventScroll: true }),
+            onDone: () => $("draft").focus({ preventScroll: true }),
           });
-          const alt = gifStaged?.root.querySelector(".gs-in");
-          alt?.addEventListener("focus", () => hintAlt(true));
-          alt?.addEventListener("blur", () => hintAlt(false));
           drawComposer();
-          gifStaged?.focusAlt();
         }
-        // A field removed while it has focus fires no blur in every engine, so the hint is reset here.
         function unstageGif() {
           gifStaged?.clear();
           gifStaged = null;
-          hintAlt(false);
         }
         gifPicker = cs.kit?.chat?.gifPicker
           ? cs.kit.chat.gifPicker($("composer"), {
@@ -6324,8 +6313,8 @@
                   .act("openGifSettings")
                   .catch((e) => composerError("Settings didn't open: " + e.message)),
               onStage: stageGif,
-              // A pick moves to its alt text; every other close goes back to the message.
-              onClose: (reason) => reason === "pick" || $("draft").focus({ preventScroll: true }),
+              // Every close, a pick too, goes back to the message.
+              onClose: () => $("draft").focus({ preventScroll: true }),
             })
           : null;
         $("gif").onclick = () => {
