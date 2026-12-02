@@ -713,8 +713,9 @@ pub(crate) fn clear_row_meta(root: &Path) {
 
 /// `path`'s head: kept in `cache` while the stamp in `meta` holds, else read. Stat, read,
 /// re-stat: a read whose stamp moved meanwhile serves this row but isn't kept, and a failed read
-/// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). A file with no
-/// stamp is read every time.
+/// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). Nor is a head
+/// whose mtime is racy (`may_store`): a same-length rewrite within the mtime tick would keep that
+/// stamp, so the stale head would be served. A file with no stamp is read every time.
 fn cached_row_meta(
     cache: &RowMetaCache,
     path: &Path,
@@ -722,6 +723,7 @@ fn cached_row_meta(
     format: super::pipeline_format::PipelineFileFormat,
 ) -> Option<RowMeta> {
     use super::pipeline_scanner::scan_cache::{restamp, stamp_of};
+    use crate::content_engine::mtime_cache::may_store;
     let Some(stamp) = stamp_of(meta) else {
         return read_row_meta(path, format);
     };
@@ -729,7 +731,7 @@ fn cached_row_meta(
         return Some(head);
     }
     let head = read_row_meta(path, format)?;
-    if restamp(path) == Some(stamp) {
+    if restamp(path) == Some(stamp) && may_store(stamp) {
         RowMetaCache::insert(cache, path, stamp, head.clone());
     }
     Some(head)

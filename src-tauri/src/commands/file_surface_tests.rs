@@ -754,3 +754,49 @@ fn moved_stamp_serves_but_not_stored() {
         "a read whose stamp held is kept"
     );
 }
+
+// ----- The racy-clean guard: a head read too close to its mtime isn't kept -----
+
+/// [`DOC_MTIME_MS`] as a time.
+fn doc_mtime() -> std::time::SystemTime {
+    std::time::UNIX_EPOCH + std::time::Duration::from_millis(DOC_MTIME_MS)
+}
+
+#[test]
+fn a_same_tick_rewrite_is_seen_by_the_next_listing() {
+    use crate::content_engine::mtime_cache::clock;
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime());
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!((reads, &row["status"]), (1, &json!("todo")));
+    assert_eq!(RowMetaCache::len(&cache), 0, "served, not kept");
+
+    // A same-length rewrite in the same tick keeps the stamp.
+    std::fs::write(&story, STORY.replace("todo", "done")).unwrap();
+    set_mtime(&story, DOC_MTIME_MS);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("done")),
+        "the next listing reads it again"
+    );
+    assert_eq!(RowMetaCache::len(&cache), 0);
+}
+
+#[test]
+fn an_old_file_is_stored_and_served_warm() {
+    use crate::content_engine::mtime_cache::{clock, RACY_WINDOW};
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime() + RACY_WINDOW + std::time::Duration::from_nanos(1));
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    assert_eq!(counting(|| row_with(&cache, &story).unwrap()).1, 1);
+    assert_eq!(RowMetaCache::len(&cache), 1);
+    assert_eq!(
+        counting(|| row_with(&cache, &story).unwrap()).1,
+        0,
+        "the second listing reads nothing"
+    );
+}
