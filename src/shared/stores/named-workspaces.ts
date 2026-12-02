@@ -22,6 +22,10 @@ export type NamedWorkspaceCreator = "person" | { agentSession: string };
 export interface NamedWorkspaceAgent {
   agentKey: string;
   cwd: string;
+  /** The running session's terminal session id, when the window launched it. */
+  sessionId?: string;
+  /** The running session's CodeSense handle, when an open (the launch sheet or MCP) named it. */
+  handle?: string;
   cliSessionId?: string;
   tileKey?: string;
   launchedHere?: boolean;

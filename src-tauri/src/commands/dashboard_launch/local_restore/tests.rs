@@ -88,6 +88,7 @@ fn bound_manager(state: &DashboardLaunchState, session: &str) {
             display_name: Some("Conductor".into()),
             launched_by: Some("lead".into()),
             story: Some("SW-1".into()),
+            workspace: None,
             role: Some("manager".into()),
             avatar: Some("#ff8800".into()),
             team: None,

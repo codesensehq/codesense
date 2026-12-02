@@ -7256,6 +7256,9 @@ export interface AgentLaunchOpenArgs {
    *  where it was created: this picks where a new one is created, and must match an
    *  existing one. Story launches only. */
   machineId?: string;
+  /** The named workspace (`ws:<slug>`) the agent launches into; its chat room is that
+   *  workspace's. */
+  workspace?: string;
 }
 
 /** The launch's outcome; `invalid`, `alreadyLive` and `busy` carry a plain sentence. */

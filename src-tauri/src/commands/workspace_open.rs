@@ -87,6 +87,9 @@ pub(crate) struct OpenRequest {
     /// The seat worktree a named story session launches into (story targets on This Mac
     /// only). `None` launches it into the story's shared worktree, as always.
     pub seat_worktree: Option<SeatWorktreeParam>,
+    /// The named workspace (`ws:<slug>`) the agent launches into, stamped on its launch meta
+    /// so its chat room is that workspace's.
+    pub workspace: Option<String>,
 }
 
 /// The org and team the open runs in when the request names no team.
@@ -1027,6 +1030,9 @@ async fn open_agent_as(
                 display_name: Some(name.clone()),
                 launched_by,
                 story,
+                workspace: super::workspace_chat::resolve::named_workspace_id(
+                    req.workspace.as_deref(),
+                ),
                 team,
                 role: launch_label(req.role.as_deref()),
                 queue_role: agent.queue_role.clone(),
@@ -1370,6 +1376,8 @@ pub(crate) async fn open_workspace_call_for(
             machine_id,
             max_runtime_ms,
             seat_worktree: params.seat_worktree,
+            // The MCP open names no named workspace yet.
+            workspace: None,
         };
         if non_blank(request.reviews.as_deref()).is_some() && request.target.trim() != "story" {
             return Ok(serde_json::json!(OpenResult::invalid(
@@ -1609,6 +1617,8 @@ pub struct UiLaunchArgs {
     pub org: Option<String>,
     pub worktree: Option<String>,
     pub create_worktree: Option<bool>,
+    /// The named workspace (`ws:<slug>`) the agent launches into.
+    pub workspace: Option<String>,
 }
 
 impl From<UiLaunchArgs> for OpenRequest {
@@ -1637,6 +1647,7 @@ impl From<UiLaunchArgs> for OpenRequest {
             max_runtime_ms: None,
             // Nor a seat worktree: a sheet launch runs in the story's shared worktree.
             seat_worktree: None,
+            workspace: args.workspace,
         }
     }
 }

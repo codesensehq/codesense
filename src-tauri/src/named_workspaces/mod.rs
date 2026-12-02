@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+//! Saved named workspaces: `named-workspaces.json` in the app data folder, one entry per
+//! workspace a person or an agent saved. Local app state, never the context repo, and a file of
+//! its own so the group files' strict head parse is untouched. The window's named-workspaces
+//! slice owns the records; these commands only list, put and delete them, each write atomic
+//! (temp file plus rename) under one lock so two puts never lose each other's entry.
+
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use tauri::Manager;
+
+use crate::commands::async_helpers::await_blocking;
+use crate::shared::json_io::{read_json, write_json_atomic, JsonIoError};
+
+const FILE_NAME: &str = "named-workspaces.json";
+
+/// Serialises each read-modify-write of the file.
+static FILE_LOCK: Mutex<()> = Mutex::new(());
+
+/// Who made a workspace: `"person"`, or `{agentSession}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum CreatedBy {
+    Agent {
+        #[serde(rename = "agentSession")]
+        agent_session: String,
+    },
+    Tag(String),
+}
+
+/// An agent tab a saved workspace relaunches on reopen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedAgent {
+    pub agent_key: String,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub handle: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile_key: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub launched_here: Option<bool>,
+}
+
+/// One saved workspace, as the window's slice sends it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SavedWorkspace {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwd: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub story_id: Option<String>,
+    pub created_at_ms: u64,
+    pub saved_at_ms: u64,
+    pub last_opened_at_ms: u64,
+    pub created_by: CreatedBy,
+    #[serde(default)]
+    pub agents: Vec<SavedAgent>,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+struct File {
+    version: u32,
+    workspaces: Vec<SavedWorkspace>,
+}
+
+fn file_in(dir: &Path) -> PathBuf {
+    dir.join(FILE_NAME)
+}
+
+/// The saved workspaces in `dir`; none when the file is missing.
+pub fn list_in(dir: &Path) -> Result<Vec<SavedWorkspace>, String> {
+    match read_json::<File>(&file_in(dir)) {
+        Ok(file) => Ok(file.workspaces),
+        Err(JsonIoError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => Ok(vec![]),
+        Err(e) => Err(format!("{FILE_NAME}: {e}")),
+    }
+}
+
+/// Puts `record` in `dir`'s file, replacing the entry with its id.
+pub fn put_in(dir: &Path, record: SavedWorkspace) -> Result<(), String> {
+    if !record.id.starts_with("ws:") {
+        return Err(format!("not a named workspace id: {}", record.id));
+    }
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut workspaces = list_in(dir)?;
+    match workspaces.iter_mut().find(|w| w.id == record.id) {
+        Some(slot) => *slot = record,
+        None => workspaces.push(record),
+    }
+    write(dir, workspaces)
+}
+
+/// Deletes the entry with `id` from `dir`'s file; a missing one is no change.
+pub fn delete_in(dir: &Path, id: &str) -> Result<(), String> {
+    let _guard = FILE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut workspaces = list_in(dir)?;
+    let before = workspaces.len();
+    workspaces.retain(|w| w.id != id);
+    if workspaces.len() == before {
+        return Ok(());
+    }
+    write(dir, workspaces)
+}
+
+fn write(dir: &Path, workspaces: Vec<SavedWorkspace>) -> Result<(), String> {
+    let file = File {
+        version: 1,
+        workspaces,
+    };
+    write_json_atomic(&file_in(dir), &file).map_err(|e| format!("{FILE_NAME}: {e}"))
+}
+
+fn data_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> Result<PathBuf, String> {
+    app.path()
+        .app_data_dir()
+        .map_err(|e| format!("failed to resolve app data dir: {e}"))
+}
+
+#[tauri::command]
+pub async fn named_workspaces_list<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> Result<Vec<SavedWorkspace>, String> {
+    let dir = data_dir(&app)?;
+    await_blocking("named_workspaces_list", move || list_in(&dir)).await
+}
+
+#[tauri::command]
+pub async fn named_workspaces_put<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    record: SavedWorkspace,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    await_blocking("named_workspaces_put", move || put_in(&dir, record)).await
+}
+
+#[tauri::command]
+pub async fn named_workspaces_delete<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    id: String,
+) -> Result<(), String> {
+    let dir = data_dir(&app)?;
+    await_blocking("named_workspaces_delete", move || delete_in(&dir, &id)).await
+}
+
+#[cfg(test)]
+mod tests;
