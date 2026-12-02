@@ -124,7 +124,6 @@
   "exports src/features/inbox/hooks/use-terminal-split-inset.ts MIN_INBOX_PX",
   "exports src/features/inbox/lib/chat-core.ts pinFirstSentence",
   "exports src/features/inbox/model.ts colorFor",
-  "exports src/features/inbox/model.ts dayLabel",
   "exports src/features/inbox/model.ts isNewSince",
   "exports src/features/inbox/model.ts isUnreadFor",
   "exports src/features/inbox/model.ts toKeyOf",

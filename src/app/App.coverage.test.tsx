@@ -429,6 +429,8 @@ function setDefaultStoreValues(overrides?: {
     // the active workspace within a team comes from
     // `workspaces[teamKey]` + `activeWorkspace[teamKey]`.
     openedTeams: [],
+    // The right bar's row counts the nav as folded per team.
+    navCollapsed: {},
     stateLoaded: false,
     settings: { terminal: "", editor: "" },
     openFile: vi.fn(),

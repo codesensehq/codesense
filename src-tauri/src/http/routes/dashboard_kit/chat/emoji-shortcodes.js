@@ -25,7 +25,7 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  const rows=h('div',{class:'sc-rows'});
  const foot=h('div',{class:'sc-foot','aria-hidden':'true'},
   h('span',{},kbd('↑'),kbd('↓'),' '+EMOJI_COPY.choose),
-  h('span',{},kbd('↵'),' '+EMOJI_COPY.or+' ',kbd('Tab'),' '+EMOJI_COPY.inserts),
+  h('span',{},kbd('⏎'),' '+EMOJI_COPY.or+' ',kbd('Tab'),' '+EMOJI_COPY.inserts),
   h('span',{},kbd('Esc'),' '+EMOJI_COPY.dismisses));
  const status=h('span',{class:'cs-emoji sc-live',role:'status'});
  root.append(rows,foot);

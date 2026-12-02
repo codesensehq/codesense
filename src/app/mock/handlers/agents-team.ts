@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME, MOCK_USER, TEAM_CONTENT_PATH } from "../fixtures";
-import type { HandlerRegistry } from "../mock-router";
+import { NotMockedError, type HandlerRegistry } from "../mock-router";
 import type { AskUserRequest } from "@/shared/lib/managed-session";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
@@ -306,6 +306,49 @@ const WORKER_HANDLE = workerHandle(WORKERS[0].name);
 const WORKER_ROOM = "story:BUG-142";
 const MANAGER_HANDLE = `${TEAM_CONTENT_PATH}#manager`;
 const MINUTE = 60_000;
+
+/** The team's two story files, as a chat's story sheet reads them. */
+const AGENT_TEAM_STORY_FILES: Readonly<Record<string, string>> = {
+  [`${TEAM_CONTENT_PATH}/stories/BUG-142.md`]: [
+    "# Fix login timeout",
+    "",
+    "Sessions on staging expire after 15 minutes idle, well before the 60 minute TTL.",
+    "",
+    "## Acceptance criteria",
+    "",
+    "1. An idle session survives 60 minutes on staging.",
+    "2. A refresh-token retry recovers a session that hit the expired-token path.",
+    "3. The repro (`pnpm e2e login --idle 900 --env staging`) passes.",
+    "",
+    "## Notes",
+    "",
+    "The retry fix is in review; staging verification waits on the TTL decision.",
+    "",
+  ].join("\n"),
+  [`${TEAM_CONTENT_PATH}/stories/BUG-151.md`]: [
+    "# Missing notifications",
+    "",
+    "Digest notifications stopped on Sep 30.",
+    "",
+    "## Acceptance criteria",
+    "",
+    "1. The digest job sends again for every subscribed person.",
+    "2. A failed send is retried and logged.",
+    "",
+  ].join("\n"),
+};
+
+/** The team world reads its story files; every other path is answered as before. */
+export function agentTeamStoryFileHandlers(prior: HandlerRegistry): HandlerRegistry {
+  return {
+    read_file: (args) => {
+      const text = AGENT_TEAM_STORY_FILES[String(args.path ?? "")];
+      if (text != null) return text;
+      if (prior.read_file) return prior.read_file(args);
+      throw new NotMockedError(`read_file ${String(args.path ?? "")}`);
+    },
+  };
+}
 
 /** The story workspaces the team's agents work in, as persisted viewer state holds them. */
 export const AGENT_TEAM_STORY_WORKSPACES = [

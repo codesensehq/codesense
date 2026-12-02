@@ -110,13 +110,13 @@ The tab's **⋯** menu adds the agent's rows after the tab's own:
 
 ## Over the terminal
 
-Four tools float over the focused terminal tile, so you can look at an agent's work without leaving its terminal. Each one belongs to the tile's active tab. Turn them on with the shortcut or from the tile's **View options** menu.
+These tools float over the focused terminal tile, so you can look at an agent's work without leaving its terminal. Each one belongs to the tile's active tab. Turn them on with the shortcut or from the tile's **View options** menu.
 
 | Shortcut | Tool | What it's for |
 |---|---|---|
 | <kbd>⌘⇧D</kbd> | **Source diff** | Review the worktree's changes: the whole branch or only what's uncommitted, file by file, as a tree or a flat list. It's for reading only. There's no commit, publish or sync here, and nothing you do in it is sent to the agent. Press <kbd>e</kbd> to open the file in the code editor. |
 | <kbd>⌘⇧C</kbd> | **Code editor** | Edit the worktree's files: a file tree, tabs, find and replace, multiple cursors, a change gutter against `HEAD`, <kbd>⌘P</kbd> to open a file and <kbd>⌃G</kbd> to go to a line. A save never overwrites a change that landed underneath you; you get a merge view instead. |
-| <kbd>⌘⇧H</kbd> | **Story summary** | The story's doc over its terminal (on an epic tile, the epic's README). <kbd>⌘⇧U</kbd> expands or collapses it. |
+| <kbd>⌘⇧H</kbd> | **Story in chat** | In a story or epic workspace, every agent's chat pins the story first: its id, title, stage, where it runs and who has it. Click the pin or press <kbd>⌘⇧H</kbd> to read the whole story (on an epic, its README) in the chat's place, refreshed as the file changes, with what changed since you last opened it highlighted. On the agent's CLI, <kbd>⌘⇧H</kbd> flips to the chat with the story open; on a shell tab it opens the story in the viewer. <kbd>⌘⇧U</kbd> (**Open Story in Viewer**) opens it in the viewer from any tab, and a shell tab's caption has the same button. |
 | <kbd>⌘I</kbd> | **Inbox** | This tab's inbox, docked beside its terminal: everything the session sent and received, what was typed into it, and what it holds through a role. Reading here doesn't mark anything read. <kbd>⌘⇧I</kbd> opens your Inbox, for every session, in the right pane. |
 
 Source diff and the code editor work the same on a worktree on a remote machine.
