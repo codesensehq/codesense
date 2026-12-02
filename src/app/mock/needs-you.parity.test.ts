@@ -49,6 +49,9 @@ import {
   type NeedsYouRow,
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
+import { OpenWorkStrip } from "@/features/viewer/components/open-work-strip";
+import { resetStripSlotsForTests } from "@/features/viewer/stores/strip-slots-store";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
 
 /** Each count read the app has had answered. */
@@ -298,6 +301,58 @@ describe("needs-you parity on the 14:02 sample day", () => {
     // Every item a chip shows is one of the set's, and none shows on two stories' chips.
     for (const id of shown) expect(expected(place)).toContain(id);
     expect(new Set(shown).size).toBe(shown.length);
+  });
+
+  it("the open-work strip's needs marks are the set's items about each chip's story", async () => {
+    const place: Place = "team:acme/delivery";
+    resetNeedsYouSetForTests();
+    resetStripSlotsForTests();
+    vi.spyOn(liveHub, "watch").mockImplementation((topic, viewKey, callback) => {
+      if (topic === "needsYou")
+        void (invoke("live_hub_subscribe", { topic, viewKey }) as Promise<HubSnapshot>).then(
+          (snapshot) => callback(snapshot),
+        );
+      return () => {};
+    });
+    const sessions = sampleDayRows();
+    useInboxSessionsStore.setState({ sessions });
+    // The fixture's strip: its numbered stories, and its groups by name.
+    const teamKey = "acme:delivery";
+    const stories = SAMPLE_DAY.strip.filter((chip) => chip.kind === "workspace");
+    const groups = SAMPLE_DAY.strip.filter((chip) => chip.kind === "group" && chip.name !== "CLI");
+    useViewerStore.setState({
+      workspaces: {
+        [teamKey]: stories.map(
+          (chip): Workspace => ({
+            id: `story:${chip.name}`,
+            kind: "story",
+            cwd: `/wt/${chip.name}`,
+            status: "ready",
+            storyId: chip.name,
+          }),
+        ),
+      },
+      customGroupsByTeam: {
+        [teamKey]: groups.map((chip, i) => ({ id: `g${i}`, name: chip.name, workspaceIds: [] })),
+      },
+    });
+    const view = (await invoke("live_hub_subscribe", {
+      topic: "needsYou",
+      viewKey: place,
+    })) as HubSnapshot;
+    const items = view.snapshot as unknown as NeedsYouRow[];
+    render(createElement(OpenWorkStrip, { teamKey }));
+    const marked = () =>
+      [...document.querySelectorAll("[data-strip-chip]")]
+        .filter((el) => el.getAttribute("aria-label")?.endsWith(", needs you"))
+        .map((el) => el.getAttribute("data-strip-chip"));
+    const expectedMarked = stories
+      .filter((chip) => storyNeeds(items, sessions, chip.name).length > 0)
+      .map((chip) => `story:${chip.name}`);
+    // Both of the fixture's numbered stories carry the mark, as their headers' chips do.
+    expect(expectedMarked).toHaveLength(2);
+    await waitFor(() => expect(marked()).toEqual(expectedMarked));
+    for (const chip of groups) expect(screen.getByRole("button", { name: chip.name })).toBeTruthy();
   });
 
   it("tells a merge card from a question by the shared case table", () => {
