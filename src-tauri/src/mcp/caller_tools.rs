@@ -58,7 +58,7 @@ pub(crate) async fn read_messages(
     };
     // The messages are already taken: a picture that can't be shown is a note, never an
     // error.
-    let budget = agent_media::Budget::for_caller(super::remote_authority::in_remote_call(), &value);
+    let budget = agent_media::Budget::for_reader(super::remote_authority::in_remote_call(), &value);
     let images = agent_media::blocks(&agent_media::Host(host), candidates, budget).await;
     agent_media::ok_json_with_images(value, images)
 }

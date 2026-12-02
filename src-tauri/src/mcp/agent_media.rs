@@ -220,7 +220,7 @@ impl Budget {
         }
     }
     /// `remote` when the caller is on another machine, else local.
-    pub(crate) fn for_caller(remote: bool, value: &serde_json::Value) -> Self {
+    pub(crate) fn for_reader(remote: bool, value: &serde_json::Value) -> Self {
         if remote {
             Self::remote(&serde_json::to_string(value).unwrap_or_default())
         } else {
@@ -264,11 +264,17 @@ fn image_wire_len(bytes: usize) -> usize {
 /// The caption before a picture: the provider, the alt cleaned as `text_with_media`
 /// cleans it with `\` and `"` escaped so it stays inside its quotes, and the guard.
 pub(crate) fn caption(message_id: i64, attachment: &Attachment) -> String {
-    let alt = crate::gif::clean_title(&attachment.alt)
-        .replace('[', "(")
-        .replace(']', ")")
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
+    let title = crate::gif::clean_title(&attachment.alt);
+    let mut alt = String::with_capacity(title.len());
+    for ch in title.chars() {
+        match ch {
+            '[' => alt.push('('),
+            ']' => alt.push(')'),
+            '\\' => alt.push_str("\\\\"),
+            '"' => alt.push_str("\\\""),
+            ch => alt.push(ch),
+        }
+    }
     let kind = match attachment.attribution() {
         Some(MediaProvider::Giphy) => "GIF (GIPHY)",
         Some(MediaProvider::Klipy) => "GIF (KLIPY)",
@@ -363,15 +369,15 @@ fn still_source(
         _ => return Err(reason),
     };
     let url = source.still_url(a).ok_or(reason)?;
-    let host = url::Url::parse(&url)
-        .ok()
-        .and_then(|u| u.host_str().map(str::to_string))
-        .ok_or(reason)?;
+    let Ok(parsed) = url.parse::<url::Url>() else {
+        return Err(reason);
+    };
+    let host = parsed.host_str().ok_or(reason)?.to_string();
     for config in switch(source, candidate).1 {
         match config.remote {
             Remote::Off => return Err(Reason::Blocked),
             Remote::Ask => return Err(Reason::Pending),
-            Remote::Auto if !config.allows(&host) => return Err(Reason::Blocked),
+            Remote::Auto if !Config::allows(&config, &host) => return Err(Reason::Blocked),
             Remote::Auto => {}
         }
     }
@@ -413,7 +419,7 @@ pub(crate) async fn show(
     mut candidates: Vec<Candidate>,
     mut budget: Budget,
 ) -> Pictures {
-    if candidates.is_empty() {
+    if Vec::is_empty(&candidates) {
         return Pictures::default();
     }
     candidates.sort_by_key(|c| c.message_id);
@@ -549,7 +555,12 @@ impl ChatShown {
     /// Claim each picture `reader` is to be shown in `workspace` for this read. One an
     /// earlier or concurrent read claimed gets that read's note instead, as does one the
     /// read watermark puts before this read.
-    pub(crate) fn claim(&self, workspace: &str, reader: &str, candidates: &mut [Candidate]) {
+    pub(crate) fn claim_pictures(
+        &self,
+        workspace: &str,
+        reader: &str,
+        candidates: &mut [Candidate],
+    ) {
         let mut readers = self
             .readers
             .lock()
@@ -575,7 +586,12 @@ impl ChatShown {
     }
 
     /// What this read's pictures got.
-    pub(crate) fn settle(&self, workspace: &str, reader: &str, outcomes: &[(i64, Option<Reason>)]) {
+    pub(crate) fn settle_pictures(
+        &self,
+        workspace: &str,
+        reader: &str,
+        outcomes: &[(i64, Option<Reason>)],
+    ) {
         let mut readers = self
             .readers
             .lock()
