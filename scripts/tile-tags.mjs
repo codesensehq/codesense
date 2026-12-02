@@ -5,7 +5,9 @@
 //     --project=tiles-webkit --project=tiles-chromium > list.json
 //   node scripts/tile-tags.mjs list.json
 // @p0 blocks merge, @p1 blocks a release (tiles-release.yml), @nightly runs in nightly.yml.
+// A spec file that draws a terminal also imports its `test` from the shared renderer fixture.
 import fs from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { reportSpecs } from "./lib/playwright-report.mjs";
 
@@ -26,10 +28,41 @@ function listedSpecs(report) {
   return specs;
 }
 
-export function tileTagErrors(report) {
+// A spec that draws a terminal (an .xterm, openTerminalInTile, or a saved layout's demo-shell
+// leaf), and the import of `test` that sets its renderer
+// (tests/e2e-mock/tiles/fixtures/terminal-renderer.ts). Importing only its helpers isn't enough.
+const DRAWS_TERMINAL = /\.xterm\b|\bopenTerminalInTile\b|\bdemo-shell\b/;
+const IMPORTS_RENDERER =
+  /\bimport\s*\{[^}]*\btest\b[^}]*\}\s*from\s*["']\.\/fixtures\/terminal-renderer["']/;
+
+// A listed spec file's source, by its path in the report (relative to the config's test dir).
+const readFromRoot = (report) => (file) =>
+  fs.readFileSync(path.resolve(report.config?.rootDir ?? ".", file), "utf8");
+
+export function rendererFixtureErrors(report, readSpec = readFromRoot(report)) {
+  const errors = [];
+  for (const suite of report.suites ?? []) {
+    const file = suite.file ?? suite.title;
+    let source;
+    try {
+      source = readSpec(file);
+    } catch (error) {
+      errors.push(`${file}: could not read it: ${error.message}`);
+      continue;
+    }
+    if (DRAWS_TERMINAL.test(source) && !IMPORTS_RENDERER.test(source))
+      errors.push(
+        `${file}: draws a terminal (.xterm, openTerminalInTile or a demo-shell leaf) but does not import test from ./fixtures/terminal-renderer, which sets the tile specs' renderer`,
+      );
+  }
+  return errors;
+}
+
+export function tileTagErrors(report, readSpec = readFromRoot(report)) {
   const errors = (report.errors ?? []).map(
     (error) => `could not list the tile specs: ${String(error.message ?? error).split("\n")[0]}`,
   );
+  errors.push(...rendererFixtureErrors(report, readSpec));
   for (const [key, { tags, projects }] of listedSpecs(report)) {
     const gates = GATE_TAGS.filter((tag) => tags.has(tag));
     if (gates.length !== 1)

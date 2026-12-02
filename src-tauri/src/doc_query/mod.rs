@@ -812,6 +812,8 @@ mod tests {
             order: None,
             order_error: None,
             main_doc: None,
+            pending: false,
+            progress: None,
         }
     }
 

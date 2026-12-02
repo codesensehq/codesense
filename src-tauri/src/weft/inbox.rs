@@ -2932,6 +2932,30 @@ pub(crate) fn inbox_set_attachments(
     Ok(())
 }
 
+/// Test fixture: makes `id` a reply to `parent`, whichever is newer. The store only writes
+/// replies to older mail, so a test sets the column directly.
+#[cfg(test)]
+pub(crate) fn inbox_set_reply_for_test(store: &WeftStore, id: i64, parent: i64) {
+    store
+        .conn()
+        .unwrap()
+        .execute(
+            "UPDATE wv_inbox SET in_reply_to=?2 WHERE id=?1",
+            params![id, parent],
+        )
+        .unwrap();
+}
+
+/// Test fixture: deletes message `id` from the store, as nothing in the app does.
+#[cfg(test)]
+pub(crate) fn inbox_delete_for_test(store: &WeftStore, id: i64) {
+    store
+        .conn()
+        .unwrap()
+        .execute("DELETE FROM wv_inbox WHERE id=?1", [id])
+        .unwrap();
+}
+
 /// Every message that carries attachments: its id, creation time (ms) and the stored
 /// attachments JSON, untouched.
 pub(crate) fn inbox_attachments_raw(store: &WeftStore) -> WvWriteResult<Vec<(i64, i64, String)>> {
