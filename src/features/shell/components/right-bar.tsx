@@ -1,0 +1,174 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The right bar's places in the main row, with the tiles flag on: the docked column beside the
+ * tiles, with its handle, and the folded bar's place over the tiles. Neither draws a body: the
+ * tile host draws the shown pin's body in the one body layer, over whichever place is drawn
+ * (`useRightBarDock.slot`), so a body never remounts as the bar opens, closes, resizes or folds.
+ *
+ * The docked bar's open state is `rightPaneOpen` and its width `rightPaneRatio`, both shared with
+ * the flag-off right pane; the 220 px floor and the solver's narrower width are drawn only. The
+ * folded bar writes neither.
+ */
+import { useCallback, useEffect, useState, type RefObject } from "react";
+
+import { useActiveTeamKey } from "@/shared/lib/team-key";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import {
+  BAR_OVERLAY_LINE,
+  setBarFolded,
+  setBarOpen,
+  usePinnedEdge,
+} from "@/features/shell/lib/pinned-edge-store";
+import {
+  barFoldsAt,
+  barRowOf,
+  useBarDocked,
+  useRightBarDock,
+} from "@/features/shell/lib/right-bar-dock";
+import { barWidth, dragBarRatio } from "@/features/shell/lib/right-bar-width";
+import {
+  PaneCollapseDivider,
+  type PaneSize,
+} from "@/features/viewer/components/pane-collapse-divider";
+import type { DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
+import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
+
+/** The handle's spoken width: px and share, and which limit it is at. */
+function barValueText(px: number, pct: number, atMin: boolean, atMax: boolean): string {
+  const limit = atMin ? ", minimum" : atMax ? ", maximum" : "";
+  return `${Math.round(px)} px, ${Math.round(pct)}%${limit}`;
+}
+
+/** The drag pill's width: "220 px · min" at the floor. */
+export function barDragPill(px: number, atMin: boolean, atMax: boolean): string {
+  return `${Math.round(px)} px${atMin ? " · min" : atMax ? " · max" : ""}`;
+}
+
+/** The main row's width, measured for the dock, and the fold it decides. */
+export function useMainRowWidth(mainRow: RefObject<HTMLElement | null>, on: boolean) {
+  useEffect(() => {
+    const row = mainRow.current;
+    if (!on || !row) return;
+    const measure = () => {
+      const width = row.getBoundingClientRect().width;
+      useRightBarDock.setState({ mainRow: width });
+      setBarFolded(barFoldsAt(width));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(row);
+    return () => {
+      observer.disconnect();
+      useRightBarDock.setState({ mainRow: 0 });
+      setBarFolded(false);
+    };
+  }, [mainRow, on]);
+}
+
+/** The bar row as the dock sees it now: the main row less the rail and the nav as if open. */
+function useBarRow(): number {
+  const teamKey = useActiveTeamKey();
+  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
+  const personCollapsed = useViewerStore((s) => s.navCollapsed[teamKey] ?? false);
+  const mainRow = useRightBarDock((s) => s.mainRow);
+  return barRowOf(mainRow, personCollapsed ? 0 : navOpenPx);
+}
+
+/** Registers `el` as the bar body's place while it is drawn. */
+function useSlotRef() {
+  return useCallback((el: HTMLDivElement | null) => {
+    if (el) useRightBarDock.setState({ slot: el });
+    else useRightBarDock.setState((s) => (s.slot?.isConnected ? s : { slot: null }));
+  }, []);
+}
+
+/** The docked bar: its handle and the place its body is drawn, beside the tiles. */
+export function RightBarColumn() {
+  const docked = useBarDocked();
+  const ratio = useViewerStore((s) => s.rightPaneRatio);
+  const solvedPx = useRightBarDock((s) => s.solvedPx);
+  const row = useBarRow();
+  const slotRef = useSlotRef();
+  const [dragRatio, setDragRatio] = useState<number | null>(null);
+  if (!docked || row <= 0) return null;
+
+  const drawn = barWidth(dragRatio ?? ratio, row);
+  // The solver may draw the bar narrower than stored, down to its floor; never wider.
+  const px =
+    dragRatio === null && solvedPx !== null
+      ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx))
+      : drawn.px;
+  const shown = barWidth(px / row, row);
+  const size: PaneSize = {
+    // The drawn width, so at the floor one grow press or a small drag moves the bar.
+    now: shown.ratio * 100,
+    min: shown.min * 100,
+    max: shown.max * 100,
+    step: 2,
+    largeStep: 10,
+    format: (pct) => {
+      const at = barWidth(pct / 100, row);
+      return barValueText(at.px, pct, at.atMin, at.atMax);
+    },
+    fromDrag: (r) => r * 100,
+    onChange: (pct) => useViewerStore.getState().setRightPaneRatio(barWidth(pct / 100, row).ratio),
+  };
+  const resize: Omit<DragResizeOptions, "onTap"> = {
+    getContainerSize: () => row,
+    getStartRatio: () => shown.ratio,
+    getPos: (e) => e.clientX,
+    computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
+      dragBarRatio(startRatio, startPos, currentPos, containerSize),
+    onVisualUpdate: setDragRatio,
+    onCommit: (r) => useViewerStore.getState().setRightPaneRatio(r),
+    onCleanup: () => setDragRatio(null),
+    tapThresholdPx: 3,
+  };
+  const pill = dragRatio === null ? undefined : barDragPill(drawn.px, drawn.atMin, drawn.atMax);
+  return (
+    <>
+      <PaneCollapseDivider
+        edge="right"
+        collapsed={false}
+        onToggle={() => setBarOpen(false)}
+        hotkeyActionId="viewer.toggle-right-pane"
+        paneLabel="the right bar"
+        resize={resize}
+        size={size}
+        coarseHitPx={24}
+        dragHint={pill}
+        data-testid="right-bar-handle"
+      />
+      <div
+        ref={slotRef}
+        data-right-bar=""
+        data-testid="right-bar"
+        aria-hidden="true"
+        className="relative flex-shrink-0"
+        style={{ flex: `0 0 ${px}px` }}
+      />
+    </>
+  );
+}
+
+/** The folded bar's place over the right of the tiles, at its floor, while it is open. */
+export function RightBarOverlaySlot() {
+  const overlay = usePinnedEdge((s) => s.overlay && s.folded && s.open !== null);
+  const slotRef = useSlotRef();
+  if (!overlay) return null;
+  return (
+    <>
+      <div
+        ref={slotRef}
+        data-right-bar="over"
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0"
+        style={{ right: 32, width: PANE_FLOOR_PX }}
+      />
+      <div role="status" aria-live="polite" className="sr-only">
+        {BAR_OVERLAY_LINE}
+      </div>
+    </>
+  );
+}

@@ -50,7 +50,8 @@ const focusedRegion = (page: Page) =>
     if (!active || active === document.body) return "none";
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
     if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
-    if (active.closest('[role="main"]')) return "main";
+    // The tile bodies are drawn in the main row's layer, counted with the tiles.
+    if (active.closest('[role="main"], [data-tile-body-layer]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
     if (active.closest('[role="navigation"][aria-label="Team"]')) return "navigation";
     if (active.closest('[role="banner"]')) return "banner";
@@ -81,12 +82,12 @@ async function openTwoTiles(page: Page) {
   await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(NOTES)]));
   await expect(page.locator(`[data-tile-body="${NOTES}"]`)).toHaveCount(1);
   await expect(
-    page.locator('[data-tile-host-mount] [data-tile-body][data-tile-shown="true"]'),
+    page.locator('[data-tile-body-layer] [data-tile-body][data-tile-shown="true"]'),
   ).toHaveCount(2);
   // The window's default pins are on screen.
-  await expect(page.getByRole("complementary", { name: "Pinned" }).getByRole("button")).toHaveCount(
-    2,
-  );
+  await expect(
+    page.getByRole("complementary", { name: "Pinned" }).getByRole("button", { name: /pinned/ }),
+  ).toHaveCount(2);
 }
 
 test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", async ({ page }) => {
@@ -171,6 +172,7 @@ test("two tiles in the window pass axe, and the page's landmarks are well formed
     violations.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(" | ")}`);
   const tiles = await new AxeBuilder({ page })
     .include("[data-tile-host-mount]")
+    .include("[data-tile-body-layer]")
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
   expect(listed(tiles.violations)).toEqual([]);

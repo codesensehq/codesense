@@ -65,7 +65,7 @@ export function exportFocusedFileTile(teamKey = getActiveTeamKey()): boolean {
 
 /** The cell of the tile frame holding `el`, or null outside the tiles. */
 function cellOfElement(el: Element): string | null {
-  if (!el.closest("[data-tile-host-mount]")) return null;
+  if (!el.closest("[data-tile-host-mount], [data-tile-body-layer]")) return null;
   return el.closest<HTMLElement>("[data-tile-frame]")?.dataset.tileFrame ?? null;
 }
 

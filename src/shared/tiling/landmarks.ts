@@ -7,6 +7,9 @@
  *
  * Stops can nest (the CLI workspace holds the tiles while it hosts them): the stop holding focus
  * is the innermost one, and a stop remembers only focus that no stop inside it holds.
+ *
+ * A stop can have parts drawn outside its element (the tile bodies, drawn in one layer over the
+ * main row): focus in a part counts as focus in the stop.
  */
 import { useEffect, useState } from "react";
 
@@ -26,6 +29,7 @@ export type LandmarkStop = (typeof LANDMARK_ORDER)[number];
 
 const regions = new Map<LandmarkStop, HTMLElement>();
 const lastFocus = new WeakMap<HTMLElement, Element>();
+const parts = new Map<HTMLElement, LandmarkStop>();
 
 /** Registers `el` as `stop` until the returned unregister is called. */
 export function registerLandmark(stop: LandmarkStop, el: HTMLElement): () => void {
@@ -38,6 +42,23 @@ export function registerLandmark(stop: LandmarkStop, el: HTMLElement): () => voi
   return () => {
     el.removeEventListener("focusin", onFocusIn);
     if (regions.get(stop) === el) regions.delete(stop);
+  };
+}
+
+/** Registers `part` as drawn by `stop` until the returned unregister is called. */
+export function registerLandmarkPart(stop: LandmarkStop, part: HTMLElement): () => void {
+  const onFocusIn = (event: FocusEvent) => {
+    const region = regions.get(stop);
+    const target = event.target;
+    if (region && target instanceof Element && innermostOf(target) === region) {
+      lastFocus.set(region, target);
+    }
+  };
+  parts.set(part, stop);
+  part.addEventListener("focusin", onFocusIn);
+  return () => {
+    part.removeEventListener("focusin", onFocusIn);
+    if (parts.get(part) === stop) parts.delete(part);
   };
 }
 
@@ -66,8 +87,18 @@ export function focusLandmark(step: 1 | -1): boolean {
   return false;
 }
 
-/** The innermost shown stop holding `el`, or null. */
+/** The innermost shown stop holding `el`, or null; in a part, the stop that draws it. */
 function innermostOf(el: Element): HTMLElement | null {
+  const inner = innermostRegionOf(el);
+  if (inner) return inner;
+  for (const [part, stop] of parts) {
+    const region = regions.get(stop);
+    if (part.contains(el) && region && isShown(region)) return region;
+  }
+  return null;
+}
+
+function innermostRegionOf(el: Element): HTMLElement | null {
   let inner: HTMLElement | null = null;
   for (const region of regions.values()) {
     if (region.contains(el) && isShown(region) && (!inner || inner.contains(region))) {

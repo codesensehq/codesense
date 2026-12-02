@@ -68,7 +68,7 @@ export function buildNavMenuEntries(): NavMenuEntry[] {
 }
 
 /** The native menu items whose name follows app state, each pushed with the registry's name for
- *  it now: ⌘J's reads "Last-Used Pin's Overlay" with the tiles flag on. */
+ *  it now: ⌘J's reads "Toggle Right Bar" with the tiles flag on. */
 const NAMED_MENU_ITEMS = ["viewer.toggle-right-pane"];
 
 /** Each {@link NAMED_MENU_ITEMS} id's name in the registry, for the native menu. */

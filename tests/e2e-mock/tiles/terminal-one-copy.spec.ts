@@ -95,7 +95,9 @@ const displaysOutsideHost = (page: Page) =>
   page.evaluate(
     () =>
       [...document.querySelectorAll(".xterm")].filter(
-        (el) => !el.closest("[data-tile-host-mount]") && !el.closest("#cs-terminal-parking"),
+        (el) =>
+          !el.closest("[data-tile-host-mount], [data-tile-body-layer]") &&
+          !el.closest("#cs-terminal-parking"),
       ).length,
   );
 

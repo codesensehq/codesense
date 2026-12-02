@@ -211,6 +211,19 @@ describe("Workbench: one right column, one host per team", () => {
     expect(screen.getByTestId(`pane-${A}`)).toBeInTheDocument();
   });
 
+  it("with the tiles flag off, the right pane and its divider are today's and draw no right bar", async () => {
+    const ratio = useViewerStore.getState().rightPaneRatio;
+    await mount();
+    await screen.findByTestId(`pane-${A}`);
+    const column = screen.getByTestId("right-pane-column");
+    expect(column.style.flex).toBe(`0 0 calc(var(--cs-right-pane-ratio, ${ratio}) * 100%)`);
+    expect(screen.getByTestId("scratch-note-width-divider")).toBeInTheDocument();
+    expect(screen.queryByTestId("right-bar")).toBeNull();
+    expect(screen.queryByTestId("right-bar-handle")).toBeNull();
+    expect(document.querySelector("[data-tile-body-layer]")).toBeNull();
+    expect(useViewerStore.getState().rightPaneRatio).toBe(ratio);
+  });
+
   it("with the tiles flag on, the pinned edge takes the right pane's place: no divider, column or pane", async () => {
     tiles.on = true;
     // The tiles world's backend keeps the window's pins, so the edge seeds Inbox and Notes.
@@ -222,5 +235,8 @@ describe("Workbench: one right column, one host per team", () => {
     expect(screen.queryByTestId("right-pane-column")).toBeNull();
     expect(screen.queryByTestId("scratch-note-width-divider")).toBeNull();
     expect(screen.queryByTestId(`pane-${A}`)).toBeNull();
+    // Every tile body is drawn in one layer at the main row.
+    const layer = document.querySelector("[data-tile-body-layer]");
+    expect(layer?.parentElement).toBe(screen.getByTestId("workbench"));
   });
 });

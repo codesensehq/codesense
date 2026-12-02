@@ -24,7 +24,7 @@ export const OTHER_AGENT = fixtureRefs("agent:").find(
   (key) => !key.startsWith("agent:acme:core/"),
 )!;
 
-/** A pin on the edge: its body mounts for the overlay only, and opens over the tiles. */
+/** A pin on the right bar: its body mounts for the bar only, and shows docked beside the tiles. */
 export const PIN_KEY = "notes:scratch";
 
 /** The story pages the workspace-switch row lays out. */
@@ -217,9 +217,9 @@ export const T1_ACTIONS: TileAction[] = [
         .then(() => {}),
   },
   {
-    // The pinned edge's overlay is the host's own rect over the right of the tiles: opening and
-    // collapsing it moves no body, the pin's included.
-    name: "open a pin's overlay and collapse it",
+    // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
+    // own layer, so opening and closing it remounts no body, the pin's included.
+    name: "show a pin in the docked bar and close it",
     adds: [PIN_KEY],
     run: async (host) => {
       await host.call("pin", PIN_KEY);
