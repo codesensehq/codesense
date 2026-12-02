@@ -61,6 +61,7 @@ import { HiddenTabMenuItems } from "./hidden-tab-menu-items";
 import {
   RemoveWorktreeDialog,
   removeWorktreeTargetFor,
+  sameRemoveTarget,
   type RemoveWorktreeTarget,
 } from "./remove-worktree-dialog";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
@@ -1816,6 +1817,17 @@ export function WorkspaceTray({
       groupId={railMenu.id}
     />
   ) : null;
+  // The open dialog follows its worktree's roster row, so a listing that lands after the click
+  // (a branch switched since) updates the branch it names. A row that vanishes keeps the last one.
+  const removeWorkspace = removeTarget
+    ? (workspaces.find((w) => w.id === removeTarget.workspaceId) ??
+      softClosedForTeam?.[removeTarget.workspaceId]?.workspace)
+    : undefined;
+  const liveRemoveTarget = removeWorkspace
+    ? removeWorktreeTargetFor(teamKey, removeWorkspace, worktreeRows)
+    : null;
+  if (removeTarget && liveRemoveTarget && !sameRemoveTarget(removeTarget, liveRemoveTarget))
+    setRemoveTarget(liveRemoveTarget);
   const removeDialog = (
     <RemoveWorktreeDialog target={removeTarget} onClose={() => setRemoveTarget(null)} />
   );
