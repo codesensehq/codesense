@@ -14,7 +14,11 @@ import { useTeamSurfaceStore } from "@/features/viewer/lib/team-surface-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { canonicalItemKey, itemKeyForTab, itemKeyForTile } from "@/shared/windows/item-key";
 import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
-import { resetTileOwnersForTests, TILE_OWNER_GATE } from "@/shared/windows/tile-body-owner";
+import {
+  releaseTileBody,
+  resetTileOwnersForTests,
+  TILE_OWNER_GATE,
+} from "@/shared/windows/tile-body-owner";
 import { applyWindowList, resetWindowListForTests } from "@/shared/windows/window-list";
 import type { PaneListing, WindowRow } from "@/tauri/commands";
 
@@ -159,6 +163,22 @@ describe("main and a satellite that holds a frame tile's tab", () => {
     hold({ [TABS[DASHBOARD]]: "sat-2" });
     expect(counts.renders).toEqual({ [DASHBOARD]: 1 });
     expect(counts.unmounts).toEqual({ [DASHBOARD]: 1 });
+  });
+});
+
+describe("a tile let go before any host mounted it", () => {
+  it("committed elsewhere, then brought back, mounts its body exactly once", async () => {
+    const agent = canonicalItemKey(itemKeyForTile(AGENT, new Map())!);
+    mount("other");
+    act(() => releaseTileBody(AGENT));
+    hold({ [agent]: "sat-2" });
+    mount(AGENT);
+    await screen.findByText("Showing in window 2");
+    counts.reset();
+
+    hold({});
+
+    expect(counts.mounts).toEqual({ [AGENT]: 1 });
   });
 });
 

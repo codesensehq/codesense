@@ -80,6 +80,8 @@ export const TILE_OWNER_GATE: TileOwnerGate = {
 
 /** Unmounts `tile`'s body here while a move carries it away. */
 export function releaseTileBody(tile: string): void {
+  // Read its owner now, so the map's change that names a new owner clears the release.
+  ownerOf(tile);
   released.add(tile);
   tell([tile]);
 }
