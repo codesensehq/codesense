@@ -41,7 +41,7 @@ beforeEach(() => {
     navCollapsed: {},
     persistState: vi.fn(),
   });
-  useRightBarDock.setState({ mainRow: mainRowFor(1030) });
+  useRightBarDock.setState({ mainRow: mainRowFor(1030), navPx: NAV });
 });
 afterEach(() => useRightBarDock.setState(useRightBarDock.getInitialState(), true));
 

@@ -66,7 +66,7 @@ import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 
 import { NoTeamTabHost } from "./no-team-tab-host";
 import { PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
-import { RightBarColumn, RightBarOverlaySlot, useMainRowWidth } from "./right-bar";
+import { RightBarColumn, RightBarOverlaySlot, useBarNavPx, useMainRowWidth } from "./right-bar";
 import { TileHostMount } from "./tile-host-mount";
 import { TeamCrashFallback } from "./root-crash-fallback";
 import { tileZonePriorityCollision } from "./tile-zone-collision";
@@ -196,7 +196,7 @@ export function Workbench() {
   // With the tiles flag on, the right bar docks in the main row: the row's width decides its
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
-  useMainRowWidth(mainRowRef, edgeShown === true);
+  useMainRowWidth(mainRowRef, edgeShown === true, useBarNavPx(shownTeam, isConsole));
   const bodyLayerRef = useCallback((el: HTMLDivElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);

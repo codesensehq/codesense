@@ -6,7 +6,8 @@
  *
  * The **bar row** is the main row less the rail and the nav as if open: the width the tiles and
  * the bar share. The bar's ratio is a share of it, and the bar folds when the row is under 500 px
- * once the nav has folded first.
+ * once the nav has folded first. A view with no tile host to fold the nav (no team, console mode,
+ * the grid) counts the nav as drawn instead, so the bar folds there too.
  */
 import { create } from "zustand";
 
@@ -29,6 +30,10 @@ interface RightBarDockState {
   slot: HTMLElement | null;
   /** The width the solver drew the bar at, when narrower than stored; null draws it as stored. */
   solvedPx: number | null;
+  /** The nav's width as open, or 0 with no nav drawn: what the bar row leaves out. */
+  navPx: number;
+  /** Whether a tile host solves the row, folding the nav before the bar. */
+  hosted: boolean;
 }
 
 export const useRightBarDock = create<RightBarDockState>(() => ({
@@ -36,6 +41,8 @@ export const useRightBarDock = create<RightBarDockState>(() => ({
   layer: null,
   slot: null,
   solvedPx: null,
+  navPx: 0,
+  hosted: false,
 }));
 
 /** The bar row for a main row `mainRow` px wide and a nav that gives `navGives` px. */
@@ -46,9 +53,10 @@ export const barRowOf = (mainRow: number, navGives: number) =>
  *  solved width, so the fold can't feed back into the solver's input. */
 export const storedBarPx = (ratio: number, row: number) => barWidth(ratio, row).px;
 
-/** Whether the bar folds at this main row: its bar row under 500 px with the nav folded first. */
-export const barFoldsAt = (mainRow: number) =>
-  mainRow > 0 && solvePane(barRowOf(mainRow, 0), { size: 0, floor: PANE_FLOOR_PX }).folded;
+/** Whether the bar folds at this main row: its bar row under 500 px, with the nav folded first
+ *  under a tile host (`navKept` 0), or less the `navKept` px the nav keeps with none. */
+export const barFoldsAt = (mainRow: number, navKept = 0) =>
+  mainRow > 0 && solvePane(barRowOf(mainRow, navKept), { size: 0, floor: PANE_FLOOR_PX }).folded;
 
 /** Whether the docked bar shows a pin: open, a pin chosen, and the window wide enough. */
 export function useBarDocked(): boolean {

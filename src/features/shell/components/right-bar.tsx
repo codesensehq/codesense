@@ -11,7 +11,6 @@
  */
 import { useCallback, useEffect, useState, type RefObject } from "react";
 
-import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -45,15 +44,28 @@ export function barDragPill(px: number, atMin: boolean, atMax: boolean): string 
   return `${Math.round(px)} px${atMin ? " · min" : atMax ? " · max" : ""}`;
 }
 
-/** The main row's width, measured for the dock, and the fold it decides. */
-export function useMainRowWidth(mainRow: RefObject<HTMLElement | null>, on: boolean) {
+/** The nav's width as the bar row counts it: as open, or 0 with no team view drawn. */
+export function useBarNavPx(team: string | null, consoleMode: boolean): number {
+  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
+  const personCollapsed = useViewerStore((s) => (team ? (s.navCollapsed[team] ?? false) : true));
+  return consoleMode || personCollapsed ? 0 : navOpenPx;
+}
+
+/** The main row's width, measured for the dock, and the fold it decides: with the nav folded
+ *  first under a tile host, or with the nav as drawn in a view with none. */
+export function useMainRowWidth(
+  mainRow: RefObject<HTMLElement | null>,
+  on: boolean,
+  navPx: number,
+) {
+  const hosted = useRightBarDock((s) => s.hosted);
   useEffect(() => {
     const row = mainRow.current;
     if (!on || !row) return;
     const measure = () => {
       const width = row.getBoundingClientRect().width;
-      useRightBarDock.setState({ mainRow: width });
-      setBarFolded(barFoldsAt(width));
+      useRightBarDock.setState({ mainRow: width, navPx });
+      setBarFolded(barFoldsAt(width, hosted ? 0 : navPx));
     };
     measure();
     const observer = new ResizeObserver(measure);
@@ -63,16 +75,12 @@ export function useMainRowWidth(mainRow: RefObject<HTMLElement | null>, on: bool
       useRightBarDock.setState({ mainRow: 0 });
       setBarFolded(false);
     };
-  }, [mainRow, on]);
+  }, [mainRow, on, navPx, hosted]);
 }
 
 /** The bar row as the dock sees it now: the main row less the rail and the nav as if open. */
 function useBarRow(): number {
-  const teamKey = useActiveTeamKey();
-  const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
-  const personCollapsed = useViewerStore((s) => s.navCollapsed[teamKey] ?? false);
-  const mainRow = useRightBarDock((s) => s.mainRow);
-  return barRowOf(mainRow, personCollapsed ? 0 : navOpenPx);
+  return useRightBarDock((s) => barRowOf(s.mainRow, s.navPx));
 }
 
 /** Registers `el` as the bar body's place while it is drawn. */

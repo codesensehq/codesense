@@ -393,6 +393,12 @@ function useTeamWidthFloor(
       useRightBarDock.setState({ solvedPx: null });
     };
   }, [teamKey]);
+  // The host solves the row, folding the nav before the bar; the grid draws its own widths.
+  useEffect(() => {
+    if (!teamKey || gridDrawn) return;
+    useRightBarDock.setState({ hosted: true });
+    return () => useRightBarDock.setState({ hosted: false });
+  }, [teamKey, gridDrawn]);
   // One per team, so a resize or the fold itself never tells the floor's need again.
   const onNavFold = useCallback(
     (collapse: boolean) => {

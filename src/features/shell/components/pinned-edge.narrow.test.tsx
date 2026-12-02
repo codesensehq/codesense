@@ -5,7 +5,7 @@
  * overlay are drawn only: `rightPaneOpen` and `rightPaneRatio` stay as saved and nothing is
  * persisted.
  */
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, renderHook, screen, within } from "@testing-library/react";
 
 import { render } from "@/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -23,7 +23,7 @@ vi.mock("@/tauri/commands", async (original) => ({
 vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () => {} }));
 
 import { PinnedEdge } from "./pinned-edge";
-import { RightBarColumn, RightBarOverlaySlot } from "./right-bar";
+import { RightBarColumn, RightBarOverlaySlot, useMainRowWidth } from "./right-bar";
 import {
   BAR_FOLD_KEY,
   openLastPinOverlay,
@@ -64,6 +64,29 @@ async function narrow() {
 it("folds when the bar row is under 500 px once the nav has folded: a 532 px main row docks", () => {
   expect(barFoldsAt(531)).toBe(true);
   expect(barFoldsAt(532)).toBe(false);
+});
+
+it("with no tile host to fold the nav, counts the nav as drawn: a 240 px nav folds a 771 px row", () => {
+  expect(barFoldsAt(771, 240)).toBe(true);
+  expect(barFoldsAt(772, 240)).toBe(false);
+});
+
+it("folds the bar in a view with no tile host from the main row and the nav as drawn", () => {
+  const row = document.createElement("div");
+  row.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
+  const ref = { current: row };
+  const { rerender } = renderHook(({ navPx }) => useMainRowWidth(ref, true, navPx), {
+    initialProps: { navPx: 240 },
+  });
+  expect(usePinnedEdge.getState().folded).toBe(true);
+  expect(useRightBarDock.getState()).toMatchObject({ mainRow: 700, navPx: 240 });
+  // A tile host folds the nav first, so the same row docks; so does a view whose nav is folded.
+  act(() => useRightBarDock.setState({ hosted: true }));
+  expect(usePinnedEdge.getState().folded).toBe(false);
+  act(() => useRightBarDock.setState({ hosted: false }));
+  expect(usePinnedEdge.getState().folded).toBe(true);
+  rerender({ navPx: 0 });
+  expect(usePinnedEdge.getState().folded).toBe(false);
 });
 
 describe("folded", () => {

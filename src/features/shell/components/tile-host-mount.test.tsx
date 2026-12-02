@@ -536,6 +536,8 @@ describe("the tile host mount", () => {
     useRightBarDock.setState({ layer, slot });
     usePinnedEdge.setState({ pins: [PINNED] });
     await mount();
+    // The host solves the row, so the workbench folds the bar with the nav folded first.
+    expect(useRightBarDock.getState().hosted).toBe(true);
     const body = () => layer.querySelector<HTMLElement>(`[data-tile-body="${PINNED}"]`);
     expect(body()?.dataset.tileShown).toBe("false");
     const before = body();
