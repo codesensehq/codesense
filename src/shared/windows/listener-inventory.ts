@@ -74,6 +74,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/git-sync/lib/use-context-git-source.ts", event: "CONTEXT_GIT_MOVED_EVENT", scope: "every-window", why: "re-reads a repo's git state" },
   { file: "features/git-sync/lib/use-context-git-source.ts", event: "CONTEXT_REPO_STATUS_CHANGED_EVENT", scope: "every-window", why: "re-reads a repo's git state" },
   { file: "features/git-sync/lib/use-file-redline.ts", event: "CONTEXT_GIT_MOVED_EVENT", scope: "every-window", why: "re-reads a repo's baseline" },
+  { file: "features/git-sync/lib/use-nav-source-counts.ts", event: "CONTEXT_GIT_MOVED_EVENT", scope: "every-window", why: "re-reads an open source menu's counts" },
   { file: "features/inbox/hooks/use-agent-pins.ts", event: "AGENT_PINS_CHANGED_EVENT", scope: "every-window", why: "re-reads pins" },
   { file: "features/inbox/hooks/use-inbox-read.ts", event: "{event}", scope: "every-window", why: "re-reads the inbox, which the title-bar count shows in every window" },
   { file: "features/inbox/hooks/use-session-record.ts", event: "{event}", scope: "every-window", why: "re-reads a session record (live-hub's SESSION_RECORD_EVENTS)" },
