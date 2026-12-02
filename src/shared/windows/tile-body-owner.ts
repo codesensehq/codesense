@@ -21,8 +21,7 @@ import type { TileHostHandle, TileOwnerGate } from "@/shared/tiling/tile-host";
 import { onOwnerMapChange, ownerOfBody, type BodyFacts } from "./owner-map";
 import { tabItemOfTile } from "./tile-tab-item";
 
-let teamsOfRows: { rows: TerminalTabMirrorRow[]; teams: ReadonlyMap<string, string> } | null =
-  null;
+let teamsOfRows: { rows: TerminalTabMirrorRow[]; teams: ReadonlyMap<string, string> } | null = null;
 
 /** The team of each terminal tab's bare id, from the same rows the native mirror holds. */
 function teams(): ReadonlyMap<string, string> {
