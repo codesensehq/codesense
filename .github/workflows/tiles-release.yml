@@ -43,8 +43,33 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+      # The Ubuntu mirror can drop to ~100 kB/s for the ~140 MB of packages the browsers need, which
+      # once took 22 minutes. The .deb files are cached like the browsers, and apt reuses them.
+      - name: Restore the Chromium and WebKit system packages
+        id: apt-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-debs
+          key: apt-ubuntu-24.04-${{ runner.arch }}-${{ steps.playwright.outputs.version }}-chromium-webkit
+      # Each try gets a deadline; apt resumes a partial download on the next one.
       - name: Install the Chromium and WebKit system packages
-        run: pnpm exec playwright install-deps chromium webkit
+        timeout-minutes: 13
+        run: |
+          echo 'APT::Keep-Downloaded-Packages "true"; Acquire::Retries "3";' \
+            | sudo tee /etc/apt/apt.conf.d/90-keep-debs > /dev/null
+          if compgen -G "$HOME/apt-debs/*.deb" > /dev/null; then
+            sudo cp "$HOME"/apt-debs/*.deb /var/cache/apt/archives/
+          fi
+          for try in 1 2 3; do
+            sudo dpkg --configure -a
+            timeout 240 pnpm exec playwright install-deps chromium webkit && break
+            echo "::warning::Playwright system packages try $try failed or stalled"
+            if [ "$try" = 3 ]; then exit 1; fi
+          done
+          mkdir -p "$HOME/apt-debs"
+          if compgen -G "/var/cache/apt/archives/*.deb" > /dev/null; then
+            cp /var/cache/apt/archives/*.deb "$HOME/apt-debs/"
+          fi
       # The browser download from Playwright's CDN can stall mid-file, so each try gets a deadline.
       - name: Install Chromium and WebKit
         if: steps.playwright-cache.outputs.cache-hit != 'true'
