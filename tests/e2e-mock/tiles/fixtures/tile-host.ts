@@ -151,7 +151,7 @@ export async function mountTileHost(
               changes.removed.push(...keyOf(node, record.target)),
             );
           }
-        }).observe(document.querySelector("[data-tile-host]")!, { childList: true, subtree: true });
+        }).observe(document.querySelector("[data-tile-host]")!.closest("main")!, { childList: true, subtree: true });
       });
       return {
         take: () =>

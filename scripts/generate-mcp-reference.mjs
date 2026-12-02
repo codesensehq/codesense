@@ -99,6 +99,8 @@ export const META = {
   move_workspace: { arc: "C", write: true },
   open_terminal_tab: { arc: "C", write: true },
   open_workspace: { arc: "C", write: true, core: true },
+  permission_answer: { arc: "C", write: true },
+  permission_ask_read: { arc: "C", write: false },
   prepare_remote_workspace: { arc: "C", write: true },
   preview_reverse_sync_worktree: { arc: "C", write: false },
   read_terminal_tab: { arc: "C", write: false },
