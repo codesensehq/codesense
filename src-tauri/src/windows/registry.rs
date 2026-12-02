@@ -944,7 +944,6 @@ impl Locked<'_> {
         }
     }
 
-    /// Sets `label`'s rescue state, returning the one it replaces.
     /// The rescue notice for `label`: `Some` to send now, when the window is ready to hear
     /// it; otherwise held on its entry for its `ready`. `None` drops a held one.
     pub fn notice(&mut self, label: &str, notice: Option<RescueReason>) -> Option<RescueReason> {
@@ -956,6 +955,7 @@ impl Locked<'_> {
         None
     }
 
+    /// Sets `label`'s rescue state, returning the one it replaces.
     pub fn set_rescued_on(
         &mut self,
         label: &str,
