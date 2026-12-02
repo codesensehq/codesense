@@ -4,6 +4,7 @@ import { InboxRole } from "./inbox-role";
 import { selectedIndexById } from "@/shared/lib/picker-selection";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Loader2, Send, Square } from "lucide-react";
+import { toast } from "sonner";
 
 import { sendFromInbox, teamFor } from "../actions";
 import {
@@ -14,6 +15,7 @@ import {
   participant,
   replyKeyFor,
   routingHint,
+  sameTeam,
   sendCheck,
   stateLabel,
   type Participant,
@@ -23,6 +25,7 @@ import {
   DraftStore,
   inboxDrafts,
   takeReplyRequest,
+  type DraftGif,
   type InboxDraft,
   useInboxView,
   type ReplyRequest,
@@ -30,6 +33,10 @@ import {
 import type { ConversationMessage } from "../api";
 import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
+import type { HumanMedia } from "@/tauri/commands";
+import { nativeGifAdapter, type GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
+import { stopEscape, useGifCompose } from "@/features/workspace-chat/lib/use-gif-compose";
+import { useEmojiCompose } from "@/features/workspace-chat/lib/use-emoji-compose";
 
 /** A session's line in the mention list: its state, then where it runs when that is known. */
 export function sessionMentionDetail(p: Participant): string {
@@ -56,6 +63,7 @@ export function Composer({
   onSent,
   quick = false,
   compact = false,
+  gifAdapter = nativeGifAdapter,
 }: {
   defaultTo: string | null;
   /** What is selected (a thread key); defaults to `defaultTo`. */
@@ -72,6 +80,9 @@ export function Composer({
   /** A quick composer on a small or short pane: one row, without the route and key hints
    *  (the placeholder names the recipient). A failure still says so under the box. */
   compact?: boolean;
+  /** The GIF picker's `act` and consent for a team (the quick composer's); the native one by
+   *  default. */
+  gifAdapter?: GifAdapterFactory;
 }) {
   const view = useInboxView();
   const { dir, roles } = view;
@@ -87,6 +98,8 @@ export function Composer({
   const draftKey = scope === undefined ? UNSCOPED : scope;
   const [picked, setPicked] = useState<Pick | null>(() => pickOf(drafts.get(draftKey), selection));
   const [text, setText] = useState(() => drafts.get(draftKey)?.text ?? "");
+  // The quick composer's staged GIF, kept with the draft.
+  const [media, setMedia] = useState<DraftGif | null>(() => drafts.get(draftKey)?.media ?? null);
   const [picking, setPicking] = useState(false);
   // The draft whose send is on its way, and the draft whose last send failed (and why; cleared
   // by the next edit or send). Each shows only on its own draft: a thread switched to meanwhile
@@ -115,11 +128,18 @@ export function Composer({
   }, []);
   const [draftScope, setDraftScope] = useState(draftKey);
   if (draftScope !== draftKey) {
-    keepDraft(drafts, draftScope, text, picked && picked.base === draftScope ? picked : null);
+    keepDraft(
+      drafts,
+      draftScope,
+      text,
+      picked && picked.base === draftScope ? picked : null,
+      media,
+    );
     setDraftScope(draftKey);
     const saved = drafts.get(draftKey);
     setText(saved?.text ?? "");
     setPicked(pickOf(saved, selection));
+    setMedia(saved?.media ?? null);
   }
   const sending = sendingFor !== null && sendingFor.scope === draftKey;
   const failedNow = failure !== null && failure.scope === draftKey ? failure : null;
@@ -129,6 +149,18 @@ export function Composer({
     setFailure((f) => (f !== null && f.scope === key ? null : f));
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
+  // The chat's emoji button, in the box before Send; a pick edits the draft as typing does.
+  const emoji = useEmojiCompose({
+    textareaRef: boxRef,
+    onChange: (value) => {
+      setText(value);
+      clearFailure(draftKey);
+      setEmptyNudge(false);
+      if (boxRef.current) grow(boxRef.current);
+    },
+    disabled: sending,
+    className: "ibx-emoji-btn",
+  });
   // The box re-grows from the swapped-in draft's own height.
   useEffect(() => {
     const box = boxRef.current;
@@ -157,12 +189,14 @@ export function Composer({
   // The latest box and pick, for a send that settles after either moved.
   const textRef = useRef(text);
   textRef.current = text;
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
   const currentRef = useRef(current);
   currentRef.current = current;
   // The kept draft follows the box and its recipient.
   useEffect(() => {
-    keepDraft(drafts, draftKey, text, current);
-  }, [drafts, draftKey, text, current]);
+    keepDraft(drafts, draftKey, text, current, media);
+  }, [drafts, draftKey, text, current, media]);
   // A send from a composer that has since gone failed: its text comes back here, into an
   // empty box (never over what is being written now).
   const selectionRef = useRef(selection);
@@ -173,9 +207,10 @@ export function Composer({
     () =>
       drafts.subscribe((key) => {
         const back = drafts.get(key);
-        if (key !== draftKeyRef.current || !back || textRef.current) return;
+        if (key !== draftKeyRef.current || !back || textRef.current || mediaRef.current) return;
         setText(back.text);
         setPicked(pickOf(back, selectionRef.current));
+        setMedia(back.media ?? null);
       }),
     [drafts],
   );
@@ -195,15 +230,37 @@ export function Composer({
   // ■ takes Send's place while a turn runs; Enter still sends what is written.
   const interrupt = quick && !ended ? (agentState?.interrupt ?? null) : null;
   const target = to ? (isRoleKey(to) ? to : `@${labelOf(dir, to)}`) : null;
+  // The quick composer takes one GIF, searched and sent in the recipient's team; a #role queue
+  // takes none.
+  const gifTeam = quick && to && !isRoleKey(to) && !ended ? recipientTeam : null;
+  const gif = useGifCompose<HTMLDivElement>({
+    media,
+    setMedia,
+    gifTeam,
+    gifAdapter,
+    textareaRef: boxRef,
+    room: threadPane,
+    field: ".ibx-box",
+  });
+  useEffect(() => {
+    if (!media) return;
+    if (to && isRoleKey(to)) {
+      setMedia(null);
+      toast("GIFs can't go to a role queue");
+    } else if (recipientTeam && !sameTeam(recipientTeam, media.team)) {
+      // A GIF is sent only under the team its search used.
+      setMedia(null);
+    }
+  }, [media, to, recipientTeam]);
 
   const send = async () => {
     // Nothing to send: the chat says so instead of doing nothing.
-    if (quick && !text.trim() && to && !ended && !sendingRef.current) {
+    if (quick && !text.trim() && !media && to && !ended && !sendingRef.current) {
       setEmptyNudge(true);
       return;
     }
     // A ref, not the `sending` state: two ⌘↵ before a re-render must not both send.
-    if (!to || ended || !text.trim() || sendingRef.current) return;
+    if (!to || ended || (!text.trim() && !media) || sendingRef.current) return;
     sendingRef.current = true;
     const sentScope = draftKey;
     setSendingFor({ scope: sentScope });
@@ -214,6 +271,15 @@ export function Composer({
     let retryable = true;
     const sent = text;
     const sentPick = current;
+    const sentMedia = media;
+    const sentGif: HumanMedia | null = media
+      ? {
+          url: media.url,
+          alt: media.alt.trim() || "GIF",
+          provider: media.provider,
+          providerId: media.id,
+        }
+      : null;
     // Out of the kept drafts while it is on its way: a surface closed and reopened meanwhile
     // must not offer it again. The box keeps it until the send lands.
     drafts.inFlight.set(sentScope, sent);
@@ -229,6 +295,7 @@ export function Composer({
         dir,
         roles,
         inReplyTo: current?.inReplyTo ?? null,
+        media: sentGif,
         // The chat shows the message land at its foot. A role queue's note, or a session whose
         // machine is offline (the message waits), still says where it went.
         quiet: quick && !isRoleKey(to) && check.kind === "ok",
@@ -255,9 +322,9 @@ export function Composer({
       // Not sent: the draft is kept again, as it now stands (or as it was, once closed, handed
       // to a composer showing that thread now).
       if (mounted.current && shownScope.current === sentScope)
-        keepDraft(drafts, sentScope, textRef.current, currentRef.current);
+        keepDraft(drafts, sentScope, textRef.current, currentRef.current, mediaRef.current);
       else if (!drafts.has(sentScope)) {
-        keepDraft(drafts, sentScope, sent, sentPick);
+        keepDraft(drafts, sentScope, sent, sentPick, sentMedia);
         drafts.announce(sentScope);
       }
       return;
@@ -265,11 +332,14 @@ export function Composer({
     // Clear only what was sent: text typed meanwhile (or another thread's draft) stays, and
     // no longer answers the message this send answered, even when the surface has closed.
     const kept = drafts.get(sentScope);
-    if (kept?.text === sent) drafts.delete(sentScope);
+    if (kept?.text === sent && kept.media === (sentMedia ?? undefined)) drafts.delete(sentScope);
     else if (kept?.inReplyTo && kept.inReplyTo === sentPick?.inReplyTo)
       drafts.set(sentScope, { ...kept, inReplyTo: null });
     if (!mounted.current) return;
-    if (shownScope.current === sentScope) setText((t) => (t === sent ? "" : t));
+    if (shownScope.current === sentScope) {
+      setText((t) => (t === sent ? "" : t));
+      setMedia((m) => (m === sentMedia ? null : m));
+    }
     // A reply answers once; the next message in the thread is not another reply to it. Only
     // the pick this send used: a Reply made elsewhere while it was in flight keeps its target.
     setPicked((p) => (p && p === sentPick && p.inReplyTo ? { ...p, inReplyTo: null } : p));
@@ -324,9 +394,14 @@ export function Composer({
 
   return (
     <div
+      ref={gif.formRef}
       className={quick ? (compact ? "ibx-comp quick compact" : "ibx-comp quick") : "ibx-comp"}
       data-testid="ibx-composer"
     >
+      {gifTeam && (
+        <div ref={gif.anchorRef} className="ibx-gif-anchor" onKeyDown={gif.onAnchorKeyDown} />
+      )}
+      {quick && <div ref={emoji.hostRef} className="ibx-emoji-anchor" />}
       {quick ? (
         endedNote
       ) : (
@@ -389,6 +464,17 @@ export function Composer({
           {agentState.waiting}
         </div>
       )}
+      {quick && media && (
+        <div
+          ref={gif.stageHostRef}
+          className="ibx-gif-stage"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            stopEscape(e);
+            boxRef.current?.focus();
+          }}
+        />
+      )}
       <div className="ibx-box">
         <textarea
           ref={boxRef}
@@ -435,6 +521,26 @@ export function Composer({
             }
           }}
         />
+        {gifTeam && (
+          <span className="ibx-tools">
+            <button
+              ref={gif.gifButtonRef}
+              type="button"
+              className="ibx-gif-btn"
+              aria-label={gif.staged ? "Replace GIF" : "Add a GIF"}
+              title={gif.staged ? "Replace GIF" : "Add a GIF"}
+              aria-haspopup="dialog"
+              aria-expanded={gif.pickerOpen}
+              disabled={sending}
+              data-testid="ibx-gif"
+              onClick={gif.toggle}
+              onKeyDown={gif.onButtonKeyDown}
+            >
+              <GifIcon />
+            </button>
+          </span>
+        )}
+        {quick && emoji.button}
         {quick && interrupt ? (
           <button
             type="button"
@@ -506,6 +612,17 @@ export function Composer({
   );
 }
 
+function GifIcon() {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <rect x="2" y="5" width="20" height="14" rx="2.5" />
+      <text x="12" y="15.6" textAnchor="middle">
+        GIF
+      </text>
+    </svg>
+  );
+}
+
 /** An explicit recipient for the selection `base`: a pick from the To list, or a Reply. */
 interface Pick {
   base: string | null;
@@ -514,21 +631,33 @@ interface Pick {
   team?: ConversationMessage["team"] | null;
 }
 
+/** The quick composer's GIF picker opens over the thread above it: a sheet that stops at the
+ *  composer when the thread is short. */
+const threadPane = (root: HTMLElement) => root.parentElement;
+
 /** How long the chat's "write a message first" shows after an Enter on an empty box. */
 const EMPTY_NUDGE_MS = 2000;
 
 /** The kept key of an unscoped composer's one box. */
 const UNSCOPED = "\u0000unscoped";
 
-/** Record `text` (and its explicit recipient) as `key`'s draft; an emptied box leaves none. */
-function keepDraft(drafts: DraftStore, key: string | null, text: string, pick: Pick | null) {
+/** Record `text` (and its explicit recipient and staged GIF) as `key`'s draft; an emptied box
+ *  leaves none. */
+function keepDraft(
+  drafts: DraftStore,
+  key: string | null,
+  text: string,
+  pick: Pick | null,
+  media: DraftGif | null = null,
+) {
   // A text on its way is not a draft: kept, a surface reopened meanwhile would offer it again.
-  if (text && drafts.inFlight.get(key) !== text)
+  if ((text || media) && drafts.inFlight.get(key) !== text)
     drafts.set(key, {
       text,
       to: pick?.to ?? null,
       inReplyTo: pick?.inReplyTo ?? null,
       team: pick?.team,
+      ...(media ? { media } : {}),
     });
   else drafts.delete(key);
 }

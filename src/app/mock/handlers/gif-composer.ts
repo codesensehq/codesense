@@ -54,6 +54,12 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
       };
     },
     workspace_chat_mark_viewed: () => undefined,
+    // The 1:1 chat's send (`host=dm`): recorded with the story chat's, refused the same way.
+    send_inbox_as_human: (args) => {
+      sends.push(args);
+      if (fail) return { status: "invalid", message: GIF_COMPOSER_SEND_ERROR };
+      return { status: "sent", messageId: 100 + sends.length };
+    },
     workspace_chat_send: (args) => {
       sends.push(args);
       if (fail) throw new Error(GIF_COMPOSER_SEND_ERROR);

@@ -64,25 +64,28 @@ test("the GIF button opens the picker over the composer; a pick stages the still
   await picker.screenshot({ path: shot("results") });
   await cells.first().click();
   await expect(picker).toBeHidden();
-  const alt = frame.locator(".gs-in");
-  await expect(alt).toHaveValue("Ship It Dog");
-  await expect(alt).toBeFocused();
-  // Enter in the alt field goes to the message and never sends, and the hint row says so while it has focus.
-  const hint = frame.locator("#composer-hint");
-  await expect(hint).toHaveText("Enter to go to your message");
-  await frame.locator("#draft").focus();
-  await expect(hint).toHaveText("Enter to send · Shift+Enter for a new line");
-  await alt.focus();
-  await expect(hint).toHaveText("Enter to go to your message");
+  // The pick goes back to the message, described by its title; nothing asks for alt text.
+  await expect(frame.locator("#draft")).toBeFocused();
+  await expect(frame.locator(".gs-in")).toHaveCount(0);
+  await expect(frame.locator(".gs-desc")).toHaveText("Ship It Dog");
   await expect(frame.locator(".gs-thumb img")).toHaveAttribute("src", /^data:image\/gif/);
-  await expect(frame.locator(".gs button")).toHaveCount(1);
+  await expect(frame.locator(".gs button:visible")).toHaveCount(2);
   await expect(frame.locator("#send")).toBeEnabled();
   await frame.locator(".ib-comp").screenshot({ path: shot("staged-light") });
   await pane.setTheme({ id: "codesense", scheme: "dark" });
   await frame.locator(".ib-comp").screenshot({ path: shot("staged-dark") });
-  await alt.fill("");
-  await expect(frame.locator("#send")).toBeDisabled();
-  await alt.fill("A dog ships it");
+  // ⋯ › Edit description; Enter saves it and goes back to the message without sending.
+  await frame.getByRole("button", { name: "More for this GIF" }).click();
+  await frame.getByRole("menuitem", { name: "Edit description" }).click();
+  const field = frame.locator(".gs-in");
+  await expect(field).toBeFocused();
+  await field.fill("");
+  await expect(frame.locator("#send")).toBeEnabled();
+  await field.fill("A dog ships it");
+  await field.press("Enter");
+  await expect(frame.locator("#draft")).toBeFocused();
+  await expect(frame.locator(".gs-desc")).toHaveText("A dog ships it");
+  expect((await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb))).toHaveLength(0);
   await frame.locator("#send").click();
   await expect(frame.locator(".gs")).toHaveCount(0);
   const sends = (await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb));

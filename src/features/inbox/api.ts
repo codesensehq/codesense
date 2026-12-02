@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { type SessionListRow } from "@/tauri/commands";
-import type { HumanSendResult, InboxTeam } from "@/tauri/commands";
+import type { HumanMedia, HumanSendResult, InboxTeam } from "@/tauri/commands";
 
 import { fixtureRollup, fixtureSessionInbox, fixtureSessions } from "./fixtures";
 
@@ -110,12 +110,14 @@ export function wireRecipient(to: string): string {
   return `@${to}`;
 }
 
-/** Send as the human to a session, a role queue or yourself, optionally replying to a message. */
+/** Send as the human to a session, a role queue or yourself, optionally replying to a message
+ *  and with one GIF. */
 export function sendAsHuman(
   team: InboxTeam,
   to: string,
   text: string,
   inReplyTo: number | null = null,
+  media: HumanMedia | null = null,
   clientId: string | null = null,
 ): Promise<HumanSendResult> {
   return sendInboxAsHuman(
@@ -128,7 +130,7 @@ export function sendAsHuman(
     null,
     null,
     inReplyTo,
-    null,
+    media,
     clientId,
   );
 }

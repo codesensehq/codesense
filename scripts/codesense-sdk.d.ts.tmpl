@@ -818,12 +818,14 @@ declare namespace CodesenseSdk {
     };
     /** The GIF search popover, appended to `element` and closed until `open()`. It reads the provider with `gifProvider` on each open, asks consent for that provider once (kept in the page's `ui:gif` state), and passes it on every `gifSearch` and `gifPicked`. The Inbox pane is the only page those verbs answer. */
     gifPicker(element: HTMLElement, options: GifPickerOptions): GifPickerHandle;
-    /** The staged GIF with its required alt text, put first in `element` (a composer box, above the text). */
+    /** The staged GIF with its description, put first in `element` (a composer box, above the text). The description is the pick's and never has to be typed; ⋯ edits it or removes the GIF. */
     gifStage(element: HTMLElement, options: GifStageOptions): GifStageHandle;
+    /** The emoji picker (a dialog, "All emoji"), appended to `element` and closed until `open()`: search, skin tone, categories and Recent over the kit's emoji data. The page says what Recent shows, keeps the skin tone and places it. */
+    emojiPicker(element: HTMLElement, options: EmojiPickerOptions): EmojiPickerHandle;
   }
 
   type GifProviderId = "giphy" | "klipy";
-  /** A GIF the person picked: a `gifSearch` candidate with its provider and its alt text (the provider's cleaned title). */
+  /** A GIF the person picked: a `gifSearch` candidate with its provider and its alt text (the provider's cleaned title, else the search term, else `GIF`). */
   interface GifPick {
     provider: GifProviderId;
     id: string;
@@ -862,28 +864,63 @@ declare namespace CodesenseSdk {
   }
   interface GifStageOptions {
     pick: GifPick;
-    /** × or Backspace on the thumbnail removed it. */
+    /** ⋯ › Remove GIF, × or Backspace on the thumbnail removed it. */
     onRemove?(): void;
-    /** Each alt text edit, with whether the alt text is there. */
-    onChange?(valid: boolean): void;
-    /** Enter in the alt field: the page moves to the message. It never sends. */
-    onEnter?(): void;
+    /** Each saved description. */
+    onChange?(alt: string): void;
+    /** An edit of the description ended (Enter, Esc or leaving the field): the page moves to the message. It never sends. */
+    onDone?(): void;
     styles?: boolean;
   }
   interface GifStageHandle {
     readonly root: HTMLElement;
-    /** The alt text, trimmed. */
+    /** The description agents read as alt text, trimmed; never empty (an emptied edit falls back to the pick's, then `GIF`). */
     alt(): string;
-    /** The alt text is there, so the GIF can be sent. */
-    valid(): boolean;
-    /** Focus the alt field with its text selected. */
-    focusAlt(): void;
+    /** Edit the description, as ⋯ › Edit description does: a field with the text selected. */
+    edit(): void;
     /** The send's `media`. */
     media(): { url: string; alt: string; provider: GifProviderId; providerId: string };
     /** Remove it, as × does. */
     remove(): void;
     /** Remove it without `onRemove`, as after a send. */
     clear(): void;
+  }
+
+  /** `0`: no skin tones; `1`: the tone follows the first code point; or the five toned variants, light to dark. */
+  type EmojiToneable = 0 | 1 | string[];
+  interface EmojiPickerOptions {
+    /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read on the first open and kept. A failed read offers Retry. */
+    load(): Promise<unknown>;
+    /** Takes a pick, with the skin tone applied; the picker has closed with `pick`. */
+    onPick?(glyph: string, item: { e: string; name: string; toneable: EmojiToneable }): void;
+    /** What Recent shows, newest first. */
+    recents?(): { e: string; name: string; toneable?: EmojiToneable }[];
+    /** The skin tone, 0 (default) to 5 (dark). */
+    tone?(): number;
+    /** The person chose a skin tone; the page keeps it. */
+    onTone?(tone: number): void;
+    /** What Enter does, for the foot: with `null` the general word, with a glyph that emoji's (`pressed` sets its cell's aria-pressed, `note` the preview's second line). Default: `inserts`. */
+    hint?(glyph: string | null): { key?: string; note?: string; pressed?: boolean } | null | undefined;
+    /** The control that opens the picker, or a read of it: a press on it is not a press outside. */
+    anchor?: HTMLElement | null | (() => HTMLElement | null | undefined);
+    /** Hears each close: `pick`, `escape`, `outside`, `close`, or the reason the page passed to `close()`. */
+    onClose?(reason: string): void;
+    /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
+    styles?: boolean;
+  }
+  interface EmojiPickerHandle {
+    readonly root: HTMLElement;
+    open(): void;
+    close(reason?: string): void;
+    toggle(): void;
+    isOpen(): boolean;
+    /** The grid's column count. */
+    cols(): number;
+    /** Set the column count the page's room allows; an open grid keeps its focus and place. */
+    setColumns(cols: number): void;
+    /** Draw the tone and pressed states again after the page's state changed. */
+    refresh(): void;
+    destroy(): void;
   }
 
   /** The replace chooser's state: the pins it opened on plus the rows arrived on since, the list as last drawn, the current row, what changed, a failed replace. */
