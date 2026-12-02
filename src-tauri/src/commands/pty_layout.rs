@@ -325,9 +325,12 @@ struct RemoteScope {
 
 /// A remote tab's scope for a verb naming `target`. It reaches past `current`
 /// only with tiles on, and only to a workspace in its Machine's own layout
-/// snapshot (`on_machine`) whose team `authorize` accepts for that Machine;
-/// `authorize` is asked nothing otherwise. A target naming no team, or one
-/// `authorize` refuses, stays out of reach, the same as one not on the Machine.
+/// snapshot (`on_machine`), in `current`'s own org and team, whose team
+/// `authorize` accepts for that Machine; `authorize` is asked nothing otherwise.
+/// A personal Machine is authorized for every team, so the same-team rule is
+/// what keeps another team's workspace out. A target naming no team or another
+/// team, or one `authorize` refuses, stays out of reach, the same as one not on
+/// the Machine.
 async fn remote_scope<F, Fut>(
     current: WorkspaceKey,
     target: Option<&WorkspaceKey>,
@@ -341,7 +344,8 @@ where
 {
     let candidate = target
         .filter(|target| tiles_on && **target != current && on_machine.contains(*target))
-        .and_then(|target| workspace_team_key(target).map(|team| (target, team)));
+        .and_then(|target| workspace_team_key(target).map(|team| (target, team)))
+        .filter(|(_, team)| workspace_team_key(&current) == Some(*team));
     let reach = match candidate {
         Some((target, team)) => match authorize(team).await {
             Ok(()) => Some(target.clone()),
@@ -1145,7 +1149,9 @@ pub async fn terminal_place_tab(
 /// `terminal_place_tab` in the session's host: the entry moves, its session and process
 /// with it. A remote tab moves only within its scope there (Hide, back to the strip, or
 /// with tiles on another workspace on its Machine whose team the Machine is authorized
-/// for): never into another Machine's or an unauthorized team's layout.
+/// for): never into another Machine's or an unauthorized team's layout. Placed in a
+/// workspace other than its own, it sends no descriptor: the target's stays as it is,
+/// and a target gone since the scope was read is refused, not created again.
 fn place_tab_in(
     host: &dyn TerminalDomain,
     session: &PtySessionId,
@@ -1156,6 +1162,10 @@ fn place_tab_in(
     descriptor: Option<WorkspaceDescriptor>,
 ) -> Result<(), LayoutError> {
     within_remote_workspace(remote, workspace)?;
+    let descriptor = match remote {
+        Some(scope) if *workspace != scope.current => None,
+        _ => descriptor,
+    };
     host.place_tab(session, workspace, placement, index, descriptor)
 }
 
@@ -1498,9 +1508,12 @@ mod tests {
 
     /// A remote tab is moved or focused within the workspace it is in on its
     /// Machine and, with tiles on, in another workspace there only when that
-    /// workspace is in the Machine's own layout snapshot and the Machine is
-    /// authorized for its team. Every other target is refused alike, so the
-    /// refusal tells no case apart; This Mac's tabs are not limited.
+    /// workspace is in the Machine's own layout snapshot, in the tab's own org
+    /// and team, and the Machine is authorized for that team. A personal
+    /// Machine is authorized for every team, so the same-team rule is what
+    /// keeps another team's or org's workspace out. Every other target is
+    /// refused alike, so the refusal tells no case apart; This Mac's tabs are
+    /// not limited.
     #[test]
     fn a_remote_tab_reaches_only_an_authorized_workspace_on_its_machine() {
         use std::cell::RefCell;
@@ -1509,6 +1522,7 @@ mod tests {
         let core = workspace_key(&team_key("acme", Some("core")), "W");
         let core_story = workspace_key(&team_key("acme", Some("core")), "story");
         let infra = workspace_key(&team_key("acme", Some("infra")), "W");
+        let other_org = workspace_key(&team_key("globex", Some("core")), "W");
         let teamless = WorkspaceKey::new("W");
         // Another Machine's workspace is not in this Machine's snapshot.
         let elsewhere = workspace_key(&team_key("acme", Some("core")), "elsewhere");
@@ -1516,6 +1530,7 @@ mod tests {
             core.clone(),
             core_story.clone(),
             infra.clone(),
+            other_org.clone(),
             teamless.clone(),
         ]
         .into();
@@ -1523,6 +1538,8 @@ mod tests {
 
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let asked = RefCell::new(Vec::<String>::new());
+        // A personal Machine: authorized for every team it is asked about.
+        let admits = std::cell::Cell::new(true);
         let reach = |tiles_on: bool, target: &WorkspaceKey| {
             asked.borrow_mut().clear();
             let scope = runtime.block_on(remote_scope(
@@ -1532,7 +1549,7 @@ mod tests {
                 &on_machine,
                 |team: &str| {
                     asked.borrow_mut().push(team.to_string());
-                    let ok = team == core_team;
+                    let ok = admits.get();
                     async move {
                         if ok {
                             Ok(())
@@ -1550,13 +1567,22 @@ mod tests {
         assert_eq!(reach(true, &core), Ok(()));
         assert_eq!(reach(false, &core), Ok(()));
         assert!(asked.borrow().is_empty());
-        // Another workspace in the Machine's snapshot, its team authorized.
+        // Another workspace of its own team in the Machine's snapshot.
         assert_eq!(reach(true, &core_story), Ok(()));
         assert_eq!(*asked.borrow(), [core_team.clone()]);
-        // The cross-team case: in the snapshot, its team not authorized. The
-        // refusal is the same value as for a workspace not on the Machine.
+        // The cross-team case: in the snapshot, and the personal Machine would
+        // authorize its team, but it is not the tab's own team. The refusal is
+        // the same value as for a workspace not on the Machine.
         assert_eq!(reach(true, &infra), refused(&infra));
-        assert_eq!(*asked.borrow(), [team_key("acme", Some("infra"))]);
+        assert!(asked.borrow().is_empty());
+        // Another org's team of the same name: refused alike.
+        assert_eq!(reach(true, &other_org), refused(&other_org));
+        assert!(asked.borrow().is_empty());
+        // A team-scoped Machine not authorized for the tab's own team.
+        admits.set(false);
+        assert_eq!(reach(true, &core_story), refused(&core_story));
+        assert_eq!(*asked.borrow(), [core_team.clone()]);
+        admits.set(true);
         // Not in the Machine's snapshot (another Machine's): refused unasked.
         assert_eq!(reach(true, &elsewhere), refused(&elsewhere));
         assert!(asked.borrow().is_empty());
@@ -1564,7 +1590,7 @@ mod tests {
         assert_eq!(reach(true, &teamless), refused(&teamless));
         assert!(asked.borrow().is_empty());
         // Flag off: today's rule, every other workspace refused, none asked.
-        for target in [&core_story, &infra, &elsewhere, &teamless] {
+        for target in [&core_story, &infra, &other_org, &elsewhere, &teamless] {
             assert_eq!(reach(false, target), refused(target));
             assert!(asked.borrow().is_empty());
         }
@@ -1692,6 +1718,121 @@ mod tests {
             TerminalDomainEvent::SessionRemoved { session: removed, .. } if *removed == session
         )));
         host.close_tab(&viewer, &session, CloseMode::Kill).unwrap();
+    }
+
+    /// A remote tab placed in another workspace on its Machine leaves that
+    /// workspace's descriptor as it is, and is refused, not recreated, when the
+    /// workspace is gone; only its own workspace takes the descriptor it sends.
+    #[test]
+    fn a_remote_reach_neither_rewrites_nor_recreates_its_target() {
+        use codesense_pty_core::layout::ServerIdentity;
+        use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner};
+        use codesense_pty_core::TerminalHost;
+        use codesense_session_server::testing::{registration, sh_spec, RecordingSink};
+        use std::sync::Arc;
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let host = TerminalHost::new(
+            ServerIdentity::ephemeral("reach-test"),
+            Arc::new(RecordingSink::default()),
+            runtime.handle().clone(),
+        );
+        let id = format!("reach-{}", std::process::id());
+        let session = PtySessionId::new(&id);
+        let home = WorkspaceKey::new("reach-home");
+        let other = WorkspaceKey::new("reach-other");
+        let gone = WorkspaceKey::new("reach-gone");
+        let viewer = ViewerId::new("app");
+        let named = |name: &str| WorkspaceDescriptor {
+            display_name: name.into(),
+            kind: "root".into(),
+            ..WorkspaceDescriptor::default()
+        };
+        let described = |workspace: &WorkspaceKey| {
+            host.layout_snapshot(&viewer, &ClientBootId::new("boot"))
+                .unwrap()
+                .workspaces
+                .get(workspace)
+                .map(|ws| ws.descriptor.display_name.clone())
+        };
+        let open = |id: &str, workspace: &WorkspaceKey, name: &str| {
+            let session = PtySessionId::new(id);
+            host.open_tab(
+                OpenTab {
+                    cwd: None,
+                    viewer: viewer.clone(),
+                    workspace: workspace.clone(),
+                    session: session.clone(),
+                    descriptor: Some(named(name)),
+                    name: None,
+                    role: None,
+                    tags: Default::default(),
+                    placement: Placement::Tab,
+                    index: None,
+                    activate: true,
+                },
+                Box::new(|| {
+                    let pty = runtime
+                        .block_on(LocalPtyRunner.spawn(sh_spec(id, "cat")))
+                        .map_err(String::from)?;
+                    host.register(pty, registration(id, None, false))
+                }),
+            )
+            .unwrap();
+            session
+        };
+        described(&home);
+        open(&id, &home, "home");
+        // Another tab keeps the other workspace open.
+        let keeper = open(&format!("{id}-keeper"), &other, "other");
+
+        let reaching = |target: &WorkspaceKey| RemoteScope {
+            current: home.clone(),
+            reach: Some(target.clone()),
+        };
+        let scope = reaching(&other);
+        place_tab_in(
+            &host,
+            &session,
+            Some(&scope),
+            &other,
+            Placement::Tab,
+            None,
+            Some(named("rewritten")),
+        )
+        .unwrap();
+        assert_eq!(described(&other).as_deref(), Some("other"));
+
+        let scope = reaching(&gone);
+        assert_eq!(
+            place_tab_in(
+                &host,
+                &session,
+                Some(&scope),
+                &gone,
+                Placement::Tab,
+                None,
+                Some(named("recreated")),
+            ),
+            Err(LayoutError::UnknownWorkspace(gone.clone()))
+        );
+        assert_eq!(described(&gone), None);
+
+        // Its own workspace still takes the descriptor it sends.
+        let scope = reaching(&other);
+        place_tab_in(
+            &host,
+            &session,
+            Some(&scope),
+            &home,
+            Placement::Tab,
+            None,
+            Some(named("home, renamed")),
+        )
+        .unwrap();
+        assert_eq!(described(&home).as_deref(), Some("home, renamed"));
+        host.close_tab(&viewer, &session, CloseMode::Kill).unwrap();
+        host.close_tab(&viewer, &keeper, CloseMode::Kill).unwrap();
     }
 
     /// A remote verb reaches a Machine only for a team it is visible to: a
