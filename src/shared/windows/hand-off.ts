@@ -51,7 +51,7 @@ export interface HandOffSide<R = unknown> {
   /** Runs when the hand-off arrives, before the flush. */
   record?(key: ItemKey): R;
   /** Lets the flushed item go: true once it is gone, else why it stays. */
-  letGo(key: ItemKey, recorded: R | undefined): true | AbortReason;
+  letGo(key: ItemKey, recorded: R | undefined, origin?: MoveOrigin): true | AbortReason;
   /** The move aborted after `letGo`: show the item again. */
   takeBack(key: ItemKey, recorded: R | undefined): void;
   /** Answers before the flush: a reason refuses at once, `now` lets go with nothing to flush.
@@ -128,7 +128,7 @@ export function createHandOff<R>(
       }
       // An abort during the flush ends the move: the item stays.
       if (moves.get(moveId) !== move) return;
-      const gone = by.letGo(key, move.recorded);
+      const gone = by.letGo(key, move.recorded, origin);
       if (gone !== true) return answer({ moveId, ok: false, reason: gone });
       move.released = true;
       return answer({ moveId, ok: true }, move);

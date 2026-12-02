@@ -19,6 +19,8 @@ import {
 import { createSliceHolder, type SliceHolder } from "./registry-client";
 import { MAIN_WINDOW_LABEL } from "@/shared/lib/current-window";
 import type { WindowSlice } from "./window-slice";
+import { applyWindowClaimed } from "./window-claimed";
+import { applyWindowShown } from "./window-shown";
 
 const EMPTY_TABS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
@@ -105,7 +107,11 @@ export function onOwnerMapChange(listener: () => void): () => void {
 }
 
 function createMainHolder() {
-  return createSliceHolder((slice: WindowSlice) => applyOwnerMap(slice.owners ?? {}));
+  return createSliceHolder((slice: WindowSlice) => {
+    applyOwnerMap(slice.owners ?? {});
+    applyWindowShown(slice.shown);
+    applyWindowClaimed(slice.claimed);
+  });
 }
 
 let mainHolder = createMainHolder();

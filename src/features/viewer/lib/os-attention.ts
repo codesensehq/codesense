@@ -8,6 +8,7 @@ import { currentWindow } from "@/shared/lib/current-window";
 
 import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { showWindow } from "@/shared/windows/show-window";
 
 /**
  * The OS side of "an agent needs you": the notification, the dock badge, and the
@@ -123,7 +124,7 @@ export const tauriOsAttention: OsAttention = {
     try {
       const win = currentWindow();
       await win.unminimize().catch(() => {});
-      await win.show().catch(() => {});
+      await showWindow().catch(() => {});
       await win.setFocus().catch(() => {});
     } catch {
       // No Tauri window.
