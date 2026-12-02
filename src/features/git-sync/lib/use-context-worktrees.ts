@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
 import { useWindowVisible } from "@/shared/hooks/use-window-focused";
 import type { ContextWorktreeInfo } from "@/tauri/commands";
@@ -60,7 +60,7 @@ export function useContextSourceOptions(
     scope,
     byId: {},
   });
-  const limit = useRef(createLimiter(COUNT_READ_SLOTS)).current;
+  const [limit] = useState(() => createLimiter(COUNT_READ_SLOTS));
 
   useEffect(() => {
     if (open) void useWorktreeRosterStore.getState().reload();
