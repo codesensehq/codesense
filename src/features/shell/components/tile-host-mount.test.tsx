@@ -209,6 +209,7 @@ import {
   useTileFilePanel,
 } from "@/features/viewer/lib/tile-file-panels";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { renderHook } from "@testing-library/react";
 import { TileHostMount } from "./tile-host-mount";
 
@@ -876,6 +877,64 @@ describe("the mount's width floor", () => {
     const id = rail.dataset.tileRail!;
     act(() => rail.click());
     expect(container.querySelector(`[data-tile-rail="${id}"]`)).toBeNull();
+  });
+
+  it("a rail shows its front tab's icon and its tab count, the tab's name its tooltip", async () => {
+    const first = await mount("acme:core");
+    const id = first.container.querySelector<HTMLElement>("[data-tile-rail]")!.dataset.tileRail!;
+    first.unmount();
+    const doc = "doc:acme:core/plan.md";
+    act(() =>
+      useTileCellTabs.getState().update("acme:core", (cells) => {
+        const next = new Map(cells);
+        next.set(id, { keys: ["doc:acme:core/notes.md", doc], active: doc });
+        return next;
+      }),
+    );
+    try {
+      const { container } = await mount("acme:core");
+      const rail = container.querySelector<HTMLElement>(`[data-tile-rail="${id}"]`)!;
+      expect(rail).toHaveAccessibleName("Unfold plan.md");
+      expect(rail.querySelector("[data-tile-rail-count]")?.textContent).toBe("2");
+      expect(rail.textContent).toBe("2");
+    } finally {
+      act(() => useTileCellTabs.setState(useTileCellTabs.getInitialState(), true));
+    }
+  });
+
+  it("a folded rail follows its cell's tabs as they arrive and change, with no remount", async () => {
+    const { container } = await mount("acme:core");
+    const rail = container.querySelector<HTMLElement>("[data-tile-rail]")!;
+    const id = rail.dataset.tileRail!;
+    const setTabs = (keys: string[], active: string) =>
+      act(() =>
+        useTileCellTabs.getState().update("acme:core", (cells) => {
+          const next = new Map(cells);
+          next.set(id, { keys, active });
+          return next;
+        }),
+      );
+    const count = () => rail.querySelector("[data-tile-rail-count]")?.textContent ?? null;
+    try {
+      // The tabs arrive after the fold.
+      setTabs(["doc:acme:core/notes.md", "doc:acme:core/plan.md"], "doc:acme:core/plan.md");
+      expect(container.querySelector(`[data-tile-rail="${id}"]`)).toBe(rail);
+      expect(rail).toHaveAccessibleName("Unfold plan.md");
+      expect(count()).toBe("2");
+      // It gains a tab, and another comes to the front.
+      setTabs(
+        ["doc:acme:core/notes.md", "doc:acme:core/plan.md", "doc:acme:core/todo.md"],
+        "doc:acme:core/todo.md",
+      );
+      expect(rail).toHaveAccessibleName("Unfold todo.md");
+      expect(count()).toBe("3");
+      // It loses all but one: no count.
+      setTabs(["doc:acme:core/notes.md"], "doc:acme:core/notes.md");
+      expect(rail).toHaveAccessibleName("Unfold notes.md");
+      expect(count()).toBeNull();
+    } finally {
+      act(() => useTileCellTabs.setState(useTileCellTabs.getInitialState(), true));
+    }
   });
 
   it("while the team grid is drawn, the host's rail is a spacer and its own comes back when the grid goes", async () => {
