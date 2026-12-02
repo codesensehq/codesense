@@ -10,6 +10,7 @@ import { windowHandOffAck } from "@/tauri/commands";
 import { currentWebviewWindow, isMainWindow } from "@/shared/lib/current-window";
 import { createListenerGroup } from "@/shared/lib/tauri-listeners";
 import { createHandOff, mainTabSide } from "./hand-off";
+import { tileHandOffSide } from "./hand-off-tile";
 import { receiveItemsReturned } from "./items-returned";
 import { listenForOpenInMain } from "./open-in-main";
 import {
@@ -24,7 +25,7 @@ import {
 export function useMainWindowMoves() {
   useEffect(() => {
     if (!isMainWindow()) return;
-    const handOff = createHandOff(mainTabSide(), windowHandOffAck);
+    const handOff = createHandOff(mainTabSide(), windowHandOffAck, tileHandOffSide());
     // A group: a listen that fails to register (no Tauri runtime) is caught when it fails,
     // not at unmount, and one still pending at unmount unlistens when it lands.
     const listeners = createListenerGroup();

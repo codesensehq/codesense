@@ -17,12 +17,14 @@ vi.mock("@tauri-apps/api/event", () => ({ listen: transport.listen }));
 vi.mock("@/features/dashboard/lib/live-hub", () => ({
   liveHub: { snapshot: ui.read, writeUi: ui.write, watch: ui.watch },
 }));
+const NO_TABS: never[] = [];
 vi.mock("@/shared/stores/viewer-store", async () => {
   const { create } = await import("zustand");
   return {
     useViewerStore: create(() => ({})),
     // A viewer field the agent list's own push never listed.
     viewerMirrorFields: () => ({ workspaceTraySeenCoachmark: true }),
+    terminalTabMirrorRows: () => NO_TABS,
     selectFocusedSession: (s: { focused?: Record<string, string> }, teamKey: string) =>
       s.focused?.[teamKey],
   };

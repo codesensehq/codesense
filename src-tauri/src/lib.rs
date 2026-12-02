@@ -692,6 +692,8 @@ pub fn run() {
         .manage(<renderer_watchdog::RendererPressure as Default>::default())
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
+        // The up-front move checks waiting on their owners' answers.
+        .manage(windows::moves::CanMoveChecks::default())
         // Every window and the items satellites hold; created with `main`'s entry.
         .manage(windows::registry::WindowRegistry::with_persist_sink(
             std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
@@ -1563,6 +1565,7 @@ pub fn run() {
             commands::user_shell::set_terminal_shell_override,
             // SW-RT-7b: the host-owned terminal layout and its verbs.
             commands::pty_layout::terminal_layout_snapshot,
+            commands::pty_viewer::terminal_detach_view,
             commands::pty_layout::terminal_activity_snapshot,
             commands::pty_layout::terminal_prepare_shell_activity,
             commands::pty_layout::terminal_launch_activity_line,
@@ -1997,7 +2000,11 @@ pub fn run() {
             windows::commands::window_rekey_team,
             windows::commands::window_team_removed,
             windows::moves::window_move_item,
+            windows::moves::window_bring_item,
+            windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,
+            windows::moves::window_can_move_bodies,
+            windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
             windows::open_in_main::window_team_content_root,
             // The two-window e2e driver's commands, in webdriver builds only.

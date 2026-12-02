@@ -161,6 +161,11 @@ mod list {
             ("pane-x", "window_close_self", true),
             ("pane-x", "window_return_check_ack", true),
             ("pane-x", "window_quit_flush_ack", true),
+            // A satellite moves a tile's body and finds its owner (the live tile move).
+            ("pane-x", "window_can_move_bodies", true),
+            ("pane-x", "window_can_move_check_ack", true),
+            ("pane-x", "window_bring_item", true),
+            ("pane-x", "window_focus_body_owner", true),
         ] {
             assert_eq!(allowed(label, command), expected, "{label} {command}");
         }

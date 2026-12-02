@@ -11,10 +11,7 @@
 //! `tiles` rows of `tests/fixtures/leaf-keys.json` for tile keys.
 
 use super::leaf_id::{leaf_ref_problem, Layer};
-use crate::windows::item_key::ItemKey;
-
-/// The `kind` of a viewer tab's key, as `TAB_ITEM_KIND` in `src/shared/windows/item-key.ts`.
-const TAB_ITEM_KIND: &str = "tab";
+use crate::windows::item_key::{ItemKey, TAB_ITEM_KIND};
 
 /// The key of the tab at `path` in `openTabs[team]`.
 pub fn tab_key(team: &str, path: &str) -> ItemKey {

@@ -19,6 +19,40 @@ pub mod reason {
     pub const OTHER_MACHINE: &str = "other_machine";
     /// The terminal's local server cannot forget a viewer.
     pub const OLD_SERVER: &str = "old_server";
+    /// A terminal tile into a satellite, which does not yet count a terminal it holds.
+    pub const SATELLITE: &str = "terminal_satellite";
+}
+
+/// The text for [`reason::SATELLITE`]: the frontend's `TERMINAL_TILE_SATELLITE_REASON`
+/// (`src/shared/tiling/terminal-tile-window.ts`), word for word.
+pub const SATELLITE_TEXT: &str = "A terminal moves into a tile only in the main window, until terminals move across windows. Move it from the main window.";
+
+#[cfg(test)]
+thread_local! {
+    static SATELLITE_REFUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether a terminal tile is refused into a satellite: always, until `main` counts a
+/// satellite's terminals as held. Tests of the move itself turn it off for their thread with
+/// [`without_satellite_refusal`]; production has no way to.
+pub fn satellite_refused() -> bool {
+    #[cfg(test)]
+    {
+        SATELLITE_REFUSED.get()
+    }
+    #[cfg(not(test))]
+    {
+        true
+    }
+}
+
+/// Runs `f` with the satellite refusal off on this thread.
+#[cfg(test)]
+pub fn without_satellite_refusal<T>(f: impl FnOnce() -> T) -> T {
+    SATELLITE_REFUSED.set(false);
+    let out = f();
+    SATELLITE_REFUSED.set(true);
+    out
 }
 
 /// The text for [`reason::OLD_SERVER`], as the viewer check words it.
@@ -65,6 +99,19 @@ pub fn check(facts: &TerminalFacts) -> Result<(), Refusal> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_satellite_text_is_the_frontend_s() {
+        let ts = include_str!("../../../src/shared/tiling/terminal-tile-window.ts");
+        assert!(ts.contains(&format!("\"{SATELLITE_TEXT}\"")));
+    }
+
+    #[test]
+    fn the_satellite_refusal_is_on_unless_a_test_turns_it_off() {
+        assert!(satellite_refused());
+        assert!(!without_satellite_refusal(satellite_refused));
+        assert!(satellite_refused());
+    }
+
     use super::*;
 
     fn facts(machine: Option<&str>, can_move_terminals: bool) -> TerminalFacts {

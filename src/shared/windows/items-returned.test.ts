@@ -13,6 +13,16 @@ vi.mock("@/tauri/commands", () => ({
   windowFocusOwner: vi.fn().mockResolvedValue("sat-1"),
 }));
 
+const closed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+vi.mock(
+  "@/features/viewer/lib/cli-workspace/transport/terminal-layout-source",
+  async (original) => ({
+    ...(await original<object>()),
+    terminalCloseTab: closed,
+  }),
+);
+
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { logger } from "@/shared/lib/logger";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
@@ -186,6 +196,57 @@ describe("items returned by kind", () => {
       expect(tabs(ORIGIN), reason).toEqual([DOC]);
     }
     expect(notices).not.toHaveBeenCalled();
+  });
+});
+
+describe("tile items", () => {
+  const SHELL = { kind: "tile", team: ORIGIN, id: "tab-7" };
+  const AGENT = { kind: "tile", team: ORIGIN, id: "agent:acme:docs/ada" };
+  const BOARD = { kind: "tile", team: ORIGIN, id: "dashboard:team:acme:docs/board" };
+  const opened = () => vi.spyOn(useViewerStore.getState(), "openFile").mockClear();
+
+  beforeEach(() => {
+    closed.mockClear();
+    useInboxSessionsStore.setState({
+      sessions: [{ handle: "_worker/acme/docs/ada", state: "running", sessionId: "s-ada" }],
+    } as never);
+  });
+
+  it.each(["close", "crash", "move"] as const)(
+    "opens nothing for a tile on %s, applies its seq at once and ends no session",
+    (reason) => {
+      const open = opened();
+      applyReturnedItems({ items: [SHELL, AGENT, BOARD], reason, seqs: [4, 5, 6] });
+      expect(open).not.toHaveBeenCalled();
+      expect(tabs(ORIGIN)).toEqual([]);
+      expect(takeAppliedSeqs()).toEqual([4, 5, 6]);
+      expect(closed).not.toHaveBeenCalled();
+      expect(notices).not.toHaveBeenCalled();
+    },
+  );
+
+  it("opens no file tab for a tab a Bring here moved for a tile, and applies its seq", () => {
+    const open = opened();
+    applyReturnedItems({ items: [KEY], reason: "move", seqs: [8], viaTile: BOARD.id });
+    expect(open).not.toHaveBeenCalled();
+    expect(tabs(ORIGIN)).toEqual([]);
+    expect(takeAppliedSeqs()).toEqual([8]);
+  });
+
+  it("opens a moved tab with no viaTile as a file tab", () => {
+    applyReturnedItems({ items: [KEY], reason: "move", seqs: [8] });
+    expect(tabs(ORIGIN)).toEqual([DOC]);
+  });
+
+  it("ends the sessions of a removed team's terminal tiles, and opens nothing", () => {
+    const open = opened();
+    apply({ items: [SHELL, AGENT, BOARD], reason: "removed_team" });
+    expect(open).not.toHaveBeenCalled();
+    expect(closed.mock.calls).toEqual([
+      ["tab-7", "kill"],
+      ["s-ada", "kill"],
+    ]);
+    expect(notices.mock.calls).toEqual([["Closed 3 items of docs: the team was removed"]]);
   });
 });
 
@@ -374,8 +435,8 @@ describe("outcomes: what an item's seq does", () => {
   });
 
   it("outcome_kind_without_opener_outstanding", () => {
-    const tile = { kind: "tile", team: ORIGIN, id: "t-1" };
-    for (let i = 0; i < 2; i++) applyReturnedItems({ items: [tile], reason: "boot", seqs: [10] });
+    const notes = { kind: "notes", team: ORIGIN, id: "n-1" };
+    for (let i = 0; i < 2; i++) applyReturnedItems({ items: [notes], reason: "boot", seqs: [10] });
     expect(tabs(ORIGIN)).toEqual([]);
     expect(notices).not.toHaveBeenCalled();
     expect(takeAppliedSeqs()).toEqual([]);
