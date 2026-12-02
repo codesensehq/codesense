@@ -561,7 +561,10 @@ pub fn monitor_check_trigger(kind: WindowEventKind, class: Option<Classified>) -
 /// thread, where the getters are direct calls: reads the window's state and the monitors before
 /// taking the registry lock, then classifies and records under it ([`persist::window_moved`]).
 /// Returns how the event was classified.
-pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) -> Classified {
+pub fn window_geometry_event<R: Runtime>(
+    window: &tauri::Window<R>,
+    kind: WindowEventKind,
+) -> Classified {
     let state = WindowState {
         visible: tauri::Window::is_visible(window).unwrap_or(false),
         minimized: tauri::Window::is_minimized(window).unwrap_or(true),
@@ -596,7 +599,35 @@ pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) -> Classifie
     if arm {
         MonitorHost::arm_geometry_flush(&app);
     }
+    if class == Classified::OsRelocation {
+        log::info!(
+            target: "windows",
+            "{} {kind:?} at {}: the OS moved it, main thread {}",
+            tauri::Window::label(window),
+            clock(),
+            super::placement_macos::on_main_thread()
+        );
+    }
     class
+}
+
+/// Info only when the step moves something: most triggers (a drag's moves, each focus)
+/// change nothing, and log at debug.
+fn step_level(changes: &[PlacementChange]) -> log::Level {
+    if <[PlacementChange]>::is_empty(changes) {
+        log::Level::Debug
+    } else {
+        log::Level::Info
+    }
+}
+
+/// The local time to the millisecond, for the monitor step's log lines: a recorded run reads
+/// their order and gaps from it.
+fn clock() -> String {
+    format!(
+        "{}",
+        chrono::DateTime::format(&chrono::Local::now(), "%H:%M:%S%.3f")
+    )
 }
 
 /// Placement's plain copy of tauri's `Monitor`.
@@ -694,14 +725,13 @@ pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> 
 }
 
 /// The only code that moves or sizes a window: position, size, then position again (macOS keeps
-/// the bottom-left origin on a size change), then maximize. Never reads the window back.
-/// Returns the placement to record as the window's home (`placed.record`), for the caller to
-/// store once it holds the registry lock.
+/// the bottom-left origin on a size change), then maximize. Never reads the window back; the
+/// home it records is [`apply_tracked`]'s.
 pub fn apply_placement<R: Runtime>(
     window: &tauri::WebviewWindow<R>,
     placed: &Placed,
     space: CoordSpace,
-) -> Option<Placement> {
+) {
     let label = tauri::WebviewWindow::label(window);
     let (position, size) = native_bounds(placed, space);
     let set_position = |p: &Position| {
@@ -722,11 +752,6 @@ pub fn apply_placement<R: Runtime>(
         if let Err(e) = tauri::WebviewWindow::maximize(window) {
             log::warn!(target: "windows", "{label} not maximized: {e}");
         }
-    }
-    if placed.record {
-        Option::clone(&placed.home)
-    } else {
-        None
     }
 }
 
@@ -866,9 +891,7 @@ impl<R: Runtime> MonitorHost for tauri::AppHandle<R> {
 
     fn apply(&self, label: &str, placed: &Placed) {
         match tauri::Manager::get_webview_window(self, label) {
-            Some(window) => {
-                apply_placement(&window, placed, CoordSpace::native());
-            }
+            Some(window) => apply_placement(&window, placed, CoordSpace::native()),
             None => log::warn!(target: "windows", "{label} not placed: no window"),
         }
     }
@@ -946,18 +969,30 @@ pub fn run_monitor_step(host: &impl MonitorHost, registry: &WindowRegistry, now:
         );
         on_monitors_changed(&windows, &monitors, now)
     };
-    log::info!(
+    log::log!(
         target: "windows",
-        "monitor step: {} monitors, {} changes, main thread {}",
-        monitors.len(),
-        changes.len(),
+        step_level(&changes),
+        "monitor step at {}: {} monitors, {} changes, main thread {}",
+        clock(),
+        <[MonitorInfo]>::len(&monitors),
+        Vec::len(&changes),
         super::placement_macos::on_main_thread()
     );
     for change in changes {
         match change {
             PlacementChange::RevertHome { label, placement } => {
-                let arm =
-                    Locked::revert_home(&mut WindowRegistry::locked(registry), &label, placement);
+                let mut locked = WindowRegistry::locked(registry);
+                let age = Option::map(Locked::previous_home_of(&locked, &label), |(_, at)| {
+                    Instant::saturating_duration_since(&now, at)
+                });
+                let arm = Locked::revert_home(&mut locked, &label, placement);
+                drop(locked);
+                log::info!(
+                    target: "windows",
+                    "{label} at {}: home reverted, previous home {} ms old",
+                    clock(),
+                    Option::map_or(age, 0, |age| Duration::as_millis(&age))
+                );
                 if arm {
                     MonitorHost::arm_geometry_flush(host);
                 }
@@ -1004,6 +1039,12 @@ pub fn register_screen_observer(
 pub fn observe_screens<R: Runtime>(host: &impl ObserverHost, app: &tauri::AppHandle<R>) {
     let app = tauri::AppHandle::clone(app);
     let run: ScreenBlock = Box::new(move || {
+        log::info!(
+            target: "windows",
+            "screen parameters changed at {}, main thread {}",
+            clock(),
+            super::placement_macos::on_main_thread()
+        );
         let registry = tauri::Manager::state::<WindowRegistry>(&app);
         run_monitor_step(&app, &registry, Instant::now());
     });
@@ -1070,6 +1111,59 @@ pub(crate) mod fixtures {
             maximized,
             extras: Extras::default(),
         }
+    }
+
+    pub const SHOWN: WindowState = WindowState {
+        visible: true,
+        minimized: false,
+        fullscreen: false,
+    };
+
+    /// A home on `b`.
+    pub fn on_b() -> Placement {
+        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
+    }
+
+    /// A home on `a`, `x` points in.
+    pub fn on_a(x: f64) -> Placement {
+        saved(&a(), x, 20.0, 800.0, 600.0, false)
+    }
+
+    /// "LG", left of `a`.
+    pub fn c() -> MonitorInfo {
+        monitor(
+            Some("LG"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        )
+    }
+
+    /// `b` at a new resolution: its name and origin, a new size.
+    pub fn b_resized() -> MonitorInfo {
+        monitor(
+            Some("DELL"),
+            (1440, 0),
+            (2560, 1440),
+            ((1440, 0), (2560, 1440)),
+            1.0,
+        )
+    }
+
+    /// A second "DELL", left of `a`: `b`'s name on another monitor.
+    pub fn b_twin() -> MonitorInfo {
+        monitor(
+            Some("DELL"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        )
+    }
+
+    pub fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
     }
 }
 
@@ -1437,11 +1531,7 @@ pub(crate) mod fake_host {
     use std::cell::RefCell;
     use std::collections::BTreeMap;
 
-    pub const SHOWN: WindowState = WindowState {
-        visible: true,
-        minimized: false,
-        fullscreen: false,
-    };
+    use super::fixtures::SHOWN;
 
     #[derive(Debug, Clone, PartialEq)]
     pub enum Effect {
@@ -1540,10 +1630,6 @@ mod live {
     use super::fixtures::*;
     use super::*;
 
-    fn on_b() -> Placement {
-        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
-    }
-
     /// `main` and `sat-1`, both at home on `b`.
     fn at_home(reg: &WindowRegistry, host: &FakeMonitorHost<'_>) {
         reg.add_satellite(host, "sat-1").unwrap();
@@ -1571,25 +1657,6 @@ mod live {
         assert_eq!(Locked::placement_of(&reg.locked(), "sat-1"), Some(on_b()));
     }
 
-    fn on_a(x: f64) -> Placement {
-        saved(&a(), x, 20.0, 800.0, 600.0, false)
-    }
-
-    /// "LG", left of `a`.
-    fn c() -> MonitorInfo {
-        monitor(
-            Some("LG"),
-            (-1920, 0),
-            (1920, 1080),
-            ((-1920, 0), (1920, 1080)),
-            1.0,
-        )
-    }
-
-    fn ms(n: u64) -> Duration {
-        Duration::from_millis(n)
-    }
-
     /// `sat-1` alone, at home on `b`; `main` has no home.
     fn sat_at_home<'r>(reg: &'r WindowRegistry, monitors: &[MonitorInfo]) -> FakeMonitorHost<'r> {
         let host = FakeMonitorHost::new(reg, monitors);
@@ -1599,8 +1666,8 @@ mod live {
         host
     }
 
-    /// The hook's branch for a geometry event that reports `read`, then the step when the
-    /// trigger says so.
+    /// The hook's branch for a geometry event that reports `read` (maximized when `read` is),
+    /// then the step when the trigger says so.
     fn event(
         host: &FakeMonitorHost<'_>,
         reg: &WindowRegistry,
@@ -1611,7 +1678,7 @@ mod live {
         let monitors = MonitorHost::monitors(host);
         let seen = persist::Seen {
             state: MonitorHost::window_state(host, "sat-1"),
-            maximized: false,
+            maximized: read.maximized,
             monitors: &monitors,
             read: Some(read),
         };
@@ -1715,21 +1782,7 @@ mod live {
 
     #[test]
     fn a_new_resolution_or_the_other_twin_rescues_with_home_kept() {
-        let resized = monitor(
-            Some("DELL"),
-            (1440, 0),
-            (2560, 1440),
-            ((1440, 0), (2560, 1440)),
-            1.0,
-        );
-        let twin = monitor(
-            Some("DELL"),
-            (-1920, 0),
-            (1920, 1080),
-            ((-1920, 0), (1920, 1080)),
-            1.0,
-        );
-        for other in [resized, twin] {
+        for other in [b_resized(), b_twin()] {
             let reg = WindowRegistry::new();
             let host = sat_at_home(&reg, &[a(), MonitorInfo::clone(&other)]);
             run_monitor_step(&host, &reg, Instant::now());
@@ -1955,6 +2008,57 @@ mod live {
     }
 
     #[test]
+    fn a_rescued_window_the_person_maximizes_stays_put_with_one_notice() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), b()]);
+        reg.ready(&host, "sat-1").unwrap();
+        let t0 = Instant::now();
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(rescued_on(&reg), on(&a()));
+        let mut zoomed = saved(&a(), 0.0, 25.0, 1440.0, 875.0, false);
+        zoomed.maximized = true;
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Resized,
+            Placement::clone(&zoomed),
+            t0 + ms(2000),
+        );
+        assert_eq!(class, Classified::Person { maximized: true });
+        assert_eq!(
+            home(&reg),
+            Some(Placement::clone(&zoomed)),
+            "its home is on the rescue monitor"
+        );
+        assert_eq!(rescued_on(&reg), None);
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Resized,
+            Placement::clone(&zoomed),
+            t0 + ms(2100),
+        );
+        assert_eq!(
+            class,
+            Classified::Person { maximized: true },
+            "not the OS's"
+        );
+        focused(&host, &reg, t0 + ms(2200));
+        let effects = std::mem::take(&mut *host.effects.borrow_mut());
+        let applies = effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Applied(..)))
+            .count();
+        let notices = effects
+            .iter()
+            .filter(|e| matches!(e, Effect::Rescued(..)))
+            .count();
+        assert_eq!((applies, notices), (1, 1), "{effects:?}");
+        assert_eq!(home(&reg), Some(zoomed));
+    }
+
+    #[test]
     fn a_move_and_a_scale_change_before_the_notification_keep_the_first_home() {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a(), b()]);
@@ -2097,12 +2201,6 @@ mod step {
     use super::fixtures::*;
     use super::*;
 
-    const SHOWN: WindowState = WindowState {
-        visible: true,
-        minimized: false,
-        fullscreen: false,
-    };
-
     fn window(home: Option<Placement>, rescued_on: Option<RescuedOn>) -> StepWindow {
         StepWindow {
             label: "sat-1".to_owned(),
@@ -2113,8 +2211,23 @@ mod step {
         }
     }
 
-    fn on_b() -> Placement {
-        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
+    #[test]
+    fn the_step_logs_at_info_only_when_it_changes_something() {
+        assert_eq!(step_level(&[]), log::Level::Debug);
+        let changes = on_monitors_changed(&[window(Some(on_b()), None)], &[a()], Instant::now());
+        assert_eq!(step_level(&changes), log::Level::Info);
+    }
+
+    #[test]
+    fn the_log_clock_reads_to_the_millisecond() {
+        let clock = clock();
+        let digits = |r: std::ops::Range<usize>| clock[r].bytes().all(|b| b.is_ascii_digit());
+        assert_eq!(clock.len(), 12, "{clock}");
+        assert!(
+            digits(0..2) && digits(3..5) && digits(6..8) && digits(9..12),
+            "{clock}"
+        );
+        assert_eq!((&clock[2..3], &clock[5..6], &clock[8..9]), (":", ":", "."));
     }
 
     #[test]
@@ -2195,22 +2308,15 @@ mod step {
 
     #[test]
     fn a_name_only_match_is_a_rescue_on_that_monitor() {
-        let resized = monitor(
-            Some("DELL"),
-            (1440, 0),
-            (2560, 1440),
-            ((1440, 0), (2560, 1440)),
-            1.0,
-        );
         let changes = on_monitors_changed(
             &[window(Some(on_b()), None)],
-            &[a(), resized.clone()],
+            &[a(), b_resized()],
             Instant::now(),
         );
         let [PlacementChange::Rescue { placed, .. }] = changes.as_slice() else {
             panic!("{changes:?}")
         };
-        assert_eq!(placed.monitor, Some(resized));
+        assert_eq!(placed.monitor, Some(b_resized()));
         assert_eq!(placed.home, Some(on_b()));
     }
 
@@ -2339,10 +2445,6 @@ mod notice {
     use std::sync::{Arc, Mutex};
     use tauri::Listener;
 
-    fn on_b() -> Placement {
-        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
-    }
-
     /// `sat-1`, ready and at home on `b`.
     fn ready_at_home<'r>(reg: &'r WindowRegistry, monitors: &[MonitorInfo]) -> FakeMonitorHost<'r> {
         let host = FakeMonitorHost::new(reg, monitors);
@@ -2365,20 +2467,10 @@ mod notice {
         vec![("sat-1".to_owned(), RescueReason::DisplayGone)]
     }
 
-    fn ms(n: u64) -> Duration {
-        Duration::from_millis(n)
-    }
-
     #[test]
     fn a_rescue_tells_the_window_once_and_a_re_rescue_or_return_says_nothing() {
         let reg = WindowRegistry::new();
-        let c = monitor(
-            Some("LG"),
-            (-1920, 0),
-            (1920, 1080),
-            ((-1920, 0), (1920, 1080)),
-            1.0,
-        );
+        let c = c();
         let host = ready_at_home(&reg, &[a(), MonitorInfo::clone(&c)]);
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
@@ -2397,14 +2489,7 @@ mod notice {
     #[test]
     fn a_name_only_rescue_says_nothing() {
         let reg = WindowRegistry::new();
-        let resized = monitor(
-            Some("DELL"),
-            (1440, 0),
-            (2560, 1440),
-            ((1440, 0), (2560, 1440)),
-            1.0,
-        );
-        let host = ready_at_home(&reg, &[a(), resized]);
+        let host = ready_at_home(&reg, &[a(), b_resized()]);
         run_monitor_step(&host, &reg, Instant::now());
         assert_eq!(host.take_applied().len(), 1);
         assert_eq!(notices(&host), []);

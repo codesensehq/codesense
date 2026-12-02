@@ -491,7 +491,7 @@ pub fn run() {
             windows::placement::WindowEventKind::Moved
             | windows::placement::WindowEventKind::Resized
             | windows::placement::WindowEventKind::ScaleFactorChanged => {
-                Some(windows::placement::window_geometry_event(window))
+                Some(windows::placement::window_geometry_event(window, kind))
             }
             _ => None,
         };

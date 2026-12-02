@@ -1584,7 +1584,15 @@ pub fn window_moved(
     let Classified::Person { maximized } = class else {
         return (class, false);
     };
-    let arm = person_placed(locked, label, maximized, seen.read);
+    let arm = match (maximized && Option::is_some(&rescued_on), seen.read) {
+        // A rescued window's saved normal bounds are on the monitor it left; its bounds on the
+        // rescue monitor are its home now, so the next event doesn't take it for the OS's.
+        (true, Some(mut read)) => {
+            read.maximized = true;
+            geometry_changed(locked, label, read)
+        }
+        (_, read) => person_placed(locked, label, maximized, read),
+    };
     if Locked::placement_of(locked, label) == home {
         return (class, arm);
     }
@@ -4368,7 +4376,7 @@ mod geometry {
     use super::*;
     use crate::windows::lifecycle::bench::{run, satellite, Answer, Host, WAIT};
     use crate::windows::lifecycle::{self, Lifecycle};
-    use crate::windows::placement::fixtures::{a, b, saved};
+    use crate::windows::placement::fixtures::{a, b, b_resized, b_twin, on_a, saved, SHOWN};
     use crate::windows::placement::RescuedOn;
     use std::time::Duration;
 
@@ -4611,12 +4619,6 @@ mod geometry {
 
     // ── AC 3's table: one row each, `classify`'s result and its effect ──
 
-    const SHOWN: WindowState = WindowState {
-        visible: true,
-        minimized: false,
-        fullscreen: false,
-    };
-
     fn moved<'m>(monitors: &'m [MonitorInfo], read: Placement) -> Seen<'m> {
         Seen {
             state: SHOWN,
@@ -4624,10 +4626,6 @@ mod geometry {
             monitors,
             read: Some(read),
         }
-    }
-
-    fn on_a(x: f64) -> Placement {
-        saved(&a(), x, 20.0, 800.0, 600.0, false)
     }
 
     /// `pane-1` with its home `at(100.0)` on `b`.
@@ -4698,21 +4696,7 @@ mod geometry {
 
     #[test]
     fn row_at_home_not_listed_is_the_os_s_and_writes_nothing() {
-        let resized_dell = placement::fixtures::monitor(
-            Some("DELL"),
-            (1440, 0),
-            (2560, 1440),
-            ((1440, 0), (2560, 1440)),
-            1.0,
-        );
-        let twin_dell = placement::fixtures::monitor(
-            Some("DELL"),
-            (-1920, 0),
-            (1920, 1080),
-            ((-1920, 0), (1920, 1080)),
-            1.0,
-        );
-        for list in [vec![a()], vec![a(), resized_dell], vec![a(), twin_dell]] {
+        for list in [vec![a()], vec![a(), b_resized()], vec![a(), b_twin()]] {
             let sink = Fake::new("A");
             let reg = at_home(&sink);
             let (class, arm) = window_moved(
