@@ -684,6 +684,44 @@ mod human_send {
         assert!(json[1].get("clientId").is_none(), "absent when not sent");
     }
 
+    #[tokio::test]
+    async fn a_retry_under_the_same_client_id_is_the_message_that_landed() {
+        let fake = FakeHost::new();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let named = |text: &str, id: &str| ChatPost {
+            client_id: Some(id.into()),
+            ..post(text, None)
+        };
+        let fanouts = AtomicUsize::new(0);
+        let count = |_: &WorkspaceChatMessage| {
+            fanouts.fetch_add(1, Ordering::SeqCst);
+        };
+        let first = send(&host, &store, human(None), named("hi", "c-1"), async {}, count)
+            .await
+            .unwrap();
+        // The reply was lost, so the person retries: the same message comes back.
+        let again = send(&host, &store, human(None), named("hi", "c-1"), async {}, count)
+            .await
+            .unwrap();
+        assert_eq!(again.message_id, first.message_id);
+        assert_eq!(again.client_id.as_deref(), Some("c-1"));
+        assert_eq!(fanouts.load(Ordering::SeqCst), 1, "announced once");
+        let page = fake.chat().read(WS, None, None).unwrap();
+        assert_eq!(page.messages.len(), 1, "one line in the log, not two");
+
+        // Another id is another message; no id is never matched.
+        let other = send(&host, &store, human(None), named("hi", "c-2"), async {}, count)
+            .await
+            .unwrap();
+        assert_ne!(other.message_id, first.message_id);
+        let bare = send(&host, &store, human(None), post("hi", None), async {}, count)
+            .await
+            .unwrap();
+        assert_ne!(bare.message_id, other.message_id);
+        assert_eq!(fake.chat().read(WS, None, None).unwrap().messages.len(), 3);
+    }
+
     /// The chat is untouched: no anchor row, no message, nothing registered.
     fn untouched(fake: &FakeHost) {
         assert!(!fake.chat().exists(WS), "no `Chat started.` row");

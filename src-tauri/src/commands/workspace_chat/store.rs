@@ -535,6 +535,23 @@ impl WorkspaceChatStore {
             .map(|opt| opt.expect("append without only_if_first always writes"))
     }
 
+    /// The message `from` sent under `client_id`, when it is in the log's last page: a send that
+    /// landed but whose reply was lost, so its retry is the same message and not a second one.
+    pub fn find_client_id(
+        &self,
+        workspace_id: &str,
+        from: &str,
+        client_id: &str,
+    ) -> Result<Option<WorkspaceChatMessage>, ChatStoreError> {
+        let page: ChatReadResult = self.read(workspace_id, None, Some(u32::MAX))?;
+        for m in page.messages.iter().rev() {
+            if m.from == from && m.client_id.as_deref() == Some(client_id) {
+                return Ok(Some(m.clone()));
+            }
+        }
+        Ok(None)
+    }
+
     /// Append `at` as `message_id = 1` iff the workspace's log is empty. If
     /// the log already has any messages, no write happens and the method
     /// returns `Ok(None)` — the caller's "first-use anchor" row was lost in a

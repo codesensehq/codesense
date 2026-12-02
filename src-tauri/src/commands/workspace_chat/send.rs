@@ -77,14 +77,24 @@ pub(crate) async fn send(
     let writer = store.clone();
     // The fetch's in-flight mark is taken with the append, so a send dropped before the
     // fetch starts drops the mark with it.
-    let (message, in_flight) = tauri::async_runtime::spawn_blocking(move || {
+    let (message, in_flight, replayed) = tauri::async_runtime::spawn_blocking(move || {
+        // A retry of a send that already landed is that message, not a second copy of it.
+        if let Some(id) = at.client_id.as_deref() {
+            if let Some(stored) = writer.find_client_id(&at.workspace_id, &at.from, id)? {
+                return Ok::<_, ChatStoreError>((stored, None, true));
+            }
+        }
         let message = writer.append(at, chrono::Utc::now().timestamp_millis())?;
         let in_flight = fetch.then(|| writer.in_flight(&message.workspace_id, message.message_id));
-        Ok::<_, ChatStoreError>((message, in_flight))
+        Ok((message, in_flight, false))
     })
     .await
     .map_err(|e| SendRefusal::Join(e.to_string()))?
     .map_err(SendRefusal::Store)?;
+    // Already stored and announced the first time.
+    if replayed {
+        return Ok(message);
+    }
     super::media::stored(host, &message, in_flight).await;
     fanout(&message);
     Ok(message)
