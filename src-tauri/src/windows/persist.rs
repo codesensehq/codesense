@@ -4001,7 +4001,8 @@ mod quit_boot {
         assert_eq!(
             out,
             MoveStart::Refused {
-                reason: moves::reason::FROZEN.to_owned()
+                reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
         );
         assert!(rec.fx.borrow().is_empty(), "{:?}", rec.fx.borrow());
@@ -4052,6 +4053,27 @@ mod quit_boot {
             assert_eq!(reg.owner(k), MAIN_LABEL);
         }
         assert_eq!(rec.returned()[0]["reason"], "boot");
+    }
+
+    #[test]
+    fn a_tile_key_in_the_active_section_returns_at_boot_and_the_other_section_is_untouched() {
+        let sink = Fake::new("A");
+        let (a_tile, b_tile) = (key("tile", "agent:acme:docs/ada"), key("tile", "tab-7"));
+        let b = section(&[("pane-b", None, std::slice::from_ref(&b_tile))], &[]);
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                0,
+                serde_json::json!({
+                    "A": section(&[("pane-a", None, std::slice::from_ref(&a_tile))], &[]),
+                    "B": b.clone(),
+                }),
+            ),
+        );
+        let (reg, rec, _) = launch(&sink);
+        assert_eq!(boot_sent(&rec), vec![a_tile.clone()]);
+        assert_eq!(reg.owner(&a_tile), MAIN_LABEL);
+        assert_eq!(sink.file()["profiles"]["B"], b);
     }
 
     #[test]
@@ -5043,7 +5065,7 @@ mod restore {
             Some(home(100.0)),
             "the saved home is the entry's placement"
         );
-        let owners = slice(&reg, MAIN_LABEL).owners.unwrap();
+        let owners = slice(&reg, MAIN_LABEL).owners;
         assert_eq!(owners[&ItemKey::canonical(&tab("a.md"))], P1);
         let file = sink.file();
         assert!(returning(&file, "A").is_empty(), "nothing returns to main");

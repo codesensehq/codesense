@@ -266,6 +266,7 @@ import {
 import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
   groupFilesOwnRoots,
+  heldTabGrids,
   hydrateLayouts,
   savedRoot,
   saveLayout,
@@ -634,6 +635,40 @@ export function selectMinimizedTerminalTabIndex(s: ViewerState): TerminalTabInde
   return terminalTabIndexes(s).minimized;
 }
 
+/** One terminal tab in the native mirror: its id (its PTY session id), its team and, for a
+ *  tab whose session runs on another Machine, that Machine's id. A window move reads these to
+ *  find a terminal tile's tab, its team and its Machine (`windows/moves.rs` `body_facts`). */
+export interface TerminalTabMirrorRow {
+  id: string;
+  team: string;
+  machineId?: string;
+}
+
+let tabRowsMemo: TerminalTabMirrorRow[] = [];
+
+const sameRow = (a: TerminalTabMirrorRow, b: TerminalTabMirrorRow | undefined) =>
+  a.id === b?.id && a.team === b.team && a.machineId === b.machineId;
+
+/** Every running tab of the open and minimized workspaces, as mirror rows. Identity-stable
+ *  while the rows are the same, so a tab switch or a resize pushes nothing. */
+export function terminalTabMirrorRows(s: ViewerState): TerminalTabMirrorRow[] {
+  const { running, minimized } = terminalTabIndexes(s);
+  const rows: TerminalTabMirrorRow[] = [];
+  for (const index of [running, minimized]) {
+    for (const [team, byWorkspace] of Object.entries(index)) {
+      for (const tabs of Object.values(byWorkspace)) {
+        for (const tab of tabs) {
+          const machineId = tab.origin?.machineId;
+          rows.push(machineId ? { id: tab.id, team, machineId } : { id: tab.id, team });
+        }
+      }
+    }
+  }
+  if (rows.length !== tabRowsMemo.length || rows.some((row, i) => !sameRow(row, tabRowsMemo[i])))
+    tabRowsMemo = rows;
+  return tabRowsMemo;
+}
+
 /** One workspace's tabs in strip order — open or minimized — or the frozen
  *  empty list. */
 export function selectWorkspaceTabs(
@@ -794,7 +829,8 @@ export function selectHeldTerminalOpens(
 }
 
 /** SW-EW-46: the workspace's paned tab ids (the grid cells), in pane order.
- *  Empty ⇒ tab mode. Identity-stable across unrelated updates (a frozen
+ *  Empty ⇒ tab mode, as for a workspace shown as tabs though its host grids it
+ *  (`gridsAsTabs`). Identity-stable across unrelated updates (a frozen
  *  sentinel when empty), so a component can subscribe to it or `useMemo` a
  *  `Set` from it without churn. */
 export function workspacePanedTabIds(
@@ -802,6 +838,7 @@ export function workspacePanedTabIds(
   teamKey: string,
   workspaceId: string,
 ): string[] {
+  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, workspaceId)]) return EMPTY_PANED_IDS;
   return projectedWorkspace(s, teamKey, workspaceId)?.grid.paned ?? EMPTY_PANED_IDS;
 }
 
@@ -1121,7 +1158,7 @@ function disposeTerminalDisplay(sessionId: string, verb: string): void {
  *  (`endRemote`): every other teardown detaches it — its display goes, its
  *  session keeps running there and comes back with its workspace. */
 function killTerminalTabs(
-  tabs: readonly TerminalTab[],
+  tabs: readonly Pick<TerminalTab, "sessionId" | "origin">[],
   verb: string,
   opts: { endRemote?: boolean } = {},
 ): void {
@@ -1134,6 +1171,21 @@ function killTerminalTabs(
       .then(() => disposeTerminalDisplay(tab.sessionId, verb))
       .catch(logLayoutVerb(verb));
   }
+}
+
+/** Ends `sessionIds` through the path `closeTeam` takes for its tiles' terminals: a remote
+ *  tab's display goes and its PTY stays, as there. A session no tab here lists is ended too. */
+export function endTerminalSessions(sessionIds: readonly string[], verb: string): void {
+  const tabs = new Map(
+    Object.values(useViewerStore.getState().terminalLayout.byKey)
+      .flatMap((layout) => [...layout.tabs, ...layout.hiddenTabs])
+      .map((tab) => [tab.sessionId, tab]),
+  );
+  killTerminalTabs(
+    sessionIds.map((sessionId) => tabs.get(sessionId) ?? { sessionId }),
+    verb,
+  );
+  pruneAgentSessions(sessionIds);
 }
 
 /** What another client needs to render a workspace it did not open. */
@@ -1290,9 +1342,12 @@ function setWorkspaceGrid(
     collapsed: selectTabGridCollapsed(s, teamKey, workspaceId),
     ...patch,
   };
-  terminalSetGrid(selectWorkspaceKey(s, teamKey, workspaceId), grid).catch(
-    logLayoutVerb("arrange terminal grid"),
-  );
+  const key = selectWorkspaceKey(s, teamKey, workspaceId);
+  terminalSetGrid(key, grid).catch(logLayoutVerb("arrange terminal grid"));
+  if (s.gridsAsTabs[key]) {
+    const { [key]: _set, ...rest } = s.gridsAsTabs;
+    useViewerStore.setState({ gridsAsTabs: rest });
+  }
 }
 
 /** Move every terminal of the workspace keyed `fromKey` — its tabs and its
@@ -1940,8 +1995,8 @@ function restoredForegroundLayouts(saved: unknown): Record<string, ForegroundLay
 }
 
 /** Layouts a prefs apply restored, each one's live root kept when the group files own the roots
- *  (the tiles flag on): app-state then holds launch roots, never the ones shown. A layout the
- *  prefs no longer hold stays gone. */
+ *  (the tiles flag on): app-state then holds launch roots, never the ones shown, so a layout the
+ *  window doesn't hold yet comes with no root. A layout the prefs no longer hold stays gone. */
 function withLiveRoots<T extends { root: MosaicNode | null }>(
   restored: Record<string, T>,
   live: Record<string, T>,
@@ -1950,7 +2005,7 @@ function withLiveRoots<T extends { root: MosaicNode | null }>(
   return Object.fromEntries(
     Object.entries(restored).map(([key, layout]) => [
       key,
-      Object.hasOwn(live, key) ? { ...layout, root: live[key].root } : layout,
+      { ...layout, root: Object.hasOwn(live, key) ? live[key].root : null },
     ]),
   );
 }
@@ -2036,11 +2091,29 @@ export function effectiveMosaicRoot(
  *  workspace's leaf is still pruned. */
 function tileMosaicRoot(
   s: ViewerState,
+  teamKey: string,
   layout: ForegroundLayout,
   orderedWorkspaceIds: string[],
 ): MosaicNode | null {
-  if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
-  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tileLeavesOf(s, layout.root)]);
+  const ids =
+    s.terminalLayout.tiles === true
+      ? drawnWorkspaceIds(s, teamKey, layout.root, orderedWorkspaceIds)
+      : orderedWorkspaceIds;
+  if (layout.root == null) return effectiveMosaicRoot(layout, ids);
+  return reconcileMosaic(layout.root, [...ids, ...tileLeavesOf(s, layout.root)]);
+}
+
+/** With tiles on, the open workspaces a foreground draws: those its tree places and the active
+ *  one. The others stay reachable from the strip, never a tile each. */
+function drawnWorkspaceIds(
+  s: ViewerState,
+  teamKey: string,
+  root: MosaicNode | null,
+  orderedWorkspaceIds: string[],
+): string[] {
+  const placed = new Set(leafWorkspaceIds(root));
+  const active = s.activeWorkspace[teamKey];
+  return orderedWorkspaceIds.filter((id) => placed.has(id) || id === active);
 }
 
 /** The leaves of `root` that are tiles rather than workspaces: a doc or an agent always, a bare
@@ -2054,7 +2127,14 @@ function tileLeavesOf(s: ViewerState, root: MosaicNode | null): string[] {
 
 const tileRootMemo = new Map<
   string,
-  { layout: ForegroundLayout | undefined; ids: string; byKey: unknown; root: MosaicNode | null }
+  {
+    layout: ForegroundLayout | undefined;
+    ids: string;
+    byKey: unknown;
+    active: string | undefined;
+    tiles: boolean | undefined;
+    root: MosaicNode | null;
+  }
 >();
 
 /** The tree the tile host draws for `teamKey`'s active foreground: the stored tree with its
@@ -2064,10 +2144,20 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
   const slot = activeForegroundSlot(s, teamKey);
   const ids = slot.tileIds.join("\u0000");
   const byKey = s.terminalLayout.byKey;
+  const active = s.activeWorkspace[teamKey];
+  const tiles = s.terminalLayout.tiles;
   const hit = tileRootMemo.get(teamKey);
-  if (hit && hit.layout === slot.layout && hit.ids === ids && hit.byKey === byKey) return hit.root;
-  const root = tileMosaicRoot(s, defaultForegroundLayout(slot.layout), slot.tileIds);
-  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, root });
+  if (
+    hit &&
+    hit.layout === slot.layout &&
+    hit.ids === ids &&
+    hit.byKey === byKey &&
+    hit.active === active &&
+    hit.tiles === tiles
+  )
+    return hit.root;
+  const root = tileMosaicRoot(s, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
+  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, root });
   return root;
 }
 
@@ -2278,7 +2368,7 @@ function saveActiveForeground(
   const tree =
     root !== undefined
       ? root
-      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
+      : tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
   saveLayout(target, tree, cause, gesture, closes);
 }
 
@@ -2295,7 +2385,7 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
     const slot = foregroundSlotForRail(state, teamKey, railKey);
     saveLayout(
       { kind: "foreground", teamKey, railKey },
-      tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
+      tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds),
       { system: "rekey.team" },
     );
   }
@@ -2305,15 +2395,21 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
  *  on read, as before) when it holds none. */
 function presetWithTiles(
   s: ViewerState,
+  teamKey: string,
   root: MosaicNode | null,
   preset: ForegroundLayout,
   workspaceIds: string[],
 ): MosaicNode | null {
   const tiles = tileLeavesOf(s, root);
-  if (tiles.length === 0) return null;
+  // With tiles on the tree is kept: it holds which workspaces are drawn.
+  const tiled = s.terminalLayout.tiles === true;
+  if (tiles.length === 0 && !tiled) return null;
   return tiles.reduce<MosaicNode | null>(
     (tree, key) => appendLeaf(tree, key),
-    effectiveMosaicRoot(preset, workspaceIds),
+    effectiveMosaicRoot(
+      preset,
+      tiled ? drawnWorkspaceIds(s, teamKey, root, workspaceIds) : workspaceIds,
+    ),
   );
 }
 
@@ -2632,6 +2728,10 @@ export interface ViewerState {
    *  the preset they were dragged under (another preset voids them). This
    *  viewer's presentation only — never sent to a host. Persisted. */
   tabGridLayout: Record<string, SavedPresetTree>;
+  /** Workspace keys whose terminals show as tabs though their host grids them: with the tiles
+   *  flag on, a launch with no saved tab grid shows every tab in one body. A workspace leaves it
+   *  once its grid is set again. Runtime-only. */
+  gridsAsTabs: Record<string, true>;
   /** SW-RT-6d: per workspace key, how many new terminals an incompatible
    *  terminal server refused and are held — no tab, no pane, nothing typed —
    *  until it restarts, when they open. Runtime-only; drives the pane's held
@@ -5129,17 +5229,41 @@ export function expandedWorkspaceId(s: ViewerState, teamKey: string): string | n
  *  right now" — the body render, the `Cmd+Shift+L` branch, and directional
  *  arrow-nav all resolve through it, so they can never disagree. */
 export function expandedGridWorkspaceId(s: ViewerState, teamKey: string): string | null {
-  const wsId = expandedWorkspaceId(s, teamKey);
-  if (!wsId || workspacePanedTabIds(s, teamKey, wsId).length === 0) return null;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && workspaceGridShown(s, teamKey, wsId) ? wsId : null;
+}
+
+/** Whether the workspace's terminals show as a grid, wherever it is drawn: it has cells, isn't
+ *  shown as tabs (`gridsAsTabs`), and isn't collapsed. */
+function workspaceGridShown(s: ViewerState, teamKey: string, wsId: string): boolean {
+  if (workspacePanedTabIds(s, teamKey, wsId).length === 0) return false;
   // SW-EW-46: a COLLAPSED grid keeps its (warm) paned set but renders as tabs — so
   // toggling grid⇄tabs flips this flag, never the paned membership (which would
   // dispose+respawn the cell terminals). `showGrid` is false while collapsed.
-  return selectTabGridCollapsed(s, teamKey, wsId) ? null : wsId;
+  return !selectTabGridCollapsed(s, teamKey, wsId);
 }
 
-/** SW-EW-46: true when `workspaceId` is the expanded, currently-gridded workspace —
- *  i.e. its terminals should render as a live grid right now. */
+/** The workspace the grid keys and the layout picker act on: the expanded one, or with tiles
+ *  on, where each workspace is its own tile, the active one. */
+function gridKeyedWorkspaceId(s: ViewerState, teamKey: string): string | null {
+  if (s.terminalLayout.tiles !== true) return expandedWorkspaceId(s, teamKey);
+  return s.activeWorkspace[teamKey] ?? null;
+}
+
+/** The workspace whose terminals the layout picker and its cycle arrange: the gridded one, or,
+ *  with tiles on, where a workspace tile draws no tab strip to grid from, the active workspace
+ *  holding 2+ terminals. Null when there is none. */
+export function tabGridTargetId(s: ViewerState, teamKey: string): string | null {
+  const gridded = expandedGridWorkspaceId(s, teamKey);
+  if (gridded || s.terminalLayout.tiles !== true) return gridded;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && selectWorkspaceTabs(s, teamKey, wsId).length > 1 ? wsId : null;
+}
+
+/** SW-EW-46: true when `workspaceId`'s terminals should render as a live grid right now: the
+ *  expanded, gridded workspace, or with tiles on any gridded workspace, in its own tile. */
 export function shouldRenderTabGrid(s: ViewerState, teamKey: string, workspaceId: string): boolean {
+  if (s.terminalLayout.tiles === true) return workspaceGridShown(s, teamKey, workspaceId);
   return expandedGridWorkspaceId(s, teamKey) === workspaceId;
 }
 
@@ -6452,7 +6576,11 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // Remote tab focus belongs to this viewer; local focus comes from its host.
     terminalViewerFocus: state.terminalLayout.focus ?? {},
     // The sizes each workspace's tab grid was dragged to (this viewer's own).
-    terminalTabGridSizes: savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    // With the tiles flag on, the ones read at launch and not shown are saved as read.
+    terminalTabGridSizes: {
+      ...heldTabGrids(state.tabGridLayout),
+      ...savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    },
     statusNavExpandedPaths,
     settings,
     pipelineScope,
@@ -7622,6 +7750,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   trayMode: {},
   selectedEpicDirName: {},
   railKeyByWorkspaceId: {},
+  gridsAsTabs: {},
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
@@ -8267,7 +8396,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Start from the CURRENT effective arrangement (derives the grid/flat tree
       // when no custom root is stored yet) so a split off a preset preserves
       // what's on screen; reconcile has already appended a just-restored ws.
-      const current = tileMosaicRoot(s, base, slot.tileIds);
+      const current = tileMosaicRoot(s, teamKey, base, slot.tileIds);
       if (!current) return {};
       const onScreen = leafWorkspaceIds(current).includes(workspaceId);
       const nextRoot = onScreen
@@ -8321,7 +8450,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Materialize the tree FIRST (root is null on the default preset — derives
     // from preset/direction) and BEFORE any membership swap, so `F` is still in
     // it. This is the placeWorkspaceTile idiom.
-    const current = tileMosaicRoot(state, base, slot.tileIds);
+    const current = tileMosaicRoot(state, teamKey, base, slot.tileIds);
     const focusedWs = state.workspaces[teamKey]?.find((w) => w.id === focusedId);
     const canReplace =
       !!focusedId &&
@@ -8588,7 +8717,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTabGridPreset: (teamKey, workspaceId, preset) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     const s = get();
-    setWorkspaceGrid(s, teamKey, workspaceId, { preset });
+    // A workspace with no cells grids every terminal in the picked preset; with tiles on, where
+    // no tab strip brings a collapsed grid back, the pick shows it again.
+    const shown =
+      workspacePanedTabIds(s, teamKey, workspaceId).length === 0
+        ? {
+            paned: selectWorkspaceTabs(s, teamKey, workspaceId).map((t) => t.id),
+            collapsed: false,
+          }
+        : s.terminalLayout.tiles === true
+          ? { collapsed: false }
+          : {};
+    setWorkspaceGrid(s, teamKey, workspaceId, { preset, ...shown });
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
     if (!(key in s.tabGridLayout)) return;
     const { [key]: _evened, ...rest } = s.tabGridLayout;
@@ -8646,7 +8786,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Its sizes go too, so a preset always lays out evenly.
       const reset = { ...base, preset, direction, root: null, sizes: [] };
       return {
-        ...slot.write({ ...reset, root: presetWithTiles(s, base.root, reset, slot.tileIds) }),
+        ...slot.write({
+          ...reset,
+          root: presetWithTiles(s, teamKey, base.root, reset, slot.tileIds),
+        }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -13883,6 +14026,7 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     workspaces: state.workspaces,
     softClosedWorkspaces: state.softClosedWorkspaces,
     statusNavPinnedPaths: state.statusNavPinnedPaths,
+    terminalTabs: terminalTabMirrorRows(state),
   };
 }
 

@@ -355,6 +355,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "the one app-level shortcut handler, mounted once by App; reads the active team from the store.",
   },
+  "src/shared/windows/satellite-shortcuts.ts": {
+    count: 1,
+    reason:
+      "a satellite's one shortcut handler, mounted once by its root; a satellite renders no hidden team.",
+  },
   "src/shared/hooks/use-window-focused.ts": {
     count: 4,
     reason: "records window and page focus state; no action, no id lookup.",

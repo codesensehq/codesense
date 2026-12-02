@@ -30,6 +30,7 @@ import { BOOT_EXPORTS, BootRows, SATELLITE_ROWS } from "./boot-inventory";
 import type { ReleasedItems } from "./hand-off";
 import { canonicalItemKey, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { useSatellitePathRefresh } from "./path-listeners";
+import { useSatelliteShortcutHandler } from "./satellite-shortcuts";
 import { useReturnCheckListener } from "./return-check";
 import { registerSatelliteItemRenderer, SatelliteItemHost } from "./satellite-item-host";
 import { SatelliteTabItem } from "./satellite-tab-item";
@@ -172,6 +173,7 @@ export function SatelliteRoot({
   useEffect(() => installSliceSource(source), [source]);
   useSatellitePathRefresh();
   useReturnCheckListener();
+  useSatelliteShortcutHandler();
   const slice = useSyncExternalStore(source.subscribe, source.current);
   const releases = released ?? NOTHING_RELEASED;
   useSyncExternalStore(releases.subscribe, releases.snapshot);

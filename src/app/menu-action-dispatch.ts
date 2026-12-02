@@ -31,7 +31,7 @@ let lastRun: { id: string; source: DispatchSource; at: number } | null = null;
  * different source pairs: a repeat by the same path is a real second press and always runs.
  * A recognised copy consumes the pair, so a later arrival starts afresh.
  */
-function isTwinOfLastRun(id: string, source: DispatchSource, now: number): boolean {
+export function isTwinOfLastRun(id: string, source: DispatchSource, now: number): boolean {
   const last = lastRun;
   const elapsed = last ? now - last.at : 0;
   if (
