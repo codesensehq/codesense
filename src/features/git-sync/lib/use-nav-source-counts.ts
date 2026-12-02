@@ -28,26 +28,18 @@ export function useNavSourceCounts(open: boolean, repoPath: string, teamKey: str
   const read = useCallback(
     async (isCurrent: () => boolean) => {
       const org = parseTeamKey(teamKey).orgSlug;
+      const put = (patch: { clone?: number; private?: number }) => {
+        if (isCurrent())
+          setCounts((c) => ({ ...(c?.key === teamKey ? c : {}), key: teamKey, ...patch }));
+      };
       await Promise.all([
         getPublishSet(root, undefined, undefined, prefix)
-          .then((set) => {
-            if (isCurrent())
-              setCounts((c) => ({
-                ...(c?.key === teamKey ? c : {}),
-                key: teamKey,
-                clone: publishSetCount(set),
-              }));
-          })
+          .then((set) => put({ clone: publishSetCount(set) }))
           .catch(() => {}),
         readPrivateSourceListing(org)
           .then((listing) => {
             const entry = listing.management?.orgs.find((o) => o.org === org);
-            if (isCurrent())
-              setCounts((c) => ({
-                ...(c?.key === teamKey ? c : {}),
-                key: teamKey,
-                private: entry?.tracked ? entry.uncommitted : undefined,
-              }));
+            put({ private: entry?.tracked ? entry.uncommitted : undefined });
           })
           .catch(() => {}),
       ]);
