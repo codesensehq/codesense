@@ -71,7 +71,7 @@ pub(super) fn pending_rows(tree: &DerivedPipelineTree) -> usize {
 pub(super) fn inherited_rows(tree: &DerivedPipelineTree) -> usize {
     let mut rows = 0;
     for doc in &tree.docs {
-        rows += usize::from(matches!(doc.source_team, Some(_)));
+        rows += usize::from(Option::is_some(&doc.source_team));
     }
     for dir in &tree.sub_epics {
         rows += inherited_rows(dir);
