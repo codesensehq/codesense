@@ -1491,6 +1491,10 @@ mod live {
         assert_eq!(Locked::placement_of(&reg.locked(), "sat-1"), Some(on_b()));
     }
 
+    fn on_a(x: f64) -> Placement {
+        saved(&a(), x, 20.0, 800.0, 600.0, false)
+    }
+
     /// "LG", left of `a`.
     fn c() -> MonitorInfo {
         monitor(
@@ -1513,6 +1517,29 @@ mod live {
         assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
         host.effects.borrow_mut().clear();
         host
+    }
+
+    /// The hook's branch for a geometry event that reports `read`, then the step when the
+    /// trigger says so.
+    fn event(
+        host: &FakeMonitorHost<'_>,
+        reg: &WindowRegistry,
+        kind: WindowEventKind,
+        read: Placement,
+        now: Instant,
+    ) -> Classified {
+        let monitors = MonitorHost::monitors(host);
+        let seen = persist::Seen {
+            state: MonitorHost::window_state(host, "sat-1"),
+            maximized: false,
+            monitors: &monitors,
+            read: Some(read),
+        };
+        let (class, _) = persist::window_moved(&mut reg.locked(), "sat-1", seen, now);
+        if monitor_check_trigger(kind, Some(class)) {
+            run_monitor_step(host, reg, now);
+        }
+        class
     }
 
     fn focused(host: &FakeMonitorHost<'_>, reg: &WindowRegistry, now: Instant) {
@@ -1754,6 +1781,159 @@ mod live {
             .borrow()
             .iter()
             .any(|e| matches!(e, Effect::Slice(_))));
+    }
+
+    // ── AC 3 ──
+
+    #[test]
+    fn a_rescue_s_own_events_keep_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        host.take_applied();
+        for kind in [WindowEventKind::Moved, WindowEventKind::Resized, WindowEventKind::ScaleFactorChanged] {
+            let class = event(&host, &reg, kind, on_a(220.0), t0 + ms(100));
+            assert_eq!(class, Classified::Skip(SkipReason::Settling));
+        }
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(applied(&host), []);
+    }
+
+    #[test]
+    fn a_boot_rescue_s_own_events_keep_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, t0);
+        let class = event(&host, &reg, WindowEventKind::Moved, on_a(220.0), t0 + ms(300));
+        assert_eq!(class, Classified::Skip(SkipReason::Settling));
+        assert_eq!(home(&reg), Some(on_b()));
+    }
+
+    #[test]
+    fn the_os_s_move_after_the_list_changed_keeps_home_and_rescues() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let class = event(&host, &reg, WindowEventKind::Moved, on_a(10.0), Instant::now());
+        assert_eq!(class, Classified::OsRelocation);
+        assert_eq!(applied(&host), [sat(a(), true)]);
+        assert_eq!(home(&reg), Some(on_b()));
+    }
+
+    #[test]
+    fn the_os_s_move_before_the_notification_is_reverted_before_the_rescue() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), b()]);
+        let t0 = Instant::now();
+        let class = event(&host, &reg, WindowEventKind::Moved, on_a(10.0), t0);
+        assert_eq!(class, Classified::Person { maximized: false });
+        assert_eq!(home(&reg), Some(on_a(10.0)));
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(500));
+        let [(_, placed)] = <[_; 1]>::try_from(host.take_applied()).unwrap();
+        assert!(placed.rescued);
+        assert_eq!(placed.home, Some(on_b()), "the revert came first");
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(Locked::previous_home_of(&reg.locked(), "sat-1"), None, "used up");
+    }
+
+    #[test]
+    fn a_move_and_a_scale_change_before_the_notification_keep_the_first_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), b()]);
+        let t0 = Instant::now();
+        event(&host, &reg, WindowEventKind::Moved, on_a(10.0), t0);
+        event(&host, &reg, WindowEventKind::ScaleFactorChanged, on_a(20.0), t0 + ms(200));
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(500));
+        assert_eq!(home(&reg), Some(on_b()));
+    }
+
+    #[test]
+    fn the_before_rule_holds_at_exactly_one_second_and_not_after() {
+        for (after, home_after) in [(1000, on_b()), (1100, on_a(10.0))] {
+            let reg = WindowRegistry::new();
+            let host = sat_at_home(&reg, &[a(), b()]);
+            let t0 = Instant::now();
+            event(&host, &reg, WindowEventKind::Moved, on_a(10.0), t0);
+            host.set_monitors(&[a()]);
+            run_monitor_step(&host, &reg, t0 + ms(after));
+            assert_eq!(home(&reg), Some(home_after), "{after} ms");
+        }
+    }
+
+    #[test]
+    fn a_person_s_move_of_a_rescued_window_is_home_at_once_and_not_reverted() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        let class = event(&host, &reg, WindowEventKind::Moved, on_a(50.0), t0 + ms(600));
+        assert_eq!(class, Classified::Person { maximized: false });
+        focused(&host, &reg, t0 + ms(800));
+        assert_eq!(home(&reg), Some(on_a(50.0)));
+        assert_eq!(rescued_on(&reg), None);
+    }
+
+    #[test]
+    fn a_drag_0_8_s_after_a_revert_stays() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), b()]);
+        let t0 = Instant::now();
+        event(&host, &reg, WindowEventKind::Moved, on_a(10.0), t0);
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(500));
+        assert_eq!(home(&reg), Some(on_b()));
+        let class = event(&host, &reg, WindowEventKind::Moved, on_a(70.0), t0 + ms(1300));
+        assert_eq!(class, Classified::Person { maximized: false });
+        run_monitor_step(&host, &reg, t0 + ms(1400));
+        assert_eq!(home(&reg), Some(on_a(70.0)));
+    }
+
+    #[test]
+    fn a_rescued_window_s_focus_keeps_its_rescue_and_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        host.take_applied();
+        focused(&host, &reg, t0 + ms(2000));
+        assert_eq!(applied(&host), []);
+        assert_eq!(rescued_on(&reg), on(&a()));
+        assert_eq!(home(&reg), Some(on_b()));
+    }
+
+    #[test]
+    fn a_homeless_main_s_move_writes_main_placement() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        let seen = persist::Seen {
+            state: SHOWN,
+            maximized: false,
+            monitors: &[a()],
+            read: Some(on_a(5.0)),
+        };
+        let (class, _) = persist::window_moved(&mut reg.locked(), MAIN_LABEL, seen, Instant::now());
+        assert!(monitor_check_trigger(WindowEventKind::Moved, Some(class)));
+        run_monitor_step(&host, &reg, Instant::now());
+        assert_eq!(Locked::placement_of(&reg.locked(), MAIN_LABEL), Some(on_a(5.0)));
+        assert_eq!(host.take_applied(), []);
+    }
+
+    #[test]
+    fn a_person_s_move_2_s_after_a_rescue_is_home_and_stays_when_the_monitor_returns() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        event(&host, &reg, WindowEventKind::Moved, on_a(80.0), t0 + ms(2000));
+        host.take_applied();
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(4000));
+        assert_eq!(applied(&host), []);
+        assert_eq!(home(&reg), Some(on_a(80.0)));
     }
 
     #[test]
