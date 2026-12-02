@@ -1562,3 +1562,27 @@ async fn previews_take_at_most_ten_stills_in_order() {
     assert!(data[10..].iter().all(Option::is_none));
     assert_eq!(*stills.calls.lock().unwrap(), urls[..10]);
 }
+
+// ---- an agent's read (no serve) and a still's bytes ----
+
+#[tokio::test]
+async fn read_unserved_skips_the_serve_hook_and_read_calls_it() {
+    let fetch = Arc::new(FakeFetch::default());
+    let url = "https://i.giphy.com/unserved.gif";
+    fetch.serve(url, &gif(11), url, None);
+    let (_dir, state) = state_over(&fetch);
+    let served = Arc::new(std::sync::Mutex::new(0usize));
+    let count = served.clone();
+    state.when_served(Arc::new(move |_: &str| *count.lock().unwrap() += 1));
+    let config = Config::default();
+    let a = state
+        .fetch(&config, remote(url, true), false)
+        .await
+        .unwrap();
+    state.note(&owner("a", 1), 1, std::slice::from_ref(&a));
+    let bytes = state.read_unserved(&config, &a).await.unwrap();
+    assert_eq!(&bytes[..], &gif(11)[..]);
+    assert_eq!(*served.lock().unwrap(), 0, "an agent's read is not a serve");
+    state.read(&config, &a).await.unwrap();
+    assert_eq!(*served.lock().unwrap(), 1);
+}

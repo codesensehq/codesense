@@ -270,11 +270,26 @@ impl MediaState {
         }
     }
 
-    /// The bytes of a confirmed `attachment` for a reader under `config`: memory, then
-    /// the disk cache (not for a memory-only sha), then an admitted re-fetch. Every reader
-    /// comes through here (the media route, hosted chunks at any offset, the app window),
-    /// so a serve is told to the serve hook here and nowhere else.
+    /// The bytes of a confirmed `attachment` for a viewer under `config`, through
+    /// [`Self::read_unserved`]. Every viewer comes through here (the media route, hosted
+    /// chunks at any offset, the app window), so a serve is told to the serve hook here
+    /// and nowhere else.
     pub(crate) async fn read(
+        self: &Arc<Self>,
+        config: &Config,
+        attachment: &Attachment,
+    ) -> Result<Bytes, String> {
+        let bytes = self.read_unserved(config, attachment).await?;
+        if let (Some(hook), Some(sha)) = (self.on_served.get(), attachment.sha256.as_deref()) {
+            hook(sha);
+        }
+        Ok(bytes)
+    }
+
+    /// The bytes of a confirmed `attachment` under `config`: memory, then the disk cache
+    /// (not for a memory-only sha), then an admitted re-fetch. The serve hook is not told,
+    /// so an agent reading the picture is not reported to the provider as a view.
+    pub(crate) async fn read_unserved(
         self: &Arc<Self>,
         config: &Config,
         attachment: &Attachment,
@@ -282,11 +297,7 @@ impl MediaState {
         let sha = attachment.sha256.as_deref().ok_or("media unavailable")?;
         self.ready().await;
         let source = Result::ok(self.admission(config, sha));
-        let bytes = self.fetch_or_cached(sha, Some(attachment), source).await?;
-        if let Some(hook) = self.on_served.get() {
-            hook(sha);
-        }
-        Ok(bytes)
+        self.fetch_or_cached(sha, Some(attachment), source).await
     }
 
     /// The bytes of `sha`: from memory, then (only for a sha that is not memory-only)
