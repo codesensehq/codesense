@@ -1531,7 +1531,7 @@ function chatStoryOf(
   ws: Workspace | undefined,
   teamKey: string | undefined,
 ): ChatStory | undefined {
-  if (!ws || !teamKey || (ws.kind !== "story" && ws.kind !== "epic")) return undefined;
+  if (!ws || !teamKey || !getKindCapabilities(ws.kind).storyInViewer) return undefined;
   const repoPath = ws.sourceRepoSlug
     ? (buildSyntheticRepoPathFromPrompt({ teamKey, sourceRepoSlug: ws.sourceRepoSlug }) ??
       undefined)

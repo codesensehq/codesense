@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { Workspace } from "@/shared/stores/viewer-store";
-import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
+import { kindDocPath } from "@/shared/lib/story-doc";
 
 /**
  * The "open this workspace's primary doc" gesture, shared by every surface that
@@ -22,10 +22,7 @@ export type WorkspaceDocTarget = Pick<Workspace, "kind" | "storyFilePath" | "epi
  *  tile, the epic README for an epic (integration) tile. `undefined` for a root
  *  (or a record missing its path) — those have no doc to open. */
 export function workspaceDocPath(ws: WorkspaceDocTarget): string | undefined {
-  const src = getKindCapabilities(ws.kind).docPathSource;
-  if (src === "epicDocPath") return ws.epicDocPath;
-  if (src === "storyFilePath") return ws.storyFilePath;
-  return undefined;
+  return kindDocPath(ws);
 }
 
 /** True when this workspace can open a doc with the given handler. */
