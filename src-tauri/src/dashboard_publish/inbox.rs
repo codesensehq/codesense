@@ -94,7 +94,8 @@ pub(crate) async fn dispatch(
 }
 
 /// The hosted inbox's args: the read model's, plus `scope: "human"` (messages to or from
-/// the human), which is filtered here, on the Mac, because the read model has no such scope.
+/// the human), which no read-model scope names: the read applies it as its human-only filter,
+/// on the Mac.
 #[derive(Clone, Debug)]
 pub(crate) struct HostedQuery {
     query: InboxQuery,
@@ -146,9 +147,6 @@ pub(crate) async fn read(
     fields: &[String],
 ) -> Result<Value, QueryError> {
     let HostedQuery { query, human } = hosted;
-    let is_human = |row: &crate::commands::agent_inbox::InboxRow| {
-        !*human || row.from == crate::weft::inbox::HUMAN || row.to == crate::weft::inbox::HUMAN
-    };
     let agent_team = team.clone();
     let team = LaunchTeam {
         org: team.org.clone(),
@@ -159,10 +157,10 @@ pub(crate) async fn read(
             .sessions()
             .await
             .map_err(|_| failed())?;
-        agent_read_model::inbox_matching(host.as_ref(), &team, query, &sessions, &is_human).await
+        agent_read_model::inbox_matching(host.as_ref(), &team, query, &sessions, *human).await
     } else {
         let app = ctx.app.as_ref().ok_or_else(failed)?;
-        agent_read_model::app_inbox_matching(app, &team, query, &is_human).await
+        agent_read_model::app_inbox_matching(app, &team, query, *human).await
     }
     .map_err(|_| failed())?;
     let matched = view.matched;

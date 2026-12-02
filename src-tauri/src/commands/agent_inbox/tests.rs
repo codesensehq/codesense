@@ -5624,9 +5624,14 @@ async fn media_only_send_and_reply_reach_both_page_read_models_and_retry_receipt
     let stored = fake.rows();
     assert_eq!(stored[0].attachments[0].alt, "Typing cat");
     assert_eq!(stored[0].attachments[0].state, "pending");
-    let rows = list_messages_unbounded(&*host, &launch_team("default"), InboxScope::All, None, &[])
-        .await
-        .unwrap();
+    let rows = read_inbox(
+        &*host,
+        &launch_team("default"),
+        &InboxFilter::scope(InboxScope::All),
+        usize::MAX,
+    )
+    .await
+    .unwrap();
     assert_eq!(rows.messages[0].attachments, stored[0].attachments);
     let rollup = super::super::agent_read_model::inbox_rollup(&*host)
         .await
@@ -7503,9 +7508,14 @@ async fn story_id_rides_a_send_and_a_reply_to_read_messages_and_inbox_rows() {
     let answer = sent_id(reply_story(&host, "S2", card, Some("DEMO-6"), None, None).await);
     assert_eq!(story_of(&fake, answer).as_deref(), Some("DEMO-6"));
 
-    let rows = list_messages_unbounded(&*host, &launch_team("default"), InboxScope::All, None, &[])
-        .await
-        .unwrap();
+    let rows = read_inbox(
+        &*host,
+        &launch_team("default"),
+        &InboxFilter::scope(InboxScope::All),
+        usize::MAX,
+    )
+    .await
+    .unwrap();
     let row = |id: i64| {
         serde_json::to_value(rows.messages.iter().find(|m| m.message_id == id).unwrap()).unwrap()
     };
