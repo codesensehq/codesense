@@ -179,8 +179,9 @@ for (const theme of ["light", "dark"] as const) {
       await search(page);
       await shot(page, `inbox-results-${theme}`);
       await page.locator(".gp-grid [role=option]").first().click();
-      await expect(page.locator(".gs-in")).toBeFocused();
-      await expect(page.locator(".wc-compose__hint")).toContainText("go to your message");
+      await expect(page.getByLabel("Compose message")).toBeFocused();
+      await expect(page.locator(".gs-desc")).toBeVisible();
+      await expect(page.locator(".wc-compose__hint")).toContainText("send");
       await shot(page, `inbox-staged-${theme}`);
       await expect(page.locator("link[data-codesense-chat]")).toHaveCount(0);
       await expect(page.getByTestId("workspace-chat-gif")).toHaveAttribute(

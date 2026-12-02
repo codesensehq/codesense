@@ -153,7 +153,7 @@ test("ten cover-cropped stills in three columns draw under the data:-only image 
   await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
 });
 
-test("the grid is one Tab stop; the arrows move a 2 px ring; Enter stages the GIF and focuses its alt text", async ({
+test("the grid is one Tab stop; the arrows move a 2 px ring; Enter stages the GIF, described by its title", async ({
   page,
 }) => {
   await open(page);
@@ -175,14 +175,10 @@ test("the grid is one Tab stop; the arrows move a 2 px ring; Enter stages the GI
   await page.keyboard.press("Enter");
   await expect(page.locator(".cs-gif.gp")).toBeHidden();
   expect(await calls(page, "gifPicked")).toEqual([["gifPicked", { provider: "giphy", id: "g4" }]]);
-  const alt = page.locator(".gs-in");
-  await expect(alt).toHaveValue("GIF 4");
-  await page.evaluate(() =>
-    (window as unknown as { stage: { focusAlt(): void } }).stage.focusAlt(),
-  );
-  await expect(alt).toBeFocused();
+  await expect(page.locator(".gs-in")).toHaveCount(0);
+  await expect(page.locator(".gs-desc")).toHaveText("GIF 4");
   const thumb = await page.locator(".gs-thumb").boundingBox();
-  expect(Math.round(thumb!.width)).toBe(112);
+  expect(Math.round(thumb!.width)).toBe(96);
 });
 
 test("Esc and a click outside close it; a click on its own button toggles", async ({ page }) => {
@@ -217,6 +213,12 @@ for (const reducedMotion of ["reduce", "no-preference"] as const) {
     );
     expect(moving).toBe(0);
     await expect(page.locator(".gs-thumb img")).toHaveAttribute("src", STILL);
-    await expect(page.locator(".gs button")).toHaveCount(1);
+    // No play control: only Remove and ⋯ show, and the menu stays closed.
+    await expect(page.locator(".gs button:visible")).toHaveCount(2);
+    expect(
+      await page
+        .locator(".gs button:visible")
+        .evaluateAll((all) => all.map((b) => b.getAttribute("aria-label"))),
+    ).toEqual(["Remove GIF", "More for this GIF"]);
   });
 }
