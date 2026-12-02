@@ -2,7 +2,9 @@
 /**
  * Named workspaces: a workspace a person or an agent makes by name, which can be saved, closed
  * and opened again later with its agents. Saved ones persist through a small backend (the app's
- * `named-workspaces.json`, behind Tauri commands); unsaved ones live only here until saved.
+ * `named-workspaces.json`, behind Tauri commands) and autosave every change from then on;
+ * unsaved (never saved) ones live only here. Closing never stops an agent; discarding an unsaved
+ * workspace stops only the agents launched into it, never ones it adopted.
  * Plain module state read through React's external-store hook, like the other small stores.
  *
  * The layout of a named workspace is the ordinary tab-grid group file keyed by its id; this
@@ -14,12 +16,15 @@ import { useSyncExternalStore } from "react";
 /** Who made a workspace: the person, or an agent session (which may discard it unprompted). */
 export type NamedWorkspaceCreator = "person" | { agentSession: string };
 
-/** An agent tab a saved workspace relaunches on reopen, resuming the CLI session when known. */
+/** An agent tab a saved workspace relaunches on reopen, resuming the CLI session when known.
+ *  `launchedHere` marks one launched into this workspace (Discard stops it); an adopted agent,
+ *  one opened here from no workspace, leaves it unset and keeps running. */
 export interface NamedWorkspaceAgent {
   agentKey: string;
   cwd: string;
   cliSessionId?: string;
   tileKey?: string;
+  launchedHere?: boolean;
 }
 
 /** The saved record, exactly as the persistence backend stores it. */
@@ -35,8 +40,7 @@ export interface SavedNamedWorkspace {
   agents: NamedWorkspaceAgent[];
 }
 
-/** One row of the list: saved and open workspaces alike. `dirty` means open with changes not
- *  yet saved; an unsaved workspace is always dirty. */
+/** One row of the list: saved and open workspaces alike. `saved: false` means never saved. */
 export interface NamedWorkspaceRow {
   id: string;
   name: string;
@@ -44,7 +48,6 @@ export interface NamedWorkspaceRow {
   storyId?: string;
   saved: boolean;
   open: boolean;
-  dirty: boolean;
   createdBy: NamedWorkspaceCreator;
   lastOpenedAtMs: number;
   agents: NamedWorkspaceAgent[];
@@ -57,7 +60,8 @@ export interface NamedWorkspacesPersistence {
   delete(id: string): Promise<void>;
 }
 
-/** What the person chose when closing an unsaved workspace. */
+/** What the person chose when closing an unsaved workspace. The prompt applies a name the
+ *  person typed with {@link renameNamedWorkspace} before it resolves "save". */
 export type CloseUnsavedChoice = "save" | "discard" | "cancel";
 
 /** How a close ended. */
@@ -67,7 +71,6 @@ interface Entry {
   record: SavedNamedWorkspace;
   saved: boolean;
   open: boolean;
-  dirty: boolean;
 }
 
 function memoryPersistence(): NamedWorkspacesPersistence {
@@ -88,6 +91,7 @@ let rows: NamedWorkspaceRow[] = [];
 let persistence: NamedWorkspacesPersistence = memoryPersistence();
 let promptCloseUnsaved: (row: NamedWorkspaceRow) => Promise<CloseUnsavedChoice> = async () =>
   "cancel";
+let stopAgents: (agents: NamedWorkspaceAgent[]) => void = () => {};
 let now: () => number = () => Date.now();
 const listeners = new Set<() => void>();
 
@@ -100,7 +104,6 @@ function toRow(e: Entry): NamedWorkspaceRow {
     ...(record.storyId !== undefined ? { storyId: record.storyId } : {}),
     saved: e.saved,
     open: e.open,
-    dirty: e.dirty,
     createdBy: record.createdBy,
     lastOpenedAtMs: record.lastOpenedAtMs,
     agents: record.agents,
@@ -194,9 +197,8 @@ export async function loadNamedWorkspaces(): Promise<void> {
   const next = new Map<string, Entry>();
   for (const [id, e] of entries) if (e.open || !e.saved) next.set(id, e);
   for (const record of saved) {
-    const open = next.get(record.id);
-    if (open?.dirty) continue;
-    next.set(record.id, { record, saved: true, open: open?.open ?? false, dirty: false });
+    if (next.has(record.id)) continue;
+    next.set(record.id, { record, saved: true, open: false });
   }
   entries = next;
   emit();
@@ -226,7 +228,6 @@ export function createNamedWorkspace(opts: {
     },
     saved: false,
     open: true,
-    dirty: true,
   });
   emit();
   return id;
@@ -237,19 +238,18 @@ export function openNamedWorkspace(id: string): NamedWorkspaceAgent[] {
   const entry = entryOf(id);
   entry.open = true;
   entry.record = { ...entry.record, lastOpenedAtMs: now() };
-  if (entry.saved && !entry.dirty) void persistence.put(entry.record);
+  if (entry.saved) void persistence.put(entry.record);
   emit();
   return entry.record.agents;
 }
 
-/** Saves a workspace's record as it stands. */
+/** Saves a workspace's record as it stands; from then on it autosaves. */
 export async function saveNamedWorkspace(id: string): Promise<void> {
   const entry = entryOf(id);
   const record = { ...entry.record, savedAtMs: now() };
   await persistence.put(record);
   entry.record = record;
   entry.saved = true;
-  entry.dirty = false;
   emit();
 }
 
@@ -281,7 +281,7 @@ export function duplicateNamedWorkspace(id: string): string {
   return newId;
 }
 
-/** Forgets a workspace and its saved record. */
+/** Forgets a workspace and its saved record; an open one closes and its agents keep running. */
 export async function deleteNamedWorkspace(id: string): Promise<void> {
   const entry = entryOf(id);
   if (entry.saved) await persistence.delete(id);
@@ -289,20 +289,27 @@ export async function deleteNamedWorkspace(id: string): Promise<void> {
   emit();
 }
 
-/** Replaces a workspace's agents (a tab opened, closed or got its CLI session id). */
+/** Replaces a workspace's agents (a tab opened, closed or got its CLI session id); a saved
+ *  workspace autosaves the change. */
 export function setNamedWorkspaceAgents(id: string, agents: NamedWorkspaceAgent[]): void {
   const entry = entries.get(id);
   if (!entry) return;
   if (JSON.stringify(entry.record.agents) === JSON.stringify(agents)) return;
   entry.record = { ...entry.record, agents };
-  entry.dirty = true;
+  if (entry.saved) void persistence.put(entry.record);
   emit();
 }
 
+/** The agents discarding this workspace would stop: only those launched into it. */
+export function agentsDiscardStops(row: Pick<NamedWorkspaceRow, "agents">): NamedWorkspaceAgent[] {
+  return row.agents.filter((a) => a.launchedHere);
+}
+
 /**
- * Closes a workspace. A saved one closes; changes since its save are kept unless `discard`. An
- * unsaved one is discarded with `discard`; with `interactive` the person picks Save, Discard or
- * Cancel; otherwise it is kept, unsaved and closed, so nothing is lost silently.
+ * Closes a workspace; its agents keep running. A saved one just closes (it has autosaved). An
+ * unsaved one is discarded with `discard`, stopping the agents launched into it; with
+ * `interactive` the person picks Save, Discard or Cancel; otherwise it stays open, so nothing is
+ * lost silently.
  */
 export async function closeNamedWorkspace(
   id: string,
@@ -310,12 +317,6 @@ export async function closeNamedWorkspace(
 ): Promise<CloseOutcome> {
   const entry = entryOf(id);
   if (entry.saved) {
-    if (entry.dirty && !opts.discard) await saveNamedWorkspace(id);
-    else if (entry.dirty) {
-      const [record] = (await persistence.list()).filter((r) => r.id === id);
-      if (record) entry.record = record;
-      entry.dirty = false;
-    }
     entry.open = false;
     emit();
     return "closed";
@@ -331,6 +332,7 @@ export async function closeNamedWorkspace(
   }
   entries.delete(id);
   emit();
+  stopAgents(agentsDiscardStops(entry.record));
   return "discarded";
 }
 
@@ -346,11 +348,17 @@ export function setCloseUnsavedPrompt(
   promptCloseUnsaved = prompt;
 }
 
+/** Installs what stops the agents a discarded workspace launched. */
+export function setDiscardedAgentsStopper(stop: (agents: NamedWorkspaceAgent[]) => void): void {
+  stopAgents = stop;
+}
+
 /** Forgets everything and restores the in-memory backend, so a test starts clean. */
 export function resetNamedWorkspacesForTests(clock?: () => number): void {
   entries = new Map();
   persistence = memoryPersistence();
   promptCloseUnsaved = async () => "cancel";
+  stopAgents = () => {};
   now = clock ?? (() => Date.now());
   emit();
 }

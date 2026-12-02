@@ -18,8 +18,10 @@ import {
   saveNamedWorkspace,
   setCloseUnsavedPrompt,
   setNamedWorkspaceAgents,
+  setDiscardedAgentsStopper,
   setNamedWorkspacesPersistence,
   useNamedWorkspaces,
+  type NamedWorkspacesPersistence,
   type SavedNamedWorkspace,
 } from "./named-workspaces";
 
@@ -29,6 +31,24 @@ beforeEach(() => {
   resetNamedWorkspacesForTests(() => (t += 10));
 });
 afterEach(() => resetNamedWorkspacesForTests());
+
+/** Drops the in-memory rows but keeps what the backend holds, like an app restart. */
+function resetRowsKeepingBackend(): void {
+  const backend = captured;
+  resetNamedWorkspacesForTests(() => (t += 10));
+  setNamedWorkspacesPersistence(backend);
+}
+
+let captured: NamedWorkspacesPersistence;
+beforeEach(() => {
+  const records = new Map<string, SavedNamedWorkspace>();
+  captured = {
+    list: async () => [...records.values()],
+    put: async (r) => void records.set(r.id, structuredClone(r)),
+    delete: async (id) => void records.delete(id),
+  };
+  setNamedWorkspacesPersistence(captured);
+});
 
 const AGENT = { agentKey: "claude", cwd: "/repo", cliSessionId: "abc" };
 
@@ -40,7 +60,6 @@ describe("createNamedWorkspace", () => {
       name: "Untitled 1",
       saved: false,
       open: true,
-      dirty: true,
     });
     expect(createNamedWorkspace({ createdBy: "person" })).toBe("ws:untitled-2");
   });
@@ -56,21 +75,28 @@ describe("save and close", () => {
     const id = createNamedWorkspace({ name: "Alpha", createdBy: "person" });
     setNamedWorkspaceAgents(id, [AGENT]);
     await saveNamedWorkspace(id);
-    expect(namedWorkspaceById(id)).toMatchObject({ saved: true, dirty: false });
+    expect(namedWorkspaceById(id)).toMatchObject({ saved: true });
     expect(await closeNamedWorkspace(id, { interactive: true })).toBe("closed");
     expect(namedWorkspaceById(id)).toMatchObject({ saved: true, open: false });
     expect(openNamedWorkspace(id)).toEqual([AGENT]);
   });
 
-  it("discards an unsaved workspace with no prompt when discard is set", async () => {
+  it("discards an unsaved workspace with no prompt, stopping only agents launched into it", async () => {
     let asked = false;
+    const stopped: string[] = [];
+    setDiscardedAgentsStopper((agents) => stopped.push(...agents.map((a) => a.agentKey)));
     setCloseUnsavedPrompt(async () => {
       asked = true;
       return "save";
     });
     const id = createNamedWorkspace({ createdBy: { agentSession: "s1" } });
+    setNamedWorkspaceAgents(id, [
+      { agentKey: "pip", cwd: "/repo", launchedHere: true },
+      { agentKey: "adopted", cwd: "/repo" },
+    ]);
     expect(await closeNamedWorkspace(id, { discard: true, interactive: true })).toBe("discarded");
     expect(asked).toBe(false);
+    expect(stopped).toEqual(["pip"]);
     expect(namedWorkspaceById(id)).toBeUndefined();
   });
 
@@ -90,13 +116,17 @@ describe("save and close", () => {
     expect(namedWorkspaceById(id)?.open).toBe(true);
   });
 
-  it("restores the saved agents when a saved one closes with discard", async () => {
+  it("autosaves a saved workspace and closes it without stopping anything", async () => {
+    const stopped: unknown[] = [];
+    setDiscardedAgentsStopper((agents) => stopped.push(...agents));
     const id = createNamedWorkspace({ createdBy: "person" });
     await saveNamedWorkspace(id);
-    setNamedWorkspaceAgents(id, [AGENT]);
-    expect(namedWorkspaceById(id)?.dirty).toBe(true);
-    await closeNamedWorkspace(id, { discard: true, interactive: false });
-    expect(namedWorkspaceById(id)).toMatchObject({ agents: [], dirty: false, open: false });
+    setNamedWorkspaceAgents(id, [{ ...AGENT, launchedHere: true }]);
+    expect(await closeNamedWorkspace(id, { discard: true, interactive: false })).toBe("closed");
+    expect(stopped).toEqual([]);
+    resetRowsKeepingBackend();
+    await loadNamedWorkspaces();
+    expect(namedWorkspaceById(id)?.agents).toEqual([{ ...AGENT, launchedHere: true }]);
   });
 });
 
