@@ -143,5 +143,19 @@
   {
     "file": "src/features/viewer/components/open-work-strip.tsx",
     "what": "closes an open-work strip chip's tiles, keeping its agents running"
+  },
+  {
+    "file": "src/shared/windows/tile-body-owner.ts",
+    "what": "claims the body of a tile shown here that another window holds"
+  },
+  {
+    "file": "src-tauri/src/windows/claims.rs",
+    "fn": "claim_item",
+    "what": "books a claim and starts its move"
+  },
+  {
+    "file": "src-tauri/src/windows/claims.rs",
+    "fn": "run_due",
+    "what": "re-runs pending claims"
   }
 ]

@@ -233,6 +233,41 @@ describe("a frame tile moving out", () => {
 
     expect(acks).toEqual([{ moveId: "m1", ok: true }]);
   });
+
+  it("lets a body on screen go when it is pushed", async () => {
+    mounted = host([DASHBOARD], [DASHBOARD]);
+    const { acks, handOff: source } = handOff();
+
+    await source.onHandOff(request(DASHBOARD, "push"));
+
+    expect(acks).toEqual([{ moveId: "m1", ok: true }]);
+  });
+
+  it("hands a claimed body off when it is mounted and not on screen", async () => {
+    mounted = host([DASHBOARD], []);
+    const { acks, handOff: source } = handOff();
+
+    await source.onHandOff(request(DASHBOARD, "claim"));
+
+    expect(io.flush).toHaveBeenCalledTimes(1);
+    expect(acks).toEqual([{ moveId: "m1", ok: true }]);
+    expect(TILE_OWNER_GATE.owns(DASHBOARD)).toBe(false);
+  });
+
+  it("answers a claim visible when the body turns visible during the flush, and lets nothing go", async () => {
+    const shown: string[] = [];
+    mounted = host([DASHBOARD], shown);
+    const { acks, handOff: source } = handOff();
+    const end = holdFlush();
+
+    const done = source.onHandOff(request(DASHBOARD, "claim"));
+    shown.push(DASHBOARD);
+    end();
+    await done;
+
+    expect(acks).toEqual([{ moveId: "m1", ok: false, reason: "visible" }]);
+    expect(TILE_OWNER_GATE.owns(DASHBOARD)).toBe(true);
+  });
 });
 
 describe("a terminal tile moving out", () => {

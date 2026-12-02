@@ -109,7 +109,9 @@ import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
+import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -512,6 +514,8 @@ function ActiveTeamHost({
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
   const tileHostRef = useTileHostRef();
+  // The owner's reports for the tiles another window's claim waits on.
+  useEffect(() => startBodyMovable(), []);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
   const docked = useBarDocked();
@@ -601,6 +605,7 @@ function ActiveTeamHost({
                 bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
+                windowShown={WINDOW_SHOWN}
                 handleRef={tileHostRef}
                 renderSurface={renderShowingElsewhere}
               />

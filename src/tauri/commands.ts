@@ -11110,6 +11110,25 @@ export const windowFocusBodyOwner = (
   tab: import("@/shared/windows/item-key").ItemKey | null = null,
 ) => invoke<void>("window_focus_body_owner", { key, tab });
 
+/** Claims `key`'s live body for this window, which shows it; resolves with how the claim ended. */
+export const windowClaimItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").ClaimEnd>("window_claim_item", { key, tab });
+
+/** This window stopped showing `key`: its claim on the body is dropped. */
+export const windowClaimWithdraw = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_claim_withdraw", { key });
+
+/** This window owns `key`'s body, which a claim waits on, and the body can move now. */
+export const windowBodyMovable = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<void>("window_body_movable", { key, tab });
+
+/** Marks this window shown, then shows it natively; only through `showWindow()`. */
+export const windowShowSelf = () => invoke<void>("window_show_self");
+
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>
   invoke<import("@/shared/windows/window-slice").AckOutcome>("window_hand_off_ack", { ack });
