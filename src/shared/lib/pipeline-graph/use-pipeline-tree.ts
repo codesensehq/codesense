@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  CONTENT_SCAN_TIMEOUT_MS,
+  ContentScanDetached,
   ContentScanSuperseded,
   requestContentScan,
 } from "./content-scan-queue";
@@ -17,8 +17,9 @@ import { parseSyntheticRepoKey } from "@/shared/lib/build-synthetic-repo";
 import { logger } from "@/shared/lib/logger";
 import { createWarmCache } from "@/shared/lib/warm-scopes";
 import type { ScopeKey } from "@/shared/lib/warm-scopes";
-import type { DerivedPipelineTree } from "./types";
+import type { DerivedPipelineTree, ScanProgress } from "./types";
 import { usePipelineHydrated } from "./use-pipeline-hydrated";
+import { withoutPendingRows } from "./without-pending-rows";
 
 // Serialize only the structure-relevant fields of the tree so a pure
 // content edit (story H1 title tweak) produces the same fingerprint as
@@ -31,11 +32,31 @@ function structuralFingerprint(tree: DerivedPipelineTree): string {
 }
 
 export type UsePipelineTreeResult = {
+  /** The last complete tree, or a stopped final tree with its pending rows stripped. */
   tree: DerivedPipelineTree | null;
   loading: boolean;
   error: string | null;
   refetch: () => void;
+  /**
+   * The raw latest partial while no complete tree is held (a stopped `tree`
+   * counts as none), or the raw stopped final tree. Kept on a rejection.
+   */
+  partialTree?: DerivedPipelineTree | null;
+  /** How far the scan got: on a partial or a stopped tree, never on a complete one. */
+  progress?: ScanProgress;
+  /** No progress on the scan for `SCAN_STALL_MS`. Clears on the next partial, the final tree or a Retry. */
+  stalled?: boolean;
+  /** `tree` is a stopped scan's final tree: what was pending stays unread. */
+  stopped?: boolean;
 };
+
+type ScanState = Pick<UsePipelineTreeResult, "tree" | "loading" | "error"> & {
+  partialTree: DerivedPipelineTree | null;
+  stalled: boolean;
+};
+
+const STALLED_ERROR = "Reading team context timed out. Retry when the scan finishes.";
+const isStopped = (tree: DerivedPipelineTree | null | undefined) => !!tree?.progress?.stopped;
 
 const SCAN_DEBOUNCE_MS = 150;
 
@@ -66,8 +87,11 @@ const treeCache = createWarmCache<string, DerivedPipelineTree>({
  * - Cleanup on unmount: clears the debounce timer and bumps the generation
  *   counter (in-flight scans are discarded).
  * - `refetch()` is a stable callback that bumps an internal manual-trigger
- *   counter, causing the effect to re-run and fire a fresh scan. UI
- *   components MUST use this rather than touching fileRefreshKeys.
+ *   counter, causing the effect to re-run. With the same inputs it joins the
+ *   running scan rather than starting one. UI components MUST use this rather
+ *   than touching fileRefreshKeys.
+ * - Every scan streams: while no complete tree is held, the latest partial
+ *   shows as `partialTree`. The hook holds one waiter, so one stall fires once.
  */
 export function usePipelineTree(
   repoPath: string,
@@ -130,8 +154,10 @@ export function usePipelineTree(
   const cacheKey = warmScope ? `${warmScope}${SCOPE_SEP}${inputKey}` : null;
   // A returning team starts from its cached tree; the scan below revalidates behind it.
   const [seed] = useState(() => (cacheKey ? treeCache.get(cacheKey) : undefined));
-  const [scanState, setScanState] = useState<Omit<UsePipelineTreeResult, "refetch">>(
-    seed ? { tree: seed, loading: false, error: null } : { tree: null, loading: true, error: null },
+  const [scanState, setScanState] = useState<ScanState>(
+    seed
+      ? { tree: seed, loading: false, error: null, partialTree: null, stalled: false }
+      : { tree: null, loading: true, error: null, partialTree: null, stalled: false },
   );
 
   // Generation counter so stale scans can't overwrite newer state.
@@ -140,9 +166,13 @@ export function usePipelineTree(
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const waitingForIdleRef = useRef(false);
   const previousManualTriggerRef = useRef(-1);
-  const waitingSinceRef = useRef(0);
   const failedRef = useRef(false);
-  const hasTreeRef = useRef(seed !== undefined);
+  // A complete tree is held for the inputs: partials are ignored behind it.
+  const completeRef = useRef(seed !== undefined && !isStopped(seed));
+  // A partial is held: the final tree commits even when its fingerprint is unchanged.
+  const partialHeldRef = useRef(false);
+  // The hook's one waiter: a new request or teardown detaches the previous one.
+  const waiterRef = useRef<AbortController | null>(null);
   // Fingerprint of the last tree we committed to state. Used to skip
   // state updates (and the downstream Dagre re-layout) when a rescan
   // produces a structurally identical tree — e.g. the user just saved
@@ -158,6 +188,8 @@ export function usePipelineTree(
   const prevScanKeyRef = useRef<string>(seed ? inputKey : "");
 
   const refetch = useCallback(() => {
+    // The alert goes at once; the new waiter's stall clock starts at its join.
+    setScanState((prev) => (prev.stalled ? { ...prev, stalled: false } : prev));
     setManualTrigger((n) => n + 1);
   }, []);
 
@@ -166,21 +198,17 @@ export function usePipelineTree(
   // hydrates it only at org discovery, so a team's first repo attached (or the
   // sample seeded) at runtime has it "" until a reload, and requiring it left the
   // nav blank on the empty-team → first-content transition.
-  const available = hydrated && !!teamContentPath && enabled && visible && !bootstrapExpired;
-  const scanExpired = useLoadingDeadline(
-    available && (scanState.loading || prevScanKeyRef.current !== inputKey),
-    `${inputKey}:${manualTrigger}`,
-  );
-  const canScan = available && !scanExpired;
+  const canScan = hydrated && !!teamContentPath && enabled && visible && !bootstrapExpired;
   useEffect(() => {
     if (canScan) return;
     generationRef.current += 1;
-    waitingSinceRef.current = 0;
+    waiterRef.current?.abort();
     waitingForIdleRef.current = false;
   }, [canScan]);
   useEffect(
     () => () => {
       generationRef.current += 1;
+      waiterRef.current?.abort();
     },
     [],
   );
@@ -200,7 +228,8 @@ export function usePipelineTree(
       // A key that resolves after mount (a Private root) seeds from the cache like a mount does.
       cached = cacheKey ? treeCache.get(cacheKey) : undefined;
       lastFingerprintRef.current = cached ? structuralFingerprint(cached) : null;
-      hasTreeRef.current = cached !== undefined;
+      completeRef.current = cached !== undefined && !isStopped(cached);
+      partialHeldRef.current = false;
     }
     const manualRetry = previousManualTriggerRef.current !== manualTrigger;
     // A failed reader requires deliberate recovery. Watcher bursts must not
@@ -209,8 +238,6 @@ export function usePipelineTree(
     waitingForIdleRef.current = false;
     failedRef.current = false;
     previousManualTriggerRef.current = manualTrigger;
-    if (scanKeyChanged || manualRetry || hasTreeRef.current || !waitingSinceRef.current)
-      waitingSinceRef.current = Date.now();
 
     // Refreshes keep valid same-owner reads publishable; only identity changes
     // and teardown invalidate them. Otherwise continuous writes starve first paint.
@@ -226,8 +253,8 @@ export function usePipelineTree(
     setScanState((prev) => {
       if (scanKeyChanged) {
         return cached
-          ? { tree: cached, loading: false, error: null }
-          : { tree: null, loading: true, error: null };
+          ? { tree: cached, loading: false, error: null, partialTree: null, stalled: false }
+          : { tree: null, loading: true, error: null, partialTree: null, stalled: false };
       }
       if (prev.tree === null) {
         return prev.loading && prev.error === null ? prev : { ...prev, loading: true, error: null };
@@ -248,6 +275,10 @@ export function usePipelineTree(
       // PTS-2 / R-14: scanner takes teamContentPath directly; the scan-scope
       // arg is hardcoded "" (scope-collapse at the scanner boundary). This ""
       // is flow-2 (the scanner IPC param), NOT the override-glob prefix.
+      waiterRef.current?.abort();
+      const waiter = new AbortController();
+      waiterRef.current = waiter;
+      const current = () => generation === generationRef.current && !waiter.signal.aborted;
       requestContentScan(
         [
           teamContentPath,
@@ -259,33 +290,50 @@ export function usePipelineTree(
           validTeams,
         ],
         {
-          revision: `${refreshKey}:${manualTrigger}`,
-          timeoutMs: CONTENT_SCAN_TIMEOUT_MS - (Date.now() - waitingSinceRef.current),
+          revision: refreshKey,
+          signal: waiter.signal,
+          // Never fingerprinted or cached, and ignored behind a complete tree
+          // (stale-while-revalidate), so a rescan never shrinks the list.
+          onPartial: (partial) => {
+            if (!current() || completeRef.current) return;
+            partialHeldRef.current = true;
+            setScanState((prev) => ({ ...prev, partialTree: partial, loading: true }));
+          },
+          onStall: (stalled) => {
+            if (!current()) return;
+            setScanState((prev) => (prev.stalled === stalled ? prev : { ...prev, stalled }));
+          },
         },
       )
-        .then((tree) => {
-          if (generation !== generationRef.current) return;
+        .then((final) => {
+          if (!current()) return;
           failedRef.current = false;
-          hasTreeRef.current = true;
+          const stopped = isStopped(final);
+          completeRef.current = !stopped;
+          // A stopped tree reaches `tree` readers without its unread rows; the raw one stays the partial.
+          const tree = stopped ? withoutPendingRows(final) : final;
+          const partialTree = stopped ? final : null;
+          const partialHeld = partialHeldRef.current;
+          partialHeldRef.current = false;
           const newFingerprint = structuralFingerprint(tree);
-          if (newFingerprint === lastFingerprintRef.current) {
+          if (newFingerprint === lastFingerprintRef.current && !partialHeld) {
             // Structurally identical to the previously committed tree —
             // preserve the existing reference so pipeline-viewer-panel's
             // `useMemo([tree])` skips the Dagre re-layout. Only touch
             // loading/error flags if they actually need clearing.
             setScanState((prev) =>
-              prev.loading || prev.error !== null
-                ? { tree: prev.tree, loading: false, error: null }
+              prev.loading || prev.error !== null || prev.stalled
+                ? { ...prev, loading: false, error: null, stalled: false }
                 : prev,
             );
             return;
           }
           lastFingerprintRef.current = newFingerprint;
           if (cacheKey) treeCache.set(cacheKey, tree);
-          setScanState({ tree, loading: false, error: null });
+          setScanState({ tree, loading: false, error: null, partialTree, stalled: false });
         })
         .catch((e: unknown) => {
-          if (generation !== generationRef.current) return;
+          if (!current() || e instanceof ContentScanDetached) return;
           if (e instanceof ContentScanSuperseded) {
             waitingForIdleRef.current = true;
             void e.whenIdle.then(() => {
@@ -299,7 +347,8 @@ export function usePipelineTree(
           const message = e instanceof Error ? e.message : String(e);
           logger.warn("pipeline-scanner", `scanPipelineTree failed for ${repoPath}: ${message}`);
           lastFingerprintRef.current = null;
-          setScanState((prev) => ({ tree: prev.tree, loading: false, error: message }));
+          // `tree` stays as it was; the last partial stays for the failure line to show.
+          setScanState((prev) => ({ ...prev, loading: false, error: message, stalled: false }));
         });
     }, wait);
 
@@ -337,17 +386,19 @@ export function usePipelineTree(
   if (!teamContentPath) {
     return { tree: null, loading: false, error: null, refetch };
   }
-  if (scanExpired)
-    return {
-      tree: prevScanKeyRef.current === inputKey ? scanState.tree : null,
-      loading: false,
-      error: "Reading team context timed out. Retry when the scan finishes.",
-      refetch,
-    };
   const cachedForKey = cacheKey ? treeCache.get(cacheKey) : undefined;
-  return prevScanKeyRef.current !== inputKey
-    ? cachedForKey
+  if (prevScanKeyRef.current !== inputKey)
+    return cachedForKey
       ? { tree: cachedForKey, loading: false, error: null, refetch }
-      : { tree: null, loading: true, error: null, refetch }
-    : { ...scanState, refetch };
+      : { tree: null, loading: true, error: null, refetch };
+  const { tree, partialTree, stalled } = scanState;
+  // A stall with nothing to show is today's timeout frame, with Retry.
+  if (stalled && !tree && !partialTree)
+    return { tree: null, loading: false, error: STALLED_ERROR, refetch, stalled };
+  return {
+    ...scanState,
+    progress: (partialTree ?? tree)?.progress,
+    stopped: isStopped(tree),
+    refetch,
+  };
 }
