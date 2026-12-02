@@ -112,6 +112,11 @@
     "what": "shows a group file in the calling window for group_show, refused while another window shows it"
   },
   {
+    "file": "src-tauri/src/groups/commands.rs",
+    "fn": "reveal_target",
+    "what": "names a group file for group_reveal, which selects it in the file manager"
+  },
+  {
     "file": "src-tauri/src/groups/rewrite_refs.rs",
     "fn": "GroupStore::rewrite_refs",
     "what": "rewrites the tile refs of every group file and every window's pins after a move or a team rename"

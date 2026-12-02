@@ -702,6 +702,16 @@ impl GroupStore {
         groups_dir(&self.space)
     }
 
+    /// The existing file of a valid `id`, its folders and itself checked, to show where it is.
+    /// Reads nothing in it and writes nothing.
+    pub fn file_to_reveal(&self, id: &str) -> Result<PathBuf, StoreError> {
+        let path = self.group_file(id)?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Ok(path),
+            _ => Err(StoreError::Refused("no such group file".into())),
+        }
+    }
+
     /// The file of a valid `id`, its folders and itself checked.
     fn group_file(&self, id: &str) -> Result<PathBuf, StoreError> {
         if let Some(why) = id_problem(id) {

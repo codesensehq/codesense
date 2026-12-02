@@ -1876,6 +1876,7 @@ pub fn run() {
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,
+            groups::commands::group_reveal,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
