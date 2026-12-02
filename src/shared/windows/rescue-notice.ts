@@ -23,7 +23,7 @@ import { sliceSource, type SliceView } from "./slice";
 export const RESCUED_EVENT = "window:rescued";
 
 /** `window:rescued`'s payload. */
-export interface RescuedNotice {
+interface RescuedNotice {
   reason: "displayGone";
 }
 
