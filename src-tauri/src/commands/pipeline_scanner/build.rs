@@ -54,6 +54,19 @@ pub(super) fn progress(
     }
 }
 
+/// The pending files `tree` shows: its pending docs and main docs, at every
+/// depth.
+pub(super) fn pending_rows(tree: &DerivedPipelineTree) -> usize {
+    let mut pending = usize::from(matches!(&tree.main_doc, Some(main) if main.pending));
+    for doc in &tree.docs {
+        pending += usize::from(doc.pending);
+    }
+    for dir in &tree.sub_epics {
+        pending += pending_rows(dir);
+    }
+    pending
+}
+
 /// The build phase's timer: none when the build isn't timed.
 fn timer(timed: Option<&ScanStats>) -> Option<Instant> {
     timed?.timer()

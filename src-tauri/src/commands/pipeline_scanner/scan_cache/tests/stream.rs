@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Instant;
 
 use super::super::super::partial::Sink;
-use super::super::super::ScanProgress;
+use super::super::super::{DocRef, ScanProgress};
 use super::*;
 
 /// The partial trees a streaming scan sent, parsed.
@@ -312,4 +312,123 @@ fn a_stream_stop_in_resolve_is_final_kept_and_unpruned() {
 
     let (_, (hits, inline, _)) = scan(None, &cache, tmp.path());
     assert_eq!((hits, inline), (k, SMALL_FILES - k), "the retry resumes");
+}
+
+/// A child team with two parent layers, nearest first: `mid` shares 2 notes
+/// and `top` 3. The child has `own.md` and `gone.md`.
+fn layered() -> (tempfile::TempDir, PathBuf) {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(
+        &root.join("org.yml"),
+        "slug: acme/ctx\ndisplay_name: Acme\ncreated_at: \"2026-01-01T00:00:00Z\"\n",
+    );
+    write(
+        &root.join("people.yml"),
+        "people:\n  - github_user_id: 1\n    github_username: alice\n",
+    );
+    write(
+        &root.join("teams.yml"),
+        "teams:\n  - name: child\n    parent_team: mid\n  - name: mid\n    parent_team: top\n  - name: top\n",
+    );
+    for team in ["child", "mid", "top"] {
+        write(
+            &root.join(team).join("config/sharing.yml"),
+            "share: ['content/**']\n",
+        );
+    }
+    write(&root.join("child/content/own.md"), "# Own\n");
+    write(&root.join("child/content/gone.md"), "# Gone\n");
+    for n in 1..=2 {
+        write(
+            &root.join(format!("mid/content/notes/m{n}.md")),
+            &format!("# Mid {n}\n"),
+        );
+    }
+    for n in 1..=3 {
+        write(
+            &root.join(format!("top/content/notes/t{n}.md")),
+            &format!("# Top {n}\n"),
+        );
+    }
+    let own = root.join("child/content");
+    (tmp, own)
+}
+
+/// The rows `tree` shows from `team`, and how many of them are pending.
+fn inherited_rows(tree: &DerivedPipelineTree, team: &str) -> (usize, usize) {
+    let rows: Vec<&DocRef> = nodes(tree)
+        .into_iter()
+        .flat_map(|node| &node.docs)
+        .filter(|doc| doc.source_team.as_deref() == Some(team))
+        .collect();
+    let pending = rows.iter().filter(|doc| doc.pending).count();
+    (rows.len(), pending)
+}
+
+#[test]
+fn overlay_ticks_follow_the_cadence() {
+    let (_tmp, own) = layered();
+    let (result, sent) = stream_scan(None, &own, 1);
+    let tree = result.unwrap();
+    assert_eq!(inherited_rows(&tree, "mid"), (2, 0));
+    assert_eq!(inherited_rows(&tree, "top"), (3, 0));
+    assert!(tree.progress.is_none(), "a complete tree");
+
+    let layers: Vec<(usize, usize)> = sent
+        .iter()
+        .map(|partial| {
+            (
+                inherited_rows(partial, "mid").0,
+                inherited_rows(partial, "top").0,
+            )
+        })
+        .collect();
+    assert!(
+        layers
+            .iter()
+            .all(|&(mid, top)| matches!(mid, 0 | 2) && matches!(top, 0 | 3)),
+        "no partial carries a half-read layer: {layers:?}"
+    );
+    assert!(
+        layers.contains(&(2, 0)),
+        "a layer shows once it merges: {layers:?}"
+    );
+    // An overlay partial shows the own walk done; the walk's own partials
+    // come first, with dirs still to list.
+    for partial in &sent {
+        if inherited_rows(partial, "mid").0 + inherited_rows(partial, "top").0 == 0 {
+            continue;
+        }
+        let shown = progress(partial);
+        assert_eq!((shown.files_pending, shown.dirs_pending), (0, 0));
+        assert!(!shown.stopped);
+    }
+}
+
+#[test]
+fn a_stream_stop_in_overlay_is_final_kept_and_unpruned() {
+    let (tmp, own) = layered();
+    let cache = fresh_cache();
+    scan(None, &cache, &own);
+    assert_eq!(cached_files(&cache), 7);
+    fs::remove_file(own.join("gone.md")).unwrap();
+    for n in 1..=2 {
+        write(
+            &tmp.path().join(format!("mid/content/notes/m{n}.md")),
+            &format!("# Mid {n}, edited\n"),
+        );
+    }
+
+    // The two edited mid notes are read; the stop comes at top's first.
+    seams::set_read_budget(Some(2));
+    let (result, _) = stream_scan(Some(&cache), &own, 1);
+    seams::set_read_budget(None);
+    let tree = result.unwrap();
+    assert_eq!(inherited_rows(&tree, "mid"), (2, 0));
+    assert_eq!(inherited_rows(&tree, "top"), (3, 3), "unread, pending");
+    let shown = progress(&tree);
+    assert!(shown.stopped);
+    assert_eq!(shown.files_pending, 3);
+    assert_eq!(cached_files(&cache), 7, "nothing pruned");
 }

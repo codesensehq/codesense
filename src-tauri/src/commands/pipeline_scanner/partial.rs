@@ -244,9 +244,13 @@ impl ScanBudget {
 }
 
 /// When an index refresh that starts at `now` must end: a deadline scan's
-/// deadline, else [`REINDEX_WINDOW`] from `now`.
-pub(super) fn reindex_until(deadline: Option<Instant>, now: Instant) -> Instant {
-    deadline.unwrap_or(now + REINDEX_WINDOW)
+/// deadline `until`, else [`REINDEX_WINDOW`] from `now`.
+pub(super) fn reindex_until(until: Option<Instant>, now: Instant) -> Instant {
+    #[cfg(test)]
+    if let Some(window) = super::scan_cache::seams::reindex_window() {
+        return now + window;
+    }
+    until.unwrap_or(now + REINDEX_WINDOW)
 }
 
 #[cfg(test)]

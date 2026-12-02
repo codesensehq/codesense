@@ -248,6 +248,7 @@ pub(super) mod last_counts {
 pub(super) mod seams {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
+    use std::time::Duration;
 
     pub(in crate::commands::pipeline_scanner) use super::last_counts::Counts;
 
@@ -260,6 +261,17 @@ pub(super) mod seams {
         static BEFORE_RESTAT: RefCell<Option<Hook>> = const { RefCell::new(None) };
         /// Every how many ticks a partial is due, and the ticks since it was set.
         static PARTIAL_EVERY: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+        static REINDEX_WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
+    }
+
+    /// Give a scan's index refresh `window` from when it starts, in place of
+    /// its deadline; `None` gives the deadline back.
+    pub(in crate::commands::pipeline_scanner) fn set_reindex_window(window: Option<Duration>) {
+        REINDEX_WINDOW.with(|w| w.set(window));
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn reindex_window() -> Option<Duration> {
+        REINDEX_WINDOW.with(Cell::get)
     }
 
     /// Make a partial due at every `n`th tick of a streaming scan, in place

@@ -33,11 +33,14 @@ use crate::context_repo::inheritance::{content_owner, org_slug_of, team_view, Co
 
 /// Overlay admitted ancestor files, reading metadata only after admission.
 /// Folder coordinates stay in the child's tree; files keep their real paths.
+/// `tick` sees the tree after each file the overlay takes, with the parent
+/// layers merged so far: a layer's rows show only once it has merged.
 pub(super) fn overlay_inherited_teams(
     tree: &mut DerivedPipelineTree,
     team_content_path: &Path,
     pipeline_root: &str,
     mut read_doc: impl FnMut(&Path) -> Result<DocRef, String>,
+    mut tick: impl FnMut(&DerivedPipelineTree),
 ) -> Result<(), String> {
     let Some((root, team)) = content_owner(team_content_path) else {
         return Ok(());
@@ -99,6 +102,7 @@ pub(super) fn overlay_inherited_teams(
                     folder = &mut folder.sub_epics[index];
                 }
             }
+            tick(tree);
         }
         merge_inherited(tree, parent_tree, layer.team(), &carried);
     }

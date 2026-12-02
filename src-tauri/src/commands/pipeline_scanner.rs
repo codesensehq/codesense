@@ -1137,6 +1137,11 @@ struct ScanStats {
     budget: ScanBudget,
     /// A streaming scan ran out of time: what it has is its final tree.
     stopped: std::cell::Cell<bool>,
+    /// A streaming scan's own tree: the dirs it listed and how far it got,
+    /// for the partials the overlay sends.
+    own: std::cell::Cell<Option<(u32, ScanProgress)>>,
+    /// The inherited files the overlay has taken.
+    overlay_reads: std::cell::Cell<usize>,
     read_failure: std::cell::RefCell<Option<String>>,
     cache_misses: std::cell::Cell<usize>,
     /// SW-FX-9: count of stale cache hits — entries whose backing file is
@@ -1198,6 +1203,8 @@ impl ScanStats {
             caller: Default::default(),
             budget: ScanBudget::Unbounded,
             stopped: std::cell::Cell::new(false),
+            own: std::cell::Cell::new(None),
+            overlay_reads: std::cell::Cell::new(0),
             read_failure: std::cell::RefCell::new(None),
             cache_misses: std::cell::Cell::new(0),
             cache_stale: std::cell::Cell::new(0),
@@ -1238,6 +1245,30 @@ impl ScanStats {
             let mut tree = build::build(listing, slots, meta_cfg, None);
             tree.progress = Some(build::progress(listing, slots, false));
             Result::ok(serde_json::to_string(&tree))
+        });
+    }
+
+    /// Send a streaming scan's partial of `tree`, its own tree with the
+    /// parent layers merged so far, after the overlay takes a file, when one
+    /// is due. A stopped scan sends none: its final tree is next.
+    fn send_overlay_partial(&self, tree: &DerivedPipelineTree) {
+        let ScanBudget::Stream { partials, .. } = &self.budget else {
+            return;
+        };
+        let reads = self.overlay_reads.get() + 1;
+        self.overlay_reads.set(reads);
+        let Some((listed, own)) = self.own.get() else {
+            return;
+        };
+        if self.stopped.get() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let key = (listed, self.hits() + self.inline(), reads);
+        partials.borrow_mut().offer_partial(now, key, |_| {
+            let mut shown = DerivedPipelineTree::clone(tree);
+            shown.progress = Some(own);
+            Result::ok(serde_json::to_string(&shown))
         });
     }
 
@@ -1418,14 +1449,19 @@ fn scan_dir(
     walk::walk(&mut listing, stats);
     let slots = walk::resolve(&listing, summary_headings, cache, stats);
     let mut tree = build::build(&listing, &slots, meta_cfg, Some(stats));
-    if stats.stopped.get() {
-        // A stopped scan is final: the dirs `resolve` didn't reach still
-        // fail it.
-        let mut read_failure = stats.read_failure.borrow_mut();
-        if read_failure.is_none() {
-            *read_failure = listing.dirs.iter().find_map(|dir| dir.walk_failure.clone());
+    if stats.budget.stops() {
+        let stopped = stats.stopped.get();
+        let shown = build::progress(&listing, &slots, stopped);
+        stats.own.set(Some((listing.listed, shown)));
+        if stopped {
+            // A stopped scan is final: the dirs `resolve` didn't reach still
+            // fail it.
+            let mut read_failure = stats.read_failure.borrow_mut();
+            if read_failure.is_none() {
+                *read_failure = listing.dirs.iter().find_map(|dir| dir.walk_failure.clone());
+            }
+            tree.progress = Some(shown);
         }
-        tree.progress = Some(build::progress(&listing, &slots, true));
     }
     tree
 }
@@ -1838,6 +1874,14 @@ fn scan_pipeline_tree_with_deadline_for(
     let mut tree = scan_outcome(tree, &stats)?;
     if let Some(overlay) = overlay {
         overlay(&mut tree, &stats)?;
+        if let (true, Some((_, own))) = (stats.stopped.get(), stats.own.get()) {
+            // A stop in the overlay leaves the files it didn't reach pending.
+            tree.progress = Some(ScanProgress {
+                files_pending: build::pending_rows(&tree),
+                stopped: true,
+                ..own
+            });
+        }
     }
     stats.budget.close_partials();
 
@@ -2170,7 +2214,7 @@ fn scan_and_heal_index(
     let deadline = ScanBudget::deadline(&budget);
     let snapshot = shared.map(crate::install::frontmatter_cache::FrontmatterCache::snapshot);
     let mut overlay = |tree: &mut DerivedPipelineTree, stats: &ScanStats| {
-        inherited::overlay_inherited_teams(tree, team_content_path, pipeline_root, |path| {
+        let read_doc = |path: &Path| {
             if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                 return Err("Reading team context timed out during inherited resolution".into());
             }
@@ -2179,7 +2223,16 @@ fn scan_and_heal_index(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if is_supporting_doc(&name) {
+            let supporting = is_supporting_doc(&name);
+            // Past a streaming scan's stop, the files left stay pending,
+            // unread.
+            let stopped = !supporting
+                && ScanBudget::stops(&stats.budget)
+                && (std::cell::Cell::get(&stats.stopped) || ScanStats::expired(stats));
+            if stopped {
+                std::cell::Cell::set(&stats.stopped, true);
+            }
+            if supporting || stopped {
                 return Ok(DocRef {
                     file_name: name,
                     file_path: path.to_string_lossy().into_owned(),
@@ -2188,7 +2241,7 @@ fn scan_and_heal_index(
                     subject_id: None,
                     source_team: None,
                     overrides_team: None,
-                    pending: false,
+                    pending: stopped,
                 });
             }
             let stamp = fs::metadata(path)
@@ -2220,7 +2273,14 @@ fn scan_and_heal_index(
                 overrides_team: None,
                 pending: false,
             })
-        })
+        };
+        inherited::overlay_inherited_teams(
+            tree,
+            team_content_path,
+            pipeline_root,
+            read_doc,
+            |tree| ScanStats::send_overlay_partial(stats, tree),
+        )
     };
     let (tree, index_gaps) = scan_pipeline_tree_with_deadline_for(
         team_content_path,
@@ -2246,11 +2306,14 @@ fn scan_and_heal_index(
             &index_gaps,
             partial::reindex_until(deadline, std::time::Instant::now()),
         ) {
-            return Err("Reading team context timed out during index refresh".into());
+            // The tree is whole either way, and the next scan finds the same
+            // gaps.
+            warn!(
+                target: "pipeline_scanner",
+                "scan_pipeline_tree: the index refresh ran out of time with {} gaps; the next scan heals them",
+                Vec::len(&index_gaps)
+            );
         }
-    }
-    if past_deadline() {
-        return Err("Reading team context timed out during index refresh".into());
     }
     Ok(tree)
 }
@@ -3296,15 +3359,18 @@ mod tests {
         assert_eq!(uncached_entry.status.as_deref(), Some("review"));
     }
 
-    /// SW-LN-B50 (AC-1): a story the index skipped (read before its frontmatter
-    /// landed) is reported by the next scan as an index gap, and re-indexing the
-    /// gaps makes it resolvable by id with no further change to the file. A story
-    /// with no `source_repo` (which the index never keys) is not a gap.
-    #[test]
-    fn scan_reports_index_gaps_and_reindex_makes_them_resolvable() {
+    /// A team's content with one index gap: `TR-1`, which the index first
+    /// read mid-write with no frontmatter. Returns the content dir, the
+    /// index and the gap.
+    fn index_gap_fixture(
+        root: &Path,
+    ) -> (
+        PathBuf,
+        crate::install::frontmatter_cache::SharedFrontmatterCache,
+        PathBuf,
+    ) {
         use crate::install::frontmatter_cache::FrontmatterCache;
 
-        let (_td, root) = fix_repo();
         let content = root.join("general").join("content");
         let epic = content.join("two-repo-epic");
         fs::create_dir_all(&epic).unwrap();
@@ -3324,7 +3390,19 @@ mod tests {
             "---\ntype: story\nstory_id: TR-9\nstatus: ready\n---\n# TR-9\n",
         )
         .unwrap();
+        (content, shared, tr1)
+    }
 
+    /// SW-LN-B50 (AC-1): a story the index skipped (read before its frontmatter
+    /// landed) is reported by the next scan as an index gap, and re-indexing the
+    /// gaps makes it resolvable by id with no further change to the file. A story
+    /// with no `source_repo` (which the index never keys) is not a gap.
+    #[test]
+    fn scan_reports_index_gaps_and_reindex_makes_them_resolvable() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+
+        let (_td, root) = fix_repo();
+        let (content, shared, tr1) = index_gap_fixture(&root);
         let snap = FrontmatterCache::snapshot(&shared);
         assert!(
             crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1").is_err(),
@@ -3358,6 +3436,85 @@ mod tests {
         let resolved = crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1")
             .expect("TR-1 resolves after the scan heals the index");
         assert_eq!(resolved.team, "general");
+    }
+
+    #[test]
+    fn a_reindex_timeout_is_logged_not_failed() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+        let resolves = |shared: &crate::install::frontmatter_cache::SharedFrontmatterCache| {
+            let snap = FrontmatterCache::snapshot(shared);
+            crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1").is_ok()
+        };
+        for stream in [false, true] {
+            let (_td, root) = fix_repo();
+            let (content, shared, _) = index_gap_fixture(&root);
+            let sink = stream.then(|| Box::new(|_| Ok(())) as partial::Sink);
+            scan_cache::seams::set_reindex_window(Some(std::time::Duration::ZERO));
+            let result = scan_and_heal_index(
+                Some(&shared),
+                None,
+                &content,
+                "",
+                "",
+                "",
+                &default_summary_headings(),
+                &MetadataValidityConfig::default(),
+                ScanBudget::for_command(sink, std::time::Instant::now()),
+            );
+            scan_cache::seams::set_reindex_window(None);
+            let tree = result.expect("a refresh out of time doesn't fail the scan");
+            assert!(tree.progress.is_none(), "stream={stream}: a complete tree");
+            assert!(!resolves(&shared), "stream={stream}: the refresh ran out");
+
+            scan_pipeline_tree_and_heal_index(
+                Some(&shared),
+                &content,
+                "",
+                "",
+                "",
+                &default_summary_headings(),
+                &MetadataValidityConfig::default(),
+            )
+            .expect("scan");
+            assert!(resolves(&shared), "stream={stream}: the next scan heals it");
+        }
+    }
+
+    #[test]
+    fn a_stream_stop_on_the_clock_heals_its_gaps() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+        use std::time::{Duration, Instant};
+
+        let (_td, root) = fix_repo();
+        let (content, shared, _) = index_gap_fixture(&root);
+        // The stop passes during the first read, `TR-1`'s: the scan stops
+        // having found its gap, and the refresh starts past the stop.
+        let start = Instant::now()
+            .checked_sub(partial::SCAN_HARD_LIMIT - Duration::from_millis(500))
+            .expect("the clock goes back that far");
+        let stop = start + partial::SCAN_HARD_LIMIT;
+        scan_cache::seams::set_before_restat(Some(Box::new(move |_| {
+            while Instant::now() < stop {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })));
+        let result = scan_and_heal_index(
+            Some(&shared),
+            None,
+            &content,
+            "",
+            "",
+            "",
+            &default_summary_headings(),
+            &MetadataValidityConfig::default(),
+            ScanBudget::for_command(Some(Box::new(|_| Ok(()))), start),
+        );
+        scan_cache::seams::set_before_restat(None);
+        let tree = result.unwrap();
+        assert!(tree.progress.unwrap().stopped);
+        let snap = FrontmatterCache::snapshot(&shared);
+        crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1")
+            .expect("the stopped scan healed the gap it found");
     }
 
     // ----- SW-FX-9: disk-truth freshness gate ----------------------------
