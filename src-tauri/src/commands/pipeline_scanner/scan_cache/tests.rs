@@ -468,9 +468,12 @@ fn a_scan_cut_short_keeps_the_parses_it_made() {
     seams::set_read_budget(Some(k));
     let cut = scan_full(None, Some(&cache), content, "", &default_summary_headings());
     seams::set_read_budget(None);
-    assert!(cut.unwrap_err().contains("timed out"));
+    let error = cut.unwrap_err();
+    assert!(error.contains("timed out"), "{error}");
+    assert!(error.contains("what was read is kept"), "{error}");
     assert_eq!(cached_files(&cache), k, "the k parses were kept");
 
+    // The retry reads only what the cut left.
     let (_, (hits, inline, _)) = scan(None, &cache, content);
     assert_eq!((hits, inline), (k, n - k));
 }
@@ -561,9 +564,9 @@ mod split {
         root: &Path,
         scan: &Scan,
         cache: Option<&SharedScanParseCache>,
-        deadline: Option<Instant>,
+        until: Option<Instant>,
     ) -> (Result<DerivedPipelineTree, String>, Counters) {
-        let budget = deadline.map_or(ScanBudget::Unbounded, ScanBudget::Deadline);
+        let budget = until.map_or(ScanBudget::Unbounded, ScanBudget::Deadline);
         run_with(root, scan, cache, budget)
     }
 
@@ -653,10 +656,9 @@ mod split {
         scan: &Scan,
         cache: Option<&SharedScanParseCache>,
     ) -> (Result<DerivedPipelineTree, String>, Counters) {
-        let deadline = scan
-            .deadline
-            .then(|| Instant::now() + Duration::from_secs(600));
-        run(root, scan, cache, deadline)
+        let &Scan { deadline, .. } = scan;
+        let until = deadline.then(|| Instant::now() + Duration::from_secs(600));
+        run(root, scan, cache, until)
     }
 
     /// A streaming scan of `root` as `scan` says, sending a partial at every
@@ -1420,7 +1422,11 @@ mod split {
     /// no failure bookkeeping.
     #[test]
     fn build_has_no_io() {
-        let build = include_str!("../build.rs");
+        // A partial is built with the scan's own `build`, so neither reads.
+        let sources = [
+            ("build.rs", include_str!("../build.rs")),
+            ("partial.rs", include_str!("../partial.rs")),
+        ];
         for io in [
             "std::fs",
             "fs::",
@@ -1442,7 +1448,9 @@ mod split {
             "record_read_failure",
             "read_failure",
         ] {
-            assert!(!build.contains(io), "build.rs names {io}");
+            for (name, source) in sources {
+                assert!(!source.contains(io), "{name} names {io}");
+            }
         }
     }
 

@@ -32,7 +32,7 @@ pub(super) const REINDEX_WINDOW: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
-    /// Files listed so far.
+    /// The files listed so far.
     pub files_seen: usize,
     /// Listed files not read yet.
     pub files_pending: usize,

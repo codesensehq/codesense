@@ -7150,6 +7150,81 @@ mod navigation_scan_tests {
         assert!(result.unwrap_err().contains("Failed to read directory"));
     }
 
+    /// A streaming scan of `content` with a sink that takes every partial.
+    fn stream_twin(content: &Path) -> Result<DerivedPipelineTree, String> {
+        scan_and_heal_index(
+            None,
+            None,
+            content,
+            "",
+            "",
+            "",
+            &default_summary_headings(),
+            &MetadataValidityConfig::default(),
+            ScanBudget::for_command(Some(Box::new(|_| Ok(()))), std::time::Instant::now()),
+        )
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_unreadable_pipeline_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("story.md");
+        fs::write(
+            &file,
+            "---\ntype: story\nstatus: ready-for-dev\n---\n# Story",
+        )
+        .unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o0)).unwrap();
+        let result = stream_twin(temp.path());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read content file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_subtree_read_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
+        let result = stream_twin(temp.path());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read directory"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_stop_and_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        for name in ["a", "b", "c", "d"] {
+            fs::write(temp.path().join(format!("{name}.md")), "# Doc").unwrap();
+        }
+
+        // A read failure, then a stop: the failure wins.
+        let first = temp.path().join("a.md");
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o0)).unwrap();
+        scan_cache::seams::set_read_budget(Some(2));
+        let result = stream_twin(temp.path());
+        scan_cache::seams::set_read_budget(None);
+        fs::set_permissions(&first, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read content file"));
+
+        // A dir listed past the stop that `resolve` never reached still
+        // fails the scan.
+        let locked = temp.path().join("z");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
+        scan_cache::seams::set_read_budget(Some(1));
+        let result = stream_twin(temp.path());
+        scan_cache::seams::set_read_budget(None);
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read directory"));
+    }
+
     #[cfg(unix)]
     #[test]
     fn unshared_inherited_directories_do_not_interrupt_the_child_overlay() {
