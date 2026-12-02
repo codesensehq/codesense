@@ -88,15 +88,12 @@ pub fn may_store(stamp: FileStamp) -> bool {
 pub mod clock {
     use std::time::SystemTime;
 
-    #[cfg(not(test))]
     pub(super) fn now() -> SystemTime {
+        #[cfg(test)]
+        if let Some(now) = std::thread::LocalKey::with(&NOW, std::cell::Cell::get) {
+            return now;
+        }
         SystemTime::now()
-    }
-
-    #[cfg(test)]
-    pub(super) fn now() -> SystemTime {
-        NOW.with(std::cell::Cell::get)
-            .unwrap_or_else(SystemTime::now)
     }
 
     #[cfg(test)]
@@ -433,6 +430,10 @@ mod tests {
         assert!(
             may_store(stamp_at(mtime)),
             "the real clock is back once the guard drops"
+        );
+        assert!(
+            !may_store(stamp_at(SystemTime::now())),
+            "and it refuses a fresh mtime"
         );
     }
 
