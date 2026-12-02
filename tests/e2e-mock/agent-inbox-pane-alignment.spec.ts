@@ -256,12 +256,14 @@ test.describe("the agent's chat at any pane size", () => {
 });
 
 /** The design's measure of a short pane: the thread keeps this much room (and this many lines
- *  of message text, at the text's own line height) with the lead's 2 pins showing. */
+ *  of message text, at the text's own line height) with the lead's 2 pins showing. The lead
+ *  works in a story workspace, so its story leads the row: where the row is too narrow for three
+ *  chips (250 wide) or lists a row per pin (300 wide), the story costs the thread one row. */
 const ROOM = [
-  { w: 250, h: 250, px: 122, lines: 7 },
+  { w: 250, h: 250, px: 100, lines: 5 },
   { w: 900, h: 250, px: 174, lines: 10 },
-  // The taller sizes keep the room they had.
-  { w: 300, h: 700, px: 443, lines: 0 },
+  // The taller sizes keep the room they had, less the story's row where pins are rows.
+  { w: 300, h: 700, px: 395, lines: 0 },
   { w: 640, h: 480, px: 257, lines: 0 },
 ] as const;
 
@@ -309,8 +311,8 @@ test.describe("the thread keeps its room", () => {
       });
       expect(room.px, JSON.stringify(room.strip)).toBeGreaterThanOrEqual(size.px);
       expect(room.lines).toBeGreaterThanOrEqual(size.lines);
-      // On the one-line strip, both pins share one row.
-      if (size.w === 250) expect(room.rows).toBe(1);
+      // On the one-line strip, the story and the first pin share a row and the second wraps.
+      if (size.w === 250) expect(room.rows).toBeLessThanOrEqual(2);
       await expect(chat.locator(".ibx-comp textarea")).toBeInViewport();
     });
   }
