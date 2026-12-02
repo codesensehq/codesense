@@ -1359,9 +1359,6 @@ mod split {
         assert!(error.starts_with("Failed to read directory:"), "{error}");
     }
 
-    /// The walk keeps an unsearchable dir's failure for `resolve` to raise
-    /// in the listing's order: a content failure before it wins, and it wins
-    /// over a content failure after it. An unbounded scan skips it.
     /// A streaming scan's read failure still wins over a stop, and a dir
     /// listed past the stop that `resolve` never reached still fails it.
     #[cfg(unix)]
@@ -1375,7 +1372,8 @@ mod split {
             result.unwrap_err()
         };
 
-        // A content failure in `a`, then a stop in `b`.
+        // A content failure in `a`, then a stop in `b`, before `resolve`
+        // reaches the unsearchable `z`: the content failure stays.
         {
             let tmp = tempfile::tempdir().unwrap();
             let root = tmp.path().join("content");
@@ -1383,6 +1381,11 @@ mod split {
             for n in 1..=3 {
                 write(&root.join(format!("b/{n}.md")), &story(&format!("B-{n}")));
             }
+            write(&root.join("z/hidden.md"), &story("Z-1"));
+            let Some(_z) = unsearchable(&root.join("z"), "hidden.md") else {
+                return;
+            };
+            assert_eq!(walk_failures(&root), ["z"]);
             let Some(_locked) = lock(&root.join("a/locked.md")) else {
                 return;
             };
@@ -1407,6 +1410,9 @@ mod split {
         assert!(error.starts_with(&named), "{error}");
     }
 
+    /// The walk keeps an unsearchable dir's failure for `resolve` to raise
+    /// in the listing's order: a content failure before it wins, and it wins
+    /// over a content failure after it. An unbounded scan skips it.
     #[cfg(unix)]
     #[test]
     fn a_walk_failure_is_raised_in_visit_order() {

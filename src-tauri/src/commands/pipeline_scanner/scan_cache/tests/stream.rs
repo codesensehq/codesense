@@ -209,6 +209,22 @@ fn partials_share_one_channel() {
         .unwrap()
         .channel_on::<_, InvokeResponseBody>(webview);
 
+    // The channel's sink, with a flag its drop sets: once the scan has
+    // dropped it, nothing can reach the channel after the final tree.
+    struct Dropped(Rc<Cell<bool>>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.set(true);
+        }
+    }
+    let dropped = Rc::new(Cell::new(false));
+    let guard = Dropped(Rc::clone(&dropped));
+    let mut send = super::super::super::channel_sink(channel);
+    let sink: Sink = Box::new(move |json| {
+        let _ = &guard;
+        send(json)
+    });
+
     let m = mixed();
     seams::set_partial_every(Some(1));
     let result = scan_and_heal_index(
@@ -220,14 +236,12 @@ fn partials_share_one_channel() {
         "",
         &default_summary_headings(),
         &MetadataValidityConfig::default(),
-        ScanBudget::for_command(
-            Some(super::super::super::channel_sink(channel)),
-            Instant::now(),
-        ),
+        ScanBudget::for_command(Some(sink), Instant::now()),
     );
     seams::set_partial_every(None);
-    let tree = result.unwrap();
     returned.store(true, Ordering::SeqCst);
+    assert!(dropped.get(), "the scan drops the channel when it returns");
+    let tree = result.unwrap();
 
     // The final tree is the command's answer, never a partial.
     assert!(tree.progress.is_none(), "a complete tree");
