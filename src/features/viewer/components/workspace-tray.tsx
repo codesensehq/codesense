@@ -1667,6 +1667,12 @@ export function WorkspaceTray({
   const chipRemoveTarget = chipWorkspace
     ? removeWorktreeTargetFor(teamKey, chipWorkspace, worktreeRows)
     : null;
+  // Opening the menu re-lists the worktrees once, so a branch switched since the last listing
+  // shows (the listing reads git again only where HEAD or the index moved).
+  const chipMenuFor = chipMenu?.id ?? null;
+  useEffect(() => {
+    if (chipMenuFor !== null) void useWorktreeRosterStore.getState().reload();
+  }, [chipMenuFor]);
   useEffect(() =>
     registerNativeMenu(teamKey, "workspace", (request) => {
       const pos = { x: request.anchorRect.x, y: request.anchorRect.y };
