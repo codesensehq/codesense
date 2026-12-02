@@ -34,7 +34,7 @@ const renderBody = (key: string, context: TileBodyContext) => (
 
 let version = 0;
 /** Offers `main` its next slice, as the registry pushes it. */
-const slice = (shown: boolean) =>
+const slice = (shown: boolean, claimed: string[] = []) =>
   act(() => {
     const next: WindowSlice = {
       label: "main",
@@ -46,6 +46,7 @@ const slice = (shown: boolean) =>
       pending: false,
       owners: {},
       shown,
+      claimed,
     };
     mainSlice.offer(next);
   });
@@ -259,11 +260,24 @@ describe("a tile shown here whose body another window holds", () => {
 
   it("a background tab raises no claim until it is the active one", async () => {
     const claims = claimGate(["a2"]);
-    mountWith(claims.gate, ["a"], {
-      tabs: new Map([["a", { keys: ["a", "a2"], active: "a" }]]),
-    });
+    const host = (active: string) => (
+      <TileHost
+        node={row("a")}
+        renderBody={renderBody}
+        onSizesCommit={() => {}}
+        windowShown={WINDOW_SHOWN}
+        cellTabs={new Map([["a", { keys: ["a", "a2"], active }]])}
+        ownerGate={claims.gate}
+        renderSurface={(key) => <button data-bring={key}>Bring here</button>}
+        renderProbe={counts.probe}
+      />
+    );
+    const view = render(host("a"));
     await flush();
     expect(claims.asked).toEqual([]);
+    view.rerender(host("a2"));
+    await flush();
+    expect(claims.asked).toEqual(["a2"]);
   });
 
   it("a pin, in the tree or the pane, raises no claim", async () => {
@@ -271,6 +285,38 @@ describe("a tile shown here whose body another window holds", () => {
     mountWith(claims.gate, ["a", "p"], { pins: new Set(["p"]), pane: "p" });
     await flush();
     expect(claims.asked).toEqual([]);
+  });
+});
+
+describe("what a claim re-renders", () => {
+  it("in the claimer, only the claimed tile", async () => {
+    const claims = claimGate(["b"]);
+    mountWith(claims.gate, ["a", "b"]);
+    await flush();
+    counts.reset();
+    await claims.answer("b", { status: "committed" });
+    expect(counts.mounts.b).toBe(1);
+    expect(Object.keys(counts.renders)).toEqual(["b"]);
+  });
+
+  it("in the giver, only the claimed tile", async () => {
+    const claims = claimGate([]);
+    mountWith(claims.gate, ["a", "b"]);
+    await flush();
+    counts.reset();
+    claims.take("b");
+    await flush();
+    expect(Object.keys(counts.renders)).toEqual(["b"]);
+  });
+
+  it("a change to the claimed set re-renders no tile", async () => {
+    const claims = claimGate([]);
+    mountWith(claims.gate, ["a", "b"]);
+    await flush();
+    counts.reset();
+    slice(true, ["b"]);
+    slice(true, []);
+    expect(counts.renders).toEqual({});
   });
 });
 
