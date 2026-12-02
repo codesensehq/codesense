@@ -36,6 +36,7 @@ vi.mock("@/tauri/commands", () => ({
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
+  listManagedWorktrees: vi.fn().mockResolvedValue({ rows: [], reaped: 0 }),
   sessionsHaveLiveAgent: vi.fn(async (queries: { ptyId: string }[]) =>
     queries.map((q) => ({ ptyId: q.ptyId, alive: true })),
   ),

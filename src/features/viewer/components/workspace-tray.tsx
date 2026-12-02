@@ -61,6 +61,7 @@ import { HiddenTabMenuItems } from "./hidden-tab-menu-items";
 import {
   RemoveWorktreeDialog,
   removeWorktreeTargetFor,
+  sameRemoveTarget,
   type RemoveWorktreeTarget,
 } from "./remove-worktree-dialog";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
@@ -1658,15 +1659,20 @@ export function WorkspaceTray({
     // eslint-disable-next-line react-hooks/set-state-in-effect
     if (rootMenuEmpty) closeMenu();
   });
+  // A workspace on the tray, open or hidden.
+  const workspaceById = (id: string) =>
+    workspaces.find((w) => w.id === id) ?? softClosedForTeam?.[id]?.workspace;
   // "Remove worktree…" is offered when the chip's workspace sits in a managed worktree.
-  const chipWorkspace = chipMenu
-    ? (workspaces.find((w) => w.id === chipMenu.id) ??
-      softClosedForTeam?.[chipMenu.id]?.workspace ??
-      null)
-    : null;
+  const chipWorkspace = chipMenu ? (workspaceById(chipMenu.id) ?? null) : null;
   const chipRemoveTarget = chipWorkspace
     ? removeWorktreeTargetFor(teamKey, chipWorkspace, worktreeRows)
     : null;
+  // Opening the menu re-lists the worktrees once, so a branch switched since the last listing
+  // shows (the listing reads git again only where HEAD or the index moved).
+  const chipMenuFor = chipMenu?.id ?? null;
+  useEffect(() => {
+    if (chipMenuFor !== null) void useWorktreeRosterStore.getState().reload();
+  }, [chipMenuFor]);
   useEffect(() =>
     registerNativeMenu(teamKey, "workspace", (request) => {
       const pos = { x: request.anchorRect.x, y: request.anchorRect.y };
@@ -1675,9 +1681,7 @@ export function WorkspaceTray({
         closeMenu();
         setRailMenu({ id: request.row.groupId as string, pos, owner: request.owner });
       } else {
-        const workspace =
-          workspaces.find((w) => w.id === request.row.workspaceId) ??
-          softClosedForTeam?.[String(request.row.workspaceId)]?.workspace;
+        const workspace = workspaceById(String(request.row.workspaceId));
         if (!workspace) return null;
         if (
           workspace.kind === "root" &&
@@ -1810,6 +1814,14 @@ export function WorkspaceTray({
       groupId={railMenu.id}
     />
   ) : null;
+  // The open dialog follows its worktree's roster row, so a listing that lands after the click
+  // (a branch switched since) updates the branch it names. A row that vanishes keeps the last one.
+  const removeWorkspace = removeTarget ? workspaceById(removeTarget.workspaceId) : undefined;
+  const liveRemoveTarget = removeWorkspace
+    ? removeWorktreeTargetFor(teamKey, removeWorkspace, worktreeRows)
+    : null;
+  if (removeTarget && liveRemoveTarget && !sameRemoveTarget(removeTarget, liveRemoveTarget))
+    setRemoveTarget(liveRemoveTarget);
   const removeDialog = (
     <RemoveWorktreeDialog target={removeTarget} onClose={() => setRemoveTarget(null)} />
   );

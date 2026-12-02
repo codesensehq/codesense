@@ -402,7 +402,7 @@ export function NavFilterField({
   changesCount: number;
   cloneCount?: number;
   sources?: { id: string; name: string; branch?: string | null; count?: number }[];
-  onSourcesOpen?: () => void;
+  onSourcesOpen?: (open: boolean) => void;
 }) {
   const source = view.source ?? { kind: "clone" };
   const sourceChip = source.kind !== "clone";
@@ -561,11 +561,7 @@ export function NavFilterField({
           {needs}
         </button>
       )}
-      <DropdownMenu
-        onOpenChange={(open) => {
-          if (open) onSourcesOpen?.();
-        }}
-      >
+      <DropdownMenu onOpenChange={(open) => onSourcesOpen?.(open)}>
         <DropdownMenuTrigger asChild>
           <button
             type="button"
