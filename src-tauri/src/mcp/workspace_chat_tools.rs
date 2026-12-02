@@ -9,11 +9,12 @@
 //! archived workspace (reads `WorkspaceRegistryState`), then
 //! append-or-reads through the engine.
 
-use rmcp::model::ErrorData;
+use rmcp::model::{CallToolResult, ErrorData};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::agent_media;
 use crate::commands::agent_inbox::InboxHost;
 use crate::commands::dashboard_launch::DashboardLaunchState;
 use crate::commands::workspace_chat::media::{ChatSender, MediaRefusal};
@@ -150,15 +151,19 @@ impl From<WorkspaceChatMessage> for WorkspaceChatReadMessage {
     }
 }
 
-/// `messages` as `workspace_chat_read` returns them, each image presented against this
-/// Mac's team config first, so one from a URL reads `blocked` while media is off.
-pub(crate) async fn read_view(
+/// `messages` as `workspace_chat_read` returns them, with the pictures the person posted
+/// taken before the view drops them, for a reader in team `reader` whose read watermark
+/// was `read_before`.
+pub(crate) async fn read_view_with_media(
     host: &dyn InboxHost,
     workspace: &str,
     mut messages: Vec<WorkspaceChatMessage>,
-) -> Vec<WorkspaceChatReadMessage> {
+    reader: Option<&crate::commands::dashboard_launch::LaunchTeam>,
+    read_before: i64,
+) -> (Vec<WorkspaceChatReadMessage>, Vec<agent_media::Candidate>) {
     crate::commands::workspace_chat::media::present(host, workspace, &mut messages).await;
-    messages.into_iter().map(Into::into).collect()
+    let candidates = agent_media::chat_candidates(&messages, reader, read_before);
+    (messages.into_iter().map(Into::into).collect(), candidates)
 }
 
 fn resolve_bound_workspace(
@@ -365,13 +370,15 @@ pub async fn workspace_chat_send(
     })
 }
 
-/// MCP: `workspace_chat_read`.
+/// MCP: `workspace_chat_read`: the JSON, then the pictures the person posted that are new
+/// to this session (see [`agent_media`]).
 pub async fn workspace_chat_read(
     app: &AppHandle,
     params: WorkspaceChatReadParams,
-) -> Result<WorkspaceChatReadResult, ErrorData> {
+) -> Result<CallToolResult, ErrorData> {
     let (handle, bound_ws) = resolve_bound_workspace(app, &params.session_id)?;
     check_override(params.workspace.as_deref(), &bound_ws)?;
+    let reader_handle = handle.clone();
 
     let archived = app
         .state::<WorkspaceRegistryState>()
@@ -409,14 +416,53 @@ pub async fn workspace_chat_read(
 
     let _ = app.emit("codesense:workspace-chat-updated", ());
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
-    let messages = read_view(&*host, &out.page.workspace_id, out.page.messages).await;
-    Ok(WorkspaceChatReadResult {
-        workspace_id: out.page.workspace_id,
+    read_answer(&*host, &reader_handle, out, archived).await
+}
+
+/// `workspace_chat_read`'s answer to `reader_handle` for its read `out`: the JSON, then
+/// the pictures the person posted that are new to it.
+pub(crate) async fn read_answer(
+    host: &dyn InboxHost,
+    reader_handle: &str,
+    out: crate::commands::workspace_chat::store::SessionChatRead,
+    archived: bool,
+) -> Result<CallToolResult, ErrorData> {
+    let reader = crate::commands::agent_inbox::handle_team(host, reader_handle).await;
+    let workspace = out.page.workspace_id;
+    let (messages, mut candidates) = read_view_with_media(
+        host,
+        &workspace,
+        out.page.messages,
+        reader.as_ref(),
+        out.read_before,
+    )
+    .await;
+    if reader.is_none() {
+        // A reader whose team is unknown here has no Off or Ask switch to honour: it gets
+        // the captions only.
+        for c in &mut candidates {
+            if c.showing == agent_media::Showing::Image {
+                c.showing = agent_media::Showing::CaptionOnly;
+            }
+        }
+    }
+    host.chat_shown()
+        .claim_pictures(&workspace, reader_handle, &mut candidates);
+    let value = serde_json::to_value(WorkspaceChatReadResult {
+        workspace_id: workspace.clone(),
         messages,
         head_id: out.page.head_id,
         unread_remaining: out.unread_remaining,
         archived,
     })
+    .map_err(|e| ErrorData::internal_error(format!("workspace_chat_read: {e}"), None))?;
+    // The read is already noted: a picture that can't be shown is a note, never an error.
+    let budget =
+        agent_media::Budget::for_reader(super::remote_authority::in_remote_call(), &value);
+    let pictures = agent_media::show(&agent_media::Host(host), candidates, budget).await;
+    host.chat_shown()
+        .settle_pictures(&workspace, reader_handle, &pictures.outcomes);
+    agent_media::ok_json_with_images(value, pictures.blocks)
 }
 
 #[cfg(test)]

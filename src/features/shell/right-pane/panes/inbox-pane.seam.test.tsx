@@ -763,6 +763,7 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("reply_as_human").at(-1)?.[1]).toMatchObject({
         messageId: 1,
         text: "Reply to the first message",
+        frameId: expect.any(String),
       }),
     );
   });
@@ -1138,6 +1139,8 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("send_inbox_as_human").at(-1)?.[1]).toMatchObject({
         to: "@Lee",
         text: "Lee draft",
+        frameId: expect.any(String),
+        appInbox: false,
       }),
     );
     act(() => revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Kim" } }));

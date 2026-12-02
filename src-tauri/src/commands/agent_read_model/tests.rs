@@ -1932,7 +1932,7 @@ async fn a_remote_session_reads_the_same_sent_and_replied_history_when_its_machi
     .unwrap() else {
         panic!("send");
     };
-    let received = super::super::agent_inbox::read_messages(&*port, Some("remote-S4"))
+    let received = super::super::agent_inbox::tests::read_messages(&*port, Some("remote-S4"))
         .await
         .unwrap();
     assert_eq!(received[0].message_id, message_id);
@@ -2181,7 +2181,7 @@ async fn typed_write_read_and_archive_reach_the_shared_inbox_projection() {
             super::super::agent_inbox::mark_read_by_human(&*host, &team, human)
                 .await
                 .unwrap();
-            super::super::agent_inbox::read_messages(&*host, Some("S1"))
+            super::super::agent_inbox::tests::read_messages(&*host, Some("S1"))
                 .await
                 .unwrap();
         }
