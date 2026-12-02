@@ -4498,7 +4498,7 @@ pub async fn check_branch_exists(repo_path: String, branch_name: String) -> Resu
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn committed_repo_without_origin(path: &Path) -> git2::Repository {
@@ -5766,7 +5766,7 @@ worktree_dir: "../{repo-wt/{slug}"
         assert!(!root.exists());
     }
 
-    fn init_repo_with_commit(dir: &Path) {
+    pub(crate) fn init_repo_with_commit(dir: &Path) {
         // Mirror the convention from commands/git.rs tests: initial branch
         // is pinned to `master` via init.defaultBranch so behavior is the
         // same regardless of the developer's global git config.
@@ -9690,7 +9690,7 @@ detached
 
     /// `git worktree add -b <branch> <path>` off `clone`, creating parents. Returns
     /// the worktree path.
-    fn add_worktree(clone: &Path, branch: &str, path: &Path) -> PathBuf {
+    pub(crate) fn add_worktree(clone: &Path, branch: &str, path: &Path) -> PathBuf {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).unwrap();
         }

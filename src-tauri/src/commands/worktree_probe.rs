@@ -385,12 +385,19 @@ fn gitdir_of(worktree: &Path) -> Option<PathBuf> {
 }
 
 /// What changes when a worktree's branch, dirty flag or index does.
-pub(crate) fn facts_stamp(worktree: &Path) -> Option<u64> {
+fn facts_stamp(worktree: &Path) -> Option<u64> {
     let gitdir = gitdir_of(worktree)?;
     Some(hash_of(&[
         file_stamp(&gitdir.join("HEAD")),
         file_stamp(&gitdir.join("index")),
     ]))
+}
+
+/// What changes when a worktree's `HEAD` file does: a branch switched or HEAD detached. A
+/// commit moves the branch's ref and a stage the index, so neither changes it.
+pub(crate) fn head_stamp(worktree: &Path) -> Option<u64> {
+    let gitdir = gitdir_of(worktree)?;
+    Some(hash_of(&[file_stamp(&gitdir.join("HEAD"))]))
 }
 
 /// What changes when a worktree's parent clone does: its `.git` entry.

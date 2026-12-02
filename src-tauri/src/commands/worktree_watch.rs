@@ -21,11 +21,12 @@ pub(crate) fn note_worktree_opened(cwd: &Path) -> PathBuf {
     key
 }
 
-/// Whether a watch event follows a move of the worktree's `HEAD` or `index` since the last event
-/// (a `git switch`, a commit, a stage), so the roster's branch may be stale. `last` keeps the
-/// stamp seen; the comparison is two `stat`s and runs only on events the watch delivers.
+/// Whether a watch event follows a move of the worktree's `HEAD` since the last event (a
+/// `git switch`, a detach), so the roster's branch may be stale. A stage moves only the index,
+/// which the change counts already follow, so it nudges nothing. `last` keeps the stamp seen;
+/// the comparison is one `stat` and runs only on events the watch delivers.
 pub(crate) fn roster_moved(worktree: &Path, last: &mut Option<u64>) -> bool {
-    let now = super::worktree_probe::facts_stamp(worktree);
+    let now = super::worktree_probe::head_stamp(worktree);
     let moved = now.is_some() && now != *last;
     *last = now;
     moved
@@ -60,7 +61,7 @@ pub async fn lazy_attach_worktree_watch(
         // The listing keys its cache by the worktree's top level, resolved; an inset can be
         // opened on a subfolder, so resolve the top level once here.
         let facts_key = note_worktree_opened(&cwd_path);
-        let mut stamp = super::worktree_probe::facts_stamp(&facts_key);
+        let mut stamp = super::worktree_probe::head_stamp(&facts_key);
         let emit = move |change: WorktreeFileChange| {
             // The watch already drops .git, node_modules, target and dist paths before this
             // point, so a build's churn never reaches here.
@@ -109,59 +110,32 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    fn git(dir: &Path, args: &[&str]) {
-        let out = std::process::Command::new("git")
-            .args(args)
-            .current_dir(dir)
-            .output()
-            .unwrap();
-        assert!(
-            out.status.success(),
-            "git {args:?}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
-    }
+    use crate::commands::worktree::run_git;
+    use crate::commands::worktree::tests::{add_worktree, init_repo_with_commit};
 
     /// A clone with one commit and a linked worktree on `feat/a`, as CodeSense makes them.
     fn clone_with_linked_worktree(root: &Path) -> PathBuf {
         let clone = root.join("clone");
         std::fs::create_dir_all(&clone).unwrap();
-        git(&clone, &["init", "--initial-branch=main"]);
-        git(&clone, &["config", "user.email", "test@test.com"]);
-        git(&clone, &["config", "user.name", "Test"]);
-        std::fs::write(clone.join("README.md"), "init").unwrap();
-        git(&clone, &["add", "."]);
-        git(&clone, &["commit", "-m", "init"]);
-        let worktree = root.join("wt");
-        git(
-            &clone,
-            &[
-                "worktree",
-                "add",
-                "-b",
-                "feat/a",
-                worktree.to_str().unwrap(),
-            ],
-        );
-        worktree
+        init_repo_with_commit(&clone);
+        add_worktree(&clone, "feat/a", &root.join("wt"))
     }
 
     #[test]
     fn a_branch_switch_seen_by_the_watch_nudges_the_roster_once() {
         let dir = tempdir().unwrap();
         let worktree = clone_with_linked_worktree(dir.path());
-        let mut last = crate::commands::worktree_probe::facts_stamp(&worktree);
-        assert!(
-            last.is_some(),
-            "a linked worktree has a HEAD and index stamp"
-        );
+        let mut last = crate::commands::worktree_probe::head_stamp(&worktree);
+        assert!(last.is_some(), "a linked worktree has a HEAD stamp");
 
-        // An event with the stamp unchanged (a source edit) nudges nothing.
+        // An event with HEAD unchanged (a source edit, then a stage) nudges nothing.
         std::fs::write(worktree.join("README.md"), "edited").unwrap();
+        assert!(!roster_moved(&worktree, &mut last));
+        run_git(&["add", "README.md"], &worktree).unwrap();
         assert!(!roster_moved(&worktree, &mut last));
 
         // A real `git switch` rewrites the worktree's HEAD: the next event nudges, once.
-        git(&worktree, &["switch", "-c", "feat/a-longer-name"]);
+        run_git(&["switch", "-c", "feat/a-longer-name"], &worktree).unwrap();
         assert!(roster_moved(&worktree, &mut last));
         assert!(!roster_moved(&worktree, &mut last));
     }
