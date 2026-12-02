@@ -4056,6 +4056,27 @@ mod quit_boot {
     }
 
     #[test]
+    fn a_tile_key_in_the_active_section_returns_at_boot_and_the_other_section_is_untouched() {
+        let sink = Fake::new("A");
+        let (a_tile, b_tile) = (key("tile", "agent:acme:docs/ada"), key("tile", "tab-7"));
+        let b = section(&[("pane-b", None, std::slice::from_ref(&b_tile))], &[]);
+        sink.put(
+            WINDOWS_FILE,
+            &file_of(
+                0,
+                serde_json::json!({
+                    "A": section(&[("pane-a", None, std::slice::from_ref(&a_tile))], &[]),
+                    "B": b.clone(),
+                }),
+            ),
+        );
+        let (reg, rec, _) = launch(&sink);
+        assert_eq!(boot_sent(&rec), vec![a_tile.clone()]);
+        assert_eq!(reg.owner(&a_tile), MAIN_LABEL);
+        assert_eq!(sink.file()["profiles"]["B"], b);
+    }
+
+    #[test]
     fn tiles_off_boot_returns_everything() {
         // With tiles off no window is restored (none is yet, either way): the boot return is
         // the whole of it, and every item reaches `main` as an ordinary item.
