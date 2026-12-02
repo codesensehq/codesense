@@ -258,8 +258,10 @@ export function usePipelineTree(
           configuredSourceRepos,
           validTeams,
         ],
-        `${refreshKey}:${manualTrigger}`,
-        CONTENT_SCAN_TIMEOUT_MS - (Date.now() - waitingSinceRef.current),
+        {
+          revision: `${refreshKey}:${manualTrigger}`,
+          timeoutMs: CONTENT_SCAN_TIMEOUT_MS - (Date.now() - waitingSinceRef.current),
+        },
       )
         .then((tree) => {
           if (generation !== generationRef.current) return;

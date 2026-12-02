@@ -45,11 +45,10 @@ export async function scanTeamPipelineTree(teamKey: string): Promise<DerivedPipe
   const repo = resolveContentSource(navRepoPath);
   if (!repo?.teamContentPath) return null;
   try {
-    return await requestContentScan(
-      [repo.teamContentPath, "", "", repo.mainDoc ?? ""],
-      useFileRefreshStore.getState().fileRefreshKeys[navRepoPath] ?? 0,
-      CONTENT_SCAN_TIMEOUT_MS - (Date.now() - started),
-    );
+    return await requestContentScan([repo.teamContentPath, "", "", repo.mainDoc ?? ""], {
+      revision: useFileRefreshStore.getState().fileRefreshKeys[navRepoPath] ?? 0,
+      timeoutMs: CONTENT_SCAN_TIMEOUT_MS - (Date.now() - started),
+    });
   } catch {
     return null;
   }
