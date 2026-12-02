@@ -11,6 +11,7 @@
  */
 import { useCallback, useEffect, useState, type RefObject } from "react";
 
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -59,9 +60,18 @@ export function useMainRowWidth(
   navPx: number,
 ) {
   const hosted = useRightBarDock((s) => s.hosted);
+  // The bar is a tiles surface: with the flag off nothing is measured, so it never docks or folds.
+  const [flag, setFlag] = useState(false);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((enabled) => live && setFlag(enabled));
+    return () => {
+      live = false;
+    };
+  }, []);
   useEffect(() => {
     const row = mainRow.current;
-    if (!on || !row) return;
+    if (!on || !flag || !row) return;
     const measure = () => {
       const width = row.getBoundingClientRect().width;
       useRightBarDock.setState({ mainRow: width, navPx });
@@ -75,7 +85,7 @@ export function useMainRowWidth(
       useRightBarDock.setState({ mainRow: 0 });
       setBarFolded(false);
     };
-  }, [mainRow, on, navPx, hosted]);
+  }, [mainRow, on, flag, navPx, hosted]);
 }
 
 /** The bar row as the dock sees it now: the main row less the rail and the nav as if open. */

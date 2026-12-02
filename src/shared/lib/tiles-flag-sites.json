@@ -73,6 +73,10 @@
     "what": "draws the right bar's rail in the right pane's place, the folded bar over the tiles and the title-bar Inbox count, and pins and unpins through the window's pins"
   },
   {
+    "file": "src/features/shell/components/right-bar.tsx",
+    "what": "measures the main row for the right bar, which decides whether it docks beside the tiles or folds, and draws the docked bar's column and handle and the folded bar's place over the tiles"
+  },
+  {
     "file": "src/features/shell/components/title-bar.tsx",
     "what": "shows the Inbox count in the title bar while the Inbox is neither placed nor pinned"
   },

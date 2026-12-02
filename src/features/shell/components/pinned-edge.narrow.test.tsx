@@ -71,13 +71,14 @@ it("with no tile host to fold the nav, counts the nav as drawn: a 240 px nav fol
   expect(barFoldsAt(772, 240)).toBe(false);
 });
 
-it("folds the bar in a view with no tile host from the main row and the nav as drawn", () => {
+it("folds the bar in a view with no tile host from the main row and the nav as drawn", async () => {
   const row = document.createElement("div");
   row.getBoundingClientRect = () => ({ width: 700 }) as DOMRect;
   const ref = { current: row };
   const { rerender } = renderHook(({ navPx }) => useMainRowWidth(ref, true, navPx), {
     initialProps: { navPx: 240 },
   });
+  await act(async () => {});
   expect(usePinnedEdge.getState().folded).toBe(true);
   expect(useRightBarDock.getState()).toMatchObject({ mainRow: 700, navPx: 240 });
   // A tile host folds the nav first, so the same row docks; so does a view whose nav is folded.
