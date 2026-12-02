@@ -29,12 +29,12 @@ const chat = () =>
     }
   ).codesense.kit.chat;
 
-function setup(options: Row = {}) {
+function setup(options: Row = {}, { focus = true } = {}) {
   const host = document.createElement("div");
   const box = document.createElement("textarea");
   host.append(box);
   document.body.append(host);
-  box.focus();
+  if (focus) box.focus();
   const load = vi.fn(async () => RAW);
   const onInsert = vi.fn();
   // What the page hears: its own Enter-sends and Esc handlers, on an ancestor.
@@ -43,7 +43,8 @@ function setup(options: Row = {}) {
   const list = chat().emojiShortcodes(box, { load, onInsert, host, ...options });
   const options_ = () => [...list.root.querySelectorAll<HTMLElement>('[role="option"]')];
   const selected = () => options_().find((o) => o.getAttribute("aria-selected") === "true");
-  return { host, box, load, onInsert, page, list, options: options_, selected };
+  const status = () => host.querySelector<HTMLElement>('.sc-live[role="status"]')!;
+  return { host, box, load, onInsert, page, list, options: options_, selected, status };
 }
 const settle = () => vi.advanceTimersByTimeAsync(0);
 async function type(box: HTMLTextAreaElement, value: string, caret = value.length) {
@@ -89,6 +90,9 @@ describe("kit.chat.emojiShortcodes", () => {
     expect(s.options()[1]!.querySelector("b")!.textContent).toBe("party");
     expect(s.list.root.querySelector(".sc-kw")).toBeNull();
     expect(s.list.root.querySelector(".sc-foot")!.textContent).toContain("inserts");
+    // A polite status line, outside the list, says it opened and how many it lists.
+    expect(s.list.root.contains(s.status())).toBe(false);
+    expect(s.status().textContent).toBe("2 emoji, up and down arrows to choose");
     expect(s.load).toHaveBeenCalledTimes(1);
     // Focus never leaves the textarea.
     expect(document.activeElement).toBe(s.box);
@@ -99,6 +103,15 @@ describe("kit.chat.emojiShortcodes", () => {
     await type(s.box, ":celebrat");
     expect(s.options()).toHaveLength(6);
     expect(s.options()[0]!.querySelector(".sc-kw")!.textContent).toBe("celebration");
+    // The keyword is in the option's name too, so a screen reader hears why it matched.
+    expect(s.options()[0]!.getAttribute("aria-label")).toBe("raising hands, celebration");
+    expect(s.status().textContent).toBe("6 emoji, up and down arrows to choose");
+  });
+
+  it("offers ❤️ first for :heart, a whole-word name before longer ones", async () => {
+    const s = setup();
+    await type(s.box, ":heart");
+    expect(s.options()[0]!.getAttribute("aria-label")).toBe("red heart");
   });
 
   it("↑ and ↓ move the selection round the list, and no key reaches the page", async () => {
@@ -127,6 +140,7 @@ describe("kit.chat.emojiShortcodes", () => {
     });
     expect(s.list.isOpen()).toBe(false);
     expect(s.list.root.hidden).toBe(true);
+    expect(s.status().textContent).toBe("");
     expect(s.box.hasAttribute("aria-activedescendant")).toBe(false);
     expect(s.page).not.toHaveBeenCalled();
   });
@@ -221,9 +235,11 @@ describe("kit.chat.emojiShortcodes", () => {
     const s = setup();
     await type(s.box, ":party");
     const row = s.options()[1]!;
-    const down = new Event("pointerdown", { bubbles: true, cancelable: true });
-    row.dispatchEvent(down);
-    expect(down.defaultPrevented).toBe(true);
+    for (const type of ["pointerdown", "mousedown"]) {
+      const down = new Event(type, { bubbles: true, cancelable: true });
+      row.dispatchEvent(down);
+      expect(down.defaultPrevented).toBe(true);
+    }
     row.click();
     expect(s.box.value).toBe("🥳 ");
     expect(document.activeElement).toBe(s.box);
@@ -245,15 +261,105 @@ describe("kit.chat.emojiShortcodes", () => {
     expect(s.list.isOpen()).toBe(false);
   });
 
-  it("tries a failed read again on the next shortcode", async () => {
-    const load = vi.fn().mockRejectedValueOnce(new Error("HTTP 500")).mockResolvedValue(RAW);
+  it("reads the data when the textarea has focus, so a quick :party then Enter inserts", async () => {
+    const s = setup({}, { focus: false });
+    expect(s.load).not.toHaveBeenCalled();
+    s.box.focus();
+    expect(s.load).toHaveBeenCalledTimes(1);
+    await settle();
+    // Typed and entered with no wait between.
+    s.box.value = ":party";
+    s.box.setSelectionRange(6, 6);
+    s.box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    key(s.box, "Enter");
+    expect(s.box.value).toBe("🎉 ");
+    expect(s.page).not.toHaveBeenCalled();
+    s.box.blur();
+    s.box.focus();
+    expect(s.load).toHaveBeenCalledTimes(1);
+  });
+
+  it("tries a failed read again once per new shortcode, not on every key", async () => {
+    const load = vi.fn().mockRejectedValue(new Error("HTTP 500"));
+    const s = setup({ load });
+    await settle();
+    expect(load).toHaveBeenCalledTimes(1);
+    await type(s.box, ":pa");
+    await type(s.box, ":par");
+    s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "r", bubbles: true }));
+    await type(s.box, ":part");
+    expect(load).toHaveBeenCalledTimes(2);
+    s.box.blur();
+    s.box.focus();
+    expect(load).toHaveBeenCalledTimes(2);
+    load.mockResolvedValue(RAW);
+    await type(s.box, ":part :party");
+    expect(load).toHaveBeenCalledTimes(3);
+    expect(s.list.isOpen()).toBe(true);
+  });
+
+  it("draws nothing when destroyed while the data is on its way", async () => {
+    let resolve!: (raw: unknown) => void;
+    const load = vi.fn(() => new Promise((r) => (resolve = r)));
     const s = setup({ load });
     await type(s.box, ":party");
+    s.list.destroy();
+    resolve(RAW);
+    await settle();
+    expect(s.list.root.isConnected).toBe(false);
+    expect(s.list.root.hidden).toBe(true);
+    expect(s.box.hasAttribute("aria-controls")).toBe(false);
+    expect(s.box.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("closes on a modified key, and the keyup after it opens it again while the shortcode is there", async () => {
+    const s = setup();
+    await type(s.box, ":party");
+    key(s.box, "Enter", { metaKey: true });
     expect(s.list.isOpen()).toBe(false);
-    await type(s.box, ":party ");
-    await type(s.box, ":party :party");
+    expect(s.page).toHaveBeenCalledTimes(1);
+    s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "Enter", bubbles: true }));
     expect(s.list.isOpen()).toBe(true);
-    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("lets every key through, and inserts nothing, once the page changes the text under the list", async () => {
+    const s = setup();
+    await type(s.box, "draft :party");
+    // A draft swap sets the value with no input event.
+    s.box.value = "other draft";
+    s.box.setSelectionRange(11, 11);
+    expect(key(s.box, "Enter")).toBe(true);
+    expect(s.page).toHaveBeenCalledTimes(1);
+    expect(s.box.value).toBe("other draft");
+    expect(s.list.isOpen()).toBe(false);
+    expect(s.onInsert).not.toHaveBeenCalled();
+  });
+
+  it("opens on a keyup that moves the caret onto a shortcode, ↑ and ↓ included", async () => {
+    const s = setup();
+    await type(s.box, ":party\nnext", 11);
+    expect(s.list.isOpen()).toBe(false);
+    s.box.setSelectionRange(6, 6);
+    s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
+    expect(s.list.isOpen()).toBe(true);
+  });
+
+  it("stays closed while text is selected", async () => {
+    const s = setup();
+    s.box.value = "a :party";
+    s.box.setSelectionRange(2, 8);
+    s.box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await settle();
+    expect(s.list.isOpen()).toBe(false);
+  });
+
+  it("goes in the textarea's parent when host is null", () => {
+    const host = document.createElement("div");
+    const box = document.createElement("textarea");
+    host.append(box);
+    document.body.append(host);
+    const list = chat().emojiShortcodes(box, { load: async () => RAW, host: null });
+    expect(list.root.parentElement).toBe(host);
   });
 
   it("leaves no listener, list or attribute behind after destroy", async () => {

@@ -8,13 +8,13 @@ import {insertAt,loadEmoji,shortcodeAt,shortcodeMatches,withTone} from './emoji-
 
 let shortcodeIds=0;
 
-// mountEmojiShortcodes(box, {load, onInsert, tone, host, styles}): the list for textarea `box`, appended to `host` (box's parent by default), closed
-// until a shortcode is typed.
-// - load(): resolves to the emoji data (emoji.json, parsed), read on the first shortcode and kept; a failed read is tried on the next shortcode.
+// mountEmojiShortcodes(box, {load, onInsert, tone, host, styles}): the list for textarea `box`, appended to `host` (box's parent when null or unset; a
+// positioned element the list sits above), closed until a shortcode is typed. A polite status line, also in `host`, says how many rows it lists.
+// - load(): resolves to the emoji data (emoji.json, parsed), read when the textarea has focus and kept; a failed read is tried again on a new shortcode.
 // - onInsert(value, item): a pick replaced the shortcode with the emoji (and a space when nothing follows); box.value and its caret are already set.
 // - tone(): the skin tone (0..5) the rows show and a pick inserts.
 // ↑↓ move the selection, Enter or Tab insert it, Esc closes the list for that shortcode (Enter then reaches the page). An IME's keys are its own.
-export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0,host=box.parentElement,styles=true}={}){
+export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0,host,styles=true}={}){
  const doc=box.ownerDocument||document;
  if(styles)linkChatStyles(doc);
  const n=++shortcodeIds,listId=`cs-shortcodes-${n}`;
@@ -25,23 +25,30 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
   h('span',{},kbd('↑'),kbd('↓'),' '+EMOJI_COPY.choose),
   h('span',{},kbd('↵'),' '+EMOJI_COPY.or+' ',kbd('Tab'),' '+EMOJI_COPY.inserts),
   h('span',{},kbd('Esc'),' '+EMOJI_COPY.dismisses));
+ const status=h('span',{class:'cs-emoji sc-live',role:'status'});
  root.append(rows,foot);
- host.append(root);
+ (host??box.parentElement).append(root,status);
  box.setAttribute('aria-autocomplete','list');
- // data: the emoji once read; loading: the read on its way. at: the open shortcode; matches: its rows; active: the selected row. dismissed: the colon
- // of a shortcode Esc closed, which stays closed while it is typed on.
- let data=null,loading=null,at=null,matches=[],active=0,dismissed=-1,composing=false;
+ // data: the emoji once read; loading: the read on its way; failedAt: the colon of the shortcode whose read failed (-1: one started by focus), not
+ // read again for. at: the open shortcode; matches: its rows; active: the selected row. dismissed: the colon of a shortcode Esc closed, which stays
+ // closed while it is typed on.
+ let data=null,loading=false,failedAt=null,at=null,matches=[],active=0,dismissed=-1,composing=false,destroyed=false;
  const tone=()=>{const t=Number(toneOf());return Number.isInteger(t)&&t>=0&&t<=5?t:0;};
  const glyphOf=item=>withTone(item.e,item.toneable,tone());
 
- function read(){
-  loading??=loadEmoji(load).then(d=>{data=d;return d;}).catch(error=>{loading=null;throw error;});
-  return loading;
+ // Read the data for the shortcode at `start` (-1: on focus), once at a time and once per shortcode after a failure; the list draws when it arrives.
+ function read(start){
+  if(data||loading||destroyed||start===failedAt)return;
+  loading=true;
+  loadEmoji(load).then(d=>{
+   data=d;loading=false;
+   if(!destroyed&&doc.activeElement===box)update();
+  },()=>{loading=false;failedAt=start;});
  }
  function close(){
   if(!at)return;
   at=null;matches=[];
-  root.hidden=true;rows.replaceChildren();
+  root.hidden=true;rows.replaceChildren();status.textContent='';
   box.removeAttribute('aria-controls');box.removeAttribute('aria-activedescendant');
  }
  function select(next){
@@ -56,10 +63,13 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
   root.setAttribute('aria-label',EMOJI_COPY.shortcodes(query));
   rows.replaceChildren(...matches.map(({item,keyword,mark},i)=>{
    const name=mark?[item.name.slice(0,mark[0]),h('b',{text:item.name.slice(mark[0],mark[1])}),item.name.slice(mark[1])]:[item.name];
-   return h('div',{id:`${listId}-${i}`,class:'sc-row',role:'option','aria-label':item.name,'aria-selected':'false',
-    onpointerdown:e=>e.preventDefault(),onclick:()=>insert(i)},
+   // A row never takes focus from the textarea: the press is cancelled, whichever event an engine moves focus on.
+   return h('div',{id:`${listId}-${i}`,class:'sc-row',role:'option','aria-label':keyword?`${item.name}, ${keyword}`:item.name,'aria-selected':'false',
+    onpointerdown:e=>e.preventDefault(),onmousedown:e=>e.preventDefault(),onclick:()=>insert(i)},
     h('span',{class:'sc-em','aria-hidden':'true',text:glyphOf(item)}),h('span',{class:'sc-nm'},...name),keyword&&h('span',{class:'sc-kw',text:keyword}));
   }));
+  const announce=EMOJI_COPY.shortcodesStatus(matches.length);
+  if(status.textContent!==announce)status.textContent=announce;
   root.hidden=false;
   box.setAttribute('aria-controls',listId);
   select(0);
@@ -71,15 +81,22 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
   if(found.start===dismissed){close();return;}
   // The same shortcode (a modifier's keyup, a click in place): the selection stays.
   if(at&&found.start===at.start&&found.end===at.end&&found.query===at.query)return;
-  if(!data){close();read().then(()=>{if(doc.activeElement===box)update();},()=>{});return;}
+  if(!data){close();read(found.start);return;}
   matches=shortcodeMatches(data,found.query);
   if(!matches.length){close();return;}
   draw(found,found.query);
  }
+ // The open shortcode as the text has it now, or null (closing the list) when the page changed the text under it (a draft swap fires no input).
+ function current(){
+  const found=at&&shortcodeAt(box.value,box.selectionStart);
+  if(found&&found.start===at.start)return found;
+  close();
+  return null;
+ }
  function insert(i){
-  const match=matches[i];
-  if(!at||!match)return;
-  const glyph=glyphOf(match.item),{start,end}=at;
+  const match=matches[i],found=current();
+  if(!found||!match)return;
+  const glyph=glyphOf(match.item),{start,end}=found;
   const {value,caret}=insertAt(box.value,start,end,end<box.value.length?glyph:glyph+' ');
   close();
   box.value=value;
@@ -89,26 +106,31 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  }
  const stop=e=>{e.preventDefault();e.stopPropagation();};
  function keys(e){
-  if(!at||imeKey(e)||e.metaKey||e.ctrlKey||e.altKey)return;
+  if(!at||imeKey(e))return;
+  // A modified key is the page's (⌘↵ may send), and so is every key once the text changed under the list: it closes, and the keyup after it reopens
+  // it if a shortcode is still at the caret.
+  if(e.metaKey||e.ctrlKey||e.altKey||!current()){close();return;}
   if(e.key==='ArrowDown'||e.key==='ArrowUp'){stop(e);select(active+(e.key==='ArrowDown'?1:-1));}
   else if((e.key==='Enter'||e.key==='Tab')&&!e.shiftKey){stop(e);insert(active);}
   else if(e.key==='Escape'){stop(e);dismissed=at.start;close();}
  }
- // A caret moved by a key or a click.
- const moved=e=>{if(e.type==='click'||!['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(e.key))update();};
+ // Focus reads the data ahead of the first shortcode; after a failed read only a new shortcode tries again.
+ const prefetch=()=>{if(failedAt===null)read(-1);};
  const compositionStart=()=>{composing=true;close();};
  const compositionEnd=()=>{composing=false;update();};
- const listeners=[['input',update],['keydown',keys,true],['keyup',moved],['click',moved],['blur',close],['compositionstart',compositionStart],['compositionend',compositionEnd]];
+ const listeners=[['input',update],['keydown',keys,true],['keyup',update],['click',update],['focus',prefetch],['blur',close],['compositionstart',compositionStart],['compositionend',compositionEnd]];
  for(const [type,fn,capture] of listeners)box.addEventListener(type,fn,!!capture);
+ if(doc.activeElement===box)prefetch();
  return {
   root,
   isOpen:()=>!!at,
   close,
   destroy(){
    close();
+   destroyed=true;
    for(const [type,fn,capture] of listeners)box.removeEventListener(type,fn,!!capture);
    box.removeAttribute('aria-autocomplete');
-   root.remove();
+   root.remove();status.remove();
   },
  };
 }

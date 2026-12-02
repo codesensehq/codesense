@@ -113,6 +113,7 @@
     closes: "closes",
     clearsSearch: "clears the search",
     shortcodes: (query) => `Emoji matching :${query}`,
+    shortcodesStatus: (n) => `${n} emoji, up and down arrows to choose`,
     choose: "choose",
     or: "or",
     dismisses: "dismisses"
@@ -2814,9 +2815,9 @@
   function shortcodeMatches(data, query, limit = 6) {
     const words = fold(String(query).replace(/[_-]+/g, " ")).split(/\s+/).filter(Boolean);
     if (!words.length) return [];
-    const whole = words.join(" "), found = searchEmoji(data, whole);
-    const exact = found.filter((item) => item.names.join(" ") === whole);
-    return [...exact, ...found.filter((item) => !exact.includes(item))].slice(0, limit).map((item) => {
+    const found = searchEmoji(data, words.join(" "));
+    const named = found.filter((item) => words.every((w) => item.names.includes(w))).sort((a, b) => a.name.length - b.name.length);
+    return [...named, ...found.slice(named.length)].slice(0, limit).map((item) => {
       const loose = words.find((w) => !item.names.some((n) => n.startsWith(w)));
       return { item, keyword: loose ? item.tags.find((t) => t.startsWith(loose)) ?? null : null, mark: markOf(item.name, words[0]) };
     });
@@ -3294,7 +3295,7 @@
   // src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js
   var shortcodeIds = 0;
   function mountEmojiShortcodes(box, { load, onInsert = () => {
-  }, tone: toneOf = () => 0, host = box.parentElement, styles = true } = {}) {
+  }, tone: toneOf = () => 0, host, styles = true } = {}) {
     const doc = box.ownerDocument || document;
     if (styles) linkChatStyles(doc);
     const n = ++shortcodeIds, listId = `cs-shortcodes-${n}`;
@@ -3308,24 +3309,27 @@
       h("span", {}, kbd("↵"), " " + EMOJI_COPY.or + " ", kbd("Tab"), " " + EMOJI_COPY.inserts),
       h("span", {}, kbd("Esc"), " " + EMOJI_COPY.dismisses)
     );
+    const status = h("span", { class: "cs-emoji sc-live", role: "status" });
     root.append(rows, foot);
-    host.append(root);
+    (host ?? box.parentElement).append(root, status);
     box.setAttribute("aria-autocomplete", "list");
-    let data = null, loading = null, at = null, matches = [], active = 0, dismissed = -1, composing = false;
+    let data = null, loading = false, failedAt = null, at = null, matches = [], active = 0, dismissed = -1, composing = false, destroyed = false;
     const tone = () => {
       const t = Number(toneOf());
       return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
     };
     const glyphOf = (item) => withTone(item.e, item.toneable, tone());
-    function read() {
-      loading ?? (loading = loadEmoji(load).then((d) => {
+    function read(start) {
+      if (data || loading || destroyed || start === failedAt) return;
+      loading = true;
+      loadEmoji(load).then((d) => {
         data = d;
-        return d;
-      }).catch((error) => {
-        loading = null;
-        throw error;
-      }));
-      return loading;
+        loading = false;
+        if (!destroyed && doc.activeElement === box) update();
+      }, () => {
+        loading = false;
+        failedAt = start;
+      });
     }
     function close() {
       if (!at) return;
@@ -3333,6 +3337,7 @@
       matches = [];
       root.hidden = true;
       rows.replaceChildren();
+      status.textContent = "";
       box.removeAttribute("aria-controls");
       box.removeAttribute("aria-activedescendant");
     }
@@ -3355,9 +3360,10 @@
             id: `${listId}-${i}`,
             class: "sc-row",
             role: "option",
-            "aria-label": item.name,
+            "aria-label": keyword ? `${item.name}, ${keyword}` : item.name,
             "aria-selected": "false",
             onpointerdown: (e) => e.preventDefault(),
+            onmousedown: (e) => e.preventDefault(),
             onclick: () => insert(i)
           },
           h("span", { class: "sc-em", "aria-hidden": "true", text: glyphOf(item) }),
@@ -3365,6 +3371,8 @@
           keyword && h("span", { class: "sc-kw", text: keyword })
         );
       }));
+      const announce = EMOJI_COPY.shortcodesStatus(matches.length);
+      if (status.textContent !== announce) status.textContent = announce;
       root.hidden = false;
       box.setAttribute("aria-controls", listId);
       select(0);
@@ -3383,10 +3391,7 @@
       if (at && found.start === at.start && found.end === at.end && found.query === at.query) return;
       if (!data) {
         close();
-        read().then(() => {
-          if (doc.activeElement === box) update();
-        }, () => {
-        });
+        read(found.start);
         return;
       }
       matches = shortcodeMatches(data, found.query);
@@ -3396,10 +3401,16 @@
       }
       draw(found, found.query);
     }
+    function current() {
+      const found = at && shortcodeAt(box.value, box.selectionStart);
+      if (found && found.start === at.start) return found;
+      close();
+      return null;
+    }
     function insert(i) {
-      const match = matches[i];
-      if (!at || !match) return;
-      const glyph = glyphOf(match.item), { start, end } = at;
+      const match = matches[i], found = current();
+      if (!found || !match) return;
+      const glyph = glyphOf(match.item), { start, end } = found;
       const { value, caret } = insertAt(box.value, start, end, end < box.value.length ? glyph : glyph + " ");
       close();
       box.value = value;
@@ -3412,7 +3423,11 @@
       e.stopPropagation();
     };
     function keys(e) {
-      if (!at || imeKey(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (!at || imeKey(e)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !current()) {
+        close();
+        return;
+      }
       if (e.key === "ArrowDown" || e.key === "ArrowUp") {
         stop(e);
         select(active + (e.key === "ArrowDown" ? 1 : -1));
@@ -3425,8 +3440,8 @@
         close();
       }
     }
-    const moved = (e) => {
-      if (e.type === "click" || !["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(e.key)) update();
+    const prefetch = () => {
+      if (failedAt === null) read(-1);
     };
     const compositionStart = () => {
       composing = true;
@@ -3436,17 +3451,20 @@
       composing = false;
       update();
     };
-    const listeners = [["input", update], ["keydown", keys, true], ["keyup", moved], ["click", moved], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
+    const listeners = [["input", update], ["keydown", keys, true], ["keyup", update], ["click", update], ["focus", prefetch], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
     for (const [type, fn, capture] of listeners) box.addEventListener(type, fn, !!capture);
+    if (doc.activeElement === box) prefetch();
     return {
       root,
       isOpen: () => !!at,
       close,
       destroy() {
         close();
+        destroyed = true;
         for (const [type, fn, capture] of listeners) box.removeEventListener(type, fn, !!capture);
         box.removeAttribute("aria-autocomplete");
         root.remove();
+        status.remove();
       }
     };
   }
