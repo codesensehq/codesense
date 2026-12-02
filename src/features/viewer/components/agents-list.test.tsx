@@ -2942,6 +2942,9 @@ describe("AgentsList", () => {
             null,
             null,
             null,
+            // No frame, and `appInbox`: the app's own inbox sends as the Inbox pane.
+            null,
+            true,
             // The chat names the send, so its row and the stored message are one row.
             expect.any(String),
           ),
