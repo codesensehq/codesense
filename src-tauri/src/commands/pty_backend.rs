@@ -2119,6 +2119,24 @@ impl Liveness<HashSet<String>> {
 /// instance's sidecar — `Ok(None)` when none runs, `Err` while one may hold
 /// sessions but cannot be asked. A read that must not guess is then
 /// [`Liveness::Unknown`].
+/// Whether this Mac's terminal server holding `session` can forget a closed window's viewer,
+/// from the capability cached when it connected (no I/O). The in-process host always can, and
+/// a session no local host holds has no viewer to forget. A sidecar that can't be reached
+/// now counts as unable, so a move is refused rather than leaving a viewer behind.
+pub(crate) fn local_session_can_move<R: Runtime>(app: &AppHandle<R>, session: &str) -> bool {
+    let Some(hosts) = Hosts::of(app) else {
+        return false;
+    };
+    if hosted_in_process(&hosts.in_process, session) {
+        return true;
+    }
+    match &hosts.sidecar {
+        Ok(Some(client)) => crate::commands::pty_viewer::can_move_terminals(&**client).is_ok(),
+        Ok(None) => true,
+        Err(_) => false,
+    }
+}
+
 struct Hosts {
     in_process: Arc<TerminalHost>,
     sidecar: Result<Option<Arc<SessionServerClient>>, PortUnavailable>,

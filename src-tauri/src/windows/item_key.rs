@@ -143,6 +143,50 @@ pub fn rewrite_team_segment(id: &str, old_name: &str, new_name: &str) -> String 
     str::to_owned(id)
 }
 
+/// One row of the viewer-state mirror's `terminalTabs`: a terminal tab's id (its PTY session
+/// id), its team and, for a tab whose session runs on another Machine, that Machine's id.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TerminalTabRow {
+    pub id: String,
+    pub team: String,
+    #[serde(default)]
+    pub machine_id: Option<String>,
+}
+
+/// The session handle an agent tile names: `agent:<org>:<team>/<name>` runs under
+/// `_worker/<org>/<team>/<name>`, as the frontend's `handleOfAgentKey` reads it.
+pub fn agent_handle(tile: &str) -> Option<String> {
+    let rest = tile.strip_prefix("agent:")?;
+    let (org, after) = rest.split_once(':')?;
+    let (team, name) = after.split_once('/')?;
+    let well_formed = !str::is_empty(org)
+        && !str::is_empty(team)
+        && !str::is_empty(name)
+        && !str::contains(name, '/');
+    well_formed.then(|| format!("_worker/{org}/{team}/{name}"))
+}
+
+/// The terminal tab the tile `key` shows, from the mirror's `rows`: a shell tile's leaf id is
+/// its tab's id, and an agent tile's tab is the one whose session runs under the agent's
+/// handle (`handle_of` reads a session's handle). `None` for any other tile, or when no row
+/// matches.
+pub fn tile_session<'a>(
+    key: &ItemKey,
+    rows: &'a [TerminalTabRow],
+    handle_of: impl Fn(&str) -> Option<String>,
+) -> Option<&'a TerminalTabRow> {
+    if key.kind != TILE_ITEM_KIND {
+        return None;
+    }
+    match agent_handle(&key.id) {
+        Some(handle) => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| {
+            handle_of(&row.id).as_deref() == Some(handle.as_str())
+        }),
+        None => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| row.id == key.id),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -250,6 +294,90 @@ mod tests {
             r#"{"kind":"not-yet-defined","team":"acme:docs","id":"x"}"#
         );
         assert_eq!(serde_json::from_str::<ItemKey>(&wire).unwrap(), key);
+    }
+}
+
+#[cfg(test)]
+mod tile_session_rows {
+    use super::*;
+
+    fn tile(id: &str) -> ItemKey {
+        ItemKey {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team: "org:team".to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    fn rows() -> Vec<TerminalTabRow> {
+        vec![
+            TerminalTabRow {
+                id: "shell-1".to_owned(),
+                team: "org:team".to_owned(),
+                machine_id: None,
+            },
+            TerminalTabRow {
+                id: "shell-2".to_owned(),
+                team: "org:team".to_owned(),
+                machine_id: Some("m-studio".to_owned()),
+            },
+        ]
+    }
+
+    fn handles(session: &str) -> Option<String> {
+        (session == "shell-2").then(|| "_worker/org/team/ada".to_owned())
+    }
+
+    #[test]
+    fn a_shell_tile_is_its_tab_and_an_agent_tile_the_tab_its_handle_runs_in() {
+        let rows = rows();
+        assert_eq!(
+            tile_session(&tile("shell-1"), &rows, handles).unwrap().id,
+            "shell-1"
+        );
+        let agent = tile_session(&tile("agent:org:team/ada"), &rows, handles).unwrap();
+        assert_eq!(agent.id, "shell-2");
+        assert_eq!(agent.machine_id.as_deref(), Some("m-studio"));
+    }
+
+    #[test]
+    fn any_other_tile_or_an_unknown_one_has_no_tab() {
+        let rows = rows();
+        assert_eq!(
+            tile_session(&tile("agent:org:team/bo"), &rows, handles),
+            None
+        );
+        assert_eq!(
+            tile_session(&tile("doc:org:team/a.md"), &rows, handles),
+            None
+        );
+        assert_eq!(tile_session(&tile("shell-9"), &rows, handles), None);
+        let tab = ItemKey {
+            kind: TAB_ITEM_KIND.to_owned(),
+            ..tile("shell-1")
+        };
+        assert_eq!(tile_session(&tab, &rows, handles), None);
+    }
+
+    #[test]
+    fn the_handle_matches_the_frontend_s() {
+        assert_eq!(
+            agent_handle("agent:org:team/ada").as_deref(),
+            Some("_worker/org/team/ada")
+        );
+        assert_eq!(agent_handle("agent:org:team/a/b"), None);
+        assert_eq!(agent_handle("doc:org:team/ada"), None);
+    }
+
+    #[test]
+    fn a_mirror_row_reads_from_the_frontend_s_json() {
+        let row: TerminalTabRow =
+            serde_json::from_str(r#"{"id":"shell-2","team":"org:team","machineId":"m-studio"}"#)
+                .unwrap();
+        assert_eq!(row, rows()[1]);
+        let local: TerminalTabRow =
+            serde_json::from_str(r#"{"id":"shell-1","team":"org:team"}"#).unwrap();
+        assert_eq!(local, rows()[0]);
     }
 }
 

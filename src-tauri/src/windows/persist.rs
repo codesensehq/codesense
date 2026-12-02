@@ -4001,7 +4001,8 @@ mod quit_boot {
         assert_eq!(
             out,
             MoveStart::Refused {
-                reason: moves::reason::FROZEN.to_owned()
+                reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
         );
         assert!(rec.fx.borrow().is_empty(), "{:?}", rec.fx.borrow());

@@ -634,6 +634,40 @@ export function selectMinimizedTerminalTabIndex(s: ViewerState): TerminalTabInde
   return terminalTabIndexes(s).minimized;
 }
 
+/** One terminal tab in the native mirror: its id (its PTY session id), its team and, for a
+ *  tab whose session runs on another Machine, that Machine's id. A window move reads these to
+ *  find a terminal tile's tab, its team and its Machine (`windows/moves.rs` `body_facts`). */
+export interface TerminalTabMirrorRow {
+  id: string;
+  team: string;
+  machineId?: string;
+}
+
+let tabRowsMemo: TerminalTabMirrorRow[] = [];
+
+const sameRow = (a: TerminalTabMirrorRow, b: TerminalTabMirrorRow | undefined) =>
+  a.id === b?.id && a.team === b.team && a.machineId === b.machineId;
+
+/** Every running tab of the open and minimized workspaces, as mirror rows. Identity-stable
+ *  while the rows are the same, so a tab switch or a resize pushes nothing. */
+export function terminalTabMirrorRows(s: ViewerState): TerminalTabMirrorRow[] {
+  const { running, minimized } = terminalTabIndexes(s);
+  const rows: TerminalTabMirrorRow[] = [];
+  for (const index of [running, minimized]) {
+    for (const [team, byWorkspace] of Object.entries(index)) {
+      for (const tabs of Object.values(byWorkspace)) {
+        for (const tab of tabs) {
+          const machineId = tab.origin?.machineId;
+          rows.push(machineId ? { id: tab.id, team, machineId } : { id: tab.id, team });
+        }
+      }
+    }
+  }
+  if (rows.length !== tabRowsMemo.length || rows.some((row, i) => !sameRow(row, tabRowsMemo[i])))
+    tabRowsMemo = rows;
+  return tabRowsMemo;
+}
+
 /** One workspace's tabs in strip order — open or minimized — or the frozen
  *  empty list. */
 export function selectWorkspaceTabs(
@@ -13883,6 +13917,7 @@ export function viewerMirrorFields(state: ViewerState): Record<string, unknown> 
     workspaces: state.workspaces,
     softClosedWorkspaces: state.softClosedWorkspaces,
     statusNavPinnedPaths: state.statusNavPinnedPaths,
+    terminalTabs: terminalTabMirrorRows(state),
   };
 }
 

@@ -108,7 +108,8 @@ export interface HandOffAck {
 /** The answer to `window_move_item`. */
 export type MoveStart =
   | { status: "started"; moveId: string; target: string }
-  | { status: "refused"; reason: MoveRefusal }
+  /** `text` is set when the refusing check wrote its own, as the terminal check does. */
+  | { status: "refused"; reason: MoveRefusal; text?: string }
   /** A bring or a claim whose body is already in the target. */
   | { status: "already_here" };
 

@@ -32,12 +32,15 @@ use std::sync::LazyLock;
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
-use super::item_key::{ItemKey, TAB_ITEM_KIND, TILE_ITEM_KIND};
+use super::item_key::{
+    agent_handle, tile_session, ItemKey, TerminalTabRow, TAB_ITEM_KIND, TILE_ITEM_KIND,
+};
 use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist;
 use super::placement::{self, Anchor, CoordSpace, MonitorInfo, MonitorKey, Placed};
 use super::registry::{BodyFacts, Incoming, Locked, WindowHost, WindowRegistry};
+use super::terminal_refusal;
 
 /// How long the source may take to flush the item's frame writes and let it go.
 pub const FLUSH_ACK_MS: u64 = 1_500;
@@ -97,12 +100,29 @@ pub enum Origin {
     Claim,
 }
 
-/// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
-/// runs under the registry's lock and may read the registry through `Locked`.
-pub type KindCheck = fn(&Locked<'_>, &ItemKey) -> Option<&'static str>;
+/// A per-kind refusal: its reason and, when the check words its own, the text a person sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindRefusal {
+    pub reason: &'static str,
+    pub text: Option<String>,
+}
+
+/// What a kind check reads besides the key: the move's target and the facts gathered
+/// before the lock.
+pub struct KindAsk<'a> {
+    pub to: &'a str,
+    pub facts: &'a BodyFacts,
+}
+
+/// A per-kind check: `Some` refuses the move before any registry change. It runs under the
+/// registry's lock and may read the registry through `Locked`.
+pub type KindCheck = fn(&Locked<'_>, &ItemKey, &KindAsk<'_>) -> Option<KindRefusal>;
 
 /// Per-kind checks, by `ItemKey::kind`. Other kinds register theirs here.
-const KIND_CHECKS: &[(&str, KindCheck)] = &[("tab", rehydrate_check)];
+const KIND_CHECKS: &[(&str, KindCheck)] = &[
+    ("tab", rehydrate_check),
+    (TILE_ITEM_KIND, can_move_body_rust),
+];
 
 /// The one id scheme that needs `main` to render: a `virtual://` tab.
 const VIRTUAL_SCHEME: &str = "virtual://";
@@ -129,22 +149,47 @@ pub fn rehydratable(id: &str) -> bool {
 }
 
 /// A `tab` that can't render in another window never leaves `main`.
-fn rehydrate_check(_: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-    (!rehydratable(&key.id)).then_some(reason::NOT_REHYDRATABLE)
+fn rehydrate_check(_: &Locked<'_>, key: &ItemKey, _: &KindAsk<'_>) -> Option<KindRefusal> {
+    (!rehydratable(&key.id)).then_some(KindRefusal {
+        reason: reason::NOT_REHYDRATABLE,
+        text: None,
+    })
+}
+
+/// A `tile`'s check. A terminal tile is refused by `terminal_refusal::check` (it runs on
+/// another Machine, or its local server can't forget a viewer), and any terminal tile, a
+/// shell or an agent, is refused into a satellite while `terminal_refusal::satellite_refused`
+/// holds. Any other tile moves.
+fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
+    let terminal = ask.facts.terminal.as_ref();
+    if terminal.is_none() && agent_handle(&key.id).is_none() {
+        return None;
+    }
+    if let Some(Err(refusal)) = terminal.map(terminal_refusal::check) {
+        return Some(KindRefusal {
+            reason: refusal.reason,
+            text: Some(refusal.text),
+        });
+    }
+    (ask.to != MAIN_LABEL && terminal_refusal::satellite_refused()).then(|| KindRefusal {
+        reason: terminal_refusal::reason::SATELLITE,
+        text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+    })
 }
 
 /// The refusal, if any, the item's kind gives for a move.
-pub fn kind_check(locked: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-    kind_check_in(KIND_CHECKS, locked, key)
+pub fn kind_check(locked: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
+    kind_check_in(KIND_CHECKS, locked, key, ask)
 }
 
 fn kind_check_in(
     checks: &[(&str, KindCheck)],
     locked: &Locked<'_>,
     key: &ItemKey,
-) -> Option<&'static str> {
+    ask: &KindAsk<'_>,
+) -> Option<KindRefusal> {
     let (_, check) = Iterator::find(&mut checks.iter(), |(kind, _)| *kind == key.kind)?;
-    check(locked, key)
+    check(locked, key, ask)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -343,8 +388,12 @@ pub enum MoveStart {
         move_id: String,
         target: String,
     },
-    /// Nothing changed.
-    Refused { reason: String },
+    /// Nothing changed. `text` is set when the refusing check wrote its own.
+    Refused {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
     /// A bring or a claim whose body is already in the target: nothing to move.
     #[serde(rename = "already_here")]
     AlreadyHere,
@@ -353,6 +402,7 @@ pub enum MoveStart {
 fn refused(reason: &str) -> MoveStart {
     MoveStart::Refused {
         reason: reason.to_owned(),
+        text: None,
     }
 }
 
@@ -381,8 +431,10 @@ pub(super) fn destroy_after(host: &impl MoveHost, labels: Vec<String>) {
     }
 }
 
-/// Starts moving `key` from `caller` to `to` (`"new"`, `"main"` or a window's label).
-/// `tiles_on` is the launch-time `tiles` flag; with it off no new window opens.
+/// Starts moving `key` from `caller` to `to` (`"new"`, `"main"` or a window's label), as
+/// `window_move_item` does for a key with no facts. `tiles_on` is the launch-time `tiles`
+/// flag; with it off no new window opens.
+#[cfg(test)]
 pub fn move_item(
     host: &impl MoveHost,
     registry: &WindowRegistry,
@@ -470,8 +522,11 @@ pub fn start_move(
     {
         return refused(reason::OCCUPIED);
     }
-    if let Some(why) = kind_check(&locked, key) {
-        return refused(why);
+    if let Some(why) = kind_check(&locked, key, &KindAsk { to, facts }) {
+        return MoveStart::Refused {
+            reason: why.reason.to_owned(),
+            text: why.text,
+        };
     }
 
     let mut after = After::default();
@@ -797,6 +852,52 @@ pub fn abort_all_moves(host: &impl MoveHost, registry: &WindowRegistry, why: &st
     destroy_after(host, destroy);
 }
 
+/// The facts a move of `key` reads before the registry lock: the viewer-state mirror's
+/// `terminalTabs` give each bare id its team and a terminal tile its tab, whose Machine (by
+/// its label) and this Mac's server capability are its terminal facts. An agent tile with no
+/// running session has no terminal facts.
+pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey) -> BodyFacts {
+    let mirror = app.state::<crate::mcp::state::McpViewerState>();
+    let viewer = crate::mcp::state::McpViewerState::get(&mirror);
+    let rows: Vec<TerminalTabRow> =
+        serde_json::from_value(viewer["terminalTabs"].clone()).unwrap_or_default();
+    let launches = app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>();
+    let handle_of = |session: &str| {
+        launches
+            .as_ref()
+            .and_then(|state| state.handle_for_session(session))
+    };
+    let terminal = match tile_session(key, &rows, handle_of) {
+        None => None,
+        Some(row) => {
+            let remote = row
+                .machine_id
+                .as_deref()
+                .filter(|id| *id != crate::commands::machines::LOCAL_MACHINE_ID);
+            Some(match remote {
+                Some(id) => {
+                    let labels = crate::commands::machines::machine_labels(app).await;
+                    terminal_refusal::TerminalFacts {
+                        machine: Some(labels.get(id).cloned().unwrap_or_else(|| id.to_owned())),
+                        can_move_terminals: false,
+                    }
+                }
+                None => terminal_refusal::TerminalFacts {
+                    machine: None,
+                    can_move_terminals: crate::commands::pty_backend::local_session_can_move(
+                        app, &row.id,
+                    ),
+                },
+            })
+        }
+    };
+    BodyFacts {
+        teams: rows.into_iter().map(|row| (row.id, row.team)).collect(),
+        tabs: Default::default(),
+        terminal,
+    }
+}
+
 /// Moves `key` from the calling window to `to`: `"new"`, `"main"` or a window's label.
 #[tauri::command]
 pub async fn window_move_item(
@@ -806,13 +907,16 @@ pub async fn window_move_item(
     to: String,
 ) -> MoveStart {
     let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
+    let facts = body_facts(&app, &key).await;
     let registry = app.state::<WindowRegistry>();
-    move_item(
+    start_move(
         &app,
         &registry,
         tauri::Window::label(&window),
         &key,
+        &facts,
         &to,
+        Origin::Push,
         tiles_on,
     )
 }
@@ -973,6 +1077,14 @@ mod bench {
         }
     }
 
+    /// A kind check's ask for a move into `main` with no facts.
+    pub fn ask() -> KindAsk<'static> {
+        KindAsk {
+            to: MAIN_LABEL,
+            facts: Box::leak(Box::default()),
+        }
+    }
+
     pub fn tab(id: &str) -> ItemKey {
         ItemKey {
             kind: "tab".to_owned(),
@@ -994,14 +1106,14 @@ mod bench {
     pub fn started(outcome: MoveStart) -> (String, String) {
         match outcome {
             MoveStart::Started { move_id, target } => (move_id, target),
-            MoveStart::Refused { reason } => panic!("refused: {reason}"),
+            MoveStart::Refused { reason, .. } => panic!("refused: {reason}"),
             MoveStart::AlreadyHere => panic!("already here"),
         }
     }
 
     pub fn reason_of(outcome: MoveStart) -> String {
         match outcome {
-            MoveStart::Refused { reason } => reason,
+            MoveStart::Refused { reason, .. } => reason,
             MoveStart::Started { move_id, .. } => panic!("started {move_id}"),
             MoveStart::AlreadyHere => panic!("already here"),
         }
@@ -1246,21 +1358,28 @@ mod call {
     #[test]
     fn the_kind_check_refuses_with_its_own_reason_before_any_change() {
         // A check reads the registry under the move's lock.
-        fn no_tabs_from_main(locked: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-            (Locked::item_owner(locked, key) == MAIN_LABEL).then_some("tab_refused")
+        fn no_tabs_from_main(
+            locked: &Locked<'_>,
+            key: &ItemKey,
+            _: &KindAsk<'_>,
+        ) -> Option<KindRefusal> {
+            (Locked::item_owner(locked, key) == MAIN_LABEL).then_some(KindRefusal {
+                reason: "tab_refused",
+                text: None,
+            })
         }
         let reg = WindowRegistry::new();
         let locked = reg.locked();
         let checks: &[(&str, KindCheck)] = &[("tab", no_tabs_from_main)];
         assert_eq!(
-            kind_check_in(checks, &locked, &tab("a.md")),
+            kind_check_in(checks, &locked, &tab("a.md"), &ask()).map(|r| r.reason),
             Some("tab_refused")
         );
         let other = ItemKey {
             kind: "tile".to_owned(),
             ..tab("a.md")
         };
-        assert_eq!(kind_check_in(checks, &locked, &other), None);
+        assert_eq!(kind_check_in(checks, &locked, &other, &ask()), None);
     }
 
     #[test]
@@ -1378,7 +1497,7 @@ mod rehydrate {
             kind: "tile".to_owned(),
             ..tab("virtual://settings")
         };
-        assert_eq!(kind_check(&locked, &other), None);
+        assert_eq!(kind_check(&locked, &other, &ask()), None);
     }
 }
 
@@ -1855,6 +1974,7 @@ mod tile {
         BodyFacts {
             teams: Default::default(),
             tabs: [(DOC.to_owned(), tab("a.md"))].into(),
+            terminal: None,
         }
     }
 
@@ -1987,5 +2107,115 @@ mod tile {
             true,
         ));
         assert_eq!(hand_offs(&rec)[0].1["origin"], "push");
+    }
+
+    fn terminal(machine: Option<&str>, can_move_terminals: bool) -> BodyFacts {
+        BodyFacts {
+            terminal: Some(terminal_refusal::TerminalFacts {
+                machine: machine.map(str::to_owned),
+                can_move_terminals,
+            }),
+            ..facts()
+        }
+    }
+
+    fn push(rec: &Rec<'_>, key: &ItemKey, facts: &BodyFacts, from: &str, to: &str) -> MoveStart {
+        start_move(rec, rec.reg, from, key, facts, to, Origin::Push, true)
+    }
+
+    #[test]
+    fn a_terminal_on_another_machine_is_refused_with_its_text_and_nothing_changes() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        let before = slice(&reg, "sat-1");
+        rec.clear();
+        // The tab's Machine is read from its mirror row, so a tab with no live session on
+        // that Machine reads the same and is refused the same.
+        let out = push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(Some("Studio"), false),
+            "sat-1",
+            MAIN_LABEL,
+        );
+        assert_eq!(
+            out,
+            MoveStart::Refused {
+                reason: terminal_refusal::reason::OTHER_MACHINE.to_owned(),
+                text: Some(terminal_refusal::other_machine_text("Studio")),
+            }
+        );
+        assert!(hand_offs(&rec).is_empty());
+        assert_eq!(slice(&reg, "sat-1"), before);
+    }
+
+    #[test]
+    fn a_terminal_on_an_old_server_is_refused_with_the_update_text() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        let out = push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(None, false),
+            "sat-1",
+            MAIN_LABEL,
+        );
+        assert_eq!(
+            out,
+            MoveStart::Refused {
+                reason: terminal_refusal::reason::OLD_SERVER.to_owned(),
+                text: Some(terminal_refusal::OLD_SERVER_TEXT.to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_clean_local_terminal_moves() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        started(push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(None, true),
+            "sat-1",
+            MAIN_LABEL,
+        ));
+    }
+
+    #[test]
+    fn a_terminal_tile_is_refused_into_a_satellite_until_the_refusal_is_lifted() {
+        for (key, facts) in [
+            (tile("shell-1"), terminal(None, true)),
+            (tile(AGENT), facts()),
+        ] {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[]);
+            let out = push(&rec, &key, &facts, MAIN_LABEL, "sat-1");
+            assert_eq!(
+                out,
+                MoveStart::Refused {
+                    reason: terminal_refusal::reason::SATELLITE.to_owned(),
+                    text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+                },
+                "{key:?}"
+            );
+            let out = push(&rec, &key, &facts, MAIN_LABEL, NEW_WINDOW);
+            assert_eq!(reason_of(out), terminal_refusal::reason::SATELLITE);
+            terminal_refusal::without_satellite_refusal(|| {
+                started(push(&rec, &key, &facts, MAIN_LABEL, "sat-1"));
+            });
+        }
+    }
+
+    #[test]
+    fn a_doc_tile_moves_into_a_satellite() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[]);
+        started(push(&rec, &tile(DOC), &facts(), MAIN_LABEL, "sat-1"));
     }
 }

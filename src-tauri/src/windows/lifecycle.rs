@@ -1651,6 +1651,7 @@ mod return_all {
         move_item(host, reg, MAIN_LABEL, &tab("z.md"), NEW_WINDOW, true)
             == MoveStart::Refused {
                 reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
     }
 

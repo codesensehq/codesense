@@ -109,11 +109,13 @@ impl WindowEntry {
 }
 
 /// What is known of a tile's body outside the registry: the viewer-state mirror's team of a
-/// bare id (leaf id to team key), and the `tab` key of a frame tile's content (leaf id to key).
+/// bare id (leaf id to team key), the `tab` key of a frame tile's content (leaf id to key) and,
+/// for a terminal tile, its terminal's Machine and server (`None` for any other tile).
 #[derive(Debug, Clone, Default)]
 pub struct BodyFacts {
     pub teams: HashMap<String, String>,
     pub tabs: HashMap<String, ItemKey>,
+    pub terminal: Option<super::terminal_refusal::TerminalFacts>,
 }
 
 /// What a window reads of its own entry.
@@ -1530,6 +1532,7 @@ mod body_owner {
         let facts = BodyFacts {
             teams: f.teams,
             tabs: tabs.collect(),
+            terminal: None,
         };
         (facts, f.rows)
     }

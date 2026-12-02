@@ -8,6 +8,8 @@ import {
   useViewerStore,
   selectFocusedSession,
   viewerMirrorFields,
+  terminalTabMirrorRows,
+  type TerminalTabMirrorRow,
   type ViewerState,
 } from "@/shared/stores/viewer-store";
 import { buildTeamKey } from "@/shared/lib/team-key";
@@ -91,9 +93,13 @@ export function watchAgentListInputs(): () => void {
     });
     applying = false;
   };
+  // The terminal tab rows the last push carried: a tab opened, closed or moved to another
+  // Machine pushes again.
+  let pushedTabs: TerminalTabMirrorRow[] | null = null;
   const flushMirror = () => {
     const state = useViewerStore.getState();
     if (!state.stateLoaded) return;
+    pushedTabs = terminalTabMirrorRows(state);
     // A push replaces the whole mirror: it carries the viewer's fields, not only the agent list's.
     void pushViewerState({ ...viewerMirrorFields(state), ...agentListPushFields(state) }).catch(
       report,
@@ -144,7 +150,8 @@ export function watchAgentListInputs(): () => void {
       state.workspaceOrderByTeam !== previous.workspaceOrderByTeam ||
       state.trayBaseOrderByTeam !== previous.trayBaseOrderByTeam ||
       state.railKeyByWorkspaceId !== previous.railKeyByWorkspaceId ||
-      state.customGroupsByTeam !== previous.customGroupsByTeam
+      state.customGroupsByTeam !== previous.customGroupsByTeam ||
+      terminalTabMirrorRows(state) !== pushedTabs
     )
       flushMirror();
     if (state.agentIdentity !== previous.agentIdentity) {
