@@ -16,6 +16,7 @@ use codesense_pty_core::layout::{
     TagPatch, Tags, ViewHint, WorkspaceDescriptor,
 };
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -249,23 +250,26 @@ async fn authorize_remote_workspace(
     Ok(true)
 }
 
-/// The workspace a remote session's tab is in on its Machine, once the Machine
-/// is authorized for that workspace's team; `None` for This Mac's sessions.
+/// Where a remote session's tab acts on its Machine, once the Machine is
+/// authorized for its workspace's team: its own workspace there and, with tiles
+/// on, the verb's target when [`remote_scope`] allows it. `None` for This Mac's
+/// sessions.
 async fn authorize_remote_session(
     app: &tauri::AppHandle,
     session: &RuntimeSessionReference,
-) -> Result<Option<WorkspaceKey>, String> {
-    let RuntimeSessionReference::Admitted(target) = session else {
+    target: Option<&WorkspaceKey>,
+) -> Result<Option<RemoteScope>, String> {
+    let RuntimeSessionReference::Admitted(admitted) = session else {
         return Ok(None);
     };
-    if target.runtime.member.slot != super::machines::RuntimeMemberSlot::Remote {
+    if admitted.runtime.member.slot != super::machines::RuntimeMemberSlot::Remote {
         return Ok(None);
     }
-    let workspace = await_blocking("remote_session_workspace", {
+    let (workspace, on_machine) = await_blocking("remote_session_workspace", {
         let app = app.clone();
-        let target = target.clone();
+        let admitted = admitted.clone();
         move || {
-            let backend = pty_backend::resolve_member_backend(&app, &target.runtime, true)?;
+            let backend = pty_backend::resolve_member_backend(&app, &admitted.runtime, true)?;
             backend.revalidate(&app)?;
             // Read under the webview's own boot, so the read hides nothing it shows.
             let boot =
@@ -275,19 +279,74 @@ async fn authorize_remote_session(
                 .layout_snapshot(&pty_viewer::main_viewer(), &boot)
                 .map_err(|e| e.to_string())?;
             backend.revalidate(&app)?;
-            snapshot
+            let workspace = snapshot
                 .workspaces
-                .into_iter()
-                .find(|(_, layout)| layout.tabs.iter().any(|tab| tab.session == target.session))
-                .map(|(key, _)| key)
-                .ok_or_else(|| "this terminal is not on its machine".to_string())
+                .iter()
+                .find(|(_, layout)| {
+                    layout
+                        .tabs
+                        .iter()
+                        .any(|tab| tab.session == admitted.session)
+                })
+                .map(|(key, _)| key.clone())
+                .ok_or_else(|| "this terminal is not on its machine".to_string())?;
+            let on_machine: BTreeSet<WorkspaceKey> = snapshot.workspaces.into_keys().collect();
+            Ok::<_, String>((workspace, on_machine))
         }
     })
     .await?;
     let team = workspace_team_key(&workspace).ok_or("the workspace names no team")?;
-    super::machines::authorize_terminal_machine(app, &target.runtime.member.machine_id, team)
-        .await?;
-    Ok(Some(workspace))
+    let machine_id = &admitted.runtime.member.machine_id;
+    super::machines::authorize_terminal_machine(app, machine_id, team).await?;
+    let tiles_on = app
+        .try_state::<crate::flags::TilesFlag>()
+        .is_some_and(|flag| flag.is_on());
+    let scope = remote_scope(workspace, target, tiles_on, &on_machine, |team: &str| {
+        let team = team.to_string();
+        async move {
+            super::machines::authorize_terminal_machine(app, machine_id, &team)
+                .await
+                .inspect_err(|error| {
+                    log::debug!(target: "machines", "a remote tab's other workspace is refused: {error}")
+                })
+        }
+    })
+    .await;
+    Ok(Some(scope))
+}
+
+/// Where a remote tab acts on its Machine: the workspace it is in there and, at
+/// most, the one other workspace its verb names, once that was authorized.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct RemoteScope {
+    current: WorkspaceKey,
+    reach: Option<WorkspaceKey>,
+}
+
+/// A remote tab's scope for a verb naming `target`. It reaches past `current`
+/// only with tiles on, and only to a workspace in its Machine's own layout
+/// snapshot (`on_machine`) whose team `authorize` accepts for that Machine;
+/// `authorize` is asked nothing otherwise. A target naming no team, or one
+/// `authorize` refuses, stays out of reach, the same as one not on the Machine.
+async fn remote_scope<F, Fut>(
+    current: WorkspaceKey,
+    target: Option<&WorkspaceKey>,
+    tiles_on: bool,
+    on_machine: &BTreeSet<WorkspaceKey>,
+    authorize: F,
+) -> RemoteScope
+where
+    F: FnOnce(&str) -> Fut,
+    Fut: std::future::Future<Output = Result<(), String>>,
+{
+    let candidate = target
+        .filter(|target| tiles_on && **target != current && on_machine.contains(*target))
+        .and_then(|target| workspace_team_key(target).map(|team| (target, team)));
+    let reach = match candidate {
+        Some((target, team)) => authorize(team).await.ok().map(|()| target.clone()),
+        None => None,
+    };
+    RemoteScope { current, reach }
 }
 
 /// A remote verb runs only under a current private lease held by the app's own
@@ -325,15 +384,18 @@ fn check_remote_lease(
     )
 }
 
-/// A remote tab acts only within the workspace it is in on its Machine: a move
-/// or focus naming another workspace (another team's, another story's) is
-/// refused.
+/// A remote tab acts only within its scope on its Machine: the workspace it is
+/// in there, or the one other workspace [`remote_scope`] authorized. A move or
+/// focus naming any other workspace (another team's, another story's, another
+/// Machine's) is refused, every case alike. This Mac's tabs are not limited.
 fn within_remote_workspace(
-    current: Option<&WorkspaceKey>,
+    scope: Option<&RemoteScope>,
     target: &WorkspaceKey,
 ) -> Result<(), LayoutError> {
-    match current {
-        Some(current) if current != target => Err(LayoutError::UnknownWorkspace(target.clone())),
+    match scope {
+        Some(scope) if *target != scope.current && scope.reach.as_ref() != Some(target) => {
+            Err(LayoutError::UnknownWorkspace(target.clone()))
+        }
         _ => Ok(()),
     }
 }
@@ -342,7 +404,7 @@ fn within_remote_workspace(
 /// pool (a close may census the process tree, a kill reaps, and a sidecar
 /// answers over its socket). A remote Machine's session is reached by its
 /// admitted target once the Machine is authorized for the session's team; the
-/// verb is told the workspace its tab is in there.
+/// verb is told where its tab may act there (its own workspace).
 async fn in_session_host<T, F>(
     app: tauri::AppHandle,
     label: &'static str,
@@ -351,11 +413,29 @@ async fn in_session_host<T, F>(
 ) -> Result<T, String>
 where
     T: Send + 'static,
-    F: FnOnce(&dyn TerminalDomain, &PtySessionId, Option<&WorkspaceKey>) -> Result<T, LayoutError>
+    F: FnOnce(&dyn TerminalDomain, &PtySessionId, Option<&RemoteScope>) -> Result<T, LayoutError>
         + Send
         + 'static,
 {
-    let remote = authorize_remote_session(&app, &session).await?;
+    in_session_host_toward(app, label, session, None, verb).await
+}
+
+/// [`in_session_host`] for a verb that names a workspace `target`: a remote tab
+/// may reach it too when [`remote_scope`] allows it.
+async fn in_session_host_toward<T, F>(
+    app: tauri::AppHandle,
+    label: &'static str,
+    session: RuntimeSessionReference,
+    target: Option<&WorkspaceKey>,
+    verb: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&dyn TerminalDomain, &PtySessionId, Option<&RemoteScope>) -> Result<T, LayoutError>
+        + Send
+        + 'static,
+{
+    let remote = authorize_remote_session(&app, &session, target).await?;
     await_blocking(label, move || {
         let backend = pty_backend::resolve_session_reference(&app, &session, true)?;
         check_remote_lease(&app, &backend)?;
@@ -1044,10 +1124,12 @@ pub async fn terminal_place_tab(
     index: Option<usize>,
     descriptor: Option<WorkspaceDescriptor>,
 ) -> Result<(), String> {
-    in_session_host(
+    let target = workspace.clone();
+    in_session_host_toward(
         app,
         "terminal_place_tab",
         session,
+        Some(&target),
         move |host, session, remote| {
             place_tab_in(
                 host, session, remote, &workspace, placement, index, descriptor,
@@ -1058,12 +1140,13 @@ pub async fn terminal_place_tab(
 }
 
 /// `terminal_place_tab` in the session's host: the entry moves, its session and process
-/// with it. A remote tab moves only within its own workspace there (Hide, back to the
-/// strip): never into another team's or workspace's layout.
+/// with it. A remote tab moves only within its scope there (Hide, back to the strip, or
+/// with tiles on another workspace on its Machine whose team the Machine is authorized
+/// for): never into another Machine's or an unauthorized team's layout.
 fn place_tab_in(
     host: &dyn TerminalDomain,
     session: &PtySessionId,
-    remote: Option<&WorkspaceKey>,
+    remote: Option<&RemoteScope>,
     workspace: &WorkspaceKey,
     placement: Placement,
     index: Option<usize>,
@@ -1127,10 +1210,12 @@ pub async fn terminal_set_active(
     }
     match session {
         Some(session) => {
-            in_session_host(
+            let target = workspace.workspace().clone();
+            in_session_host_toward(
                 app,
                 "terminal_set_active",
                 session,
+                Some(&target),
                 move |host, session, remote| {
                     within_remote_workspace(remote, workspace.workspace())?;
                     host.set_active(&viewer, workspace.workspace(), Some(session))
@@ -1408,18 +1493,106 @@ mod tests {
         assert!(current_private_lease(Some(&lease), Ok(41)).is_err());
     }
 
-    /// A remote tab is moved or focused only within the workspace it is in on
-    /// its Machine; This Mac's tabs are not limited.
+    /// A remote tab is moved or focused within the workspace it is in on its
+    /// Machine and, with tiles on, in another workspace there only when that
+    /// workspace is in the Machine's own layout snapshot and the Machine is
+    /// authorized for its team. Every other target is refused alike, so the
+    /// refusal tells no case apart; This Mac's tabs are not limited.
     #[test]
-    fn a_remote_tab_never_moves_into_another_workspace() {
+    fn a_remote_tab_reaches_only_an_authorized_workspace_on_its_machine() {
+        use std::cell::RefCell;
+        use std::collections::BTreeSet;
+
         let core = workspace_key(&team_key("acme", Some("core")), "W");
+        let core_story = workspace_key(&team_key("acme", Some("core")), "story");
         let infra = workspace_key(&team_key("acme", Some("infra")), "W");
-        assert!(within_remote_workspace(Some(&core), &core).is_ok());
-        assert!(matches!(
-            within_remote_workspace(Some(&core), &infra),
-            Err(LayoutError::UnknownWorkspace(key)) if key == infra
+        let teamless = WorkspaceKey::new("W");
+        // Another Machine's workspace is not in this Machine's snapshot.
+        let elsewhere = workspace_key(&team_key("acme", Some("core")), "elsewhere");
+        let on_machine: BTreeSet<WorkspaceKey> = [
+            core.clone(),
+            core_story.clone(),
+            infra.clone(),
+            teamless.clone(),
+        ]
+        .into();
+        let core_team = team_key("acme", Some("core"));
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let asked = RefCell::new(Vec::<String>::new());
+        let reach = |tiles_on: bool, target: &WorkspaceKey| {
+            asked.borrow_mut().clear();
+            let scope = runtime.block_on(remote_scope(
+                core.clone(),
+                Some(target),
+                tiles_on,
+                &on_machine,
+                |team: &str| {
+                    asked.borrow_mut().push(team.to_string());
+                    let ok = team == core_team;
+                    async move {
+                        if ok {
+                            Ok(())
+                        } else {
+                            Err("not authorized".to_string())
+                        }
+                    }
+                },
+            ));
+            within_remote_workspace(Some(&scope), target)
+        };
+        let refused = |target: &WorkspaceKey| Err(LayoutError::UnknownWorkspace(target.clone()));
+
+        // Its own workspace, flag on or off, asks no authorization.
+        assert_eq!(reach(true, &core), Ok(()));
+        assert_eq!(reach(false, &core), Ok(()));
+        assert!(asked.borrow().is_empty());
+        // Another workspace in the Machine's snapshot, its team authorized.
+        assert_eq!(reach(true, &core_story), Ok(()));
+        assert_eq!(*asked.borrow(), [core_team.clone()]);
+        // The cross-team case: in the snapshot, its team not authorized. The
+        // refusal is the same value as for a workspace not on the Machine.
+        assert_eq!(reach(true, &infra), refused(&infra));
+        assert_eq!(*asked.borrow(), [team_key("acme", Some("infra"))]);
+        // Not in the Machine's snapshot (another Machine's): refused unasked.
+        assert_eq!(reach(true, &elsewhere), refused(&elsewhere));
+        assert!(asked.borrow().is_empty());
+        // A workspace naming no team: refused unasked.
+        assert_eq!(reach(true, &teamless), refused(&teamless));
+        assert!(asked.borrow().is_empty());
+        // Flag off: today's rule, every other workspace refused, none asked.
+        for target in [&core_story, &infra, &elsewhere, &teamless] {
+            assert_eq!(reach(false, target), refused(target));
+            assert!(asked.borrow().is_empty());
+        }
+        // A scope reaches only the target it was authorized for.
+        let scope = runtime.block_on(remote_scope(
+            core.clone(),
+            Some(&core_story),
+            true,
+            &on_machine,
+            |_: &str| async { Ok(()) },
         ));
-        assert!(within_remote_workspace(None, &infra).is_ok());
+        assert_eq!(within_remote_workspace(Some(&scope), &core), Ok(()));
+        assert_eq!(
+            within_remote_workspace(Some(&scope), &infra),
+            refused(&infra)
+        );
+        // A verb with no target reaches only its own workspace.
+        let scope = runtime.block_on(remote_scope(
+            core.clone(),
+            None,
+            true,
+            &on_machine,
+            |_: &str| async { Ok(()) },
+        ));
+        assert_eq!(
+            within_remote_workspace(Some(&scope), &core_story),
+            refused(&core_story)
+        );
+        // This Mac's tabs are not limited, flag on or off.
+        assert_eq!(within_remote_workspace(None, &infra), Ok(()));
+        assert_eq!(within_remote_workspace(None, &elsewhere), Ok(()));
     }
 
     /// A terminal moved into a tile is placed in its own workspace's background by
