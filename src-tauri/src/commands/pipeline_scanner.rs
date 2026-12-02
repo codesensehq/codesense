@@ -32,11 +32,12 @@ use tauri::Manager;
 
 mod build;
 mod inherited;
+mod partial;
 mod scan_cache;
 mod walk;
-#[cfg(test)]
-mod walk_oracle;
 
+use partial::ScanBudget;
+pub use partial::ScanProgress;
 use scan_cache::{EntryParse, MainParse, ScanParse};
 
 // ----- Normalization ---------------------------------------------------------
@@ -216,6 +217,10 @@ pub struct MainDoc {
     /// subject; its directory is still an `epic`-kind subject independently.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_id: Option<String>,
+    /// Listed but not read yet: a tree sent while a streaming scan runs, or
+    /// the final tree of one that stopped. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 /// PTS-2 follow-up: companion to `StoryRef` for markdown/HTML files that
@@ -261,6 +266,10 @@ pub struct DocRef {
     /// it brings that parent's version back into view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overrides_team: Option<String>,
+    /// Listed but not read yet: a tree sent while a streaming scan runs, or
+    /// the final tree of one that stopped. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -280,6 +289,12 @@ pub struct DerivedPipelineTree {
     pub order: Option<EpicPipelineSpec>,
     pub order_error: Option<String>,
     pub main_doc: Option<MainDoc>,
+    /// Found but not listed yet, so empty. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+    /// On the root of a streaming scan's trees only: how far it got.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ScanProgress>,
 }
 
 // Natural sort comparator lives in `codesense_fs_core::natural_sort` so the file
@@ -403,7 +418,7 @@ pub(crate) fn open_tags_map(
 /// the already-loaded org config (no per-file lockfile walk — locked decision
 /// #5). Threaded into the walk; `build_story_ref` / the doc builder validate
 /// each doc's constrained fields against it via the shared predicate.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct MetadataValidityConfig {
     /// The active team's **configured** `owner/repo` slugs (the validity bar).
     /// Empty ⇒ "unknown" ⇒ source_repo membership badging disabled (syntactic
@@ -852,6 +867,7 @@ fn route_file_entry(
             subject_id: fields.subject_id.clone(),
             source_team: None,
             overrides_team: None,
+            pending: false,
         });
     }
 }
@@ -1117,7 +1133,15 @@ const MAX_LOGGED_MISSES: usize = 20;
 struct ScanStats {
     caller: crate::context_repo::caller_scope::CallerScope,
     view: Option<std::sync::Arc<crate::context_repo::inheritance::TeamView>>,
-    deadline: Option<std::time::Instant>,
+    /// The clock the scan runs against, and whether a read failure fails it.
+    budget: ScanBudget,
+    /// A streaming scan ran out of time: what it has is its final tree.
+    stopped: std::cell::Cell<bool>,
+    /// A streaming scan's own tree: the dirs it listed and how far it got,
+    /// for the partials the overlay sends.
+    own: std::cell::Cell<Option<(u32, ScanProgress)>>,
+    /// The inherited files the overlay has taken.
+    overlay_reads: std::cell::Cell<usize>,
     read_failure: std::cell::RefCell<Option<String>>,
     cache_misses: std::cell::Cell<usize>,
     /// SW-FX-9: count of stale cache hits — entries whose backing file is
@@ -1177,7 +1201,10 @@ impl ScanStats {
         Self {
             view: None,
             caller: Default::default(),
-            deadline: None,
+            budget: ScanBudget::Unbounded,
+            stopped: std::cell::Cell::new(false),
+            own: std::cell::Cell::new(None),
+            overlay_reads: std::cell::Cell::new(0),
             read_failure: std::cell::RefCell::new(None),
             cache_misses: std::cell::Cell::new(0),
             cache_stale: std::cell::Cell::new(0),
@@ -1191,6 +1218,63 @@ impl ScanStats {
             scan: None,
         }
     }
+    /// Whether the scan stops here, with `listing` and `slots` what it has:
+    /// its budget ran out. A streaming scan first sends a partial when one is
+    /// due, and once out of time stays stopped.
+    fn cut_here(&self, listing: &walk::DirListing, slots: &[walk::Resolved<'_>]) -> bool {
+        if self.stopped.get() {
+            return true;
+        }
+        self.send_partial(listing, slots);
+        if !self.expired() {
+            return false;
+        }
+        self.stopped.set(self.budget.stops());
+        true
+    }
+
+    /// Send a streaming scan's partial tree of `listing` and `slots`, when
+    /// one is due. Building it reads nothing.
+    fn send_partial(&self, listing: &walk::DirListing, slots: &[walk::Resolved<'_>]) {
+        let ScanBudget::Stream { partials, .. } = &self.budget else {
+            return;
+        };
+        let now = partial::partial_now();
+        let key = (listing.listed, self.hits() + self.inline(), 0);
+        partials.borrow_mut().offer_partial(now, key, |meta_cfg| {
+            let mut tree = build::build(listing, slots, meta_cfg, None);
+            tree.progress = Some(build::progress(listing, slots, false));
+            Result::ok(serde_json::to_string(&tree))
+        });
+    }
+
+    /// Send a streaming scan's partial of `tree`, its own tree with the
+    /// parent layers merged so far, after the overlay takes a file, when one
+    /// is due. A stopped scan sends none: its final tree is next.
+    fn send_overlay_partial(&self, tree: &DerivedPipelineTree) {
+        let ScanBudget::Stream { partials, .. } = &self.budget else {
+            return;
+        };
+        let reads = self.overlay_reads.get() + 1;
+        self.overlay_reads.set(reads);
+        let Some((listed, own)) = self.own.get() else {
+            return;
+        };
+        if self.stopped.get() {
+            return;
+        }
+        let now = partial::partial_now();
+        let key = (listed, self.hits() + self.inline(), reads);
+        partials.borrow_mut().offer_partial(now, key, |_| {
+            let mut shown = DerivedPipelineTree::clone(tree);
+            shown.progress = Some(ScanProgress {
+                files_seen: own.files_seen + build::inherited_rows(tree),
+                ..own
+            });
+            Result::ok(serde_json::to_string(&shown))
+        });
+    }
+
     fn expired(&self) -> bool {
         #[cfg(test)]
         if scan_cache::seams::read_budget_spent(self.inline())
@@ -1198,8 +1282,7 @@ impl ScanStats {
         {
             return true;
         }
-        self.deadline
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        self.budget.out_of_time()
     }
 
     /// The parse of a md/html file the frontmatter cache didn't serve fresh:
@@ -1368,7 +1451,22 @@ fn scan_dir(
     let mut listing = walk::DirListing::new(dir_absolute, dir_path_rel, main_doc);
     walk::walk(&mut listing, stats);
     let slots = walk::resolve(&listing, summary_headings, cache, stats);
-    build::build(&listing, &slots, meta_cfg, stats)
+    let mut tree = build::build(&listing, &slots, meta_cfg, Some(stats));
+    if stats.budget.stops() {
+        let stopped = stats.stopped.get();
+        let shown = build::progress(&listing, &slots, stopped);
+        stats.own.set(Some((listing.listed, shown)));
+        if stopped {
+            // A stopped scan is final: the dirs `resolve` didn't reach still
+            // fail it.
+            let mut read_failure = stats.read_failure.borrow_mut();
+            if read_failure.is_none() {
+                *read_failure = listing.dirs.iter().find_map(|dir| dir.walk_failure.clone());
+            }
+            tree.progress = Some(shown);
+        }
+    }
+    tree
 }
 
 /// Compute `{teamContentPath}/{pipeline_root}`, returning an error if the
@@ -1495,7 +1593,7 @@ pub(crate) fn scan_pipeline_tree_with_index_gaps(
         summary_headings,
         cache,
         meta_cfg,
-        None,
+        ScanBudget::Unbounded,
     )
 }
 
@@ -1508,7 +1606,7 @@ fn scan_pipeline_tree_with_deadline(
     summary_headings: &[String],
     cache: Option<&crate::install::frontmatter_cache::FrontmatterCache>,
     meta_cfg: &MetadataValidityConfig,
-    deadline: Option<std::time::Instant>,
+    budget: ScanBudget,
 ) -> Result<(DerivedPipelineTree, Vec<PathBuf>), String> {
     scan_pipeline_tree_with_deadline_for(
         team_content_path,
@@ -1518,7 +1616,7 @@ fn scan_pipeline_tree_with_deadline(
         summary_headings,
         cache,
         meta_cfg,
-        deadline,
+        budget,
         &Default::default(),
         None,
         None,
@@ -1538,7 +1636,7 @@ pub(crate) fn scan_pipeline_tree_for(
         &default_summary_headings(),
         cache,
         &MetadataValidityConfig::default(),
-        None,
+        ScanBudget::Unbounded,
         caller,
         None,
         None,
@@ -1605,11 +1703,16 @@ pub struct ScanCounts {
     pub hits: usize,
     pub inline: usize,
     pub stale: usize,
+    /// The partial trees the scan sent.
+    pub partials: usize,
+    /// How long after its start the scan sent its first partial.
+    pub first_partial_us: Option<u64>,
 }
 
-/// A whole-root scan of `root` for the bench harness and the scale tests: no
-/// deadline, `index` as the frontmatter cache and `cache` as the scan cache,
-/// with the scan's counts. Not in a default build.
+/// A whole-root scan of `root` for the bench harness and the scale tests: a
+/// streaming scan, as the nav's will be, whose partials go nowhere, with
+/// `index` as the frontmatter cache and `cache` as the scan cache, and the
+/// scan's counts. Not in a default build.
 #[cfg(any(test, feature = "bench-support"))]
 pub fn scan_for_bench(
     root: &Path,
@@ -1617,6 +1720,8 @@ pub fn scan_for_bench(
     cache: &BenchScanCache,
 ) -> Result<(DerivedPipelineTree, ScanCounts), String> {
     scan_cache::last_counts::take();
+    scan_cache::last_counts::take_partials();
+    let sink: partial::Sink = Box::new(|_| Ok(()));
     let (tree, _) = scan_pipeline_tree_with_deadline_for(
         root,
         "",
@@ -1625,21 +1730,35 @@ pub fn scan_for_bench(
         &default_summary_headings(),
         Some(index),
         &MetadataValidityConfig::default(),
-        None,
+        ScanBudget::for_command(Some(sink), std::time::Instant::now()),
         &crate::context_repo::caller_scope::CallerScope::Human,
         Some(&cache.0),
         None,
     )?;
     let (hits, inline, stale) =
         scan_cache::last_counts::take().ok_or("the scan recorded no counts")?;
+    let (partials, first_partial) =
+        scan_cache::last_counts::take_partials().ok_or("the scan recorded no partials")?;
+    let first_partial_us = Option::map(first_partial, |at| {
+        u64::try_from(std::time::Duration::as_micros(&at)).unwrap_or(u64::MAX)
+    });
     Ok((
         tree,
         ScanCounts {
             hits,
             inline,
             stale,
+            partials,
+            first_partial_us,
         },
     ))
+}
+
+/// Make a partial due at every `n`th tick of a bench scan on this thread, in
+/// place of the clock; `None` gives the clock back.
+#[cfg(test)]
+pub(crate) fn set_bench_partial_every(n: Option<usize>) {
+    scan_cache::seams::set_partial_every(n);
 }
 
 /// Work a scan runs on its tree once the walk has finished, under the walk's
@@ -1653,10 +1772,14 @@ fn scan_outcome(
     tree: DerivedPipelineTree,
     stats: &ScanStats,
 ) -> Result<DerivedPipelineTree, String> {
-    if stats.expired() {
-        return Err("Reading team context timed out; the incomplete scan was discarded".into());
+    // A streaming scan that runs out of time keeps what it has instead.
+    if !stats.budget.stops() && stats.expired() {
+        return Err(
+            "Reading team context timed out after 10 s; what was read is kept for the next try"
+                .into(),
+        );
     }
-    if stats.deadline.is_some() {
+    if stats.budget.strict() {
         if let Some(error) = stats.read_failure.borrow().as_ref() {
             return Err(error.clone());
         }
@@ -1680,7 +1803,7 @@ fn scan_pipeline_tree_with_deadline_for(
     summary_headings: &[String],
     cache: Option<&crate::install::frontmatter_cache::FrontmatterCache>,
     meta_cfg: &MetadataValidityConfig,
-    deadline: Option<std::time::Instant>,
+    budget: ScanBudget,
     caller: &crate::context_repo::caller_scope::CallerScope,
     scan_cache: Option<&scan_cache::SharedScanParseCache>,
     overlay: Option<ScanOverlay<'_>>,
@@ -1697,7 +1820,7 @@ fn scan_pipeline_tree_with_deadline_for(
     // below stay live for the in-content-but-scope-missing case (drilled
     // into a deleted subdir within a real content dir), where R-14 scope
     // recovery is expected to fix the drill.
-    if deadline.is_some() {
+    if budget.strict() {
         let metadata = fs::metadata(team_content_path).map_err(|error| {
             format!(
                 "Team content is unavailable at {}: {error}",
@@ -1723,6 +1846,8 @@ fn scan_pipeline_tree_with_deadline_for(
                 order: None,
                 order_error: None,
                 main_doc: None,
+                pending: false,
+                progress: None,
             },
             Vec::new(),
         ));
@@ -1752,10 +1877,11 @@ fn scan_pipeline_tree_with_deadline_for(
     // Only a walk of the whole root (no pipeline root, no scope) sees every
     // file, so only it records what it sees for the prune.
     let whole_root = target == team_content_path;
+    budget.arm_partials(meta_cfg);
     let stats = ScanStats {
         view,
         caller: caller.clone(),
-        deadline,
+        budget,
         scan: scan_cache.map(|cache| scan_cache::ScanSession::new(Arc::clone(cache), whole_root)),
         ..ScanStats::new()
     };
@@ -1772,7 +1898,17 @@ fn scan_pipeline_tree_with_deadline_for(
     let mut tree = scan_outcome(tree, &stats)?;
     if let Some(overlay) = overlay {
         overlay(&mut tree, &stats)?;
+        if let (true, Some((_, own))) = (stats.stopped.get(), stats.own.get()) {
+            // A stop in the overlay leaves the files it didn't reach pending.
+            tree.progress = Some(ScanProgress {
+                files_seen: own.files_seen + build::inherited_rows(&tree),
+                files_pending: build::pending_rows(&tree),
+                stopped: true,
+                ..own
+            });
+        }
     }
+    stats.budget.close_partials();
 
     let misses = stats.misses();
     if misses > 0 {
@@ -1814,7 +1950,10 @@ fn scan_pipeline_tree_with_deadline_for(
     let inline = stats.inline();
     crate::install::frontmatter_perf::note_scan(hits, inline);
     #[cfg(any(test, feature = "bench-support"))]
-    scan_cache::last_counts::record((hits, inline, stale));
+    {
+        scan_cache::last_counts::record((hits, inline, stale));
+        scan_cache::last_counts::record_partials(stats.budget.partials_sent());
+    }
     if let Some(phase) = stats.phase_totals() {
         let total = hits + inline;
         // Vacuously 1.0 for an empty scan (0 files) — the emit is a diagnostic,
@@ -1834,15 +1973,17 @@ fn scan_pipeline_tree_with_deadline_for(
             target: crate::install::frontmatter_perf::SYNC_TIMING_TARGET,
             "scan_pipeline_tree phases: walk={}us read_parse={}us build={}us \
              files={total} cache_hits={hits} inline_parses={inline} stale={} \
-             hit_ratio={hit_ratio:.3}",
+             hit_ratio={hit_ratio:.3} partials={}",
             phase.walk_us, phase.read_parse_us, phase.build_us, stale,
+            stats.budget.partials_sent().0,
         );
     }
-    // Prune only after a complete walk of the whole root: a scoped or partial
-    // walk doesn't see every file, so it would evict live entries.
+    // Prune only after a complete walk of the whole root: a scoped, partial
+    // or stopped walk doesn't see every file, so it would evict live entries.
     let complete = stats.read_failure.borrow().is_none()
         && directory_read_failure(&tree).is_none()
-        && whole_root;
+        && whole_root
+        && !stats.stopped.get();
     let index_gaps = stats.index_gaps.take();
     if let (Some(scan), true) = (stats.scan, complete) {
         scan.prune_unseen();
@@ -2078,11 +2219,12 @@ pub(crate) fn scan_pipeline_tree_and_heal_index(
         main_doc,
         summary_headings,
         meta_cfg,
+        ScanBudget::for_command(None, std::time::Instant::now()),
     )
 }
 
 /// The scan command's body against the root's scan cache, which also serves
-/// the inherited files the overlay reads.
+/// the inherited files the overlay reads, under `budget`.
 #[allow(clippy::too_many_arguments)]
 fn scan_and_heal_index(
     shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
@@ -2093,14 +2235,15 @@ fn scan_and_heal_index(
     main_doc: &str,
     summary_headings: &[String],
     meta_cfg: &MetadataValidityConfig,
+    budget: ScanBudget,
 ) -> Result<DerivedPipelineTree, String> {
     // R-14 + code-review P11: snapshot-clone at scan entry, then walk the owned
     // snapshot, so watcher commits don't queue behind the recursive walk.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = ScanBudget::deadline(&budget);
     let snapshot = shared.map(crate::install::frontmatter_cache::FrontmatterCache::snapshot);
     let mut overlay = |tree: &mut DerivedPipelineTree, stats: &ScanStats| {
-        inherited::overlay_inherited_teams(tree, team_content_path, pipeline_root, |path| {
-            if std::time::Instant::now() >= deadline {
+        let read_doc = |path: &Path| {
+            if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                 return Err("Reading team context timed out during inherited resolution".into());
             }
             let name = path
@@ -2108,7 +2251,16 @@ fn scan_and_heal_index(
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            if is_supporting_doc(&name) {
+            let supporting = is_supporting_doc(&name);
+            // Past a streaming scan's stop, the files left stay pending,
+            // unread.
+            let stopped = !supporting
+                && ScanBudget::stops(&stats.budget)
+                && (std::cell::Cell::get(&stats.stopped) || ScanStats::expired(stats));
+            if stopped {
+                std::cell::Cell::set(&stats.stopped, true);
+            }
+            if supporting || stopped {
                 return Ok(DocRef {
                     file_name: name,
                     file_path: path.to_string_lossy().into_owned(),
@@ -2117,6 +2269,7 @@ fn scan_and_heal_index(
                     subject_id: None,
                     source_team: None,
                     overrides_team: None,
+                    pending: stopped,
                 });
             }
             let stamp = fs::metadata(path)
@@ -2146,8 +2299,16 @@ fn scan_and_heal_index(
                 subject_id: fields.subject_id.clone(),
                 source_team: None,
                 overrides_team: None,
+                pending: false,
             })
-        })
+        };
+        inherited::overlay_inherited_teams(
+            tree,
+            team_content_path,
+            pipeline_root,
+            read_doc,
+            |tree| ScanStats::send_overlay_partial(stats, tree),
+        )
     };
     let (tree, index_gaps) = scan_pipeline_tree_with_deadline_for(
         team_content_path,
@@ -2157,26 +2318,30 @@ fn scan_and_heal_index(
         summary_headings,
         snapshot.as_deref(),
         meta_cfg,
-        Some(deadline),
+        budget,
         &Default::default(),
         scan_cache,
         Some(&mut overlay),
     )?;
     drop(snapshot);
-    if std::time::Instant::now() >= deadline {
+    let past_deadline = || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
+    if past_deadline() {
         return Err("Reading team context timed out during inherited resolution".into());
     }
     if let (Some(shared), false) = (shared, index_gaps.is_empty()) {
         if !crate::install::frontmatter_cache::FrontmatterCache::reindex_scan_gaps_with_deadline(
             shared,
             &index_gaps,
-            deadline,
+            partial::reindex_until(deadline, std::time::Instant::now()),
         ) {
-            return Err("Reading team context timed out during index refresh".into());
+            // The tree is whole either way, and the next scan finds the same
+            // gaps.
+            warn!(
+                target: "pipeline_scanner",
+                "scan_pipeline_tree: the index refresh ran out of time with {} gaps; the next scan heals them",
+                Vec::len(&index_gaps)
+            );
         }
-    }
-    if std::time::Instant::now() >= deadline {
-        return Err("Reading team context timed out during index refresh".into());
     }
     Ok(tree)
 }
@@ -2185,6 +2350,7 @@ fn scan_and_heal_index(
 #[allow(clippy::too_many_arguments)]
 pub async fn scan_pipeline_tree(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     team_content_path: String,
     pipeline_root: String,
     scope_path: String,
@@ -2203,8 +2369,19 @@ pub async fn scan_pipeline_tree(
     // membership badges.
     configured_source_repos: Option<Vec<String>>,
     valid_teams: Option<Vec<String>>,
+    // A channel for partial trees while the scan runs. With one, the scan
+    // streams and stops at its hard limit with what it has; without, it has
+    // 10 s to finish.
+    partial: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<DerivedPipelineTree, String> {
     let headings = effective_headings(summary_headings.unwrap_or_default());
+    // One channel for the whole scan: its messages carry rising indexes, and
+    // dropping it after the final tree tells the caller no partial follows.
+    let channel = Option::map(partial, |id| {
+        tauri::ipc::JavaScriptChannelId::channel_on::<_, tauri::ipc::InvokeResponseBody>(
+            &id, webview,
+        )
+    });
     let meta_cfg = MetadataValidityConfig {
         configured_repos: configured_source_repos.unwrap_or_default(),
         valid_teams: valid_teams.unwrap_or_default(),
@@ -2232,6 +2409,10 @@ pub async fn scan_pipeline_tree(
         let persist = crate::commands::paths::codesense_home_dir().map(|home| {
             scan_cache::persist::Persist::new(crate::commands::paths::scan_cache_dir(&home))
         });
+        let budget = ScanBudget::for_command(
+            Option::map(channel, channel_sink),
+            std::time::Instant::now(),
+        );
         let (tree, _writer) = scan_with_persisted_cache(
             persist.as_ref(),
             shared.as_ref(),
@@ -2241,10 +2422,20 @@ pub async fn scan_pipeline_tree(
             &main_doc,
             &headings,
             &meta_cfg,
+            budget,
         );
         tree
     })
     .await
+}
+
+/// A streaming scan's sink: each partial tree goes to the caller's channel
+/// as JSON.
+fn channel_sink(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> partial::Sink {
+    Box::new(move |json| {
+        tauri::ipc::Channel::send(&channel, tauri::ipc::InvokeResponseBody::Json(json))
+            .map_err(|error| ToString::to_string(&error))
+    })
 }
 
 /// The scan behind [`scan_pipeline_tree`], on `repo`'s scan cache: loaded
@@ -2261,6 +2452,7 @@ fn scan_with_persisted_cache(
     main_doc: &str,
     headings: &[String],
     meta_cfg: &MetadataValidityConfig,
+    budget: ScanBudget,
 ) -> (
     Result<DerivedPipelineTree, String>,
     Option<std::thread::JoinHandle<()>>,
@@ -2275,6 +2467,7 @@ fn scan_with_persisted_cache(
         main_doc,
         headings,
         meta_cfg,
+        budget,
     );
     let writer = persist.and_then(|persist| scan_cache::persist::after_scan(repo, persist));
     (tree, writer)
@@ -3194,15 +3387,18 @@ mod tests {
         assert_eq!(uncached_entry.status.as_deref(), Some("review"));
     }
 
-    /// SW-LN-B50 (AC-1): a story the index skipped (read before its frontmatter
-    /// landed) is reported by the next scan as an index gap, and re-indexing the
-    /// gaps makes it resolvable by id with no further change to the file. A story
-    /// with no `source_repo` (which the index never keys) is not a gap.
-    #[test]
-    fn scan_reports_index_gaps_and_reindex_makes_them_resolvable() {
+    /// A team's content with one index gap: `TR-1`, which the index first
+    /// read mid-write with no frontmatter. Returns the content dir, the
+    /// index and the gap.
+    fn index_gap_fixture(
+        root: &Path,
+    ) -> (
+        PathBuf,
+        crate::install::frontmatter_cache::SharedFrontmatterCache,
+        PathBuf,
+    ) {
         use crate::install::frontmatter_cache::FrontmatterCache;
 
-        let (_td, root) = fix_repo();
         let content = root.join("general").join("content");
         let epic = content.join("two-repo-epic");
         fs::create_dir_all(&epic).unwrap();
@@ -3222,7 +3418,19 @@ mod tests {
             "---\ntype: story\nstory_id: TR-9\nstatus: ready\n---\n# TR-9\n",
         )
         .unwrap();
+        (content, shared, tr1)
+    }
 
+    /// SW-LN-B50 (AC-1): a story the index skipped (read before its frontmatter
+    /// landed) is reported by the next scan as an index gap, and re-indexing the
+    /// gaps makes it resolvable by id with no further change to the file. A story
+    /// with no `source_repo` (which the index never keys) is not a gap.
+    #[test]
+    fn scan_reports_index_gaps_and_reindex_makes_them_resolvable() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+
+        let (_td, root) = fix_repo();
+        let (content, shared, tr1) = index_gap_fixture(&root);
         let snap = FrontmatterCache::snapshot(&shared);
         assert!(
             crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1").is_err(),
@@ -3256,6 +3464,85 @@ mod tests {
         let resolved = crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1")
             .expect("TR-1 resolves after the scan heals the index");
         assert_eq!(resolved.team, "general");
+    }
+
+    #[test]
+    fn a_reindex_timeout_is_logged_not_failed() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+        let resolves = |shared: &crate::install::frontmatter_cache::SharedFrontmatterCache| {
+            let snap = FrontmatterCache::snapshot(shared);
+            crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1").is_ok()
+        };
+        for stream in [false, true] {
+            let (_td, root) = fix_repo();
+            let (content, shared, _) = index_gap_fixture(&root);
+            let sink = stream.then(|| Box::new(|_| Ok(())) as partial::Sink);
+            scan_cache::seams::set_reindex_window(Some(std::time::Duration::ZERO));
+            let result = scan_and_heal_index(
+                Some(&shared),
+                None,
+                &content,
+                "",
+                "",
+                "",
+                &default_summary_headings(),
+                &MetadataValidityConfig::default(),
+                ScanBudget::for_command(sink, std::time::Instant::now()),
+            );
+            scan_cache::seams::set_reindex_window(None);
+            let tree = result.expect("a refresh out of time doesn't fail the scan");
+            assert!(tree.progress.is_none(), "stream={stream}: a complete tree");
+            assert!(!resolves(&shared), "stream={stream}: the refresh ran out");
+
+            scan_pipeline_tree_and_heal_index(
+                Some(&shared),
+                &content,
+                "",
+                "",
+                "",
+                &default_summary_headings(),
+                &MetadataValidityConfig::default(),
+            )
+            .expect("scan");
+            assert!(resolves(&shared), "stream={stream}: the next scan heals it");
+        }
+    }
+
+    #[test]
+    fn a_stream_stop_on_the_clock_heals_its_gaps() {
+        use crate::install::frontmatter_cache::FrontmatterCache;
+        use std::time::{Duration, Instant};
+
+        let (_td, root) = fix_repo();
+        let (content, shared, _) = index_gap_fixture(&root);
+        // The stop passes during the first read, `TR-1`'s: the scan stops
+        // having found its gap, and the refresh starts past the stop.
+        let start = Instant::now()
+            .checked_sub(partial::SCAN_HARD_LIMIT - Duration::from_millis(500))
+            .expect("the clock goes back that far");
+        let stop = start + partial::SCAN_HARD_LIMIT;
+        scan_cache::seams::set_before_restat(Some(Box::new(move |_| {
+            while Instant::now() < stop {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })));
+        let result = scan_and_heal_index(
+            Some(&shared),
+            None,
+            &content,
+            "",
+            "",
+            "",
+            &default_summary_headings(),
+            &MetadataValidityConfig::default(),
+            ScanBudget::for_command(Some(Box::new(|_| Ok(()))), start),
+        );
+        scan_cache::seams::set_before_restat(None);
+        let tree = result.unwrap();
+        assert!(tree.progress.unwrap().stopped);
+        let snap = FrontmatterCache::snapshot(&shared);
+        crate::commands::dashboard_launch::resolve_story_path_in(&snap, "TR-1")
+            .expect("the stopped scan healed the gap it found");
     }
 
     // ----- SW-FX-9: disk-truth freshness gate ----------------------------
@@ -6827,7 +7114,7 @@ mod navigation_scan_tests {
         );
     }
     #[test]
-    fn navigation_deadline_discards_incomplete_traversal() {
+    fn a_timed_out_scan_says_what_was_read_is_kept() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("notes.md"), "# Notes").unwrap();
         let result = scan_pipeline_tree_with_deadline(
@@ -6838,9 +7125,11 @@ mod navigation_scan_tests {
             &default_summary_headings(),
             None,
             &MetadataValidityConfig::default(),
-            Some(std::time::Instant::now()),
+            ScanBudget::Deadline(std::time::Instant::now()),
         );
-        assert!(result.unwrap_err().contains("timed out"));
+        let error = result.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        assert!(error.contains("what was read is kept"), "{error}");
     }
 
     #[cfg(unix)]
@@ -6885,6 +7174,61 @@ mod navigation_scan_tests {
             &default_summary_headings(),
             &MetadataValidityConfig::default(),
         );
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read directory"));
+    }
+
+    /// A streaming scan of `content` with a sink that takes every partial.
+    fn stream_twin(content: &Path) -> Result<DerivedPipelineTree, String> {
+        scan_and_heal_index(
+            None,
+            None,
+            content,
+            "",
+            "",
+            "",
+            &default_summary_headings(),
+            &MetadataValidityConfig::default(),
+            ScanBudget::for_command(Some(Box::new(|_| Ok(()))), std::time::Instant::now()),
+        )
+    }
+
+    #[test]
+    fn stream_twin_missing_context_is_unavailable_not_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let result = stream_twin(&temp.path().join("missing-content"));
+        assert!(
+            result.is_err(),
+            "missing content must not masquerade as an empty team"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_unreadable_pipeline_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let file = temp.path().join("story.md");
+        fs::write(
+            &file,
+            "---\ntype: story\nstatus: ready-for-dev\n---\n# Story",
+        )
+        .unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o0)).unwrap();
+        let result = stream_twin(temp.path());
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(result.unwrap_err().contains("Failed to read content file"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_subtree_read_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir().unwrap();
+        let locked = temp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
+        let result = stream_twin(temp.path());
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.unwrap_err().contains("Failed to read directory"));
     }

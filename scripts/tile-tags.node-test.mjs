@@ -7,9 +7,15 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { tileTagErrors } from "./tile-tags.mjs";
+import { rendererFixtureErrors, tileTagErrors } from "./tile-tags.mjs";
 
 const script = fileURLToPath(new URL("./tile-tags.mjs", import.meta.url));
+
+// The listed spec file on disk, which draws no terminal, so only the tags and engines count.
+const specRoot = fs.mkdtempSync(path.join(os.tmpdir(), "tile-tags-specs-"));
+test.after(() => fs.rmSync(specRoot, { recursive: true, force: true }));
+fs.mkdirSync(path.join(specRoot, "tiles"));
+fs.writeFileSync(path.join(specRoot, "tiles/a.spec.ts"), 'test("mounts @p0", () => {});\n');
 
 // The shape `playwright test --list --reporter=json` prints: one suite per file, describe blocks
 // as nested suites, and each spec once per project it runs in.
@@ -19,7 +25,7 @@ const spec = (title, tags, project) => ({
   tests: [{ projectName: project, status: "skipped" }],
 });
 const report = (specs, suites = []) => ({
-  config: {},
+  config: { rootDir: specRoot },
   suites: [{ title: "tiles/a.spec.ts", file: "tiles/a.spec.ts", specs, suites }],
   errors: [],
 });
@@ -85,6 +91,41 @@ test("a spec in a project other than the tile engines fails", () => {
 test("a list error (a spec that fails to load) fails", () => {
   const listed = { config: {}, suites: [], errors: [{ message: "SyntaxError: boom" }] };
   assert.match(tileTagErrors(listed)[0], /could not list the tile specs: SyntaxError: boom/);
+});
+
+test("a spec file that draws a terminal must import the shared renderer fixture", () => {
+  const listed = report(both("mounts @p0", ["p0"]));
+  const check = (source) => rendererFixtureErrors(listed, () => source);
+  // It adopts the fixture: by .xterm, by openTerminalInTile, by a demo-shell leaf, and with
+  // either quote.
+  for (const source of [
+    'import { expect, test } from "./fixtures/terminal-renderer";\npage.locator(".xterm");\n',
+    "import { test } from './fixtures/terminal-renderer';\nopenTerminalInTile(key);\n",
+    'import {\n  domRendererHost,\n  test,\n} from "./fixtures/terminal-renderer";\nconst SHELL = "demo-shell";\n',
+  ])
+    assert.deepEqual(check(source), [], source);
+  // It draws a terminal on its own test, even one that takes the fixture's helpers: one error
+  // naming the file and the fixture.
+  for (const source of [
+    'import { expect, test } from "../../support/quarantine-playwright";\npage.locator(".xterm");\n',
+    'import { test } from "@playwright/test";\nawait openTerminalInTile(key);\n',
+    'import { test } from "@playwright/test";\nconst root = leaf("demo-shell");\n',
+    'import { domRendererHost } from "./fixtures/terminal-renderer";\nimport { test } from "@playwright/test";\npage.locator(".xterm");\n',
+  ]) {
+    const errors = check(source);
+    assert.equal(errors.length, 1, source);
+    assert.match(
+      errors[0],
+      /^tiles\/a\.spec\.ts: draws a terminal .* does not import test from \.\/fixtures\/terminal-renderer/,
+    );
+  }
+  // It draws no terminal: its own test is fine.
+  assert.deepEqual(check('import { test } from "@playwright/test";\npage.locator(".tile");\n'), []);
+  // The default reader reads the listed file under the report's test dir, and a file it can't
+  // read is an error, not a pass.
+  assert.deepEqual(rendererFixtureErrors(listed), []);
+  const missing = { ...listed, config: { rootDir: path.join(specRoot, "absent") } };
+  assert.match(tileTagErrors(missing)[0], /^tiles\/a\.spec\.ts: could not read it: /);
 });
 
 test("the CLI reads the report file and exits 1 with each error", (t) => {

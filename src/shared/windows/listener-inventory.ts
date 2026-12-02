@@ -106,6 +106,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/viewer/hooks/use-role-holdings.ts", event: "AGENT_STATE_CHANGED_EVENT", scope: "every-window", why: "re-reads role holdings" },
   { file: "features/viewer/hooks/use-session-cwd-revision.ts", event: "pty-osc7", scope: "owning-window", why: "a terminal session's cwd" },
   { file: "features/viewer/hooks/use-session-prompt.ts", event: "pty-osc133", scope: "owning-window", why: "a terminal session's prompt marks" },
+  { file: "features/viewer/hooks/use-session-prompt.ts", event: "SESSION_GIT_MOVED_EVENT", scope: "every-window", why: "names its sessions; each window reads the captions it shows" },
   { file: "features/viewer/hooks/use-team-landing-page.ts", event: "CONTEXT_FILE_CHANGE_EVENT", scope: "main-only", why: "Rust routes every change to main, which refreshes for the app" },
   { file: "features/viewer/hooks/use-team-landing-page.ts", event: "ORG_REGISTRY_CHANGED_EVENT", scope: "every-window", why: "keeps this window's landing pages current" },
   { file: "features/viewer/hooks/use-worktree-roster-listener.ts", event: "WORKTREE_CHANGED_EVENT", scope: "every-window", why: "re-reads the worktree roster" },

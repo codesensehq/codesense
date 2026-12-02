@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "@playwright/test";
-
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
+import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 /**

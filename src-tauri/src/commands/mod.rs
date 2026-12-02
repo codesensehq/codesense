@@ -50,6 +50,7 @@ pub mod frontmatter_fields;
 pub mod frontmatter_validation;
 pub mod git;
 pub mod git_sync;
+pub mod session_git_watch;
 pub mod session_text;
 pub mod raster_bytes;
 pub mod host_connection;
