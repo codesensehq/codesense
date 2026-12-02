@@ -365,16 +365,24 @@ fn writable_attachment_client_preserves_readers_and_refuses_competing_input() {
         .subscribe(&session, &ViewportId::new("read-only"))
         .unwrap();
     reader.unsubscribe(subscription.stream_id).unwrap();
-    assert!(reader.write(&session, b"forbidden").is_err());
     assert!(reader
-        .submit_shell_line(&session, "forbidden", 0, 1)
+        .write(&session, b"forbidden", InputOrigin::Person)
         .is_err());
-    owner.write(&session, b"allowed\n").unwrap();
+    assert!(reader
+        .submit_shell_line(&session, "forbidden", 0, 1, InputOrigin::Agent)
+        .is_err());
+    owner
+        .write(&session, b"allowed\n", InputOrigin::Person)
+        .unwrap();
     owner.release_writable(&session).unwrap();
-    assert!(reader.write(&session, b"unclaimed").is_err());
+    assert!(reader
+        .write(&session, b"unclaimed", InputOrigin::Person)
+        .is_err());
     reader.claim_writable(&session).unwrap();
     assert!(owner.release_writable(&session).is_err());
-    reader.write(&session, b"new owner\n").unwrap();
+    reader
+        .write(&session, b"new owner\n", InputOrigin::Person)
+        .unwrap();
     assert_eq!(reader.has_session(&session), Ok(true));
     reader.kill(&session).unwrap();
 }
@@ -1631,7 +1639,9 @@ fn an_oversized_request_fails_alone_and_keeps_the_connection() {
     )
     .unwrap();
     let huge = "x".repeat(codesense_host_proto::frame::MAX_FRAME_BYTES);
-    let error = client.write(&sid("any"), huge.as_bytes()).unwrap_err();
+    let error = client
+        .write(&sid("any"), huge.as_bytes(), InputOrigin::Person)
+        .unwrap_err();
     assert!(error.0.starts_with("send to the session server"), "{error}");
     assert!(client.is_alive());
     assert_eq!(
@@ -1660,7 +1670,9 @@ fn session_verbs_reach_the_hosted_runtime() {
     client
         .resize(&ViewerId::new("test"), &sid("io-1"), 132, 50)
         .unwrap();
-    client.write(&sid("io-1"), b"ping\r").unwrap();
+    client
+        .write(&sid("io-1"), b"ping\r", InputOrigin::Person)
+        .unwrap();
     assert!(wait_until(|| events.output("io-1").contains("GOT=ping")));
     assert!(events.output("io-1").contains("50 132"));
     assert!(
@@ -1669,7 +1681,7 @@ fn session_verbs_reach_the_hosted_runtime() {
     );
 
     assert_eq!(
-        client.write(&sid("gone"), b"x"),
+        client.write(&sid("gone"), b"x", InputOrigin::Person),
         Err(PortUnavailable(
             "write_pty: session not found: gone".to_string()
         )),
@@ -1776,7 +1788,11 @@ pub(crate) fn remote_tab_runs(
         )
         .unwrap();
     client
-        .write(&session, format!("{command}\r").as_bytes())
+        .write(
+            &session,
+            format!("{command}\r").as_bytes(),
+            InputOrigin::Person,
+        )
         .unwrap();
     assert!(
         wait_until(|| events.output(id).contains(marker)),
@@ -1863,10 +1879,16 @@ fn connector_contract(
     // a fresh local shell may not have yet). The stream's continuity from `seq`
     // is checked by the watermark walk below.
     client
-        .write(&session, format!("{setup}\r").as_bytes())
+        .write(
+            &session,
+            format!("{setup}\r").as_bytes(),
+            InputOrigin::Person,
+        )
         .unwrap();
     assert!(wait_until(|| events.output(id).contains("READY")));
-    client.write(&session, "héllo☃\r".as_bytes()).unwrap();
+    client
+        .write(&session, "héllo☃\r".as_bytes(), InputOrigin::Person)
+        .unwrap();
     let stream = subscription.stream_id;
     let joined = || {
         streamed(&events, stream)
@@ -1980,7 +2002,9 @@ fn a_sidecar_session_attaches_without_gap_or_duplicate() {
     assert!(sub.snapshot.vt.contains("BEFORE"), "{:?}", sub.snapshot);
     assert_eq!(sub.snapshot.seq, sub.snapshot.vt.len() as u64);
 
-    client.write(&id, "\u{e9}\u{2603}\r".as_bytes()).unwrap();
+    client
+        .write(&id, "\u{e9}\u{2603}\r".as_bytes(), InputOrigin::Person)
+        .unwrap();
     let stream = sub.stream_id;
     let joined = || -> String {
         streamed(&events, stream)
@@ -2005,7 +2029,7 @@ fn a_sidecar_session_attaches_without_gap_or_duplicate() {
 
     assert_eq!(client.unsubscribe(stream), Ok(true));
     assert_eq!(client.unsubscribe(stream), Ok(false), "already detached");
-    client.write(&id, b"two\r").unwrap();
+    client.write(&id, b"two\r", InputOrigin::Person).unwrap();
     assert!(wait_until(|| events.output("att-1").contains("LATE=two")));
     assert!(
         !joined().contains("LATE"),
@@ -2041,7 +2065,7 @@ fn a_viewport_reattaches_without_gap_after_a_reconnect() {
     let second = state.reconnected(root.path()).expect("reconnected");
     let again = second.subscribe(&id, &viewport).unwrap();
     assert!(again.snapshot.vt.contains("BEFORE"));
-    second.write(&id, b"x\r").unwrap();
+    second.write(&id, b"x\r", InputOrigin::Person).unwrap();
     let joined = || -> String {
         streamed(&events, again.stream_id)
             .into_iter()
@@ -2071,7 +2095,13 @@ fn the_submit_protocols_reach_the_hosted_session() {
     );
     assert_eq!(
         client
-            .submit_shell_line(&sid("submit-1"), "shell-line", 100, 5000)
+            .submit_shell_line(
+                &sid("submit-1"),
+                "shell-line",
+                100,
+                5000,
+                InputOrigin::Agent
+            )
             .map(|outcome| outcome.submitted),
         Ok(true),
         "the settled prompt takes the line"
@@ -2080,13 +2110,21 @@ fn the_submit_protocols_reach_the_hosted_session() {
         .output("submit-1")
         .contains("GOT=shell-line")));
     assert!(client
-        .submit_line(&sid("submit-1"), "agent-line", 100, 100, 5000, 1)
+        .submit_line(
+            &sid("submit-1"),
+            "agent-line",
+            100,
+            100,
+            5000,
+            1,
+            InputOrigin::Agent
+        )
         .is_ok());
     assert!(wait_until(|| events
         .output("submit-1")
         .contains("GOT=agent-line")));
     assert!(client
-        .submit_shell_line(&sid("gone"), "x", 100, 1000)
+        .submit_shell_line(&sid("gone"), "x", 100, 1000, InputOrigin::Agent)
         .is_err());
 }
 
@@ -4106,7 +4144,9 @@ fn an_exit_reaches_each_app_once() {
         "read line; exit 7",
         registration("ended", None, false),
     );
-    client.write(&sid("ended"), b"go\n").unwrap();
+    client
+        .write(&sid("ended"), b"go\n", InputOrigin::Person)
+        .unwrap();
     assert!(wait_until(|| exits_of(&sink, "ended").len() == 2));
     assert_eq!(
         exits_of(&sink, "ended")[1],
@@ -5027,7 +5067,9 @@ fn a_respawn_keeps_its_own_input_channel() {
         SessionServerClient::connect(sidecar.root(), events.clone(), Arc::default(), None).unwrap();
     let echo = "while read line; do printf 'GOT=%s\\n' \"$line\"; done";
     spawn(&sidecar, &client, echo, registration("same", None, false));
-    client.write(&sid("same"), b"one\r").unwrap();
+    client
+        .write(&sid("same"), b"one\r", InputOrigin::Person)
+        .unwrap();
     let old = client
         .input_channel(&sid("same"))
         .expect("the first channel");
@@ -5037,13 +5079,17 @@ fn a_respawn_keeps_its_own_input_channel() {
         None,
         "the old incarnation's channel closed before the respawn"
     );
-    client.write(&sid("same"), b"two\r").unwrap();
+    client
+        .write(&sid("same"), b"two\r", InputOrigin::Person)
+        .unwrap();
     let new = client.input_channel(&sid("same")).expect("the new channel");
     assert_ne!(new, old);
     // The old incarnation's removal is handled late: only its own channel closes.
     client.close_input(&sid("same"), Some(old));
     assert_eq!(client.input_channel(&sid("same")), Some(new));
-    client.write(&sid("same"), b"three\r").unwrap();
+    client
+        .write(&sid("same"), b"three\r", InputOrigin::Person)
+        .unwrap();
     assert!(wait_until(|| sidecar.text("same").contains("GOT=three")));
 }
 
@@ -6232,4 +6278,201 @@ fn sidecar_command_extra_env_wins_over_webkit_strip() {
     let envs = sidecar_envs(&[("WEBKIT_DISABLE_DMABUF_RENDERER", "7".to_string())]);
     let expected = ("WEBKIT_DISABLE_DMABUF_RENDERER".to_string(), Some("7".to_string()));
     assert!(envs.contains(&expected), "{envs:?}");
+}
+
+/// What a mock host saw of the client's input: the calls it was asked, and
+/// the raw input frames' bytes.
+#[derive(Debug, PartialEq, Eq)]
+enum SeenWrite {
+    Call(Request),
+    Raw(Vec<u8>),
+}
+
+/// A mock host greeting one client with `capabilities`, answering each call
+/// with `reply` and each raw input frame with `Done`, until `raw_frames` raw
+/// frames have arrived. Returns what it saw of input and activity.
+fn input_host(
+    root: &Path,
+    capabilities: Vec<Capability>,
+    raw_frames: usize,
+    reply: impl Fn(&Request) -> Result<Reply, String> + Send + 'static,
+) -> std::thread::JoinHandle<Vec<SeenWrite>> {
+    use codesense_host_proto::Kind;
+    let listener = UnixListener::bind(socket_path(root)).unwrap();
+    let mut hello = mock_hello(instance_id(root));
+    hello.capabilities.extend(capabilities);
+    std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        greet_client(&stream, &hello, 0);
+        let mut seen = Vec::new();
+        let mut raw = 0;
+        while raw < raw_frames {
+            let frame = read_frame(&mut &stream).unwrap().unwrap();
+            if frame.kind == Kind::INPUT {
+                let (rid, data) = frame.input_parts().unwrap();
+                seen.push(SeenWrite::Raw(data.to_vec()));
+                answer(&stream, rid, Ok(Reply::Done));
+                raw += 1;
+                continue;
+            }
+            let Message::Call { rid, request } = frame.decode_json::<Message>().unwrap() else {
+                panic!("expected a call");
+            };
+            let result = reply(&request);
+            if matches!(
+                request,
+                Request::WriteInput { .. }
+                    | Request::SubmitLine { .. }
+                    | Request::SubmitShellLine { .. }
+                    | Request::ActivitySnapshot
+            ) {
+                seen.push(SeenWrite::Call(request));
+            }
+            answer(&stream, rid, result);
+        }
+        seen
+    })
+}
+
+fn input_client(root: &Path) -> Arc<SessionServerClient> {
+    SessionServerClient::from_admitted_transport(
+        root,
+        handshake(root).unwrap(),
+        Arc::new(RecordingSink::default()),
+        Arc::default(),
+        None,
+    )
+    .unwrap()
+}
+
+fn refused_as_ask_open(result: Result<(), InputDeliveryError>) {
+    match result {
+        Err(InputDeliveryError::NotSent(message)) => {
+            assert!(is_ask_open(&message), "{message}")
+        }
+        other => panic!("expected an askOpen refusal, got {other:?}"),
+    }
+}
+
+/// Only the person's input rides the raw input channel, which the host reads
+/// as theirs: an agent's or an answer's goes as a call naming its origin, so
+/// it can't reach the PTY around the host's ask check. The host's refusal
+/// reaches the caller as input never sent.
+#[test]
+fn only_the_persons_input_rides_the_raw_input_channel() {
+    let root = short_root();
+    let session = sid("asking");
+    let host = input_host(
+        root.path(),
+        vec![Capability::WritableAttachment, Capability::InputOriginV1],
+        1,
+        |request| match request {
+            Request::WriteInput {
+                origin: InputOrigin::Agent,
+                ..
+            } => Err(codesense_pty_core::domain::ask_open_error()),
+            _ => Ok(Reply::Done),
+        },
+    );
+    let client = input_client(root.path());
+    refused_as_ask_open(client.write_input_typed(&session, b"1", InputOrigin::Agent));
+    client
+        .write_input_typed(&session, b"2", InputOrigin::PermissionAnswer)
+        .unwrap();
+    TerminalDomain::write(&*client, &session, b"3", InputOrigin::Agent).unwrap_err();
+    client
+        .write_input_typed(&session, b"me", InputOrigin::Person)
+        .unwrap();
+    let seen = host.join().unwrap();
+    client.sever();
+    let write = |data: &[u8], origin| {
+        SeenWrite::Call(Request::WriteInput {
+            session: session.clone(),
+            data: data.to_vec(),
+            origin,
+        })
+    };
+    assert_eq!(
+        seen,
+        vec![
+            write(b"1", InputOrigin::Agent),
+            write(b"2", InputOrigin::PermissionAnswer),
+            write(b"3", InputOrigin::Agent),
+            SeenWrite::Raw(b"me".to_vec()),
+        ]
+    );
+    assert!(lock(&client.unguarded).is_empty());
+}
+
+/// A host that predates input origins can't tell who types: the client checks
+/// an agent's input against the host's activity snapshot before sending it,
+/// says so once per session, and still writes the person's and Escape.
+#[test]
+fn an_older_host_has_an_agents_input_checked_before_it_is_sent() {
+    let root = short_root();
+    let session = sid("asking");
+    let host = input_host(
+        root.path(),
+        vec![Capability::WritableAttachment, Capability::ActivityV1],
+        2,
+        |request| match request {
+            Request::ActivitySnapshot => Ok(Reply::ActivitySnapshot {
+                snapshots: vec![codesense_host_proto::activity::Snapshot {
+                    session: "asking".into(),
+                    identity: codesense_host_proto::activity::Identity {
+                        host_boot_id: "boot".into(),
+                        session_incarnation: "1".into(),
+                        invocation_id: "i".into(),
+                    },
+                    revision: 1,
+                    turn_generation: 1,
+                    provider: codesense_host_proto::agent_cli::AgentCli::Claude,
+                    state: codesense_pty_core::activity::State::NeedsPermission,
+                    observed: true,
+                    limited: false,
+                    exit: None,
+                    asks: vec!["ask".into()],
+                    reason: None,
+                    tool_open: None,
+                    activity_age_ms: None,
+                    subagents_open: 0,
+                }],
+            }),
+            _ => Ok(Reply::Done),
+        },
+    );
+    let client = input_client(root.path());
+    refused_as_ask_open(client.write_input_typed(&session, b"1\r", InputOrigin::Agent));
+    refused_as_ask_open(
+        client
+            .submit_agent_line_typed(&session, "go", 100, 100, 1000, 0, InputOrigin::Agent)
+            .map(|_| ()),
+    );
+    client
+        .write_input_typed(&session, b"\x1b", InputOrigin::Agent)
+        .unwrap();
+    client
+        .write_input_typed(&session, b"me", InputOrigin::Person)
+        .unwrap();
+    let seen = host.join().unwrap();
+    client.sever();
+    let snapshot = || SeenWrite::Call(Request::ActivitySnapshot);
+    assert_eq!(
+        seen,
+        vec![
+            snapshot(),
+            snapshot(),
+            snapshot(),
+            SeenWrite::Raw(b"\x1b".to_vec()),
+            SeenWrite::Raw(b"me".to_vec()),
+        ]
+    );
+    assert_eq!(
+        lock(&client.unguarded).iter().collect::<Vec<_>>(),
+        vec!["asking"],
+        "logged once for its session"
+    );
 }

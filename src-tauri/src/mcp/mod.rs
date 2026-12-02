@@ -25,29 +25,30 @@ impl rmcp::schemars::JsonSchema for AnyJson {
         rmcp::schemars::json_schema!({})
     }
 }
+pub(crate) mod charge_tools;
+mod dispatch;
 pub(crate) mod feedback_tool;
 pub(crate) mod live_data_authoring;
-pub(crate) mod charge_tools;
 pub(crate) mod local_setup;
 pub(crate) mod machine_tools;
 pub(crate) mod notes_tools;
 pub(crate) mod overview;
-pub(crate) mod probe_environment;
 pub(crate) mod pane_tools;
 pub(crate) mod permission_answer;
+pub(crate) mod permission_screen;
+pub(crate) mod probe_environment;
 pub(crate) mod records_tools;
 pub(crate) mod remote_terminal;
-pub(crate) mod schema_inline;
 pub(crate) mod routine_tools;
 pub(crate) mod run_tools;
-pub(crate) mod task_tools;
+pub(crate) mod schema_inline;
 pub(crate) mod setup_tools;
+pub(crate) mod task_tools;
 pub(crate) mod team_file_edits;
 pub(crate) mod team_registry_tools;
 pub(crate) mod team_tools;
 pub(crate) mod terminal_server_tools;
 mod tool_envelope;
-mod dispatch;
 // Crate-visible so the signal-done bridge Tauri command
 // (`handler::wv_signal_done_bridge`) can be named in lib.rs `generate_handler!`.
 pub(crate) mod gif_tools;

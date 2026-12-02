@@ -284,7 +284,9 @@ fn the_session_operations_work_through_the_domain_contract() {
     open(&host, "cat", "cat").unwrap();
     let domain: &dyn TerminalDomain = &host;
     let session = sid("cat");
-    domain.write(&session, b"ping\n").unwrap();
+    domain
+        .write(&session, b"ping\n", InputOrigin::Person)
+        .unwrap();
     let deadline = std::time::Instant::now() + WAIT;
     let mut seen = String::new();
     while !seen.contains("ping") {
@@ -313,7 +315,9 @@ fn the_session_operations_work_through_the_domain_contract() {
     domain.resize(&viewer(), &session, 120, 40).unwrap();
     // The line reaches the process (the confirm verdict is the protocol's own,
     // tested with the runtime).
-    domain.submit_line(&session, "pong", 5, 5, 200, 0).unwrap();
+    domain
+        .submit_line(&session, "pong", 5, 5, 200, 0, InputOrigin::Person)
+        .unwrap();
     let deadline = std::time::Instant::now() + WAIT;
     let mut echoed = String::new();
     while !echoed.contains("pong") {
@@ -671,4 +675,171 @@ fn cleanup_counts_cold_and_warm_sessions_until_finish_tab() {
         );
         host.kill(&sid("opening")).unwrap();
     }
+}
+
+/// How `asking` puts its session's CLI on a permission ask.
+#[derive(Clone, Copy, Debug)]
+enum Ask {
+    /// A permission prompt that names no tool.
+    NoPayload,
+    /// A tool's permission prompt.
+    Tool,
+    /// An AskUserQuestion wait.
+    Question,
+}
+
+/// Open `session` over `cat` as its Claude, waiting on `ask`.
+fn asking(host: &TerminalHost, session: &str, ask: Ask) {
+    use crate::activity::{Event, Report, Scope, State};
+    use crate::agent_cli::AgentCli;
+    let owner = host.activity().clone();
+    let writer = owner
+        .prepare_native(session, AgentCli::Claude, "unused")
+        .unwrap();
+    open(host, session, "cat").unwrap();
+    // Opening commits the prepared invocation to `cat`, so `cat` reports.
+    let cat = host
+        .session_facts()
+        .into_iter()
+        .find(|facts| facts.session.as_str() == session)
+        .and_then(|facts| facts.pid)
+        .unwrap();
+    let report = |n: u32, event, tool: Option<&str>, reason: Option<&str>| {
+        owner
+            .report_for_test(
+                &writer,
+                cat,
+                Report {
+                    provider: AgentCli::Claude,
+                    event,
+                    scope: Scope::Main,
+                    report_id: format!("r{n}"),
+                    provider_session: Some("provider".into()),
+                    turn: None,
+                    tool: tool.map(str::to_string),
+                    tool_name: tool.map(|_| "Bash".to_string()),
+                    reason: reason.map(str::to_string),
+                    agent: None,
+                    subagents: None,
+                },
+            )
+            .unwrap()
+    };
+    report(0, Event::Started, None, None);
+    let waiting = match ask {
+        Ask::NoPayload => report(1, Event::Waiting, None, None),
+        Ask::Tool => {
+            report(1, Event::ToolStarted, Some("asked"), None);
+            report(2, Event::Waiting, Some("asked"), None)
+        }
+        Ask::Question => report(1, Event::Waiting, None, Some("question")),
+    };
+    assert_eq!(waiting.state, State::NeedsPermission, "{ask:?}");
+}
+
+/// The text `session`'s terminal shows once `marker` reached it.
+fn shown_after(host: &TerminalHost, session: &str, marker: &str) -> String {
+    let deadline = std::time::Instant::now() + WAIT;
+    loop {
+        let text = host
+            .read_terminal_text(&sid(session), u32::MAX, crate::emulator::TextMode::Normal)
+            .unwrap()
+            .text;
+        if text.contains(marker) {
+            return text;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no {marker:?}: {text:?}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_agents_input_is_refused_while_its_session_asks() {
+    use crate::domain::{is_ask_open, InputOrigin};
+    for ask in [Ask::NoPayload, Ask::Tool, Ask::Question] {
+        let (_sink, host) = host();
+        asking(&host, "asker", ask);
+        let session = sid("asker");
+        let domain: &dyn TerminalDomain = &host;
+        let refused: [(&str, Result<(), PortUnavailable>); 5] = [
+            ("digit", domain.write(&session, b"7", InputOrigin::Agent)),
+            (
+                "type",
+                domain.write(&session, b"typed-agent", InputOrigin::Agent),
+            ),
+            (
+                "paste",
+                domain.write(
+                    &session,
+                    b"\x1b[200~pasted-agent\x1b[201~",
+                    InputOrigin::Agent,
+                ),
+            ),
+            ("enter", domain.write(&session, b"\r", InputOrigin::Agent)),
+            (
+                "submit",
+                domain
+                    .submit_line(
+                        &session,
+                        "submitted-agent",
+                        5,
+                        5,
+                        200,
+                        1,
+                        InputOrigin::Agent,
+                    )
+                    .map(|_| ()),
+            ),
+        ];
+        for (kind, result) in refused {
+            assert!(
+                result.as_ref().is_err_and(|error| is_ask_open(&error.0)),
+                "{ask:?} {kind}: {result:?}"
+            );
+        }
+        assert!(domain
+            .submit_shell_line(&session, "shell-agent", 5, 200, InputOrigin::Agent)
+            .is_err_and(|error| is_ask_open(&error.0)));
+        // Escape denies and passes; the person's typing always goes through.
+        domain.write(&session, b"\x1b", InputOrigin::Agent).unwrap();
+        domain
+            .write(&session, b"person\n", InputOrigin::Person)
+            .unwrap();
+        let shown = shown_after(&host, "asker", "person");
+        for marker in ["7", "agent"] {
+            assert!(!shown.contains(marker), "{ask:?} wrote {marker}: {shown:?}");
+        }
+        // Ctrl-C interrupts and passes (it ends `cat`).
+        domain.write(&session, b"\x03", InputOrigin::Agent).unwrap();
+        domain.kill(&session).unwrap();
+    }
+}
+
+#[test]
+fn a_person_and_an_admitted_answer_are_written_while_asking_and_anyone_without_an_ask() {
+    use crate::domain::InputOrigin;
+    let (_sink, host) = host();
+    asking(&host, "asker", Ask::Tool);
+    let domain: &dyn TerminalDomain = &host;
+    let session = sid("asker");
+    domain
+        .submit_line(&session, "composer-line", 5, 5, 200, 0, InputOrigin::Person)
+        .unwrap();
+    domain
+        .write(&session, b"answer\n", InputOrigin::PermissionAnswer)
+        .unwrap();
+    let shown = shown_after(&host, "asker", "answer");
+    assert!(shown.contains("composer-line"), "{shown:?}");
+    domain.kill(&session).unwrap();
+
+    open(&host, "free", "cat").unwrap();
+    let free = sid("free");
+    domain
+        .write(&free, b"agent-free\n", InputOrigin::Agent)
+        .unwrap();
+    shown_after(&host, "free", "agent-free");
+    domain.kill(&free).unwrap();
 }

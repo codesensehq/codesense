@@ -82,8 +82,13 @@ fn remote_mcp_lost_input_ack_is_unknown_and_never_replayed() {
         )
         .unwrap();
     client.claim_writable_typed(&session).unwrap();
-    let result =
-        client.submit_shell_line_typed(&session, "printf 'ONCE_%s\\n' DELIVERED", 20, 2000);
+    let result = client.submit_shell_line_typed(
+        &session,
+        "printf 'ONCE_%s\\n' DELIVERED",
+        20,
+        2000,
+        InputOrigin::Agent,
+    );
     assert!(
         matches!(result, Err(InputDeliveryError::Unknown(_))),
         "{result:?}"
@@ -106,7 +111,7 @@ fn remote_mcp_lost_input_ack_is_unknown_and_never_replayed() {
     let output = text();
     assert_eq!(output.matches("ONCE_DELIVERED").count(), 1, "{output}");
     assert!(matches!(
-        client.submit_shell_line_typed(&session, "must-not-send", 20, 100),
+        client.submit_shell_line_typed(&session, "must-not-send", 20, 100, InputOrigin::Agent),
         Err(InputDeliveryError::NotSent(_))
     ));
 }
@@ -696,7 +701,15 @@ fn cx3_send_to_a_starting_codex_local_and_remote_requires_turn_start() {
                         }
                     } else {
                         client
-                            .submit_line(&session, "first prompt", 200, 400, 4000, 3)
+                            .submit_line(
+                                &session,
+                                "first prompt",
+                                200,
+                                400,
+                                4000,
+                                3,
+                                InputOrigin::Agent,
+                            )
                             .unwrap()
                             .submitted
                     }

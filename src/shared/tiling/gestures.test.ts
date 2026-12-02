@@ -203,6 +203,8 @@ describe("the gesture registry", () => {
 describe("the verb refusals table", () => {
   it("holds the reasons the tile and permission verbs give, each with text and a fix kind", () => {
     expect(Object.keys(refusals).sort()).toEqual([
+      "askMismatch",
+      "askOpen",
       "cliOnly",
       "flagOff",
       "noCallerTab",
@@ -225,6 +227,9 @@ describe("the verb refusals table", () => {
     }
     expect(refusals.noSuchWindow.fix).toBe("windows");
     expect(refusals.unknownChoice.fix).toBe("choices");
+    expect(refusals.askOpen.text).toBe(
+      "it is waiting on a permission ask; ask the person to answer on its card, or answer with permission_answer if you may",
+    );
     expect(refusals.personOnly.text).toBe(
       "Only a person can allow this for the future; use the card or the CLI.",
     );

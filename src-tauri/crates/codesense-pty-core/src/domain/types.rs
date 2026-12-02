@@ -627,11 +627,20 @@ pub trait TerminalDomain: Send + Sync {
         rows: u16,
     ) -> Result<(), PortUnavailable>;
 
-    fn write(&self, session: &PtySessionId, bytes: &[u8]) -> Result<(), PortUnavailable>;
+    /// Write `bytes` from `origin`. The host refuses an agent's write while the
+    /// session asks ([`refuse_while_asking`](crate::domain::refuse_while_asking)).
+    fn write(
+        &self,
+        session: &PtySessionId,
+        bytes: &[u8],
+        origin: crate::domain::InputOrigin,
+    ) -> Result<(), PortUnavailable>;
 
     /// Submit a single line, running the byte-driven settle/confirm protocol
     /// (write → wait-quiet → confirm/nudge). `*_ms` are the caller's budget; the
-    /// outcome reports whether submission was confirmed within it.
+    /// outcome reports whether submission was confirmed within it. The host
+    /// checks `origin` before the text and before every Enter and nudge.
+    #[allow(clippy::too_many_arguments)]
     fn submit_line(
         &self,
         session: &PtySessionId,
@@ -640,6 +649,7 @@ pub trait TerminalDomain: Send + Sync {
         confirm_ms: u64,
         timeout_ms: u64,
         max_nudges: u32,
+        origin: crate::domain::InputOrigin,
     ) -> Result<SubmitOutcome, PortUnavailable>;
 
     /// Submit a line into a bare shell: settle, then write it once. `false`
@@ -650,6 +660,7 @@ pub trait TerminalDomain: Send + Sync {
         line: &str,
         quiet_ms: u64,
         timeout_ms: u64,
+        origin: crate::domain::InputOrigin,
     ) -> Result<SubmitOutcome, PortUnavailable>;
 
     /// Whether the session's foreground is idle — no live descendant process is

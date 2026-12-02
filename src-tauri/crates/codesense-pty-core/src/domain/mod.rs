@@ -1,12 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! The Tauri-free terminal domain contract: the identities, lifecycle
 //! axes and ports ([`types`]), the registry seam ([`registry`]) and the session
-//! runtime's coordination protocols ([`runtime`]).
+//! runtime's coordination protocols ([`runtime`]), and who may type while a
+//! session asks ([`input_origin`]).
 
+pub mod input_origin;
 pub(crate) mod registry;
 pub(crate) mod runtime;
 pub mod types;
 
+pub use input_origin::{
+    ask_open_error, is_ask_open, refuse_while_asking, InputOrigin, ASK_OPEN, ASK_OPEN_MESSAGE,
+};
 pub(crate) use registry::{AttachOutcome, SessionView, TerminalRegistry};
 pub use runtime::{is_blank_agent_input, SubscribeResult};
 pub(crate) use runtime::{MonotonicClock, PtySessionRuntime};
@@ -90,7 +95,7 @@ mod tests {
         let domain: &dyn TerminalDomain = &host;
         let gone = PtySessionId::new("gone");
         assert_eq!(
-            domain.write(&gone, b"x"),
+            domain.write(&gone, b"x", crate::domain::InputOrigin::Person),
             Err(PortUnavailable("write_pty: session not found: gone".into()))
         );
         assert_eq!(

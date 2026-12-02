@@ -9,6 +9,7 @@
 //! its certainty: `unknown` means the prompt may have been submitted, so the caller
 //! must never send it again on its own.
 
+use codesense_pty_core::domain::InputOrigin;
 use serde::Serialize;
 use serde_json::Value;
 use tauri::{AppHandle, Manager};
@@ -235,6 +236,7 @@ pub(crate) async fn send_prompt_to_agent(
                     app,
                     RuntimeSessionReference::Legacy(session_id),
                     crate::commands::pty::bracketed_paste(&text).into_bytes(),
+                    InputOrigin::Agent,
                 )
                 .await?;
                 return Ok(local_result(false));
@@ -247,6 +249,7 @@ pub(crate) async fn send_prompt_to_agent(
                 SUBMIT_CONFIRM_MS,
                 SUBMIT_TIMEOUT_MS,
                 SUBMIT_MAX_NUDGES,
+                Some(crate::commands::pty::LineOrigin::Agent),
             )
             .await?;
             if outcome.submitted {
@@ -377,11 +380,13 @@ mod tests {
                 let session = PtySessionId::new(session_id);
                 for submit in [true, false] {
                     let result = if submit {
-                        host.submit_line(&session, "hello", 0, 0, 0, 0).map(|_| ())
+                        host.submit_line(&session, "hello", 0, 0, 0, 0, InputOrigin::Agent)
+                            .map(|_| ())
                     } else {
                         host.write(
                             &session,
                             crate::commands::pty::bracketed_paste("hello").as_bytes(),
+                            InputOrigin::Agent,
                         )
                     };
                     assert!(result.is_err(), "{handle}, submit={submit}: {result:?}");

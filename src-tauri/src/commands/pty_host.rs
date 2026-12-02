@@ -2424,6 +2424,8 @@ fn emit_local_legacy<R: tauri::Runtime>(
             let session_id = session.as_str();
             crate::session_usage::timing::note_session_end(session_id);
             crate::session_conversation::note_end(session_id);
+            // A dead CLI's hook token admits nothing; a relaunch mints a new one.
+            crate::agents::hook_token::revoke(session_id);
             if let Some(launch) =
                 app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>()
             {
@@ -2459,8 +2461,10 @@ fn emit_local_legacy<R: tauri::Runtime>(
                 );
         }
         TerminalDomainEvent::SessionRemoved { session, .. } => {
-            crate::session_usage::timing::note_session_end(session.as_str());
-            crate::session_conversation::note_end(session.as_str());
+            let session = session.as_str();
+            crate::session_usage::timing::note_session_end(session);
+            crate::session_conversation::note_end(session);
+            crate::agents::hook_token::revoke(session);
             let _ = app.emit("sessions-source-changed", ());
         }
         TerminalDomainEvent::Activity { snapshot } => {
@@ -3934,7 +3938,11 @@ mod tests {
                 assert!(mcp_scope::owned_creation(&next).unwrap().is_some());
                 if natural {
                     client
-                        .write(&PtySessionId::new(&old.session), b"done\n")
+                        .write(
+                            &PtySessionId::new(&old.session),
+                            b"done\n",
+                            codesense_pty_core::domain::InputOrigin::Person,
+                        )
                         .unwrap();
                     assert!(codesense_session_server::testing::wait_until(|| pool_host
                         .reclaimed
@@ -4125,7 +4133,11 @@ mod tests {
                 replacement
                     .host()
                     .terminal()
-                    .write(&session, b"done\n")
+                    .write(
+                        &session,
+                        b"done\n",
+                        codesense_pty_core::domain::InputOrigin::Person,
+                    )
                     .unwrap();
                 assert!(wait_until(|| fixture
                     .admission
@@ -4368,7 +4380,13 @@ mod tests {
             } else {
                 None
             };
-            client.write(&session, b"done\n").unwrap();
+            client
+                .write(
+                    &session,
+                    b"done\n",
+                    codesense_pty_core::domain::InputOrigin::Person,
+                )
+                .unwrap();
             assert!(wait_until(|| fixture
                 .admission
                 .effects
@@ -4497,7 +4515,13 @@ mod tests {
             .target_for_namespace(RuntimeMemberSlot::Sidecar, client.namespace())
             .unwrap();
         let session = PtySessionId::new(&old.session);
-        client.write(&session, b"done\n").unwrap();
+        client
+            .write(
+                &session,
+                b"done\n",
+                codesense_pty_core::domain::InputOrigin::Person,
+            )
+            .unwrap();
         assert!(wait_until(|| fixture
             .admission
             .effects
@@ -7515,6 +7539,46 @@ mod tests {
             let again = w.stored(session).unwrap();
             assert_eq!(first.0.transcript, again.0.transcript, "{session}: a repeat changes nothing");
             assert_eq!(first.1, again.1);
+        }
+    }
+
+    /// A PTY's exit and a session's removal each revoke the tab's hook token, so a post with it
+    /// from a process that outlived the CLI changes no ask.
+    #[test]
+    fn a_pty_exit_and_a_session_removal_each_revoke_the_hook_token() {
+        use crate::agents::hook_token;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        for (session, event) in [
+            (
+                "token-tab-exit",
+                TerminalDomainEvent::Exit {
+                    session: PtySessionId::new("token-tab-exit"),
+                    status: None,
+                    pool_member: false,
+                    requested: false,
+                    incarnation: 0,
+                },
+            ),
+            (
+                "token-tab-removed",
+                TerminalDomainEvent::SessionRemoved {
+                    session: PtySessionId::new("token-tab-removed"),
+                    reason: TeardownReason::Kill,
+                },
+            ),
+        ] {
+            let settings = std::path::PathBuf::from(format!("/settings/{session}.json"));
+            let token = hook_token::mint(session, &settings);
+            assert!(hook_token::admits(session, Some(token.as_str())));
+            emit_local_legacy(app.handle(), &StreamHost::InProcess, event, false).unwrap();
+            assert!(
+                !hook_token::admits(session, Some(token.as_str())),
+                "{session}"
+            );
+            assert!(!hook_token::admits(session, None), "{session}");
+            hook_token::forget(session, &settings);
         }
     }
 

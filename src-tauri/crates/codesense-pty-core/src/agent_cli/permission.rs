@@ -154,6 +154,102 @@ pub fn line_diff(old: &str, new: &str) -> String {
     removed.chain(added).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether the last permission prompt on `screen` (the rendered rows of the asking tab) shows
+/// `ask`'s tool and its preview: a shell call's command, or a file change's file and diff lines.
+/// Anything it can't find, or a prompt it can't read, is a mismatch, so only a person answers.
+pub fn screen_shows_ask(screen: &str, ask: &PermissionAsk) -> bool {
+    let rows: Vec<&str> = screen.lines().collect();
+    let Some(question) = rows.iter().rposition(|row| row.contains(QUESTION)) else {
+        return false;
+    };
+    let earlier = rows[..question]
+        .iter()
+        .rposition(|row| row.contains(QUESTION))
+        .map_or(0, |at| at + 1);
+    let Some(header) = rows[earlier..question]
+        .iter()
+        .rposition(|row| names_tool(row, &ask.tool))
+        .map(|at| earlier + at)
+    else {
+        return false;
+    };
+    let shown: Vec<&str> = rows[header + 1..question]
+        .iter()
+        .copied()
+        .filter(|row| !row.trim().is_empty())
+        .collect();
+    match ask.preview.kind {
+        PreviewKind::None => true,
+        _ if ask.preview.cut => false,
+        PreviewKind::Command => rows_spell(&shown, &collapsed(&ask.preview.text)),
+        PreviewKind::Diff => shows_diff(&shown, &ask.preview),
+    }
+}
+
+/// The line a prompt asks its question on.
+const QUESTION: &str = "Do you want to";
+
+/// Whether `row` is a prompt's header naming `tool`: `Bash command`, `Edit file`.
+fn names_tool(row: &str, tool: &str) -> bool {
+    row.trim()
+        .strip_prefix(tool)
+        .is_some_and(|rest| rest.starts_with(' '))
+}
+
+/// `text` with each run of whitespace one space, trimmed.
+fn collapsed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Whether `rows`, one call the terminal wrapped, spell exactly `text`: each row is the next
+/// part of it, and a break between rows stands for nothing or for one space.
+fn rows_spell(rows: &[&str], text: &str) -> bool {
+    let mut rest = text;
+    for row in rows {
+        let row = collapsed(row);
+        let Some(after) = rest.strip_prefix(row.as_str()) else {
+            return false;
+        };
+        rest = after.strip_prefix(' ').unwrap_or(after);
+    }
+    rest.is_empty() && !rows.is_empty()
+}
+
+/// Whether `shown`, a file prompt's rows, is the file `preview` changes and then its diff lines,
+/// each after the line number the prompt puts before it.
+fn shows_diff(shown: &[&str], preview: &AskPreview) -> bool {
+    let Some((file, lines)) = shown.split_first() else {
+        return false;
+    };
+    let file = file.trim();
+    let names_file = !file.is_empty()
+        && preview
+            .path
+            .as_deref()
+            .is_some_and(|path| path == file || path.ends_with(&format!("/{file}")));
+    let held: Vec<String> = preview
+        .text
+        .lines()
+        .map(collapsed)
+        .filter(|line| !line.is_empty())
+        .collect();
+    let lines: Vec<String> = lines
+        .iter()
+        .map(|row| collapsed(without_line_number(row)))
+        .filter(|line| !line.is_empty())
+        .collect();
+    names_file && lines == held
+}
+
+/// `row` past the line number a file prompt starts it with.
+fn without_line_number(row: &str) -> &str {
+    let row = row.trim_start();
+    match row.split_once(char::is_whitespace) {
+        Some((number, rest)) if number.chars().all(|c| c.is_ascii_digit()) => rest,
+        _ => row,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

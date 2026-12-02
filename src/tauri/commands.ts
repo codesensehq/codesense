@@ -791,6 +791,10 @@ export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
  * "left the box" from "still held"; callers that must know (the guarded auto-inject
  * path) map `submitted:false` to a distinct `send-not-submitted` reason. Callers
  * that don't care (the user chat/conflict send) ignore the result.
+ *
+ * `origin` is who the line comes from: an agent's or a page's (the default) is refused
+ * `askOpen` while the session waits on a permission ask; the person's own composer
+ * passes `"person"`.
  */
 export const submitPtyLine = (
   sessionId: RuntimeSessionReference,
@@ -800,6 +804,7 @@ export const submitPtyLine = (
     confirmMs?: number;
     timeoutMs?: number;
     maxNudges?: number;
+    origin?: "person" | "agent";
   } = {},
 ) =>
   invoke<{ submitted: boolean }>("submit_pty_line", {
@@ -809,6 +814,7 @@ export const submitPtyLine = (
     confirmMs: opts.confirmMs ?? SUBMIT_CONFIRM_MS,
     timeoutMs: opts.timeoutMs ?? SUBMIT_TIMEOUT_MS,
     maxNudges: opts.maxNudges ?? SUBMIT_MAX_NUDGES,
+    origin: opts.origin ?? "agent",
   });
 
 /** What became of a person's prompt (`send_prompt_to_agent`). `unknown` may have

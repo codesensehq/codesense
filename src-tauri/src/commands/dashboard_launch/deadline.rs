@@ -117,6 +117,17 @@ pub(crate) fn sweep(
     SweepReport { actions }
 }
 
+/// The log line of an exit line `sid` didn't take. An agent session waiting on a permission
+/// ask refuses it `askOpen`; the kill after the grace stops it either way.
+fn exit_failure_log(line: &str, sid: &str, error: &str) -> String {
+    if codesense_pty_core::domain::is_ask_open(error) {
+        return format!(
+            "deadline {line} to {sid} refused askOpen: it is waiting on a permission ask, so it is stopped when the grace ends"
+        );
+    }
+    format!("deadline {line} to {sid} failed: {error}")
+}
+
 fn format_note(entry: &DeadlineEntry, killed: bool) -> String {
     let budget = entry
         .max_runtime_ms
@@ -187,7 +198,7 @@ impl DeadlinePort for AppDeadlinePort {
                 .await
             {
                 if let Err(error) = outcome {
-                    log::warn!(target: "agents", "deadline {line} to {sid} failed: {error}");
+                    log::warn!(target: "agents", "{}", exit_failure_log(line, &sid, &error));
                 }
             }
         });
@@ -560,6 +571,32 @@ mod tests {
             ]
         );
         assert_eq!(port.state.available(), 2);
+    }
+
+    /// A session waiting on a permission ask refuses the exit line: the log names `askOpen`,
+    /// and the grace still ends in the kill.
+    #[test]
+    fn a_refused_exit_line_is_logged_as_askopen_and_the_kill_still_follows() {
+        let refused = codesense_pty_core::domain::ask_open_error();
+        let log = exit_failure_log("/exit", "session", &refused);
+        assert!(log.contains("askOpen"), "{log}");
+        assert!(log.contains("waiting on a permission ask"), "{log}");
+        assert!(log.contains("stopped"), "{log}");
+        let other = exit_failure_log("/exit", "session", "pty gone");
+        assert_eq!(other, "deadline /exit to session failed: pty gone");
+
+        let port = RegistryPort::new();
+        let deadline = port.entry().deadline_ms;
+        port.tick(deadline);
+        port.tick(deadline + EXIT_GRACE_MS);
+        assert_eq!(
+            *port.actions.borrow(),
+            [
+                "exit",
+                "kill",
+                "worker exceeded maxRuntime 1m and was stopped"
+            ]
+        );
     }
 
     #[test]

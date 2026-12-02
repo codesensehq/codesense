@@ -7938,7 +7938,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
+        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. While the session waits on a permission ask, nothing is typed and both local and remote return `{status:\"refused\", submitted:false, code:\"askOpen\", message}`: ask the person to answer on its card, or answer with permission_answer if you may. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
     )]
     async fn send_to_session(
         &self,
@@ -8006,8 +8006,11 @@ impl CodesenseHandler {
             .into_iter()
             .next()
             .ok_or_else(|| ErrorData::internal_error("send_to_sessions returned no result", None))?
-            .1
-            .map_err(|e| invalid_err("send_to_session", e))?;
+            .1;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return local_input_refused("send_to_session", error),
+        };
 
         // The typed text joins the target's conversation, so its inbox shows the whole
         // exchange. Logging never fails the send: the text is already in the terminal.
@@ -8044,16 +8047,15 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it: read again), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
+        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it, a person answered it first, or the answer's keystroke didn't reach the CLI; the message says which: read again), askMismatch (the asker's screen shows a different call than the ask holds, so an allow isn't typed), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
     )]
     async fn permission_answer(
         &self,
         Parameters(params): Parameters<PermissionAnswerParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use super::permission_answer::{answer, answer_line, AnswerError, WriteError};
+        use super::permission_answer::{answer, answer_line, AnswerError};
         use crate::commands::dashboard_launch::DashboardLaunchState;
         use crate::commands::interactive_gate::InteractiveGate;
-        use crate::commands::machines::RuntimeSessionReference;
         InteractiveGate::admit("permission_answer").map_err(gate_err)?;
         let launch = self
             .app_handle
@@ -8061,20 +8063,8 @@ impl CodesenseHandler {
             .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
         let session = self.connection_session();
         let app = self.app_handle.clone();
-        // A held or capped asker is a typed refusal; the write checks both again.
-        let write = move |asker: String, keys: &'static str| async move {
-            match crate::session_usage::spend_caps::session_input_refusal(&app, &asker).await {
-                Ok(None) => {}
-                Ok(Some(why)) => return Err(WriteError::Refused(why)),
-                Err(error) => return Err(WriteError::Failed(error)),
-            }
-            crate::commands::pty::write_automatic_input(
-                app,
-                RuntimeSessionReference::Legacy(asker),
-                keys.as_bytes().to_vec(),
-            )
-            .await
-            .map_err(WriteError::Failed)
+        let write = move |token, keys: &'static str| {
+            crate::commands::pty::write_permission_answer(app, token, keys.as_bytes().to_vec())
         };
         let outcome = answer(
             self.tiles_on(),
@@ -8110,12 +8100,6 @@ impl CodesenseHandler {
                 }
             }
             Err(AnswerError::Refused(reply)) => reply,
-            Err(AnswerError::Write(e)) => {
-                return Err(ErrorData::internal_error(
-                    format!("permission_answer: the answer didn't reach the CLI: {e}"),
-                    None,
-                ))
-            }
         };
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
     }
@@ -8151,7 +8135,7 @@ impl CodesenseHandler {
     // never learns the raw sessionId (it addresses the tab by an opaque handle).
     // -----------------------------------------------------------------
     #[tool(
-        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
+        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. While the tab's agent waits on a permission ask, a {command} or any {key} but `escape` and `ctrl-c` types nothing and returns `{status:\"refused\", submitted:false, code:\"askOpen\", message}`, local or remote: ask the person to answer on its card, or answer with permission_answer if you may. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
     )]
     async fn run_in_terminal_tab(
         &self,
@@ -8246,22 +8230,26 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         match input {
             TabInput::Command(command) => {
-                let (route, outcome) = commands::pty::submit_tab_pty_line(
+                match commands::pty::submit_tab_pty_line(
                     self.app_handle.clone(),
                     session_id,
                     command,
                 )
                 .await
-                .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(
-                    serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
-                )
+                {
+                    Ok((route, outcome)) => ok_json(
+                        serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
+                    ),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
             TabInput::Key(key) => {
-                commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
+                match commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
                     .await
-                    .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(serde_json::json!({ "submitted": true }))
+                {
+                    Ok(()) => ok_json(serde_json::json!({ "submitted": true })),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
         }
     }
@@ -12615,6 +12603,15 @@ fn task_join_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
 #[inline]
 fn invalid_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(format!("{label}: {e}"), None)
+}
+
+/// A local input that wasn't written: its session asking is the one refused
+/// reply remote input gets too; anything else is an invalid request.
+fn local_input_refused(label: &str, error: String) -> Result<CallToolResult, ErrorData> {
+    if codesense_pty_core::domain::is_ask_open(&error) {
+        return ok_json(super::remote_terminal::ask_open_refusal());
+    }
+    Err(invalid_err(label, error))
 }
 
 /// A usage store error, labelled with the tool: a refusal of the caller's input (`invalid:`) is an

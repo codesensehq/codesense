@@ -179,9 +179,12 @@ export const defaultInjectDeps: InjectDeps = {
           ...r,
           activityWrapped: true,
         }))
-      : submitPtyLine(sessionId, line).then((r) => ({ ...r, activityWrapped: false }));
+      : submitPtyLine(sessionId, line, { origin: "agent" }).then((r) => ({
+          ...r,
+          activityWrapped: false,
+        }));
   },
-  submit: (sessionId, line) => submitPtyLine(sessionId, line),
+  submit: (sessionId, line) => submitPtyLine(sessionId, line, { origin: "agent" }),
 };
 
 /**

@@ -97,7 +97,11 @@ impl Terminal {
     /// Type `line` and Enter.
     fn type_line(&self, line: &str) {
         self.host
-            .write(&self.session, format!("{line}\r").as_bytes())
+            .write(
+                &self.session,
+                format!("{line}\r").as_bytes(),
+                codesense_pty_core::domain::InputOrigin::Person,
+            )
             .expect("write to the session");
     }
 

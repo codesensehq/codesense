@@ -214,7 +214,13 @@ fn remote_control(client: &SessionServerClient, name: &str) {
     client
         .spawn(remote_intent(), registration(name, None, false))
         .unwrap();
-    client.write(&session, b"rm4f-observer-control\n").unwrap();
+    client
+        .write(
+            &session,
+            b"rm4f-observer-control\n",
+            codesense_pty_core::domain::InputOrigin::Person,
+        )
+        .unwrap();
     assert!(
         remove_remote(client, &session),
         "remote positive control cleanup"

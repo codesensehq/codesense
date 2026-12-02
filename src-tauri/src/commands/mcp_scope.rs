@@ -1283,10 +1283,22 @@ fn write_launch_settings(
     headless: bool,
     runtime: AgentCli,
 ) -> Result<PathBuf, String> {
-    let bytes = serde_json::to_vec_pretty(&profile_launch_settings(cwd, headless, runtime))
+    let mut settings = profile_launch_settings(cwd, headless, runtime);
+    let token = crate::agents::hook_token::fresh();
+    let bound = crate::commands::content_engine::bind_launch_hooks_to_tab(
+        &mut settings,
+        runtime,
+        codesense_host_proto::hook::HookTarget::local(),
+        &token,
+    )
+    .ok_or("launch settings have invalid hooks")?;
+    let bytes = serde_json::to_vec_pretty(&settings)
         .map_err(|e| format!("could not serialize launch settings: {e}"))?;
     let path = mcp_scope_session_dir(session_id).join(LAUNCH_SETTINGS_FILE);
     write_0600_exclusive(&path, &bytes)?;
+    if bound {
+        crate::agents::hook_token::hold(session_id, &path, &token);
+    }
     Ok(path)
 }
 
@@ -1860,6 +1872,7 @@ pub fn remove_scope_config(session_id: &str) {
     if !crate::session_conversation::capture_before_removal(session_id, &dir) {
         return;
     }
+    crate::agents::hook_token::forget(session_id, &dir.join(LAUNCH_SETTINGS_FILE));
     if std::fs::remove_dir_all(dir).is_ok() {
         record.clear();
     }

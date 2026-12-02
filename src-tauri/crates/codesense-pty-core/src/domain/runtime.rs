@@ -155,7 +155,14 @@ impl<'a> PtySessionRuntime<'a> {
         max_nudges: u32,
     ) -> Result<bool, String> {
         self.submit_line_as(
-            session, line, quiet_ms, confirm_ms, timeout_ms, max_nudges, false,
+            session,
+            line,
+            quiet_ms,
+            confirm_ms,
+            timeout_ms,
+            max_nudges,
+            false,
+            &|_| Ok(()),
         )
     }
 
@@ -177,6 +184,7 @@ impl<'a> PtySessionRuntime<'a> {
         timeout_ms: u64,
         max_nudges: u32,
         bracket: bool,
+        admit: &dyn Fn(&[u8]) -> Result<(), String>,
     ) -> Result<bool, String> {
         // Clone the shared handle so output can be observed without holding the
         // `sessions` lock across the settle/confirm sleeps. A missing session is
@@ -194,7 +202,10 @@ impl<'a> PtySessionRuntime<'a> {
             confirm_ms,
             overall_deadline,
             max_nudges,
-            |data| self.registry.write(session, data.as_bytes()),
+            |data| {
+                admit(data.as_bytes())?;
+                self.registry.write(session, data.as_bytes())
+            },
         )
     }
 
@@ -230,10 +241,14 @@ impl<'a> PtySessionRuntime<'a> {
         line: &str,
         quiet_ms: u64,
         timeout_ms: u64,
+        admit: &dyn Fn(&[u8]) -> Result<(), String>,
     ) -> Result<bool, String> {
         let shared = self.registry.shared_handle(session)?;
+        // Refused now rather than after the settle wait; checked again when written.
+        admit(format!("{line}{PTY_SUBMIT_KEY}").as_bytes())?;
         let overall_deadline = self.clock.now_millis().saturating_add(timeout_ms);
         self.run_shell_submit_protocol(&shared, line, quiet_ms, overall_deadline, |data| {
+            admit(data.as_bytes())?;
             self.registry.write(session, data.as_bytes())
         })
     }
@@ -711,6 +726,38 @@ mod tests {
             "Enter and nudges are bare CRs: {:?}",
             *w
         );
+    }
+
+    /// An ask that opens after an agent's line was admitted stops it at the next
+    /// keystroke: the Enter, or a nudge, and every one after it.
+    #[test]
+    fn an_ask_opening_mid_line_stops_the_next_enter_or_nudge() {
+        for (opens_after, written) in [(1, &["hello"][..]), (2, &["hello", "\r"][..])] {
+            let reg = FakeRegistry::new();
+            reg.insert("s");
+            let clock = MonotonicClock::new();
+            let rt = PtySessionRuntime::new(&reg, &clock);
+            let writes = reg.writes_of("s");
+            let admit = |_: &[u8]| {
+                if writes.lock().unwrap().len() >= opens_after {
+                    Err(crate::domain::ask_open_error())
+                } else {
+                    Ok(())
+                }
+            };
+            let res = rt.submit_line_as("s", "hello", 5, 10, 600, 3, false, &admit);
+            assert!(
+                res.as_ref().is_err_and(|e| crate::domain::is_ask_open(e)),
+                "{res:?}"
+            );
+            let sent: Vec<String> = writes
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|w| String::from_utf8_lossy(w).into_owned())
+                .collect();
+            assert_eq!(sent, written, "opens after {opens_after} writes");
+        }
     }
 
     /// A held line that resumes output AFTER the first discrete nudge is confirmed
@@ -1202,8 +1249,12 @@ mod tests {
         let rt = PtySessionRuntime::new(&reg, &clock);
         let writes = reg.writes_of("s");
 
-        let a = rt.submit_shell_line("s", "echo one", 5, 600).unwrap();
-        let b = rt.submit_shell_line("s", "echo two", 5, 600).unwrap();
+        let a = rt
+            .submit_shell_line("s", "echo one", 5, 600, &|_| Ok(()))
+            .unwrap();
+        let b = rt
+            .submit_shell_line("s", "echo two", 5, 600, &|_| Ok(()))
+            .unwrap();
         assert!(a && b, "both settled submits report true");
 
         let sent: Vec<String> = writes
@@ -1225,7 +1276,7 @@ mod tests {
         let reg = FakeRegistry::new();
         let clock = MonotonicClock::new();
         let rt = PtySessionRuntime::new(&reg, &clock);
-        let Err(e) = rt.submit_shell_line("nope", "hi", 1, 10) else {
+        let Err(e) = rt.submit_shell_line("nope", "hi", 1, 10, &|_| Ok(())) else {
             panic!("expected an Err for a missing session");
         };
         assert!(e.contains("session not found"), "error was: {e}");
@@ -1241,7 +1292,7 @@ mod tests {
         bump_output(&shared, 8); // settled, so the protocol reaches the write
         let clock = MonotonicClock::new();
         let rt = PtySessionRuntime::new(&reg, &clock);
-        let res = rt.submit_shell_line("s", "ls", 5, 600);
+        let res = rt.submit_shell_line("s", "ls", 5, 600, &|_| Ok(()));
         assert!(res.is_err(), "a write failure is an Err, not Ok(true)");
     }
 
