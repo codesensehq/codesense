@@ -3,7 +3,7 @@
 import type { EmojiPick } from "./emoji-picker.js";
 
 export interface EmojiShortcodesOptions {
-  /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read when the textarea has focus and kept. A failed read is tried again on a new shortcode. */
+  /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read when a shortcode's `:` is typed and kept. A failed read is tried again on a new shortcode. */
   load: () => Promise<unknown>;
   /** A pick replaced the shortcode with the emoji (and a space when nothing follows); the textarea's value and caret are already set. */
   onInsert?: (value: string, item: EmojiPick) => void;

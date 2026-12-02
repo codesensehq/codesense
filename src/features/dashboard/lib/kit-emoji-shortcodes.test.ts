@@ -261,40 +261,37 @@ describe("kit.chat.emojiShortcodes", () => {
     expect(s.list.isOpen()).toBe(false);
   });
 
-  it("reads the data when the textarea has focus, so a quick :party then Enter inserts", async () => {
-    const s = setup({}, { focus: false });
+  it("reads the data at a shortcode's colon, not before, so a quick :party then Enter inserts", async () => {
+    const s = setup();
+    await type(s.box, "hello");
+    await type(s.box, "12:");
     expect(s.load).not.toHaveBeenCalled();
-    s.box.focus();
+    await type(s.box, "hello :");
     expect(s.load).toHaveBeenCalledTimes(1);
-    await settle();
-    // Typed and entered with no wait between.
-    s.box.value = ":party";
-    s.box.setSelectionRange(6, 6);
+    // The rest typed and entered with no wait between.
+    s.box.value = "hello :party";
+    s.box.setSelectionRange(12, 12);
     s.box.dispatchEvent(new InputEvent("input", { bubbles: true }));
     key(s.box, "Enter");
-    expect(s.box.value).toBe("🎉 ");
+    expect(s.box.value).toBe("hello 🎉 ");
     expect(s.page).not.toHaveBeenCalled();
-    s.box.blur();
-    s.box.focus();
     expect(s.load).toHaveBeenCalledTimes(1);
   });
 
   it("tries a failed read again once per new shortcode, not on every key", async () => {
     const load = vi.fn().mockRejectedValue(new Error("HTTP 500"));
     const s = setup({ load });
-    await settle();
-    expect(load).toHaveBeenCalledTimes(1);
+    await type(s.box, ":");
+    await type(s.box, ":p");
     await type(s.box, ":pa");
     await type(s.box, ":par");
     s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "r", bubbles: true }));
     await type(s.box, ":part");
-    expect(load).toHaveBeenCalledTimes(2);
-    s.box.blur();
-    s.box.focus();
-    expect(load).toHaveBeenCalledTimes(2);
+    expect(load).toHaveBeenCalledTimes(1);
     load.mockResolvedValue(RAW);
+    await type(s.box, ":part :");
+    expect(load).toHaveBeenCalledTimes(2);
     await type(s.box, ":part :party");
-    expect(load).toHaveBeenCalledTimes(3);
     expect(s.list.isOpen()).toBe(true);
   });
 
@@ -341,6 +338,8 @@ describe("kit.chat.emojiShortcodes", () => {
     expect(s.list.isOpen()).toBe(false);
     s.box.setSelectionRange(6, 6);
     s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "ArrowUp", bubbles: true }));
+    // Nothing typed a colon yet, so the data is read now and the list opens when it arrives.
+    await settle();
     expect(s.list.isOpen()).toBe(true);
   });
 

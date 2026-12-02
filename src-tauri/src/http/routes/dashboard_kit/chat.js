@@ -3294,6 +3294,7 @@
 
   // src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js
   var shortcodeIds = 0;
+  var OPENING = /(?:^|\s):\p{L}?$/u;
   function mountEmojiShortcodes(box, { load, onInsert = () => {
   }, tone: toneOf = () => 0, host, styles = true } = {}) {
     const doc = box.ownerDocument || document;
@@ -3382,6 +3383,8 @@
       if (!found) {
         dismissed = -1;
         close();
+        const before = box.value.slice(0, box.selectionStart);
+        if (!data && !box.readOnly && !composing && box.selectionStart === box.selectionEnd && OPENING.test(before)) read(before.lastIndexOf(":"));
         return;
       }
       if (found.start === dismissed) {
@@ -3440,9 +3443,6 @@
         close();
       }
     }
-    const prefetch = () => {
-      if (failedAt === null) read(-1);
-    };
     const compositionStart = () => {
       composing = true;
       close();
@@ -3451,9 +3451,8 @@
       composing = false;
       update();
     };
-    const listeners = [["input", update], ["keydown", keys, true], ["keyup", update], ["click", update], ["focus", prefetch], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
+    const listeners = [["input", update], ["keydown", keys, true], ["keyup", update], ["click", update], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
     for (const [type, fn, capture] of listeners) box.addEventListener(type, fn, !!capture);
-    if (doc.activeElement === box) prefetch();
     return {
       root,
       isOpen: () => !!at,

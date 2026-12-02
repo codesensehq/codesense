@@ -7,10 +7,12 @@ import {linkChatStyles} from './mount-ids.js';
 import {insertAt,loadEmoji,shortcodeAt,shortcodeMatches,withTone} from './emoji-core.js';
 
 let shortcodeIds=0;
+// A shortcode's colon, alone or with its first letter: the data is read from here, ahead of the second letter, so a quick `:party` then Enter finds it.
+const OPENING=/(?:^|\s):\p{L}?$/u;
 
 // mountEmojiShortcodes(box, {load, onInsert, tone, host, styles}): the list for textarea `box`, appended to `host` (box's parent when null or unset; a
 // positioned element the list sits above), closed until a shortcode is typed. A polite status line, also in `host`, says how many rows it lists.
-// - load(): resolves to the emoji data (emoji.json, parsed), read when the textarea has focus and kept; a failed read is tried again on a new shortcode.
+// - load(): resolves to the emoji data (emoji.json, parsed), read when a shortcode's `:` is typed and kept; a failed read is tried again on a new shortcode.
 // - onInsert(value, item): a pick replaced the shortcode with the emoji (and a space when nothing follows); box.value and its caret are already set.
 // - tone(): the skin tone (0..5) the rows show and a pick inserts.
 // ↑↓ move the selection, Enter or Tab insert it, Esc closes the list for that shortcode (Enter then reaches the page). An IME's keys are its own.
@@ -29,14 +31,13 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  root.append(rows,foot);
  (host??box.parentElement).append(root,status);
  box.setAttribute('aria-autocomplete','list');
- // data: the emoji once read; loading: the read on its way; failedAt: the colon of the shortcode whose read failed (-1: one started by focus), not
- // read again for. at: the open shortcode; matches: its rows; active: the selected row. dismissed: the colon of a shortcode Esc closed, which stays
- // closed while it is typed on.
+ // data: the emoji once read; loading: the read on its way; failedAt: the colon of the shortcode whose read failed, not read again for. at: the open
+ // shortcode; matches: its rows; active: the selected row. dismissed: the colon of a shortcode Esc closed, which stays closed while it is typed on.
  let data=null,loading=false,failedAt=null,at=null,matches=[],active=0,dismissed=-1,composing=false,destroyed=false;
  const tone=()=>{const t=Number(toneOf());return Number.isInteger(t)&&t>=0&&t<=5?t:0;};
  const glyphOf=item=>withTone(item.e,item.toneable,tone());
 
- // Read the data for the shortcode at `start` (-1: on focus), once at a time and once per shortcode after a failure; the list draws when it arrives.
+ // Read the data for the shortcode at `start`, once at a time and once per shortcode after a failure; the list draws when it arrives.
  function read(start){
   if(data||loading||destroyed||start===failedAt)return;
   loading=true;
@@ -77,7 +78,12 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  // What the text says now: the shortcode at the caret, its matches once the data is read, or nothing.
  function update(){
   const found=box.readOnly||composing||box.selectionStart!==box.selectionEnd?null:shortcodeAt(box.value,box.selectionStart);
-  if(!found){dismissed=-1;close();return;}
+  if(!found){
+   dismissed=-1;close();
+   const before=box.value.slice(0,box.selectionStart);
+   if(!data&&!box.readOnly&&!composing&&box.selectionStart===box.selectionEnd&&OPENING.test(before))read(before.lastIndexOf(':'));
+   return;
+  }
   if(found.start===dismissed){close();return;}
   // The same shortcode (a modifier's keyup, a click in place): the selection stays.
   if(at&&found.start===at.start&&found.end===at.end&&found.query===at.query)return;
@@ -114,13 +120,10 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
   else if((e.key==='Enter'||e.key==='Tab')&&!e.shiftKey){stop(e);insert(active);}
   else if(e.key==='Escape'){stop(e);dismissed=at.start;close();}
  }
- // Focus reads the data ahead of the first shortcode; after a failed read only a new shortcode tries again.
- const prefetch=()=>{if(failedAt===null)read(-1);};
  const compositionStart=()=>{composing=true;close();};
  const compositionEnd=()=>{composing=false;update();};
- const listeners=[['input',update],['keydown',keys,true],['keyup',update],['click',update],['focus',prefetch],['blur',close],['compositionstart',compositionStart],['compositionend',compositionEnd]];
+ const listeners=[['input',update],['keydown',keys,true],['keyup',update],['click',update],['blur',close],['compositionstart',compositionStart],['compositionend',compositionEnd]];
  for(const [type,fn,capture] of listeners)box.addEventListener(type,fn,!!capture);
- if(doc.activeElement===box)prefetch();
  return {
   root,
   isOpen:()=>!!at,
