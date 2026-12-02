@@ -3195,11 +3195,13 @@ button.ibx-media-open {
 .ibx-gif-stage .cs-gif.gs {
   margin-bottom: 0;
 }
-.ibx-comp.compact .ibx-gif-stage .cs-gif.gs {
-  grid-template-columns: 56px minmax(0, 1fr);
+.ibx-comp.compact .ibx-gif-stage {
+  --cs-gif-thumb: 56px;
 }
-.ibx-comp.compact .ibx-gif-stage .cs-gif .gs-thumb {
-  width: 56px;
+/* ⋯'s menu opens upward, over the thread, so it never covers the box or Send. */
+.ibx-gif-stage .cs-gif .gs-menu {
+  top: auto;
+  bottom: calc(100% + 4px);
 }
 /* The sheet: a thread too short or narrow for the popover (the composer measures it, sets
    data-gif-sheet and --cs-gif-room on it) gets the picker over the whole thread, stopping at

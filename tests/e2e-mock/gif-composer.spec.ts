@@ -178,6 +178,26 @@ async function dmStage(page: Page) {
   await expect(page.locator(".ibx-gif-stage .gs")).toBeVisible();
 }
 
+/** The staged GIF's ⋯ menu opens upward over the thread: inside the overlay, clear of the box
+ *  and Send, and nothing covers it. */
+async function menuFits(page: Page) {
+  await page.locator(".ibx-gif-stage .gs-more").click();
+  const menu = page.locator(".ibx-gif-stage .gs-menu");
+  await expect(menu).toBeVisible();
+  const m = await box(menu);
+  within(m, await box(page.locator(".ibx-ov")));
+  for (const l of [page.locator(".ibx-box"), dmSend(page)])
+    expect(apart(m, await box(l))).toBe(true);
+  expect(
+    await menu.evaluate((el) =>
+      [...el.querySelectorAll("button")].every((b) => {
+        const r = b.getBoundingClientRect();
+        return b.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }),
+    ),
+  ).toBe(true);
+}
+
 /** Two boxes share no area. */
 const apart = (a: Awaited<ReturnType<typeof box>>, b: typeof a) =>
   a.x + a.width <= b.x + 0.5 ||
@@ -230,9 +250,14 @@ for (const theme of ["light", "dark"] as const) {
       await search(page);
       await shot(page, `dm-picker-${theme}`);
       await page.locator(".gp-grid [role=option]").first().click();
-      await expect(page.locator(".gs-in")).toBeFocused();
+      await expect(page.getByLabel("Message")).toBeFocused();
+      await expect(page.locator(".ibx-gif-stage .gs-desc")).toHaveText("Ship it");
       await expect(dmGif(page)).toHaveAccessibleName("Replace GIF");
       await shot(page, `dm-staged-${theme}`);
+      await menuFits(page);
+      await shot(page, `dm-staged-menu-${theme}`);
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".gs-menu")).toBeHidden();
       // The stage is its own row above the box.
       const stage = await box(page.locator(".ibx-gif-stage"));
       expect(stage.y + stage.height).toBeLessThanOrEqual((await box(page.locator(".ibx-box"))).y);
@@ -290,6 +315,8 @@ for (const theme of ["light", "dark"] as const) {
         within(await box(l), comp);
       }
       await shot(page, `dm-250x250-staged-${theme}`);
+      await menuFits(page);
+      await shot(page, `dm-250x250-staged-menu-${theme}`);
     });
 
     test(`the GIF button and the hints reach 4.5:1 (${theme})`, async ({ page }) => {
