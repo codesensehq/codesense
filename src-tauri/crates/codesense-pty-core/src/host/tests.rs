@@ -280,8 +280,12 @@ fn closing_a_workspace_kills_every_session() {
 
 /// Writes `chunk` to `session`'s `cat` and waits for its echo in the emulator.
 fn chunk(host: &TerminalHost, session: &PtySessionId, chunk: &str) {
-    host.write(session, format!("{chunk}\n").as_bytes())
-        .unwrap();
+    host.write(
+        session,
+        format!("{chunk}\n").as_bytes(),
+        crate::domain::InputOrigin::Person,
+    )
+    .unwrap();
     let deadline = std::time::Instant::now() + WAIT;
     while !host
         .read_terminal_text(session, u32::MAX, crate::emulator::TextMode::Normal)
