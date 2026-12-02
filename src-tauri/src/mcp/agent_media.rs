@@ -4,6 +4,7 @@
 //! memory, or the provider's still, or a note saying why there is no image. An agent's
 //! read is not a view of the GIF (the serve hook never runs) and writes nothing: the
 //! bytes live only in the response.
+use std::collections::{BTreeMap, HashMap};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -40,7 +41,6 @@ pub(crate) enum Reason {
     Pending,
     Failed,
     Timeout,
-    NotProviderStill,
     ShownEarlier,
 }
 
@@ -53,7 +53,6 @@ impl Reason {
             Self::Pending => "pending",
             Self::Failed => "failed",
             Self::Timeout => "timeout",
-            Self::NotProviderStill => "not provider still",
             Self::ShownEarlier => "shown earlier",
         }
     }
@@ -64,11 +63,12 @@ impl Reason {
 pub(crate) enum Showing {
     /// The caption and the image.
     Image,
-    /// The caption only: the person's send came through a pane other than the built-in
-    /// Inbox pane.
+    /// The caption only: the person's send came from a pane other than the app's own
+    /// inbox, or the reader's team is unknown.
     CaptionOnly,
-    /// The caption and note `shown earlier`: an earlier read returned the image.
-    ShownEarlier,
+    /// The caption and the note an earlier read gave: `shown earlier` when it returned
+    /// the image.
+    Earlier(Reason),
 }
 
 /// One picture a person sent, on message `message_id`, as the reader's tool presented it.
@@ -86,8 +86,8 @@ pub(crate) struct Candidate {
 
 /// The pictures a person sent among `messages`, read from `team`'s inbox. Each
 /// attachment's Inbox pane mark is taken off, so the JSON reads as it always has. Only
-/// the person's rows count, and only a picture sent from the built-in Inbox pane is shown;
-/// another's gets its caption.
+/// the person's rows count, and only a picture sent from the app's own inbox (the
+/// built-in Inbox pane or the quick chat) is shown; another's gets its caption.
 pub(crate) fn inbox_candidates(team: &LaunchTeam, messages: &mut [ReadMessage]) -> Vec<Candidate> {
     let mut out = Vec::new();
     for m in messages {
@@ -135,7 +135,7 @@ pub(crate) fn chat_candidates(
                 showing: if m.message_id > read_before {
                     Showing::Image
                 } else {
-                    Showing::ShownEarlier
+                    Showing::Earlier(Reason::ShownEarlier)
                 },
             })
         })
@@ -285,13 +285,22 @@ pub(crate) fn note(message_id: i64, reason: Reason) -> String {
     format!("message {message_id}: image not shown: {}", reason.as_str())
 }
 
-/// Where one candidate stands while the call's media is worked out.
+/// Where one candidate stands before its animated read.
 #[derive(Debug)]
 enum Step {
     Caption,
     Note(Reason),
     /// An animated read, with the bytes reserved for it.
     Read(usize),
+    /// The still path, with the note it gets when no still is shown.
+    Still(Reason),
+}
+
+/// What one candidate got.
+#[derive(Debug)]
+enum Got {
+    Caption,
+    Note(Reason),
     /// The still path, with the note it gets when no still is shown.
     Still(Reason),
     Image(Vec<u8>, &'static str),
@@ -316,7 +325,7 @@ fn switch(source: &dyn Source, candidate: &Candidate) -> (Remote, Vec<Config>) {
 fn plan(source: &dyn Source, candidate: &Candidate, budget: &mut Budget) -> Step {
     match candidate.showing {
         Showing::CaptionOnly => return Step::Caption,
-        Showing::ShownEarlier => return Step::Note(Reason::ShownEarlier),
+        Showing::Earlier(reason) => return Step::Note(reason),
         Showing::Image => {}
     }
     match switch(source, candidate).0 {
@@ -353,11 +362,11 @@ fn still_source(
         Some(p @ (MediaProvider::Giphy | MediaProvider::Klipy)) => p,
         _ => return Err(reason),
     };
-    let url = source.still_url(a).ok_or(Reason::NotProviderStill)?;
+    let url = source.still_url(a).ok_or(reason)?;
     let host = url::Url::parse(&url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
-        .ok_or(Reason::NotProviderStill)?;
+        .ok_or(reason)?;
     for config in switch(source, candidate).1 {
         match config.remote {
             Remote::Off => return Err(Reason::Blocked),
@@ -378,31 +387,51 @@ fn image(bytes: Vec<u8>) -> Result<(Vec<u8>, &'static str), Reason> {
     Ok((bytes, mime))
 }
 
+/// What a read's pictures got.
+#[derive(Default)]
+pub(crate) struct Pictures {
+    /// The blocks after the read's JSON.
+    pub blocks: Vec<ContentBlock>,
+    /// Per picture the read was to show: `None` when it got its image, else its note.
+    pub outcomes: Vec<(i64, Option<Reason>)>,
+}
+
 /// The blocks after a read's JSON for `candidates`, oldest message first: per picture
 /// its caption, then its image or a note. Never fails: a picture that can't be shown
 /// gets a note.
 pub(crate) async fn blocks(
     source: &dyn Source,
+    candidates: Vec<Candidate>,
+    budget: Budget,
+) -> Vec<ContentBlock> {
+    show(source, candidates, budget).await.blocks
+}
+
+/// [`blocks`], with what each picture got.
+pub(crate) async fn show(
+    source: &dyn Source,
     mut candidates: Vec<Candidate>,
     mut budget: Budget,
-) -> Vec<ContentBlock> {
+) -> Pictures {
     if candidates.is_empty() {
-        return Vec::new();
+        return Pictures::default();
     }
     candidates.sort_by_key(|c| c.message_id);
     let until = tokio::time::Instant::now() + DEADLINE;
-    // Room for every caption and the longest note first.
+    // Room for every caption, and for the longest note after each picture that may get one.
     for c in &candidates {
         budget.spend_text(&caption(c.message_id, &c.attachment));
-        budget.spend_text(&note(c.message_id, Reason::NotProviderStill));
+        if c.showing != Showing::CaptionOnly {
+            budget.spend_text(&note(c.message_id, Reason::ShownEarlier));
+        }
     }
-    let mut steps: Vec<Step> = candidates
+    let steps: Vec<Step> = candidates
         .iter()
         .map(|c| plan(source, c, &mut budget))
         .collect();
 
-    // Animated reads, concurrently. A deadline that drops the only waiter on a shared
-    // re-fetch leaves it parked in the media state, where the next reader drives it.
+    // Animated reads, concurrently. A deadline only drops this call's wait: the media
+    // state finishes a re-fetch it started, for the next reader.
     let reads = steps
         .iter()
         .zip(&candidates)
@@ -414,33 +443,44 @@ pub(crate) async fn blocks(
                 tokio::time::timeout_at(until, source.animated(&c.team, &c.attachment)).await,
             )
         });
-    let read = futures_util::future::join_all(reads).await;
+    let mut read: HashMap<usize, _> = futures_util::future::join_all(reads)
+        .await
+        .into_iter()
+        .collect();
     for step in &steps {
         if let Step::Read(reserved) = step {
             budget.give(*reserved);
         }
     }
-    for (i, result) in read {
-        steps[i] = match result {
-            Err(_) => Step::Note(Reason::Timeout),
-            Ok(Err(_)) => Step::Still(Reason::Evicted),
-            Ok(Ok(bytes)) => match image(bytes) {
-                Ok((bytes, mime)) if budget.take(bytes.len()) => Step::Image(bytes, mime),
-                Ok(_) | Err(Reason::OverCap) => Step::Still(Reason::OverCap),
-                Err(reason) => Step::Note(reason),
+    let mut got: Vec<Got> = steps
+        .into_iter()
+        .enumerate()
+        .map(|(i, step)| match step {
+            Step::Caption => Got::Caption,
+            Step::Note(reason) => Got::Note(reason),
+            Step::Still(reason) => Got::Still(reason),
+            Step::Read(_) => match read.remove(&i) {
+                None | Some(Err(_)) => Got::Note(Reason::Timeout),
+                Some(Ok(Err(_))) => Got::Still(Reason::Evicted),
+                Some(Ok(Ok(bytes))) => match image(bytes) {
+                    Ok((bytes, mime)) if budget.take(bytes.len()) => Got::Image(bytes, mime),
+                    Ok(_) | Err(Reason::OverCap) => Got::Still(Reason::OverCap),
+                    Err(reason) => Got::Note(reason),
+                },
             },
-        };
-    }
+        })
+        .collect();
 
-    // Stills, at most MAX_STILL_FETCHES, concurrently under the same deadline.
+    // Stills, at most MAX_STILL_FETCHES, concurrently under the same deadline. A still
+    // that isn't shown leaves the picture its own note.
     let mut fetches = Vec::new();
     for (i, c) in candidates.iter().enumerate() {
-        let Step::Still(reason) = steps[i] else {
+        let Got::Still(reason) = got[i] else {
             continue;
         };
         match still_source(source, c, reason) {
-            Err(reason) => steps[i] = Step::Note(reason),
-            Ok(_) if fetches.len() >= MAX_STILL_FETCHES => steps[i] = Step::Note(reason),
+            Err(reason) => got[i] = Got::Note(reason),
+            Ok(_) if fetches.len() >= MAX_STILL_FETCHES => got[i] = Got::Note(reason),
             Ok((provider, url)) => fetches.push((i, provider, url)),
         }
     }
@@ -451,33 +491,104 @@ pub(crate) async fn blocks(
         )
     });
     for (i, result) in futures_util::future::join_all(stills).await {
-        steps[i] = match result {
-            Err(_) => Step::Note(Reason::Timeout),
-            Ok(Err(_)) => Step::Note(Reason::Failed),
+        let Got::Still(reason) = got[i] else {
+            continue;
+        };
+        got[i] = match result {
+            Err(_) => Got::Note(Reason::Timeout),
             Ok(Ok(bytes)) => match image(bytes) {
-                Ok((bytes, mime)) if budget.take(bytes.len()) => Step::Image(bytes, mime),
-                Ok(_) => Step::Note(Reason::OverCap),
-                Err(reason) => Step::Note(reason),
+                Ok((bytes, mime)) if budget.take(bytes.len()) => Got::Image(bytes, mime),
+                _ => Got::Note(reason),
             },
+            Ok(Err(_)) => Got::Note(reason),
         };
     }
 
-    let mut out = Vec::new();
-    for (c, step) in candidates.iter().zip(steps) {
-        out.push(ContentBlock::text(caption(c.message_id, &c.attachment)));
-        match step {
-            Step::Caption => {}
-            Step::Image(bytes, mime) => out.push(ContentBlock::image(
-                base64::engine::general_purpose::STANDARD.encode(&bytes),
-                mime.to_string(),
-            )),
-            Step::Note(reason) | Step::Still(reason) => {
-                out.push(ContentBlock::text(note(c.message_id, reason)))
+    let mut pictures = Pictures::default();
+    for (c, got) in candidates.iter().zip(got) {
+        pictures
+            .blocks
+            .push(ContentBlock::text(caption(c.message_id, &c.attachment)));
+        let shown = match got {
+            Got::Caption => continue,
+            Got::Image(bytes, mime) => {
+                pictures.blocks.push(ContentBlock::image(
+                    base64::engine::general_purpose::STANDARD.encode(&bytes),
+                    mime.to_string(),
+                ));
+                None
             }
-            Step::Read(_) => out.push(ContentBlock::text(note(c.message_id, Reason::Failed))),
+            Got::Note(reason) | Got::Still(reason) => {
+                pictures
+                    .blocks
+                    .push(ContentBlock::text(note(c.message_id, reason)));
+                Some(reason)
+            }
+        };
+        if c.showing == Showing::Image {
+            pictures.outcomes.push((c.message_id, shown));
         }
     }
-    out
+    pictures
+}
+
+/// What each chat picture got for each reader while the app runs: its image, its note,
+/// or nothing yet while the read that claimed it works it out. A later read of the same
+/// picture repeats that, fetching nothing; after a restart the reader's read watermark
+/// decides.
+#[derive(Default)]
+pub(crate) struct ChatShown {
+    #[allow(clippy::type_complexity)]
+    readers: std::sync::Mutex<HashMap<(String, String), BTreeMap<i64, Option<Reason>>>>,
+}
+
+/// The most pictures [`ChatShown`] keeps per reader; the oldest go first.
+const CHAT_SHOWN_PER_READER: usize = 1024;
+
+impl ChatShown {
+    /// Claim each picture `reader` is to be shown in `workspace` for this read. One an
+    /// earlier or concurrent read claimed gets that read's note instead, as does one the
+    /// read watermark puts before this read.
+    pub(crate) fn claim(&self, workspace: &str, reader: &str, candidates: &mut [Candidate]) {
+        let mut readers = self
+            .readers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let shown = readers
+            .entry((workspace.to_string(), reader.to_string()))
+            .or_default();
+        for c in candidates {
+            if c.showing == Showing::CaptionOnly {
+                continue;
+            }
+            match shown.get(&c.message_id) {
+                Some(got) => c.showing = Showing::Earlier(got.unwrap_or(Reason::ShownEarlier)),
+                None if c.showing == Showing::Image => {
+                    shown.insert(c.message_id, None);
+                }
+                None => {}
+            }
+        }
+        while shown.len() > CHAT_SHOWN_PER_READER {
+            shown.pop_first();
+        }
+    }
+
+    /// What this read's pictures got.
+    pub(crate) fn settle(&self, workspace: &str, reader: &str, outcomes: &[(i64, Option<Reason>)]) {
+        let mut readers = self
+            .readers
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let Some(shown) = readers.get_mut(&(workspace.to_string(), reader.to_string())) else {
+            return;
+        };
+        for (message_id, got) in outcomes {
+            if let Some(slot) = shown.get_mut(message_id) {
+                *slot = *got;
+            }
+        }
+    }
 }
 
 /// `ok_json(value)` with `images` after it: block 0 is the same JSON text.

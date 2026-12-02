@@ -1703,7 +1703,8 @@ export type HumanSendResult =
  *  to the human. `summary` is the message's one-line list preview. `inReplyTo` is the
  *  message of `team`'s inbox it answers (marked read for the human). `media` is a picture
  *  sent with it (then `text` may be blank); a role queue refuses it. `frameId` is the frame
- *  the send came from, so the host can tell the built-in Inbox pane. */
+ *  the send came from, so the host can tell the built-in Inbox pane; `appInbox` is set
+ *  only by the app's own inbox composer, which has no frame. */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1716,6 +1717,7 @@ export const sendInboxAsHuman = (
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
   frameId: string | null = null,
+  appInbox = false,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1729,6 +1731,7 @@ export const sendInboxAsHuman = (
     inReplyTo,
     media,
     frameId,
+    appInbox,
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust

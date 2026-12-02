@@ -57,9 +57,8 @@ pub(crate) async fn read_messages(
         serde_json::json!({"messages":messages,"reactions":reactions})
     };
     // The messages are already taken: a picture that can't be shown is a note, never an
-    // error. An authenticated caller is a remote tab, answered over one reverse MCP line.
-    let budget =
-        agent_media::Budget::for_caller(matches!(caller, Caller::Authenticated(_)), &value);
+    // error.
+    let budget = agent_media::Budget::for_caller(super::remote_authority::in_remote_call(), &value);
     let images = agent_media::blocks(&agent_media::Host(host), candidates, budget).await;
     agent_media::ok_json_with_images(value, images)
 }

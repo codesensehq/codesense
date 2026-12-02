@@ -1140,6 +1140,7 @@ describe("human inbox pane through the real bridge", () => {
         to: "@Lee",
         text: "Lee draft",
         frameId: expect.any(String),
+        appInbox: false,
       }),
     );
     act(() => revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Kim" } }));

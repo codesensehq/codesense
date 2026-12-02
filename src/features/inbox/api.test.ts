@@ -108,6 +108,7 @@ describe("inbox api", () => {
       inReplyTo: 9,
       media: null,
       frameId: null,
+      appInbox: true,
     });
   });
 

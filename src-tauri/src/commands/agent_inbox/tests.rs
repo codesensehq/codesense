@@ -81,6 +81,78 @@ pub(crate) struct FakeHost {
     /// Every sender looked up by session: `own_media_sender`, `caller_scope`,
     /// `caller_media_workspace`, `launch_team` and `tab_team`, as `(method, sender)`.
     lookups: Mutex<Vec<(&'static str, String)>>,
+    /// The GIF searches held in memory, as the app's GIF service holds them.
+    pub(crate) analytics: crate::gif::analytics::Analytics,
+    /// The still client an agent's still read goes through; none by default.
+    stills: Mutex<Option<Arc<FakeStills>>>,
+    /// What each chat picture got for each agent reading it.
+    shown: crate::mcp::agent_media::ChatShown,
+}
+
+/// Provider stills from memory, counting every fetch.
+#[derive(Default)]
+pub(crate) struct FakeStills {
+    calls: Mutex<Vec<String>>,
+    /// The bytes every fetch returns; `None` fails it.
+    bytes: Mutex<Option<Vec<u8>>>,
+}
+
+impl FakeStills {
+    pub(crate) fn serving(bytes: &[u8]) -> Arc<Self> {
+        let stills = Arc::new(Self::default());
+        *stills.bytes.lock().unwrap() = Some(bytes.to_vec());
+        stills
+    }
+    pub(crate) fn calls(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+}
+
+impl crate::media::preview::PreviewFetch for FakeStills {
+    fn get<'a>(
+        &'a self,
+        url: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<Vec<u8>, crate::media::Failure>> {
+        self.calls.lock().unwrap().push(url.to_string());
+        let bytes = self.bytes.lock().unwrap().clone();
+        Box::pin(async move {
+            bytes.ok_or(crate::media::Failure {
+                reason: "network",
+                retryable: true,
+            })
+        })
+    }
+}
+
+/// The messages of [`read_messages_in_team`].
+pub(crate) async fn read_messages<'a>(
+    host: &dyn InboxHost,
+    session_id: impl Into<Caller<'a>>,
+) -> Result<Vec<ReadMessage>, String> {
+    Ok(read_messages_in_team(host, session_id).await?.1)
+}
+
+/// [`reply_from_human_as`] from anywhere but the built-in Inbox pane.
+pub(crate) async fn reply_from_human_with_media(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    message_id: i64,
+    text: &str,
+    content_type: Option<inbox::MessageContentType>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+) -> Result<SendResult, String> {
+    reply_from_human_as(
+        host,
+        team,
+        message_id,
+        text,
+        content_type,
+        summary,
+        media,
+        MediaOwner::Human,
+    )
+    .await
 }
 
 /// One `prepare_media` call the fake saw.
@@ -145,7 +217,50 @@ impl FakeHost {
             fetch_panics: Default::default(),
             prepared: Mutex::default(),
             lookups: Mutex::default(),
+            analytics: crate::gif::analytics::Analytics::new(),
+            stills: Mutex::default(),
+            shown: Default::default(),
         })
+    }
+
+    /// An agent's still reads go through `stills`.
+    pub(crate) fn use_stills(&self, stills: Arc<FakeStills>) {
+        *self.stills.lock().unwrap() = Some(stills);
+    }
+
+    /// A GIF search returned `provider`'s GIF `id` at `url`, with its still at `still`.
+    pub(crate) fn found_gif(
+        &self,
+        provider: crate::gif::Provider,
+        id: &str,
+        url: &str,
+        still: &str,
+    ) {
+        let found = crate::gif::Found {
+            candidate: crate::gif::Candidate {
+                provider,
+                id: id.into(),
+                title: "a wave".into(),
+                url: url.into(),
+                preview_url: still.into(),
+                width: 2,
+                height: 3,
+                auto_loads: true,
+            },
+            pingbacks: Some(crate::gif::Pingbacks {
+                onload: None,
+                onclick: None,
+                onsent: None,
+            }),
+        };
+        self.analytics.record(
+            provider,
+            &[found],
+            crate::gif::Rating::G,
+            Some("wave"),
+            inbox::now_ms(),
+            0,
+        );
     }
 
     /// `team`'s media config is `config`.
@@ -366,11 +481,27 @@ impl InboxHost for FakeHost {
             let sha = attachment.sha256.as_deref().unwrap_or_default();
             return crate::media::read_cached(&self.dir.path().join("media-cache"), sha);
         };
-        crate::media::index_new_teams(&media, self, std::slice::from_ref(team)).await;
-        media
-            .read_unserved(&self.media_config(team), attachment)
-            .await
-            .map(|b| b.to_vec())
+        super::agent_read(self, &media, team, attachment).await
+    }
+
+    fn agent_still_url(&self, attachment: &crate::media::Attachment) -> Option<String> {
+        super::held_still_url(&self.analytics, attachment, inbox::now_ms())
+    }
+
+    async fn agent_still(
+        &self,
+        provider: crate::media::MediaProvider,
+        url: &str,
+    ) -> Result<Vec<u8>, String> {
+        let stills = self.stills.lock().unwrap().clone();
+        match stills {
+            Some(stills) => super::fetch_still(&*stills, provider, url).await,
+            None => Err("no still client".into()),
+        }
+    }
+
+    fn chat_shown(&self) -> &crate::mcp::agent_media::ChatShown {
+        &self.shown
     }
 
     fn present_media(&self, team: &LaunchTeam, attachments: &mut [crate::media::Attachment]) {
@@ -8017,7 +8148,7 @@ async fn media_off_or_ask_on_the_team_gives_a_note() {
 async fn a_remote_tab_reads_the_picture_under_its_line() {
     let fake = FakeHost::new();
     from_person(&fake, HUMAN, "H1", pane_gif());
-    let (_, rest) = h1_reads(&fake, Caller::Authenticated("H1")).await;
+    let (_, rest) = remotely(h1_reads(&fake, Caller::Authenticated("H1"))).await;
     assert_eq!(rest.len(), 2, "{rest:?}");
     assert_eq!(rest[1], "image image/gif");
 }
@@ -8256,4 +8387,394 @@ async fn a_picture_that_cannot_be_read_still_drains_its_message() {
     );
     let (again, _) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
     assert!(again["messages"].as_array().unwrap().is_empty(), "{again}");
+}
+
+/// `call` as a call from H1's tab on another machine.
+async fn remotely<F: std::future::Future>(call: F) -> F::Output {
+    crate::mcp::remote_authority::as_remote_context(
+        Some(("H1".into(), "S1".into())),
+        Some(launch_team("default")),
+        call,
+    )
+    .await
+}
+
+/// The person's send of `media` to H1 as `owner` sends it, settled.
+async fn person_sends(
+    fake: &Arc<FakeHost>,
+    media: &crate::media::MediaInput,
+    owner: MediaOwner,
+) -> i64 {
+    let id = human_sent_id(
+        crate::commands::agent_read_model::send_as_human_as(
+            &port(fake),
+            &launch_team("default"),
+            "H1",
+            "",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(media),
+            owner,
+        )
+        .await
+        .unwrap(),
+    );
+    settled(fake, id).await;
+    id
+}
+
+#[test]
+fn the_apps_inbox_composer_sends_as_the_inbox_pane() {
+    use crate::dashboard_stream::frame::FrameCallerKind;
+    assert_eq!(send_owner(None, true), MediaOwner::InboxPane);
+    assert_eq!(send_owner(None, false), MediaOwner::Human);
+    // A named frame decides alone: the flag never makes another page's send the inbox's.
+    let pane = pane_frame(FrameCallerKind::Builtin, "right-pane", true);
+    let team_page = pane_frame(FrameCallerKind::Team, "right-pane", true);
+    assert_eq!(send_owner(Some(Some(&pane)), false), MediaOwner::InboxPane);
+    assert_eq!(send_owner(Some(Some(&team_page)), true), MediaOwner::Human);
+    assert_eq!(send_owner(Some(None), true), MediaOwner::Human);
+}
+
+#[tokio::test]
+async fn a_gif_sent_from_the_apps_inbox_composer_reaches_the_agent_as_an_image() {
+    let fake = FakeHost::new();
+    let fetch = Arc::new(crate::media::FakeFetch::default());
+    fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+    fake.use_media(fetch);
+    let id = person_sends(&fake, &tagged_media(), send_owner(None, true)).await;
+    let (body, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(body["messages"][0]["messageId"], id);
+    assert_eq!(
+        rest.get(1).map(String::as_str),
+        Some("image image/gif"),
+        "{rest:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_gif_from_the_inbox_pane_to_a_role_queue_is_refused() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let asked = asked_by_h2(&host, Some("role:triage")).await;
+    let before = fake.rows().len();
+    let deliveries = role_deliveries(&fake, "default").len();
+    let refused = reply_from_human_as(
+        &host,
+        &launch_team("default"),
+        asked,
+        "here",
+        None,
+        None,
+        Some(&tagged_media()),
+        MediaOwner::InboxPane,
+    )
+    .await
+    .unwrap();
+    assert!(is_invalid(&refused), "{refused:?}");
+    assert_eq!(fake.rows().len(), before, "nothing stored");
+    assert_eq!(role_deliveries(&fake, "default").len(), deliveries);
+    assert!(fake.media_sent.lock().unwrap().is_empty());
+}
+
+const STILL_URL: &str = "https://media.giphy.com/media/g2/200w_s.gif";
+const UNHELD_URL: &str = "https://media.giphy.com/media/g2/giphy.gif";
+
+/// The person's GIPHY GIF `g2`: sent before a restart, so this run has it neither in
+/// memory nor fetchable again, and a search this run found it with its still.
+async fn evicted_with_a_still(fake: &Arc<FakeHost>) -> (i64, Arc<FakeStills>) {
+    // Not `GIF`'s bytes, so its sha is its own.
+    let before = Arc::new(crate::media::FakeFetch::default());
+    before.serve(UNHELD_URL, b"GIF89a\x02\x00\x03\x00\x02", UNHELD_URL, None);
+    fake.use_media(before);
+    let media = crate::media::MediaInput {
+        provider: Some(crate::media::MediaProvider::Giphy),
+        provider_id: Some("g2".into()),
+        ..provider_media(UNHELD_URL)
+    };
+    let id = person_sends(fake, &media, MediaOwner::InboxPane).await;
+    fake.found_gif(crate::gif::Provider::Giphy, "g2", UNHELD_URL, STILL_URL);
+    let stills = FakeStills::serving(GIF);
+    fake.use_stills(stills.clone());
+    (id, stills)
+}
+
+#[tokio::test]
+async fn an_agents_refetch_and_still_read_are_not_views_and_write_nothing() {
+    let fake = FakeHost::new();
+    let gif = crate::gif::register::tests::Harness::new();
+    gif.found_all("g1");
+    fake.use_registration(gif.registration.clone());
+    let (still_id, stills) = evicted_with_a_still(&fake).await;
+    let fetch = Arc::new(crate::media::FakeFetch::default());
+    fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+    fake.use_media(fetch);
+    let refetched = person_sends(&fake, &tagged_media(), MediaOwner::InboxPane).await;
+    eventually(|| gif.wire.actions() == ["SENT"]).await;
+    // The restart: this run's media state holds nothing yet, and fails g2's re-fetch.
+    let fetch = Arc::new(crate::media::FakeFetch::default());
+    fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+    fetch.fail(
+        UNHELD_URL,
+        crate::media::Failure {
+            reason: "gone",
+            retryable: false,
+        },
+    );
+    let media = fake.use_media(fetch.clone());
+    let host = port(&fake);
+    let (registration, persist) = (gif.registration.clone(), host.clone());
+    media.when_served(crate::gif::register::serve_hook(
+        move || Some(registration.clone()),
+        Arc::downgrade(&media),
+        move || persist.clone(),
+    ));
+    // The startup index, as the app builds it.
+    crate::media::index_new_teams(&media, &*fake, &[launch_team("default")]).await;
+    let cache = fake.dir().join("media-cache");
+    let marker = fake.dir().join(crate::media::purge::MARKER);
+    let snapshot = || {
+        (
+            files_under(&cache),
+            marker.exists(),
+            media.index.references(&gif_sha()),
+        )
+    };
+    let before = snapshot();
+    let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(
+        rest,
+        [
+            rest[0].clone(),
+            "image image/gif".to_string(),
+            rest[2].clone(),
+            "image image/gif".to_string()
+        ],
+        "{rest:?}"
+    );
+    assert!(rest[0].starts_with(&format!("message {still_id} ")));
+    assert!(rest[2].starts_with(&format!("message {refetched} ")));
+    let mut calls = fetch.calls();
+    calls.sort();
+    assert_eq!(calls, [TAGGED_URL, UNHELD_URL], "both were fetched again");
+    assert_eq!(stills.calls(), [STILL_URL]);
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert_eq!(gif.wire.actions(), ["SENT"], "no view is reported");
+    assert!(fake
+        .rows()
+        .iter()
+        .all(|m| m.attachments.iter().all(|a| !a.onload_sent)));
+    assert_eq!(
+        snapshot(),
+        before,
+        "the cache folder, its temp files, the purge marker and the index are unchanged"
+    );
+}
+
+#[tokio::test]
+async fn media_off_or_ask_fetches_nothing_for_an_agents_read() {
+    for remote in [
+        crate::media::Remote::Off,
+        crate::media::Remote::Ask,
+        crate::media::Remote::Auto,
+    ] {
+        let fake = FakeHost::new();
+        let (id, stills) = evicted_with_a_still(&fake).await;
+        let fetch = Arc::new(crate::media::FakeFetch::default());
+        fetch.serve(UNHELD_URL, GIF, UNHELD_URL, None);
+        fake.use_media(fetch.clone());
+        fake.set_media_config(
+            "default",
+            crate::media::Config {
+                remote,
+                ..Default::default()
+            },
+        );
+        let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+        if remote == crate::media::Remote::Auto {
+            assert_eq!(rest[1], "image image/gif", "the control reads");
+            continue;
+        }
+        let reason = if remote == crate::media::Remote::Off {
+            "blocked"
+        } else {
+            "pending"
+        };
+        assert_eq!(rest[1], format!("message {id}: image not shown: {reason}"));
+        assert!(fetch.calls().is_empty(), "{remote:?}: {:?}", fetch.calls());
+        assert!(
+            stills.calls().is_empty(),
+            "{remote:?}: {:?}",
+            stills.calls()
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_still_path_takes_a_held_still_that_binds_on_its_providers_hosts() {
+    let fake = FakeHost::new();
+    let attachment = |provider, id: &str, url: &str| crate::media::Attachment {
+        provider: Some(provider),
+        provider_id: Some(id.into()),
+        source_url: Some(url.into()),
+        ..gif_attachment("cached")
+    };
+    use crate::media::MediaProvider::{Giphy, Klipy};
+    let klipy_url = "https://static.klipy.com/ii/k1/gif.gif";
+    let klipy_still = "https://static.klipy.com/ii/k1/still.gif";
+    fake.found_gif(crate::gif::Provider::Giphy, "g2", UNHELD_URL, STILL_URL);
+    fake.found_gif(crate::gif::Provider::Klipy, "k1", klipy_url, klipy_still);
+    let now = inbox::now_ms();
+    let held = |a| held_still_url(&fake.analytics, &a, now);
+    assert_eq!(
+        held(attachment(Giphy, "g2", UNHELD_URL)).as_deref(),
+        Some(STILL_URL)
+    );
+    assert_eq!(
+        held(attachment(Klipy, "k1", klipy_url)).as_deref(),
+        Some(klipy_still)
+    );
+    // The search must have returned the GIF at the sent URL, for that provider and id.
+    assert_eq!(held(attachment(Giphy, "g2", TAGGED_URL)), None);
+    assert_eq!(held(attachment(Giphy, "g9", UNHELD_URL)), None);
+    assert_eq!(held(attachment(Klipy, "g2", UNHELD_URL)), None);
+    assert_eq!(
+        held(attachment(
+            crate::media::MediaProvider::None,
+            "g2",
+            UNHELD_URL
+        )),
+        None
+    );
+    // Expired.
+    assert_eq!(
+        held_still_url(
+            &fake.analytics,
+            &attachment(Giphy, "g2", UNHELD_URL),
+            i64::MAX
+        ),
+        None
+    );
+    // A still is fetched from its provider's hosts only.
+    let stills = FakeStills::serving(GIF);
+    assert_eq!(fetch_still(&*stills, Giphy, STILL_URL).await.unwrap(), GIF);
+    assert_eq!(
+        fetch_still(&*stills, Klipy, klipy_still).await.unwrap(),
+        GIF
+    );
+    assert!(fetch_still(&*stills, Giphy, klipy_still).await.is_err());
+    assert!(fetch_still(&*stills, Klipy, STILL_URL).await.is_err());
+    assert!(
+        fetch_still(&*stills, Giphy, "https://example.com/still.gif")
+            .await
+            .is_err()
+    );
+    assert_eq!(stills.calls(), [STILL_URL, klipy_still]);
+}
+
+/// A GIF of `len` bytes ending in `tag`, cached on disk, sent by the person to H1 from
+/// the Inbox pane.
+fn big_from_person(fake: &FakeHost, len: usize, tag: u8) -> i64 {
+    use sha2::Digest as _;
+    let mut bytes = GIF.to_vec();
+    bytes.resize(len - 1, 0);
+    bytes.push(tag);
+    let sha = format!("{:x}", sha2::Sha256::digest(&bytes));
+    let id = from_person(
+        fake,
+        HUMAN,
+        "H1",
+        crate::media::Attachment {
+            sha256: Some(sha.clone()),
+            bytes: Some(len as u64),
+            ..pane_gif()
+        },
+    );
+    std::fs::write(fake.dir().join("media-cache").join(sha), bytes).unwrap();
+    id
+}
+
+#[tokio::test]
+async fn a_remote_read_of_three_large_gifs_stays_under_its_line() {
+    use crate::mcp::agent_media::REMOTE_RESPONSE_BYTES;
+    use crate::mcp::handler::ReadMessagesParams;
+    for remote in [true, false] {
+        let fake = FakeHost::new();
+        let ids: Vec<i64> = (1..=3)
+            .map(|tag| big_from_person(&fake, 300 * 1024, tag))
+            .collect();
+        let read = crate::mcp::caller_tools::read_messages(
+            &*fake,
+            Caller::Authenticated("H1"),
+            ReadMessagesParams { session_id: None },
+        );
+        let read = if remote {
+            remotely(read).await
+        } else {
+            read.await
+        }
+        .unwrap();
+        let encoded = serde_json::to_string(&read).unwrap().len();
+        let images = read
+            .content
+            .iter()
+            .filter(|b| b.as_image().is_some())
+            .count();
+        let texts: Vec<String> = read.content[1..]
+            .iter()
+            .filter_map(|b| b.as_text().map(|t| t.text.clone()))
+            .collect();
+        if remote {
+            assert!(encoded < REMOTE_RESPONSE_BYTES, "{encoded}");
+            assert_eq!(images, 2);
+            assert_eq!(
+                texts.last().unwrap(),
+                &format!("message {}: image not shown: over cap", ids[2])
+            );
+        } else {
+            assert_eq!(images, 3, "{texts:?}");
+        }
+    }
+}
+
+#[test]
+fn only_read_messages_and_workspace_chat_read_answer_with_images() {
+    // inbox_list, claim_role_messages, accept_role_message and every other tool answer
+    // with their JSON alone.
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let mut callers: Vec<String> = files_under(&src)
+        .into_iter()
+        .filter(|(path, _)| {
+            let name = path.file_name().unwrap().to_string_lossy();
+            name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !path.components().any(|c| c.as_os_str() == "tests")
+                && !path.ends_with("mcp/agent_media.rs")
+        })
+        .filter(|(_, text)| {
+            let text = String::from_utf8_lossy(text);
+            [
+                "ok_json_with_images(",
+                "agent_media::show(",
+                "agent_media::blocks(",
+            ]
+            .iter()
+            .any(|call| text.contains(call))
+        })
+        .map(|(path, _)| {
+            path.strip_prefix(&src)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    callers.sort();
+    assert_eq!(
+        callers,
+        ["mcp/caller_tools.rs", "mcp/workspace_chat_tools.rs"]
+    );
 }

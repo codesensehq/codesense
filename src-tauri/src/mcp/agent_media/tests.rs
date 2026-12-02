@@ -183,7 +183,6 @@ fn reason_of(text: &str) -> Reason {
         Reason::Pending,
         Reason::Failed,
         Reason::Timeout,
-        Reason::NotProviderStill,
         Reason::ShownEarlier,
     ]
     .into_iter()
@@ -282,7 +281,7 @@ async fn five_gifs_fill_the_call_and_the_fifth_falls_back() {
             (2, image.clone()),
             (3, image.clone()),
             (4, image),
-            (5, "not provider still".into())
+            (5, "over cap".into())
         ]
     );
     assert_eq!(fake.reads(), 4, "the one that doesn't fit is never read");
@@ -309,7 +308,7 @@ async fn a_later_smaller_image_takes_a_skipped_ones_place() {
     let fake = Fake::serving(&list);
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
     let out = outcomes(&got);
-    assert_eq!(out[3], (4, "not provider still".into()));
+    assert_eq!(out[3], (4, "over cap".into()));
     assert_eq!(out[4], (5, format!("image {}", 100 * 1024)));
 }
 
@@ -324,7 +323,7 @@ async fn the_still_comes_from_the_held_search_entry() {
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
     assert_eq!(
         outcomes(&got),
-        vec![(1, "not provider still".into()), (2, "image 3000".into())]
+        vec![(1, "over cap".into()), (2, "image 3000".into())]
     );
     assert_eq!(fake.stills(), vec![still_url(2)], "no held entry, no fetch");
 }
@@ -346,19 +345,27 @@ async fn a_call_fetches_at_most_three_stills() {
 
 #[tokio::test]
 async fn a_failed_still_and_a_still_off_the_allowed_hosts_get_notes() {
-    let list = vec![
+    let mut list = vec![
         cached(1, MAX_IMAGE_BYTES + 1),
         cached(2, MAX_IMAGE_BYTES + 1),
+        cached(3, 1000),
     ];
-    let mut fake = Fake::serving(&list).hold(1);
+    // Evicted: presented as pending with its sha.
+    list[2].0.attachment.state = "pending".into();
+    let mut fake = Fake::serving(&list).hold(1).hold(3);
     fake.held
         .insert("g2".into(), "https://example.com/still.gif".into());
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
+    // A still that fails keeps the reason the GIF wasn't shown.
     assert_eq!(
         outcomes(&got),
-        vec![(1, "failed".into()), (2, "blocked".into())]
+        vec![
+            (1, "over cap".into()),
+            (2, "blocked".into()),
+            (3, "evicted".into())
+        ]
     );
-    assert_eq!(fake.stills(), vec![still_url(1)]);
+    assert_eq!(fake.stills(), vec![still_url(1), still_url(3)]);
 }
 
 #[tokio::test]
@@ -385,9 +392,9 @@ async fn each_state_gets_its_note() {
         vec![
             (1, "blocked".into()),
             (2, "pending".into()),
-            (3, "not provider still".into()),
+            (3, "failed".into()),
             (4, "evicted".into()),
-            (5, "not provider still".into()),
+            (5, "evicted".into()),
         ]
     );
     assert_eq!(fake.reads(), 1);
@@ -457,17 +464,99 @@ async fn ask_gives_pending_even_with_the_bytes_in_memory() {
 
 #[tokio::test]
 async fn caption_only_and_shown_earlier() {
-    let mut list = vec![cached(1, 1000), cached(2, 1000)];
+    let mut list = vec![cached(1, 1000), cached(2, 1000), cached(3, 1000)];
     list[0].0.showing = Showing::CaptionOnly;
-    list[1].0.showing = Showing::ShownEarlier;
+    list[1].0.showing = Showing::Earlier(Reason::ShownEarlier);
+    list[2].0.showing = Showing::Earlier(Reason::Pending);
     let fake = Fake::serving(&list);
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
     let s = shown(&got);
-    assert_eq!(s.len(), 3, "{s:?}");
+    assert_eq!(s.len(), 5, "{s:?}");
     assert!(matches!(&s[0], Shown::Text(t) if t.starts_with("message 1 · GIF (GIPHY)")));
     assert!(matches!(&s[1], Shown::Text(t) if t.starts_with("message 2 · GIF (GIPHY)")));
     assert_eq!(s[2], Shown::Text(note(2, Reason::ShownEarlier)));
+    assert_eq!(s[4], Shown::Text(note(3, Reason::Pending)));
     assert_eq!(fake.reads(), 0);
+}
+
+#[tokio::test]
+async fn show_tells_what_each_picture_it_was_to_show_got() {
+    let mut list = vec![
+        cached(1, 1000),
+        cached(2, MAX_IMAGE_BYTES + 1),
+        cached(3, 1000),
+    ];
+    list[2].0.showing = Showing::CaptionOnly;
+    let fake = Fake::serving(&list);
+    let got = show(&fake, candidates(&list), Budget::local()).await;
+    assert_eq!(got.outcomes, vec![(1, None), (2, Some(Reason::OverCap))]);
+}
+
+#[tokio::test]
+async fn a_caption_only_picture_leaves_room_for_an_image() {
+    // A remote line that fits one 600 KiB image and the captions of 500 pictures shown
+    // as their captions only, but not room for a note after each of them too.
+    let mut list: Vec<_> = (1..=500).map(|id| cached(id, 10)).collect();
+    for (c, _) in &mut list {
+        c.showing = Showing::CaptionOnly;
+    }
+    list.push(cached(501, 600 * 1024));
+    let fake = Fake::serving(&list);
+    let json = serde_json::json!({"messages": []});
+    let got = blocks(&fake, candidates(&list), Budget::for_caller(true, &json)).await;
+    assert_eq!(outcomes(&got), vec![(501, format!("image {}", 600 * 1024))]);
+    let line = serde_json::to_string(&ok_json_with_images(json, got).unwrap()).unwrap();
+    assert!(line.len() < REMOTE_RESPONSE_BYTES, "{}", line.len());
+}
+
+#[test]
+fn a_chat_picture_is_claimed_by_one_read_and_then_repeats_what_it_got() {
+    let shown = ChatShown::default();
+    let image = |id| {
+        let (mut c, _) = cached(id, 10);
+        c.showing = Showing::Image;
+        c
+    };
+    let showing = |list: &[Candidate]| list.iter().map(|c| c.showing).collect::<Vec<_>>();
+    let mut first = vec![image(1), image(2)];
+    shown.claim("ws", "H1", &mut first);
+    assert_eq!(showing(&first), [Showing::Image, Showing::Image]);
+    // A read at the same time finds both claimed.
+    let mut concurrent = vec![image(1), image(2)];
+    shown.claim("ws", "H1", &mut concurrent);
+    assert_eq!(
+        showing(&concurrent),
+        [Showing::Earlier(Reason::ShownEarlier); 2]
+    );
+    shown.settle("ws", "H1", &[(1, None), (2, Some(Reason::Pending))]);
+    let mut again = vec![image(1), image(2)];
+    shown.claim("ws", "H1", &mut again);
+    assert_eq!(
+        showing(&again),
+        [
+            Showing::Earlier(Reason::ShownEarlier),
+            Showing::Earlier(Reason::Pending)
+        ]
+    );
+    // A read the watermark says came earlier repeats what that read got too.
+    let mut watermark = vec![image(2)];
+    watermark[0].showing = Showing::Earlier(Reason::ShownEarlier);
+    shown.claim("ws", "H1", &mut watermark);
+    assert_eq!(showing(&watermark), [Showing::Earlier(Reason::Pending)]);
+    // Another reader, or the same reader in another workspace, is its own.
+    for (workspace, reader) in [("ws", "H2"), ("other", "H1")] {
+        let mut theirs = vec![image(1)];
+        shown.claim(workspace, reader, &mut theirs);
+        assert_eq!(showing(&theirs), [Showing::Image]);
+    }
+    // A caption-only picture is never claimed, and the watermark's word stands.
+    let mut rest = vec![image(3), image(4)];
+    rest[0].showing = Showing::CaptionOnly;
+    rest[1].showing = Showing::Earlier(Reason::ShownEarlier);
+    shown.claim("ws", "H1", &mut rest);
+    let mut later = vec![image(3)];
+    shown.claim("ws", "H1", &mut later);
+    assert_eq!(showing(&later), [Showing::Image]);
 }
 
 #[test]
@@ -519,7 +608,7 @@ async fn a_remote_caller_stays_under_its_line() {
     let out = outcomes(&remote);
     assert_eq!(out[0], (1, format!("image {}", 300 * 1024)));
     assert_eq!(out[1], (2, format!("image {}", 300 * 1024)));
-    assert_eq!(out[2], (3, "not provider still".into()));
+    assert_eq!(out[2], (3, "over cap".into()));
     let result = ok_json_with_images(json, remote).unwrap();
     let line = serde_json::to_string(&result).unwrap();
     assert!(line.len() < REMOTE_RESPONSE_BYTES, "{}", line.len());

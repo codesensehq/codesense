@@ -1953,7 +1953,8 @@ pub async fn agent_read_roles(
 /// `sendAsHuman`): `to` is `@session`, `#role`, or a bare name; `in_reply_to` is the
 /// message of `team`'s inbox it answers; `media` an optional GIF or image by url, which
 /// the action gate admits from the Inbox pane only. `frame_id` is the frame the send came
-/// from: only the built-in Inbox pane's picture is shown to the agent that reads it.
+/// from, and `app_inbox` is set by the app's own inbox composer, which has none: only a
+/// picture from either is shown to the agent that reads it.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_inbox_as_human(
@@ -1969,8 +1970,13 @@ pub async fn send_inbox_as_human(
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
     frame_id: Option<String>,
+    app_inbox: Option<bool>,
 ) -> Result<HumanSendResult, String> {
-    let owner = crate::commands::agent_inbox::human_media_owner(&app, frame_id.as_deref());
+    let owner = crate::commands::agent_inbox::human_media_owner(
+        &app,
+        frame_id.as_deref(),
+        app_inbox == Some(true),
+    );
     let host = AppInboxHost::port(app.clone());
     let result = send_as_human_as(
         &host,

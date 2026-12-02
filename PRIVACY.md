@@ -98,10 +98,14 @@ Install & Restart.
   It is downloaded again by itself only when an agent in one of this app's tabs
   sent it, `remote` is `auto` and its host is on the list; otherwise it waits
   for your click. When an agent reads a picture you sent it from the Inbox
-  pane, or posted in its workspace chat, the app may download that GIPHY or
+  pane or the app's quick chat, or one you posted in a workspace chat (every
+  agent in that chat reads it, each once), the app may download that GIPHY or
   KLIPY picture again into memory to show it to the agent; when it is too
   large, it downloads the picture's small still from GIPHY or KLIPY instead.
-  Neither tells GIPHY or KLIPY the picture was viewed. Other pictures are kept
+  Both requests reach the provider's servers, which see your IP address and
+  which picture, as for any download; the app sends no view ping for an
+  agent's read. An agent in a remote tab gets the picture over its
+  connection to that machine. Other pictures are kept
   in the app's cache folder
   (`inbox-media`, 256 MiB at most, oldest removed first). On the first start
   after this update, the app deletes GIPHY and KLIPY pictures that earlier
@@ -119,8 +123,11 @@ Install & Restart.
 - **Code:** `src-tauri/src/media/mod.rs` (`fetch`),
   `src-tauri/src/media/state.rs` (`fetch`, `fetch_or_cached`, `read_unserved`),
   `src-tauri/src/media/preview.rs` (`still_bytes`),
-  `src-tauri/src/mcp/agent_media.rs` (`blocks`),
-  `src-tauri/src/commands/agent_inbox.rs` (`fetch_media`),
+  `src-tauri/src/mcp/agent_media.rs` (`blocks`, `show`),
+  `src-tauri/src/mcp/caller_tools.rs` (`read_messages`),
+  `src-tauri/src/mcp/workspace_chat_tools.rs` (`read_answer`),
+  `src-tauri/src/commands/agent_inbox.rs` (`fetch_media`, and `AppInboxHost`'s
+  `agent_media` and `agent_still`),
   `src/features/weft/components/inbox-message-content.tsx` (`sanitizeInboxHtml`,
   `MARKDOWN_COMPONENTS`).
 
