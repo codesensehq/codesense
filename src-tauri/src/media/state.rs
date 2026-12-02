@@ -302,7 +302,8 @@ impl MediaState {
 
     /// The bytes of `sha`: from memory, then (only for a sha that is not memory-only)
     /// from disk, then fetched again from `source` when one was admitted. Concurrent
-    /// misses on one sha share a single fetch.
+    /// misses on one sha share a single fetch, which runs to the end even when every
+    /// reader stops waiting.
     pub(crate) async fn fetch_or_cached(
         self: &Arc<Self>,
         sha: &str,
@@ -334,12 +335,20 @@ impl MediaState {
                 if !self.may_refetch(sha) {
                     return Err("media unavailable".into());
                 }
-                let state = self.clone();
-                let key = sha.to_string();
-                let refetch = async move {
+                let (state, key) = (self.clone(), sha.to_string());
+                // Its own task, so a reader that stops waiting never stops it: the bytes
+                // still reach memory for the next reader.
+                let task = tauri::async_runtime::spawn(async move {
                     let result = state.refetch(&key, &source).await;
                     lock(&state.inflight).remove(&key);
                     result
+                });
+                let (state, key) = (self.clone(), sha.to_string());
+                let refetch = async move {
+                    task.await.unwrap_or_else(|_| {
+                        lock(&state.inflight).remove(&key);
+                        Err(super::failure("interrupted"))
+                    })
                 }
                 .boxed()
                 .shared();

@@ -1012,6 +1012,45 @@ async fn concurrent_misses_on_one_sha_make_one_fetch() {
     assert_eq!(fetch.calls().len(), 1);
 }
 
+#[tokio::test]
+async fn a_refetch_finishes_when_its_only_reader_gives_up() {
+    let fetch = Arc::new(FakeFetch::default());
+    let url = "https://i.giphy.com/dropped.gif";
+    let bytes = gif(11);
+    fetch.serve(url, &bytes, url, None);
+    let gate = fetch.hold();
+    let (_dir, state) = state_over(&fetch);
+    let sha = sha_of(&bytes);
+    state.note(
+        &owner("a", 1),
+        1,
+        &[cached_ref(url, true, &sha, MediaProvider::Giphy)],
+    );
+    let config = Config::default();
+    // The reader's deadline passes while the fetch is held, dropping its waiter.
+    let gave_up = tokio::time::timeout(
+        std::time::Duration::from_millis(50),
+        read(&state, &config, &sha),
+    )
+    .await;
+    assert!(gave_up.is_err());
+    assert_eq!(fetch.calls().len(), 1);
+    gate.notify_one();
+    for _ in 0..200 {
+        if state.memory.contains(&sha, std::time::Instant::now()) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert!(state.memory.contains(&sha, std::time::Instant::now()));
+    // The next reader takes the bytes from memory, with no second fetch.
+    assert_eq!(
+        read(&state, &config, &sha).await.unwrap().as_ref(),
+        bytes.as_slice()
+    );
+    assert_eq!(fetch.calls().len(), 1);
+}
+
 /// A reader's path: admission from the index, then memory, disk or a re-fetch.
 async fn read(
     state: &Arc<MediaState>,
@@ -1598,7 +1637,7 @@ async fn still_bytes_checks_host_address_and_image() {
         preview::still_bytes(&stills, GIPHY_HOSTS, url)
             .await
             .unwrap(),
-        gif(3)
+        (gif(3), "image/gif")
     );
     for (hosts, url, reason) in [
         (GIPHY_HOSTS, "https://example.com/still.gif", "host"),
