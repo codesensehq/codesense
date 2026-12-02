@@ -204,8 +204,9 @@ describe("Bring here", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Bring here" }));
 
     const key = { kind: "tile", team: TEAM, id: FILE };
-    await waitFor(() => expect(io.focusOwner).toHaveBeenCalledWith(key));
-    expect(io.bring).toHaveBeenCalledWith(key);
+    const held = { kind: "tab", team: TEAM, id: "/r/acme/core/content/notes/plan.md" };
+    await waitFor(() => expect(io.focusOwner).toHaveBeenCalledWith(key, held));
+    expect(io.bring).toHaveBeenCalledWith(key, held);
     expect(io.openKeyInTiles).not.toHaveBeenCalled();
     expect(io.toastError).toHaveBeenCalledWith(
       expect.stringContaining("has an unsaved edit; finish or discard it first"),
