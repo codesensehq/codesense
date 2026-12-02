@@ -272,6 +272,9 @@ export function usePipelineTree(
       if (prev.tree === null) {
         return prev.loading && prev.error === null ? prev : { ...prev, loading: true, error: null };
       }
+      // Continue reading over a stopped tree loads at once, before the new scan's first partial.
+      if (manualRetry && manualTrigger > 0 && isStopped(prev.tree))
+        return { ...prev, loading: true, error: null };
       // Already have a tree — clear any stale error but keep showing it
       // while the background scan runs.
       return prev.error === null ? prev : { ...prev, error: null };
