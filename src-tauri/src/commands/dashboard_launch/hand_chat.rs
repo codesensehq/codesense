@@ -12,7 +12,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 use std::time::Duration;
 
-use codesense_pty_core::layout::{LayoutSnapshot, WorkspaceDescriptor};
+use codesense_pty_core::layout::{LayoutSnapshot, TabEntry, Tags, WorkspaceDescriptor};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 use tokio::time::Instant;
@@ -210,17 +210,26 @@ fn lowest_free_name(label: &str, taken: &[String]) -> String {
 }
 
 /// The descriptor of the workspace whose live tab runs `session` in `snapshot`.
+#[cfg(test)]
 pub(crate) fn live_tab_descriptor<'a>(
     snapshot: &'a LayoutSnapshot,
     session: &str,
 ) -> Option<&'a WorkspaceDescriptor> {
-    Iterator::find(&mut snapshot.workspaces.values(), |workspace| {
-        workspace.tabs.iter().any(|tab| {
+    live_tab(snapshot, session).map(|(descriptor, _)| descriptor)
+}
+
+/// The live tab running `session` in `snapshot`, with its workspace's descriptor.
+pub(crate) fn live_tab<'a>(
+    snapshot: &'a LayoutSnapshot,
+    session: &str,
+) -> Option<(&'a WorkspaceDescriptor, &'a TabEntry)> {
+    snapshot.workspaces.values().find_map(|workspace| {
+        let tab = Iterator::find(&mut workspace.tabs.iter(), |tab| {
             codesense_pty_core::domain::PtySessionId::as_str(&tab.session) == session
                 && !tab.state.is_exited()
-        })
+        })?;
+        Some((&workspace.descriptor, tab))
     })
-    .map(|workspace| &workspace.descriptor)
 }
 
 /// A member's label: its MCP client's, from the closed table; else the CLI the tab's
@@ -239,8 +248,9 @@ pub(crate) trait HandChatHost: Send + Sync {
     fn connections(&self) -> Option<Arc<Connections>>;
     /// The launch restore after an app restart settled (or there was none).
     fn restore_settled(&self) -> bool;
-    /// The descriptor of the workspace whose live tab runs `session`, when it has a chat.
-    async fn descriptor(&self, session: &str) -> Option<WorkspaceDescriptor>;
+    /// The descriptor of the workspace whose live tab runs `session`, when it has a chat,
+    /// with the tags that tab records.
+    async fn live_tab(&self, session: &str) -> Option<(WorkspaceDescriptor, Tags)>;
     /// The handle `session` is registered under, registering an unregistered tab.
     async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String>;
     /// The CLI the tab's process probe found.
@@ -280,8 +290,8 @@ impl HandChatHost for AppHandChat {
         DashboardLaunchState::local_restore_caller_gate_settled(self.launch())
     }
 
-    async fn descriptor(&self, session: &str) -> Option<WorkspaceDescriptor> {
-        super::chat_descriptor_for_session(&self.0, session).await
+    async fn live_tab(&self, session: &str) -> Option<(WorkspaceDescriptor, Tags)> {
+        super::chat_tab_for_session(&self.0, session).await
     }
 
     async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String> {
@@ -368,13 +378,22 @@ pub(crate) async fn join_hand_chat_with(
     {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    if state.remote_handle_for_session(session).is_some() || state.is_agent_launch(session) {
+    // A launched seat: bound, staged but not bound yet, or (its tab's tags say) one the
+    // launch restore has not brought back, after it gave up or paused. Joining it would
+    // register it as a plain tab and write a hand member's tags over its launch's.
+    if state.remote_handle_for_session(session).is_some()
+        || state.is_agent_launch(session)
+        || state.staged_agent_revision(session).is_some()
+    {
         return;
     }
     if !state.is_hand_member(session) {
-        let Some(descriptor) = host.descriptor(session).await else {
+        let Some((descriptor, tags)) = host.live_tab(session).await else {
             return;
         };
+        if super::tags_record_an_agent_launch(&tags) {
+            return;
+        }
         if host.handle(session, &descriptor).await.is_none() {
             return;
         }

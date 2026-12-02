@@ -96,6 +96,13 @@ pub(crate) fn is_launch_tag(key: &str) -> bool {
     LAUNCH_TAGS.contains(&key)
 }
 
+/// Whether a tab's recorded tags name an agent launch (an agent revision, or a dashboard
+/// launch): a seat the launch restore brings back, never a tab a hand-started CLI joins.
+pub(crate) fn tags_record_an_agent_launch(tags: &Tags) -> bool {
+    tags.contains_key(TAG_LAUNCH_AGENT_REVISION)
+        || kind_of(tags.get(TAG_LAUNCH_KIND).map(|kind| &kind[..])) == KIND_DASHBOARD_LAUNCHED
+}
+
 /// The kind a tag names, as the registry spells it; anything else is a registration.
 fn kind_of(tag: Option<&str>) -> &'static str {
     match tag {
@@ -591,11 +598,13 @@ pub(crate) fn spawn_local_launch_restore(
                 Ok(None) => {
                     log::warn!(target: "agents", "local launch restore paused: the session server's layout is not live; a later layout read resumes it");
                     app.state::<DashboardLaunchState>().local_restore.release();
+                    leave_restored_members_of(&app);
                     return;
                 }
                 Err(error) => {
                     log::warn!(target: "agents", "local launch restore paused: {error}; a later layout read resumes it");
                     app.state::<DashboardLaunchState>().local_restore.release();
+                    leave_restored_members_of(&app);
                     return;
                 }
             }

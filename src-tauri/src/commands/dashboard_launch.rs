@@ -4078,6 +4078,17 @@ async fn chat_descriptor_for_session(
     app: &tauri::AppHandle,
     session: &str,
 ) -> Option<codesense_pty_core::layout::WorkspaceDescriptor> {
+    Option::map(chat_tab_for_session(app, session).await, |(descriptor, _)| descriptor)
+}
+
+/// [`chat_descriptor_for_session`], with the tags the live tab records.
+async fn chat_tab_for_session(
+    app: &tauri::AppHandle,
+    session: &str,
+) -> Option<(
+    codesense_pty_core::layout::WorkspaceDescriptor,
+    codesense_pty_core::layout::Tags,
+)> {
     use super::machines::RuntimeLayoutReply;
     let Some(Ok(layouts)) = super::pty_layout::webview_local_layout_snapshots(app.clone()).await
     else {
@@ -4086,12 +4097,11 @@ async fn chat_descriptor_for_session(
     layouts
         .into_iter()
         .find_map(|reply| match reply {
-            RuntimeLayoutReply::Live { snapshot, .. } => {
-                hand_chat::live_tab_descriptor(&snapshot, session).cloned()
-            }
+            RuntimeLayoutReply::Live { snapshot, .. } => hand_chat::live_tab(&snapshot, session)
+                .map(|(descriptor, tab)| (descriptor.clone(), tab.tags.clone())),
             _ => None,
         })
-        .filter(|d| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
+        .filter(|(d, _)| super::workspace_chat::resolve::descriptor_workspace_id(d).is_some())
 }
 
 /// The handle `session` is registered under, registering an unregistered tab under its
@@ -7571,8 +7581,9 @@ mod local_restore;
 #[cfg(test)]
 pub(crate) use local_restore::RestoredLaunch;
 pub(crate) use local_restore::{
-    is_launch_tag, spawn_local_launch_restore, tag_bound_launch, TAG_LAUNCH_AGENT_REVISION,
-    TAG_LAUNCHED_BY, TAG_LAUNCH_HANDLE, TAG_LAUNCH_PRINCIPAL, TAG_LAUNCH_ROUTINE, TAG_LAUNCH_STORY,
+    is_launch_tag, spawn_local_launch_restore, tag_bound_launch, tags_record_an_agent_launch,
+    TAG_LAUNCH_AGENT_REVISION, TAG_LAUNCHED_BY, TAG_LAUNCH_HANDLE, TAG_LAUNCH_PRINCIPAL,
+    TAG_LAUNCH_ROUTINE, TAG_LAUNCH_STORY,
 };
 
 mod persistence;

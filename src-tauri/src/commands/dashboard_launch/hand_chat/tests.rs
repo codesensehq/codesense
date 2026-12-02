@@ -7,12 +7,14 @@ use std::time::Duration;
 
 use codesense_pty_core::domain::{PtySessionId, ServerId, WorkspaceKey};
 use codesense_pty_core::layout::{
-    EntryState, LayoutSnapshot, Placement, TabEntry, ViewerLayout, WorkspaceDescriptor,
+    EntryState, LayoutSnapshot, Placement, TabEntry, Tags, ViewerLayout, WorkspaceDescriptor,
     WorkspaceLayout,
 };
 
 use super::*;
-use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
+use crate::commands::dashboard_launch::{
+    tags_record_an_agent_launch, LaunchMeta, LaunchRecord, StagedAgentLaunch,
+};
 use crate::commands::pty_backend::Liveness;
 use crate::commands::workspace_chat::commands::notify_workspace_members;
 use crate::commands::workspace_chat::{MessageKind, HUMAN};
@@ -356,6 +358,8 @@ struct FakeHandChat {
     liveness: std::sync::Mutex<std::collections::VecDeque<Liveness<bool>>>,
     /// Runs while the tab is asked, as a reconnect arriving meanwhile would.
     during_ask: std::sync::Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    /// What each session's live tab records; none for a tab not listed.
+    tab_tags: std::sync::Mutex<BTreeMap<String, Tags>>,
 }
 
 impl FakeHandChat {
@@ -367,6 +371,7 @@ impl FakeHandChat {
             calls: Default::default(),
             liveness: Default::default(),
             during_ask: Default::default(),
+            tab_tags: Default::default(),
         })
     }
 
@@ -402,8 +407,9 @@ impl HandChatHost for FakeHandChat {
     fn restore_settled(&self) -> bool {
         self.settled.load(std::sync::atomic::Ordering::SeqCst)
     }
-    async fn descriptor(&self, _session: &str) -> Option<WorkspaceDescriptor> {
-        Some(story("story-a"))
+    async fn live_tab(&self, session: &str) -> Option<(WorkspaceDescriptor, Tags)> {
+        let tags = self.tab_tags.lock().unwrap().get(session).cloned();
+        Some((story("story-a"), tags.unwrap_or_default()))
     }
     async fn handle(&self, session: &str, _descriptor: &WorkspaceDescriptor) -> Option<String> {
         if self.launch.handle_for_session(session).is_none() {
@@ -495,6 +501,71 @@ async fn a_join_waits_for_the_launch_restore_so_a_launched_seat_is_never_joined(
     assert!(fake.calls().is_empty());
     assert!(!fake.launch.is_hand_member("s-dev"));
     assert_eq!(fake.launch.chat_name("dev"), "dev");
+}
+
+/// The tags a seat launched as `handle` records on its tab.
+fn launch_tags(handle: &str) -> Tags {
+    let state = DashboardLaunchState::new(8);
+    launched(&state, handle, "story-a", handle);
+    let patch = state.launch_tags_for_session(&format!("s-{handle}")).unwrap();
+    patch
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .collect()
+}
+
+#[test]
+fn a_tab_records_an_agent_launch_only_from_a_launched_seats_tags() {
+    assert!(tags_record_an_agent_launch(&launch_tags("dev")));
+    let state = DashboardLaunchState::new(8);
+    hand_tab(&state, "s-1");
+    join(&state, "s-1", "Claude").unwrap();
+    let hand: Tags = state
+        .launch_tags_for_session("s-1")
+        .unwrap()
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value?)))
+        .collect();
+    assert!(!tags_record_an_agent_launch(&hand));
+    assert!(!tags_record_an_agent_launch(&Tags::default()));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_launched_seat_the_restore_gave_up_on_is_not_joined_and_keeps_its_tags() {
+    // The restore gave up (or paused) before it brought the seat back, so the gate is
+    // open while the registry does not know the session.
+    let fake = FakeHandChat::new();
+    let tags = launch_tags("dev");
+    fake.tab_tags.lock().unwrap().insert("s-dev".into(), tags);
+    let host = host_of(&fake);
+    let _connection = fake.connect(&host, "s-dev");
+    join_hand_chat_with(&host, "s-dev", Some("claude-code")).await;
+    assert!(fake.calls().is_empty(), "no tags written, nothing posted");
+    assert!(!fake.launch.is_hand_member("s-dev"));
+    assert_eq!(fake.launch.handle_for_session("s-dev"), None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_staged_launch_not_bound_yet_is_not_joined() {
+    let fake = FakeHandChat::new();
+    fake.launch.stage_agent_launch(
+        "s-dev",
+        StagedAgentLaunch {
+            agent_revision: "r".into(),
+            queue_role: None,
+            settings: None,
+            capture_raw_terminal: false,
+            cwd: None,
+            binary: None,
+            facts: None,
+        },
+    );
+    let host = host_of(&fake);
+    let _connection = fake.connect(&host, "s-dev");
+    join_hand_chat_with(&host, "s-dev", Some("claude-code")).await;
+    assert!(fake.calls().is_empty());
+    assert!(!fake.launch.is_hand_member("s-dev"));
+    assert_eq!(fake.launch.handle_for_session("s-dev"), None);
 }
 
 #[tokio::test(start_paused = true)]
