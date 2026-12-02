@@ -10,6 +10,7 @@ use std::time::Duration;
 enum Sent {
     Detach(ViewerId),
     Retain(Vec<ViewerId>, String),
+    View(ViewerId, PtySessionId),
 }
 
 /// A host that records what it is sent, optionally holding each detach until released.
@@ -41,6 +42,15 @@ impl ViewerHost for FakeHost {
             .lock()
             .unwrap()
             .send(Sent::Retain(keep.to_vec(), prefix.to_string()))
+            .unwrap();
+        Ok(())
+    }
+
+    fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String> {
+        self.sent
+            .lock()
+            .unwrap()
+            .send(Sent::View(viewer.clone(), session.clone()))
             .unwrap();
         Ok(())
     }
@@ -197,4 +207,27 @@ fn a_window_closed_while_its_host_was_offline_is_swept_on_reconnect() {
     };
     assert!(kept.is_empty());
     assert!(viewer("pane-x").as_str().starts_with(&prefix));
+}
+
+#[test]
+fn a_moved_terminal_tile_detaches_its_view_of_one_session() {
+    let (host, heard) = host(true);
+    let viewer = viewer("satellite-1");
+    let session = PtySessionId::new("s-1");
+
+    detach_view(&*host, &viewer, &session).unwrap();
+
+    assert_eq!(heard.try_recv(), Ok(Sent::View(viewer, session)));
+    assert!(heard.try_recv().is_err(), "nothing else is sent: no viewer or session ends");
+}
+
+#[test]
+fn an_old_server_refuses_a_view_detach_and_is_sent_nothing() {
+    let (host, heard) = host(false);
+    let viewer = viewer("satellite-1");
+
+    let refused = detach_view(&*host, &viewer, &PtySessionId::new("s-1"));
+
+    assert_eq!(refused, Err(UPDATE_TO_MOVE.to_string()));
+    assert!(heard.try_recv().is_err());
 }

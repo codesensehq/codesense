@@ -11079,6 +11079,10 @@ export const windowCanMoveCheckAck = (
   results: readonly import("@/shared/windows/move-commands").CanMoveResult[],
 ) => invoke<boolean>("window_can_move_check_ack", { checkId, results });
 
+/** The session server forgets this window's view of `session`: a terminal tile moved out. */
+export const terminalDetachView = (session: string) =>
+  invoke<void>("terminal_detach_view", { session });
+
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>
   invoke<import("@/shared/windows/window-slice").AckOutcome>("window_hand_off_ack", { ack });

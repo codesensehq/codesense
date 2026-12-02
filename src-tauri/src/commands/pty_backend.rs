@@ -2115,10 +2115,6 @@ impl Liveness<HashSet<String>> {
     }
 }
 
-/// Every host the app's sessions may live in: the in-process host, and this
-/// instance's sidecar — `Ok(None)` when none runs, `Err` while one may hold
-/// sessions but cannot be asked. A read that must not guess is then
-/// [`Liveness::Unknown`].
 /// Whether this Mac's terminal server holding `session` can forget a closed window's viewer,
 /// from the capability cached when it connected (no I/O). The in-process host always can, and
 /// a session no local host holds has no viewer to forget. A sidecar that can't be reached
@@ -2137,6 +2133,30 @@ pub(crate) fn local_session_can_move<R: Runtime>(app: &AppHandle<R>, session: &s
     }
 }
 
+/// The host on this Mac holding `session`, as the windows' viewers meet it: the in-process host
+/// when it runs the session, else the sidecar. `None` when no sidecar runs; an error when one
+/// may hold the session but cannot be asked now.
+pub(crate) fn session_viewer_host<R: Runtime>(
+    app: &AppHandle<R>,
+    session: &str,
+) -> Result<Option<Arc<dyn crate::commands::pty_viewer::ViewerHost>>, String> {
+    let Some(hosts) = Hosts::of(app) else {
+        return Err("terminal hosts not ready".to_string());
+    };
+    if hosted_in_process(&hosts.in_process, session) {
+        return Ok(Some(hosts.in_process));
+    }
+    match hosts.sidecar {
+        Ok(Some(client)) => Ok(Some(client)),
+        Ok(None) => Ok(None),
+        Err(_) => Err("the terminal server cannot be reached".to_string()),
+    }
+}
+
+/// Every host the app's sessions may live in: the in-process host, and this
+/// instance's sidecar — `Ok(None)` when none runs, `Err` while one may hold
+/// sessions but cannot be asked. A read that must not guess is then
+/// [`Liveness::Unknown`].
 struct Hosts {
     in_process: Arc<TerminalHost>,
     sidecar: Result<Option<Arc<SessionServerClient>>, PortUnavailable>,

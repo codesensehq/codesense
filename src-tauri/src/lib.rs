@@ -1565,6 +1565,7 @@ pub fn run() {
             commands::user_shell::set_terminal_shell_override,
             // SW-RT-7b: the host-owned terminal layout and its verbs.
             commands::pty_layout::terminal_layout_snapshot,
+            commands::pty_viewer::terminal_detach_view,
             commands::pty_layout::terminal_activity_snapshot,
             commands::pty_layout::terminal_prepare_shell_activity,
             commands::pty_layout::terminal_launch_activity_line,
