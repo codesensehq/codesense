@@ -1,0 +1,26 @@
+{
+  "cwd": "/tmp/claude-hook-capture",
+  "hook_event_name": "PermissionRequest",
+  "permission_mode": "default",
+  "permission_suggestions": [
+    {
+      "behavior": "allow",
+      "destination": "localSettings",
+      "rules": [
+        {
+          "ruleContent": "npm test:*",
+          "toolName": "Bash"
+        }
+      ],
+      "type": "addRules"
+    }
+  ],
+  "prompt_id": "c1a0de00-0000-4000-a000-000000000310",
+  "session_id": "hook-capture-rules",
+  "tool_input": {
+    "command": "npm test",
+    "description": "Run the tests"
+  },
+  "tool_name": "Bash",
+  "transcript_path": "/tmp/claude-hook-capture/transcript.jsonl"
+}

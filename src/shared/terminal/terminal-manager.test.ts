@@ -16,6 +16,7 @@ import {
   type TerminalManager,
   type TerminalManagerDeps,
 } from "./terminal-manager";
+import { onPersonInput } from "./person-input";
 import { createTerminalRendererGate } from "./terminal-renderer";
 import {
   installFakeCanvasContexts,
@@ -1008,6 +1009,20 @@ describe("focus on attach (AC-8)", () => {
     expect(document.activeElement).toBe(term.textarea);
     term.input("ls\r", true);
     expect(transport.writePty).toHaveBeenCalledWith("s1", "ls\r");
+  });
+
+  it("tells who listens for a person's input of the session typed into, not of a report", async () => {
+    const m = newManager();
+    await open(m);
+    m.attach("s1", slot(), { focus: true });
+    const heard = vi.fn();
+    const stop = onPersonInput(heard);
+    const term = m.terminal("s1")!;
+    term.input("\x1b[I", false);
+    expect(heard).not.toHaveBeenCalled();
+    term.input("1", true);
+    stop();
+    expect(heard).toHaveBeenCalledExactlyOnceWith("s1");
   });
 });
 

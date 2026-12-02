@@ -10,8 +10,11 @@ import {
 export { sameActivityIdentity } from "@/shared/lib/activity-completion";
 
 import {
+  advanceCarriedAsk,
   advanceSessionAgent,
   agentCrashSeq,
+  type CarriedAsk,
+  type CarriedAskInput,
   agentRecordDot,
   commandEndIsAgentExit,
   endedByExit,
@@ -102,6 +105,12 @@ interface AgentStateStore {
     freshness?: "recovering" | "unavailable" | "upgrade-required",
   ) => void;
   bySession: Record<string, SessionAgentRecord>;
+  /** The permission ask each session's open hook approval carries, and its last cleared one.
+   *  Folded from the hook route whether or not the host's activity speaks for the record. */
+  askBySession: Record<string, CarriedAsk>;
+  /** Fold a Claude hook, or the session's end, into its carried ask. A pruned session takes
+   *  none. */
+  recordAsk: (sessionId: string, input: CarriedAskInput) => void;
   /** Consumed by the pane's ended/crashed bar. */
   exitBySession: Record<string, SessionExit>;
   /** When (ms) each session's fine mark last changed, independently of activity.
@@ -214,6 +223,11 @@ export function useSubagentsOpen(sessionId: string | null | undefined): number {
   return useAgentStateStore((s) => (sessionId ? selectSubagentsOpen(s, sessionId) : 0));
 }
 
+/** Whether `sessionId`'s open approval carries an ask. */
+export function useCarriesAsk(sessionId: string): boolean {
+  return useAgentStateStore((s) => !!s.askBySession[sessionId]?.ask);
+}
+
 /** Shared admission gate for both records and dots, including in-flight probes. */
 export function admitsAgentUpdate(sessionId: string, sentAt = Infinity): boolean {
   const current = useAgentStateStore.getState().bySession[sessionId];
@@ -317,7 +331,8 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
     | "seenAt"
     | "launchBySession"
     | "relaunchBySession"
-    | "processAgentBySession";
+    | "processAgentBySession"
+    | "askBySession";
   const ALL: readonly Keyed[] = [
     "completionSeqBySession",
     "completionActivityBySession",
@@ -329,6 +344,7 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
     "launchBySession",
     "relaunchBySession",
     "processAgentBySession",
+    "askBySession",
   ];
   const drop = (sessionIds: Iterable<string>, keys: readonly Keyed[] = ALL) => {
     const ids = [...sessionIds];
@@ -497,6 +513,7 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
         t1: null,
         t2: snapshot.exit ? { seq: ingestion, signal: { kind: "exited", ...snapshot.exit } } : null,
       };
+      if (snapshot.exit) get().recordAsk(id, { kind: "exit" });
       set((s) => ({
         activityBySession: { ...s.activityBySession, [id]: nextActivity },
         bySession: { ...s.bySession, [id]: record },
@@ -535,6 +552,18 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
         return changed ? { activityBySession: next } : s;
       }),
     bySession: {},
+    askBySession: {},
+    recordAsk: (sessionId, input) =>
+      set((s) => {
+        if (pruned.has(sessionId)) return s;
+        const current = s.askBySession[sessionId];
+        const next = advanceCarriedAsk(current, input, Date.now());
+        if (next === current) return s;
+        const askBySession = { ...s.askBySession };
+        if (next) askBySession[sessionId] = next;
+        else delete askBySession[sessionId];
+        return { askBySession };
+      }),
     exitBySession: {},
     stateSince: {},
     seenAt: {},
@@ -580,9 +609,11 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
       const current = get().bySession[sessionId];
       if (current === undefined || !commandEndIsAgentExit(current, code)) return undefined;
       fold(sessionId, { tier: 2, signal: { kind: "exited", code }, source: "command-end" }, false);
+      get().recordAsk(sessionId, { kind: "exit" });
       return get().bySession[sessionId];
     },
     recordPtyExit: (sessionId, { code, signal, requested }) => {
+      get().recordAsk(sessionId, { kind: "exit" });
       if (activityIsAuthoritative(get().activityBySession[sessionId]?.snapshot)) return undefined;
       if (pruned.has(sessionId)) {
         // A closed tab's process ended: drop whatever its agent recreated since.
@@ -633,6 +664,7 @@ export const useAgentStateStore = create<AgentStateStore>((set, get) => {
           "stateSince",
           "seenAt",
           "processAgentBySession",
+          "askBySession",
         ],
       );
     },

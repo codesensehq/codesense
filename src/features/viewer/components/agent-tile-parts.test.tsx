@@ -2,7 +2,8 @@
 /**
  * An agent tab's parts in its tile's bar: the icon-only Chat | CLI switch, and its ⋯ rows
  * (Summary, Editor, Diff, Agent page, then Stop… last after a separator, which asks first). A
- * failed agent's ⋯ reads Close tile; an offline machine's keeps Stop… dimmed with its reason;
+ * failed agent's ⋯ reads Close tile, as does one the tile shows crashed in a live shell; an offline
+ * machine's keeps Stop… dimmed with its reason;
  * the Foreman's has no Stop…. A click on the switch hands the keyboard to the view, an arrow key
  * keeps it; under an override the switch takes no choice. Opening the ⋯ re-renders no other
  * tile. Under 480 px the bar holds no Summary, Editor or Diff: they stay in ⋯.
@@ -76,6 +77,25 @@ const setRoomUnread = (unread: Record<string, number>) => {
   room.listeners.forEach((l) => l());
 };
 vi.mock("@/shared/hooks/use-detected-editors", () => ({ useDetectedEditors: () => [] }));
+const tileProblem = vi.hoisted(() => ({ value: null as { kind: "crashed" } | null }));
+vi.mock("../lib/agent-tile-problem", () => ({
+  useAgentTileProblem: () => ({
+    problem: tileProblem.value,
+    sessionId: "sid-dev",
+    agent: "dev",
+    machine: null,
+    machineId: null,
+  }),
+}));
+const turn = vi.hoisted(() => ({ status: undefined as string | undefined, interrupted: vi.fn() }));
+vi.mock("@/shared/lib/interrupt-agent", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/interrupt-agent")>()),
+  interruptAgent: turn.interrupted,
+}));
+vi.mock("../lib/cli-workspace/store/terminal-tab-selectors", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-tab-selectors")>()),
+  useSessionAiStatus: (sessionId: string) => (sessionId === "sid-dev" ? turn.status : undefined),
+}));
 
 import {
   DropdownMenu,
@@ -102,7 +122,7 @@ import {
   setAgentTileViewOverride,
   storedAgentTileView,
 } from "../stores/agent-tile-view";
-import { OFFLINE_STOP_REASON } from "./agent-stop-dialog";
+import { useAgentWaitingStore, waitingBySession } from "../lib/agent-waiting";
 import { AgentTileMenu, AgentTileStopHost, AgentTileSwitch } from "./agent-tile-parts";
 import { TileTabBar } from "./tile-tab-bar";
 
@@ -155,6 +175,10 @@ function seed({ exited = false } = {}) {
 
 beforeEach(() => {
   home.offline = false;
+  tileProblem.value = null;
+  turn.status = undefined;
+  turn.interrupted.mockClear();
+  useAgentWaitingStore.setState({ bySession: new Map() });
   openItem.kind = null;
   stop.end.mockClear();
   opened.result.mockClear();
@@ -327,6 +351,36 @@ describe("an agent tile's ⋯", () => {
     expect(separator).toBe(children.length - 2);
   });
 
+  it("while a turn runs, lists Interrupt first, before Summary; it interrupts and never stops", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [agentRow({ hasAgent: true, agentRevision: "builtin/claude@13" })],
+    });
+    turn.status = "thinking";
+    menu();
+    const list = await openMenu();
+    const items = within(list)
+      .getAllByRole("menuitem")
+      .map((item) => item.textContent);
+    expect(items.slice(0, 2)).toEqual(["Interrupt", "Summary"]);
+    fireEvent.click(within(list).getByRole("menuitem", { name: "Interrupt" }));
+    expect(turn.interrupted).toHaveBeenCalledTimes(1);
+    expect(turn.interrupted.mock.calls[0]?.[0]).toMatchObject({ handle: HANDLE });
+    expect(stop.end).not.toHaveBeenCalled();
+  });
+
+  it("has no Interrupt while the agent waits on you", async () => {
+    useAgentListProjectionStore.setState({
+      sessions: [agentRow({ hasAgent: true, agentRevision: "builtin/claude@13" })],
+    });
+    turn.status = "running";
+    useAgentWaitingStore.setState({
+      bySession: waitingBySession([{ id: "p", kind: "permission", session: "sid-dev" }]),
+    });
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitem", { name: "Interrupt" })).toBeNull();
+  });
+
   it("Summary opens the run's result; Agent page opens the team's page; Diff opens beside", async () => {
     menu();
     fireEvent.click(within(await openMenu()).getByRole("menuitem", { name: "Summary" }));
@@ -367,6 +421,14 @@ describe("an agent tile's ⋯", () => {
     expect(within(list).getByRole("menuitem", { name: "Close tile" })).toBeTruthy();
   });
 
+  it("an agent that crashed in a shell that still runs has no Stop… either: it reads Close tile", async () => {
+    tileProblem.value = { kind: "crashed" };
+    menu();
+    const list = await openMenu();
+    expect(within(list).queryByRole("menuitem", { name: /Stop/ })).toBeNull();
+    expect(within(list).getByRole("menuitem", { name: "Close tile" })).toBeTruthy();
+  });
+
   it("the Foreman's ⋯ has no Stop… and no separator before it", async () => {
     useInboxSessionsStore.setState({
       sessions: [
@@ -385,14 +447,18 @@ describe("an agent tile's ⋯", () => {
     expect(within(list).getByRole("menuitem", { name: "Agent page" })).toBeTruthy();
   });
 
-  it("on an offline machine keeps Stop… dimmed with today's reason", async () => {
+  it("on an offline machine keeps Stop… dimmed, naming the machine", async () => {
     home.offline = true;
+    useInboxSessionsStore.setState((st) => ({
+      sessions: st.sessions?.map((r) => (r.handle === HANDLE ? { ...r, machine: "studio" } : r)),
+    }));
     menu();
     const list = await openMenu();
     const item = within(list).getByRole("menuitem", { name: /Stop…/ });
+    const reason = "studio is offline: it can be stopped once it reconnects.";
     expect(item.getAttribute("aria-disabled")).toBe("true");
-    expect(item.textContent).toContain("can be stopped once it reconnects");
-    expect(item.title).toBe(OFFLINE_STOP_REASON);
+    expect(item.textContent).toContain(reason);
+    expect(item.title).toBe(reason);
   });
 
   it("opening it re-renders no other tile", async () => {

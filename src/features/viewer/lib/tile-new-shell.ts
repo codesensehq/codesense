@@ -7,8 +7,13 @@
  * (`openTerminalInTile`), the same session. Once the tile shows it, the
  * change is recorded once for layout undo and keyboard focus goes to it.
  *
+ * ⌘T over a focused tile that holds an agent opens a shell as that tile's front tab, on this Mac
+ * even when the agent runs on another machine or that machine is offline. The tile's workspace
+ * and window own it, so it is not also a tab of the CLI workspace.
+ *
  * With the flag off, no tile on screen, or focus on a workspace's own terminals, nothing opens
- * here and its caller runs today's action (⌘D's split of the CLI workspace grid).
+ * here and its caller runs today's action (⌘D's split of the CLI workspace grid, ⌘T's new
+ * terminal tab).
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { launchAgentInWorkspace } from "@/features/story-launch/story-agent-launch";
@@ -22,7 +27,9 @@ import {
   selectSessionHome,
   useViewerStore,
 } from "@/shared/stores/viewer-store";
-import { tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
+import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { tabsOf } from "@/shared/tiling/tile-tabs";
 
 import {
   focusTileCell,
@@ -130,8 +137,32 @@ async function openStartedInTile(
  * today's split runs.
  */
 export function splitFocusedTileWithShell(teamKey = getActiveTeamKey()): boolean {
+  return newShellFromFocusedTile(teamKey, (cell) => ({ beside: cell, axis: "row", side: "after" }));
+}
+
+/**
+ * ⌘T with tiles on: a new shell as the front tab of the focused tile when it holds an agent, so
+ * a second ⌘T there, now over the shell, opens another. False, opening nothing, when the flag is
+ * off, this window does not have focus (a satellite's ⌘T forwarded here, while this window's
+ * focused tile is stale), or the focused tile holds no agent, so today's new terminal tab runs.
+ */
+export function newShellInFocusedAgentTile(teamKey = getActiveTeamKey()): boolean {
+  if (!document.hasFocus()) return false;
+  return newShellFromFocusedTile(teamKey, (cell) => {
+    const { keys } = tabsOf(cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey), cell);
+    return keys.some((key) => tileKindOf(key) === "agent") ? { cell } : null;
+  });
+}
+
+/** Opens a new shell at `target` of the focused tile with tabs of its own. False, opening
+ *  nothing, with the flag off, no such tile focused, or no target for it. */
+function newShellFromFocusedTile(
+  teamKey: string,
+  target: (cell: string) => TileTarget | null,
+): boolean {
   const cell = teamKey ? focusedTabTileOf(teamKey) : null;
-  if (!teamKey || !cell) return false;
-  void openNewShellInTile(teamKey, { beside: cell, axis: "row", side: "after" });
+  const to = cell ? target(cell) : null;
+  if (!to) return false;
+  void openNewShellInTile(teamKey, to);
   return true;
 }

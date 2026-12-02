@@ -35,6 +35,11 @@ impl DotState {
         self.open_asks == 0 && !self.latched
     }
 
+    /// Whether [`Self::admit_hook`] would admit `event` now, changing nothing.
+    pub fn admits(&self, event: &str) -> bool {
+        LATCH_RELEASING_HOOKS.contains(&event) || !self.latched
+    }
+
     pub fn admit_hook(&mut self, event: &str) -> HookAdmission {
         if LATCH_RELEASING_HOOKS.contains(&event) {
             self.latched = false;

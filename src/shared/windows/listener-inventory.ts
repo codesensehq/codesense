@@ -120,6 +120,7 @@ export const LISTENER_INVENTORY: readonly ListenerRow[] = [
   { file: "features/viewer/stores/session-timers-store.ts", event: "WAKE_OUTCOME_EVENT", scope: "every-window", why: "re-reads timers this window shows" },
   { file: "features/weft/hooks/use-agent-updates.ts", event: "AGENT_MESSAGE_EVENT", scope: "every-window", why: "re-reads agent updates" },
   { file: "features/weft/hooks/use-attention-board.ts", event: "WEFT_ATTENTION_CHANGED_EVENT", scope: "every-window", why: "re-reads the board" },
+  { file: "features/weft/hooks/use-needs-you-notifications.ts", event: "AGENT_INBOX_CHANGED_EVENT", scope: "main-only", why: "re-reads the person's needs-you mail for the OS notification (one window notifies)" },
   { file: "features/weft/hooks/use-wv-endorsement-events.ts", event: "WV_ASSERTION_POSTED_EVENT", scope: "every-window", why: "updates this view" },
   { file: "features/weft/hooks/use-wv-endorsement-events.ts", event: "WV_ASSERTION_RATIFIED_EVENT", scope: "every-window", why: "updates this view" },
   { file: "features/weft/hooks/use-wv-endorsement-events.ts", event: "WV_ASSERTION_REVOKED_EVENT", scope: "every-window", why: "updates this view" },

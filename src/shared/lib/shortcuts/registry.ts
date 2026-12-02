@@ -61,6 +61,7 @@ import {
   tileKeysOn,
 } from "@/features/viewer/lib/tile-key-actions";
 import { openActingTileTabMenu, splitActingTileTab } from "@/features/viewer/lib/tile-tab-palette";
+import { openNavFileToTheSide } from "@/features/viewer/lib/nav-open-to-the-side";
 import {
   focusActiveWorkspaceTerminal,
   navigateEpicRail,
@@ -71,6 +72,7 @@ import { openInboxWherever, openLastPinOverlay } from "@/features/shell/lib/pinn
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { focusLandmark } from "@/shared/tiling/landmarks";
 import { endWorkspace, hideWorkspace } from "@/features/viewer/lib/terminal-close";
+import { exportFocusedFileTile } from "@/features/viewer/lib/tile-file-focus";
 import {
   clearFocusedTerminal,
   findInFocusedTerminal,
@@ -83,7 +85,10 @@ import {
   stepExpand,
   jumpToWhatNeedsYou,
 } from "@/features/viewer/lib/terminal-tab-keys";
-import { splitFocusedTileWithShell } from "@/features/viewer/lib/tile-new-shell";
+import {
+  newShellInFocusedAgentTile,
+  splitFocusedTileWithShell,
+} from "@/features/viewer/lib/tile-new-shell";
 import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-request";
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
@@ -1098,6 +1103,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     scope: "workspace",
     capability: "pdf-export",
     run: () => {
+      // Tiles on: a focused file tile exports its own file.
+      if (exportFocusedFileTile()) return;
       const { teamKey, workspace, sourceRepoSlug, repoPath } = getActiveWorkspaceContext();
       if (!workspace) return;
       // T.4 Phase 5: activeTab is team-keyed.
@@ -1209,6 +1216,8 @@ const shortcutActions: readonly ShortcutAction[] = [
     run: () => {
       const { teamKey, workspace } = getActiveWorkspaceContext();
       if (!workspace) return;
+      // With tiles on and an agent tile focused, a new shell tab in that tile.
+      if (newShellInFocusedAgentTile(teamKey)) return;
       newTerminalTab(teamKey, workspace.id);
     },
   },
@@ -1282,6 +1291,20 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: () => actingTabTileOf() !== null,
     windowScope: "focused",
     run: () => void openActingTileTabMenu(getActiveWorkspaceContext().teamKey),
+  },
+  {
+    // ⌥⌘\ with tiles on: the nav's selected file in a new tile right of the focused one, or
+    // focused where it is when it is open already. With no file selected it does nothing.
+    // Main window only: it has no `satellite` runner, so a satellite hands it to `main`.
+    id: "viewer.open-to-the-side",
+    macCmdOnly: true,
+    label: "Open to the Side",
+    menuPath: ["File", "Open to the Side"],
+    defaultKeystroke: "CmdOrCtrl+Alt+\\",
+    scope: "workspace",
+    available: tileKeysOn,
+    windowScope: "focused",
+    run: () => void openNavFileToTheSide(getActiveWorkspaceContext().teamKey),
   },
   {
     // A new terminal beside the focused one, side by side, with the cursor in it.

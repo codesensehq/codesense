@@ -23,7 +23,7 @@
 //! - [`output`](AgentCliAdapter::output): structured transcripts and account usage.
 //! - [`restore_tags`](AgentCliAdapter::restore_tags): what a tab needs to come back.
 
-mod claude;
+pub mod claude;
 mod codex;
 #[cfg(any(test, feature = "test-support"))]
 pub use codex::handler_grant_for_test;
@@ -34,6 +34,7 @@ mod descriptor;
 pub mod hermes;
 mod hooks;
 mod opencode;
+pub mod permission;
 /// A CLI that exists only in tests, answering every port the way no built-in does.
 #[cfg(any(test, feature = "test-support"))]
 pub mod orion;

@@ -29,6 +29,7 @@ import {
   openMatch,
   removeNotFound,
   replaceKey,
+  showInGonePlace,
 } from "./not-found-actions";
 
 const GONE = "doc:acme:core/old/pipeline.html";
@@ -96,6 +97,33 @@ describe("openMatch", () => {
     actions.layout = { tree: row(GONE, MATCH), cells: new Map() };
     openMatch(GONE, "dashboards/pipeline.html");
     expect(actions.openKeyInTiles).toHaveBeenCalledWith("acme:core", MATCH);
+    expect(actions.commitTileLayout).not.toHaveBeenCalled();
+  });
+});
+
+describe("showInGonePlace", () => {
+  const GONE_DIFF = "diff:source:wt-a";
+  const OTHER_DIFF = "diff:source:wt-b";
+
+  it("puts another worktree's diff in a gone one's tab, as one undo step", () => {
+    const cells = new Map([
+      ["agent:acme:core/dev", { keys: ["agent:acme:core/dev", GONE_DIFF], active: GONE_DIFF }],
+    ]);
+    actions.layout = { tree: row("agent:acme:core/dev"), cells };
+    expect(showInGonePlace("acme:core", GONE_DIFF, OTHER_DIFF)).toBe(true);
+    const [team, next, cause, gesture] = actions.commitTileLayout.mock.calls[0] as unknown[];
+    expect(team).toBe("acme:core");
+    expect((next as TileLayout).cells.get("agent:acme:core/dev")).toEqual({
+      keys: ["agent:acme:core/dev", OTHER_DIFF],
+      active: OTHER_DIFF,
+    });
+    expect(cause).toEqual({ gesture: "notFound.openMatch" });
+    expect(gesture).toBeUndefined();
+  });
+
+  it("changes nothing for the same key or a key the tiles don't hold", () => {
+    expect(showInGonePlace("acme:core", GONE, GONE)).toBe(false);
+    expect(showInGonePlace("acme:core", "diff:source:none", OTHER_DIFF)).toBe(false);
     expect(actions.commitTileLayout).not.toHaveBeenCalled();
   });
 });

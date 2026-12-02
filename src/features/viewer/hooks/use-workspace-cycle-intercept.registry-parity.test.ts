@@ -31,6 +31,10 @@ describe("useWorkspaceCycleIntercept — registry parity (OC-7)", () => {
     expect(PTY_INTERCEPTED_ACTION_IDS).toContain("viewer.new-tile-tab");
   });
 
+  it("⌥⌘\\, Open to the Side, is caught before xterm too", () => {
+    expect(PTY_INTERCEPTED_ACTION_IDS).toContain("viewer.open-to-the-side");
+  });
+
   it("every intercepted action id is unique in the list", () => {
     expect(new Set(PTY_INTERCEPTED_ACTION_IDS).size).toBe(PTY_INTERCEPTED_ACTION_IDS.length);
   });

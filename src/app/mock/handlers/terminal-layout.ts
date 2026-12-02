@@ -286,6 +286,17 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
     if (stream !== undefined)
       events.emit(`pty-output-stream-${stream}`, { data: text, seq: output(session).length });
   };
+  // What the app wrote to each PTY, in order, so a test can tell exactly which keystrokes went.
+  const ptyWrites: [string, string][] = [];
+  (globalThis as { __mockPtyWrites?: [string, string][] }).__mockPtyWrites = ptyWrites;
+  // A Claude Code hook reaching a session, as the hook route emits it on `terminal-status-update`.
+  (
+    globalThis as {
+      __mockTerminalHook?: (session: string, payload: Record<string, unknown>) => void;
+    }
+  ).__mockTerminalHook = (session, payload) => {
+    events.emit("terminal-status-update", { tab_session_id: session, ...payload });
+  };
   // A command a test starts in a shell (null: back at its prompt), over the world's processes, so
   // a close's running-job ask has something to name.
   const ran = new Map<string, string | null>();
@@ -435,7 +446,7 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
       reserved.delete(Number(args.streamId));
     },
     write_pty: (args) => {
-      reference(args.sessionId, "session");
+      ptyWrites.push([reference(args.sessionId, "session"), String(args.data)]);
     },
     submit_pty_line: (args) => {
       reference(args.sessionId, "session");

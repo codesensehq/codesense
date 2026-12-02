@@ -89,13 +89,13 @@ src/features/viewer/components/agents-tree-view.tsx 6
 src/features/viewer/components/session-chat-cli-switch.tsx 2
 src/features/viewer/hooks/use-team-agents.ts 2
 src/features/viewer/lib/agent-list-view.ts 4
-src/features/viewer/lib/attention-alerts-controller.ts 12
+src/features/viewer/lib/attention-alerts-controller.ts 7
 src/features/viewer/lib/attention-alerts.ts 1
 src/features/viewer/lib/cli-workspace/store/terminal-tab-selectors.ts 23
 src/features/viewer/lib/session-status-signals.ts 10
 src/features/viewer/lib/terminal-tab-keys.ts 5
 src/features/weft/components/weft-board-header-actions.tsx 2
-src/features/weft/hooks/use-needs-you-notifications.ts 4
+src/features/weft/hooks/use-needs-you-notifications.ts 6
 src/features/weft/hooks/use-sessions-needing-you.ts 4
 src/features/weft/lib/inbox-model.ts 3
 src/features/weft/stores/inbox-lane-collapse-store.ts 1

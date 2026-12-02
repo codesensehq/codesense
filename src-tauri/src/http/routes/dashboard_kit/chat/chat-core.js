@@ -186,3 +186,32 @@ export function pinTitleOf(m,sender){
  if(summary)return summary;
  return pinFirstSentence(String((m&&m.text)||''))||`Message from ${sender}`;
 }
+// What a permission card shows before Allow, from the ask the hook route carries ({runtime, tool, preview:{kind, text, cut, path?, lines}, choices}).
+// A diff shows its first 6 lines, then how many more, with its path whole, and offers Allow only when that is all of it: one with more lines or cut by the hook offers only "Open its CLI". A command shows whole up to 4 lines and 400 characters, and past either is cut and offers only "Open its CLI". cutBy says why: 'lines', 'chars', or 'hidden'.
+// Text that can read differently from what runs is 'hidden', by Unicode property rather than a list: controls other than a newline and a tab (Cc), format characters such as bidi controls, zero-width characters, soft hyphens and tags (Cf), line and paragraph separators (Zl, Zp), private-use and unassigned code points (Co, Cn), and the default-ignorable ones such as variation selectors and Hangul fillers. Its peek shows each as [U+XXXX] and offers only "Open its CLI", diff or command; so does an emoji written with a variation selector or a joiner. \r, \r\n, U+2028 and U+2029 count as line breaks.
+// Allow is offered only beside a peek: never on a path alone, a preview the card can't show, a Codex ask (its hooks carry no ask text yet) or an ask with no choices.
+const PEEK_DIFF_LINES=6,PEEK_COMMAND_LINES=4,PEEK_COMMAND_CHARS=400;
+const PEEK_HIDDEN=/(?![\t\n])[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}]/gu;
+const PEEK_BREAK=/\r\n|[\n\r\u2028\u2029]/g;
+const peekEscape=line=>line.replace(PEEK_HIDDEN,c=>`[U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')}]`);
+// The text's lines: each break other than a plain \n stays at its line's end, so the peek can show it escaped.
+const peekLines=text=>{const out=[];let at=0;for(const m of text.matchAll(PEEK_BREAK)){out.push(text.slice(at,m.index)+m[0].replace('\n',''));at=m.index+m[0].length;}out.push(text.slice(at));return out;};
+export function permissionPeek(ask){
+ const none={kind:'none',lines:[],moreLines:0,path:null,cut:false,cutBy:null,allowOffered:false};
+ const p=ask&&ask.preview;
+ if(!p||ask.runtime!=='claude'||!Array.isArray(ask.choices)||!ask.choices.length||typeof p.text!=='string')return none;
+ const rawPath=typeof p.path==='string'?p.path:null;
+ const hidden=p.text.search(PEEK_HIDDEN)>=0||(rawPath!==null&&rawPath.search(PEEK_HIDDEN)>=0);
+ if(p.kind==='diff'){
+  const all=p.text?peekLines(p.text):[];
+  const lines=all.slice(0,PEEK_DIFF_LINES).map(peekEscape),whole=Math.max(Number(p.lines)||0,all.length);
+  const path=rawPath===null?null:peekEscape(rawPath);
+  return {kind:'diff',lines,moreLines:whole-lines.length,path,cut:Boolean(p.cut)||hidden,cutBy:hidden?'hidden':null,allowOffered:!hidden&&!p.cut&&Boolean(path)&&lines.length>0&&whole===lines.length};
+ }
+ if(p.kind==='command'){
+  const all=peekLines(p.text.slice(0,PEEK_COMMAND_CHARS));
+  const cutBy=hidden?'hidden':Boolean(p.cut)||p.text.length>PEEK_COMMAND_CHARS?'chars':all.length>PEEK_COMMAND_LINES?'lines':null;
+  return {kind:'command',lines:all.slice(0,PEEK_COMMAND_LINES).map(peekEscape),moreLines:0,path:null,cut:cutBy!==null,cutBy,allowOffered:cutBy===null&&p.text.trim()!==''};
+ }
+ return none;
+}

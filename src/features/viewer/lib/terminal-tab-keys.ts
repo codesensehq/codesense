@@ -26,7 +26,6 @@ import {
   selectSessionsNeedingYou,
   type SessionNeedsYou,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-tab-selectors";
-import { getPendingAttentionTarget } from "@/features/viewer/lib/attention-alerts-controller";
 import { popClosedTab, type ClosedTabEntry } from "@/features/viewer/lib/closed-tab-history";
 import {
   activateAndFocus,
@@ -753,10 +752,9 @@ function landingFor(row: SessionNeedsYou): Landing {
  * a question, a permission prompt, an unseen crash or failure — across open
  * tabs, Hidden tabs, and tray tiles, oldest first):
  *
- * 1. an alert the user hasn't acted on yet names where to start;
- * 2. when the focused tile has a question waiting and focus isn't in its banner
+ * 1. when the focused tile has a question waiting and focus isn't in its banner
  *    yet, go to that banner;
- * 3. otherwise the next session in the list after the focused tab (wrapping),
+ * 2. otherwise the next session in the list after the focused tab (wrapping),
  *    brought on screen — a minimized tile restored, a Hidden tab revealed —
  *    landing in its question banner if it asks, else its terminal.
  *
@@ -771,14 +769,6 @@ export function jumpToWhatNeedsYou(teamKey: string): boolean {
     lastLanded = { teamKey, sessionId: row.sessionId, since: since(row.sessionId) };
     void showTab(teamKey, row.workspaceId, row.tabId, landingFor(row));
   };
-
-  // The session the Jump pill is offering (an alert the user hasn't acted on yet).
-  const alerted = getPendingAttentionTarget();
-  const alertedRow = alerted ? rows.find((r) => r.sessionId === alerted) : undefined;
-  if (alertedRow) {
-    go(alertedRow);
-    return true;
-  }
 
   const current = activeTabOf(teamKey);
   if (

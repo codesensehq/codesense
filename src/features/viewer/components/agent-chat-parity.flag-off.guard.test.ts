@@ -127,7 +127,12 @@ describe("the agent tile's chat parts have tile-only callers", () => {
   });
 
   it("the agent tile body mounts only through the tile body kinds, under the tile host", () => {
+    // The problem gate wraps the body, so the body's one caller is the gate and the gate's
+    // one caller is the tile body kinds.
     expect(usersOf(/\bAgentTileBody\b/, `${V}/agent-tile-body.tsx`)).toEqual([
+      `${V}/agent-problem-gate.tsx`,
+    ]);
+    expect(usersOf(/\bAgentProblemGate\b/, `${V}/agent-problem-gate.tsx`)).toEqual([
       "src/features/shell/components/tile-body-kinds.tsx",
     ]);
   });

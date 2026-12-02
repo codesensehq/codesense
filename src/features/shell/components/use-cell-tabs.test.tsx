@@ -17,12 +17,39 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
 }));
+const asker = vi.hoisted(() => ({ confirmEnd: vi.fn(async (_: unknown) => false) }));
+vi.mock("@/features/viewer/lib/terminal-close", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/viewer/lib/terminal-close")>()),
+  confirmEnd: asker.confirmEnd,
+}));
+const tiles = vi.hoisted(() => ({ closeTabInTiles: vi.fn() }));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (importOriginal) => {
+  const real = await importOriginal<typeof import("@/features/viewer/lib/tile-key-actions")>();
+  tiles.closeTabInTiles.mockImplementation(real.closeTabInTiles);
+  return { ...real, closeTabInTiles: tiles.closeTabInTiles };
+});
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import {
+  isTileFileDirty,
+  resetTileDirtyForTests,
+  setTileFileDirty,
+} from "@/features/viewer/lib/tile-dirty-guard";
+import {
+  pinTilePreview,
+  resetTilePreviewsForTests,
+  setTilePreview,
+} from "@/features/viewer/lib/tile-preview";
+import {
+  resetTilePrivateOverridesForTests,
+  setTilePrivateOverride,
+  showTilePrivateVersion,
+} from "@/features/viewer/lib/tile-private-override";
+import { cellsOfTeam } from "@/shared/stores/tile-cell-tabs";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
@@ -35,6 +62,7 @@ const SHELL = "term-1";
 const AGENT_SESSION = "term-2";
 const AGENT = "agent:acme:default/dev";
 const BOARD = "doc:acme:default/board.html";
+const NOTES = "doc:acme:default/notes.md";
 const ws = (id: string): Workspace => ({ id, kind: "generic", cwd: `/${id}`, status: "ready" });
 const row = (handle: string, sessionId: string): SessionListRow =>
   ({
@@ -62,7 +90,12 @@ beforeEach(() => {
   useTileCellTabs.setState({ byTeam: {} });
   useTileCellTabs
     .getState()
-    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT], active: SHELL }]]));
+    .update(TEAM, () => new Map([[BOARD, { keys: [BOARD, SHELL, AGENT, NOTES], active: SHELL }]]));
+  resetTileDirtyForTests();
+  resetTilePrivateOverridesForTests();
+  resetTilePreviewsForTests();
+  asker.confirmEnd.mockReset().mockResolvedValue(false);
+  tiles.closeTabInTiles.mockClear();
 });
 
 /** The hook mounted, and how many times it has drawn. */
@@ -100,5 +133,106 @@ describe("a tile tab's label in the cell tabs", () => {
     const { hook } = mount();
     act(() => useViewerStore.getState().renameTerminalTab(TEAM, AGENT_SESSION, "reviewer"));
     expect(hook.result.current.view.describe(AGENT).name).toBe("reviewer");
+  });
+});
+
+describe("a file tab's unsaved edits in the cell tabs", () => {
+  const keys = () => cellsOfTeam(useTileCellTabs.getState().byTeam, TEAM).get(BOARD)?.keys;
+  const settle = () => act(() => new Promise((r) => setTimeout(r, 0)));
+
+  it("marks the tab dirty while its editor reports unsaved edits, and clean after", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(false);
+    act(() => setTileFileDirty(NOTES, true));
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(true);
+    act(() => setTileFileDirty(NOTES, false));
+    expect(hook.result.current.view.describe(NOTES).dirty).toBe(false);
+  });
+
+  it("asks before closing a dirty file, and keeps it and its edits on a cancel", async () => {
+    const { hook } = mount();
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(asker.confirmEnd).toHaveBeenCalledOnce();
+    expect(asker.confirmEnd.mock.calls[0][0]).toMatchObject({ confirmLabel: "Discard" });
+    expect(keys()).toContain(NOTES);
+    expect(isTileFileDirty(NOTES)).toBe(true);
+  });
+
+  it("closes a dirty file once its edits are discarded", async () => {
+    asker.confirmEnd.mockResolvedValue(true);
+    const { hook } = mount();
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(keys()).not.toContain(NOTES);
+    expect(isTileFileDirty(NOTES)).toBe(false);
+  });
+
+  it("closes a file's tab by its ✕ or its unsaved dot as ⌘W does, so ⇧⌘T can reopen it", () => {
+    // The tile keys take the close when the tiles are on screen; the bar's own close is the
+    // fallback. The dot is the ✕'s button while the file is dirty: both call onClose.
+    tiles.closeTabInTiles.mockReturnValueOnce(true).mockReturnValueOnce(true);
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    act(() => setTileFileDirty(NOTES, true));
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    expect(tiles.closeTabInTiles.mock.calls).toEqual([
+      [TEAM, BOARD, NOTES],
+      [TEAM, BOARD, NOTES],
+    ]);
+    expect(asker.confirmEnd).not.toHaveBeenCalled();
+    expect(keys()).toContain(NOTES);
+  });
+
+  it("leaves a terminal's ✕ to the tile close", () => {
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, SHELL));
+    expect(tiles.closeTabInTiles).not.toHaveBeenCalledWith(TEAM, BOARD, SHELL);
+  });
+
+  it("closes a clean file without asking", async () => {
+    const { hook } = mount();
+    act(() => hook.result.current.view.onClose(BOARD, NOTES));
+    await settle();
+    expect(asker.confirmEnd).not.toHaveBeenCalled();
+    expect(keys()).not.toContain(NOTES);
+  });
+});
+
+describe("a file tab's private override in the cell tabs", () => {
+  const MINE = {
+    path: "/h/users/42/scratch/orgs/acme/default/content/notes.md",
+    contentRoot: "/h/users/42/scratch/orgs/acme/default/content",
+    shown: true,
+  };
+
+  it("shows the Private override chip while the tile shows the private file", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).chip).toBeUndefined();
+    act(() => setTilePrivateOverride(NOTES, MINE));
+    const face = hook.result.current.view.describe(NOTES);
+    expect(face.chip).toBeTruthy();
+    expect(face.fullName).toContain("Private override");
+    act(() => showTilePrivateVersion(NOTES, false));
+    expect(hook.result.current.view.describe(NOTES).chip).toBeUndefined();
+  });
+});
+
+describe("a file tab's preview in the cell tabs", () => {
+  it("is a preview while it is in the cell it opened in, until it is pinned", () => {
+    const { hook } = mount();
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
+    act(() => setTilePreview(NOTES, BOARD));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(true);
+    act(() => pinTilePreview(NOTES));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
+  });
+
+  it("is pinned once its tab is in another cell", () => {
+    const { hook } = mount();
+    act(() => setTilePreview(NOTES, "elsewhere"));
+    expect(hook.result.current.view.describe(NOTES).preview).toBe(false);
   });
 });

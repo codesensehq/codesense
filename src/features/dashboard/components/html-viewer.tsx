@@ -197,6 +197,9 @@ type HtmlViewerProps = CommonViewerProps & {
   /** Told when the doc now loaded announces itself: it was served and its
    *  shim runs, so any earlier load problem no longer holds. */
   onDocLoaded?: () => void;
+  /** Told when the live hub stops updating the doc (with when it went stale), and with null
+   *  once the doc has read its data again. A doc that subscribes to nothing is never told. */
+  onDocStale?: (sinceMs: number | null) => void;
   /** Explicit page readiness, independent of the transport handshake. */
   onDocLive?: () => void;
   /** A new document/frame attempt starts, independently of shim transport readiness. */
@@ -403,6 +406,7 @@ export function HtmlViewer({
   pane,
   onDocProblem,
   onDocLoaded,
+  onDocStale,
   onDocLive,
   onPageStart,
   onPageLoad,
@@ -849,6 +853,7 @@ export function HtmlViewer({
   // re-subscribes the message listener or re-runs the load check.
   const onDocProblemRef = useRef(onDocProblem);
   const onDocLoadedRef = useRef(onDocLoaded);
+  const onDocStaleRef = useRef(onDocStale);
   const onDocLiveRef = useRef(onDocLive);
   const onFrameViewKeyRef = useRef(onFrameViewKey);
   const onPageStartRef = useRef(onPageStart);
@@ -860,11 +865,12 @@ export function HtmlViewer({
   useLayoutEffect(() => {
     onDocProblemRef.current = onDocProblem;
     onDocLoadedRef.current = onDocLoaded;
+    onDocStaleRef.current = onDocStale;
     onDocLiveRef.current = onDocLive;
     onFrameViewKeyRef.current = onFrameViewKey;
     onPageStartRef.current = onPageStart;
     onPageLoadRef.current = onPageLoad;
-  }, [onDocProblem, onDocLoaded, onDocLive, onFrameViewKey, onPageStart, onPageLoad]);
+  }, [onDocProblem, onDocLoaded, onDocStale, onDocLive, onFrameViewKey, onPageStart, onPageLoad]);
   const documentKey = viewerUrl ? `${frameRecord?.frameId}:${viewerUrl}` : null;
   const outbox = useMemo(() => {
     const messages = new FrameOutbox();
@@ -1170,7 +1176,14 @@ export function HtmlViewer({
         visibleRef.current,
         false,
         undefined,
-        { badge: pane?.badge, owner: pane?.panelId, grants: frameRecord.effectiveGrant },
+        {
+          badge: pane?.badge,
+          owner: pane?.panelId,
+          grants: frameRecord.effectiveGrant,
+          onStale: (since) => {
+            if (!disposed) onDocStaleRef.current?.(since);
+          },
+        },
       );
       hubFrameRef.current = subscription;
       return subscription;

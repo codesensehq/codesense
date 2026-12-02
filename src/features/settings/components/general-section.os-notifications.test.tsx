@@ -4,8 +4,8 @@ import { useDashboardProfileStore } from "@/features/dashboard/lib/dashboard-pro
 import { usePaneStore } from "@/features/shell/right-pane/panes/pane-store";
 import { resolveSlot } from "@/features/shell/slots/reveal-slot";
 /**
- * The "Notify when an agent needs you" row — On/Off, default On, writing
- * `updateSettings({ osNotifications })`.
+ * The OS notification rows: the master switch (`osNotifications`) and the needs-you
+ * mail switch (`needsYouMailNotifications`), both On/Off and default On, and the sound.
  */
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
@@ -45,7 +45,7 @@ describe("GeneralSection — notify when an agent needs you", () => {
       settings: {
         ...useViewerStore.getState().settings,
         osNotifications: undefined,
-        notifyOnFinish: undefined,
+        needsYouMailNotifications: undefined,
         notificationSound: undefined,
       },
     });
@@ -197,6 +197,21 @@ describe("GeneralSection — notify when an agent needs you", () => {
     expect(screen.queryByText("Use the classic Notes")).not.toBeInTheDocument();
   });
 
+  it("names the rule: found by 'permission', no longer by 'crash'", () => {
+    const { unmount } = render(<GeneralSection query="permission" />);
+    expect(
+      screen.getByText("Notify when an agent asks you, needs your permission or messages you"),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("radiogroup", {
+        name: "Notify when an agent asks you, needs your permission or messages you",
+      }),
+    ).toBeInTheDocument();
+    unmount();
+    render(<GeneralSection query="crash" />);
+    expect(screen.queryByTestId("settings-os-notifications")).not.toBeInTheDocument();
+  });
+
   it("is found by 'dock badge'", () => {
     render(<GeneralSection query="badge" />);
     expect(screen.getByTestId("settings-os-notifications")).toBeInTheDocument();
@@ -220,14 +235,43 @@ describe("GeneralSection — notify when an agent needs you", () => {
     expect(opts.description).toMatch(/System Settings/i);
   });
 
-  it("finished-while-away: found by 'away', defaults On, and writes the chosen value", () => {
-    render(<GeneralSection query="away" />);
-    expect(screen.getByTestId("settings-notify-on-finish-on")).toHaveAttribute(
+  it("has no finished-while-away row", () => {
+    render(<GeneralSection query="finish" />);
+    expect(screen.queryByTestId("settings-notify-on-finish")).not.toBeInTheDocument();
+  });
+
+  it("needs-you mail: found by 'inbox', defaults On, and writes the chosen value", () => {
+    render(<GeneralSection query="inbox" />);
+    const row = screen.getByRole("radiogroup", {
+      name: "Notify when an agent's message needs you",
+    });
+    expect(row).toBeInTheDocument();
+    expect(screen.getByTestId("settings-needs-you-mail-notifications-on")).toHaveAttribute(
       "aria-checked",
       "true",
     );
-    fireEvent.click(screen.getByTestId("settings-notify-on-finish-off"));
-    expect(useViewerStore.getState().settings.notifyOnFinish).toBe(false);
+    expect(screen.queryByTestId("settings-inbox-notifications")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByTestId("settings-needs-you-mail-notifications-off"));
+    expect(useViewerStore.getState().settings.needsYouMailNotifications).toBe(false);
+    fireEvent.click(screen.getByTestId("settings-needs-you-mail-notifications-on"));
+    expect(useViewerStore.getState().settings.needsYouMailNotifications).toBe(true);
+  });
+
+  it("the master switch says it covers messages, and while it is off the mail row shows disabled and Off", () => {
+    useViewerStore.getState().updateSettings({ osNotifications: false });
+    render(<GeneralSection query="notification" />);
+    expect(
+      screen.getByTestId("settings-os-notifications").closest("div")?.parentElement,
+    ).toHaveTextContent(/sends you a message that\s+needs you/);
+    const mailRow = screen.getByTestId("settings-needs-you-mail-notifications");
+    expect(mailRow).toHaveAttribute("aria-disabled", "true");
+    expect(mailRow).toHaveAccessibleDescription(/Off while notifications are off/);
+    expect(screen.getByTestId("settings-needs-you-mail-notifications-off")).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    fireEvent.click(screen.getByTestId("settings-needs-you-mail-notifications-on"));
+    expect(useViewerStore.getState().settings.needsYouMailNotifications).toBeUndefined();
   });
 
   it("sound: found by 'sound', defaults Off, and writes the chosen value", () => {

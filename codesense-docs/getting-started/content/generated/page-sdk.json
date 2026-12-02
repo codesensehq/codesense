@@ -25874,12 +25874,12 @@
     }
   ],
   "sources": {
-    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "3345f7e99f42161582cb5ba096ca14f684ea8bc965aac99933bcd522d351f14f",
+    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "c71bbbb7ad47c364ca951c538a392a2f0b4c057b5ea22aa74ef3b914b03b7f46",
     "src-tauri/src/verbs/registry.generated.json": "65fea72cbaea6c0bbeb94b03039a69c009fd2a8a032d559b16f4165d302aa15d",
     "src-tauri/src/verbs/registry.rs": "ced05d80c2f82e3cbfab8967f1bb26960fa46655b6afcf11de3ce4284e25933a",
     "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5",
     "src-tauri/src/records/schema.rs": "36ed3b3ae3547e1e622f007c2480d3fad19c463e3b3636242fb94edcb4286a29",
-    "src-tauri/src/http/routes/viewer.rs": "ea66dd5433c7402125cd842bec913343148676952acc87f1a03330c2b96e0314",
+    "src-tauri/src/http/routes/viewer.rs": "be6fb99823b29ce95765367f6b90954e1392007f93cec847b8a354303ae794a0",
     "src-tauri/src/context_query/model.rs": "4e81c3eaa7ed4ea0dc93fe5017c7defe77655b124f0d5bc447557b646f42d345"
   }
 }

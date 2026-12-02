@@ -36,7 +36,8 @@ type CloseRefusalReason =
   | "probeFailed"
   | "checkFailed"
   | "notHeld"
-  | "endFailed";
+  | "endFailed"
+  | "unsavedEdits";
 
 interface CloseRefusal {
   closed: false;
@@ -45,6 +46,8 @@ interface CloseRefusal {
   fix: string;
   /** The jobs that would end, one line each, when that is the reason. */
   jobs?: string[];
+  /** The files whose unsaved edits would be lost, one line each, when that is the reason. */
+  files?: string[];
 }
 
 export type CloseResult = { closed: true } | CloseRefusal;

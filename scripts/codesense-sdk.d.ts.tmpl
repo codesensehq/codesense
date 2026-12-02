@@ -480,6 +480,42 @@ declare namespace CodesenseSdk {
     pick: string | null;
     reason: string | null;
   }
+  /** A permission ask as the hook route carries it. */
+  interface ChatPermissionAsk {
+    runtime: string;
+    tool: string;
+    preview: {
+      kind: string;
+      text: string;
+      cut: boolean;
+      path?: string;
+      lines: number;
+      /** A Write: the text is the whole new file. */
+      whole_file?: boolean;
+      /** An edit that replaces every match of its old text. */
+      replace_all?: boolean;
+      /** How many matches a replace-all edit replaces, when the file was read. */
+      matches?: number;
+    };
+    choices: ReadonlyArray<{ id: string; label: string; keys: string }>;
+    at_ms: number;
+  }
+  /** What a permission card shows before Allow (`core.permissionPeek`). */
+  interface ChatPermissionPeek {
+    kind: "diff" | "command" | "none";
+    /** The diff's first 6 lines, or the command's lines (at most 4 and 400 characters), with each hidden character shown as `[U+XXXX]`. */
+    lines: string[];
+    /** The diff lines past the ones shown. */
+    moreLines: number;
+    /** The file a diff changes, whole. */
+    path: string | null;
+    /** The preview is not whole: a command cut, or a peek with hidden characters, offers only "Open its CLI". */
+    cut: boolean;
+    /** Why it was cut: hidden characters (controls, format characters such as bidi and zero-width, separators, private-use, unassigned or default-ignorable code points), past 400 characters, past 4 lines, or not cut. */
+    cutBy: "hidden" | "chars" | "lines" | null;
+    /** Allow may be offered: only beside a peek it shows whole, so never for a diff with `moreLines` or cut. */
+    allowOffered: boolean;
+  }
   /** A message's trailing `Next:` line: the text above it and the suggested prompts. */
   interface ChatNext {
     text: string;
@@ -771,6 +807,8 @@ declare namespace CodesenseSdk {
       PIN_ROOM_NOW: string;
       PIN_UNDO_FULL: string;
       PIN_UNDO_GONE: string;
+      /** What a permission card shows before Allow: a diff's first lines with its path, or a command; anything else offers only "Open its CLI". */
+      permissionPeek(ask: ChatPermissionAsk | null | undefined): ChatPermissionPeek;
     };
     thread: {
       mergeThread(...lists: unknown[]): ChatRow[];

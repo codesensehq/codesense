@@ -85,11 +85,26 @@ export interface TileTab {
   fullName?: string;
   /** In place of the kind's icon (an agent's face, an HTML file's glyph). */
   icon?: ReactNode;
+  /** An agent waiting on the person, and said so: a narrow bar keeps it ahead of the other
+   *  tabs after the active one, and folds it into +N with a mark when there is no room. */
+  waiting?: boolean;
+  /** The folder it is in, muted after the name; dropped with the names' folders in a narrow
+   *  tile. */
+  folder?: string;
   /** The tab's team chip, for a tab from another team. Never shrinks. */
   chip?: ReactNode;
   /** A mark after the name (an unread count, a stage pill). */
   badge?: ReactNode;
+  /** Unsaved edits: the 6 px dot replaces ✕ as the tab's close control, "Unsaved, close". */
+  dirty?: boolean;
+  /** A preview tab, replaced by the next preview open: its name is in italics. */
+  preview?: boolean;
 }
+
+/** The unsaved dot, in ✕'s place. */
+const unsavedDot = (
+  <span data-tile-tab-dot="" aria-hidden className="h-1.5 w-1.5 rounded-full bg-foreground" />
+);
 
 export interface TileTabBarProps {
   tabs: readonly TileTab[];
@@ -161,15 +176,16 @@ const PLUS =
 /** A name without its folders. */
 const leafName = (name: string) => name.slice(name.lastIndexOf("/") + 1);
 
-/** The tabs drawn in a bar that fits `fits`: the first ones, with the active one always among
- *  them, in bar order; and the rest, for +N. */
+/** The tabs drawn in a bar that fits `fits`: the active one, then the waiting ones, then the
+ *  first others, as many as fit (always the active one), in bar order; and the rest, for +N. */
 function splitFit(tabs: readonly TileTab[], activeKey: string, fits: number) {
   if (tabs.length <= fits) return { shown: tabs, folded: [] as TileTab[] };
-  const keep = new Set(tabs.slice(0, fits).map((t) => t.key));
-  if (!keep.has(activeKey) && tabs.some((t) => t.key === activeKey)) {
-    keep.delete(tabs[fits - 1].key);
-    keep.add(activeKey);
-  }
+  const first = [
+    ...tabs.filter((t) => t.key === activeKey),
+    ...tabs.filter((t) => t.key !== activeKey && t.waiting),
+    ...tabs.filter((t) => t.key !== activeKey && !t.waiting),
+  ];
+  const keep = new Set(first.slice(0, Math.max(1, fits)).map((t) => t.key));
   return {
     shown: tabs.filter((t) => keep.has(t.key)),
     folded: tabs.filter((t) => !keep.has(t.key)),
@@ -201,6 +217,8 @@ export function TileTabBar({
   // Esc hands focus back to +; a pick or a click away leaves it where it went.
   const newTabEscRef = useRef(false);
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
+  // Waiting tabs past what fits fold into +N, which says so.
+  const foldedWaiting = folded.filter((t) => t.waiting).length;
   // A tab whose words change on its own (an agent's) adds them through its live detail.
   const details = useTileTabDetails(tabs.map((t) => t.key));
   useTrackTabArrivals(
@@ -390,7 +408,7 @@ export function TileTabBar({
                 id={ids?.tab}
                 aria-controls={ids?.panel}
                 aria-selected={isActive}
-                aria-label={full}
+                aria-label={tab.waiting ? `${full}, waiting for you` : full}
                 aria-haspopup={menuOf?.(tab.key) ? "menu" : undefined}
                 title={full}
                 tabIndex={tab.key === stopKey ? 0 : -1}
@@ -425,7 +443,11 @@ export function TileTabBar({
                   // In a narrow tile an agent tab not shown is its face and mark; its name stays
                   // in its tooltip and accessible name.
                   className={
-                    !fit.agentNames && tab.kind === "agent" && !isActive ? "sr-only" : "min-w-0"
+                    !fit.agentNames && tab.kind === "agent" && !isActive
+                      ? "sr-only"
+                      : tab.preview
+                        ? "min-w-0 italic"
+                        : "min-w-0"
                   }
                   onDoubleClick={
                     renames(tab.key)
@@ -436,6 +458,13 @@ export function TileTabBar({
                       : undefined
                   }
                 />
+                {tab.folder && fit.folders && (
+                  <MiddleTruncate
+                    data-tile-tab-folder=""
+                    text={tab.folder}
+                    className="min-w-0 shrink-[4] font-normal text-muted-foreground"
+                  />
+                )}
                 {tab.badge && <span className="flex flex-shrink-0 items-center">{tab.badge}</span>}
                 {tab.chip && (
                   <span data-tile-tab-chip="" className="flex flex-shrink-0 items-center">
@@ -447,11 +476,16 @@ export function TileTabBar({
                 type="button"
                 aria-hidden
                 tabIndex={-1}
+                data-tile-tab-close=""
                 onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => onClose(tab.key)}
-                className="absolute right-1 bottom-0.5 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 hover:text-foreground"
+                className={`absolute right-1 bottom-0.5 z-20 flex h-5 w-5 items-center justify-center rounded text-muted-foreground transition-opacity hover:text-foreground ${
+                  tab.dirty
+                    ? "opacity-100"
+                    : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"
+                }`}
               >
-                <X size={11} />
+                {tab.dirty ? unsavedDot : <X size={11} />}
               </button>
             </div>
           );
@@ -462,11 +496,22 @@ export function TileTabBar({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label={`${folded.length} more tabs`}
+              aria-label={
+                foldedWaiting > 0
+                  ? `${folded.length} more tabs, ${foldedWaiting} waiting for you`
+                  : `${folded.length} more tabs`
+              }
               data-tile-tab-more=""
-              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
+              className="relative mb-0.5 flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
               +{folded.length}
+              {foldedWaiting > 0 && (
+                <span
+                  data-tile-tab-more-waiting=""
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
+                />
+              )}
               <FoldedTabsMark keys={folded.map((t) => t.key)} />
             </button>
           </DropdownMenuTrigger>
@@ -475,9 +520,15 @@ export function TileTabBar({
               <DropdownMenuItem
                 key={tab.key}
                 title={tab.fullName ?? tab.name}
+                aria-label={
+                  tab.waiting
+                    ? `${fit.folders ? tab.name : leafName(tab.name)}, waiting for you`
+                    : undefined
+                }
                 onSelect={() => onSelect(tab.key)}
               >
                 {fit.folders ? tab.name : leafName(tab.name)}
+                {tab.waiting && tab.badge}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -589,11 +640,11 @@ export function TileTabBar({
         {active && (
           <button
             type="button"
-            aria-label={`Close ${activeName}`}
+            aria-label={active.dirty ? "Unsaved, close" : `Close ${activeName}`}
             onClick={() => onClose(active.key)}
             className="flex h-6 w-6 items-center justify-center rounded text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
           >
-            <X size={ICON_SIZE} />
+            {active.dirty ? unsavedDot : <X size={ICON_SIZE} />}
           </button>
         )}
       </div>
