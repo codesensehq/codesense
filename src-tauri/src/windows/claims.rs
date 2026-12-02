@@ -91,6 +91,9 @@ struct Claim {
     key: ItemKey,
     facts: BodyFacts,
     phase: Phase,
+    /// Which booking this is: a flight lands only into the claim it flew for, never into one
+    /// its claimer made again after a reload dropped the first.
+    generation: u64,
 }
 
 /// The claims in flight or pending, in the order they were made: at most one per window per
@@ -98,6 +101,8 @@ struct Claim {
 #[derive(Debug, Default)]
 pub struct ClaimBook {
     claims: Vec<Claim>,
+    /// The last generation booked.
+    booked: u64,
 }
 
 /// The abort reasons that are the body's own state, so a claim waiting for the key's move to
@@ -120,40 +125,66 @@ impl ClaimBook {
         })
     }
 
-    /// `claimer` claims `key` now; a claim of its own pending on the key flies again. False
-    /// when its claim of the key is in flight already.
-    fn fly(&mut self, claimer: &str, key: &ItemKey, facts: &BodyFacts, seen: Seen) -> bool {
+    /// `claimer` claims `key` again while its claim of the key is in flight: the claim is
+    /// asked for once more (no longer withdrawn) and marked, so it flies again if it lands
+    /// pending. False when none is in flight.
+    fn rejoin(&mut self, claimer: &str, key: &ItemKey) -> bool {
+        let Some(i) = self.claim_at(claimer, key) else {
+            return false;
+        };
+        match &mut self.claims[i].phase {
+            Phase::Flight {
+                marked, withdrawn, ..
+            } => {
+                *withdrawn = false;
+                *marked = true;
+                true
+            }
+            Phase::Pending { .. } => false,
+        }
+    }
+
+    /// Books `claimer`'s claim of `key` in flight, once its move has passed every refusal; a
+    /// claim of its own pending on the key flies again. Returns the claim's generation.
+    fn book(&mut self, claimer: &str, key: &ItemKey, facts: &BodyFacts, seen: Seen) -> u64 {
         let flight = Phase::Flight {
             seen,
             marked: false,
             withdrawn: false,
         };
-        match self.claim_at(claimer, key) {
-            Some(i) if matches!(self.claims[i].phase, Phase::Flight { .. }) => false,
-            Some(i) => {
-                self.claims[i].facts = facts.clone();
-                self.claims[i].phase = flight;
-                true
-            }
-            None => {
-                self.claims.push(Claim {
-                    claimer: claimer.to_owned(),
-                    key: key.clone(),
-                    facts: facts.clone(),
-                    phase: flight,
-                });
-                true
-            }
+        if let Some(i) = self.claim_at(claimer, key) {
+            self.claims[i].facts = facts.clone();
+            self.claims[i].phase = flight;
+            return self.claims[i].generation;
         }
+        self.booked += 1;
+        self.claims.push(Claim {
+            claimer: claimer.to_owned(),
+            key: key.clone(),
+            facts: facts.clone(),
+            phase: flight,
+            generation: self.booked,
+        });
+        self.booked
     }
 
-    /// The flight of `claimer`'s claim of `key` ended `end`, with `seen` true now. A claim that
-    /// waits is kept pending; any other is dropped. True when it flies again: it ended pending
-    /// after an event marked it.
-    fn land(&mut self, claimer: &str, key: &ItemKey, end: &ClaimEnd, seen: Seen) -> bool {
+    /// The flight of `claimer`'s claim of `key`, booked as `generation`, ended `end`, with
+    /// `seen` true now. A claim that waits is kept pending; any other is dropped. True when it
+    /// flies again: it ended pending after an event marked it.
+    fn land(
+        &mut self,
+        claimer: &str,
+        key: &ItemKey,
+        generation: u64,
+        end: &ClaimEnd,
+        seen: Seen,
+    ) -> bool {
         let Some(i) = self.claim_at(claimer, key) else {
             return false;
         };
+        if self.claims[i].generation != generation {
+            return false;
+        }
         let Phase::Flight {
             marked, withdrawn, ..
         } = self.claims[i].phase
@@ -243,7 +274,7 @@ impl ClaimBook {
 
 /// The claims due a flight now, each put in flight: the first due per key, and none for a key
 /// that has one in flight. A claim in flight whose owner or holder changed is marked.
-fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts)> {
+fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts, u64)> {
     let now: Vec<(Seen, bool)> = Locked::claims_ref(locked)
         .claims
         .iter()
@@ -285,7 +316,12 @@ fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts)> {
                         marked: false,
                         withdrawn: false,
                     };
-                    due.push((c.claimer.clone(), c.key.clone(), c.facts.clone()));
+                    due.push((
+                        c.claimer.clone(),
+                        c.key.clone(),
+                        c.facts.clone(),
+                        c.generation,
+                    ));
                 }
             }
         }
@@ -295,8 +331,10 @@ fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts)> {
 
 /// `caller` claims the body of the tile `key`, which it shows and does not own. A key that is not
 /// a tile's is refused `not_tile` (the command is satellite-callable, so it must move no `tab` or
-/// `layout`), and during the freeze it is refused `frozen` and nothing is kept. Otherwise the
-/// claim is booked, which puts the key in its owner's claimed set, and flies ([`fly`]).
+/// `layout`), and during the freeze it is refused `frozen` and nothing is kept. A claim of the
+/// key the caller has in flight is asked for again ([`ClaimBook::rejoin`]). Otherwise it flies
+/// ([`fly`]), and is booked, which puts the key in its owner's claimed set, only once its move
+/// has passed every refusal.
 pub async fn claim_item(
     host: &impl MoveHost,
     registry: &WindowRegistry,
@@ -316,21 +354,22 @@ pub async fn claim_item(
         if Locked::frozen(&locked).is_some() {
             return refused(reason::FROZEN);
         }
-        let seen = Locked::seen(&locked, key, facts);
-        if !ClaimBook::fly(Locked::claim_book(&mut locked), caller, key, facts, seen) {
+        if ClaimBook::rejoin(Locked::claim_book(&mut locked), caller, key) {
             return ClaimEnd::Pending {
                 reason: reason::MOVING.to_owned(),
             };
         }
-        Locked::claims_changed(&mut locked, host);
     }
-    fly(host, registry, caller, key, facts, tiles).await
+    fly(host, registry, caller, key, facts, tiles, None).await
 }
 
 /// A booked claim's flight: one [`start_move`] with `origin: "claim"`, which reads the owner
 /// under the key's lock and refuses with the move's reasons (the freeze, `held`, `moving`); its
-/// end is awaited with the registry's lock free. It lands in the book, and flies again once if
-/// an event marked it and it ended pending.
+/// end is awaited with the registry's lock free. `generation` is the claim's booking, or None
+/// for a new claim, which its move books once it passes the refusals, or which is booked to
+/// wait when the refusal is a wait; one refused outright is never booked. A booked claim lands in the book, which runs the claims due then (one may
+/// have waited on this flight), and flies again once if an event marked it and it ended
+/// pending.
 ///
 /// [`start_move`]: super::moves::start_move
 async fn fly(
@@ -340,14 +379,32 @@ async fn fly(
     key: &ItemKey,
     facts: &BodyFacts,
     tiles_on: bool,
+    generation: Option<u64>,
 ) -> ClaimEnd {
+    let mut generation = generation;
     loop {
-        let end = flight(host, registry, caller, key, facts, tiles_on).await;
+        let end = flight(host, registry, caller, key, facts, tiles_on, &mut generation).await;
         let again = {
             let mut locked = registry.locked();
             let seen = Locked::seen(&locked, key, facts);
-            let again = ClaimBook::land(Locked::claim_book(&mut locked), caller, key, &end, seen);
+            let book = Locked::claim_book(&mut locked);
+            let booked = match generation {
+                Some(booked) => booked,
+                // A new claim whose move was refused with a wait (`held`, `moving`) is booked
+                // now, to wait; one refused outright never is.
+                None if matches!(end, ClaimEnd::Pending { .. }) => {
+                    let booked = ClaimBook::book(book, caller, key, facts, seen.clone());
+                    generation = Some(booked);
+                    booked
+                }
+                None => return end,
+            };
+            let again = ClaimBook::land(book, caller, key, booked, &end, seen);
+            let due = !ClaimBook::is_empty(book);
             Locked::claims_changed(&mut locked, host);
+            if due {
+                WindowHost::claims_due(host);
+            }
             again
         };
         if !again {
@@ -363,8 +420,21 @@ async fn flight(
     key: &ItemKey,
     facts: &BodyFacts,
     tiles_on: bool,
+    generation: &mut Option<u64>,
 ) -> ClaimEnd {
     let mut ended = None;
+    let booked = generation.is_some();
+    let mut book = |locked: &mut Locked<'_>| {
+        let seen = Locked::seen(locked, key, facts);
+        *generation = Some(ClaimBook::book(
+            Locked::claim_book(locked),
+            caller,
+            key,
+            facts,
+            seen,
+        ));
+        Locked::claims_changed(locked, host);
+    };
     let start = moves::start_move_into(
         host,
         registry,
@@ -375,6 +445,7 @@ async fn flight(
         Origin::Claim,
         tiles_on,
         Some(&mut ended),
+        if booked { None } else { Some(&mut book) },
     );
     match start {
         MoveStart::Started { .. } => {}
@@ -404,7 +475,9 @@ pub async fn run_due(host: &impl MoveHost, registry: &WindowRegistry, tiles: boo
     }
     let flights = due
         .iter()
-        .map(|(claimer, key, facts)| fly(host, registry, claimer, key, facts, true));
+        .map(|(claimer, key, facts, generation)| {
+            fly(host, registry, claimer, key, facts, true, Some(*generation))
+        });
     futures_util::future::join_all(flights).await;
 }
 
@@ -417,25 +490,26 @@ pub async fn run_due_app<R: Runtime>(app: &tauri::AppHandle<R>) {
     run_due(app, &registry, tiles_on).await;
 }
 
-/// The owner of the tile `key`'s body reports it can move: not mounted, or not visible, not
-/// dirty and not attaching. Claims pending on `visible`, `dirty` or `no_ack` are due; one in
-/// flight is marked. A report from any other window is ignored. True when it counted.
+/// The owner of the tile `key`'s body reports it can move: not visible, not dirty and not
+/// attaching. Claims of `key` pending on `visible`, `dirty` or `no_ack` are due; one in flight
+/// is marked. Each claim's owner is read with that claim's own facts, so a report counts only
+/// for the claims whose body `caller` owns; one that counts for none is ignored. True when it
+/// counted.
 pub fn body_movable(
     host: &impl WindowHost,
     registry: &WindowRegistry,
     caller: &str,
     key: &ItemKey,
-    facts: &BodyFacts,
 ) -> bool {
     let mut locked = registry.locked();
-    if Locked::owner_of_body(&locked, &key.id, facts) != caller {
-        return false;
-    }
     let picked: Vec<bool> = Locked::claims_ref(&locked)
         .claims
         .iter()
-        .map(|c| c.key == *key)
+        .map(|c| c.key == *key && Locked::owner_of_body(&locked, &key.id, &c.facts) == caller)
         .collect();
+    if !Iterator::any(&mut picked.iter(), |p| *p) {
+        return false;
+    }
     ClaimBook::kick(
         Locked::claim_book(&mut locked),
         &picked,
@@ -503,15 +577,9 @@ pub fn window_claim_withdraw(app: tauri::AppHandle, window: tauri::Window, key: 
 /// The calling window owns the tile `key`'s body, which its claimed set names, and reports it
 /// can move ([`body_movable`]).
 #[tauri::command]
-pub async fn window_body_movable(
-    app: tauri::AppHandle,
-    window: tauri::Window,
-    key: ItemKey,
-    tab: Option<ItemKey>,
-) {
-    let facts = moves::body_facts(&app, &key, tab).await;
+pub fn window_body_movable(app: tauri::AppHandle, window: tauri::Window, key: ItemKey) {
     let registry = app.state::<WindowRegistry>();
-    body_movable(&app, &registry, tauri::Window::label(&window), &key, &facts);
+    body_movable(&app, &registry, tauri::Window::label(&window), &key);
 }
 
 #[cfg(test)]
@@ -779,310 +847,424 @@ mod tests {
         assert!(rec.events(HAND_OFF_EVENT).is_empty());
         assert!(Locked::claims_ref(&reg.locked()).is_empty(), "nothing is kept");
     }
+}
 
-    /// Pending claims and the one event that re-runs each: a row per cell of the story's table.
-    mod pending {
-        use super::super::super::moves::{on_timer, window_gone, window_ready, MoveTimer, HAND_OFF_MS};
-        use super::*;
+/// Pending claims and the one event that re-runs each: a row per cell of the story's table.
+#[cfg(test)]
+mod pending {
+    use super::super::moves::{on_timer, window_gone, window_ready, MoveTimer, HAND_OFF_MS};
+    use super::super::moves::bench::*;
+    use super::super::moves::{hand_off_ack, HAND_OFF_EVENT};
+    use super::super::registry::Locked;
+    use super::super::MAIN_LABEL;
+    use super::tests::*;
+    use super::*;
 
-        /// A doc tile with no tab: its own key holds its body, and it may move into a satellite
-        /// (an agent tile is a terminal tile, which this build keeps out of satellites).
-        const PAGE: &str = "doc:org:team/b.md";
+    /// A doc tile with no tab: its own key holds its body, and it may move into a satellite
+    /// (an agent tile is a terminal tile, which this build keeps out of satellites).
+    const PAGE: &str = "doc:org:team/b.md";
 
-        type Answer = (bool, Option<&'static str>);
-        const OK: Answer = (true, None);
-        const VISIBLE: Answer = (false, Some(reason::VISIBLE));
-        const DIRTY: Answer = (false, Some(reason::DIRTY));
+    type Answer = (bool, Option<&'static str>);
+    const OK: Answer = (true, None);
+    const VISIBLE: Answer = (false, Some(reason::VISIBLE));
+    const DIRTY: Answer = (false, Some(reason::DIRTY));
 
-        thread_local! {
-            /// The hand-offs this test has answered.
-            static ANSWERED: std::cell::RefCell<BTreeSet<String>> = Default::default();
-        }
+    thread_local! {
+        /// The hand-offs this test has answered.
+        static ANSWERED: std::cell::RefCell<BTreeSet<String>> = Default::default();
+    }
 
-        /// Forgets the answered hand-offs: a new registry numbers its moves afresh.
-        fn fresh() {
-            ANSWERED.with(|a| a.borrow_mut().clear());
-        }
+    /// Forgets the answered hand-offs: a new registry numbers its moves afresh.
+    fn fresh() {
+        ANSWERED.with(|a| a.borrow_mut().clear());
+    }
 
-        /// The owner answers the newest hand-off not yet answered `answer`, once a flight has
-        /// sent it.
-        async fn answers(rec: &Rec<'_>, reg: &WindowRegistry, answer: Answer) {
-            let next = || {
-                rec.events(HAND_OFF_EVENT)
-                    .into_iter()
-                    .rev()
-                    .map(|(to, p)| (to, p["moveId"].as_str().unwrap().to_owned()))
-                    .find(|(_, id)| ANSWERED.with(|a| !a.borrow().contains(id)))
-            };
-            for _ in 0..8 {
-                if next().is_some() {
-                    break;
-                }
-                tokio::task::yield_now().await;
+    /// The owner answers the newest hand-off not yet answered `answer`, once a flight has
+    /// sent it.
+    async fn answers(rec: &Rec<'_>, reg: &WindowRegistry, answer: Answer) {
+        let next = || {
+            rec.events(HAND_OFF_EVENT)
+                .into_iter()
+                .rev()
+                .map(|(to, p)| (to, p["moveId"].as_str().unwrap().to_owned()))
+                .find(|(_, id)| ANSWERED.with(|a| !a.borrow().contains(id)))
+        };
+        for _ in 0..8 {
+            if next().is_some() {
+                break;
             }
-            assert!(!reg.is_locked(), "the claim waits with the registry's lock free");
-            let (to, id) = next().expect("a hand-off was sent");
-            ANSWERED.with(|a| a.borrow_mut().insert(id.clone()));
-            hand_off_ack(rec, reg, &to, &ack(&id, answer.0, answer.1));
+            tokio::task::yield_now().await;
         }
+        assert!(!reg.is_locked(), "the claim waits with the registry's lock free");
+        let (to, id) = next().expect("a hand-off was sent");
+        ANSWERED.with(|a| a.borrow_mut().insert(id.clone()));
+        hand_off_ack(rec, reg, &to, &ack(&id, answer.0, answer.1));
+    }
 
-        /// `claimer` claims `key` and the owner answers `answer`.
-        async fn claim(
-            rec: &Rec<'_>,
-            reg: &WindowRegistry,
-            claimer: &str,
-            key: &ItemKey,
-            answer: Answer,
-        ) -> ClaimEnd {
-            let body = facts();
-            let (end, ()) = tokio::join!(
-                claim_item(rec, reg, claimer, key, &body, true),
-                answers(rec, reg, answer)
-            );
-            end
-        }
+    /// `claimer` claims `key` and the owner answers `answer`.
+    async fn claim(
+        rec: &Rec<'_>,
+        reg: &WindowRegistry,
+        claimer: &str,
+        key: &ItemKey,
+        answer: Answer,
+    ) -> ClaimEnd {
+        let body = facts();
+        let (end, ()) = tokio::join!(
+            claim_item(rec, reg, claimer, key, &body, true),
+            answers(rec, reg, answer)
+        );
+        end
+    }
 
-        /// Runs the due claims, the owner answering `answer`.
-        async fn rerun(rec: &Rec<'_>, reg: &WindowRegistry, answer: Answer) {
-            tokio::join!(run_due(rec, reg, true), answers(rec, reg, answer));
-        }
+    /// Runs the due claims, the owner answering `answer`.
+    async fn rerun(rec: &Rec<'_>, reg: &WindowRegistry, answer: Answer) {
+        tokio::join!(run_due(rec, reg, true), answers(rec, reg, answer));
+    }
 
-        /// Runs the due claims and checks none flew.
-        async fn none_due(rec: &Rec<'_>, reg: &WindowRegistry) {
-            let before = rec.events(HAND_OFF_EVENT).len();
-            run_due(rec, reg, true).await;
-            assert_eq!(rec.events(HAND_OFF_EVENT).len(), before, "no claim flew");
-        }
+    /// Runs the due claims and checks none flew.
+    async fn none_due(rec: &Rec<'_>, reg: &WindowRegistry) {
+        let before = rec.events(HAND_OFF_EVENT).len();
+        run_due(rec, reg, true).await;
+        assert_eq!(rec.events(HAND_OFF_EVENT).len(), before, "no claim flew");
+    }
 
-        fn waiting(reg: &WindowRegistry) -> Vec<(String, String)> {
-            Locked::claims_ref(&reg.locked())
-                .claims
-                .iter()
-                .filter_map(|c| match &c.phase {
-                    Phase::Pending { reason, .. } => Some((c.claimer.clone(), reason.clone())),
-                    Phase::Flight { .. } => None,
-                })
-                .collect()
-        }
+    fn waiting(reg: &WindowRegistry) -> Vec<(String, String)> {
+        Locked::claims_ref(&reg.locked())
+            .claims
+            .iter()
+            .filter_map(|c| match &c.phase {
+                Phase::Pending { reason, .. } => Some((c.claimer.clone(), reason.clone())),
+                Phase::Flight { .. } => None,
+            })
+            .collect()
+    }
 
-        fn owner(reg: &WindowRegistry) -> String {
-            Locked::owner_of_body(&reg.locked(), PAGE, &facts())
-        }
+    fn owner(reg: &WindowRegistry) -> String {
+        Locked::owner_of_body(&reg.locked(), PAGE, &facts())
+    }
 
-        fn pending(claimer: &str, why: &str) -> Vec<(String, String)> {
-            vec![(claimer.to_owned(), why.to_owned())]
-        }
+    fn pending(claimer: &str, why: &str) -> Vec<(String, String)> {
+        vec![(claimer.to_owned(), why.to_owned())]
+    }
 
-        /// `sat-1` and `sat-2` are open and `sat-1` owns `PAGE`.
-        fn two_satellites(rec: &Rec<'_>) {
-            satellite(rec, "sat-1", &[tile(PAGE)]);
-            satellite(rec, "sat-2", &[]);
-        }
+    /// `sat-1` and `sat-2` are open and `sat-1` owns `PAGE`.
+    fn two_satellites(rec: &Rec<'_>) {
+        satellite(rec, "sat-1", &[tile(PAGE)]);
+        satellite(rec, "sat-2", &[]);
+    }
 
-        fn movable(rec: &Rec<'_>, reg: &WindowRegistry, caller: &str) -> bool {
-            body_movable(rec, reg, caller, &tile(PAGE), &facts())
-        }
+    fn movable(rec: &Rec<'_>, reg: &WindowRegistry, caller: &str) -> bool {
+        body_movable(rec, reg, caller, &tile(PAGE))
+    }
 
-        /// Today a satellite holds one item, so a claim into one that holds another is refused,
-        /// not kept pending: it is never re-run. Multi-item satellites change this row.
-        #[tokio::test]
-        async fn a_claim_into_an_occupied_satellite_is_refused_and_not_kept() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            satellite(&rec, "sat-1", &[tile("doc:org:team/c.md")]);
-            rec.clear();
-            let end = claim_item(&rec, &reg, "sat-1", &tile(PAGE), &facts(), true).await;
-            assert_eq!(end, refused(reason::OCCUPIED));
-            assert!(rec.events(HAND_OFF_EVENT).is_empty());
-            assert!(Locked::claims_ref(&reg.locked()).is_empty());
-            assert_eq!(owner(&reg), MAIN_LABEL);
-        }
+    /// Today a satellite holds one item, so a claim into one that holds another is refused,
+    /// not kept pending: it is never re-run. Multi-item satellites change this row.
+    #[tokio::test]
+    async fn a_claim_into_an_occupied_satellite_is_refused_and_not_kept() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("doc:org:team/c.md")]);
+        rec.clear();
+        let end = claim_item(&rec, &reg, "sat-1", &tile(PAGE), &facts(), true).await;
+        assert_eq!(end, refused(reason::OCCUPIED));
+        assert!(rec.events(HAND_OFF_EVENT).is_empty());
+        assert!(Locked::claims_ref(&reg.locked()).is_empty());
+        assert!(
+            !rec.fx.borrow().iter().any(|f| matches!(f, Fx::Slice(_))),
+            "a claim refused before its move is never booked, so no claimed set changes"
+        );
+        assert_eq!(owner(&reg), MAIN_LABEL);
+    }
 
-        #[tokio::test]
-        async fn visible_is_re_run_by_the_owners_movable_report() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            let end = claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
-            assert_eq!(end, ClaimEnd::Pending { reason: reason::VISIBLE.to_owned() });
-            assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
-            assert!(!movable(&rec, &reg, "sat-2"), "only the owner's report counts");
-            none_due(&rec, &reg).await;
-            assert!(movable(&rec, &reg, "sat-1"));
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(owner(&reg), MAIN_LABEL);
-            assert!(Locked::claims_ref(&reg.locked()).is_empty());
-        }
-
-        #[tokio::test]
-        async fn visible_is_re_run_by_an_owner_change_and_the_claimed_set_moves() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
-            assert_eq!(slice(&reg, "sat-1").claimed, [PAGE]);
-            assert!(slice(&reg, MAIN_LABEL).claimed.is_empty());
-            rec.clear();
-            reg.reassign_item(&rec, &tile(PAGE), "sat-2").unwrap();
-            assert!(rec.fx.borrow().contains(&Fx::ClaimsDue));
-            assert!(slice(&reg, "sat-1").claimed.is_empty());
-            assert_eq!(slice(&reg, "sat-2").claimed, [PAGE]);
-            rerun(&rec, &reg, VISIBLE).await;
-            assert_eq!(handed_off(&rec).0, "sat-2");
-            assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
-        }
-
-        #[tokio::test]
-        async fn visible_and_dirty_are_never_re_run_by_their_own_abort() {
-            for answer in [VISIBLE, DIRTY] {
-                fresh();
-                let reg = WindowRegistry::new();
-                let rec = Rec::new(&reg);
-                two_satellites(&rec);
-                claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), answer).await;
-                none_due(&rec, &reg).await;
-                assert_eq!(waiting(&reg), pending(MAIN_LABEL, answer.1.unwrap()));
-            }
-        }
-
-        #[tokio::test]
-        async fn dirty_is_re_run_by_the_owners_movable_report() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), DIRTY).await;
-            assert!(movable(&rec, &reg, "sat-1"));
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(owner(&reg), MAIN_LABEL);
-        }
-
-        #[tokio::test]
-        async fn moving_is_re_run_when_the_other_move_commits() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            let body = facts();
-            let key = tile(PAGE);
-            let (first, ()) = tokio::join!(claim_item(&rec, &reg, "sat-2", &key, &body, true), async {
+    #[tokio::test]
+    async fn a_claim_made_again_after_a_withdraw_in_flight_is_kept() {
+        fresh();
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        let (end, ()) = tokio::join!(
+            claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true),
+            async {
                 tokio::task::yield_now().await;
-                let second = claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true).await;
-                assert_eq!(second, ClaimEnd::Pending { reason: reason::MOVING.to_owned() });
-                answers(&rec, &reg, OK).await;
-            });
-            assert_eq!(first, ClaimEnd::Committed);
-            assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::MOVING));
-            rerun(&rec, &reg, VISIBLE).await;
-            assert_eq!(handed_off(&rec).0, "sat-2", "the claim asks the new owner");
-        }
-
-        #[tokio::test]
-        async fn moving_after_a_dirty_abort_waits_on_dirty() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            let body = facts();
-            let key = tile(PAGE);
-            let (first, ()) = tokio::join!(claim_item(&rec, &reg, "sat-2", &key, &body, true), async {
-                tokio::task::yield_now().await;
-                claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true).await;
-                answers(&rec, &reg, DIRTY).await;
-            });
-            assert_eq!(first, ClaimEnd::Pending { reason: reason::DIRTY.to_owned() });
-            assert_eq!(
-                waiting(&reg),
-                vec![
-                    ("sat-2".to_owned(), reason::DIRTY.to_owned()),
-                    (MAIN_LABEL.to_owned(), reason::DIRTY.to_owned()),
-                ]
-            );
-            none_due(&rec, &reg).await;
-        }
-
-        #[tokio::test(start_paused = true)]
-        async fn no_ack_is_re_run_by_the_owners_ready_and_never_by_a_timer() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            let body = facts();
-            let key = tile(PAGE);
-            let (end, ()) = tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
-                tokio::task::yield_now().await;
-                let (_, id) = handed_off(&rec);
-                on_timer(&rec, &reg, &MoveTimer::HandOff(id));
-            });
-            assert_eq!(end, ClaimEnd::Pending { reason: reason::NO_ACK.to_owned() });
-            tokio::time::sleep(std::time::Duration::from_millis(HAND_OFF_MS * 5)).await;
-            none_due(&rec, &reg).await;
-            window_ready(&rec, &reg, "sat-1").unwrap();
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(owner(&reg), MAIN_LABEL);
-        }
-
-        #[tokio::test]
-        async fn held_is_re_run_by_a_holder_change() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            satellite(&rec, "sat-1", &[tab("a.md")]);
-            satellite(&rec, "sat-2", &[]);
-            let end = claim_item(&rec, &reg, "sat-2", &tile(DOC), &facts(), true).await;
-            assert_eq!(end, ClaimEnd::Pending { reason: reason::HELD.to_owned() });
-            none_due(&rec, &reg).await;
-            reg.return_to_main(&rec, &tab("a.md")).unwrap();
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(
-                Locked::owner_of_body(&reg.locked(), DOC, &facts()),
-                "sat-2"
-            );
-        }
-
-        #[tokio::test]
-        async fn one_pending_claim_per_window_per_key() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
-            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), DIRTY).await;
-            assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::DIRTY));
-        }
-
-        #[tokio::test]
-        async fn two_claimers_give_one_winner() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            satellite(&rec, "sat-3", &[]);
-            claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
-            claim(&rec, &reg, "sat-3", &tile(PAGE), VISIBLE).await;
-            assert!(movable(&rec, &reg, "sat-1"));
-            let before = rec.events(HAND_OFF_EVENT).len();
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(rec.events(HAND_OFF_EVENT).len(), before + 1, "one flight per key");
-            assert_eq!(owner(&reg), "sat-2", "the first claimer wins");
-            // The loser's owner changed: it asks the winner, which shows the tile.
-            rerun(&rec, &reg, VISIBLE).await;
-            assert_eq!(handed_off(&rec).0, "sat-2");
-            assert_eq!(waiting(&reg), pending("sat-3", reason::VISIBLE));
-        }
-
-        #[tokio::test]
-        async fn an_event_during_the_flight_marks_it_and_it_flies_once_more() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            let body = facts();
-            let key = tile(PAGE);
-            let (end, ()) = tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
-                tokio::task::yield_now().await;
-                assert!(movable(&rec, &reg, "sat-1"));
+                ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
+                let again = claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true).await;
+                assert_eq!(
+                    again,
+                    ClaimEnd::Pending {
+                        reason: reason::MOVING.to_owned()
+                    }
+                );
+                // The claim made again marked the flight, so it flies once more.
                 answers(&rec, &reg, VISIBLE).await;
-                answers(&rec, &reg, OK).await;
-            });
-            assert_eq!(end, ClaimEnd::Committed);
-            assert_eq!(rec.events(HAND_OFF_EVENT).len(), 2);
-        }
+                answers(&rec, &reg, VISIBLE).await;
+            }
+        );
+        assert_eq!(
+            end,
+            ClaimEnd::Pending {
+                reason: reason::VISIBLE.to_owned()
+            }
+        );
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
+        assert!(movable(&rec, &reg, "sat-1"));
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(owner(&reg), MAIN_LABEL);
+    }
 
-        #[tokio::test]
-        async fn the_claimed_set_stays_while_a_claim_is_pending_or_in_flight() {
+    #[test]
+    fn a_flight_lands_only_into_the_claim_it_flew_for() {
+        let mut book = ClaimBook::default();
+        let key = tile(PAGE);
+        let body = facts();
+        let seen: Seen = ("sat-1".to_owned(), key.clone());
+        let first = ClaimBook::book(&mut book, MAIN_LABEL, &key, &body, seen.clone());
+        // The claimer reloaded, and claimed the key again.
+        ClaimBook::drop_claimer(&mut book, MAIN_LABEL);
+        let second = ClaimBook::book(&mut book, MAIN_LABEL, &key, &body, seen.clone());
+        assert_ne!(first, second);
+        let gone = refused(reason::GONE);
+        assert!(!ClaimBook::land(&mut book, MAIN_LABEL, &key, first, &gone, seen.clone()));
+        assert_eq!(book.claims.len(), 1, "the old flight leaves the new claim alone");
+        let visible = ClaimEnd::Pending {
+            reason: reason::VISIBLE.to_owned(),
+        };
+        ClaimBook::land(&mut book, MAIN_LABEL, &key, second, &visible, seen);
+        assert!(matches!(book.claims[0].phase, Phase::Pending { .. }));
+    }
+
+    #[tokio::test]
+    async fn a_landing_runs_the_claims_due_it_held_back() {
+        fresh();
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
+        assert!(movable(&rec, &reg, "sat-1"));
+        // `sat-2` takes another item, so its claim's flight is refused `occupied` at once,
+        // while `main`'s, due too, waited behind it.
+        let other = tile("doc:org:team/c.md");
+        reg.reassign_item(&rec, &other, "sat-2").unwrap();
+        rec.clear();
+        run_due(&rec, &reg, true).await;
+        assert_eq!(
+            waiting(&reg),
+            pending(MAIN_LABEL, reason::VISIBLE),
+            "sat-2's refused claim is dropped, and main's is still due"
+        );
+        assert!(rec.fx.borrow().contains(&Fx::ClaimsDue), "the landing ran the claims due");
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(owner(&reg), MAIN_LABEL);
+    }
+
+    #[tokio::test]
+    async fn visible_is_re_run_by_the_owners_movable_report() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let end = claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
+        assert_eq!(end, ClaimEnd::Pending { reason: reason::VISIBLE.to_owned() });
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
+        assert!(!movable(&rec, &reg, "sat-2"), "only the owner's report counts");
+        none_due(&rec, &reg).await;
+        assert!(movable(&rec, &reg, "sat-1"));
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(owner(&reg), MAIN_LABEL);
+        assert!(Locked::claims_ref(&reg.locked()).is_empty());
+    }
+
+    #[tokio::test]
+    async fn visible_is_re_run_by_an_owner_change_and_the_claimed_set_moves() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
+        assert_eq!(slice(&reg, "sat-1").claimed, [PAGE]);
+        assert!(slice(&reg, MAIN_LABEL).claimed.is_empty());
+        rec.clear();
+        reg.reassign_item(&rec, &tile(PAGE), "sat-2").unwrap();
+        assert!(rec.fx.borrow().contains(&Fx::ClaimsDue));
+        assert!(slice(&reg, "sat-1").claimed.is_empty());
+        assert_eq!(slice(&reg, "sat-2").claimed, [PAGE]);
+        rerun(&rec, &reg, VISIBLE).await;
+        assert_eq!(handed_off(&rec).0, "sat-2");
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
+    }
+
+    #[tokio::test]
+    async fn visible_and_dirty_are_never_re_run_by_their_own_abort() {
+        for answer in [VISIBLE, DIRTY] {
+            fresh();
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            two_satellites(&rec);
+            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), answer).await;
+            none_due(&rec, &reg).await;
+            assert_eq!(waiting(&reg), pending(MAIN_LABEL, answer.1.unwrap()));
+        }
+    }
+
+    #[tokio::test]
+    async fn dirty_is_re_run_by_the_owners_movable_report() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), DIRTY).await;
+        assert!(movable(&rec, &reg, "sat-1"));
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(owner(&reg), MAIN_LABEL);
+    }
+
+    #[tokio::test]
+    async fn moving_is_re_run_when_the_other_move_commits() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        let (first, ()) = tokio::join!(claim_item(&rec, &reg, "sat-2", &key, &body, true), async {
+            tokio::task::yield_now().await;
+            let second = claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true).await;
+            assert_eq!(second, ClaimEnd::Pending { reason: reason::MOVING.to_owned() });
+            answers(&rec, &reg, OK).await;
+        });
+        assert_eq!(first, ClaimEnd::Committed);
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::MOVING));
+        rerun(&rec, &reg, VISIBLE).await;
+        assert_eq!(handed_off(&rec).0, "sat-2", "the claim asks the new owner");
+    }
+
+    #[tokio::test]
+    async fn moving_after_a_dirty_abort_waits_on_dirty() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        let (first, ()) = tokio::join!(claim_item(&rec, &reg, "sat-2", &key, &body, true), async {
+            tokio::task::yield_now().await;
+            claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true).await;
+            answers(&rec, &reg, DIRTY).await;
+        });
+        assert_eq!(first, ClaimEnd::Pending { reason: reason::DIRTY.to_owned() });
+        assert_eq!(
+            waiting(&reg),
+            vec![
+                ("sat-2".to_owned(), reason::DIRTY.to_owned()),
+                (MAIN_LABEL.to_owned(), reason::DIRTY.to_owned()),
+            ]
+        );
+        none_due(&rec, &reg).await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn no_ack_is_re_run_by_the_owners_ready_and_never_by_a_timer() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        let (end, ()) = tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
+            tokio::task::yield_now().await;
+            let (_, id) = handed_off(&rec);
+            on_timer(&rec, &reg, &MoveTimer::HandOff(id));
+        });
+        assert_eq!(end, ClaimEnd::Pending { reason: reason::NO_ACK.to_owned() });
+        tokio::time::sleep(std::time::Duration::from_millis(HAND_OFF_MS * 5)).await;
+        none_due(&rec, &reg).await;
+        window_ready(&rec, &reg, "sat-1").unwrap();
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(owner(&reg), MAIN_LABEL);
+    }
+
+    #[tokio::test]
+    async fn held_is_re_run_by_a_holder_change() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        let end = claim_item(&rec, &reg, "sat-2", &tile(DOC), &facts(), true).await;
+        assert_eq!(end, ClaimEnd::Pending { reason: reason::HELD.to_owned() });
+        none_due(&rec, &reg).await;
+        reg.return_to_main(&rec, &tab("a.md")).unwrap();
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(
+            Locked::owner_of_body(&reg.locked(), DOC, &facts()),
+            "sat-2"
+        );
+    }
+
+    #[tokio::test]
+    async fn one_pending_claim_per_window_per_key() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), DIRTY).await;
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::DIRTY));
+    }
+
+    #[tokio::test]
+    async fn two_claimers_give_one_winner() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        satellite(&rec, "sat-3", &[]);
+        claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
+        claim(&rec, &reg, "sat-3", &tile(PAGE), VISIBLE).await;
+        assert!(movable(&rec, &reg, "sat-1"));
+        let before = rec.events(HAND_OFF_EVENT).len();
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(rec.events(HAND_OFF_EVENT).len(), before + 1, "one flight per key");
+        assert_eq!(owner(&reg), "sat-2", "the first claimer wins");
+        // The loser's owner changed: it asks the winner, which shows the tile.
+        rerun(&rec, &reg, VISIBLE).await;
+        assert_eq!(handed_off(&rec).0, "sat-2");
+        assert_eq!(waiting(&reg), pending("sat-3", reason::VISIBLE));
+    }
+
+    #[tokio::test]
+    async fn an_event_during_the_flight_marks_it_and_it_flies_once_more() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        let (end, ()) = tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
+            tokio::task::yield_now().await;
+            assert!(movable(&rec, &reg, "sat-1"));
+            answers(&rec, &reg, VISIBLE).await;
+            answers(&rec, &reg, OK).await;
+        });
+        assert_eq!(end, ClaimEnd::Committed);
+        assert_eq!(rec.events(HAND_OFF_EVENT).len(), 2);
+    }
+
+    #[tokio::test]
+    async fn the_claimed_set_stays_while_a_claim_is_pending_or_in_flight() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        let body = facts();
+        let key = tile(PAGE);
+        tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
+            tokio::task::yield_now().await;
+            assert_eq!(slice(&reg, "sat-1").claimed, [PAGE], "in flight");
+            answers(&rec, &reg, VISIBLE).await;
+        });
+        assert_eq!(slice(&reg, "sat-1").claimed, [PAGE], "pending");
+        ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
+        Locked::claims_changed(&mut reg.locked(), &rec);
+        assert!(slice(&reg, "sat-1").claimed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_withdraw_in_flight_drops_the_claim_once_it_lands() {
+        for (answer, owner_after) in [(OK, MAIN_LABEL), (VISIBLE, "sat-1")] {
+            fresh();
             let reg = WindowRegistry::new();
             let rec = Rec::new(&reg);
             two_satellites(&rec);
@@ -1090,58 +1272,37 @@ mod tests {
             let key = tile(PAGE);
             tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
                 tokio::task::yield_now().await;
-                assert_eq!(slice(&reg, "sat-1").claimed, [PAGE], "in flight");
-                answers(&rec, &reg, VISIBLE).await;
+                ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
+                answers(&rec, &reg, answer).await;
             });
-            assert_eq!(slice(&reg, "sat-1").claimed, [PAGE], "pending");
-            ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
-            Locked::claims_changed(&mut reg.locked(), &rec);
-            assert!(slice(&reg, "sat-1").claimed.is_empty());
-        }
-
-        #[tokio::test]
-        async fn a_withdraw_in_flight_drops_the_claim_once_it_lands() {
-            for (answer, owner_after) in [(OK, MAIN_LABEL), (VISIBLE, "sat-1")] {
-                fresh();
-                let reg = WindowRegistry::new();
-                let rec = Rec::new(&reg);
-                two_satellites(&rec);
-                let body = facts();
-                let key = tile(PAGE);
-                tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
-                    tokio::task::yield_now().await;
-                    ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
-                    answers(&rec, &reg, answer).await;
-                });
-                assert!(Locked::claims_ref(&reg.locked()).is_empty());
-                assert_eq!(owner(&reg), owner_after);
-            }
-        }
-
-        #[tokio::test]
-        async fn a_closed_or_reloaded_claimer_drops_its_claims() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
-            claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
-            window_gone(&rec, &reg, "sat-2");
-            assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
-            window_ready(&rec, &reg, MAIN_LABEL).unwrap();
             assert!(Locked::claims_ref(&reg.locked()).is_empty());
-            assert!(slice(&reg, "sat-1").claimed.is_empty());
+            assert_eq!(owner(&reg), owner_after);
         }
+    }
 
-        #[tokio::test]
-        async fn return_to_main_while_a_satellite_shows_it_re_runs_its_claim() {
-            let reg = WindowRegistry::new();
-            let rec = Rec::new(&reg);
-            two_satellites(&rec);
-            claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
-            reg.return_to_main(&rec, &tile(PAGE)).unwrap();
-            rerun(&rec, &reg, OK).await;
-            assert_eq!(handed_off(&rec).0, MAIN_LABEL);
-            assert_eq!(owner(&reg), "sat-2");
-        }
+    #[tokio::test]
+    async fn a_closed_or_reloaded_claimer_drops_its_claims() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
+        claim(&rec, &reg, MAIN_LABEL, &tile(PAGE), VISIBLE).await;
+        window_gone(&rec, &reg, "sat-2");
+        assert_eq!(waiting(&reg), pending(MAIN_LABEL, reason::VISIBLE));
+        window_ready(&rec, &reg, MAIN_LABEL).unwrap();
+        assert!(Locked::claims_ref(&reg.locked()).is_empty());
+        assert!(slice(&reg, "sat-1").claimed.is_empty());
+    }
+
+    #[tokio::test]
+    async fn return_to_main_while_a_satellite_shows_it_re_runs_its_claim() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        two_satellites(&rec);
+        claim(&rec, &reg, "sat-2", &tile(PAGE), VISIBLE).await;
+        reg.return_to_main(&rec, &tile(PAGE)).unwrap();
+        rerun(&rec, &reg, OK).await;
+        assert_eq!(handed_off(&rec).0, MAIN_LABEL);
+        assert_eq!(owner(&reg), "sat-2");
     }
 }

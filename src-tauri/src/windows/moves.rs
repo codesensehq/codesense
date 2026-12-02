@@ -516,12 +516,13 @@ pub fn start_move(
     tiles_on: bool,
 ) -> MoveStart {
     start_move_into(
-        host, registry, caller, key, facts, to, origin, tiles_on, None,
+        host, registry, caller, key, facts, to, origin, tiles_on, None, None,
     )
 }
 
 /// [`start_move`], and for a started move puts in `ended` what tells how it ends, taken under
-/// the lock that opens it so no end is missed.
+/// the lock that opens it so no end is missed. `on_start` runs under that lock once every
+/// refusal has passed, before the move opens: a claim is booked there, so a refused one never is.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn start_move_into(
     host: &impl MoveHost,
@@ -533,6 +534,7 @@ pub(super) fn start_move_into(
     origin: Origin,
     tiles_on: bool,
     ended: Option<&mut Option<tokio::sync::oneshot::Receiver<MoveEnd>>>,
+    on_start: Option<&mut dyn FnMut(&mut Locked<'_>)>,
 ) -> MoveStart {
     let mut locked = registry.locked();
     if Locked::frozen(&locked).is_some() {
@@ -580,6 +582,9 @@ pub(super) fn start_move_into(
             reason: why.reason.to_owned(),
             text: why.text,
         };
+    }
+    if let Some(book) = on_start {
+        book(&mut locked);
     }
 
     let mut after = After::default();
@@ -1184,6 +1189,7 @@ pub async fn bring_item(
         Origin::Bring,
         tiles_on,
         Some(&mut ended),
+        None,
     );
     match start {
         MoveStart::Started { .. } => {}
