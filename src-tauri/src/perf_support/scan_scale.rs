@@ -28,7 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::shaped_tree::{ShapeMix, ShapedTree};
+use super::shaped_tree::{settle, ShapeMix, ShapedTree};
 use crate::commands::file_surface::{self, ContentAccess};
 use crate::commands::pipeline_scanner::{
     self, scan_for_bench, BenchScanCache, MetadataValidityConfig, ScanCounts,
@@ -544,6 +544,7 @@ fn commit_and_dirty(tree: &ShapedTree, wide: Option<&str>) -> Result<usize, Stri
         let mut text = fs::read(path).map_err(|error| error.to_string())?;
         text.extend_from_slice(b"\nDirty.\n");
         fs::write(path, text).map_err(|error| error.to_string())?;
+        settle(path).map_err(|error| error.to_string())?;
     }
     Ok(dirty.len())
 }

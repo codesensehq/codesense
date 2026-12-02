@@ -153,6 +153,7 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
         DIRTY_FILES
     );
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let access = ContentAccess::new(
         tree.root().canonicalize().unwrap(),
         None,
@@ -263,7 +264,8 @@ fn linked_tree(root: &Path) {
     ] {
         let path = root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
+        fs::write(&path, body).unwrap();
+        settle(&path).unwrap();
     }
     std::os::unix::fs::symlink(root.join("a/one.md"), root.join("a/linked.md")).unwrap();
     std::os::unix::fs::symlink(root, root.join("a/loop")).unwrap();
@@ -512,6 +514,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
     // A file the view lists, which an edit on the root would write.
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 

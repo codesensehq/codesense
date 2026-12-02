@@ -713,8 +713,10 @@ pub(crate) fn clear_row_meta(root: &Path) {
 
 /// `path`'s head: kept in `cache` while the stamp in `meta` holds, else read. Stat, read,
 /// re-stat: a read whose stamp moved meanwhile serves this row but isn't kept, and a failed read
-/// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). A file with no
-/// stamp is read every time.
+/// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). Nor is a head
+/// whose mtime was racy when its read began (`may_store`, read before the read): a same-length
+/// rewrite within the mtime tick would keep that stamp, so the stale head would be served. A file
+/// with no stamp is read every time.
 fn cached_row_meta(
     cache: &RowMetaCache,
     path: &Path,
@@ -722,14 +724,16 @@ fn cached_row_meta(
     format: super::pipeline_format::PipelineFileFormat,
 ) -> Option<RowMeta> {
     use super::pipeline_scanner::scan_cache::{restamp, stamp_of};
+    use crate::content_engine::mtime_cache::may_store;
     let Some(stamp) = stamp_of(meta) else {
         return read_row_meta(path, format);
     };
     if let Some(head) = RowMetaCache::get(cache, path, stamp) {
         return Some(head);
     }
+    let storable = may_store(stamp);
     let head = read_row_meta(path, format)?;
-    if restamp(path) == Some(stamp) {
+    if restamp(path) == Some(stamp) && storable {
         RowMetaCache::insert(cache, path, stamp, head.clone());
     }
     Some(head)
@@ -1215,8 +1219,9 @@ pub(crate) mod tests {
         private_root: PathBuf,
         _home: crate::routines::test_support::TempHome,
     }
-    /// A git repository whose `content` folder holds `files`, all committed. Returns the
-    /// content folder, canonical as listings spell it.
+    /// A git repository whose `content` folder holds `files`, all committed and settled
+    /// past the racy-clean window, so their heads are kept. Returns the content folder,
+    /// canonical as listings spell it.
     pub(crate) fn committed_repo(
         files: &[(&str, &str)],
     ) -> (tempfile::TempDir, git2::Repository, PathBuf) {
@@ -1231,6 +1236,7 @@ pub(crate) mod tests {
                 let file = own.join(path);
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(&file, text).unwrap();
+                crate::perf_support::shaped_tree::settle(&file).unwrap();
                 index.add_path(&Path::new("content").join(path)).unwrap();
             }
             index.write().unwrap();

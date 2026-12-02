@@ -27,7 +27,7 @@ use serde_json::Value;
 use crate::commands::files::{is_derived_render_artifact, validate_context_path_owned};
 use crate::commands::pipeline_format;
 use crate::content_engine::atomic_io;
-use crate::content_engine::mtime_cache::FileStamp;
+use crate::content_engine::mtime_cache::{may_store, FileStamp};
 use tauri::Manager;
 
 mod build;
@@ -1299,6 +1299,9 @@ impl ScanStats {
         }
         self.bump_inline();
         let read_parse_t = self.timer();
+        // The racy-clean guard reads now before the read: a later now would trust a rewrite
+        // that lands on the stamp after the read began.
+        let storable = Option::is_some_and(stamp, may_store);
         let parse = read_entry_parse(path).map(|(fields, parse_error, open_tags)| {
             let after = scan_cache::restamp(path);
             let parse = Arc::new(EntryParse {
@@ -1310,7 +1313,13 @@ impl ScanStats {
                 mtime: after.map(scan_cache::stamp_mtime),
             });
             if let Some(scan) = &self.scan {
-                scan.store_parse(path, stamp, after, ScanParse::Entry(Arc::clone(&parse)));
+                scan.store_parse(
+                    path,
+                    stamp,
+                    storable,
+                    after,
+                    ScanParse::Entry(Arc::clone(&parse)),
+                );
             }
             parse
         });
@@ -1338,11 +1347,18 @@ impl ScanStats {
         }
         self.bump_inline();
         let read_parse_t = self.timer();
+        let storable = Option::is_some_and(stamp, may_store);
         let (parse, read_ok) = read_main_parse(path, headings, key);
         let parse = Arc::new(parse);
         if let (Some(scan), true) = (&self.scan, read_ok) {
             let after = scan_cache::restamp(path);
-            scan.store_parse(path, stamp, after, ScanParse::Main(Arc::clone(&parse)));
+            scan.store_parse(
+                path,
+                stamp,
+                storable,
+                after,
+                ScanParse::Main(Arc::clone(&parse)),
+            );
         }
         self.add_read_parse(read_parse_t);
         parse
