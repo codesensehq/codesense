@@ -554,12 +554,18 @@
   color: var(--ibx-fg2);
 }
 /* A pins read that failed: one line in the zone, with Retry. */
-.ibx-ov-pins.ibx-ov-pins-failed {
+/* The pins read failed: its own row, or an item beside the story pin in the story's row. */
+.ibx-ov-pins-failed {
   display: flex;
   align-items: baseline;
   gap: 6px;
   font-size: 12px;
   color: var(--ibx-mfg);
+}
+.ibx-ov-pins > .ibx-ov-pins-failed {
+  align-self: center;
+  min-width: 0;
+  white-space: nowrap;
 }
 .ibx-ov-pins-retry {
   padding: 0;

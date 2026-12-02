@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -33,7 +33,8 @@ import { FOREMAN_AGENT, isForemanAgent } from "@/features/foreman/open-foreman";
 import { FOREMAN_HISTORY } from "@/features/foreman/use-foreman-thread";
 import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
 import { capLabel, PIN_CAP } from "../lib/person-pins";
-import { msgKey } from "../model";
+import { formatClock, msgKey } from "../model";
+import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 
@@ -94,23 +95,31 @@ vi.mock("../lib/agent-full-view", async (orig) => ({
   openAgentFullView: openFullView,
 }));
 
-// The story sheet renders the real markdown viewer: a marker carries what it was handed.
+// The story sheet renders the real markdown viewer: a marker carries what it was handed,
+// and commits each content as the viewer does, from an effect.
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
   MarkdownViewer: (p: {
     filePath: string;
     refreshKey?: number;
     changedPaths?: Set<string> | null;
     hostTeamKey?: string;
-  }) => (
-    <div
-      data-testid="story-markdown"
-      data-refresh={p.refreshKey ?? 0}
-      data-changed={p.changedPaths ? [...p.changedPaths].join(",") : ""}
-      data-host-team={p.hostTeamKey}
-    >
-      {p.filePath}
-    </div>
-  ),
+    onContentCommitted?: () => void;
+  }) => {
+    const { onContentCommitted } = p;
+    useEffect(() => {
+      onContentCommitted?.();
+    }, [p.refreshKey, onContentCommitted]);
+    return (
+      <div
+        data-testid="story-markdown"
+        data-refresh={p.refreshKey ?? 0}
+        data-changed={p.changedPaths ? [...p.changedPaths].join(",") : ""}
+        data-host-team={p.hostTeamKey}
+      >
+        {p.filePath}
+      </div>
+    );
+  },
 }));
 // The pin's title comes from the lazy details read.
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
@@ -260,7 +269,7 @@ const ruleOf = (selector: string) => {
 
 describe("ChatOverlay contrast and focus (inbox.css)", () => {
   it("draws a failed pins read as one muted line, with a Retry that has the 2 px accent focus ring", () => {
-    const failed = ruleOf(".ibx-ov-pins.ibx-ov-pins-failed");
+    const failed = ruleOf(".ibx-ov-pins-failed");
     expect(failed).toContain("display: flex");
     expect(failed).toContain("color: var(--ibx-mfg)");
     expect(ruleOf(".ibx-ov-pins-retry")).toContain("color: var(--ibx-accent)");
@@ -2566,6 +2575,33 @@ describe("ChatOverlay for a CLI started by hand", () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(false);
   });
 
+  it("in a story workspace it pins the story, though it has no pins of its own", async () => {
+    render(
+      <ChatOverlay
+        tabId="tab-1"
+        sessionId={SESSION}
+        teamKey={TEAM_KEY}
+        composeRequest={0}
+        size={{ width: 420, height: 700 }}
+        story={{
+          workspace: {
+            id: "ws-story",
+            kind: "story",
+            cwd: "/w/bug-142",
+            status: "ready",
+            storyId: "BUG-142",
+            storyTitle: "Login times out",
+            storyFilePath: "/r/acme/widgets/stories/BUG-142.md",
+          },
+          teamKey: TEAM_KEY,
+        }}
+      />,
+    );
+    await screen.findByTestId("chat-overlay-empty");
+    expect(screen.getByTestId("chat-overlay-story-pin")).toHaveTextContent("BUG-142");
+    expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(false);
+  });
+
   it("names the chat by its CLI, never the session id: the head and the composer say Claude", async () => {
     render(
       <ChatOverlay
@@ -2828,7 +2864,11 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
 
   beforeEach(() => {
     useViewerStore.setState({ storySheetOpen: {} });
-    useFileRefreshStore.setState({ contentRefreshKeys: {}, lastChangedContextFile: {} });
+    useFileRefreshStore.setState({
+      contentRefreshKeys: {},
+      lastChangedContextFile: {},
+      fileChangedAt: {},
+    });
   });
 
   it.each([
@@ -2852,10 +2892,18 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
     },
   );
 
-  it("the story card shows the stage and the assignee", async () => {
-    await renderStory(640, 480);
+  it("the story card shows its stage rail, the machine it runs on, who has it and when it changed", async () => {
+    const changed = Date.now() - 1000;
+    useFileRefreshStore.setState({ fileChangedAt: { [STORY_WS.storyFilePath!]: changed } });
+    const remote: Workspace = { ...STORY_WS, location: { kind: "machine", machineId: "m-1" } };
+    await renderStory(640, 480, { story: story(remote) });
+    expect(storyPin().querySelector(".cs-rail")).not.toBeNull();
+    expect(within(storyPin()).getByTestId("chat-overlay-story-machine")).toBeInTheDocument();
+    expect(within(storyPin()).getByTestId("chat-overlay-story-assignee")).toBeInTheDocument();
     expect(storyPin()).toHaveAccessibleName(expect.stringContaining("assigned to octocat"));
-    expect(storyPin().querySelector("[data-stage-rail], svg, [role='img']")).not.toBeNull();
+    const updated = `updated ${formatClock(changed)}`;
+    expect(within(storyPin()).getByTestId("chat-overlay-story-stage")).toHaveTextContent(updated);
+    expect(storyPin()).toHaveAccessibleName(expect.stringContaining(updated));
   });
 
   it("a chat with no story (a root, context or generic workspace) has no story pin", async () => {
@@ -2893,16 +2941,19 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
     );
   });
 
-  it("a pins read that fails shows its alert beside the story pin", async () => {
+  it("a pins read that fails shows its alert beside the story pin, in the story's row", async () => {
     vi.mocked(invoke).mockImplementation(async (cmd: string) => {
       if (cmd === "agent_pins") throw new Error("store locked");
       return undefined;
     });
     await renderStory(640, 480);
-    expect(await screen.findByTestId("chat-overlay-pins-failed")).toHaveTextContent(
-      "Couldn't read pins",
-    );
-    expect(storyPin()).toBeInTheDocument();
+    const alert = await screen.findByTestId("chat-overlay-pins-failed");
+    expect(alert).toHaveTextContent("Couldn't read pins");
+    const chat = screen.getByTestId("chat-overlay");
+    expect(chat.querySelectorAll(".ibx-ov-pins")).toHaveLength(1);
+    const row = storyPin().closest(".ibx-ov-pins")!;
+    expect(Array.from(row.children)).toEqual([storyPin(), alert]);
+    expect(within(alert).getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
   it.each([
@@ -3022,23 +3073,67 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
     expect(sheet()).toBeNull();
   });
 
-  it("a file change refreshes the sheet, marks what changed, and its head says when and why", async () => {
+  it("a file change refreshes the sheet, and its head says when the viewer showed it", async () => {
     await renderStory(640, 480);
     fireEvent.click(storyPin());
     const head = screen.getByTestId("chat-overlay-story-sheet-head");
     expect(head).toHaveTextContent("BUG-142");
     expect(head).toHaveTextContent("BUG-142.md");
-    act(() =>
-      useFileRefreshStore.setState({
-        contentRefreshKeys: { [REPO]: 1 },
-        lastChangedContextFile: { [REPO]: new Set(["/r/acme/widgets/stories/BUG-142.md"]) },
-      }),
-    );
+    // The change lands hours after the sheet opened: the head says the change's time.
+    const later = Date.now() + 3 * 3_600_000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(later);
+    try {
+      act(() =>
+        useFileRefreshStore.setState({
+          contentRefreshKeys: { [REPO]: 1 },
+          lastChangedContextFile: { [REPO]: new Set(["/r/acme/widgets/stories/BUG-142.md"]) },
+        }),
+      );
+    } finally {
+      clock.mockRestore();
+    }
     const viewer = screen.getByTestId("story-markdown");
     expect(viewer).toHaveAttribute("data-refresh", "1");
     expect(viewer).toHaveAttribute("data-changed", "/r/acme/widgets/stories/BUG-142.md");
-    expect(head).toHaveTextContent(/refreshed \d{2}:\d{2}/);
-    expect(head).toHaveTextContent("highlighted: changed since you last opened it");
+    expect(head).toHaveTextContent(`refreshed ${formatClock(later)}`);
+  });
+
+  it("shut from elsewhere with the keyboard inside it, the sheet hands the focus back to the pin", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    const close = within(sheet()!).getByRole("button", { name: /Close the story/ });
+    act(() => close.focus());
+    act(() => useViewerStore.getState().toggleStorySheet("ws-story", false));
+    expect(sheet()).toBeNull();
+    expect(storyPin()).toHaveFocus();
+  });
+
+  it("shut from elsewhere with the keyboard in the composer, the focus stays there", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    act(() => composerBox().focus());
+    act(() => useViewerStore.getState().toggleStorySheet("ws-story", false));
+    expect(composerBox()).toHaveFocus();
+  });
+
+  it("a hidden warm team's chat leaves Esc alone: its open sheet stays open", async () => {
+    act(() => {
+      warmScopes.activate(TEAM_KEY);
+      warmScopes.activate("acme:other");
+    });
+    try {
+      act(() => useViewerStore.getState().toggleStorySheet("ws-story", true));
+      render(<OwningScopeProvider scope={TEAM_KEY}>{overlay(640, 480)}</OwningScopeProvider>);
+      await screen.findByText("Review is clean; merge card is next.");
+      fireEvent.keyDown(screen.getByTestId("chat-overlay"), { key: "Escape" });
+      fireEvent.keyDown(composerBox(), { key: "Escape" });
+      expect(useViewerStore.getState().storySheetOpen["ws-story"]).toBe(true);
+    } finally {
+      act(() => {
+        warmScopes.forget(TEAM_KEY);
+        warmScopes.forget("acme:other");
+      });
+    }
   });
 
   it("hidden on the CLI side, an open sheet neither renders the doc nor takes the keyboard", async () => {

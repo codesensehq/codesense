@@ -367,6 +367,15 @@ export function ChatOverlay({
     toggleStorySheet(storyWsId, false);
     storyPinRef.current?.focus();
   };
+  // Shut from elsewhere (its key, a sibling overlay, another chat of the workspace) with the
+  // keyboard inside it, the sheet would drop the focus to the page: it goes back to the pin.
+  const focusInSheet = useRef(false);
+  useEffect(() => {
+    if (storyOpen || !focusInSheet.current) return;
+    focusInSheet.current = false;
+    const held = document.activeElement;
+    if (storyKeys && (!held || held === document.body)) storyPinRef.current?.focus();
+  }, [storyOpen, storyKeys]);
   // Open on a tall pane, the pins fold to the line above the sheet; shorter, the sheet takes
   // the chat's place. The story's sheet always takes the thread's place.
   const pinShape = (opened || storyOpen) && tall ? "line" : layout.pins;
@@ -462,6 +471,16 @@ export function ChatOverlay({
       )}
     </span>
   );
+  const pinsFailed = pinsError && pins.length === 0;
+  const pinsAlert = (
+    <>
+      <span>Couldn't read pins</span>
+      <span aria-hidden>·</span>
+      <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
+        Retry
+      </button>
+    </>
+  );
   const button = (label: string, icon: typeof X, onClick: () => void, title = label) => (
     <button type="button" className="ibx-ov-btn" aria-label={label} title={title} onClick={onClick}>
       <Ico icon={icon} sm />
@@ -485,6 +504,9 @@ export function ChatOverlay({
         data-avatars={layout.avatars ? "true" : "false"}
         data-text={layout.textPx}
         style={{ ...style, fontSize: layout.textPx }}
+        onFocus={(e) => {
+          focusInSheet.current = !!(e.target as HTMLElement).closest(".ibx-ov-story-sheet");
+        }}
         onKeyDown={(e) => {
           const t = e.target as HTMLElement;
           if (e.key !== "Escape") return;
@@ -541,18 +563,14 @@ export function ChatOverlay({
           )}
           {layout.record === "own-line" && record}
         </header>
-        {pinsError && pins.length === 0 && (
+        {pinsFailed && !story && (
           <div
             className="ibx-ov-pins ibx-ov-pins-failed"
             data-shape={pinShape}
             role="alert"
             data-testid="chat-overlay-pins-failed"
           >
-            <span>Couldn't read pins</span>
-            <span aria-hidden>·</span>
-            <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
-              Retry
-            </button>
+            {pinsAlert}
           </div>
         )}
         {(story || pins.length > 0) && (
@@ -573,6 +591,16 @@ export function ChatOverlay({
                 open={storyOpen}
                 onOpen={() => toggleStorySheet(storyWsId, !storyFlag)}
               />
+            )}
+            {/* Beside the story, the alert takes no row of its own. */}
+            {story && pinsFailed && (
+              <div
+                className="ibx-ov-pins-failed"
+                role="alert"
+                data-testid="chat-overlay-pins-failed"
+              >
+                {pinsAlert}
+              </div>
             )}
             {pins.map((p) => (
               <PinPreview
