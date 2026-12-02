@@ -9,7 +9,7 @@
  * the flag-off right pane; the 220 px floor and the solver's narrower width are drawn only. The
  * folded bar writes neither.
  */
-import { useCallback, useEffect, useState, type RefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -69,23 +69,36 @@ export function useMainRowWidth(
       live = false;
     };
   }, []);
+  // The nav and the tile host are read at each measure, so a change in either re-decides the
+  // fold in place: only teardown unfolds, and an unchanged fold leaves the overlay and the line.
+  const navRef = useRef(navPx);
+  const hostedRef = useRef(hosted);
+  const remeasure = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    navRef.current = navPx;
+    hostedRef.current = hosted;
+    remeasure.current?.();
+  }, [navPx, hosted]);
   useEffect(() => {
     const row = mainRow.current;
     if (!on || !flag || !row) return;
     const measure = () => {
       const width = row.getBoundingClientRect().width;
-      useRightBarDock.setState({ mainRow: width, navPx });
-      setBarFolded(barFoldsAt(width, hosted ? 0 : navPx));
+      const nav = navRef.current;
+      useRightBarDock.setState({ mainRow: width, navPx: nav });
+      setBarFolded(barFoldsAt(width, hostedRef.current ? 0 : nav));
     };
     measure();
+    remeasure.current = measure;
     const observer = new ResizeObserver(measure);
     observer.observe(row);
     return () => {
+      remeasure.current = null;
       observer.disconnect();
       useRightBarDock.setState({ mainRow: 0 });
       setBarFolded(false);
     };
-  }, [mainRow, on, flag, navPx, hosted]);
+  }, [mainRow, on, flag]);
 }
 
 /** The bar row as the dock sees it now: the main row less the rail and the nav as if open. */

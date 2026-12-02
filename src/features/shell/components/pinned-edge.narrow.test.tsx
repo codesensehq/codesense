@@ -90,6 +90,26 @@ it("folds the bar in a view with no tile host from the main row and the nav as d
   expect(usePinnedEdge.getState().folded).toBe(false);
 });
 
+it("folded, a nav toggle or a grid change that keeps it folded leaves the overlay open and says nothing again", async () => {
+  const rail = await narrow();
+  const row = document.createElement("div");
+  row.getBoundingClientRect = () => ({ width: 500 }) as DOMRect;
+  const ref = { current: row };
+  const { rerender } = renderHook(({ navPx }) => useMainRowWidth(ref, true, navPx), {
+    initialProps: { navPx: 240 },
+  });
+  await act(async () => {});
+  fireEvent.click(within(rail).getByRole("button", { name: /^Right bar/ }));
+  expect(usePinnedEdge.getState()).toMatchObject({ folded: true, overlay: true });
+  act(() => resetStatusLineForTests());
+  rerender({ navPx: 0 });
+  act(() => useRightBarDock.setState({ hosted: true }));
+  rerender({ navPx: 240 });
+  expect(usePinnedEdge.getState()).toMatchObject({ folded: true, overlay: true });
+  expect(useRightBarDock.getState()).toMatchObject({ mainRow: 500, navPx: 240 });
+  expect(getStatusLineState().line).toBeNull();
+});
+
 describe("folded", () => {
   it("draws no docked bar and says why, in frame A's words, under one key", async () => {
     usePinnedEdge.setState({ open: "notes:scratch" });
