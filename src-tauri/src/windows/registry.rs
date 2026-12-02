@@ -368,7 +368,11 @@ impl State {
             entry.pending = false;
         }
         // A held rescue notice is sent once the window is no longer pending.
-        let notice = if entry.pending { None } else { Option::take(&mut entry.notice_pending) };
+        let notice = if entry.pending {
+            None
+        } else {
+            Option::take(&mut entry.notice_pending)
+        };
         if cleared {
             self.bump_slice(host, label);
         }

@@ -79,7 +79,11 @@ mod tests {
 
     #[test]
     fn the_adapter_registers_and_a_test_thread_is_not_main() {
-        ObserverHost::observe_screens(&screen_observer_host(), ObserverQueue::Main, Box::new(|| {}));
+        ObserverHost::observe_screens(
+            &screen_observer_host(),
+            ObserverQueue::Main,
+            Box::new(|| {}),
+        );
         assert!(!on_main_thread());
     }
 }

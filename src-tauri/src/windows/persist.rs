@@ -53,9 +53,7 @@ use super::label::{is_satellite_label, MAIN_LABEL};
 use super::lifecycle::{self, LifecycleHost};
 use super::moves::{self, MoveHost, MoveTimer};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
-use super::placement::{
-    self, Anchor, Classified, CoordSpace, MonitorInfo, Placement, WindowState,
-};
+use super::placement::{self, Anchor, Classified, CoordSpace, MonitorInfo, Placement, WindowState};
 use super::registry::{Frozen, Locked, SatelliteRecord, Seed, WindowHost, WindowRegistry};
 use super::returns::{self, ReturnReason};
 
@@ -4635,7 +4633,11 @@ mod geometry {
     /// `pane-1` with its home `at(100.0)` on `b`.
     fn at_home(sink: &Arc<Fake>) -> WindowRegistry {
         let (reg, _) = live(sink, &[("pane-1", None, &[tab("a.md")])]);
-        assert!(Locked::set_placement(&mut reg.locked(), "pane-1", at(100.0)));
+        assert!(Locked::set_placement(
+            &mut reg.locked(),
+            "pane-1",
+            at(100.0)
+        ));
         reg
     }
 
@@ -4644,7 +4646,12 @@ mod geometry {
         let sink = Fake::new("A");
         let (reg, _) = live(&sink, &[]);
         let now = Instant::now();
-        let (class, _) = window_moved(&mut reg.locked(), MAIN_LABEL, moved(&[a(), b()], at(5.0)), now);
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            MAIN_LABEL,
+            moved(&[a(), b()], at(5.0)),
+            now,
+        );
         assert_eq!(class, Classified::Person { maximized: false });
         let locked = reg.locked();
         assert_eq!(Locked::placement_of(&locked, MAIN_LABEL), Some(at(5.0)));
@@ -4659,19 +4666,34 @@ mod geometry {
         let list = [a(), b()];
         let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(200.0)), t0);
         assert_eq!(class, Classified::Person { maximized: false });
-        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(200.0)));
-        assert_eq!(Locked::previous_home_of(&reg.locked(), "pane-1"), Some((at(100.0), t0)));
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(200.0))
+        );
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
         // A second event 0.2 s later keeps the first home held.
         let t1 = t0 + Duration::from_millis(200);
         window_moved(&mut reg.locked(), "pane-1", moved(&list, at(300.0)), t1);
-        assert_eq!(Locked::previous_home_of(&reg.locked(), "pane-1"), Some((at(100.0), t0)));
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
         // At exactly 1.0 s it is still held; past it the next move holds its own.
         let t2 = t0 + Duration::from_secs(1);
         window_moved(&mut reg.locked(), "pane-1", moved(&list, at(400.0)), t2);
-        assert_eq!(Locked::previous_home_of(&reg.locked(), "pane-1"), Some((at(100.0), t0)));
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
         let t3 = t0 + Duration::from_millis(1100);
         window_moved(&mut reg.locked(), "pane-1", moved(&list, at(500.0)), t3);
-        assert_eq!(Locked::previous_home_of(&reg.locked(), "pane-1"), Some((at(400.0), t3)));
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(400.0), t3))
+        );
     }
 
     #[test]
@@ -4693,11 +4715,18 @@ mod geometry {
         for list in [vec![a()], vec![a(), resized_dell], vec![a(), twin_dell]] {
             let sink = Fake::new("A");
             let reg = at_home(&sink);
-            let (class, arm) =
-                window_moved(&mut reg.locked(), "pane-1", moved(&list, on_a(10.0)), Instant::now());
+            let (class, arm) = window_moved(
+                &mut reg.locked(),
+                "pane-1",
+                moved(&list, on_a(10.0)),
+                Instant::now(),
+            );
             assert_eq!(class, Classified::OsRelocation, "{list:?}");
             assert!(!arm);
-            assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(100.0)));
+            assert_eq!(
+                Locked::placement_of(&reg.locked(), "pane-1"),
+                Some(at(100.0))
+            );
         }
     }
 
@@ -4707,11 +4736,19 @@ mod geometry {
         let reg = at_home(&sink);
         {
             let mut locked = reg.locked();
-            Locked::set_rescued_on(&mut locked, "pane-1", Some(RescuedOn::On(MonitorInfo::key(&a()))));
+            Locked::set_rescued_on(
+                &mut locked,
+                "pane-1",
+                Some(RescuedOn::On(MonitorInfo::key(&a()))),
+            );
             Locked::set_previous_home(&mut locked, "pane-1", Some((at(1.0), Instant::now())));
         }
-        let (class, _) =
-            window_moved(&mut reg.locked(), "pane-1", moved(&[a()], on_a(30.0)), Instant::now());
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[a()], on_a(30.0)),
+            Instant::now(),
+        );
         assert_eq!(class, Classified::Person { maximized: false });
         let locked = reg.locked();
         assert_eq!(Locked::placement_of(&locked, "pane-1"), Some(on_a(30.0)));
@@ -4724,19 +4761,34 @@ mod geometry {
         let sink = Fake::new("A");
         let reg = at_home(&sink);
         Locked::set_rescued_on(&mut reg.locked(), "pane-1", Some(RescuedOn::NoMonitor));
-        let (class, _) =
-            window_moved(&mut reg.locked(), "pane-1", moved(&[a()], on_a(30.0)), Instant::now());
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[a()], on_a(30.0)),
+            Instant::now(),
+        );
         assert_eq!(class, Classified::OsRelocation);
-        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(100.0)));
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(100.0))
+        );
     }
 
     #[test]
     fn row_rescued_on_a_monitor_not_listed_is_the_os_s_and_home_is_kept() {
         let sink = Fake::new("A");
         let reg = at_home(&sink);
-        Locked::set_rescued_on(&mut reg.locked(), "pane-1", Some(RescuedOn::On(MonitorInfo::key(&a()))));
-        let (class, _) =
-            window_moved(&mut reg.locked(), "pane-1", moved(&[b()], at(30.0)), Instant::now());
+        Locked::set_rescued_on(
+            &mut reg.locked(),
+            "pane-1",
+            Some(RescuedOn::On(MonitorInfo::key(&a()))),
+        );
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[b()], at(30.0)),
+            Instant::now(),
+        );
         assert_eq!(class, Classified::OsRelocation);
         let locked = reg.locked();
         assert_eq!(Locked::placement_of(&locked, "pane-1"), Some(at(100.0)));
@@ -4752,7 +4804,10 @@ mod geometry {
         let list = [a(), b()];
         let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(7.0)), now);
         assert_eq!(class, Classified::Skip(placement::SkipReason::Settling));
-        assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(100.0)));
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(100.0))
+        );
         let after = now + placement::SETTLE;
         let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(7.0)), after);
         assert_eq!(class, Classified::Person { maximized: false });

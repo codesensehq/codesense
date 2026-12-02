@@ -110,7 +110,8 @@ impl Scan {
         if name == "available_monitors" || name == "run_monitor_step" {
             self.monitors.push((line, name.to_owned()));
         }
-        let spawn = name == "spawn" && path.is_some_and(|p| p.len() >= 2 && p[p.len() - 2] == "thread");
+        let spawn =
+            name == "spawn" && path.is_some_and(|p| p.len() >= 2 && p[p.len() - 2] == "thread");
         if name == "interval" || spawn || (name == "sleep" && self.loops > 0) {
             let name = if spawn { "thread::spawn" } else { name };
             self.timers.push((line, name.to_owned()));
@@ -152,8 +153,17 @@ impl<'ast> Visit<'ast> for Scan {
             }
             if let Some(last) = path.path.segments.last() {
                 let name = last.ident.to_string();
-                let names: Vec<String> = path.path.segments.iter().map(|s| s.ident.to_string()).collect();
-                self.watch(last.ident.span().start().line, &name, Some(names.as_slice()));
+                let names: Vec<String> = path
+                    .path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect();
+                self.watch(
+                    last.ident.span().start().line,
+                    &name,
+                    Some(names.as_slice()),
+                );
                 if SETTERS.contains(&name.as_str()) {
                     self.setters.push((last.ident.span().start().line, name));
                 }
@@ -426,7 +436,10 @@ fn available_monitors_outside_placement_fails_and_alone_in_placement_passes() {
     let found = seeded("windows/persist.rs", "available_monitors.rs", &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("`available_monitors`"), "{found:?}");
-    assert_eq!(seeded(OWNER, "available_monitors.rs", &[]), Vec::<String>::new());
+    assert_eq!(
+        seeded(OWNER, "available_monitors.rs", &[]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -442,7 +455,10 @@ fn run_monitor_step_outside_placement_and_the_hook_fails() {
     let found = seeded("windows/moves.rs", "run_monitor_step.rs", &[]);
     assert_eq!(found.len(), 1, "{found:?}");
     assert!(found[0].contains("`run_monitor_step`"), "{found:?}");
-    assert_eq!(seeded("lib.rs", "run_monitor_step.rs", &[]), Vec::<String>::new());
+    assert_eq!(
+        seeded("lib.rs", "run_monitor_step.rs", &[]),
+        Vec::<String>::new()
+    );
 }
 
 #[test]
@@ -456,5 +472,8 @@ fn a_timer_in_placement_fails() {
 
 #[test]
 fn the_settle_deadline_passes() {
-    assert_eq!(seeded(OWNER, "settle_deadline.rs", &[]), Vec::<String>::new());
+    assert_eq!(
+        seeded(OWNER, "settle_deadline.rs", &[]),
+        Vec::<String>::new()
+    );
 }

@@ -668,7 +668,13 @@ pub fn place_main<R: Runtime>(app: &tauri::AppHandle<R>, registry: &WindowRegist
     };
     let saved = Locked::placement_of(&WindowRegistry::locked(registry), MAIN_LABEL);
     let placed = main_placed(saved.as_ref(), &read_monitors(app), CoordSpace::native());
-    apply_tracked(app, registry, tauri::WebviewWindow::label(&main), &placed, Instant::now());
+    apply_tracked(
+        app,
+        registry,
+        tauri::WebviewWindow::label(&main),
+        &placed,
+        Instant::now(),
+    );
 }
 
 /// Every attached monitor: the one `available_monitors()` call, read through `main`'s window
@@ -949,12 +955,14 @@ pub fn run_monitor_step(host: &impl MonitorHost, registry: &WindowRegistry, now:
     for change in changes {
         match change {
             PlacementChange::RevertHome { label, placement } => {
-                let arm = Locked::revert_home(&mut WindowRegistry::locked(registry), &label, placement);
+                let arm =
+                    Locked::revert_home(&mut WindowRegistry::locked(registry), &label, placement);
                 if arm {
                     MonitorHost::arm_geometry_flush(host);
                 }
             }
-            PlacementChange::Rescue { label, placed } | PlacementChange::Return { label, placed } => {
+            PlacementChange::Rescue { label, placed }
+            | PlacementChange::Return { label, placed } => {
                 apply_tracked(host, registry, &label, &placed, now);
             }
         }
@@ -981,8 +989,14 @@ pub trait ObserverHost {
 pub static SCREEN_OBSERVER: std::sync::Once = std::sync::Once::new();
 
 /// Registers `run` once on the main queue, however often it is called.
-pub fn register_screen_observer(host: &impl ObserverHost, once: &std::sync::Once, run: ScreenBlock) {
-    std::sync::Once::call_once(once, || ObserverHost::observe_screens(host, ObserverQueue::Main, run));
+pub fn register_screen_observer(
+    host: &impl ObserverHost,
+    once: &std::sync::Once,
+    run: ScreenBlock,
+) {
+    std::sync::Once::call_once(once, || {
+        ObserverHost::observe_screens(host, ObserverQueue::Main, run)
+    });
 }
 
 /// `.setup()`'s registration: each screen-parameter change runs [`run_monitor_step`].
@@ -1668,7 +1682,12 @@ mod live {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a()]);
         let t0 = Instant::now();
-        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        let restored = place(
+            Some(&on_b()),
+            Anchor::MainDefault,
+            &[a()],
+            CoordSpace::Points,
+        );
         apply_tracked(&host, &reg, "sat-1", &restored, t0);
         assert_eq!(rescued_on(&reg), on(&a()));
         host.set_monitors(&[a(), b()]);
@@ -1782,7 +1801,11 @@ mod live {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a()]);
         let maximized = saved(&b(), 100.0, 50.0, 1000.0, 700.0, true);
-        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", Placement::clone(&maximized)));
+        assert!(Locked::set_placement(
+            &mut reg.locked(),
+            "sat-1",
+            Placement::clone(&maximized)
+        ));
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
         host.set_monitors(&[a(), b()]);
@@ -1834,7 +1857,8 @@ mod live {
     fn a_rescue_and_a_return_bump_no_version_and_send_no_slice() {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a()]);
-        let version = |reg: &WindowRegistry| Locked::slice_of(&reg.locked(), "sat-1").unwrap().version;
+        let version =
+            |reg: &WindowRegistry| Locked::slice_of(&reg.locked(), "sat-1").unwrap().version;
         let before = version(&reg);
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
@@ -1857,7 +1881,11 @@ mod live {
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
         host.take_applied();
-        for kind in [WindowEventKind::Moved, WindowEventKind::Resized, WindowEventKind::ScaleFactorChanged] {
+        for kind in [
+            WindowEventKind::Moved,
+            WindowEventKind::Resized,
+            WindowEventKind::ScaleFactorChanged,
+        ] {
             let class = event(&host, &reg, kind, on_a(220.0), t0 + ms(100));
             assert_eq!(class, Classified::Skip(SkipReason::Settling));
         }
@@ -1870,9 +1898,20 @@ mod live {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a()]);
         let t0 = Instant::now();
-        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        let restored = place(
+            Some(&on_b()),
+            Anchor::MainDefault,
+            &[a()],
+            CoordSpace::Points,
+        );
         apply_tracked(&host, &reg, "sat-1", &restored, t0);
-        let class = event(&host, &reg, WindowEventKind::Moved, on_a(220.0), t0 + ms(300));
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Moved,
+            on_a(220.0),
+            t0 + ms(300),
+        );
         assert_eq!(class, Classified::Skip(SkipReason::Settling));
         assert_eq!(home(&reg), Some(on_b()));
     }
@@ -1881,7 +1920,13 @@ mod live {
     fn the_os_s_move_after_the_list_changed_keeps_home_and_rescues() {
         let reg = WindowRegistry::new();
         let host = sat_at_home(&reg, &[a()]);
-        let class = event(&host, &reg, WindowEventKind::Moved, on_a(10.0), Instant::now());
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Moved,
+            on_a(10.0),
+            Instant::now(),
+        );
         assert_eq!(class, Classified::OsRelocation);
         assert_eq!(applied(&host), [sat(a(), true)]);
         assert_eq!(home(&reg), Some(on_b()));
@@ -1901,7 +1946,11 @@ mod live {
         assert!(placed.rescued);
         assert_eq!(placed.home, Some(on_b()), "the revert came first");
         assert_eq!(home(&reg), Some(on_b()));
-        assert_eq!(Locked::previous_home_of(&reg.locked(), "sat-1"), None, "used up");
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "sat-1"),
+            None,
+            "used up"
+        );
     }
 
     #[test]
@@ -1910,7 +1959,13 @@ mod live {
         let host = sat_at_home(&reg, &[a(), b()]);
         let t0 = Instant::now();
         event(&host, &reg, WindowEventKind::Moved, on_a(10.0), t0);
-        event(&host, &reg, WindowEventKind::ScaleFactorChanged, on_a(20.0), t0 + ms(200));
+        event(
+            &host,
+            &reg,
+            WindowEventKind::ScaleFactorChanged,
+            on_a(20.0),
+            t0 + ms(200),
+        );
         host.set_monitors(&[a()]);
         run_monitor_step(&host, &reg, t0 + ms(500));
         assert_eq!(home(&reg), Some(on_b()));
@@ -1935,7 +1990,13 @@ mod live {
         let host = sat_at_home(&reg, &[a()]);
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
-        let class = event(&host, &reg, WindowEventKind::Moved, on_a(50.0), t0 + ms(600));
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Moved,
+            on_a(50.0),
+            t0 + ms(600),
+        );
         assert_eq!(class, Classified::Person { maximized: false });
         focused(&host, &reg, t0 + ms(800));
         assert_eq!(home(&reg), Some(on_a(50.0)));
@@ -1951,7 +2012,13 @@ mod live {
         host.set_monitors(&[a()]);
         run_monitor_step(&host, &reg, t0 + ms(500));
         assert_eq!(home(&reg), Some(on_b()));
-        let class = event(&host, &reg, WindowEventKind::Moved, on_a(70.0), t0 + ms(1300));
+        let class = event(
+            &host,
+            &reg,
+            WindowEventKind::Moved,
+            on_a(70.0),
+            t0 + ms(1300),
+        );
         assert_eq!(class, Classified::Person { maximized: false });
         run_monitor_step(&host, &reg, t0 + ms(1400));
         assert_eq!(home(&reg), Some(on_a(70.0)));
@@ -1983,7 +2050,10 @@ mod live {
         let (class, _) = persist::window_moved(&mut reg.locked(), MAIN_LABEL, seen, Instant::now());
         assert!(monitor_check_trigger(WindowEventKind::Moved, Some(class)));
         run_monitor_step(&host, &reg, Instant::now());
-        assert_eq!(Locked::placement_of(&reg.locked(), MAIN_LABEL), Some(on_a(5.0)));
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), MAIN_LABEL),
+            Some(on_a(5.0))
+        );
         assert_eq!(host.take_applied(), []);
     }
 
@@ -1993,7 +2063,13 @@ mod live {
         let host = sat_at_home(&reg, &[a()]);
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
-        event(&host, &reg, WindowEventKind::Moved, on_a(80.0), t0 + ms(2000));
+        event(
+            &host,
+            &reg,
+            WindowEventKind::Moved,
+            on_a(80.0),
+            t0 + ms(2000),
+        );
         host.take_applied();
         host.set_monitors(&[a(), b()]);
         run_monitor_step(&host, &reg, t0 + ms(4000));
@@ -2078,9 +2154,15 @@ mod step {
     fn a_no_monitor_rescue_is_rescued_onto_a_monitor_or_returns() {
         let w = window(Some(on_b()), Some(RescuedOn::NoMonitor));
         let changes = on_monitors_changed(&[w.clone()], &[a()], Instant::now());
-        assert!(matches!(changes.as_slice(), [PlacementChange::Rescue { .. }]));
+        assert!(matches!(
+            changes.as_slice(),
+            [PlacementChange::Rescue { .. }]
+        ));
         let changes = on_monitors_changed(&[w], &[a(), b()], Instant::now());
-        assert!(matches!(changes.as_slice(), [PlacementChange::Return { .. }]));
+        assert!(matches!(
+            changes.as_slice(),
+            [PlacementChange::Return { .. }]
+        ));
     }
 
     #[test]
@@ -2226,7 +2308,11 @@ mod observer {
             panic!("one registration");
         };
         assert_eq!(*queue, ObserverQueue::Main);
-        assert_eq!(runs.load(Ordering::SeqCst), 0, "nothing runs at registration");
+        assert_eq!(
+            runs.load(Ordering::SeqCst),
+            0,
+            "nothing runs at registration"
+        );
     }
 
     #[test]
@@ -2248,7 +2334,7 @@ mod notice {
     use super::fake_host::*;
     use super::fixtures::*;
     use super::*;
-    use crate::windows::registry::{RESCUED_EVENT, WindowHost};
+    use crate::windows::registry::{WindowHost, RESCUED_EVENT};
     use std::sync::{Arc, Mutex};
     use tauri::Listener;
 
@@ -2285,7 +2371,13 @@ mod notice {
     #[test]
     fn a_rescue_tells_the_window_once_and_a_re_rescue_or_return_says_nothing() {
         let reg = WindowRegistry::new();
-        let c = monitor(Some("LG"), (-1920, 0), (1920, 1080), ((-1920, 0), (1920, 1080)), 1.0);
+        let c = monitor(
+            Some("LG"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        );
         let host = ready_at_home(&reg, &[a(), MonitorInfo::clone(&c)]);
         let t0 = Instant::now();
         run_monitor_step(&host, &reg, t0);
@@ -2304,7 +2396,13 @@ mod notice {
     #[test]
     fn a_name_only_rescue_says_nothing() {
         let reg = WindowRegistry::new();
-        let resized = monitor(Some("DELL"), (1440, 0), (2560, 1440), ((1440, 0), (2560, 1440)), 1.0);
+        let resized = monitor(
+            Some("DELL"),
+            (1440, 0),
+            (2560, 1440),
+            ((1440, 0), (2560, 1440)),
+            1.0,
+        );
         let host = ready_at_home(&reg, &[a(), resized]);
         run_monitor_step(&host, &reg, Instant::now());
         assert_eq!(host.take_applied().len(), 1);
@@ -2332,7 +2430,12 @@ mod notice {
         let host = FakeMonitorHost::new(&reg, &[a()]);
         reg.add_satellite(&host, "sat-1").unwrap();
         assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
-        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        let restored = place(
+            Some(&on_b()),
+            Anchor::MainDefault,
+            &[a()],
+            CoordSpace::Points,
+        );
         apply_tracked(&host, &reg, "sat-1", &restored, Instant::now());
         assert_eq!(notices(&host), [], "held while pending");
         reg.ready(&host, "sat-1").unwrap();
@@ -2346,11 +2449,19 @@ mod notice {
         let reg = WindowRegistry::new();
         let host = FakeMonitorHost::new(&reg, &[a()]);
         assert!(Locked::set_placement(&mut reg.locked(), MAIN_LABEL, on_b()));
-        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        let restored = place(
+            Some(&on_b()),
+            Anchor::MainDefault,
+            &[a()],
+            CoordSpace::Points,
+        );
         apply_tracked(&host, &reg, MAIN_LABEL, &restored, Instant::now());
         assert_eq!(notices(&host), []);
         reg.ready(&host, MAIN_LABEL).unwrap();
-        assert_eq!(notices(&host), [(MAIN_LABEL.to_owned(), RescueReason::DisplayGone)]);
+        assert_eq!(
+            notices(&host),
+            [(MAIN_LABEL.to_owned(), RescueReason::DisplayGone)]
+        );
     }
 
     #[test]
@@ -2360,7 +2471,12 @@ mod notice {
         reg.add_satellite(&host, "sat-1").unwrap();
         assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
         let t0 = Instant::now();
-        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        let restored = place(
+            Some(&on_b()),
+            Anchor::MainDefault,
+            &[a()],
+            CoordSpace::Points,
+        );
         apply_tracked(&host, &reg, "sat-1", &restored, t0);
         host.set_monitors(&[a(), b()]);
         run_monitor_step(&host, &reg, t0 + ms(1000));
@@ -2375,9 +2491,10 @@ mod notice {
             .expect("mock app");
         let seen: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
         for label in [MAIN_LABEL, "sat-1"] {
-            let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
-                .build()
-                .unwrap();
+            let window =
+                tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                    .build()
+                    .unwrap();
             let seen = Arc::clone(&seen);
             let me = label.to_owned();
             Listener::listen(&window, RESCUED_EVENT, move |event| {
@@ -2388,7 +2505,10 @@ mod notice {
         WindowHost::emit_rescued(app.handle(), "sat-1", RescueReason::DisplayGone);
         assert_eq!(
             *seen.lock().unwrap(),
-            [("sat-1".to_owned(), serde_json::json!({ "reason": "displayGone" }))]
+            [(
+                "sat-1".to_owned(),
+                serde_json::json!({ "reason": "displayGone" })
+            )]
         );
     }
 }
