@@ -1018,11 +1018,12 @@ pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey) -> BodyFacts {
     let viewer = crate::mcp::state::McpViewerState::get(&mirror);
     let rows: Vec<TerminalTabRow> =
         serde_json::from_value(viewer["terminalTabs"].clone()).unwrap_or_default();
-    let launches = app.try_state::<crate::commands::dashboard_launch::DashboardLaunchState>();
+    use crate::commands::dashboard_launch::DashboardLaunchState;
+    let launches = app.try_state::<DashboardLaunchState>();
     let handle_of = |session: &str| {
         launches
             .as_ref()
-            .and_then(|state| state.handle_for_session(session))
+            .and_then(|state| DashboardLaunchState::handle_for_session(state, session))
     };
     let terminal = match tile_session(key, &rows, handle_of) {
         None => None,

@@ -181,7 +181,7 @@ pub fn tile_session<'a>(
     }
     match agent_handle(&key.id) {
         Some(handle) => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| {
-            handle_of(&row.id).as_deref() == Some(handle.as_str())
+            matches!(handle_of(&row.id), Some(h) if h == handle)
         }),
         None => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| row.id == key.id),
     }
