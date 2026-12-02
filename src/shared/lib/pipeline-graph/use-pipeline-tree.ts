@@ -369,6 +369,7 @@ export function usePipelineTree(
           // The running scan failed but a follow-up is queued: that is the retry.
           if (isLive() && pendingRef.current !== null) return;
           if (e instanceof ContentScanSuperseded) {
+            if (pendingRef.current === waiter) pendingRef.current = null;
             waitingForIdleRef.current = true;
             void e.whenIdle.then(() => {
               if (generation !== generationRef.current) return;
