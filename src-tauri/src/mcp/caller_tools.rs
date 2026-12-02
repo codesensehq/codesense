@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! Shared receivers for the connection-bound inbox and completion tools.
+use super::agent_media;
 use super::handler::{
     ok_json, CodesenseCallToolParams, ReactParams, ReadMessagesParams, ReplyParams,
     SendMessageParams, SignalDoneParams,
 };
-use super::agent_media;
 use crate::commands::agent_inbox::{self, Caller, InboxHost};
 use rmcp::{model::CallToolResult, ErrorData};
 use std::{future::Future, sync::Arc};
@@ -58,7 +58,8 @@ pub(crate) async fn read_messages(
     };
     // The messages are already taken: a picture that can't be shown is a note, never an
     // error. An authenticated caller is a remote tab, answered over one reverse MCP line.
-    let budget = agent_media::Budget::for_caller(matches!(caller, Caller::Authenticated(_)), &value);
+    let budget =
+        agent_media::Budget::for_caller(matches!(caller, Caller::Authenticated(_)), &value);
     let images = agent_media::blocks(&agent_media::Host(host), candidates, budget).await;
     agent_media::ok_json_with_images(value, images)
 }

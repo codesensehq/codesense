@@ -13,8 +13,8 @@ use rmcp::ErrorData;
 use crate::commands::agent_inbox::{InboxHost, ReadMessage, MEDIA_SLOT};
 use crate::commands::dashboard_launch::LaunchTeam;
 use crate::commands::workspace_chat::model::{ChatMediaState, MessageKind, WorkspaceChatMessage};
-use crate::weft::inbox::HUMAN;
 use crate::media::{Attachment, Config, MediaProvider, Remote};
+use crate::weft::inbox::HUMAN;
 
 /// The largest image one block carries, in raw bytes.
 pub(crate) const MAX_IMAGE_BYTES: usize = 1 << 20;
@@ -123,7 +123,10 @@ pub(crate) fn chat_candidates(
         .iter()
         .filter(|m| m.from == HUMAN && m.kind == MessageKind::Chat)
         .filter_map(|m| {
-            let a = m.attachments.get(MEDIA_SLOT).filter(|a| a.kind == "image")?;
+            let a = m
+                .attachments
+                .get(MEDIA_SLOT)
+                .filter(|a| a.kind == "image")?;
             Some(Candidate {
                 message_id: m.message_id,
                 team: m.media_team.clone()?,
@@ -350,9 +353,7 @@ fn still_source(
         Some(p @ (MediaProvider::Giphy | MediaProvider::Klipy)) => p,
         _ => return Err(reason),
     };
-    let url = source
-        .still_url(a)
-        .ok_or(Reason::NotProviderStill)?;
+    let url = source.still_url(a).ok_or(Reason::NotProviderStill)?;
     let host = url::Url::parse(&url)
         .ok()
         .and_then(|u| u.host_str().map(str::to_string))
@@ -402,14 +403,17 @@ pub(crate) async fn blocks(
 
     // Animated reads, concurrently. A deadline that drops the only waiter on a shared
     // re-fetch leaves it parked in the media state, where the next reader drives it.
-    let reads = steps.iter().zip(&candidates).enumerate().filter_map(|(i, (step, c))| {
-        matches!(step, Step::Read(_)).then(|| async move {
+    let reads = steps
+        .iter()
+        .zip(&candidates)
+        .enumerate()
+        .filter(|(_, (step, _))| matches!(step, Step::Read(_)))
+        .map(|(i, (_, c))| async move {
             (
                 i,
                 tokio::time::timeout_at(until, source.animated(&c.team, &c.attachment)).await,
             )
-        })
-    });
+        });
     let read = futures_util::future::join_all(reads).await;
     for step in &steps {
         if let Step::Read(reserved) = step {

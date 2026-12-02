@@ -1595,7 +1595,9 @@ async fn still_bytes_checks_host_address_and_image() {
     };
     let url = "https://media1.giphy.com/m/200w_s.gif";
     assert_eq!(
-        preview::still_bytes(&stills, GIPHY_HOSTS, url).await.unwrap(),
+        preview::still_bytes(&stills, GIPHY_HOSTS, url)
+            .await
+            .unwrap(),
         gif(3)
     );
     for (hosts, url, reason) in [
@@ -1606,7 +1608,11 @@ async fn still_bytes_checks_host_address_and_image() {
         let error = preview::still_bytes(&stills, hosts, url).await.unwrap_err();
         assert_eq!(error.reason, reason, "{url}");
     }
-    assert_eq!(stills.calls.lock().unwrap().len(), 1, "a refused URL is never fetched");
+    assert_eq!(
+        stills.calls.lock().unwrap().len(),
+        1,
+        "a refused URL is never fetched"
+    );
     let junk = Stills {
         bytes: b"not an image".to_vec(),
         ..Default::default()

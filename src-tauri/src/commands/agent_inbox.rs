@@ -2081,14 +2081,8 @@ pub(crate) async fn reply_request_with_story<'a>(
     Ok(result)
 }
 
-/// The human answers message `message_id` of `team`'s inbox from the Agents panel: the
-/// reply goes only where an agent's `reply` would (the message's `reply_to`, else its
-/// sender) and the original is marked read for the human. Nobody else (no foreman or
-/// controller) is copied. The reply's provenance is the displayed conversation's owning
-/// team, never a later UI-active team. `media` is an optional GIF or image: the person's
-/// `url` media is admitted as this machine's own; `path` media and a reply that would go
-/// to a role queue are `invalid`, with nothing stored. A newly stored provider GIF is
-/// registered once.
+/// [`reply_from_human_as`] from anywhere but the built-in Inbox pane.
+#[cfg(test)]
 pub(crate) async fn reply_from_human_with_media(
     host: &Arc<dyn InboxHost>,
     team: &LaunchTeam,
@@ -2111,8 +2105,15 @@ pub(crate) async fn reply_from_human_with_media(
     .await
 }
 
-/// [`reply_from_human_with_media`] with the person's `owner`: [`MediaOwner::InboxPane`]
-/// when the reply came from the built-in Inbox pane.
+/// The human answers message `message_id` of `team`'s inbox from the Agents panel: the
+/// reply goes only where an agent's `reply` would (the message's `reply_to`, else its
+/// sender) and the original is marked read for the human. Nobody else (no foreman or
+/// controller) is copied. The reply's provenance is the displayed conversation's owning
+/// team, never a later UI-active team. `media` is an optional GIF or image: the person's
+/// `url` media is admitted as this machine's own; `path` media and a reply that would go
+/// to a role queue are `invalid`, with nothing stored. A newly stored provider GIF is
+/// registered once. `owner` is [`MediaOwner::InboxPane`] when the reply came from the
+/// built-in Inbox pane.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn reply_from_human_as(
     host: &Arc<dyn InboxHost>,
@@ -2391,8 +2392,8 @@ pub(crate) async fn take_reaction_notices<'a>(
     Ok(found)
 }
 
-/// `read_messages`: the caller's unread messages, oldest first, each returned once. A
-/// caller with no handle has no inbox and reads nothing (the human reads in the app).
+/// The messages of [`read_messages_in_team`].
+#[cfg(test)]
 pub(crate) async fn read_messages<'a>(
     host: &dyn InboxHost,
     session_id: impl Into<Caller<'a>>,
@@ -2400,8 +2401,9 @@ pub(crate) async fn read_messages<'a>(
     Ok(read_messages_in_team(host, session_id).await?.1)
 }
 
-/// [`read_messages`] with the caller's inbox team, which governs the messages' media;
-/// `None` when the caller has no inbox.
+/// `read_messages`: the caller's unread messages, oldest first, each returned once, with
+/// its inbox team, which governs the messages' media. A caller with no handle has no inbox
+/// and reads nothing (the human reads in the app): `None`.
 pub(crate) async fn read_messages_in_team<'a>(
     host: &dyn InboxHost,
     session_id: impl Into<Caller<'a>>,
@@ -3331,10 +3333,11 @@ impl InboxHost for AppInboxHost {
         };
         let id = attachment.provider_id.as_deref()?;
         let url = attachment.source_url.as_deref()?;
-        let entry = crate::gif::service(&self.app)
-            .ok()?
-            .analytics
-            .held_entry(provider, id, inbox::now_ms())?;
+        let entry = crate::gif::service(&self.app).ok()?.analytics.held_entry(
+            provider,
+            id,
+            inbox::now_ms(),
+        )?;
         entry.binds(url).then_some(entry.preview_url)
     }
     async fn agent_still(

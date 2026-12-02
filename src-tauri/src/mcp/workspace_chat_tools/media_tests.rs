@@ -1165,8 +1165,8 @@ fn post_cached(fake: &FakeHost, from: &str) -> i64 {
     let cache = fake.dir().join("media-cache");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(cache.join(gif_sha()), GIF).unwrap();
-    let mut attachment = Attachment::remote(TAGGED_URL, "Typing cat", &Config::default(), true)
-        .unwrap();
+    let mut attachment =
+        Attachment::remote(TAGGED_URL, "Typing cat", &Config::default(), true).unwrap();
     attachment.state = "cached".into();
     attachment.sha256 = Some(gif_sha());
     attachment.mime = Some("image/gif".into());
@@ -1236,7 +1236,9 @@ async fn the_persons_chat_gif_is_shown_once_then_shown_earlier() {
     let first = h1_chat_read(&fake, None, false).await;
     assert_eq!(first.len(), 2, "{first:?}");
     assert!(
-        first[0].starts_with(&format!("message {id} · GIF (GIPHY) · caption: \"Typing cat\"")),
+        first[0].starts_with(&format!(
+            "message {id} · GIF (GIPHY) · caption: \"Typing cat\""
+        )),
         "{}",
         first[0]
     );
@@ -1261,7 +1263,11 @@ async fn a_remote_reader_gets_the_chat_picture_under_its_line() {
     let fake = FakeHost::new();
     post_cached(&fake, HUMAN);
     let read = h1_chat_read(&fake, None, true).await;
-    assert_eq!(read.get(1).map(String::as_str), Some("image image/gif"), "{read:?}");
+    assert_eq!(
+        read.get(1).map(String::as_str),
+        Some("image image/gif"),
+        "{read:?}"
+    );
 }
 
 #[tokio::test]

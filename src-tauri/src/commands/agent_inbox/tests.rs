@@ -7760,7 +7760,11 @@ async fn the_persons_inbox_pane_gif_reaches_the_agent_as_an_image() {
     assert_eq!(body["messages"][0]["messageId"], id);
     assert!(!body.to_string().contains("inboxPane"), "{body}");
     assert_eq!(rest.len(), 2, "{rest:?}");
-    assert!(rest[0].starts_with(&format!("message {id} · GIF · caption: \"a wave\"")), "{}", rest[0]);
+    assert!(
+        rest[0].starts_with(&format!("message {id} · GIF · caption: \"a wave\"")),
+        "{}",
+        rest[0]
+    );
     assert_eq!(rest[1], "image image/gif");
     // Read once: the next read has neither the message nor its picture.
     let (_, again) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
@@ -7803,7 +7807,11 @@ async fn an_agents_read_is_not_a_view() {
     let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
     assert_eq!(rest.len(), 2, "{rest:?}");
     assert_eq!(rest[1], "image image/gif");
-    assert_eq!(*served.lock().unwrap(), 0, "no view is reported for an agent's read");
+    assert_eq!(
+        *served.lock().unwrap(),
+        0,
+        "no view is reported for an agent's read"
+    );
 }
 
 #[tokio::test]
@@ -7844,7 +7852,12 @@ async fn only_a_send_from_the_built_in_inbox_pane_marks_its_gif() {
     let fake = FakeHost::new();
     let host = port(&fake);
     let marked = |id: i64| {
-        fake.rows().into_iter().find(|m| m.id == id).unwrap().attachments[0].inbox_pane
+        fake.rows()
+            .into_iter()
+            .find(|m| m.id == id)
+            .unwrap()
+            .attachments[0]
+            .inbox_pane
     };
     let send = |owner| {
         let host = host.clone();
@@ -7871,7 +7884,9 @@ async fn only_a_send_from_the_built_in_inbox_pane_marks_its_gif() {
     };
     assert!(marked(send(MediaOwner::InboxPane).await));
     assert!(!marked(send(MediaOwner::Human).await));
-    assert!(!marked(human_sent_id(human_send(&host, "H2", "", Some(&tagged_media())).await)));
+    assert!(!marked(human_sent_id(
+        human_send(&host, "H2", "", Some(&tagged_media())).await
+    )));
     let asked = asked_by_h2(&host, None).await;
     let answer = sent_id(
         reply_from_human_as(
@@ -7925,7 +7940,11 @@ fn pane_frame(
 #[test]
 fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
     use crate::dashboard_stream::frame::{FrameCallerKind, FrameMessage};
-    assert!(is_built_in_inbox_pane(&pane_frame(FrameCallerKind::Builtin, "right-pane", true)));
+    assert!(is_built_in_inbox_pane(&pane_frame(
+        FrameCallerKind::Builtin,
+        "right-pane",
+        true
+    )));
     // A team or private page in the pane, a built-in page elsewhere or without inbox media.
     for frame in [
         pane_frame(FrameCallerKind::Team, "right-pane", true),
@@ -7933,7 +7952,12 @@ fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
         pane_frame(FrameCallerKind::Builtin, "centre", true),
         pane_frame(FrameCallerKind::Builtin, "right-pane", false),
     ] {
-        assert!(!is_built_in_inbox_pane(&frame), "{:?} {}", frame.kind, frame.grant.slot);
+        assert!(
+            !is_built_in_inbox_pane(&frame),
+            "{:?} {}",
+            frame.kind,
+            frame.grant.slot
+        );
     }
     // A message frame or a child frame inside the pane.
     let mut message = pane_frame(FrameCallerKind::Builtin, "right-pane", true);
@@ -7952,10 +7976,19 @@ fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
 async fn inbox_list_never_shows_an_agent_the_inbox_pane_mark() {
     let fake = FakeHost::new();
     from_person(&fake, HUMAN, "H1", pane_gif());
-    let view = list_messages_unbounded(&*port(&fake), &launch_team("default"), InboxScope::All, None, &[])
-        .await
-        .unwrap();
-    assert!(view.messages[0].attachments[0].inbox_pane, "the app's own view keeps it");
+    let view = list_messages_unbounded(
+        &*port(&fake),
+        &launch_team("default"),
+        InboxScope::All,
+        None,
+        &[],
+    )
+    .await
+    .unwrap();
+    assert!(
+        view.messages[0].attachments[0].inbox_pane,
+        "the app's own view keeps it"
+    );
     let answer = crate::commands::agent_read_model::agent_inbox_answer(
         &view,
         &[crate::commands::agent_read_model::InboxInclude::Conversations],
@@ -8003,7 +8036,8 @@ async fn an_agents_read_of_a_provider_gif_writes_nothing() {
         .unwrap();
     a.inbox_pane = true;
     let store = WeftStore::open(fake.team_store("default")).unwrap();
-    let id = inbox::inbox_insert(&store, HUMAN, "H1", "look", None, None, None, None, None).unwrap();
+    let id =
+        inbox::inbox_insert(&store, HUMAN, "H1", "look", None, None, None, None, None).unwrap();
     inbox::inbox_set_attachments(&store, id, std::slice::from_ref(&a)).unwrap();
     fake.note_media(&launch_team("default"), id, &[a]).await;
     let cache = fake.dir().join("media-cache");
@@ -8014,13 +8048,20 @@ async fn an_agents_read_of_a_provider_gif_writes_nothing() {
         media.index.references(&gif_sha()),
     );
     let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
-    assert_eq!(rest.get(1).map(String::as_str), Some("image image/gif"), "{rest:?}");
+    assert_eq!(
+        rest.get(1).map(String::as_str),
+        Some("image image/gif"),
+        "{rest:?}"
+    );
     let after = (
         files_under(&cache),
         marker.exists(),
         media.index.references(&gif_sha()),
     );
-    assert_eq!(before, after, "the cache folder, the purge marker and the index are unchanged");
+    assert_eq!(
+        before, after,
+        "the cache folder, the purge marker and the index are unchanged"
+    );
     assert!(
         !cache.join(gif_sha()).exists(),
         "a provider GIF stays in memory"
@@ -8034,7 +8075,10 @@ async fn a_picture_that_cannot_be_read_still_drains_its_message() {
     std::fs::remove_file(fake.dir().join("media-cache").join(gif_sha())).unwrap();
     let (body, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
     assert_eq!(body["messages"][0]["messageId"], id);
-    assert_eq!(rest[1..], [format!("message {id}: image not shown: evicted")]);
+    assert_eq!(
+        rest[1..],
+        [format!("message {id}: image not shown: evicted")]
+    );
     let (again, _) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
     assert!(again["messages"].as_array().unwrap().is_empty(), "{again}");
 }

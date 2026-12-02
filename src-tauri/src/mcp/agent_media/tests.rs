@@ -232,7 +232,10 @@ async fn an_image_of_exactly_the_cap_is_animated() {
     let list = vec![cached(1, MAX_IMAGE_BYTES)];
     let fake = Fake::serving(&list);
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
-    assert_eq!(outcomes(&got), vec![(1, format!("image {MAX_IMAGE_BYTES}"))]);
+    assert_eq!(
+        outcomes(&got),
+        vec![(1, format!("image {MAX_IMAGE_BYTES}"))]
+    );
 }
 
 #[tokio::test]
@@ -291,7 +294,10 @@ async fn exactly_the_call_cap_is_all_animated() {
     let fake = Fake::serving(&list);
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
     assert_eq!(
-        outcomes(&got).iter().filter(|(_, o)| o.starts_with("image")).count(),
+        outcomes(&got)
+            .iter()
+            .filter(|(_, o)| o.starts_with("image"))
+            .count(),
         3
     );
 }
@@ -309,7 +315,10 @@ async fn a_later_smaller_image_takes_a_skipped_ones_place() {
 
 #[tokio::test]
 async fn the_still_comes_from_the_held_search_entry() {
-    let list = vec![cached(1, MAX_IMAGE_BYTES + 1), cached(2, MAX_IMAGE_BYTES + 1)];
+    let list = vec![
+        cached(1, MAX_IMAGE_BYTES + 1),
+        cached(2, MAX_IMAGE_BYTES + 1),
+    ];
     let mut fake = Fake::serving(&list).hold(2);
     fake.still = Some(gif_of(3000, 9));
     let got = blocks(&fake, candidates(&list), Budget::local()).await;
@@ -337,7 +346,10 @@ async fn a_call_fetches_at_most_three_stills() {
 
 #[tokio::test]
 async fn a_failed_still_and_a_still_off_the_allowed_hosts_get_notes() {
-    let list = vec![cached(1, MAX_IMAGE_BYTES + 1), cached(2, MAX_IMAGE_BYTES + 1)];
+    let list = vec![
+        cached(1, MAX_IMAGE_BYTES + 1),
+        cached(2, MAX_IMAGE_BYTES + 1),
+    ];
     let mut fake = Fake::serving(&list).hold(1);
     fake.held
         .insert("g2".into(), "https://example.com/still.gif".into());
@@ -497,7 +509,10 @@ async fn a_remote_caller_stays_under_its_line() {
     let fake = Fake::serving(&list);
     let local = blocks(&fake, candidates(&list), Budget::for_caller(false, &json)).await;
     assert_eq!(
-        outcomes(&local).iter().filter(|(_, o)| o.starts_with("image")).count(),
+        outcomes(&local)
+            .iter()
+            .filter(|(_, o)| o.starts_with("image"))
+            .count(),
         3
     );
     let remote = blocks(&fake, candidates(&list), Budget::for_caller(true, &json)).await;
