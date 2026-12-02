@@ -28,7 +28,7 @@ const post = (messageId: number, from: string, text: string): WorkspaceChatMessa
 type GifComposerSend = Record<string, unknown>;
 
 /**
- * The room's chat: three posts, and a send that records its args and posts the text (or, with
+ * The room's chat: four posts, the last a lone emoji, and a send that records its args and posts the text (or, with
  * `&fail=1`, refuses so the composer keeps the draft).
  */
 export function gifComposerHandlers(events: MockEventBus, search: string): HandlerRegistry {
@@ -37,6 +37,7 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
     post(1, "builder", "The search box is wired to the provider; picks stage above the text."),
     post(2, "reviewer", "Checked the tile forms: the sheet covers the chat when it's short."),
     post(3, "builder", "Ready for a look."),
+    post(4, "reviewer", "🎉"),
   ];
   const sends: GifComposerSend[] = [];
   Object.assign(window, { __gifComposerSends: sends });
@@ -54,6 +55,12 @@ export function gifComposerHandlers(events: MockEventBus, search: string): Handl
       };
     },
     workspace_chat_mark_viewed: () => undefined,
+    // The 1:1 chat's send (`host=dm`): recorded with the story chat's, refused the same way.
+    send_inbox_as_human: (args) => {
+      sends.push(args);
+      if (fail) return { status: "invalid", message: GIF_COMPOSER_SEND_ERROR };
+      return { status: "sent", messageId: 100 + sends.length };
+    },
     workspace_chat_send: (args) => {
       sends.push(args);
       if (fail) throw new Error(GIF_COMPOSER_SEND_ERROR);

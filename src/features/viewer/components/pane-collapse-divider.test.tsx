@@ -62,6 +62,7 @@ function renderDivider(props: {
   hotkeyActionId?: string;
   hitPadding?: { start: number; end: number };
   dragHint?: string;
+  coarseHitPx?: number;
 }) {
   return render(
     <PaneCollapseDivider
@@ -74,6 +75,7 @@ function renderDivider(props: {
       size={props.size ?? makeSize()}
       hitPadding={props.hitPadding}
       dragHint={props.dragHint}
+      coarseHitPx={props.coarseHitPx}
       data-testid="pcd"
     />,
   );
@@ -561,5 +563,69 @@ describe("PaneCollapseDivider", () => {
       rerender(<PaneCollapseDivider {...props(false)} />);
       expect(el.style.cursor).toBe("col-resize");
     });
+  });
+});
+
+describe("PaneCollapseDivider for a handle with a 3 px tap threshold", () => {
+  const press = (moveTo: number) => {
+    const onToggle = vi.fn();
+    const onCommit = vi.fn();
+    renderDivider({
+      edge: "right",
+      collapsed: false,
+      onToggle,
+      resizeOverrides: { onCommit, tapThresholdPx: 3 },
+    });
+    const el = screen.getByTestId("pcd");
+    fireEvent.pointerDown(el, { pointerId: 1, clientX: 200 });
+    fireEvent.pointerMove(el, { pointerId: 1, clientX: moveTo });
+    fireEvent.pointerUp(el, { pointerId: 1, clientX: moveTo });
+    fireEvent.click(el);
+    return { onToggle, onCommit };
+  };
+
+  it("takes a 2 px move as a click", () => {
+    const { onToggle, onCommit } = press(202);
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(onCommit).not.toHaveBeenCalled();
+  });
+
+  it("takes a 3 px move as a resize, never a click", () => {
+    const { onToggle, onCommit } = press(197);
+    expect(onToggle).not.toHaveBeenCalled();
+    expect(onCommit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("PaneCollapseDivider's coarse-pointer hit area", () => {
+  const pointer = (coarse: boolean) =>
+    vi.spyOn(window, "matchMedia").mockImplementation(
+      (query: string) =>
+        ({
+          matches: coarse && query === "(pointer: coarse)",
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+  const width = (el: HTMLElement) =>
+    parseFloat(el.style.paddingLeft) + 1 + parseFloat(el.style.paddingRight);
+
+  it("is 24 px under a coarse pointer", () => {
+    pointer(true);
+    renderDivider({ edge: "right", collapsed: false, onToggle: vi.fn(), coarseHitPx: 24 });
+    expect(width(screen.getByTestId("pcd"))).toBe(24);
+  });
+
+  it("keeps the fine pointer's hit area", () => {
+    pointer(false);
+    renderDivider({
+      edge: "right",
+      collapsed: false,
+      onToggle: vi.fn(),
+      coarseHitPx: 24,
+      hitPadding: { start: 4, end: 4 },
+    });
+    expect(width(screen.getByTestId("pcd"))).toBe(9);
   });
 });

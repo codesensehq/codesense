@@ -40,7 +40,8 @@ vi.mock("@/features/inbox/hooks/use-inbox-sessions", async (orig) => ({
 vi.mock("@/features/workspace-chat/hooks/use-workspace-chat", () => ({
   useWorkspaceChat: () => ({ messages: [{}, {}] }),
 }));
-vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open }));
+// Every agent has a tile, so ⋯ holds no "not in this workspace" row.
+vi.mock("../lib/tile-key-actions", () => ({ openKeyInTiles: acts.open, isKeyInTiles: () => true }));
 vi.mock("../lib/story-workspace-app", () => ({ closeAndKeepInApp: acts.close }));
 vi.mock("@/tauri/commands", async (orig) => ({
   ...(await orig<typeof import("@/tauri/commands")>()),

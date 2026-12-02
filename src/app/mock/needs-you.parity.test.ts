@@ -352,7 +352,13 @@ describe("needs-you parity on the 14:02 sample day", () => {
     // Both of the fixture's numbered stories carry the mark, as their headers' chips do.
     expect(expectedMarked).toHaveLength(2);
     await waitFor(() => expect(marked()).toEqual(expectedMarked));
-    for (const chip of groups) expect(screen.getByRole("button", { name: chip.name })).toBeTruthy();
+    // A group chip is named by its group, then its ⌃⌘ key where it has one.
+    for (const chip of groups)
+      expect(
+        screen.getByRole("button", {
+          name: (name) => name === chip.name || name.startsWith(`${chip.name}, `),
+        }),
+      ).toBeTruthy();
   });
 
   it("tells a merge card from a question by the shared case table", () => {

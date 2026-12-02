@@ -57,6 +57,12 @@ import { DiffWorktreesProvider } from "@/features/viewer/components/diff-worktre
 import { NotFoundBody } from "@/features/viewer/components/not-found-tile";
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
 import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import {
+  barRowOf,
+  storedBarPx,
+  useBarDocked,
+  useRightBarDock,
+} from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
 import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
@@ -98,7 +104,8 @@ import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
 import { useViewProblem } from "@/features/viewer/lib/view-problem";
-import { useLandmark } from "@/shared/tiling/landmarks";
+import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
+import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
@@ -365,6 +372,15 @@ function useTeamWidthFloor(
   );
   const gridDrawn = useTileGridDrawn(teamKey);
   const navGives = personCollapsed ? 0 : navOpenPx;
+  // The docked bar shares the bar row with the tiles, at its stored width: never the drawn one,
+  // so the solver's own shrink and fold can't feed back.
+  const docked = useBarDocked();
+  const ratio = useViewerStore((s) => s.rightPaneRatio);
+  const barRow = barRowOf(
+    useRightBarDock((s) => s.mainRow),
+    navGives,
+  );
+  const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
   const describeRef = useRef(describe);
   useEffect(() => {
     describeRef.current = describe;
@@ -374,8 +390,15 @@ function useTeamWidthFloor(
     return () => {
       publishTileArrangement(teamKey, null);
       setNavSolverFold(teamKey, false);
+      useRightBarDock.setState({ solvedPx: null });
     };
   }, [teamKey]);
+  // The host solves the row, folding the nav before the bar; the grid draws its own widths.
+  useEffect(() => {
+    if (!teamKey || gridDrawn) return;
+    useRightBarDock.setState({ hosted: true });
+    return () => useRightBarDock.setState({ hosted: false });
+  }, [teamKey, gridDrawn]);
   // One per team, so a resize or the fold itself never tells the floor's need again.
   const onNavFold = useCallback(
     (collapse: boolean) => {
@@ -389,17 +412,26 @@ function useTeamWidthFloor(
         ? {
             space: (hostWidth) => {
               const grid = gridDrawn ? tileGridWidth(teamKey) : null;
-              return grid === null
-                ? { width: hostWidth - navGives, navWidth: navGives }
-                : { width: grid, navWidth: 0 };
+              if (grid !== null) return { width: grid, navWidth: 0 };
+              if (barPx === null) return { width: hostWidth - navGives, navWidth: navGives };
+              return {
+                width: barRow - barPx,
+                navWidth: navGives,
+                pane: { size: barPx, floor: PANE_FLOOR_PX },
+              };
             },
             onNavFold,
             renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
-            onArrangement: (drawn, unfold) => publishTileArrangement(teamKey, { drawn, unfold }),
+            onArrangement: (drawn, unfold) => {
+              publishTileArrangement(teamKey, { drawn, unfold });
+              const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
+              if (useRightBarDock.getState().solvedPx !== solvedPx)
+                useRightBarDock.setState({ solvedPx });
+            },
             railSpacer: gridDrawn,
           }
         : undefined,
-    [teamKey, onNavFold, navGives, gridDrawn],
+    [teamKey, onNavFold, navGives, gridDrawn, barPx, barRow],
   );
 }
 
@@ -476,11 +508,16 @@ function ActiveTeamHost({
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   const orgRoot = useOrgStore((s) => s.orgs.find((org) => org.slug === orgSlug)?.org_root ?? "");
   const { view: cellTabs, reportBadge } = useCellTabs(teamKey);
-  // The window's pins mount for their overlay only, and none until the org root is known, so a
+  // The window's pins mount for the right bar only, and none until the org root is known, so a
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
-  const overlay = usePinnedEdge((s) => s.open);
+  // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
+  const docked = useBarDocked();
+  const paneOver = usePinnedEdge((s) => s.folded && s.overlay);
+  const paneKey = usePinnedEdge((s) => (docked || paneOver ? s.open : null));
+  const paneSlot = useRightBarDock((s) => s.slot);
+  const bodyLayer = useRightBarDock((s) => s.layer);
   // Halved while the renderer is under memory pressure; keep predicates still win.
   const keepAliveCap = useTileKeepAliveCap();
   // Keyboard focus in a tile focuses it; its frames draw the focus edge.
@@ -492,6 +529,10 @@ function ActiveTeamHost({
   const label = useViewerStore((s) => tilesLandmarkLabel(s, teamKey));
   const [hostEl, setHostEl] = useState<HTMLDivElement | null>(null);
   useEffect(() => (hostEl ? inertUnderSheets(hostEl) : undefined), [hostEl]);
+  // The bodies drawn in the main row's layer go inert with the tiles.
+  useEffect(() => (bodyLayer ? inertUnderSheets(bodyLayer) : undefined), [bodyLayer]);
+  // The bodies are drawn in the layer, outside the tiles' region: F6 still counts them in it.
+  useEffect(() => (bodyLayer ? registerLandmarkPart("tiles", bodyLayer) : undefined), [bodyLayer]);
   const hostRef = useCallback(
     (el: HTMLDivElement | null) => {
       landmarkRef(el);
@@ -553,7 +594,10 @@ function ActiveTeamHost({
                 onSizesCommit={onSizesCommit}
                 pins={pins}
                 keepAliveCap={keepAliveCap}
-                overlay={overlay}
+                paneKey={paneKey}
+                paneSlot={paneSlot}
+                paneOver={paneOver}
+                bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
                 renderSurface={renderShowingElsewhere}

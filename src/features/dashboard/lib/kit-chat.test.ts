@@ -135,10 +135,10 @@ describe("kit.chat stylesheet", () => {
     return out;
   }
 
-  it("keeps every selector inside the chat's own root or the GIF picker's, so a page's .log and .msg are not touched", () => {
+  it("keeps every selector inside the chat's own root, the GIF picker's or the emoji picker's, so a page's .log and .msg are not touched", () => {
     const all = selectors(css);
     expect(all.length).toBeGreaterThan(80);
-    for (const selector of all) expect(selector, selector).toMatch(/^\.cs-(chat|gif)\b/);
+    for (const selector of all) expect(selector, selector).toMatch(/^\.cs-(chat|gif|emoji)\b/);
   });
 
   it("styles every class the chat's modules emit, and the page variant", () => {
@@ -269,6 +269,7 @@ describe("kit.chat", () => {
     expect(Object.keys(kitOf().chat).sort()).toEqual([
       "core",
       "createSendState",
+      "emojiPicker",
       "gifPicker",
       "gifStage",
       "mount",

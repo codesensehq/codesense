@@ -196,11 +196,8 @@ vi.mock(
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
-import {
-  closePinOverlay,
-  openPinOverlay,
-  usePinnedEdge,
-} from "@/features/shell/lib/pinned-edge-store";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
@@ -531,20 +528,32 @@ describe("the tile host mount", () => {
     expect(viewers.mounts).toEqual([BOARD]);
   });
 
-  it("mounts a pin's body for its overlay only, out of the tiles, shown while it is open", async () => {
+  it("mounts a pin's body for the right bar only, in the main row's layer, shown while it is open", async () => {
     flag.on = true;
     const PINNED = "doc:acme:core/pinned.html";
+    const layer = document.body.appendChild(document.createElement("div"));
+    const slot = document.body.appendChild(document.createElement("div"));
+    useRightBarDock.setState({ layer, slot });
     usePinnedEdge.setState({ pins: [PINNED] });
-    const { container } = await mount();
-    expect(frames(container)).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
-    expect(shownOf(container, PINNED)).toBe("false");
-    act(() => openPinOverlay(PINNED));
-    expect(shownOf(container, PINNED)).toBe("true");
-    expect(container.querySelector("[data-tile-overlay-slot]")).toBeTruthy();
-    act(() => closePinOverlay());
-    expect(shownOf(container, PINNED)).toBe("false");
+    await mount();
+    // The host solves the row, so the workbench folds the bar with the nav folded first.
+    expect(useRightBarDock.getState().hosted).toBe(true);
+    const body = () => layer.querySelector<HTMLElement>(`[data-tile-body="${PINNED}"]`);
+    expect(body()?.dataset.tileShown).toBe("false");
+    const before = body();
+    // The docked bar is open (this store's mock is read on each render): choosing the pin shows it.
+    store.state.rightPaneOpen = true;
+    act(() => usePinnedEdge.setState({ open: PINNED }));
+    expect(body()?.dataset.tileShown).toBe("true");
+    expect(body()?.dataset.tilePane).toBe("");
+    act(() => usePinnedEdge.setState({ open: null }));
+    expect(body()?.dataset.tileShown).toBe("false");
+    expect(body()).toBe(before);
     expect(viewers.mounts).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
     usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+    useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+    layer.remove();
+    slot.remove();
   });
 
   it("mounts no pin before its org root is known", async () => {

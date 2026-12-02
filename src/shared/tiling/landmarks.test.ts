@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, describe, expect, it } from "vitest";
 
-import { focusLandmark, registerLandmark, type LandmarkStop } from "./landmarks";
+import {
+  focusLandmark,
+  registerLandmark,
+  registerLandmarkPart,
+  type LandmarkStop,
+} from "./landmarks";
 
 let unregisters: Array<() => void> = [];
 afterEach(() => {
@@ -106,6 +111,22 @@ describe("the F6 landmarks", () => {
     unregisters.push(registerLandmark("tiles", tiles));
     focusLandmark(1);
     expect(document.activeElement).toBe(cli);
+  });
+
+  it("counts focus in a part drawn outside a stop as focus in that stop", () => {
+    region("nav");
+    region("tiles");
+    region("cli");
+    const part = document.body.appendChild(document.createElement("div"));
+    const inPart = part.appendChild(document.createElement("button"));
+    unregisters.push(registerLandmarkPart("tiles", part));
+    inPart.focus();
+    focusLandmark(1);
+    expect(at()).toBe("cli");
+    focusLandmark(-1);
+    expect(document.activeElement).toBe(inPart);
+    focusLandmark(-1);
+    expect(at()).toBe("nav");
   });
 
   it("does nothing with no stop registered", () => {

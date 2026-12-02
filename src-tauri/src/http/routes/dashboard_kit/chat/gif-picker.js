@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// The GIF picker: a popover that searches the active GIF provider and stages one pick, and the staged GIF with its required alt text. It knows no page globals:
+// The GIF picker: a popover that searches the active GIF provider and stages one pick, and the staged GIF with its description. It knows no page globals:
 // the page passes `act` (the bridge's act), `uiState` (a read of the page's `ui:gif` state) and what to do with a pick.
 // Nothing reaches a provider before the person allows that provider: on open the picker reads the provider (`gifProvider`, no network call), asks consent for it
 // once (stored as ui:gif {consent:{<provider>:true}}), and passes it on every gifSearch and gifPicked, so a search never goes to a provider nobody agreed to.
@@ -18,6 +18,7 @@ const GIF_ICONS={
  clock:[['circle',{cx:'12',cy:'12',r:'9'}],['path',{d:'M12 7v5l3 2'}]],
  cloudOff:[['path',{d:'m3 3 18 18M8.5 6.2A6 6 0 0 1 17.7 10H18a4 4 0 0 1 2.3 7.3M17 19H7a5 5 0 0 1-2.6-9.3'}]],
  shield:[['path',{d:'M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z'}],['path',{d:'m9 12 2 2 4-4'}]],
+ more:[['circle',{cx:'6',cy:'12',r:'1.6'}],['circle',{cx:'12',cy:'12',r:'1.6'}],['circle',{cx:'18',cy:'12',r:'1.6'}]],
 };
 // An icon from the table above, drawn element by element (fixed shapes, never markup).
 function gifIcon(name){
@@ -227,7 +228,7 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
  function pick(index){
   const c=candidates[index];
   if(!c)return;
-  const chosen={provider,id:String(c.id),url:c.url,title:c.title||'',alt:c.title||'',previewData:gifStill(c.previewData),width:c.width,height:c.height};
+  const chosen={provider,id:String(c.id),url:c.url,title:c.title||'',alt:c.title||last||GIF_COPY.stage.fallback,previewData:gifStill(c.previewData),width:c.width,height:c.height};
   // The provider's terms ask for a registration per pick; it goes out in the background and never blocks the stage.
   Promise.resolve().then(()=>act('gifPicked',{provider:chosen.provider,id:chosen.id})).catch(()=>{});
   close('pick');
@@ -280,50 +281,99 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
  };
 }
 
-// mountGifStage(el, {pick, onRemove, onChange, onEnter}): the staged GIF inside the composer box, above the text. Its alt text is required: prefilled with the
-// provider's cleaned title; empty, the field is red with the reason and valid() is false. × or Backspace on the thumbnail removes it (onRemove); Enter in the alt
-// field calls onEnter (the page moves to the message) and never sends; onChange(valid) hears each edit. The thumbnail is the still: the animated rendition
-// is a provider URL the page's CSP does not load, so it plays only once sent, in the thread.
-export function mountGifStage(el,{pick,onRemove=()=>{},onChange=()=>{},onEnter=()=>{},styles=true}){
+// mountGifStage(el, {pick, onRemove, onChange, onDone}): the staged GIF inside the composer box, above the text. Its description (the alt text agents read) is
+// never typed to send: it is the pick's (the provider's title, else the search term), shown as one line, and "GIF" when there is none. ⋯ opens a menu: Edit
+// description swaps the line for a field (Enter saves and Esc cancels, both calling onDone so the page moves to the message; leaving it saves and leaves
+// focus where it went; an emptied field falls back
+// to the provider's title) and Remove GIF. × or Backspace on the thumbnail removes it too (onRemove); onChange(alt) hears each saved description. The thumbnail is the
+// still: the animated rendition is a provider URL the page's CSP does not load, so it plays only once sent, in the thread.
+// The longest description the field takes, in UTF-16 units: at most 3 UTF-8 bytes each, so it stays inside the 1 KiB alt a chat message carries.
+const GIF_ALT_MAX=340;
+export function mountGifStage(el,{pick,onRemove=()=>{},onChange=()=>{},onDone=()=>{},styles=true}){
  const doc=el.ownerDocument||document;
  if(styles)linkChatStyles(doc);
- const n=++gifIds,altId=`cs-gif-alt-${n}`,helpId=`cs-gif-alt-help-${n}`;
+ const n=++gifIds,menuId=`cs-gif-menu-${n}`;
  const words=GIF_PROVIDER_COPY[pick.provider]||GIF_PROVIDER_COPY.giphy,still=gifStill(pick.previewData);
- const alt=h('input',{id:altId,class:'gs-in',type:'text',autocomplete:'off',placeholder:GIF_COPY.stage.placeholder,'aria-describedby':helpId,'aria-required':'true'});
- alt.value=pick.alt||'';
- const help=h('div',{id:helpId,class:'gs-help'});
+ // An emptied description falls back to the provider's title: a pick restored from a draft carries its edited alt, and its title as picked.
+ const fallback=String(pick.title||pick.alt||'').trim()||GIF_COPY.stage.fallback;
+ let alt=String(pick.alt||'').trim()||fallback,gone=false,field=null;
+ const desc=h('span',{class:'gs-desc',title:GIF_COPY.stage.descTitle});
+ const attr=h('span',{class:'gs-attr',text:words.poweredBy});
+ const keys=h('span',{class:'gs-keys'},h('kbd',{text:'↵'}),` ${GIF_COPY.stage.save} · `,h('kbd',{text:'Esc'}),` ${GIF_COPY.stage.cancel}`);
  const removeButton=h('button',{type:'button',class:'gs-x','aria-label':GIF_COPY.stage.remove},gifIcon('x'));
  const thumb=h('div',{class:'gs-thumb',tabindex:'0',role:'img'},still?h('img',{alt:'',src:still,draggable:'false'}):gifIcon('imageOff'),removeButton);
- const root=h('div',{class:'cs-gif gs'},
-  h('div',{class:'gs-media'},thumb,h('span',{class:'gs-attr',text:words.poweredBy})),
-  h('div',{class:'gs-f'},h('label',{for:altId},GIF_COPY.stage.alt,' ',h('span',{class:'gs-req',text:GIF_COPY.stage.required})),alt,help));
- let gone=false;
- const valid=()=>Boolean(alt.value.trim());
+ const meta=h('div',{class:'gs-meta'},desc,attr);
+ const more=h('button',{type:'button',class:'gs-more','aria-label':GIF_COPY.stage.more,'aria-haspopup':'menu','aria-expanded':'false','aria-controls':menuId},gifIcon('more'));
+ const items=[
+  h('button',{type:'button',role:'menuitem',tabindex:'-1',text:GIF_COPY.stage.edit,onclick:()=>{closeMenu(false);edit();}}),
+  h('button',{type:'button',role:'menuitem',tabindex:'-1',class:'danger',text:GIF_COPY.stage.remove,onclick:()=>{closeMenu(false);remove();}}),
+ ];
+ const menu=h('div',{id:menuId,class:'gs-menu',role:'menu','aria-label':GIF_COPY.stage.more,hidden:true},...items);
+ const root=h('div',{class:'cs-gif gs',role:'group'},thumb,meta,more,menu);
  function paint(){
-  const ok=valid();
-  thumb.setAttribute('aria-label',GIF_COPY.stage.thumb(alt.value.trim()));
-  alt.classList.toggle('err',!ok);
-  if(ok)alt.removeAttribute('aria-invalid');else alt.setAttribute('aria-invalid','true');
-  help.classList.toggle('err',!ok);
-  help.replaceChildren(...(ok?[h('span',{text:GIF_COPY.stage.help(words.name)})]:[gifIcon('alert'),h('span',{text:GIF_COPY.stage.missing})]));
+  desc.textContent=alt;
+  root.setAttribute('aria-label',GIF_COPY.stage.group(alt));
+  thumb.setAttribute('aria-label',GIF_COPY.stage.thumb(alt));
  }
- function remove(){if(gone)return;gone=true;root.remove();onRemove();}
- alt.addEventListener('input',()=>{paint();onChange(valid());});
- alt.addEventListener('keydown',event=>{if(event.key==='Enter'&&!imeKey(event)){event.preventDefault();onEnter();}});
+ const outside=event=>{if(!menu.contains(event.target)&&!more.contains(event.target))closeMenu(false);};
+ function openMenu(){
+  menu.hidden=false;more.setAttribute('aria-expanded','true');
+  doc.addEventListener('pointerdown',outside,true);
+  items[0].focus();
+ }
+ function closeMenu(focus){
+  if(menu.hidden)return;
+  menu.hidden=true;more.setAttribute('aria-expanded','false');
+  doc.removeEventListener('pointerdown',outside,true);
+  if(focus)more.focus();
+ }
+ // The menu's keys stay inside it: the arrows wrap, Esc returns to ⋯, Tab leaves it closed.
+ menu.addEventListener('keydown',event=>{
+  const at=items.indexOf(event.target);
+  if(event.key==='ArrowDown'||event.key==='ArrowUp'){event.preventDefault();event.stopPropagation();items[(at+(event.key==='ArrowDown'?1:-1)+items.length)%items.length].focus();}
+  else if(event.key==='Home'||event.key==='End'){event.preventDefault();event.stopPropagation();items[event.key==='Home'?0:items.length-1].focus();}
+  else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();closeMenu(true);}
+  else if(event.key==='Tab')closeMenu(false);
+ });
+ more.addEventListener('click',()=>{if(menu.hidden)openMenu();else closeMenu(true);});
+ // The field replaces the line until Enter, Esc or leaving it ends the edit.
+ function edit(){
+  if(field||gone)return;
+  field=h('input',{class:'gs-in',type:'text',autocomplete:'off',maxlength:String(GIF_ALT_MAX),'aria-label':GIF_COPY.stage.description});
+  field.value=alt;
+  meta.replaceChildren(field,h('span',{class:'gs-under'},attr,keys));
+  more.hidden=true;
+  field.addEventListener('keydown',event=>{
+   if(imeKey(event))return;
+   if(event.key==='Enter'){event.preventDefault();event.stopPropagation();end(true);}
+   else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();end(false);}
+  });
+  field.addEventListener('blur',()=>end(true,false));
+  field.focus();field.select();
+ }
+ function end(save,done=true){
+  if(!field)return;
+  const typed=field.value.trim(),next=save?typed||fallback:alt;
+  field=null;
+  meta.replaceChildren(desc,attr);
+  more.hidden=false;
+  if(next!==alt){alt=next;paint();onChange(alt);}
+  if(done)onDone();
+ }
+ function remove(){if(gone)return;gone=true;closeMenu(false);root.remove();onRemove();}
  thumb.addEventListener('keydown',event=>{if((event.key==='Backspace'||event.key==='Delete')&&event.target===thumb){event.preventDefault();remove();}});
  removeButton.addEventListener('click',remove);
  paint();
  el.prepend(root);
  return {
   root,
-  alt:()=>alt.value.trim(),
-  valid,
-  // The alt field with its text selected, so typing replaces the title.
-  focusAlt(){alt.focus();alt.select();},
-  // The send's media: the animated rendition, its alt text and where it came from.
-  media:()=>({url:pick.url,alt:alt.value.trim(),provider:pick.provider,providerId:pick.id}),
+  alt:()=>alt,
+  // Edit the description, as ⋯ › Edit description does.
+  edit,
+  // The send's media: the animated rendition, its description and where it came from.
+  media:()=>({url:pick.url,alt,provider:pick.provider,providerId:pick.id}),
   remove,
   // Gone without onRemove: the page cleared it after a send.
-  clear(){if(gone)return;gone=true;root.remove();},
+  clear(){if(gone)return;gone=true;closeMenu(false);root.remove();},
  };
 }

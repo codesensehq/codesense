@@ -373,6 +373,7 @@ mod tests {
             routine_key: None,
             deadline_ms: None,
             work_item: None,
+            hand_chat: Default::default(),
         };
         assert!(after.restore_launch(&launch, None, None));
 
@@ -437,6 +438,7 @@ mod tests {
             routine_key: None,
             deadline_ms: None,
             work_item: None,
+            hand_chat: Default::default(),
         };
         assert!(after.restore_launch(&launch, None, None));
 

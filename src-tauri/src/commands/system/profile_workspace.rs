@@ -72,6 +72,7 @@ const VIEWER: &[&str] = &[
     // The shared order of a team's workspaces (tray pills and Agents pane cards) goes with them.
     "workspaceOrderByTeam",
     "customGroupsByTeam",
+    "namedGroupsByTeam",
     "workspaceGroupVersionsByTeam",
     // The computed tray order the shared order applies over; it only makes sense beside it.
     "trayBaseOrderByTeam",
@@ -527,11 +528,13 @@ mod tests {
         let groups =
             serde_json::json!([{"id":"g","name":"Release checks","workspaceIds":["closed-story"]}]);
         save_groups(&path, "41", "a:one", groups.clone(), 7).unwrap();
-        save(&path,"41",r#"{"viewer":{"openedTeams":["a:one"],"customGroupsByTeam":{"a:one":[]},"workspaceGroupVersionsByTeam":{"a:one":6}}}"#).unwrap();
+        save(&path,"41",r#"{"viewer":{"openedTeams":["a:one"],"customGroupsByTeam":{"a:one":[]},"namedGroupsByTeam":{"a:one":[{"id":"n","name":"Morning","workspaceIds":[]}]},"workspaceGroupVersionsByTeam":{"a:one":6}}}"#).unwrap();
         let first: Value = serde_json::from_str(&load(&path, Some("41")).unwrap()).unwrap();
         assert_eq!(first["viewer"]["customGroupsByTeam"]["a:one"], groups);
+        assert_eq!(first["viewer"]["namedGroupsByTeam"]["a:one"][0]["name"], "Morning");
         let other: Value = serde_json::from_str(&load(&path, Some("42")).unwrap()).unwrap();
         assert!(other["viewer"].get("customGroupsByTeam").is_none());
+        assert!(other["viewer"].get("namedGroupsByTeam").is_none());
         assert!(other["viewer"]
             .get("workspaceGroupVersionsByTeam")
             .is_none());

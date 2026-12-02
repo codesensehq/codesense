@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useDragResize, type DragResizeOptions } from "@/features/viewer/views/use-drag-resize";
 import { getEffectiveShortcut, useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -77,6 +77,9 @@ interface PaneCollapseDividerProps {
    *  right/bottom) the 1px line. Defaults to `HIT_PADDING_PX` both sides; a pane
    *  whose neighbours carry dense controls right at the edge narrows it. */
   hitPadding?: { start: number; end: number };
+  /** The whole hit area (px) under a coarse pointer (`(pointer: coarse)`), centred on the
+   *  line. Omitted ⇒ `hitPadding` for every pointer. */
+  coarseHitPx?: number;
   /** A short status shown on the border while it applies (e.g. "Release to
    *  close" once a drag is in a snap zone). */
   dragHint?: string;
@@ -132,13 +135,16 @@ export function PaneCollapseDivider({
   size,
   borderColor = "var(--border)",
   hitPadding,
+  coarseHitPx,
   dragHint,
   flushStartWhenCollapsed = false,
   collapsedBadge,
   "data-testid": testId,
 }: PaneCollapseDividerProps) {
-  const padStart = hitPadding?.start ?? HIT_PADDING_PX;
-  const padEnd = hitPadding?.end ?? HIT_PADDING_PX;
+  const coarse = useCoarsePointer(coarseHitPx !== undefined);
+  const coarsePad = coarse && coarseHitPx !== undefined ? (coarseHitPx - 1) / 2 : null;
+  const padStart = coarsePad ?? hitPadding?.start ?? HIT_PADDING_PX;
+  const padEnd = coarsePad ?? hitPadding?.end ?? HIT_PADDING_PX;
   const descriptionId = useId();
   // Timestamp of the last drag's end. Using a timestamp (not a sticky flag)
   // self-heals: a drag that ends WITHOUT a trailing click (pointercancel /
@@ -396,4 +402,21 @@ function useShortcutHint(actionId: string | undefined): string {
   useShortcutsStore((s) => (actionId ? s.shortcuts[actionId] : undefined));
   const binding = actionId ? getEffectiveShortcut(actionId) : "";
   return binding ? ` (${formatKeystrokeDisplay(binding)})` : "";
+}
+
+/** Whether the pointer is coarse (touch), read only when `wanted`, and followed as it changes. */
+function useCoarsePointer(wanted: boolean): boolean {
+  const query = "(pointer: coarse)";
+  const [coarse, setCoarse] = useState(
+    () => wanted && typeof window.matchMedia === "function" && window.matchMedia(query).matches,
+  );
+  useEffect(() => {
+    if (!wanted || typeof window.matchMedia !== "function") return;
+    const list = window.matchMedia(query);
+    const changed = () => setCoarse(list.matches);
+    changed();
+    list.addEventListener("change", changed);
+    return () => list.removeEventListener("change", changed);
+  }, [wanted]);
+  return wanted && coarse;
 }

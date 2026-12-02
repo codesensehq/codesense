@@ -49,20 +49,42 @@ describe("sendFromInbox", () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     const answered = { ...first!, team: B, id: 42 };
     expect(await send({ inReplyTo: answered })).toBe(true);
-    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42, null);
   });
 
   it("files a #role message where that queue's latest message lives", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     expect(teamFor("#reviewer", messages, A)).toEqual(B);
     await send({ to: "#reviewer" });
-    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null, null);
+  });
+
+  const GIF = {
+    url: "https://media.giphy.com/g1.gif",
+    alt: "Ship it",
+    provider: "giphy" as const,
+    providerId: "g1",
+  };
+
+  it("sends a staged GIF with the text, and alone with no text", async () => {
+    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
+    expect(await send({ media: GIF })).toBe(true);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, GIF);
+    expect(await send({ text: "  \n", media: GIF })).toBe(true);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, GIF);
+  });
+
+  it("sends a GIF in a reply with the message it answers", async () => {
+    sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
+    const answered = { ...first!, team: B, id: 42 };
+    expect(await send({ inReplyTo: answered, media: GIF })).toBe(true);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF);
   });
 
   it("keeps the first line's indentation and drops only blank lines around the message", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     await send({ text: "\n\n    indented();\n  - item\n\n" });
-    expect(sendAsHuman).toHaveBeenCalledWith(A, FX.impl, "    indented();\n  - item", null);
+    expect(sendAsHuman).toHaveBeenCalledWith(A, FX.impl, "    indented();\n  - item", null, null);
     sendAsHuman.mockClear();
     expect(await send({ text: "  \n \n" })).toBe(false);
     expect(sendAsHuman).not.toHaveBeenCalled();

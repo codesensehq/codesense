@@ -614,11 +614,24 @@ async fn offer(app: &AppHandle, session: &str, why: Offer, attempt: u32) {
     {
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    if app
-        .try_state::<DashboardLaunchState>()
-        .is_some_and(|l| l.workspace_for_session(session).is_none())
-    {
-        super::dashboard_launch::refresh_chat_binding(app, session).await;
+    if let Some(launch) = app.try_state::<DashboardLaunchState>() {
+        let armed = HostInboxes::armed(&launch.host_inboxes(), LOCAL_MACHINE_ID, session);
+        let connected = app
+            .try_state::<std::sync::Arc<crate::mcp::local_tools::Connections>>()
+            .is_some_and(|c| crate::mcp::local_tools::Connections::idle_for(&c, session).is_none());
+        match chat_bind_at_offer(&launch, session, armed, connected) {
+            ChatBindAtOffer::Refresh => {
+                super::dashboard_launch::refresh_chat_binding(app, session).await;
+            }
+            ChatBindAtOffer::JoinHand => {
+                // Off the push path: the join may wait on the layout and the chat store.
+                let (app, session) = (app.clone(), session.to_string());
+                tauri::async_runtime::spawn(async move {
+                    super::dashboard_launch::join_hand_chat_on_bind(&app, &session, None).await;
+                });
+            }
+            ChatBindAtOffer::Nothing => {}
+        }
     }
     let again = offer_once(&host, session, why, attempt, |notice, token| {
         push(app, session, notice, token)
@@ -627,6 +640,36 @@ async fn offer(app: &AppHandle, session: &str, why: Offer, attempt: u32) {
     if let Some((wait, attempt)) = again {
         schedule(app, session, wait, attempt);
     }
+}
+
+/// What an offer does about `session`'s chat binding before it pushes.
+#[derive(Debug, PartialEq, Eq)]
+enum ChatBindAtOffer {
+    /// A launched or remote seat with no room yet: bind it to its tab's workspace.
+    Refresh,
+    /// A CLI started by hand whose armed waiter has an open MCP connection and is not a
+    /// member yet (its bind's join found no room then): join it. A waiter with no
+    /// connection (a stale one, or one whose CLI exited) joins nothing.
+    JoinHand,
+    Nothing,
+}
+
+fn chat_bind_at_offer(
+    launch: &DashboardLaunchState,
+    session: &str,
+    armed: Option<bool>,
+    connected: bool,
+) -> ChatBindAtOffer {
+    if launch.is_agent_launch(session) || launch.remote_handle_for_session(session).is_some() {
+        if launch.workspace_for_session(session).is_none() {
+            return ChatBindAtOffer::Refresh;
+        }
+        return ChatBindAtOffer::Nothing;
+    }
+    if armed == Some(true) && connected && !launch.is_hand_member(session) {
+        return ChatBindAtOffer::JoinHand;
+    }
+    ChatBindAtOffer::Nothing
 }
 
 /// One offer of `session`'s mail through `push`: a notice reserved now is pushed, and a
@@ -800,6 +843,48 @@ fn schedule(app: &AppHandle, session: &str, wait: Duration, attempt: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_joins_a_hand_cli_only_while_its_armed_waiter_is_connected() {
+        let launch = DashboardLaunchState::new(8);
+        launch.register("s-hand", "s-hand", None);
+        let bind = |armed, connected| chat_bind_at_offer(&launch, "s-hand", armed, connected);
+        assert_eq!(bind(Some(true), true), ChatBindAtOffer::JoinHand);
+        // A stale waiter, or one whose CLI exited: no connection, no join.
+        assert_eq!(bind(Some(true), false), ChatBindAtOffer::Nothing);
+        assert_eq!(bind(Some(false), true), ChatBindAtOffer::Nothing);
+        assert_eq!(bind(None, true), ChatBindAtOffer::Nothing);
+        let story = codesense_pty_core::layout::WorkspaceDescriptor {
+            kind: "story".into(),
+            story_id: Some("story-a".into()),
+            ..Default::default()
+        };
+        launch.join_hand_chat("s-hand", &story, "Claude").unwrap();
+        assert_eq!(bind(Some(true), true), ChatBindAtOffer::Nothing, "a member already");
+        // A launched seat is bound, never joined.
+        launch
+            .begin_with_provenance("dev", None, Default::default())
+            .unwrap();
+        launch.bind("dev", "s-dev", None).unwrap();
+        assert_eq!(
+            chat_bind_at_offer(&launch, "s-dev", Some(true), true),
+            ChatBindAtOffer::Refresh
+        );
+    }
+
+    #[test]
+    fn the_offer_decides_its_chat_binding_in_one_place() {
+        let source = include_str!("host_inbox.rs");
+        let body = source
+            .split("async fn offer(")
+            .nth(1)
+            .unwrap()
+            .split("pub(crate) async fn offer_once")
+            .next()
+            .unwrap();
+        assert!(body.contains("match chat_bind_at_offer(&launch, session, armed, connected)"));
+        assert!(body.contains("tauri::async_runtime::spawn(async move {"));
+    }
 
     /// A refused notice is logged once, when the refusal outlasts one cycle (fixed clock).
     #[test]

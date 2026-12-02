@@ -1012,7 +1012,10 @@ export class LiveHub {
           frame.defaults.delete(topic);
           this.syncHolds(frame);
         }
-        frame.resync.delete(keyOf(topic, scopedViewKey ?? frameKey(frame, topic)));
+        const key = keyOf(topic, scopedViewKey ?? frameKey(frame, topic));
+        frame.resync.delete(key);
+        // A view it no longer reads can't hold it stale.
+        this.caughtUp(frame, key);
         frame.pending = frame.pending.filter(
           (d) => d.topic !== topic || (scopedViewKey && d.viewKey !== scopedViewKey),
         );
@@ -1091,6 +1094,8 @@ export class LiveHub {
         frame.viewKey = next;
         if (grants) frame.grants = grants;
         frame.resync.clear();
+        // The old key's views are no longer read; the resync below asks for the new key's.
+        frame.behind.clear();
         frame.pending = [];
         const filesToResync: string[] = [];
         // Prepared records views stay bound; file views follow the new team.
@@ -1134,6 +1139,7 @@ export class LiveHub {
           resyncAll();
           for (const viewKey of filesToResync)
             frame.post({ type: "codesense:resync", topic: "files", viewKey });
+          this.caughtUp(frame);
         } else if (frame.hiddenLive) {
           this.queueResync(frame);
           for (const viewKey of filesToResync) frame.resync.add(keyOf("files", viewKey));

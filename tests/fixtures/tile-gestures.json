@@ -313,8 +313,7 @@
     "gesture": "Save the tiles as a named group",
     "verb": "group_create",
     "owner": "group-verbs",
-    "pending": true,
-    "gestureWork": "named-groups"
+    "pending": true
   },
   {
     "id": "group.switch",
@@ -382,7 +381,7 @@
   },
   {
     "id": "notFound.openMatch",
-    "gesture": "Open a moved file's match in its tile",
+    "gesture": "Show a moved file's match, or another worktree's diff, in the gone one's tile",
     "verb": "tile_move",
     "owner": "tile-verbs",
     "pending": true
@@ -729,5 +728,21 @@
     "owner": null,
     "pending": false,
     "gestureWork": "story-workspace"
+  },
+  {
+    "id": "permissionCard.allow",
+    "gesture": "Allow a permission ask once on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
+  },
+  {
+    "id": "permissionCard.deny",
+    "gesture": "Deny a permission ask on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
   }
 ]
