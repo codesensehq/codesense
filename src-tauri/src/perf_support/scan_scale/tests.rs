@@ -264,7 +264,8 @@ fn linked_tree(root: &Path) {
     ] {
         let path = root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
+        fs::write(&path, body).unwrap();
+        settle(&path).unwrap();
     }
     std::os::unix::fs::symlink(root.join("a/one.md"), root.join("a/linked.md")).unwrap();
     std::os::unix::fs::symlink(root, root.join("a/loop")).unwrap();

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 use super::*;
+use crate::perf_support::shaped_tree::settle;
 #[test]
 fn inherited_listing_and_reads_use_the_sharing_gate() {
     use crate::context_repo::inheritance::team_view;
@@ -538,8 +539,10 @@ fn listing_a_never_evicts_b() {
     let own = tmp.path().canonicalize().unwrap();
     for folder in ["a", "b"] {
         std::fs::create_dir(own.join(folder)).unwrap();
-        std::fs::write(own.join(folder).join("one.md"), "# One").unwrap();
-        std::fs::write(own.join(folder).join("two.md"), STORY).unwrap();
+        for (name, text) in [("one.md", "# One"), ("two.md", STORY)] {
+            std::fs::write(own.join(folder).join(name), text).unwrap();
+            settle(&own.join(folder).join(name)).unwrap();
+        }
     }
     let access = tests::human(own);
     assert_eq!(counting(|| access.lite_rows(Some("a")).unwrap()).1, 2);
@@ -666,6 +669,9 @@ fn cached_rows_equal_uncached() {
     same_as_a_fresh_read("unchanged");
     std::fs::write(own.join("notes.md"), "# Notes, edited\n").unwrap();
     std::fs::write(own.join("page.html"), "<title>Another page</title>").unwrap();
+    for name in ["notes.md", "page.html"] {
+        settle(&own.join(name)).unwrap();
+    }
     same_as_a_fresh_read("edited");
 }
 
@@ -691,6 +697,7 @@ fn row_meta_overflow_starts_over_and_stays_correct() {
     let names = ["a.md", "b.md", "c.md", "d.md"];
     for name in names {
         std::fs::write(own.join(name), format!("# Title {name}")).unwrap();
+        settle(&own.join(name)).unwrap();
     }
     // Never the process-wide cache: starting it over would make a parallel test read again.
     let cache = RowMetaCache::new(3);
@@ -747,6 +754,8 @@ fn moved_stamp_serves_but_not_stored() {
         "the row is served from the read"
     );
     assert_eq!(RowMetaCache::len(&cache), 0, "but its head isn't kept");
+    // The hook's write left the story racy; settled, the next read is kept.
+    settle(&story).unwrap();
     assert_eq!(counting(|| row_with(&cache, &story).unwrap()).1, 1);
     assert_eq!(
         counting(|| row_with(&cache, &story).unwrap()).1,

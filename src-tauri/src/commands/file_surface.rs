@@ -1217,8 +1217,9 @@ pub(crate) mod tests {
         private_root: PathBuf,
         _home: crate::routines::test_support::TempHome,
     }
-    /// A git repository whose `content` folder holds `files`, all committed. Returns the
-    /// content folder, canonical as listings spell it.
+    /// A git repository whose `content` folder holds `files`, all committed and settled
+    /// past the racy-clean window, so their heads are kept. Returns the content folder,
+    /// canonical as listings spell it.
     pub(crate) fn committed_repo(
         files: &[(&str, &str)],
     ) -> (tempfile::TempDir, git2::Repository, PathBuf) {
@@ -1233,6 +1234,7 @@ pub(crate) mod tests {
                 let file = own.join(path);
                 std::fs::create_dir_all(file.parent().unwrap()).unwrap();
                 std::fs::write(&file, text).unwrap();
+                crate::perf_support::shaped_tree::settle(&file).unwrap();
                 index.add_path(&Path::new("content").join(path)).unwrap();
             }
             index.write().unwrap();
