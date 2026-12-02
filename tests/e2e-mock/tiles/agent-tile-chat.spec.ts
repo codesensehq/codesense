@@ -22,6 +22,13 @@ const SESSION = "sess-team-scout";
 const KEY = `agent:${ORG}:default/scout`;
 const WORLD = "/?agents=team&tiles=on&worker=1";
 
+// Measured on the Linux WebKit runner, three interleaved runs each: after boot, this test took a
+// median 34.9 s with these two lines against 61.3 s without them. It asserts DOM, attributes and
+// text, never pixels, so it loses nothing it checks; the app on a Mac still draws at 2x, which
+// this test no longer exercises.
+test.use({ deviceScaleFactor: 1 });
+test.use({ trace: { mode: "retain-on-failure", screenshots: false } });
+
 const TILES = "/src/features/viewer/lib/tile-terminals.ts";
 const TREE = "/src/shared/tiling/mosaic-tree.ts";
 const STORE = "/src/shared/stores/viewer-store.ts";

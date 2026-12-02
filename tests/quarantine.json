@@ -125,12 +125,5 @@
     "reason": "timing-sensitive under full-suite load: polls a fixed number of yields for the reservation expiry, which can land later; failed both tries on the Linux job",
     "issue": "https://github.com/codesensehq/codesense/issues/409",
     "added": "2026-11-21"
-  },
-  {
-    "id": "playwright:tests/e2e-mock/tiles/agent-tile-chat.spec.ts#an agent in a tile flips Chat and CLI over one display, through the tile gestures @p0",
-    "reason": "times out on Linux WebKit under CI load; passes on chromium and on re-run",
-    "issue": "https://github.com/codesensehq/codesense/issues/567",
-    "added": "2026-12-01",
-    "projects": ["tiles-webkit"]
   }
 ]
