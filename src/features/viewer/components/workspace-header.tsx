@@ -2,8 +2,9 @@
 /**
  * A story workspace's header, above its tiles while tiles are on: who launched the story's lead,
  * the story's id, title and stage, a needs chip while something about the story waits on the
- * person, the Diff button, and ⋯ (the story's team and its threads). Once the story merged it
- * also reads the merged line and offers "Close and keep the workspace".
+ * person, the Party button once an agent joins the workspace's room, the Diff button, and ⋯
+ * (the story's team and its threads). Once the story merged it also reads the merged line and
+ * offers "Close and keep the workspace".
  *
  * It is the `workspace-header` F6 stop, between the nav and the tiles. As it narrows the needs
  * chip shortens first, then the chain (down to "story lead ›"), then the title, which keeps
@@ -47,6 +48,7 @@ import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
 import { AbsentAgentsItem } from "./workspace-header-slot";
+import { WorkspacePartyButton } from "./workspace-party-button";
 import {
   leadChain,
   mergedLine,
@@ -111,6 +113,7 @@ export function WorkspaceHeader({
       )}
       <NeedsChip teamKey={teamKey} storyId={storyId} />
       <span className="ml-auto" />
+      <WorkspacePartyButton teamKey={teamKey} storyId={storyId} />
       <DiffButton teamKey={teamKey} storyId={storyId} merged={merged} />
       <HeaderMenu teamKey={teamKey} storyId={storyId} workspaceId={workspace.id} />
       {merged && (
