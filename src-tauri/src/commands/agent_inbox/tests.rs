@@ -4594,6 +4594,7 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
         .chat
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: "story:SV-X".into(),
                 from: "H1".into(),
                 from_name: "Manager".into(),
@@ -4734,6 +4735,7 @@ async fn a_persons_chat_post_offers_by_host_state() {
         .chat
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: "story:story-a".into(),
                 from: HUMAN.into(),
                 from_name: "Person".into(),
@@ -4833,6 +4835,7 @@ async fn an_agents_untold_post_is_announced_at_the_members_next_notice() {
         .chat
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: "story:story-a".into(),
                 from: "H1".into(),
                 from_name: "Lead".into(),

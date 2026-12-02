@@ -43,6 +43,9 @@ pub struct ChatSendResult {
     pub message_id: i64,
     pub created_at_ms: i64,
     pub head_id: i64,
+    /// The `client_id` the send named, echoed; absent when it named none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// Result returned to the FE on `read`.
@@ -203,6 +206,7 @@ pub async fn ensure_chat_started(app: &AppHandle, workspace_id: &str) {
         }
     }
     let at = ChatAppend {
+        client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
         from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -256,6 +260,7 @@ pub async fn emit_system_message(
     text: impl Into<String>,
 ) -> Result<super::model::WorkspaceChatMessage, ChatStoreError> {
     let at = ChatAppend {
+        client_id: None,
         workspace_id: workspace_id.to_string(),
         from: MessageKind::SYSTEM_FROM.to_string(),
         from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -306,6 +311,7 @@ pub async fn workspace_chat_send(
     primary_file: Option<String>,
     media: Option<MediaInput>,
     team: Option<InboxTeam>,
+    client_id: Option<String>,
 ) -> Result<ChatSendResult, String> {
     let trimmed: &str = text.trim();
     if trimmed == "" && media.is_none() {
@@ -323,7 +329,10 @@ pub async fn workspace_chat_send(
     let sender = ChatSender::Human {
         team: team.filter(|_| with_media).map(Into::into),
     };
+    let client_id: Option<String> =
+        crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
     let post = ChatPost {
+        client_id,
         workspace: workspace_id.clone(),
         from_name,
         text,
@@ -345,6 +354,7 @@ pub async fn workspace_chat_send(
         message_id: msg.message_id,
         created_at_ms: msg.created_at_ms,
         head_id: msg.message_id,
+        client_id: msg.client_id,
     })
 }
 
@@ -517,6 +527,7 @@ mod tests {
         let store = WorkspaceChatStore::default();
         store.install(tmp.path());
         let at = ChatAppend {
+            client_id: None,
             workspace_id: "story:a".to_string(),
             from: MessageKind::SYSTEM_FROM.to_string(),
             from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),

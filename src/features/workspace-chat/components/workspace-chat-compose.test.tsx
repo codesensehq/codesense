@@ -895,3 +895,19 @@ describe("tile forms", () => {
     expect(onLockChange).toHaveBeenLastCalledWith(true);
   });
 });
+
+describe("the box while a send is on its way", () => {
+  it("is read-only, never disabled, and keeps focus, so the person stays in it", () => {
+    const { rerender } = render(<Harness gifAdapter={fakeAdapter().factory} />);
+    textarea().focus();
+    expect(document.activeElement).toBe(textarea());
+    rerender(<Harness sending gifAdapter={fakeAdapter().factory} />);
+    // A disabled box drops focus in a browser; a read-only one keeps it.
+    expect(textarea()).not.toBeDisabled();
+    expect(textarea()).toHaveAttribute("readonly");
+    expect(document.activeElement).toBe(textarea());
+    rerender(<Harness gifAdapter={fakeAdapter().factory} />);
+    expect(textarea()).not.toHaveAttribute("readonly");
+    expect(document.activeElement).toBe(textarea());
+  });
+});

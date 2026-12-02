@@ -693,7 +693,9 @@ for (const theme of ["light", "dark"] as const) {
         await expect(chat(page)).toHaveAttribute("data-gif-sheet", "");
         await fits(page);
         await page.keyboard.press("Escape");
+        // A text send that fails stays on its row in the log; a GIF send's failure shows here.
         await draft.fill("hi");
+        await stage(page);
         await page.getByTestId("workspace-chat-send").click();
         await expect(page.locator(".wc-compose__error")).toBeVisible();
         await openPicker(page);
@@ -887,7 +889,8 @@ for (const theme of ["light", "dark"] as const) {
         page,
       }) => {
         await open(page, { host, w: 250, h: 250, theme, fail: true });
-        await page.getByLabel("Compose message").fill("hi");
+        // A text send that fails stays on its row in the log; a GIF send's failure shows here.
+        await stage(page);
         await page.getByTestId("workspace-chat-send").click();
         const error = page.locator(".wc-compose__error");
         await expect(error).toBeVisible();

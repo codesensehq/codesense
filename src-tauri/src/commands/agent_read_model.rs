@@ -596,6 +596,24 @@ pub(crate) enum HumanSendResult {
     Invalid { message: String },
 }
 
+/// A [`HumanSendResult`] as the app's send returns it: with the caller's `client_id` echoed
+/// when it sent one, so the surface that sent it matches the stored message to its own row.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub(crate) struct HumanSendReply {
+    #[serde(flatten)]
+    result: HumanSendResult,
+    #[serde(rename = "clientId", skip_serializing_if = "Option::is_none")]
+    client_id: Option<String>,
+}
+
+impl HumanSendReply {
+    /// The echo is only for a send that stored: a refusal has no message to name.
+    fn new(result: HumanSendResult, client_id: Option<String>) -> Self {
+        let client_id = client_id.filter(|_| matches!(result, HumanSendResult::Sent { .. }));
+        Self { result, client_id }
+    }
+}
+
 /// Where the human's send goes, from how `to` is spelled.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum HumanTarget {
@@ -686,6 +704,48 @@ pub(crate) async fn send_as_human_with_media(
     summary: Option<&str>,
     media: Option<&crate::media::MediaInput>,
 ) -> Result<HumanSendResult, String> {
+    send_as_human_keyed(
+        host,
+        team,
+        to,
+        text,
+        content_type,
+        on_click,
+        attach_file,
+        in_reply_to,
+        reply_to,
+        summary,
+        media,
+        None,
+    )
+    .await
+}
+
+/// The retry key a human send stored under `client_id`. The inbox's request table holds
+/// it, so a send repeated with the same id and text replays the first message, and a read
+/// can name the id again ([`crate::weft::inbox::human_client_ids`]).
+fn human_request_key(client_id: &str) -> String {
+    format!("mail:{HUMAN}:{client_id}")
+}
+
+/// [`send_as_human_with_media`] under an optional `client_id`: the caller's own name for
+/// the message, kept with it so the surface that sent it can match it when it comes back.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_as_human_keyed(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    to: &str,
+    text: &str,
+    content_type: Option<MessageContentType>,
+    on_click: Option<MessageOnClick>,
+    attach_file: Option<String>,
+    in_reply_to: Option<i64>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    client_id: Option<&str>,
+) -> Result<HumanSendResult, String> {
+    let client_id = crate::weft::inbox::clean_client_id(client_id);
     if let Some(message) = media.and_then(human_media_refusal) {
         return Ok(HumanSendResult::Invalid {
             message: format!("Not sent: {message}."),
@@ -776,7 +836,7 @@ pub(crate) async fn send_as_human_with_media(
             summary,
             // The human's own send asks nothing of the human: it carries no kind.
             None,
-            None,
+            client_id,
             media,
             MediaOwner::Human,
             story_id.as_deref(),
@@ -806,6 +866,7 @@ pub(crate) async fn send_as_human_with_media(
             reply_to,
             summary,
             story_id,
+            client_id,
         )
         .await?
     };
@@ -829,6 +890,7 @@ async fn send_role_as_human(
     reply_to: Option<String>,
     summary: Option<&str>,
     story_id: Option<String>,
+    client_id: Option<&str>,
 ) -> Result<HumanSendResult, String> {
     if text.trim().is_empty() {
         return Ok(HumanSendResult::Invalid {
@@ -839,6 +901,14 @@ async fn send_role_as_human(
     let queued_role = role.clone();
     let text = text.to_string();
     let summary = summary.map(str::to_string);
+    // The retry key and what it must match: a repeat with the same id and text replays.
+    let (request_key, request_hash): (Option<String>, String) = match client_id {
+        Some(id) => (
+            Some(human_request_key(id)),
+            crate::weft::inbox::request_payload_hash(&serde_json::json!([&role, &text])),
+        ),
+        None => (None, String::new()),
+    };
     let now = chrono::Utc::now().timestamp();
     let sent = await_blocking("send_as_human", move || {
         use crate::weft::role_inbox::RoleInboxError;
@@ -852,8 +922,8 @@ async fn send_role_as_human(
             &text,
             in_reply_to.as_ref().map(|(id, _)| *id),
             in_reply_to.as_ref().map(|(_, team)| team),
-            None,
-            "",
+            request_key.as_deref(),
+            &request_hash,
             now,
             attach_file.as_deref(),
             on_click.as_ref(),
@@ -987,6 +1057,9 @@ pub(crate) struct ConversationMessage {
     pub kind: MessageKind,
     /// The emoji reactions on it, grouped by emoji with their distinct reactors.
     pub reactions: Vec<crate::weft::reactions::ReactionGroup>,
+    /// The id the human's send named it by, when it carried one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
 }
 
 /// `row`'s reactions among `all` (one store's reactions).
@@ -1201,6 +1274,7 @@ fn conversation_message_from_row(
         }),
         kind: m.kind,
         reactions: m.reactions,
+        client_id: None,
     }
 }
 
@@ -1323,10 +1397,11 @@ async fn conversation_of(
                 rows,
                 crate::weft::inbox::role_holders(store)?,
                 crate::weft::reactions::reactions_all(store)?,
+                crate::weft::inbox::human_client_ids(store)?,
             ))
         })
         .await;
-        let Some((held, rows, holders, reactions)) = reads.take(read) else {
+        let Some((held, rows, holders, reactions, client_ids)) = reads.take(read) else {
             log::warn!(target: "inbox", "conversation of team {}:{} failed: {}", team.org, team.team, reads.last_error);
             continue;
         };
@@ -1336,10 +1411,12 @@ async fn conversation_of(
             }
         }
         messages.extend(rows.into_iter().map(|m| {
-            attach_reactions(
+            let mut row = attach_reactions(
                 conversation_message(host, sessions, &holders, &team, m),
                 &reactions,
-            )
+            );
+            row.client_id = client_ids.get(&row.id).cloned();
+            row
         }));
     }
     reads.all_failed()?;
@@ -1905,9 +1982,12 @@ pub async fn send_inbox_as_human(
     reply_to: Option<String>,
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
-) -> Result<HumanSendResult, String> {
+    client_id: Option<String>,
+) -> Result<HumanSendReply, String> {
     let host = AppInboxHost::port(app.clone());
-    let result = send_as_human_with_media(
+    let client_id: Option<String> =
+        crate::weft::inbox::clean_client_id(client_id.as_deref()).map(str::to_string);
+    let result = send_as_human_keyed(
         &host,
         &team.into(),
         &to,
@@ -1919,6 +1999,7 @@ pub async fn send_inbox_as_human(
         reply_to.as_deref(),
         summary.as_deref(),
         media.as_ref(),
+        client_id.as_deref(),
     )
     .await?;
     if matches!(
@@ -1930,7 +2011,7 @@ pub async fn send_inbox_as_human(
     ) {
         agent_state_changed(&app);
     }
-    Ok(result)
+    Ok(HumanSendReply::new(result, client_id))
 }
 
 /// One session's conversation across every synced team (the inbox rail of its tab):

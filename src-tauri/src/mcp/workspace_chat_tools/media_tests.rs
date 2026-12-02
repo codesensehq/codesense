@@ -81,6 +81,7 @@ async fn send(
         anchor
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: WS.into(),
                     from: MessageKind::SYSTEM_FROM.into(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -610,6 +611,7 @@ async fn chat_media_stale_pending_reads_as_interrupted_and_loads() {
     let stale = earlier
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -764,6 +766,7 @@ async fn chat_media_load_refusals() {
                     state: ChatMediaState::Pending,
                 }),
                 ..ChatAppend {
+                    client_id: None,
                     workspace_id: WS.into(),
                     from: "H1".into(),
                     from_name: "H1".into(),
@@ -830,6 +833,7 @@ async fn chat_media_read_projection() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |text: &str, media: Option<(Attachment, ChatMediaState)>| ChatAppend {
+        client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
         from_name: "H1".into(),
@@ -980,6 +984,7 @@ async fn chat_media_owner_claim_given_back_is_claimed_again() {
         .chat()
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -1037,6 +1042,7 @@ async fn chat_media_owner_same_id_stays_apart() {
         .chat()
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -1095,6 +1101,7 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |attachment: Attachment, state: ChatMediaState| ChatAppend {
+        client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
         from_name: "H1".into(),

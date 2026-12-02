@@ -118,6 +118,7 @@ export function sendAsHuman(
   text: string,
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
+  clientId: string | null = null,
 ): Promise<HumanSendResult> {
   return sendInboxAsHuman(
     team,
@@ -130,5 +131,6 @@ export function sendAsHuman(
     null,
     inReplyTo,
     media,
+    clientId,
   );
 }

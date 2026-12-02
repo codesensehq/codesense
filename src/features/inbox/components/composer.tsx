@@ -6,8 +6,11 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowUp, ChevronDown, Loader2, Send, Square } from "lucide-react";
 import { toast } from "sonner";
 
+import { beginSend, markFailed, markStored } from "@/shared/lib/pending-sends";
+
 import { sendFromInbox, teamFor } from "../actions";
 import {
+  chatPendingScope,
   HUMAN,
   isRoleKey,
   labelOf,
@@ -264,10 +267,56 @@ export function Composer({
     }
   }, [media, to, recipientTeam]);
 
+  /** Send `text` to `to` as a pending row of the chat thread: the box is cleared and free at once.
+   *  A failure stays on the row, with its text and a Retry that sends it again under its id. */
+  const sendPending = (to: string, thread: string) => {
+    const sentScope = chatPendingScope(thread);
+    const sent = text;
+    const sentPick = current;
+    const opts = {
+      to,
+      messages: view.messages,
+      fallbackTeam: view.fallbackTeam,
+      team: recipientTeam,
+      dir,
+      roles,
+      inReplyTo: sentPick?.inReplyTo ?? null,
+      // The chat shows the message land at its foot.
+      quiet: check.kind === "ok",
+    };
+    clearFailure(draftKey);
+    setEmptyNudge(false);
+    if (drafts.get(draftKey)?.text === sent) drafts.delete(draftKey);
+    setText("");
+    setPicked((p) => (p && p === sentPick && p.inReplyTo ? { ...p, inReplyTo: null } : p));
+    if (boxRef.current) boxRef.current.style.height = "";
+    beginSend(sentScope, sent, async (pending) => {
+      let reported = false;
+      const ok = await sendFromInbox({
+        ...opts,
+        text: pending.text,
+        clientId: pending.clientId,
+        onStored: (id) => markStored(sentScope, pending.clientId, id),
+        onFailed: (reason, canRetry) => {
+          reported = true;
+          markFailed(sentScope, pending.clientId, reason, canRetry !== false);
+        },
+      });
+      if (!ok && !reported) markFailed(sentScope, pending.clientId, "it did not go out");
+    });
+    onSent?.(to);
+  };
+
   const send = async () => {
     // Nothing to send: the chat says so instead of doing nothing.
     if (quick && !text.trim() && !media && to && !ended && !sendingRef.current) {
       setEmptyNudge(true);
+      return;
+    }
+    // The chat's text: it shows in the thread at once, pending, and goes behind the box, so
+    // the next message can be written while this one lands.
+    if (quick && scope != null && !media && to && !ended && text.trim() && !isRoleKey(to)) {
+      sendPending(to, scope);
       return;
     }
     // A ref, not the `sending` state: two ⌘↵ before a re-render must not both send.

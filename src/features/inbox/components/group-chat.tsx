@@ -274,6 +274,15 @@ export function GroupChatPane({
     chat,
   );
   const sendDraft = async (text: string, media?: HumanMedia) => {
+    if (!media) {
+      // Text shows in the log at once, pending, and goes behind the box, so the next message
+      // can be written while this one lands. A failure stays on its row with its text.
+      setStageError(null);
+      drafts.delete(draftKey);
+      drafts.announce(draftKey);
+      actions.submit(text);
+      return;
+    }
     if (drafts.inFlight.has(draftKey)) return;
     const sent: InboxDraft = {
       ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
@@ -371,6 +380,10 @@ export function GroupChatPane({
                   : undefined
             }
             identify={(from, fromName) => chatIdentity(view, from, fromName)}
+            pending={actions.pending}
+            pendingName={user?.display_name || "you"}
+            onRetry={actions.retry}
+            onDismiss={actions.dismiss}
           />
         </div>
         {chat.archived ? (

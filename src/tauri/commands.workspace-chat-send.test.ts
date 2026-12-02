@@ -32,6 +32,7 @@ describe("workspaceChatSend", () => {
       primaryFile: null,
       media,
       team,
+      clientId: null,
     });
     expect(invokeMock.mock.calls[0][1]).not.toHaveProperty("attachments");
   });
@@ -46,6 +47,12 @@ describe("workspaceChatSend", () => {
       primaryFile: null,
       media: null,
       team: null,
+      clientId: null,
     });
+  });
+
+  it("forwards the client id", async () => {
+    await workspaceChatSend("story:a", "hi", { clientId: "c-1" });
+    expect(invokeMock.mock.calls[0][1]).toMatchObject({ clientId: "c-1" });
   });
 });
