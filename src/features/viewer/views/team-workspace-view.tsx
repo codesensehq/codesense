@@ -1587,10 +1587,10 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                 // truthy means `scopedPipelineTree` (→ `fullPipelineTree`)
                 // is truthy → the memo's `pipelineGraph` is non-null in
                 // practice; coerce null to undefined to satisfy the
-                // optional prop type. While a scan's partial fills the
-                // nav there is no full tree yet, so the graph is absent.
-                // (SLW-NC-1: `navTree` = context scoped tree + any
-                // installed groups.)
+                // optional prop type. (SLW-NC-1: `navTree` = context
+                // scoped tree + any installed groups.)
+                // While a scan's partial fills the nav there is no full
+                // tree yet, so the graph is absent.
                 graph={
                   (isPrivate && privateTree.tree
                     ? buildPipelineGraph(privateTree.tree)
