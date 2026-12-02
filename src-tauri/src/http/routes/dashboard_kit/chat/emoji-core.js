@@ -64,15 +64,15 @@ function markOf(name,word){
  }
  return null;
 }
-// shortcodeMatches(data, query, limit): what a shortcode's query (`_` and `-` read as spaces) finds, in searchEmoji's order but with a name that is the
-// whole query first (:fire is 🔥, not "heart on fire"), as [{item, keyword, mark}]:
+// shortcodeMatches(data, query, limit): what a shortcode's query (`_` and `-` read as spaces) finds, in searchEmoji's order but with its whole-word
+// names shortest first (:fire is 🔥, not "heart on fire"; :heart is ❤️ "red heart", not "smiling face with heart-eyes"), as [{item, keyword, mark}]:
 // `keyword` the keyword that matched when the name didn't (else null), and `mark` the typed part of the name ([start, end) or null).
 export function shortcodeMatches(data,query,limit=6){
  const words=fold(String(query).replace(/[_-]+/g,' ')).split(/\s+/).filter(Boolean);
  if(!words.length)return [];
- const whole=words.join(' '),found=searchEmoji(data,whole);
- const exact=found.filter(item=>item.names.join(' ')===whole);
- return [...exact,...found.filter(item=>!exact.includes(item))].slice(0,limit).map(item=>{
+ const found=searchEmoji(data,words.join(' '));
+ const named=found.filter(item=>words.every(w=>item.names.includes(w))).sort((a,b)=>a.name.length-b.name.length);
+ return [...named,...found.slice(named.length)].slice(0,limit).map(item=>{
   const loose=words.find(w=>!item.names.some(n=>n.startsWith(w)));
   return {item,keyword:loose?item.tags.find(t=>t.startsWith(loose))??null:null,mark:markOf(item.name,words[0])};
  });

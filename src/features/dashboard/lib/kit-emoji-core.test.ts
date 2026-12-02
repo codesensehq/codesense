@@ -181,10 +181,23 @@ describe("shortcodeMatches", () => {
     expect(shortcodeMatches(data, "thumbs")[0]!.item.e).toBe("👍");
     expect(shortcodeMatches(data, "celebrat", 3)).toHaveLength(3);
   });
-  it("puts a name that is the whole query first", async () => {
+  it("puts whole-word names first, shortest first, so the plain name wins", async () => {
     const data = await loadEmoji(async () => RAW);
     expect(searchEmoji(data, "fire")[0]!.name).toBe("heart on fire");
     expect(shortcodeMatches(data, "fire")[0]!.item.e).toBe("🔥");
+    // "heart" is a whole word of a dozen names before "red heart" in CLDR order.
+    expect(searchEmoji(data, "heart")[0]!.name).toBe("smiling face with heart-eyes");
+    expect(shortcodeMatches(data, "heart")[0]!.item.e).toBe("❤️");
+    expect(shortcodeMatches(data, "cat")[0]!.item.name).toBe("cat");
+    // Prefix-only names still follow the whole-word ones.
+    expect(shortcodeMatches(data, "dog").map((m) => m.item.name)).toEqual([
+      "dog",
+      "hot dog",
+      "dog face",
+      "guide dog",
+      "service dog",
+      "bone",
+    ]);
   });
   it("marks the typed part of the name", async () => {
     const data = await loadEmoji(async () => RAW);
