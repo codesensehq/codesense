@@ -320,7 +320,7 @@ impl FakeHost {
         *self.active_team.lock().unwrap() = team.map(String::from);
     }
 
-    fn rows_in(&self, team: &str) -> Vec<InboxMessage> {
+    pub(crate) fn rows_in(&self, team: &str) -> Vec<InboxMessage> {
         inbox::inbox_list(&WeftStore::open(self.team_store(team)).unwrap()).unwrap()
     }
 
@@ -695,7 +695,7 @@ impl InboxHost for FakeHost {
     }
 }
 
-const ORG: &str = "acme";
+pub(crate) const ORG: &str = "acme";
 
 fn known(handle: &str, session: &str, name: &str, running: bool) -> KnownSession {
     KnownSession {

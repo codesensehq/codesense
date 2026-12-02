@@ -64,6 +64,12 @@ vi.mock("@/shared/tiling/layout-undo", async (actual) => {
   undo.record.mockImplementation(real.recordLayoutChange);
   return { ...real, recordLayoutChange: undo.record };
 });
+const asker = vi.hoisted(() => ({ confirmEnd: vi.fn() }));
+vi.mock("./terminal-close", async (actual) => {
+  const real = await actual<typeof import("./terminal-close")>();
+  asker.confirmEnd.mockImplementation(real.confirmEnd);
+  return { ...real, confirmEnd: asker.confirmEnd };
+});
 const status = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("@/shared/stores/status-line-store", async (actual) => ({
   ...(await actual<typeof import("@/shared/stores/status-line-store")>()),
@@ -79,10 +85,13 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
+import { act, renderHook } from "@testing-library/react";
+
 import {
   actingTabTileOf,
   closeFocusedTab,
   closeTabIn,
+  closeTabInTiles,
   commitTileLayout,
   focusedTileOf,
   focusTileToward,
@@ -101,6 +110,20 @@ import {
   takeTileTabBack,
   tryOpenKeyInTiles,
 } from "./tile-key-actions";
+import { isTileFileDirty, resetTileDirtyForTests, setTileFileDirty } from "./tile-dirty-guard";
+import { isTileFileEditing, setTileFileEditing, resetTileFileEditForTests } from "./tile-file-edit";
+import {
+  resetTileFilePanelsForTests,
+  setTileFilePanel,
+  useTileFilePanel,
+} from "./tile-file-panels";
+import { openToTheSide } from "./tile-menu-moves";
+import { isPreviewIn, resetTilePreviewsForTests, tilePreviews } from "./tile-preview";
+import {
+  resetTilePrivateOverridesForTests,
+  setTilePrivateOverride,
+  tilePrivateOverrideOf,
+} from "./tile-private-override";
 
 installTerminalLayoutHarness();
 
@@ -203,6 +226,7 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  resetTilePreviewsForTests();
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
 });
@@ -848,6 +872,61 @@ describe("content opened with the tiles on", () => {
   });
 });
 
+describe("a preview opened with the tiles on", () => {
+  const preview = (key: string) => isPreviewIn(cells(), tilePreviews(), key);
+
+  it("opens as the focused tile's preview, and the next preview replaces it there", () => {
+    seed();
+    expect(openKeyInTiles(TEAM, SPEC, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, SPEC], active: SPEC });
+    expect(preview(SPEC)).toBe(true);
+    const next = "doc:acme:default/other.md";
+    expect(openKeyInTiles(TEAM, next, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, next], active: next });
+    expect(preview(next)).toBe(true);
+    expect(tilePreviews().has(SPEC)).toBe(false);
+  });
+
+  it("replaces only the focused tile's preview", () => {
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    useTileFocus.getState().focusTile(TEAM, PLAN);
+    const next = "doc:acme:default/other.md";
+    openKeyInTiles(TEAM, next, { preview: true });
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES, SPEC]);
+    expect(tabsOf(cells(), PLAN)).toEqual({ keys: [PLAN, next], active: next });
+    expect([preview(SPEC), preview(next)]).toEqual([true, true]);
+  });
+
+  it("focuses a file already open as it is: a pinned tab stays pinned", () => {
+    seed(TREE, PLAN);
+    expect(openKeyInTiles(TEAM, NOTES, { preview: true })).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+    expect(focused()).toBe(BOARD);
+    expect(preview(NOTES)).toBe(false);
+  });
+
+  it("is pinned by an open to keep, a move to another tile and an edit", () => {
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    expect(openKeyInTiles(TEAM, SPEC)).toBe(true);
+    expect(preview(SPEC)).toBe(false);
+
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    expect(moveFocusedTabToward("right")).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain(SPEC);
+    expect(preview(SPEC)).toBe(false);
+
+    resetTilePreviewsForTests();
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    setTileFileEditing(SPEC, true);
+    expect(preview(SPEC)).toBe(false);
+    setTileFileEditing(SPEC, false);
+  });
+});
+
 describe("a file opened with the tiles on", () => {
   beforeEach(() => {
     useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
@@ -886,5 +965,212 @@ describe("a file opened with the tiles on", () => {
       applyOwnerMap({});
       useViewerStore.setState({ editingDirtyPaths: {} });
     }
+  });
+});
+
+describe("a private file opened with the tiles on", () => {
+  beforeEach(() => {
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+    resetTilePrivateOverridesForTests();
+    resetTileFileEditForTests();
+  });
+  const content = "/orgs/acme/default/content";
+  const mineRoot = "/h/users/42/scratch/orgs/acme/default/content";
+  const mine = `${mineRoot}/docs/spec.md`;
+  const SPEC_DOC = "doc:acme:default/docs/spec.md";
+
+  it("opens as the team file's tile showing the private file, when it replaces one", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    expect(tabsOf(cells(), PLAN).active).toBe(SPEC_DOC);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toEqual({
+      path: mine,
+      contentRoot: mineRoot,
+      shown: true,
+    });
+  });
+
+  it("leaves a private replacement to today's open while another window holds the team file", () => {
+    seed(TREE, PLAN);
+    const item = { kind: "tab", team: TEAM, id: `${content}/docs/spec.md` };
+    applyOwnerMap({ [canonicalItemKey(item)]: "w2" });
+    vi.mocked(windowFocusOwner).mockClear();
+    try {
+      expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(false);
+      expect(windowFocusOwner).not.toHaveBeenCalled();
+      expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+      expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+    } finally {
+      applyOwnerMap({});
+    }
+  });
+
+  it("leaves a private file with no team counterpart to today's open", () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: false })).toBe(false);
+    expect(openFileInTiles(TEAM, mine)).toBe(false);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+
+  it("shows the team's file again when the team file is opened", () => {
+    seed(TREE, PLAN);
+    openFileInTiles(TEAM, mine, { replacesTeam: true });
+    expect(openFileInTiles(TEAM, `${content}/docs/spec.md`)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(false);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys.filter((k) => k === SPEC_DOC)).toHaveLength(1);
+  });
+
+  it("keeps an editing tile on the file it edits, and only focuses it", () => {
+    seed(TREE, PLAN);
+    openFileInTiles(TEAM, mine, { replacesTeam: true });
+    setTileFileEditing(SPEC_DOC, true);
+    expect(openFileInTiles(TEAM, `${content}/docs/spec.md`)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
+  });
+
+  it("notes nothing with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(false);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+});
+
+describe("a file tab closed with the tiles on", () => {
+  beforeEach(() => {
+    useOrgStore.setState({ orgs: [{ slug: "acme", org_root: "/orgs/acme" }] as never });
+    resetTilePrivateOverridesForTests();
+    resetTileFileEditForTests();
+    resetTileFilePanelsForTests();
+    resetTileDirtyForTests();
+  });
+  const mineRoot = "/h/users/42/scratch/orgs/acme/default/content";
+  const mine = `${mineRoot}/docs/spec.md`;
+  const SPEC_DOC = "doc:acme:default/docs/spec.md";
+  const MINE = { path: mine, contentRoot: mineRoot, shown: true };
+  const panelOpen = (key: string) =>
+    renderHook(() => useTileFilePanel(key, "metadata")).result.current;
+
+  it("closes by its ✕ as ⌘W does, so ⇧⌘T reopens it where it was", async () => {
+    seed();
+    expect(closeTabInTiles(TEAM, BOARD, NOTES)).toBe(true);
+    await settle();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(client.closed.at(-1)).toMatchObject({ kind: "tab", tab: NOTES, tileKey: BOARD });
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES], active: NOTES });
+  });
+
+  it("keeps a dirty file's mark until its close lands, then drops it", async () => {
+    seed();
+    setTileFileDirty(NOTES, true);
+    asker.confirmEnd.mockResolvedValueOnce(true);
+    const off = registerBeforeClose(() => ({ closed: false, reason: "cancelled", fix: "" }));
+    try {
+      closeTabInTiles(TEAM, BOARD, NOTES);
+      await settle();
+    } finally {
+      off();
+    }
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
+    expect(isTileFileDirty(NOTES)).toBe(true);
+    asker.confirmEnd.mockResolvedValueOnce(true);
+    closeTabInTiles(TEAM, BOARD, NOTES);
+    await settle();
+    expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD]);
+    expect(isTileFileDirty(NOTES)).toBe(false);
+  });
+
+  it("forgets its private version, preview, panels and edit mode as it closes", async () => {
+    seed(TREE, PLAN);
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    act(() => setTileFilePanel(SPEC_DOC, "metadata", true));
+    setTileFileEditing(SPEC_DOC, true);
+    closeTabInTiles(TEAM, PLAN, SPEC_DOC);
+    await settle();
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+    expect(panelOpen(SPEC_DOC)).toBe(false);
+    expect(isTileFileEditing(SPEC_DOC)).toBe(false);
+
+    seed();
+    openKeyInTiles(TEAM, SPEC, { preview: true });
+    closeTabInTiles(TEAM, BOARD, SPEC);
+    await settle();
+    expect(tilePreviews().has(SPEC)).toBe(false);
+  });
+
+  it("reopens on the team's file by ⇧⌘T after closing while the private version showed", async () => {
+    seed(TREE, PLAN);
+    openFileInTiles(TEAM, mine, { replacesTeam: true });
+    expect(tilePrivateOverrideOf(SPEC_DOC)?.shown).toBe(true);
+    closeTabInTiles(TEAM, PLAN, SPEC_DOC);
+    await settle();
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), PLAN).keys).toContain(SPEC_DOC);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+
+  it("leaves a closed tile's tab that is open again elsewhere as it is on ⇧⌘T", () => {
+    seed();
+    const OLD = "doc:acme:default/old.md";
+    client.closed = [{ kind: "tile", tileKey: OLD, tabs: [OLD, NOTES], active: OLD, place: null }];
+    setTilePrivateOverride(OLD, MINE);
+    setTilePrivateOverride(NOTES, MINE);
+    focusIn(BOARD);
+    expect(reopenLastClosed()).toBe(true);
+    expect(tabsOf(cells(), OLD).keys).toEqual([OLD]);
+    expect(tilePrivateOverrideOf(OLD)).toBeNull();
+    expect(tilePrivateOverrideOf(NOTES)).toEqual(MINE);
+  });
+
+  it("starts every open of a file not yet open from a clean override", () => {
+    // Left behind by a close that forgot nothing, as a close outside the tile keys may.
+    seed(TREE, PLAN);
+    setTilePrivateOverride(SPEC_DOC, MINE);
+    expect(openKeyInTiles(TEAM, SPEC_DOC)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+
+    seed(TREE, PLAN);
+    setTilePrivateOverride(SPEC_DOC, MINE);
+    focusIn(PLAN);
+    expect(openToTheSide(TEAM, SPEC_DOC)).toBe(true);
+    expect(leafWorkspaceIds(tree())).toContain(SPEC_DOC);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
+  });
+
+  it("keeps a file's state when it comes back with unsaved edits its body still holds", () => {
+    seed(TREE, PLAN);
+    setTilePrivateOverride(SPEC_DOC, MINE);
+    setTileFileDirty(SPEC_DOC, true);
+    expect(openKeyInTiles(TEAM, SPEC_DOC)).toBe(true);
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toEqual(MINE);
+  });
+
+  it("notes no private version when every tile is full", () => {
+    seed(TREE, PLAN);
+    const full = (cell: string) => ({
+      keys: [cell, ...Array.from({ length: TABS_MAX - 1 }, (_, i) => `${cell}-${i}`)],
+      active: cell,
+    });
+    useTileCellTabs.getState().update(
+      TEAM,
+      () =>
+        new Map([
+          [BOARD, full(BOARD)],
+          [PLAN, full(PLAN)],
+        ]),
+    );
+    expect(openFileInTiles(TEAM, mine, { replacesTeam: true })).toBe(true);
+    expect(status.post).toHaveBeenCalledWith(
+      expect.objectContaining({ text: expect.stringMatching(/^Every tile is full/) }),
+    );
+    expect(tilePrivateOverrideOf(SPEC_DOC)).toBeNull();
   });
 });

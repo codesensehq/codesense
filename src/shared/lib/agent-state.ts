@@ -20,6 +20,7 @@
  * Design note: `_bmad-output/03-terminal/36-agent-state-detection/agent-state-model.md`.
  */
 
+import type { PermissionAsk } from "./permission-ask";
 import type { Phase } from "./roles";
 import { isMac } from "./shortcuts/keystroke";
 import type { TerminalAiStatus, TerminalWireStatus } from "./terminal-ai-status";
@@ -789,4 +790,153 @@ export function agentRecordDot(rec: SessionAgentRecord | undefined): TerminalAiS
   if (rec == null || rec.state === "idle") return null;
   if (endedByExit(rec) && deathDot(rec) === undefined) return null;
   return AGENT_STATE_DOT[rec.state] ?? null;
+}
+
+// ---------------------------------------------------------------------------
+// The carried permission ask
+// ---------------------------------------------------------------------------
+
+/** What ended a carried ask: the hook that cleared its approval, the person's own input to its
+ *  CLI, a card's answer here, or the session's end. */
+type AskClearedBy = ClaudeHookEvent | "input" | "here" | "exit";
+
+/** Why an open ask is answered only in its CLI: it came while another was open, with nothing
+ *  between that answered it ("replaced"), or it doesn't name the CLI session the tab is bound to
+ *  ("other-session"). Either can be a forged hook covering the real prompt. */
+export type AskHeld = "replaced" | "other-session";
+
+/**
+ * The permission ask a session's open hook approval carries, beside its record. It is kept apart
+ * from the record because the record is the host's while its activity is authoritative, and the
+ * ask comes only on the hook route: so it folds the session's Claude hooks itself, by the same
+ * rule that clears the record's approval ({@link hookClearsPermission}).
+ *
+ * Once the tab is bound to a CLI session, only that session's hooks move it: a hook that names no
+ * session or another clears nothing, and its ask opens no live card. An open ask clears on a hook
+ * only when that hook names the CLI session the ask came from, and a replaced one only on the
+ * person's input or the session's end, so a hook that bound the tab first can't clear a real ask.
+ */
+export interface CarriedAsk {
+  /** The open ask, while its approval is open (an `ask_user` over it keeps it). */
+  ask?: PermissionAsk;
+  /** Set when the open ask can't be answered from its card. */
+  held?: AskHeld;
+  /** The CLI session the open ask named; only a hook naming it clears the ask. Unset on a replaced
+   *  ask, which no hook clears. */
+  askCli?: string;
+  /** The last ask that cleared, what cleared it, and when (ms). */
+  cleared?: { ask: PermissionAsk; by: AskClearedBy; atMs: number; cli?: string };
+  /** The CLI's own session id, from the first of the tab's hooks to name one. */
+  cliSession?: string;
+  /** The bound CLI ended its turn, so it waits at its own prompt with no permission prompt. */
+  idle?: true;
+  /** The person typed into the idle CLI since, so the next hook other than an ask that names a
+   *  CLI session binds the tab afresh (a `/clear` or a resume they typed starts a new one). */
+  relearn?: true;
+}
+
+/** One input to a session's carried ask: a Claude hook (a `PermissionRequest`'s with its ask)
+ *  and the CLI session it names, the person's input to its PTY, a card's answer to the ask that
+ *  arrived at `askAt` or that answer's failed write, or the session's end. */
+export type CarriedAskInput =
+  | { kind: "hook"; event: ClaudeHookEvent; ask?: PermissionAsk; cliSession?: string }
+  | { kind: "input" }
+  | { kind: "answered"; askAt: number }
+  | { kind: "answer-failed"; askAt: number }
+  | { kind: "exit" };
+
+/** The hooks after which the CLI waits at its own prompt. */
+const TURN_ENDS: readonly ClaudeHookEvent[] = ["Stop", "StopFailure", "SessionEnd"];
+
+/** `next` with its unset keys dropped, or `prev` itself when that holds the same values. */
+function settled(prev: CarriedAsk | undefined, next: CarriedAsk): CarriedAsk | undefined {
+  const entries = Object.entries(next).filter(([, v]) => v !== undefined);
+  const same =
+    !!prev &&
+    Object.keys(prev).length === entries.length &&
+    entries.every(([k, v]) => prev[k as keyof CarriedAsk] === v);
+  if (same) return prev;
+  return entries.length ? (Object.fromEntries(entries) as CarriedAsk) : undefined;
+}
+
+/** `prev` after `input` at `atMs`; `prev` itself when nothing changes. */
+export function advanceCarriedAsk(
+  prev: CarriedAsk | undefined,
+  input: CarriedAskInput,
+  atMs: number,
+): CarriedAsk | undefined {
+  const open = prev?.ask;
+  const clear = (by: AskClearedBy): CarriedAsk => ({
+    ...prev,
+    ask: undefined,
+    held: undefined,
+    askCli: undefined,
+    cleared: open && { ask: open, by, atMs, cli: prev?.askCli },
+  });
+  switch (input.kind) {
+    case "hook": {
+      const { event } = input;
+      const isAsk = event === "PermissionRequest";
+      const named = input.cliSession || undefined;
+      const bound = prev?.cliSession;
+      const learns = !!named && named !== bound && (!bound || (!!prev?.relearn && !open && !isAsk));
+      // Whether this hook names the session the open ask came from, and so may clear it.
+      const owns = !!open && prev?.held !== "replaced" && named === prev?.askCli;
+      if (bound && !learns && named !== bound) {
+        // Not the bound CLI's hook: its ask opens no live card, and it clears only an ask its own
+        // session raised. One over an open ask holds that too, since the card can no longer vouch
+        // for what it answers.
+        if (!isAsk || !input.ask) {
+          return owns && hookClearsPermission(event) ? settled(prev, clear(event)) : prev;
+        }
+        if (open) return settled(prev, { ...prev, held: "replaced", askCli: undefined });
+        return settled(prev, { ...prev, ask: input.ask, held: "other-session", askCli: named });
+      }
+      const binding: CarriedAsk = {
+        cliSession: learns ? named : bound,
+        idle: (learns || bound) && TURN_ENDS.includes(event) ? true : undefined,
+        relearn: undefined,
+      };
+      if (isAsk && open && !owns) {
+        // An ask over one this hook may not clear holds the open one, which only the person's
+        // input or the session's end clears from then on.
+        if (!input.ask) return settled(prev, { ...prev, ...binding });
+        return settled(prev, { ...prev, ...binding, held: "replaced", askCli: undefined });
+      }
+      if (isAsk && (open || input.ask)) {
+        return settled(prev, {
+          ...prev,
+          ...binding,
+          ask: input.ask,
+          held: open && input.ask ? "replaced" : undefined,
+          askCli: !open && input.ask ? named : undefined,
+          cleared: open ? { ask: open, by: event, atMs } : prev?.cleared,
+        });
+      }
+      const next = owns && hookClearsPermission(event) ? clear(event) : { ...prev };
+      return settled(prev, { ...next, ...binding });
+    }
+    case "input":
+      if (!prev) return prev;
+      return settled(prev, {
+        ...(open ? clear("input") : prev),
+        relearn: prev.idle || prev.relearn ? true : undefined,
+      });
+    case "answered":
+      if (open?.at_ms !== input.askAt || prev?.held) return prev;
+      return settled(prev, clear("here"));
+    case "answer-failed": {
+      const answered = prev?.cleared;
+      if (open || answered?.by !== "here" || answered.ask.at_ms !== input.askAt) return prev;
+      return settled(prev, {
+        ...prev,
+        ask: answered.ask,
+        askCli: answered.cli,
+        cleared: undefined,
+      });
+    }
+    case "exit":
+      if (!open) return prev;
+      return settled(prev, clear("exit"));
+  }
 }

@@ -14,9 +14,12 @@ import { createContext, useCallback, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
 import type { DocBadge } from "@/features/dashboard/components/html-viewer";
-import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
+import { tabFaceOfKey, withPrivateOverride } from "@/features/viewer/components/tile-tab-faces";
 import { confirmEnd } from "@/features/viewer/lib/terminal-close";
-import { tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
+import { useDirtyTileFiles } from "@/features/viewer/lib/tile-dirty-guard";
+import { isPreviewIn, useTilePreviews } from "@/features/viewer/lib/tile-preview";
+import { usePrivateShownTiles } from "@/features/viewer/lib/tile-private-override";
+import { closeTabInTiles, tileKeysOn } from "@/features/viewer/lib/tile-key-actions";
 import {
   requestNewTabMenu,
   takeNewTabMenuRequest,
@@ -36,6 +39,7 @@ import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import {
   activateTab,
   closeTab,
@@ -60,9 +64,10 @@ export const DocBadgeContext = createContext<(key: string, badge: DocBadge | nul
   () => {},
 );
 
-/** The window's tabs per cell and the bar's actions on them, for the team on screen. Closing a
- *  cell's last tab leaves the cell as it is: the tree is the team view's to change, except a
- *  terminal's, whose close prunes the tile it empties (`tile-terminal-close.ts`). */
+/** The window's tabs per cell and the bar's actions on them, for the team on screen. A file's
+ *  tab closes as ⌘W does (`closeTabInTiles`): the last tab closes the tile, and ⇧⌘T reopens
+ *  it. A terminal's close prunes the tile it empties (`tile-terminal-close.ts`). Closing the
+ *  last tab of any other kind leaves the cell as it is: the tree is the team view's to change. */
 export function useCellTabs(teamKey: string | null): {
   view: TileTabsView;
   reportBadge(key: string, badge: DocBadge | null): void;
@@ -76,6 +81,9 @@ export function useCellTabs(teamKey: string | null): {
     [teamKey, update],
   );
   const [badges, setBadges] = useState(NO_BADGES);
+  const dirtyFiles = useDirtyTileFiles();
+  const privateShown = usePrivateShownTiles();
+  const previews = useTilePreviews();
   const { orgSlug = null, teamName = null } = teamKey ? parseTeamKey(teamKey) : {};
   // A shell's or an agent's label, by key, for the tabs of every cell. Each read is narrow: the
   // sessions those tabs run, then their labels, so a change to any other session, or to the
@@ -118,15 +126,20 @@ export function useCellTabs(teamKey: string | null): {
           badge: badges.get(key) ?? null,
         });
         const label = labels[key];
-        if (!label || label === face.name) return face;
+        const file = { dirty: dirtyFiles.has(key), preview: isPreviewIn(cells, previews, key) };
+        if (privateShown.has(key)) return { ...withPrivateOverride(face), ...file };
+        if (!label || label === face.name) return { ...face, ...file };
         // A renamed agent keeps its own name in the tooltip.
         const own = face.kind === "agent" ? (face.fullName ?? face.name) : null;
         return { ...face, name: label, fullName: own ? `${label} (${own})` : label };
       },
       onSelect: (cell, key) => setCells((c) => activateTab(c, cell, key)),
-      // A terminal's tab closes through the one tile close, which asks before it ends a shell.
+      // A terminal's or a file's tab closes through the one tile close, which asks before it
+      // ends a shell or drops unsaved edits; a file's goes as ⌘W does, so ⇧⌘T reopens it.
       onClose: (cell, key) => {
-        if (teamKey && isTerminalTileKey(key)) {
+        const file = tileKindOf(key) === "file";
+        if (teamKey && file && closeTabInTiles(teamKey, cell, key)) return;
+        if (teamKey && (isTerminalTileKey(key) || file)) {
           closeTileTab(teamKey, cell, key, { ask: confirmEnd }).catch((e) =>
             logger.warn("tiles", `closing a tile tab failed: ${getErrorMessage(e)}`),
           );
@@ -160,7 +173,19 @@ export function useCellTabs(teamKey: string | null): {
         });
       },
     }),
-    [cells, setCells, badges, labels, orgSlug, teamName, teamKey, onNewTabRequest],
+    [
+      cells,
+      setCells,
+      badges,
+      dirtyFiles,
+      privateShown,
+      previews,
+      labels,
+      orgSlug,
+      teamName,
+      teamKey,
+      onNewTabRequest,
+    ],
   );
   return { view, reportBadge };
 }

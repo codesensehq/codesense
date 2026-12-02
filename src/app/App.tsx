@@ -262,14 +262,15 @@ function App() {
   // SW-DX-17d: push the user-owned background-agent limit to Rust (applies live).
   useBackgroundAgentLimit();
 
-  // SW-WA-E11 (AC-1/AC-2): fire a native OS notification when a needs-you (YOU-OWE)
-  // item arrives while the app window is not focused — quiet while focused. Passive:
-  // reuses the board's attention read; no polling, deduped one-per-arrival.
+  // A native OS notification when an agent's needs-you message to the person arrives
+  // while the app window is not focused — quiet while focused. Re-reads the inbox on
+  // each inbox change; no polling, deduped one-per-arrival, marks nothing read.
   useNeedsYouNotifications();
 
   // The dock badge counts terminal tabs that need you (a permission prompt, a
-  // question, a crash); in the background each new one also raises an OS
-  // notification, and returning to the app lands on that tab.
+  // question, a crash); in the background an Ask, or a permission prompt in a
+  // session the person opened, also raises an OS notification, and returning to
+  // the app lands on that tab.
   useAttentionAlerts();
 
   // SW-AU-34 (AC-5): push the quit-on-close preference to Rust so the window-close

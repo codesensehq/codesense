@@ -64,12 +64,19 @@ import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 
 import { registerPinEdge, resetPinEdgeForTests } from "./pin-edge-slot";
-import { readTileKeysFlag, resetTileKeysForTests, tileNameOf } from "./tile-key-actions";
+import {
+  openKeyInTiles,
+  readTileKeysFlag,
+  resetTileKeysForTests,
+  tileNameOf,
+  undoTileLayout,
+} from "./tile-key-actions";
 import { resetMoveHintForTests } from "./tile-move-hint";
 import {
   moveRowsOf,
   moveTileTab,
   moveWholeTile,
+  openToTheSide,
   pinKeyOf,
   pinTileToEdge,
   splitTileTab,
@@ -385,5 +392,62 @@ describe("the Pinned edge row", () => {
     expect(client.saveLayout).not.toHaveBeenCalled();
     expect(undo.record).not.toHaveBeenCalled();
     expect(status.post).not.toHaveBeenCalled();
+  });
+});
+
+describe("Open to the side", () => {
+  const FRESH = "doc:acme:default/team-handbook.md";
+
+  it("puts a file not yet open in a new tile right of the focused one, focused", () => {
+    seed();
+    expect(openToTheSide(TEAM, FRESH)).toBe(true);
+    expect(leaves()).toEqual(["w1", BOARD, FRESH, PLAN]);
+    expect(tabsOf(cells(), BOARD).keys).not.toContain(FRESH);
+    expect(focused()).toBe(FRESH);
+    expect(lastCause()).toEqual({ gesture: "docTile.openSide" });
+  });
+
+  it("is one layout undo step: one undo takes the new tile and its file away", () => {
+    seed();
+    const before = tree();
+    const tabsBefore = tabsOf(cells(), BOARD);
+    expect(openToTheSide(TEAM, FRESH)).toBe(true);
+    expect(undo.record).toHaveBeenCalledTimes(1);
+    expect(undoTileLayout(TEAM)).toBe(true);
+    expect(tree()).toEqual(before);
+    expect(tabsOf(cells(), BOARD)).toEqual(tabsBefore);
+  });
+
+  it("focuses a file already open where it is, adding no tile and recording nothing", () => {
+    seed();
+    const before = tree();
+    expect(openToTheSide(TEAM, NOTES)).toBe(true);
+    expect(tree()).toBe(before);
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [BOARD, NOTES, AGENT, SHELL], active: NOTES });
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("is refused with the flag off", async () => {
+    seed();
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    expect(openToTheSide(TEAM, FRESH)).toBe(false);
+  });
+});
+
+describe("opening a file already open", () => {
+  it("focuses its tab in the tile that holds it and opens no second copy", () => {
+    seed();
+    useTileFocus.getState().focusTile(TEAM, PLAN);
+    const before = tree();
+    expect(openKeyInTiles(TEAM, AGENT)).toBe(true);
+    expect(tree()).toBe(before);
+    expect(tabsOf(cells(), BOARD).active).toBe(AGENT);
+    expect(tabsOf(cells(), PLAN).keys).toEqual([PLAN]);
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).not.toHaveBeenCalled();
   });
 });

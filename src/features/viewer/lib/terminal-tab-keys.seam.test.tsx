@@ -50,6 +50,8 @@ import {
 } from "@/test/terminal-layout-harness";
 import { resetTestTerminalHost } from "@/test/terminal-layout-source-mock";
 import { restorePlatform, setPlatform } from "@/test/platform";
+import { toast } from "sonner";
+import { startAttentionAlerts } from "./attention-alerts-controller";
 
 /**
  * The terminal tab keys, end to end through the real pieces: a keydown in the
@@ -62,12 +64,6 @@ import { restorePlatform, setPlatform } from "@/test/platform";
  */
 
 const backend = vi.hoisted(() => ({ running: new Map<string, string>() }));
-const pending = vi.hoisted(() => ({ session: null as string | null }));
-vi.mock("./attention-alerts-controller", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("./attention-alerts-controller")>()),
-  // The session the Jump pill offers (the controller itself is tested on its own).
-  getPendingAttentionTarget: () => pending.session,
-}));
 
 vi.mock("@/tauri/commands", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/tauri/commands")>()),
@@ -262,7 +258,6 @@ beforeEach(() => {
   resetManagedSessionStoreForTests();
   useAgentStateStore.setState({ bySession: {}, exitBySession: {}, stateSince: {}, seenAt: {} });
   useWeftJumpStore.setState({ jumpToNextNeedsYou: null });
-  pending.session = null;
   seed();
 });
 
@@ -979,26 +974,39 @@ describe("⌘⇧J — the one jump to what needs you", () => {
     expect(s().layoutMode).not.toBe("viewer");
   });
 
-  it("starts with the session the Jump pill is offering, ahead of the list's order", async () => {
-    useViewerStore.setState({
-      aiStatusBySession: { t2: "needs-permission", t3: "needs-permission" },
-    });
-    since({ t2: 1, t3: 2 });
-    pending.session = "t3";
-    render(<TerminalArea />);
-    terminal("t1").focus();
-    pressJump();
-    await waitFor(() => expect(activeIn(WS)).toBe("t3"));
-  });
-
-  it("ignores an offered session that no longer needs you", async () => {
-    useViewerStore.setState({ aiStatusBySession: { t2: "needs-permission" } });
-    pending.session = "t3";
-    render(<TerminalArea />);
-    terminal("t1").focus();
-    pressJump();
-    await waitFor(() => expect(activeIn(WS)).toBe("t2"));
-  });
+  it.each([
+    ["⌘⇧J", () => pressJump()],
+    [
+      "Jump to Next Needs-You",
+      () => act(() => SHORTCUT_ACTIONS.find((a) => a.id === "weft.jump-to-next-needs-you")!.run()),
+    ],
+  ] as const)(
+    "%s lands on a permission prompt with the real attention controller running, and no pill shows",
+    async (_label, jump) => {
+      const notify = vi.fn(async () => true);
+      const stop = startAttentionAlerts({
+        os: {
+          notify,
+          setBadgeCount: () => {},
+          subscribeFocus: (cb) => {
+            cb(true);
+            return () => {};
+          },
+          bringWindowForward: async () => {},
+        },
+      });
+      onTestFinished(stop);
+      render(<TerminalArea />);
+      terminal("t1").focus();
+      act(() => useViewerStore.getState().setSessionAiStatus("t3", "needs-permission"));
+      await settle();
+      jump();
+      await waitFor(() => expect(activeIn(WS)).toBe("t3"));
+      expect(toast).not.toHaveBeenCalled();
+      expect(screen.queryByRole("button", { name: "Jump" })).toBeNull();
+      expect(notify).not.toHaveBeenCalled();
+    },
+  );
 
   it("does nothing when nothing needs you", async () => {
     render(<TerminalArea />);

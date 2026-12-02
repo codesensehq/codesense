@@ -6,13 +6,38 @@ use std::time::Duration;
 
 // Exercise the real keeper, ingress peer verification and captured PTY child handle.
 // The sink barrier lets the CLI's detached recovery race with loss handling predictably.
+/// How long a fixture step is waited for: long past any start a loaded machine delays,
+/// and under nextest's 300 s slow-timeout (`.config/nextest.toml`), so a stuck step fails
+/// naming itself rather than as a bare timeout.
+const LOSS_BACKSTOP: Duration = Duration::from_secs(120);
+
+/// Waits until `ready`, which reports the fixture step `what` in `home`.
 #[track_caller]
-fn loss_until(mut ready: impl FnMut() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
+fn loss_until(home: &std::path::Path, what: &str, mut ready: impl FnMut() -> bool) {
+    let backstop = Instant::now() + LOSS_BACKSTOP;
     while !ready() {
-        assert!(Instant::now() < deadline, "engine-loss fixture stalled");
+        assert!(
+            Instant::now() < backstop,
+            "engine-loss fixture: {what} not seen within {LOSS_BACKSTOP:?}; order so far: {:?}",
+            std::fs::read_to_string(home.join("order")).unwrap_or_default()
+        );
         std::thread::sleep(Duration::from_millis(10));
     }
+}
+
+/// Waits until the CLI fixture in `home` is ready, failing at once if `cli` has ended first.
+#[track_caller]
+fn wait_cli_ready(home: &std::path::Path, cli: &crate::runner::PtySession) {
+    let ready = || home.join("cli-ready").exists();
+    loss_until(home, "cli-ready", || {
+        let ended = !ready() && !cli.is_alive();
+        // It may have become ready just before it ended.
+        assert!(
+            !ended || ready(),
+            "engine-loss fixture ended before it was ready"
+        );
+        ready()
+    });
 }
 
 fn loss_order(home: &std::path::Path, step: &str) {
@@ -39,7 +64,9 @@ impl crate::domain::TerminalEventSink for LossSink {
                 if snapshot.exit.is_none() {
                     assert!(!snapshot.observed);
                     loss_order(&self.0, "readiness-cleared");
-                    loss_until(|| self.0.join("replacement-ready").exists());
+                    loss_until(&self.0, "replacement-ready", || {
+                        self.0.join("replacement-ready").exists()
+                    });
                 } else {
                     assert!(super::super::end_reason(&snapshot)
                         .unwrap()
@@ -63,7 +90,7 @@ fn loss_sweep(home: &std::path::Path) {
     );
     loss_order(home, "cli-ended");
     if !home.join("delay-publication").exists() {
-        loss_until(|| home.join("allow-sweep").exists());
+        loss_until(home, "allow-sweep", || home.join("allow-sweep").exists());
     }
     crate::agent_cli::adapter(AgentCli::Hermes).teardown_home(home, true);
     loss_order(home, "replacement-swept");
@@ -76,6 +103,23 @@ impl Drop for LossCleanup<'_> {
         self.0.child().wait();
         crate::agent_cli::adapter(AgentCli::Hermes).teardown_home(self.1, false);
     }
+}
+
+#[test]
+#[should_panic(expected = "engine-loss fixture ended before it was ready")]
+fn waiting_for_cli_ready_fails_at_once_when_the_cli_has_ended() {
+    use crate::runner::{LocalPtyRunner, PtyRunner, PtySpec};
+    let mut command = portable_pty::CommandBuilder::new("/bin/sh");
+    command.args(["-c", "exit 0"]);
+    let pty = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(LocalPtyRunner.spawn(PtySpec {
+            command,
+            size: portable_pty::PtySize::default(),
+        }))
+        .unwrap();
+    let home = tempfile::tempdir().unwrap();
+    wait_cli_ready(home.path(), &pty);
 }
 
 #[test]
@@ -190,10 +234,10 @@ while True: time.sleep(.05)
         let incarnation = owner.register("loss", pty.pid()).unwrap();
         let cleanup = LossCleanup(&pty, home.path());
         owner.attach_child("loss", &incarnation, pty.child());
-        loss_until(|| home.path().join("cli-ready").exists());
+        wait_cli_ready(home.path(), &pty);
         assert!(owner.snapshot("loss").unwrap().observed);
         std::fs::write(home.path().join("stop-engine"), []).unwrap();
-        loss_until(|| {
+        loss_until(home.path(), "cli-ended", || {
             home.path().join("order").exists()
                 && std::fs::read_to_string(home.path().join("order"))
                     .unwrap()
@@ -219,7 +263,7 @@ while True: time.sleep(.05)
             .unwrap()
             .contains("visible-end-cause"));
         std::fs::write(home.path().join("allow-sweep"), []).unwrap();
-        loss_until(|| {
+        loss_until(home.path(), "visible-end-cause", || {
             std::fs::read_to_string(home.path().join("order"))
                 .unwrap()
                 .contains("visible-end-cause")
