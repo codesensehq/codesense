@@ -93,18 +93,28 @@ fn is_sep(c: char) -> bool {
 /// (`src/shared/windows/team-rekey.ts`) and `fixtures/team-rekey.json` define it: an id that
 /// starts with `agent:old/` or `doc:old/` gets `new` there; otherwise the first `{sep}old{sep}`
 /// followed by a team folder and then a separator or the end becomes `{sep}new{sep}`, the
-/// separators kept as they were. Anything else comes back unchanged.
+/// separators kept as they were. A tile id that names its org first, `agent:<org>:old/` or
+/// `doc:<org>:old/`, gets `new` for its team segment too. Anything else comes back unchanged.
 pub fn rewrite_team_segment(id: &str, old_name: &str, new_name: &str) -> String {
     if str::is_empty(old_name) {
         return str::to_owned(id);
     }
     for prefix in TILE_PREFIXES {
-        let tail = Option::and_then(str::strip_prefix(id, prefix), |rest| {
-            str::strip_prefix(rest, old_name)
-        });
-        if let Some(tail) = tail {
+        let Some(rest) = str::strip_prefix(id, prefix) else {
+            continue;
+        };
+        if let Some(tail) = str::strip_prefix(rest, old_name) {
             if str::starts_with(tail, '/') {
                 return format!("{prefix}{new_name}{tail}");
+            }
+        }
+        // `<org>:<team>/`: the org never holds `:`.
+        if let Some((org, after)) = str::split_once(rest, ':') {
+            let tail = Option::filter(str::strip_prefix(after, old_name), |t| {
+                str::starts_with(t, '/')
+            });
+            if let (false, Some(tail)) = (str::is_empty(org), tail) {
+                return format!("{prefix}{org}:{new_name}{tail}");
             }
         }
     }
