@@ -108,8 +108,8 @@ import { getActivePaneType, isRowPopupFocused, type PaneType } from "@/shared/li
 import { readFile, type ContextFile } from "@/tauri/commands";
 import { writePipelineStatus } from "@/shared/lib/pipeline-status-writer";
 import { fileContentCache } from "@/shared/lib/file-content-cache";
+import { BOOTSTRAP_DEADLINE_MS } from "@/shared/hooks/use-loading-deadline";
 import {
-  CONTENT_SCAN_TIMEOUT_MS,
   fileListErrorMessage,
   isNotIndexedError,
   requestContentFileIndex,
@@ -811,7 +811,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
       cancelled = true;
       setQuickOpenLoading(false);
       setQuickOpenError("Loading team files timed out. Close and reopen to retry.");
-    }, CONTENT_SCAN_TIMEOUT_MS);
+    }, BOOTSTRAP_DEADLINE_MS);
     const attempt = () => {
       requestContentFileIndex(quickOpenRoot)
         .then((files) => {

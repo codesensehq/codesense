@@ -4,7 +4,14 @@ import { listenScoped } from "@/shared/windows/listen-scoped";
 import { scanPipelineTree, listContextFiles, type ContextFile } from "@/tauri/commands";
 import { CONTEXT_INDEX_CHANGED_EVENT, type ContextIndexChangedPayload } from "@/tauri/events";
 
+/** How long a scan without a partial channel has: Rust's `Deadline` budget. */
 export const CONTENT_SCAN_TIMEOUT_MS = 10_000;
+/**
+ * How long a streaming scan's waiter goes without a partial before it is
+ * stalled. Rust sends one at least every `MAX_PARTIAL_INTERVAL_MS` (10 s,
+ * `pipeline_scanner/partial.rs`), which must stay below this.
+ */
+export const SCAN_STALL_MS = 15_000;
 
 type Read = () => Promise<unknown>;
 interface Request {

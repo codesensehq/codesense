@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { CONTENT_SCAN_TIMEOUT_MS, requestContentScan } from "./pipeline-graph/content-scan-queue";
+import { BOOTSTRAP_DEADLINE_MS } from "@/shared/hooks/use-loading-deadline";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { resolveContentSource } from "@/shared/lib/resolve-content-source";
@@ -32,7 +33,7 @@ export async function scanTeamPipelineTree(teamKey: string): Promise<DerivedPipe
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("Loading team preferences timed out")),
-          CONTENT_SCAN_TIMEOUT_MS,
+          BOOTSTRAP_DEADLINE_MS,
         );
       }),
     ]);
