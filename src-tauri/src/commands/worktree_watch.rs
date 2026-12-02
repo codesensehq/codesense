@@ -21,6 +21,16 @@ pub(crate) fn note_worktree_opened(cwd: &Path) -> PathBuf {
     key
 }
 
+/// Whether a watch event follows a move of the worktree's `HEAD` or `index` since the last event
+/// (a `git switch`, a commit, a stage), so the roster's branch may be stale. `last` keeps the
+/// stamp seen; the comparison is two `stat`s and runs only on events the watch delivers.
+pub(crate) fn roster_moved(worktree: &Path, last: &mut Option<u64>) -> bool {
+    let now = super::worktree_probe::facts_stamp(worktree);
+    let moved = now.is_some() && now != *last;
+    *last = now;
+    moved
+}
+
 /// AC-1/AC-2/AC-6 — attach a lazy `notify` watcher rooted at the workspace's
 /// worktree `cwd`; relevant changes emit `worktree-file-change { wsId,
 /// changedPath }`. Returns the attach **token** the caller passes back to
@@ -50,10 +60,15 @@ pub async fn lazy_attach_worktree_watch(
         // The listing keys its cache by the worktree's top level, resolved; an inset can be
         // opened on a subfolder, so resolve the top level once here.
         let facts_key = note_worktree_opened(&cwd_path);
+        let mut stamp = super::worktree_probe::facts_stamp(&facts_key);
         let emit = move |change: WorktreeFileChange| {
             // The watch already drops .git, node_modules, target and dist paths before this
             // point, so a build's churn never reaches here.
             super::worktree_probe::invalidate_worktree(&facts_key);
+            // A branch moved here: the roster reloads as it does for an added or removed worktree.
+            if roster_moved(&facts_key, &mut stamp) {
+                super::worktree::emit_worktree_changed(&app_for_emit);
+            }
             if let Err(e) = app_for_emit.emit("worktree-file-change", change) {
                 warn!(target: "worktree_watch", "worktree-file-change emit failed: {e}");
             }
@@ -135,7 +150,7 @@ mod tests {
     fn a_branch_switch_seen_by_the_watch_nudges_the_roster_once() {
         let dir = tempdir().unwrap();
         let worktree = clone_with_linked_worktree(dir.path());
-        let mut last = roster_stamp(&worktree);
+        let mut last = crate::commands::worktree_probe::facts_stamp(&worktree);
         assert!(
             last.is_some(),
             "a linked worktree has a HEAD and index stamp"

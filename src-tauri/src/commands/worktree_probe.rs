@@ -385,7 +385,7 @@ fn gitdir_of(worktree: &Path) -> Option<PathBuf> {
 }
 
 /// What changes when a worktree's branch, dirty flag or index does.
-fn facts_stamp(worktree: &Path) -> Option<u64> {
+pub(crate) fn facts_stamp(worktree: &Path) -> Option<u64> {
     let gitdir = gitdir_of(worktree)?;
     Some(hash_of(&[
         file_stamp(&gitdir.join("HEAD")),
