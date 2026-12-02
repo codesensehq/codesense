@@ -802,20 +802,20 @@ pub fn on_monitors_changed(
         if !visible || minimized || fullscreen {
             continue;
         }
-        let label = String::clone(&window.label);
+        let label = Clone::clone(&window.label);
         // The before order: the OS moved the window, and the hook saved it as the person's,
         // before the list changed. Its old home's monitor is gone or matches by name only.
         let reverted = window.previous_home.as_ref().and_then(|(previous, at)| {
             let held = previous_home_held(*at, now);
             let gone = held && place(Some(previous), Anchor::MainDefault, monitors, space).rescued;
-            gone.then(|| Placement::clone(previous))
+            gone.then(|| Clone::clone(previous))
         });
         if let Some(previous) = &reverted {
             Vec::push(
                 &mut changes,
                 PlacementChange::RevertHome {
-                    label: String::clone(&label),
-                    placement: Placement::clone(previous),
+                    label: Clone::clone(&label),
+                    placement: Clone::clone(previous),
                 },
             );
         }
@@ -901,7 +901,7 @@ pub fn apply_tracked(
     MonitorHost::apply(host, label, placed);
     let mut locked = WindowRegistry::locked(registry);
     if let (true, Some(home)) = (placed.record, &placed.home) {
-        Locked::set_placement(&mut locked, label, Placement::clone(home));
+        Locked::set_placement(&mut locked, label, Clone::clone(home));
     }
     // A window with no home is not tracked: the person's first move gives it one.
     let rescued_on = (placed.rescued && placed.home.is_some())

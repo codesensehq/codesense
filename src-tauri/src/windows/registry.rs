@@ -990,7 +990,7 @@ impl Locked<'_> {
             entry.previous_home = None;
         }
         Some(StepWindow {
-            label: String::clone(&entry.label),
+            label: Clone::clone(&entry.label),
             home: Option::clone(&entry.placement),
             rescued_on: Option::clone(&entry.rescued_on),
             previous_home: Option::clone(&entry.previous_home),
