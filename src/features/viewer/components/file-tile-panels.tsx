@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: MIT
+/**
+ * A file tile's panels around its body, opened from its tab's ⋯ or by ⌘F: find docked under the
+ * tile's bar while the tile isn't editing (the editor has its own find), counting "‹i› of ‹n› in
+ * ‹file›" in this body alone; the Metadata band above the body while Metadata is on and the tile
+ * isn't editing (raw edit is the one frontmatter writer, as in the viewer); and the "Relate a
+ * file…" picker. A click anywhere in the tile outside a frame focuses its panels, which focuses
+ * the tile (`tile-focus-feed.ts`), as a click in the viewer focuses its content. The body keeps its place in the tree as a
+ * panel opens or closes, so it never remounts. A file tile never holds a read-only layered doc,
+ * so the band opens writable.
+ */
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { relateDoc } from "@/features/dashboard/lib/relate-doc";
+import { collectRelateCandidates } from "@/features/dashboard/lib/relate-candidates";
+import { useTeamPipelineRepoPath } from "@/shared/hooks/use-team-pipeline-repo-path";
+import { basename } from "@/shared/lib/path";
+import { parseTeamKey } from "@/shared/lib/team-key";
+import { useOrgStore } from "@/shared/stores/org-store";
+import { listSourceReposForTeam, type SourceRepoOption } from "@/tauri/commands";
+
+import type { TileDocFile } from "../lib/tile-doc-file";
+import { useTileFileEditing } from "../lib/tile-file-edit";
+import { setTileFilePanel, useTileFilePanel } from "../lib/tile-file-panels";
+import { FindBar } from "./find-bar";
+import { MetadataBand } from "./metadata-band";
+import { QuickOpenDialog } from "./quick-open-dialog";
+import { useTileDocRelations } from "./use-tile-doc-relations";
+
+interface Props {
+  tileKey: string;
+  file: TileDocFile;
+  children: ReactNode;
+}
+
+export function FileTilePanels({ tileKey, file, children }: Props) {
+  const metadataOpen = useTileFilePanel(tileKey, "metadata");
+  const findOpen = useTileFilePanel(tileKey, "find");
+  const editing = useTileFileEditing(tileKey);
+  const panelsRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  // Edit closes find: the editor has its own, and find's marks never land in it.
+  useEffect(() => {
+    if (editing) setTileFilePanel(tileKey, "find", false);
+  }, [editing, tileKey]);
+  return (
+    <div
+      ref={panelsRef}
+      tabIndex={-1}
+      data-file-tile-panels=""
+      className="flex h-full min-h-0 flex-col outline-none"
+    >
+      <FindBar
+        visible={findOpen && !editing}
+        onClose={() => {
+          setTileFilePanel(tileKey, "find", false);
+          panelsRef.current?.focus({ preventScroll: true });
+        }}
+        containerRef={bodyRef}
+        containerKey={file.filePath}
+        scopeName={basename(file.filePath)}
+      />
+      {metadataOpen && !editing && <TileMetadataBand tileKey={tileKey} file={file} />}
+      <div ref={bodyRef} className="relative min-h-0 flex-1">
+        {children}
+      </div>
+      <TileRelatePicker tileKey={tileKey} file={file} />
+    </div>
+  );
+}
+
+function TileMetadataBand({ tileKey, file }: { tileKey: string; file: TileDocFile }) {
+  const { orgSlug, teamName } = parseTeamKey(file.teamKey);
+  const org = useOrgStore((s) => s.orgs.find((o) => o.slug === orgSlug));
+  const orgRoot = org?.org_root ?? "";
+  const knownTeams = useMemo(() => (org?.teams ?? []).map((t) => t.name), [org]);
+  const repoPath = useTeamPipelineRepoPath(null, file.teamKey);
+  const regionId = useId();
+  const [sourceRepoOptions, setSourceRepoOptions] = useState<SourceRepoOption[]>([]);
+  useEffect(() => {
+    if (!orgRoot || !orgSlug || !teamName) return;
+    let live = true;
+    void listSourceReposForTeam(orgRoot, orgSlug, teamName)
+      .then((repos) => live && setSourceRepoOptions(repos))
+      .catch(() => live && setSourceRepoOptions([]));
+    return () => {
+      live = false;
+    };
+  }, [orgRoot, orgSlug, teamName]);
+  return (
+    <MetadataBand
+      filePath={file.filePath}
+      repoPath={repoPath}
+      orgRoot={orgRoot || undefined}
+      orgSlug={orgSlug || undefined}
+      team={teamName || undefined}
+      sourceRepoOptions={sourceRepoOptions}
+      knownTeams={knownTeams}
+      readOnly={false}
+      onClose={() => setTileFilePanel(tileKey, "metadata", false)}
+      regionId={regionId}
+    />
+  );
+}
+
+function TileRelatePicker({ tileKey, file }: { tileKey: string; file: TileDocFile }) {
+  const open = useTileFilePanel(tileKey, "relate");
+  if (!open) return null;
+  return <OpenRelatePicker tileKey={tileKey} file={file} />;
+}
+
+/** The picker's candidates: every file of the team's tree but this one and the ones it relates. */
+function OpenRelatePicker({ tileKey, file }: { tileKey: string; file: TileDocFile }) {
+  const { tree, relations } = useTileDocRelations(file);
+  const items = useMemo(() => {
+    const exclude = new Set([file.filePath, ...relations.supportingDocs.map((d) => d.filePath)]);
+    return collectRelateCandidates(tree, exclude).map((f) => ({
+      id: f.filePath,
+      label: f.fileName,
+      sublabel: f.filePath,
+    }));
+  }, [tree, relations.supportingDocs, file.filePath]);
+  return (
+    <QuickOpenDialog
+      open
+      onClose={() => setTileFilePanel(tileKey, "relate", false)}
+      onSelect={(docPath) => void relateDoc(file.filePath, docPath)}
+      placeholder="Relate a file…"
+      emptyLabel="No files to relate"
+      items={items}
+    />
+  );
+}

@@ -4,12 +4,14 @@
  * shell in a new tile right of it; with the flag off or focus on a workspace's own terminals it is
  * today's split, the CLI workspace grid's, unchanged. F2 on a shell's or an agent's tile tab edits
  * its name in place, and today's rename otherwise. ⌥⇧⌘N opens the focused tile's + New tab menu.
+ * ⌘T over a focused agent tile opens a new shell tab in it, and today's new terminal tab otherwise.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const tile = vi.hoisted(() => ({ on: false, splits: false, renames: false }));
+const tile = vi.hoisted(() => ({ on: false, splits: false, renames: false, agent: false }));
 const shell = vi.hoisted(() => ({
   splitFocusedTileWithShell: vi.fn(() => tile.on && tile.splits),
+  newShellInFocusedAgentTile: vi.fn(() => tile.on && tile.agent),
 }));
 vi.mock("@/features/viewer/lib/tile-new-shell", () => shell);
 const rename = vi.hoisted(() => ({ renameFocusedTileTab: vi.fn(() => tile.on && tile.renames) }));
@@ -24,12 +26,14 @@ vi.mock("@/features/viewer/lib/tile-new-tab-request", async (actual) => ({
 }));
 
 const today = vi.hoisted(() => ({
+  newTerminalTab: vi.fn(),
   splitTerminal: vi.fn(() => true),
   isFocusInOtherEditor: vi.fn(() => false),
   renameFocusedTab: vi.fn(),
 }));
 vi.mock("@/features/viewer/lib/terminal-tab-keys", async (actual) => ({
   ...(await actual<typeof import("@/features/viewer/lib/terminal-tab-keys")>()),
+  newTerminalTab: today.newTerminalTab,
   splitTerminal: today.splitTerminal,
   isFocusInOtherEditor: today.isFocusInOtherEditor,
   renameFocusedTab: today.renameFocusedTab,
@@ -43,6 +47,8 @@ vi.mock("@/shared/hooks/use-active-workspace-context", async (actual) => ({
     repoPath: null,
   }),
 }));
+const side = vi.hoisted(() => ({ openNavFileToTheSide: vi.fn(() => true) }));
+vi.mock("@/features/viewer/lib/nav-open-to-the-side", () => side);
 const cue = vi.hoisted(() => ({ flashBlockedNavForWorkspace: vi.fn() }));
 vi.mock("@/features/viewer/lib/blocked-nav-cue", () => cue);
 
@@ -60,6 +66,27 @@ beforeEach(() => {
   tile.on = false;
   tile.splits = false;
   tile.renames = false;
+  tile.agent = false;
+});
+
+describe("⌘T", () => {
+  it("with tiles on and an agent tile focused, opens a shell tab in that tile and not a workspace tab", () => {
+    tile.on = true;
+    tile.agent = true;
+    action("viewer.new-terminal-tab").run();
+    expect(shell.newShellInFocusedAgentTile).toHaveBeenCalledWith("acme:default");
+    expect(today.newTerminalTab).not.toHaveBeenCalled();
+  });
+
+  it("with tiles on and no agent tile focused, or the flag off, opens today's new terminal tab", () => {
+    tile.on = true;
+    action("viewer.new-terminal-tab").run();
+    tile.on = false;
+    tile.agent = true;
+    action("viewer.new-terminal-tab").run();
+    expect(today.newTerminalTab).toHaveBeenCalledTimes(2);
+    expect(today.newTerminalTab).toHaveBeenLastCalledWith("acme:default", "w1");
+  });
 });
 
 describe("⌘D", () => {
@@ -141,6 +168,29 @@ describe("⌥⇧⌘N", () => {
     today.isFocusInOtherEditor.mockReturnValueOnce(true);
     action(ID).run();
     expect(newTab.openFocusedTileNewTab).not.toHaveBeenCalled();
+  });
+});
+
+describe("⌥⌘\\", () => {
+  const ID = "viewer.open-to-the-side";
+  const CHORD = "CmdOrCtrl+Alt+\\";
+
+  it("is Open to the Side on ⌥⌘\\, tiles on only, conflict-free and apart from ⌘\\", () => {
+    const open = action(ID);
+    expect(open.label).toBe("Open to the Side");
+    expect(open.menuPath).toEqual(["File", "Open to the Side"]);
+    expect(open.defaultKeystroke).toBe(CHORD);
+    expect(open.macCmdOnly).toBe(true);
+    expect(open.available).toBeDefined();
+    // Main window only: no satellite runner, so a satellite hands it to main.
+    expect(open.satellite).toBeUndefined();
+    expect(isReservedKeystroke(CHORD)).toBeNull();
+    expect(findConflict(CHORD, {}, ID)).toBeNull();
+  });
+
+  it("opens the nav's selected file to the side, in the active team", () => {
+    action(ID).run();
+    expect(side.openNavFileToTheSide).toHaveBeenCalledWith("acme:default");
   });
 });
 

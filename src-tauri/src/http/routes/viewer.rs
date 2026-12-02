@@ -2847,7 +2847,14 @@ mod frame_security_tests {
                     "self.addEventListener('install',()=>self.skipWaiting());self.addEventListener('message',e=>{fetch(e.data).then(r=>r.text()).catch(()=> 'blocked').then(t=>e.ports[0].postMessage(t))})"
                 ) }))
                 .route("/health", get(|| async { "ok" }))
-                .route("/api/v1/terminal/status", axum::routing::post(|| async { "ack" }))
+                .route("/api/v1/terminal/status", axum::routing::post(|| async { "ack" }).layer(
+                    middleware::from_fn(super::super::terminal::refuse_frame_callers),
+                ))
+                .route(
+                    codesense_host_proto::hook::REPLY_CHECK_PATH,
+                    axum::routing::post(|| async { "ack" })
+                        .layer(middleware::from_fn(super::super::terminal::refuse_frame_callers)),
+                )
                 .route(
                     "/worker.js",
                     get(|| async {

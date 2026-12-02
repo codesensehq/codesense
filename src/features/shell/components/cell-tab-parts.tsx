@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * The parts of a tile's tab bar each kind adds beyond its tab: a diff's worktree picker, ‹ › and
- * ⋯ items, an agent's Chat | CLI switch and ⋯ items, and an HTML file's source. The window's cell
+ * ⋯ items, an agent's Chat | CLI switch and ⋯ items, a markdown file's Edit (Unsaved and Done
+ * while it edits), a file's ⋯ items, and an HTML file's source. The window's cell
  * tabs hand them to the bar by key. In an XS tile a diff's ‹ › fold into its ⋯, first; the picker
  * keeps its place. A tile's + New tab menu comes from here too.
  */
@@ -9,6 +10,8 @@ import type { ReactNode } from "react";
 
 import { AgentTileMenu, AgentTileSwitch } from "@/features/viewer/components/agent-tile-parts";
 import { diffNavigatorOf } from "@/features/viewer/components/diff-tile-body";
+import { FileTabControls } from "@/features/viewer/components/file-tab-controls";
+import { FileTabMenu } from "@/features/viewer/components/file-tab-menu";
 import {
   diffKeyOfRow,
   DiffNavControls,
@@ -73,6 +76,8 @@ export function controlsOfTab(key: string, replace: (to: string) => void): React
       return <DiffTabControls tileKey={key} onPick={replace} />;
     case "agent":
       return <AgentTileSwitch tileKey={key} />;
+    case "file":
+      return <FileTabControls tileKey={key} />;
     default:
       return undefined;
   }
@@ -86,13 +91,15 @@ export function identityOfTab(key: string): ReactNode {
 }
 
 /** A tab's ⋯ and right-click items: a diff's, for its worktree; an agent's, in `teamKey`'s
- *  tiles. */
+ *  tiles; a file's. */
 export function menuOfTab(key: string, teamKey: string): ReactNode {
   switch (tileRefOfKey(key)?.kind) {
     case "diff":
       return <DiffTabMenuOf tileKey={key} />;
     case "agent":
       return <AgentTileMenu tileKey={key} teamKey={teamKey} />;
+    case "file":
+      return <FileTabMenu tileKey={key} />;
     default:
       return undefined;
   }

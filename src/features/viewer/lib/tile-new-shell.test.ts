@@ -13,7 +13,9 @@ import { resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 import { resetTilesEnabledForTests } from "@/shared/lib/tiles-enabled";
 import {
+  connectTestRemoteHost,
   installTerminalLayoutHarness,
+  refetchTestLayout,
   seedTerminalTabs,
   terminalHost,
 } from "@/test/terminal-layout-harness";
@@ -60,9 +62,12 @@ import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import type { SessionListRow } from "@/tauri/commands";
 
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
 import {
+  newShellInFocusedAgentTile,
   openNewAgentInTile,
   openNewShellInTile,
   splitFocusedTileWithShell,
@@ -118,11 +123,13 @@ beforeEach(async () => {
   resetTilesEnabledForTests();
   resetTileKeysForTests();
   resetLayoutUndoForTests();
+  useInboxSessionsStore.setState({ sessions: [] });
   s().applyLayout({ kind: "tiles", on: true });
   await readTileKeysFlag();
 });
 afterEach(() => {
   document.body.replaceChildren();
+  vi.restoreAllMocks();
 });
 
 describe("⌘D with tiles on", () => {
@@ -171,6 +178,89 @@ describe("⌘D with tiles on", () => {
     await readTileKeysFlag();
     seed();
     expect(splitFocusedTileWithShell(TEAM)).toBe(false);
+    await settle();
+    expect(opened()).toEqual([]);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+});
+
+describe("⌘T over an agent tile with tiles on", () => {
+  const DEV = "agent:acme:default/dev";
+  /** The board tile holding an agent, `active` in front. */
+  function seedAgent(active = DEV) {
+    seed();
+    useTileCellTabs
+      .getState()
+      .update(TEAM, (c) => new Map(c).set(BOARD, { keys: [DEV, BOARD], active }));
+  }
+  beforeEach(() => {
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+  });
+
+  it("opens a shell as the agent tile's front tab, recorded once, and a second ⌘T over that shell another", async () => {
+    seedAgent();
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(true);
+    await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+    const first = opened()[0];
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [DEV, first, BOARD], active: first });
+    // Not also a tab of the CLI workspace.
+    expect(selectWorkspaceTabs(s(), TEAM, "w1").map((t) => t.id)).toEqual(["t1"]);
+    expect(leaves()).toEqual(["w1", BOARD]);
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(true);
+    await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(2));
+    const second = opened()[1];
+    expect(tabsOf(cells(), BOARD)).toEqual({ keys: [DEV, first, second, BOARD], active: second });
+  });
+
+  it("opens it on this Mac when the agent runs on another machine that is offline", async () => {
+    const remote = connectTestRemoteHost("box");
+    useInboxSessionsStore.setState({
+      sessions: [
+        {
+          handle: "_worker/acme/default/dev",
+          sessionId: "sid-dev",
+          state: "running",
+          machineId: "box",
+        } as SessionListRow,
+      ],
+    });
+    remote.online = false;
+    refetchTestLayout();
+    seedAgent();
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(true);
+    await vi.waitFor(() => expect(undo.record).toHaveBeenCalledTimes(1));
+    expect(opened()).toHaveLength(1);
+    expect(remote.opened).toEqual([]);
+    expect(tabsOf(cells(), BOARD).active).toBe(opened()[0]);
+  });
+
+  it("from a window without focus (a satellite's ⌘T forwarded here) opens nothing", async () => {
+    vi.mocked(document.hasFocus).mockReturnValue(false);
+    seedAgent();
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(false);
+    await settle();
+    expect(opened()).toEqual([]);
+    expect(focused()).toBe(BOARD);
+    expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("over a tile holding no agent, or a workspace, is today's ⌘T", async () => {
+    seed();
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(false);
+    seedAgent();
+    useTileFocus.getState().focusTile(TEAM, "w1");
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(false);
+    await settle();
+    expect(opened()).toEqual([]);
+  });
+
+  it("is today's ⌘T with the flag off", async () => {
+    backend.tiles = false;
+    resetTilesEnabledForTests();
+    resetTileKeysForTests();
+    await readTileKeysFlag();
+    seedAgent();
+    expect(newShellInFocusedAgentTile(TEAM)).toBe(false);
     await settle();
     expect(opened()).toEqual([]);
     expect(undo.record).not.toHaveBeenCalled();

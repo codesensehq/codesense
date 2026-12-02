@@ -6,37 +6,62 @@
  * Chat | CLI switch sits in the tab bar's controls, so the body draws no caption.
  *
  * The body names its session and whether its tile is focused (`data-session-id`, `data-focused`),
- * as the agent-open timing reads a focused tile's first drawn frame.
+ * as the agent-open timing reads a focused tile's first drawn frame. Back on the CLI after output
+ * came in under the chat, the caught-up pill offers the first new line. Until dismissed once, a
+ * tip above the activity row says the CLI is one ⌘I away.
+ *
+ * The chat reads its tile's state (`AgentChatStateContext`): ■ Interrupt in Send's place while a
+ * turn runs, and no Waiting line of its own: the activity row says it. While the host's needs-you
+ * set holds the agent (`agent-waiting.ts`), the host keeps its body mounted. Under 320 px
+ * wide the tile takes its narrow form, the agent with its Chat | CLI in the one bar; under 360 px
+ * tall its short form, the last three messages and the composer (`useTileSizeClass`).
  *
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
  * workspace never launches one; one the session list does not know yet renders nothing.
  */
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 
+import { AgentChatStateContext } from "@/features/inbox/components/agent-chat-state";
+import { useAllAgentRowsStore } from "@/features/agents/lib/agent-names";
 import { useStoryWorktrees } from "@/features/git-sync/lib/use-story-worktrees";
+import { ChatOverlayExtrasContext } from "@/features/inbox/components/chat-overlay-extras";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { namedRuntimeOf } from "@/shared/lib/agent-runtimes";
+import { hasInterrupt, interruptAgent } from "@/shared/lib/interrupt-agent";
 import { buildTeamKey, getActiveTeamKey } from "@/shared/lib/team-key";
+import { useCarriesAsk } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 import type { AgentSessionRow, FrameTeam } from "@/tauri/commands";
 
 import { useCliRepoPath } from "../hooks/use-cli-repo-path";
 import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
+import { useSessionAiStatus } from "../lib/cli-workspace/store/terminal-tab-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
+import { agentKeyOfRevision } from "../lib/agent-rows";
+import { useAgentWaiting, useKeepWaitingAgents } from "../lib/agent-waiting";
 import { handleOfAgentKey, runningSessionOfAgentKey } from "../lib/session-of-agent-key";
 import { applyStoredAgentTileView, useAgentTileView } from "../stores/agent-tile-view";
 import { useWorktreeRosterStore } from "../stores/worktree-roster-store";
+import { AgentCaughtUpPill } from "./agent-caught-up-pill";
+import { AgentFlipHint } from "./agent-flip-hint";
+import { AgentActivityRow, CrashedComposer, useAgentCrashed } from "./agent-activity-row";
 import { AgentRunOutputBody } from "./agent-result-panel";
 import { EndedAgentPlaceholder } from "./ended-agent-placeholder";
+import { usePermissionStackSlot } from "./permission-card";
 import { TerminalTabBody } from "./workspace-terminal-panels";
+
+/** How many of its newest messages a short agent tile's chat keeps. */
+const SHORT_TILE_MESSAGES = 3;
 
 /** The agents list's row for the agent `tileKey` names, or undefined, read now. */
 export function agentRowOfKey(tileKey: string): AgentSessionRow | undefined {
@@ -56,6 +81,44 @@ export function useAgentRowFields<T>(
   return useAgentListProjectionStore(
     useShallow((s) => pick(handle ? s.sessions?.find((row) => row.handle === handle) : undefined)),
   );
+}
+
+/**
+ * The agent tile `tileKey`'s Interrupt, or null while it offers none: ■ in its composer, Esc
+ * there and ⋯ Interrupt all run it, through the one interrupt path (`interruptAgent`). Offered
+ * only while `hasInterrupt` holds (a live agent on this Mac whose CLI has an interrupt key, so
+ * never a headless one), a turn is running, and the agent is not `waiting` on the person, who
+ * gets Send instead. It stops the turn and never ends the agent. Its identity holds while it
+ * stays offered, so a holder does not render again.
+ */
+export function useAgentTileInterrupt(tileKey: string, waiting: boolean): (() => void) | null {
+  const row = useAgentRowFields(tileKey, (r) =>
+    r
+      ? {
+          kind: r.kind,
+          sessionId: r.sessionId,
+          alive: r.alive,
+          hasAgent: r.hasAgent,
+          machineId: r.machineId,
+          agentKey: agentKeyOfRevision(r.agentRevision),
+          cli: r.detected?.cli ?? null,
+        }
+      : null,
+  );
+  const agentKey = row?.agentKey ?? null;
+  const defined = useAllAgentRowsStore(
+    (s) => s.rows?.find((agent) => agent.key === agentKey)?.runtime,
+  );
+  // No Claude fallback, as the agents list's Interrupt: an unknown runtime has no interrupt key.
+  const runtime = row ? (defined ?? namedRuntimeOf(agentKey, row.cli)) : undefined;
+  const status = useSessionAiStatus(row?.sessionId ?? "");
+  const turn = status === "running" || status === "thinking";
+  const offered = !!row && !!runtime && hasInterrupt(row, runtime) && turn && !waiting;
+  const interrupt = useCallback(() => {
+    const listed = agentRowOfKey(tileKey);
+    if (listed && runtime) interruptAgent(listed, runtime);
+  }, [tileKey, runtime]);
+  return offered ? interrupt : null;
 }
 
 /** The running session of the agent `tileKey` names, or "" (exited, unknown, not read). */
@@ -93,7 +156,36 @@ export function AgentTileBody({
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
   const focused = useAgentTileFocused(tileKey, tileTeam);
+  const chatSlot = usePermissionStackSlot(tileKey, tileTeam);
+  const carriesAsk = useCarriesAsk(tabId);
+  const cardShown = !!chatSlot && carriesAsk;
   const [focusWithin, setFocusWithin] = useState(false);
+  const { short } = useTileSizeClass();
+  const waiting = useAgentWaiting(tabId);
+  const interrupt = useAgentTileInterrupt(tileKey, waiting !== null);
+  const lastMessages = short ? SHORT_TILE_MESSAGES : null;
+  const chatState = useMemo(
+    // The activity row above the composer already says "Waiting for you · ‹question›", so the
+    // chat draws no second Waiting line in a tile.
+    () => ({ interrupt, waiting: null, lastMessages }),
+    [interrupt, lastMessages],
+  );
+  useKeepWaitingAgents();
+  const name = useAgentRowFields(tileKey, (row) => row?.displayName || row?.handle || "");
+  const crashed = useAgentCrashed(tabId);
+  const live = focused || focusWithin;
+  const extras = useMemo(
+    () => ({
+      activity: tabId ? (
+        <>
+          <AgentFlipHint />
+          <AgentActivityRow tileKey={tileKey} sessionId={tabId} live={live} cardShown={cardShown} />
+        </>
+      ) : null,
+      composerClosed: crashed ? <CrashedComposer name={name || "The agent"} /> : null,
+    }),
+    [tileKey, tabId, live, cardShown, crashed, name],
+  );
   // In a tile, the view the person left it on comes back as it mounts.
   useEffect(() => {
     if (tabId) applyStoredAgentTileView(tileKey, tabId);
@@ -110,18 +202,25 @@ export function AgentTileBody({
     <div
       data-session-id={tabId}
       data-focused={focused || focusWithin ? "true" : undefined}
-      className="flex h-full min-h-0 flex-col"
+      data-waiting={waiting ? "true" : undefined}
+      className="relative flex h-full min-h-0 flex-col"
       onFocus={() => setFocusWithin(true)}
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocusWithin(false);
       }}
     >
-      <TerminalTabBody
-        teamKey={teamKey}
-        tabId={tabId}
-        context={context}
-        chatShown={view === "chat"}
-      />
+      <AgentChatStateContext.Provider value={chatState}>
+        <ChatOverlayExtrasContext.Provider value={extras}>
+          <TerminalTabBody
+            teamKey={teamKey}
+            tabId={tabId}
+            context={context}
+            chatShown={view === "chat"}
+            chatSlot={chatSlot}
+          />
+        </ChatOverlayExtrasContext.Provider>
+      </AgentChatStateContext.Provider>
+      <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
     </div>
   );
 }

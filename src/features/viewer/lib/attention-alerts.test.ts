@@ -2,15 +2,13 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  type ActivityAlert,
   type AgentAlert,
   type AlertItem,
   alertLine,
   composeNotification,
-  type FinishedAlert,
+  type MailAlert,
   type TerminalAlert,
   entryKey,
-  isBlockingActivityAlert,
   planAlerts,
 } from "./attention-alerts";
 
@@ -24,65 +22,45 @@ const item = (id: string, kind: TerminalAlert["kind"] = "permission"): TerminalA
   tabName: `Tab ${id}`,
   kind,
 });
-const activity = (id: number, summary = `item ${id}`): ActivityAlert => ({
-  kind: "activity",
+const mail = (id: string, from = "Lead", summary = `message ${id}`): MailAlert => ({
+  kind: "mail",
   id,
+  from,
   summary,
   open: () => {},
+  openInbox: () => {},
 });
 
-describe("planAlerts — state entry × setting × re-notify floor", () => {
+describe("planAlerts — state entry × re-notify floor", () => {
   const A = item("a");
   const known = (...xs: AlertItem[]) => new Set(xs.map(entryKey));
 
-  it.each<[string, Set<string>, TerminalAlert[], boolean, Set<string>, string[]]>([
-    ["new entry, on → fresh", known(), [A], true, new Set(), ["sid-a:permission"]],
-    ["new entry, setting off → absorbed", known(), [A], false, new Set(), []],
-    ["same entry again (a status tick) → nothing", known(A), [A], true, new Set(), []],
-    [
-      "re-entry notified too recently (a flapping tab) → absorbed",
-      known(),
-      [A],
-      true,
-      known(A),
-      [],
-    ],
+  it.each<[string, Set<string>, TerminalAlert[], Set<string>, string[]]>([
+    ["new entry → fresh", known(), [A], new Set(), ["sid-a:permission"]],
+    ["same entry again (a status tick) → nothing", known(A), [A], new Set(), []],
+    ["re-entry notified too recently (a flapping tab) → absorbed", known(), [A], known(A), []],
     [
       "same tab, different state → a new entry",
       known(A),
       [item("a", "question")],
-      true,
       new Set(),
       ["sid-a:question"],
     ],
-  ])("%s", (_label, k, items, enabled, recentlyNotified, fresh) => {
-    const out = planAlerts(k, items, { enabled, recentlyNotified });
+  ])("%s", (_label, k, items, recentlyNotified, fresh) => {
+    const out = planAlerts(k, items, recentlyNotified);
     expect(out.fresh.map(entryKey)).toEqual(fresh);
     expect([...out.known]).toEqual(items.map(entryKey));
   });
 
   it("an entry that resolves is forgotten, so re-entering it is considered again", () => {
-    const left = planAlerts(known(A), [], { enabled: true });
+    const left = planAlerts(known(A), []);
     expect(left.known.size).toBe(0);
-    const back = planAlerts(left.known, [A], { enabled: true });
+    const back = planAlerts(left.known, [A]);
     expect(back.fresh).toEqual([A]);
   });
 });
 
 describe("composeNotification", () => {
-  it("describes a self-reported block without requesting an answer or approval", () => {
-    expect(composeNotification([item("a", "blocked")])).toEqual({
-      title: "SW-1 · Tab a is blocked",
-      body: "The agent is blocked.",
-    });
-    expect(
-      composeNotification([{ ...item("a", "blocked"), detail: "Missing credentials" }]),
-    ).toEqual({
-      title: "SW-1 · Tab a is blocked",
-      body: "Blocked: Missing credentials",
-    });
-  });
-
   it("one tab: where, and the state in words", () => {
     expect(composeNotification([item("a")])).toEqual({
       title: "SW-1 · Tab a needs your permission",
@@ -92,28 +70,13 @@ describe("composeNotification", () => {
       title: "SW-1 · Tab a has a question for you",
       body: "“Merge now?”",
     });
-    expect(composeNotification([{ ...item("a", "crashed"), detail: "exit code 139" }])).toEqual({
-      title: "SW-1 · Tab a crashed",
-      body: "The agent crashed (exit code 139).",
-    });
-    expect(composeNotification([activity(1, "Review the plan")])).toEqual({
-      title: "Something needs you",
-      body: "Review the plan",
-    });
-  });
-
-  it("an error says the agent hit one, with its reason — never an approval", () => {
-    expect(composeNotification([item("a", "failed")])).toEqual({
-      title: "SW-1 · Tab a hit an error",
-      body: "The agent stopped on an error.",
-    });
-    expect(composeNotification([{ ...item("a", "failed"), detail: "API error" }])).toEqual({
-      title: "SW-1 · Tab a hit an error",
-      body: "The agent stopped on an error: API error",
-    });
     expect(composeNotification([item("a", "question")]).body).toBe(
       "The agent is waiting for your answer.",
     );
+    expect(composeNotification([mail("1", "Planner", "Review the plan")])).toEqual({
+      title: "Planner",
+      body: "Review the plan",
+    });
   });
 
   it("truncates a long question to about 80 characters", () => {
@@ -127,7 +90,7 @@ describe("composeNotification", () => {
     const out = composeNotification([
       item("a"),
       item("b", "question"),
-      item("c", "crashed"),
+      item("c", "question"),
       item("d"),
     ]);
     expect(out).toEqual({
@@ -135,15 +98,15 @@ describe("composeNotification", () => {
       body: [
         "SW-1 · Tab a needs your permission",
         "SW-1 · Tab b has a question for you",
-        "SW-1 · Tab c crashed",
+        "SW-1 · Tab c has a question for you",
         "+1 more",
       ].join("\n"),
     });
-    expect(composeNotification([item("a"), activity(2)]).title).toBe("2 items need you");
+    expect(composeNotification([item("a"), mail("2")]).title).toBe("2 items need you");
   });
 });
 
-describe("an agent with no tab, and a finished agent", () => {
+describe("an agent with no tab", () => {
   const remote: AgentAlert = {
     kind: "permission",
     sessionId: "sid-r",
@@ -160,15 +123,6 @@ describe("an agent with no tab, and a finished agent", () => {
       lastOutputMs: null,
     },
   };
-  const finished = (over: Partial<FinishedAlert> = {}): FinishedAlert => ({
-    kind: "finished",
-    sessionId: "sid-a",
-    turnStartedAt: 5,
-    durationMs: 4 * 60_000,
-    label: "SW-1",
-    tabName: "Tab a",
-    ...over,
-  });
 
   it("names a tabless agent by itself, and shares its entry with its tab", () => {
     expect(alertLine(remote)).toBe("Reviewer needs your permission");
@@ -180,67 +134,39 @@ describe("an agent with no tab, and a finished agent", () => {
       "Reviewer is waiting on a startup screen",
     );
   });
-
-  it("a finished agent: its place, and its summary or how long it worked", () => {
-    expect(composeNotification([finished()])).toEqual({
-      title: "SW-1 · Tab a finished",
-      body: "Worked for 4 minutes.",
-    });
-    expect(composeNotification([finished({ detail: "Opened PR #12." })]).body).toBe(
-      "Opened PR #12.",
-    );
-    expect(composeNotification([finished({ durationMs: 35_000 })]).body).toBe(
-      "Worked for 35 seconds.",
-    );
-  });
-
-  it("each turn is its own entry", () => {
-    expect(entryKey(finished())).not.toBe(entryKey(finished({ turnStartedAt: 9 })));
-  });
-
-  it("a burst counts what needs you; finished agents are listed, not counted as needing you", () => {
-    expect(
-      composeNotification([item("a"), finished({ sessionId: "sid-b", label: "SW-2" })]),
-    ).toEqual({
-      title: "1 agent needs you",
-      body: ["SW-1 · Tab a needs your permission", "SW-2 · Tab a finished"].join("\n"),
-    });
-    expect(composeNotification([finished(), finished({ sessionId: "sid-b" })]).title).toBe(
-      "2 agents finished",
-    );
-  });
 });
 
-describe("isBlockingActivityAlert", () => {
-  const row = (need: ActivityAlert["need"]): ActivityAlert => ({
-    kind: "activity",
-    id: 1,
-    summary: "x",
-    need,
-    open: () => {},
+describe("needs-you mail", () => {
+  it("each message is its own entry, apart from any session's", () => {
+    expect(entryKey(mail("acme/default#7"))).toBe("mail:acme/default#7");
+    expect(entryKey(mail("acme/default#7"))).not.toBe(entryKey(mail("acme/other#7")));
   });
-  it("flags the three BLOCKING needs so the controller never swallows them", () => {
-    expect(isBlockingActivityAlert(row("awaiting-answer"))).toBe(true);
-    expect(isBlockingActivityAlert(row("needs-approval"))).toBe(true);
-    expect(isBlockingActivityAlert(row("awaiting-validation"))).toBe(true);
+
+  it("one message: its sender, then its summary", () => {
+    expect(alertLine(mail("1", "Lead", "Pick a plan"))).toBe("Lead: Pick a plan");
+    expect(composeNotification([mail("1", "Lead", "Pick a plan")])).toEqual({
+      title: "Lead",
+      body: "Pick a plan",
+    });
   });
-  it("does NOT flag ambient or absent needs — those stay subject to the opt-in", () => {
-    expect(isBlockingActivityAlert(row("needs-attention"))).toBe(false);
-    expect(isBlockingActivityAlert(row("done"))).toBe(false);
-    expect(isBlockingActivityAlert(row(null))).toBe(false);
-    expect(isBlockingActivityAlert(row(undefined))).toBe(false);
+
+  it("one message's body is clipped like a summary line, and never empty", () => {
+    expect(composeNotification([mail("1", "Lead", "y".repeat(200))]).body).toBe(
+      `${"y".repeat(79)}…`,
+    );
+    expect(composeNotification([mail("1", "Lead", "  ")])).toEqual({
+      title: "Lead",
+      body: "Sent you a message",
+    });
+    expect(alertLine(mail("1", "Lead", ""))).toBe("Lead: Sent you a message");
   });
-  it("never flags a TerminalAlert (terminal rows already notify at the agent floor)", () => {
-    const t: TerminalAlert = {
-      sessionId: "sid-a",
-      teamKey: "acme:default",
-      workspaceId: "w1",
-      tabId: "a",
-      hidden: false,
-      label: "SW-1",
-      tabName: "Tab a",
-      kind: "question",
-    };
-    expect(isBlockingActivityAlert(t)).toBe(false);
+
+  it("a burst of messages is one notification: N messages need you", () => {
+    expect(
+      composeNotification([mail("1", "Lead", "Pick a plan"), mail("2", "Reviewer", "Approve?")]),
+    ).toEqual({
+      title: "2 messages need you",
+      body: ["Lead: Pick a plan", "Reviewer: Approve?"].join("\n"),
+    });
   });
 });

@@ -34,6 +34,12 @@ pub fn frontmatter_cache_path(codesense_home: &std::path::Path) -> PathBuf {
     codesense_home.join("cache").join("frontmatter-cache.json")
 }
 
+/// The folder of the persisted scan caches under `codesense_home`, one file
+/// per scanned content root: `{home}/cache/scan-cache/`.
+pub fn scan_cache_dir(codesense_home: &Path) -> PathBuf {
+    codesense_home.join("cache").join("scan-cache")
+}
+
 /// Resolve a bundled resource path, preferring the Tauri resource resolver and
 /// falling back to `src-tauri/{rel}` for `tauri dev`. `None` if neither exists.
 ///

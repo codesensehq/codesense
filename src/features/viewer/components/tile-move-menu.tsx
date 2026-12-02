@@ -41,6 +41,7 @@ import {
 import { itemKeyOfTileTab } from "@/shared/windows/tile-tab-item";
 import { NOT_REHYDRATABLE_TEXT } from "@/shared/windows/rehydratable";
 import { ariaKeyshortcuts, formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { useNotFound } from "@/shared/stores/not-found-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import type { TileDirection } from "@/shared/tiling/tile-keys";
 
@@ -130,16 +131,26 @@ export function TabMoveItems({ teamKey, cell, tabKey }: MoveMenuProps & { tabKey
 const MOVES_WITH_WORKSPACE_TEXT =
   "Agents and terminals move with their workspace (Open in New Window on the workspace)";
 
+/** Why a tab whose file is gone can't move to a window. */
+const NOT_FOUND_MOVE_TEXT = "Its file is gone: nothing to move";
+
 /** Move to New Window for a file's tab; a shell's or an agent's shows it disabled, with why.
  *  Nothing for any other kind. A file that can't move now (an unsaved edit) shows it disabled,
- *  with the refusal's text. */
+ *  with the refusal's text, and so does one whose file is gone (its tile reads Not found). */
 function MoveToNewWindowItem({ teamKey, tabKey }: { teamKey: string; tabKey: string }) {
   const id = useId();
+  const gone = useNotFound(tabKey) !== undefined;
   const kind = tileRefOfKey(tabKey)?.kind;
   if (kind !== "file" && kind !== "agent" && kind !== "shell") return null;
-  const item = kind === "file" ? itemKeyOfTileTab(teamKey, tabKey) : null;
+  const item = kind === "file" && !gone ? itemKeyOfTileTab(teamKey, tabKey) : null;
   const refusal =
-    kind !== "file" ? MOVES_WITH_WORKSPACE_TEXT : item ? moveRefusal(item) : NOT_REHYDRATABLE_TEXT;
+    kind !== "file"
+      ? MOVES_WITH_WORKSPACE_TEXT
+      : gone
+        ? NOT_FOUND_MOVE_TEXT
+        : item
+          ? moveRefusal(item)
+          : NOT_REHYDRATABLE_TEXT;
   return (
     <DropdownMenuItem
       disabled={refusal !== null}

@@ -42,6 +42,7 @@ import {
   supersedeMachineAction,
 } from "../lib/machine-actions";
 import { reloadMachines, useTeamMachines } from "../stores/machines-store";
+import { usePickedMachineRow } from "../lib/use-picked-machine-row";
 import { AttentionBadge, MachineIcon, MachineStatusLabel } from "./machine-status-label";
 import {
   MachineAppearanceButton,
@@ -268,6 +269,7 @@ function MachineRow({
   const id = machine.machineId;
   const rowRef = useRef<HTMLLIElement>(null);
   const [appearanceOpen, setAppearanceOpen] = useMachineAppearanceOpen(id, rowRef);
+  const picked = usePickedMachineRow(id, rowRef);
 
   const [busy, setBusy] = useState(false);
   const [pendingConfirm, setConfirming] = useState<Confirming | null>(null);
@@ -389,7 +391,8 @@ function MachineRow({
     <li
       ref={rowRef}
       data-testid={`machine-row-${id}`}
-      className={`flex items-center gap-3 rounded-md border border-border px-3 py-2 ${hidden ? "opacity-60" : ""}`}
+      data-picked={picked ? "true" : undefined}
+      className={`flex items-center gap-3 rounded-md border px-3 py-2 ${picked ? "border-ring" : "border-border"} ${hidden ? "opacity-60" : ""}`}
     >
       <span className="text-muted-foreground">
         <MachineIcon machine={machine} size={16} />

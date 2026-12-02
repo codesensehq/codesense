@@ -1558,6 +1558,36 @@ impl BenchScanCache {
             scan_cache::ScanParseCache::new(),
         ))
     }
+
+    /// Write this cache as `root`'s file in `dir`, as the app's writer does.
+    pub fn save(&self, root: &Path, dir: &Path) -> Result<BenchSave, String> {
+        let persist = scan_cache::persist::Persist::new(dir.to_path_buf());
+        let saved = scan_cache::persist::save(&self.0, root, &persist)?;
+        Ok(BenchSave {
+            bytes: saved.bytes,
+            snapshot: saved.snapshot,
+            write: saved.write,
+        })
+    }
+
+    /// A new cache loaded from `root`'s file in `dir`, as a relaunched app's
+    /// first scan of `root` loads it. Empty when the file can't be used.
+    pub fn load(root: &Path, dir: &Path) -> Self {
+        let persist = scan_cache::persist::Persist::new(dir.to_path_buf());
+        Self(crate::content_engine::mtime_cache::shared(
+            scan_cache::persist::load(root, &persist),
+        ))
+    }
+}
+
+/// What [`BenchScanCache::save`] wrote, and how long its snapshot of the
+/// cache and its write took.
+#[cfg(any(test, feature = "bench-support"))]
+#[derive(Debug, Clone, Copy)]
+pub struct BenchSave {
+    pub bytes: u64,
+    pub snapshot: std::time::Duration,
+    pub write: std::time::Duration,
 }
 
 #[cfg(any(test, feature = "bench-support"))]
@@ -2199,18 +2229,55 @@ pub async fn scan_pipeline_tree(
             // Keeps the once-per-process "cache not registered" warning.
             drop(frontmatter_cache_snapshot(&app));
         }
-        scan_and_heal_index(
+        let persist = crate::commands::paths::codesense_home_dir().map(|home| {
+            scan_cache::persist::Persist::new(crate::commands::paths::scan_cache_dir(&home))
+        });
+        let (tree, _writer) = scan_with_persisted_cache(
+            persist.as_ref(),
             shared.as_ref(),
-            Some(&scan_cache::scan_cache_for(&repo)),
             &repo,
             &pipeline_root,
             &scope_path,
             &main_doc,
             &headings,
             &meta_cfg,
-        )
+        );
+        tree
     })
     .await
+}
+
+/// The scan behind [`scan_pipeline_tree`], on `repo`'s scan cache: loaded
+/// from its file on the root's first scan, and written back behind the scan
+/// whether it succeeded or was cut short. With no `persist` the cache is
+/// memory only. Returns the tree and the writer the scan started, if any.
+#[allow(clippy::too_many_arguments)]
+fn scan_with_persisted_cache(
+    persist: Option<&scan_cache::persist::Persist>,
+    shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
+    repo: &Path,
+    pipeline_root: &str,
+    scope_path: &str,
+    main_doc: &str,
+    headings: &[String],
+    meta_cfg: &MetadataValidityConfig,
+) -> (
+    Result<DerivedPipelineTree, String>,
+    Option<std::thread::JoinHandle<()>>,
+) {
+    let cache = scan_cache::persist::cache_for(repo, persist);
+    let tree = scan_and_heal_index(
+        shared,
+        Some(&cache),
+        repo,
+        pipeline_root,
+        scope_path,
+        main_doc,
+        headings,
+        meta_cfg,
+    );
+    let writer = persist.and_then(|persist| scan_cache::persist::after_scan(repo, persist));
+    (tree, writer)
 }
 
 /// R-14: On-demand fetch for body-extracted fields (H1 title +

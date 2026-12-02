@@ -1701,25 +1701,21 @@ export interface ViewerSettings {
   // `useTerminalServerMenuBarSetting` → `setTerminalServerMenuBar`. Optional —
   // undefined reads as `false` (off, the shipped default).
   terminalServerMenuBar?: boolean;
-  // OS notifications when a terminal agent needs you (a permission prompt, a
-  // question, a crash) while the window is in the background. The dock badge
-  // counts those tabs either way. Optional — undefined reads as `true` (on).
+  // OS notifications while the window is in the background, only for what blocks
+  // a person: an Ask, a permission prompt in a session they opened, and (with
+  // `needsYouMailNotifications`) needs-you mail. The dock badge counts the tabs
+  // that need you either way. Optional — undefined reads as `true` (on).
   osNotifications?: boolean;
   // Open the Foreman tab whenever CodeSense starts. Optional — undefined reads as `true`.
   openForemanOnStart?: boolean;
-  // An OS notification when an agent finishes a turn of 30s or more that the user
-  // was away for (window in the background, or its tab never in view). Optional —
-  // undefined reads as `true` (on).
-  notifyOnFinish?: boolean;
-  // Whether OS notifications play the system notification sound: "needs-you" for
-  // questions, permission prompts, crashes and errors; "all" also for finished
-  // agents. Optional — undefined reads as "off".
+  // Whether OS notifications play the system notification sound. Every
+  // notification is for something that needs you, so "needs-you" and "all" both
+  // sound. Optional — undefined reads as "off".
   notificationSound?: "off" | "needs-you" | "all";
-  // SLW-TL-4: OS/push notification when a NEW Inbox item (an agent/CLI/trigger post)
-  // arrives while the window is in the background. OPT-IN — undefined reads as
-  // `false` (off). The nav badge + the reveal are the always-on floor; this is the
-  // escape for an away-from-desk human, so it never fires unless explicitly turned on.
-  inboxNotifications?: boolean;
+  // An OS notification when an agent's message to you in the Inbox needs you and
+  // arrives while the window is in the background (under `osNotifications`).
+  // Optional — undefined reads as `true` (on).
+  needsYouMailNotifications?: boolean;
   // SW-AU-34: one-time "the app is still running in the background" explainer gate.
   // Flipped to `true` the first time a close is handled as background so the toast
   // shows exactly once. Optional — undefined reads as "not yet seen".
@@ -2945,6 +2941,11 @@ export interface ViewerState {
    */
   cliShortcutsHintSeen: boolean;
   /**
+   * Whether the one-time tip in an agent tile's chat ("The CLI is one click away · ⌘I") has
+   * been dismissed. Global and persisted additively, as `cliShortcutsHintSeen`.
+   */
+  agentFlipHintSeen: boolean;
+  /**
    * SW-AGR-19: the out-of-date terminal servers the user dismissed the notice
    * for, as `machineId@build` entries. The notice returns only for a server or
    * build not in this list. Persisted additively (no schemaVersion bump).
@@ -3172,6 +3173,8 @@ export interface ViewerState {
   markWorkspaceTrayCoachmarkSeen: () => void;
   /** OC-17: dismiss the one-time CLI shortcuts hint (persisted). */
   markCliShortcutsHintSeen: () => void;
+  /** Dismiss the one-time agent tile tip (persisted). */
+  markAgentFlipHintSeen: () => void;
   /** SW-AGR-19: dismiss the out-of-date notice for these `machineId@build`
    *  entries (persisted). */
   dismissTerminalServers: (entries: string[]) => void;
@@ -6229,6 +6232,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     rightPaneRatio,
     workspaceTraySeenCoachmark,
     cliShortcutsHintSeen,
+    agentFlipHintSeen,
     dismissedTerminalServers,
     rightPaneSplitRatio,
     rightPaneLayout,
@@ -6407,6 +6411,7 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // OC-17: additive global scalar — the one-time CLI shortcuts hint stays
     // dismissed across restarts.
     cliShortcutsHintSeen,
+    agentFlipHintSeen,
     dismissedTerminalServers,
     rightPaneSplitRatio,
     // SW-RP-1: persist the structured layout alongside the legacy scalars
@@ -7325,10 +7330,14 @@ function focusOwner(key: ItemKey): void {
 /** An open from outside the store (the tiles') of `path` in `teamKey`: when a satellite holds
  *  it, focuses that window, as the guard does for a deliberate tab open, and returns true. */
 export function focusSatelliteHolding(teamKey: string, path: string): boolean {
-  if (ownerMapSize() === 0) return false;
-  if (!heldBySatellite(useViewerStore.getState(), teamKey, path)) return false;
+  if (!satelliteHolds(teamKey, path)) return false;
   focusOwner(itemKeyForTab(teamKey, { path }));
   return true;
+}
+
+/** Whether a satellite holds `path` in `teamKey`, as `focusSatelliteHolding` asks, focusing none. */
+export function satelliteHolds(teamKey: string, path: string): boolean {
+  return ownerMapSize() > 0 && heldBySatellite(useViewerStore.getState(), teamKey, path);
 }
 
 type ViewerSet = StoreApi<ViewerState>["setState"];
@@ -7565,6 +7574,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
+  agentFlipHintSeen: false,
   dismissedTerminalServers: [],
   openingWorkspaces: {},
   maximizedPanel: {},
@@ -8410,6 +8420,12 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   markCliShortcutsHintSeen: () => {
     if (get().cliShortcutsHintSeen) return;
     set({ cliShortcutsHintSeen: true });
+    get().persistState();
+  },
+
+  markAgentFlipHintSeen: () => {
+    if (get().agentFlipHintSeen) return;
+    set({ agentFlipHintSeen: true });
     get().persistState();
   },
 
@@ -12927,6 +12943,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           scratchNoteOpen: savedScratchNoteOpen,
           workspaceTraySeenCoachmark: savedWorkspaceTraySeenCoachmark,
           cliShortcutsHintSeen: savedCliShortcutsHintSeen,
+          agentFlipHintSeen: savedAgentFlipHintSeen,
           dismissedTerminalServers: savedDismissedTerminalServers,
           rightPaneRatio: savedRightPaneRatio,
           scratchNoteWidth: savedScratchNoteWidth,
@@ -13316,6 +13333,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
               : false,
           cliShortcutsHintSeen:
             typeof savedCliShortcutsHintSeen === "boolean" ? savedCliShortcutsHintSeen : false,
+          agentFlipHintSeen:
+            typeof savedAgentFlipHintSeen === "boolean" ? savedAgentFlipHintSeen : false,
           dismissedTerminalServers: Array.isArray(savedDismissedTerminalServers)
             ? savedDismissedTerminalServers.filter(
                 (entry): entry is string => typeof entry === "string",

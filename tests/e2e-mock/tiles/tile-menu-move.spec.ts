@@ -84,7 +84,7 @@ test("a tab moved from its menu joins the tile it names, once, and says so @p1",
   const menu = page.getByRole("menu").first();
   // A one-tab tile's own tab splits nowhere new.
   await expect(menu.getByRole("menuitem", { name: "Split Right" })).toBeDisabled();
-  await menu.getByRole("menuitem", { name: "Move to" }).click();
+  await menu.getByRole("menuitem", { name: "Move to", exact: true }).click();
   const rows = page.locator("[data-tile-move-menu]");
   await expect(rows).toBeVisible();
   // The other tiles by name (never the workspace), then a new tile on each side.

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import type { ReactNode } from "react";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -90,6 +91,7 @@ vi.mock("../lib/agent-full-view", async (orig) => ({
   openAgentFullView: openFullView,
 }));
 
+import { AgentChatStateContext, type AgentChatState } from "./agent-chat-state";
 import { ChatOverlay } from "./chat-overlay";
 import { clearInboxDrafts } from "./inbox-view-context";
 import { InboxSplit } from "./inbox-split";
@@ -192,7 +194,12 @@ function roster(extra: Partial<AgentSessionRow> = {}) {
   });
 }
 
-async function renderOverlay(width: number, height: number, paneAttrs: object = {}) {
+async function renderOverlay(
+  width: number,
+  height: number,
+  paneAttrs: object = {},
+  slot?: ReactNode,
+) {
   const utils = render(
     <div {...paneAttrs}>
       <ChatOverlay
@@ -201,6 +208,7 @@ async function renderOverlay(width: number, height: number, paneAttrs: object = 
         teamKey={TEAM_KEY}
         composeRequest={0}
         size={{ width, height }}
+        slot={slot}
       />
     </div>,
   );
@@ -314,6 +322,7 @@ beforeEach(() => {
     bySession: {},
     activityBySession: {},
     exitBySession: {},
+    askBySession: {},
     processAgentBySession: { [SESSION]: "claude" },
   });
   roster();
@@ -977,6 +986,42 @@ describe("ChatOverlay", () => {
       askUser();
       cliQuestion();
       await waitFor(() => expect(line()).not.toBeNull());
+    });
+
+    // The ask a PermissionRequest carries, which a permission card in the slot answers.
+    const carriedApproval = () =>
+      act(() =>
+        useAgentStateStore.getState().recordAsk(SESSION, {
+          kind: "hook",
+          event: "PermissionRequest",
+          ask: {
+            runtime: "claude",
+            tool: "Bash",
+            preview: { kind: "command", text: "ls", cut: false, lines: 1 },
+            choices: [{ id: "allow-once", label: "Allow once", keys: "1" }],
+            at_ms: 1,
+          },
+        }),
+      );
+
+    it("a permission card in the slot takes the line's place while its ask is carried", async () => {
+      act(() => openAgentInboxRail(SESSION));
+      roster({ needsYouKind: "permission" });
+      await renderOverlay(600, 300, {}, <div data-testid="card" />);
+      expect(await screen.findByTestId("chat-overlay-needs")).toBeInTheDocument();
+      carriedApproval();
+      expect(line()).toBeNull();
+      expect(screen.getByTestId("card")).toBeInTheDocument();
+    });
+
+    it("with no card in the slot (the tiles flag off), the line stays with an ask carried", async () => {
+      act(() => openAgentInboxRail(SESSION));
+      roster({ needsYouKind: "permission" });
+      await renderOverlay(600, 300);
+      carriedApproval();
+      expect(await screen.findByTestId("chat-overlay-needs")).toHaveTextContent(
+        "it is asking for permission",
+      );
     });
 
     it("is chrome, never a message in the thread", async () => {
@@ -2592,5 +2637,84 @@ describe("ChatOverlay on a successor session", () => {
     await renderOverlay(420, 700);
     await waitFor(() => expect(api.loadSessionInbox).toHaveBeenCalledWith(SESSION));
     expect(api.loadThreadInbox).not.toHaveBeenCalled();
+  });
+});
+
+describe("ChatOverlay in an agent tile: the state the tile hands its chat", () => {
+  const inTile = async (state: AgentChatState) => {
+    const utils = render(
+      <AgentChatStateContext.Provider value={state}>
+        <ChatOverlay
+          tabId="tab-1"
+          sessionId={SESSION}
+          teamKey={TEAM_KEY}
+          composeRequest={0}
+          size={{ width: 420, height: 700 }}
+        />
+      </AgentChatStateContext.Provider>,
+    );
+    await screen.findByText("Review is clean; merge card is next.");
+    return utils;
+  };
+  const NONE: AgentChatState = { interrupt: null, waiting: null, lastMessages: null };
+
+  it("puts ■ Interrupt in Send's place while a turn runs; a click interrupts once", async () => {
+    const interrupt = vi.fn();
+    await inTile({ ...NONE, interrupt });
+    const stop = screen.getByRole("button", { name: "Interrupt, Esc" });
+    expect(stop).toHaveAttribute("title", "Interrupt (Esc)");
+    expect(stop).toHaveAttribute("aria-keyshortcuts", "Escape");
+    expect(screen.queryByRole("button", { name: "Send" })).toBeNull();
+    fireEvent.click(stop);
+    expect(interrupt).toHaveBeenCalledTimes(1);
+  });
+
+  it("Esc in the composer interrupts the turn once, and the box keeps its draft", async () => {
+    const interrupt = vi.fn();
+    act(() => openAgentInboxRail(SESSION));
+    await inTile({ ...NONE, interrupt });
+    const box = composerBox();
+    box.focus();
+    fireEvent.change(box, { target: { value: "half a thought" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(interrupt).toHaveBeenCalledTimes(1);
+    expect(box).toHaveValue("half a thought");
+    expect(useAgentInboxRailStore.getState().bySession[SESSION]).toBeDefined();
+  });
+
+  it("with no turn to interrupt, the composer keeps Send and no Waiting line", async () => {
+    await inTile(NONE);
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Interrupt, Esc" })).toBeNull();
+    expect(screen.queryByTestId("agent-chat-waiting")).toBeNull();
+  });
+
+  it("outside an agent tile the chat is drawn as it always was: Send and every message", async () => {
+    await renderOverlay(420, 700);
+    expect(screen.getByRole("button", { name: "Send" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Interrupt, Esc" })).toBeNull();
+    expect(screen.queryByTestId("agent-chat-waiting")).toBeNull();
+    expect(screen.getByTestId("ibx-msgs").querySelectorAll(".ibx-m")).toHaveLength(4);
+  });
+
+  it("shows the Waiting line directly above the composer", async () => {
+    await inTile({ ...NONE, waiting: "Waiting for you · pins per window or per group?" });
+    const line = screen.getByTestId("agent-chat-waiting");
+    expect(line).toHaveTextContent("Waiting for you · pins per window or per group?");
+    expect(line).toHaveAttribute("role", "status");
+    expect(line.nextElementSibling).toHaveClass("ibx-box");
+  });
+
+  it("a short tile's thread keeps its last three messages", async () => {
+    await inTile({ ...NONE, lastMessages: 3 });
+    const shown = Array.from(screen.getByTestId("ibx-msgs").querySelectorAll(".ibx-m"));
+    expect(shown).toHaveLength(3);
+    expect(screen.queryByText("Starting on the refresh timeout.")).toBeNull();
+    expect(shown.at(-1)).toHaveTextContent("Review is clean; merge card is next.");
+  });
+
+  it("draws ■ as a plain button with the border Send's row uses, and the line in the needs tone", () => {
+    expect(ruleOf(".ibx .ibx-send.quick.stop")).toContain("background: none");
+    expect(ruleOf(".ibx-comp-wait")).toContain("var(--cs-status-needs)");
   });
 });

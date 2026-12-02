@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook } from "@testing-library/react";
+import { act, renderHook } from "@testing-library/react";
 
 // Capture the event handlers the hook registers so we can drive them directly.
 const h = vi.hoisted(() => ({
@@ -15,9 +15,15 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import { useTerminalStatusEvents } from "@/shared/hooks/use-terminal-status-events";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { notePersonInput } from "@/shared/terminal/person-input";
+import type { ActivitySnapshot, SessionListRow } from "@/tauri/commands";
 import { TERMINAL_AI_STATUSES, TERMINAL_WIRE_STATUSES } from "@/shared/lib/terminal-ai-status";
 import { isAskOnlyNeed } from "@/shared/lib/agent-state";
-import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+
+const row = (sessionId: string, state: string): SessionListRow =>
+  ({ handle: `_worker/${sessionId}`, sessionId, state }) as SessionListRow;
 
 function emit(name: string, payload: unknown) {
   const cb = h.handlers.get(name);
@@ -151,5 +157,153 @@ describe("useTerminalStatusEvents: the hook's tool name reaches the agent record
       hook_event: "PermissionRequest",
     });
     expect(record(id)!.state).toBe("needs-permission");
+  });
+});
+
+describe("the ask a PermissionRequest carries", () => {
+  const ask = {
+    runtime: "claude",
+    tool: "Bash",
+    preview: { kind: "command", text: "touch created.txt", cut: false, lines: 1 },
+    choices: [{ id: "allow-once", label: "Allow once", keys: "1" }],
+    at_ms: 1_000,
+  };
+  const hook = (hook_event: string, extra: object = {}) =>
+    emit("terminal-status-update", {
+      tab_session_id: "ask-1",
+      status: hook_event === "PermissionRequest" ? "needs-permission" : "running",
+      hook_event,
+      ...extra,
+    });
+  const entry = () => useAgentStateStore.getState().askBySession["ask-1"];
+
+  beforeEach(() => {
+    useAgentStateStore.setState({
+      bySession: {},
+      activityBySession: {},
+      exitBySession: {},
+      askBySession: {},
+    });
+    useInboxSessionsStore.setState({ sessions: [row("ask-1", "running")] });
+  });
+
+  it("reaches the session's entry, and leaves it with the clearing hook and when", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("UserPromptSubmit");
+    hook("PermissionRequest", { ask });
+    expect(entry()).toEqual({ ask });
+    hook("PostToolUse");
+    expect(entry()).toEqual({ cleared: { ask, by: "PostToolUse", atMs: expect.any(Number) } });
+  });
+
+  it("binds the CLI session a hook names, and holds an ask naming another", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("UserPromptSubmit", { cli_session: "cli-a" });
+    expect(entry()).toEqual({ cliSession: "cli-a" });
+    hook("PermissionRequest", { ask, cli_session: "cli-b" });
+    expect(entry()).toEqual({ ask, held: "other-session", askCli: "cli-b", cliSession: "cli-a" });
+  });
+
+  it("answers the open ask in its CLI when the person types there, not on a terminal report", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    notePersonInput("ask-1", "\x1b[I");
+    notePersonInput("ask-1", "\x1b[12;40R");
+    expect(entry()?.ask).toEqual(ask);
+    notePersonInput("other", "1");
+    expect(entry()?.ask).toEqual(ask);
+    notePersonInput("ask-1", "1");
+    expect(entry()).toEqual({
+      cleared: { ask, by: "input", atMs: expect.any(Number) },
+    });
+  });
+
+  it("stops watching the person's input once unmounted", () => {
+    const view = renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    view.unmount();
+    notePersonInput("ask-1", "1");
+    expect(entry()?.ask).toEqual(ask);
+  });
+
+  it("drops an off-shape ask, and one on any other hook", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask: { ...ask, choices: "1" } });
+    expect(entry()).toBeUndefined();
+    hook("PreToolUse", { ask });
+    expect(entry()).toBeUndefined();
+  });
+
+  describe("while the host's activity speaks for the session", () => {
+    const activity = (revision: number, over: Partial<ActivitySnapshot> = {}) =>
+      useAgentStateStore.getState().recordActivity(
+        {
+          session: "ask-1",
+          identity: { hostBootId: "h", sessionIncarnation: "s", invocationId: "i" },
+          revision,
+          turnGeneration: 1,
+          provider: "claude",
+          state: "working",
+          observed: true,
+          limited: false,
+          exit: null,
+          asks: [],
+          ...over,
+        },
+        0,
+      );
+    const record = () => useAgentStateStore.getState().bySession["ask-1"];
+    const dot = () => useViewerStore.getState().aiStatusBySession["ask-1"];
+
+    beforeEach(() => {
+      renderHook(() => useTerminalStatusEvents());
+      activity(1);
+    });
+
+    it("sets and clears the ask, though the update itself is not admitted", () => {
+      const before = record();
+      hook("PermissionRequest", { ask });
+      expect(entry()).toEqual({ ask });
+      expect(record()).toBe(before);
+      expect(dot()).toBeUndefined();
+      hook("PostToolUse");
+      expect(entry()?.ask).toBeUndefined();
+      expect(entry()?.cleared?.by).toBe("PostToolUse");
+      expect(record()).toBe(before);
+    });
+
+    it("keeps the ask under an ask_user over it", () => {
+      hook("PermissionRequest", { ask });
+      emit("terminal-status-update", {
+        tab_session_id: "ask-1",
+        status: "needs-permission",
+        source: "mcp",
+        agent_signal: { kind: "ask-user" },
+      });
+      activity(2, { state: "needs-permission", reason: "question", asks: ["q1"] });
+      expect(entry()).toEqual({ ask });
+      hook("PostToolUse");
+      expect(entry()?.ask).toBeUndefined();
+    });
+
+    it("ends the ask when the host reports the agent exited", () => {
+      hook("PermissionRequest", { ask });
+      activity(2, { exit: { code: 0, signal: null, requested: false } });
+      expect(entry()?.ask).toBeUndefined();
+      expect(entry()?.cleared?.by).toBe("exit");
+    });
+
+    it("ends the ask when its PTY exits", () => {
+      hook("PermissionRequest", { ask });
+      emit("pty-exit", { session_id: "ask-1", exit_code: 0 });
+      expect(entry()?.cleared?.by).toBe("exit");
+    });
+
+    it("ends the ask when its session leaves the session list", () => {
+      hook("PermissionRequest", { ask });
+      act(() => useInboxSessionsStore.setState({ sessions: [] }));
+      expect(entry()?.ask).toBeUndefined();
+      expect(entry()?.cleared?.by).toBe("exit");
+    });
   });
 });

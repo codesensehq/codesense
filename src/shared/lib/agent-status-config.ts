@@ -112,7 +112,7 @@ export const AGENT_STATUS_WORDS: Readonly<Record<AgentStatus, string>> = {
   "tool-running": "Running a tool",
   paused: "Needs approval",
   blocked: "Blocked",
-  "awaiting-answer": "Needs answer",
+  "awaiting-answer": "Input needed",
   idle: "Ready",
   stalled: "Stalled",
   unknown: "Activity unknown",

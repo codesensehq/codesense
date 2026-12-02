@@ -1,0 +1,22 @@
+{
+  "cwd": "/tmp/claude-hook-capture",
+  "hook_event_name": "PermissionRequest",
+  "permission_mode": "default",
+  "permission_suggestions": [
+    {
+      "destination": "session",
+      "mode": "acceptEdits",
+      "type": "setMode"
+    }
+  ],
+  "prompt_id": "c1a0de00-0000-4000-a000-000000000308",
+  "session_id": "hook-capture-edit",
+  "tool_input": {
+    "file_path": "/tmp/claude-hook-capture/notes.txt",
+    "new_string": "goodbye",
+    "old_string": "hello",
+    "replace_all": false
+  },
+  "tool_name": "Edit",
+  "transcript_path": "/tmp/claude-hook-capture/transcript.jsonl"
+}

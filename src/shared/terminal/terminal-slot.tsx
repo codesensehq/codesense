@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useLayoutEffect, useRef, type HTMLAttributes } from "react";
+import type { IMarker } from "@xterm/xterm";
 
 import {
   terminalManager,
@@ -77,6 +78,10 @@ export interface TerminalSlotProps extends Omit<HTMLAttributes<HTMLDivElement>, 
   /** Told how many lines the display took while parked, whenever that changes (and once on
    *  mount): what a covering chat holds back. */
   onHeldChange?: (lines: number) => void;
+  /** Offered a way to scroll to the first line that came in while the display was covered, when
+   *  it is shown again with held output, and told `null` once the person types or scrolls (or it
+   *  is covered again). Nothing is written into the terminal: the line is a marker. */
+  onCaughtUp?: (showFirstNewLine: (() => void) | null) => void;
   /** Tests pass their own manager. */
   manager?: TerminalManager;
 }
@@ -113,6 +118,7 @@ export function TerminalSlot({
   onEnsured,
   onMeasured,
   onHeldChange,
+  onCaughtUp,
   manager = terminalManager,
   style,
   ...divProps
@@ -125,6 +131,7 @@ export function TerminalSlot({
   const onEnsuredRef = useRef(onEnsured);
   const onMeasuredRef = useRef(onMeasured);
   const onHeldChangeRef = useRef(onHeldChange);
+  const onCaughtUpRef = useRef(onCaughtUp);
   /** No measurement until the terminal face is ready (or waited out). */
   const fontReadyRef = useRef(false);
   const life = display.life ?? 0;
@@ -158,6 +165,7 @@ export function TerminalSlot({
     onEnsuredRef.current = onEnsured;
     onMeasuredRef.current = onMeasured;
     onHeldChangeRef.current = onHeldChange;
+    onCaughtUpRef.current = onCaughtUp;
     measureRef.current = measure;
   });
 
@@ -237,6 +245,61 @@ export function TerminalSlot({
     report();
     return manager.watchHeld(sessionId, report);
   }, [manager, sessionId]);
+
+  // Where the output held while covered starts: a marker at the cursor as the display is covered,
+  // offered once it is shown again with held lines, until the person types or scrolls. Only a
+  // slot that is offered it (an agent tile's) watches for it.
+  const catchesUp = onCaughtUp !== undefined;
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !catchesUp) return;
+    let marker: IMarker | undefined;
+    let held = 0;
+    let offered = false;
+    const drop = () => {
+      marker?.dispose();
+      marker = undefined;
+      if (!offered) return;
+      offered = false;
+      onCaughtUpRef.current?.(null);
+    };
+    const mark = () => {
+      drop();
+      held = 0;
+      marker = manager.terminal(sessionId)?.registerMarker(0);
+    };
+    const shownChanged = () => {
+      if (!manager.holdsVisible(sessionId)) return mark();
+      const at = marker;
+      if (held === 0 || !at || at.isDisposed) return drop();
+      offered = true;
+      onCaughtUpRef.current?.(() => {
+        const term = manager.terminal(sessionId);
+        if (term && !at.isDisposed) term.scrollToLine(at.line);
+        drop();
+        term?.focus();
+      });
+    };
+    const heldChanged = () => {
+      const lines = manager.heldLines(sessionId);
+      if (lines > 0) held = lines;
+    };
+    const moved = () => {
+      if (offered) drop();
+    };
+    if (!manager.holdsVisible(sessionId)) mark();
+    const stopShown = manager.watchShown(sessionId, shownChanged);
+    const stopHeld = manager.watchHeld(sessionId, heldChanged);
+    el.addEventListener("keydown", moved, true);
+    el.addEventListener("wheel", moved, { passive: true });
+    return () => {
+      stopShown();
+      stopHeld();
+      el.removeEventListener("keydown", moved, true);
+      el.removeEventListener("wheel", moved);
+      drop();
+    };
+  }, [manager, sessionId, catchesUp]);
 
   // Size owner: a change in the slot's pixels, once quiet for
   // `RESIZE_SETTLE_MS` (or at the end of a CSS transition), resizes the

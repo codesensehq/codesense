@@ -99,7 +99,7 @@ describe("formatMarkLabel", () => {
     expect(formatMarkLabel({ mark: "permission", status: "needs-permission", ageMs: 2 * M })).toBe(
       "Needs approval · 2m",
     );
-    expect(formatMarkLabel({ mark: "question", asking: true })).toBe("Needs answer");
+    expect(formatMarkLabel({ mark: "question", asking: true })).toBe("Input needed");
     expect(formatMarkLabel({ mark: "blocked", ageMs: 90 * S })).toBe("Blocked · 1m");
     expect(formatMarkLabel({ mark: "thinking", subagents: 2, ageMs: 2 * M })).toBe(
       "Working · 2 subagents · 2m",
