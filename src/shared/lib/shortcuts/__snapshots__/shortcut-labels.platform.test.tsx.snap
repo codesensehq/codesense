@@ -13,8 +13,29 @@ Word wrap off (⌥Z)"
 `;
 
 exports[`shortcut labels on macOS > inbox chat composer matches the formatter's macOS output 1`] = `
-"Choose who gets this⏎ send ⇧⏎ new line
+"Skin tone✋✋🏻✋🏼✋🏽✋🏾✋🏿↑↓ choose⏎ or Tab insertsEsc dismissesChoose who gets this⏎ send ⇧⏎ new line
+All emoji
+Search emoji
+Clear search
+Close
+Close
+Categories
+Skin tone
+Default
+Default
+Light
+Light
+Medium-light
+Medium-light
+Medium
+Medium
+Medium-dark
+Medium-dark
+Dark
+Dark
+Emoji
 Message
+Add emoji
 Send (⏎)
 Send
 Choose who gets this"

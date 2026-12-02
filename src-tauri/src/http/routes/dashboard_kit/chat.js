@@ -2639,7 +2639,7 @@
     let alt = String(pick.alt || "").trim() || fallback, gone = false, field = null;
     const desc = h("span", { class: "gs-desc", title: GIF_COPY.stage.descTitle });
     const attr = h("span", { class: "gs-attr", text: words.poweredBy });
-    const keys = h("span", { class: "gs-keys" }, h("kbd", { text: "↵" }), ` ${GIF_COPY.stage.save} · `, h("kbd", { text: "Esc" }), ` ${GIF_COPY.stage.cancel}`);
+    const keys = h("span", { class: "gs-keys" }, h("kbd", { text: "⏎" }), ` ${GIF_COPY.stage.save} · `, h("kbd", { text: "Esc" }), ` ${GIF_COPY.stage.cancel}`);
     const removeButton = h("button", { type: "button", class: "gs-x", "aria-label": GIF_COPY.stage.remove }, gifIcon("x"));
     const thumb = h("div", { class: "gs-thumb", tabindex: "0", role: "img" }, still ? h("img", { alt: "", src: still, draggable: "false" }) : gifIcon("imageOff"), removeButton);
     const meta = h("div", { class: "gs-meta" }, desc, attr);
@@ -3329,7 +3329,7 @@
       "div",
       { class: "sc-foot", "aria-hidden": "true" },
       h("span", {}, kbd("↑"), kbd("↓"), " " + EMOJI_COPY.choose),
-      h("span", {}, kbd("↵"), " " + EMOJI_COPY.or + " ", kbd("Tab"), " " + EMOJI_COPY.inserts),
+      h("span", {}, kbd("⏎"), " " + EMOJI_COPY.or + " ", kbd("Tab"), " " + EMOJI_COPY.inserts),
       h("span", {}, kbd("Esc"), " " + EMOJI_COPY.dismisses)
     );
     const status = h("span", { class: "cs-emoji sc-live", role: "status" });
