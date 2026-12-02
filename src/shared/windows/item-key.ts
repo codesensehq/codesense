@@ -16,7 +16,7 @@
  */
 
 export const TAB_ITEM_KIND = "tab";
-export const TILE_ITEM_KIND = "tile";
+const TILE_ITEM_KIND = "tile";
 
 export interface ItemKey {
   kind: string;

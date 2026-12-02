@@ -2,7 +2,9 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { setTileOwners, TILE_OWNER_GATE } from "@/shared/tiling/tile-owners";
+import { canonicalItemKey, itemKeyForTile } from "@/shared/windows/item-key";
+import { applyOwnerMap, resetOwnerMapForTests } from "@/shared/windows/owner-map";
+import { resetTileOwnersForTests, TILE_OWNER_GATE } from "@/shared/windows/tile-body-owner";
 
 import {
   bringHere,
@@ -31,7 +33,16 @@ function seams(outcome: BringOutcome) {
   return { s, calls };
 }
 
-afterEach(() => setTileOwners({}));
+/** The registry's owner map with each tile in `bodies` (tile key → window label) held there. */
+function setTileOwners(bodies: Record<string, string>) {
+  const keyOf = (tile: string) => canonicalItemKey(itemKeyForTile(tile, new Map())!);
+  applyOwnerMap(Object.fromEntries(Object.entries(bodies).map(([t, l]) => [keyOf(t), l])));
+}
+
+afterEach(() => {
+  resetOwnerMapForTests();
+  resetTileOwnersForTests();
+});
 
 describe("bringHere", () => {
   it.each<BringOutcome>(["committed", "already-here"])(
