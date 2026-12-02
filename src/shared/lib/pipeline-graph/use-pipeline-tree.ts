@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  CONTENT_SCAN_TIMED_OUT,
   ContentScanDetached,
   ContentScanSuperseded,
   requestContentScan,
@@ -55,7 +56,6 @@ type ScanState = Pick<UsePipelineTreeResult, "tree" | "loading" | "error"> & {
   stalled: boolean;
 };
 
-const STALLED_ERROR = "Reading team context timed out. Retry when the scan finishes.";
 const isStopped = (tree: DerivedPipelineTree | null | undefined) => !!tree?.progress?.stopped;
 /** What a waiter asked the queue for: a Retry rejoins the running scan with the same request. */
 type ScanRequest = { args: Parameters<typeof requestContentScan>[0]; revision: number };
@@ -430,7 +430,7 @@ export function usePipelineTree(
   const { tree, partialTree, stalled } = scanState;
   // A stall with nothing to show is today's timeout frame, with Retry.
   if (stalled && !tree && !partialTree)
-    return { tree: null, loading: false, error: STALLED_ERROR, refetch, stalled };
+    return { tree: null, loading: false, error: CONTENT_SCAN_TIMED_OUT, refetch, stalled };
   return {
     ...scanState,
     progress: (partialTree ?? tree)?.progress,

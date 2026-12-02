@@ -14,7 +14,9 @@ export const CONTENT_SCAN_TIMEOUT_MS = 10_000;
  */
 export const SCAN_STALL_MS = 15_000;
 
-const TIMED_OUT = "Reading team context timed out. Retry when the scan finishes.";
+/** A deadline waiter's rejection, and the hook's stall frame with nothing to show. */
+export const CONTENT_SCAN_TIMED_OUT =
+  "Reading team context timed out. Retry when the scan finishes.";
 
 /** One native read, shared by every waiter that asked for its key. */
 interface Job {
@@ -202,7 +204,7 @@ export function createContentScanQueue() {
           waiter.timer = setTimeout(
             () => {
               leave(slot, joined, waiter);
-              reject(new Error(TIMED_OUT));
+              reject(new Error(CONTENT_SCAN_TIMED_OUT));
             },
             Math.max(0, timeoutMs),
           );
