@@ -464,6 +464,7 @@ pub fn move_item(
             if let Err(e) = Locked::remove_empty_satellite(&mut locked, &label) {
                 log::warn!(target: "windows", "move target {label} not removed: {e}");
             }
+            Locked::tell_list(&mut locked, host);
             return refused(reason::WINDOW_FAILED);
         }
     }
@@ -628,6 +629,7 @@ fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &s
         if let Err(e) = Locked::remove_empty_satellite(locked, &m.target) {
             log::warn!(target: "windows", "move target {} not removed: {e}", m.target);
         }
+        Locked::tell_list(locked, host);
         destroy.push(m.target.clone());
     }
     MoveHost::send_event(
@@ -1075,7 +1077,7 @@ mod call {
         let rec = Rec::new(&reg);
         let out = move_item(&rec, &reg, MAIN_LABEL, &tab("a.md"), NEW_WINDOW, false);
         assert_eq!(reason_of(out), reason::TILES_OFF);
-        assert_eq!(slice(&reg, MAIN_LABEL).owners, Some(Default::default()));
+        assert!(slice(&reg, MAIN_LABEL).owners.is_empty());
         assert!(
             rec.fx.borrow().is_empty(),
             "no entry, no window: {:?}",
@@ -1669,7 +1671,7 @@ mod abort {
         let key = tab("a.md");
         let out = move_item(&rec, &reg, MAIN_LABEL, &key, NEW_WINDOW, true);
         assert_eq!(reason_of(out), reason::WINDOW_FAILED);
-        assert_eq!(slice(&reg, MAIN_LABEL).owners, Some(Default::default()));
+        assert!(slice(&reg, MAIN_LABEL).owners.is_empty());
         assert!(rec.timers().is_empty());
         assert!(
             aborted(&rec).is_empty(),

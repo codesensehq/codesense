@@ -5043,7 +5043,7 @@ mod restore {
             Some(home(100.0)),
             "the saved home is the entry's placement"
         );
-        let owners = slice(&reg, MAIN_LABEL).owners.unwrap();
+        let owners = slice(&reg, MAIN_LABEL).owners;
         assert_eq!(owners[&ItemKey::canonical(&tab("a.md"))], P1);
         let file = sink.file();
         assert!(returning(&file, "A").is_empty(), "nothing returns to main");

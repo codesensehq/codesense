@@ -9,6 +9,7 @@ import { currentWebviewWindow, currentWindowLabel } from "@/shared/lib/current-w
 import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { createHandOff, createReleasedItems, type ReleasedItems } from "./hand-off";
+import { applyOwnerMap } from "./owner-map";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 import type { SliceSource } from "./slice";
 import {
@@ -31,6 +32,8 @@ export function startSatelliteRegistry(label = currentWindowLabel()): SatelliteR
   const listeners = new Set<() => void>();
   const holder = createSliceHolder((slice) => {
     released.keepOnly(slice.items);
+    // Every window holds the owner map: here it feeds the tile host's mount gate only.
+    applyOwnerMap(slice.owners ?? {});
     for (const listener of listeners) listener();
   });
   const source: SliceSource = {

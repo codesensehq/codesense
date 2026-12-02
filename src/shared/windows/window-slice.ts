@@ -27,7 +27,7 @@ export interface WindowSlice {
   pending: boolean;
   /** A pending move's target only. */
   incoming?: Incoming;
-  /** `main`'s slice only: every satellite-owned key (canonical string) → its owner. */
+  /** Every satellite-owned key (canonical string) → its owner, in every window's slice. */
   owners?: Record<string, string>;
 }
 
