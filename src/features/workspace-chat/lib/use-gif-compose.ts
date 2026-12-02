@@ -55,7 +55,7 @@ export interface GifComposeOptions {
  * picker as a popover above the composer, or as a sheet over the whole chat when the chat is too
  * short or narrow for it, and the pick staged with its alt text until it is sent or removed.
  */
-export function useGifCompose({
+export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
   media,
   setMedia,
   gifTeam = null,
@@ -64,7 +64,7 @@ export function useGifCompose({
   onLockChange,
   textareaRef,
 }: GifComposeOptions) {
-  const formRef = useRef<HTMLFormElement>(null);
+  const formRef = useRef<Root>(null);
   const gifButtonRef = useRef<HTMLButtonElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const stageHostRef = useRef<HTMLDivElement>(null);
