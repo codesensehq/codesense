@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Which view the left nav shows: Agents, Context or Workspaces. The choice is kept per local
+ * profile, so each person on this Mac comes back to the view they left. With tiles off the nav
+ * is today's nav, Context only.
+ */
+import { useEffect, useState } from "react";
+import { create } from "zustand";
+
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
+
+export type LeftNavView = "agents" | "context" | "workspaces";
+
+export const LEFT_NAV_VIEWS: readonly { id: LeftNavView; label: string }[] = [
+  { id: "agents", label: "Agents" },
+  { id: "context", label: "Context" },
+  { id: "workspaces", label: "Workspaces" },
+];
+
+const STORAGE_KEY = "codesense.left-nav-view";
+const DEFAULT_VIEW: LeftNavView = "context";
+
+const isView = (value: unknown): value is LeftNavView => LEFT_NAV_VIEWS.some((v) => v.id === value);
+
+/** Each profile's choice, by principal. A bad entry reads as never chosen. */
+export function readNavViews(raw: string | null): Record<string, LeftNavView> {
+  if (!raw) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => isView(v))) as Record<
+      string,
+      LeftNavView
+    >;
+  } catch {
+    return {};
+  }
+}
+
+function load(): Record<string, LeftNavView> {
+  try {
+    return readNavViews(globalThis.localStorage?.getItem(STORAGE_KEY) ?? null);
+  } catch {
+    return {};
+  }
+}
+
+export const useLeftNavViewStore = create<{
+  byProfile: Record<string, LeftNavView>;
+  setView: (principal: string, view: LeftNavView) => void;
+}>((set, get) => ({
+  byProfile: load(),
+  setView: (principal, view) => {
+    const byProfile = { ...get().byProfile, [principal]: view };
+    set({ byProfile });
+    try {
+      globalThis.localStorage?.setItem(STORAGE_KEY, JSON.stringify(byProfile));
+    } catch {
+      // A failed write only loses the choice on the next launch.
+    }
+  },
+}));
+
+const NO_PROFILE = "";
+
+/** The view the active profile chose, or Context. */
+export function useLeftNavView(): [LeftNavView, (view: LeftNavView) => void] {
+  const principal = useLocalProfileStore((s) => s.status?.active?.principal) ?? NO_PROFILE;
+  const view = useLeftNavViewStore((s) => s.byProfile[principal]) ?? DEFAULT_VIEW;
+  const setView = (next: LeftNavView) => useLeftNavViewStore.getState().setView(principal, next);
+  return [view, setView];
+}
+
+/** Whether the nav offers its three views: tiles on, read once. Null until read. */
+export function useNavViewsOn(): boolean | null {
+  const [on, setOn] = useState<boolean | null>(null);
+  useEffect(() => {
+    let live = true;
+    void tilesEnabled().then((enabled) => {
+      if (live) setOn(enabled);
+    });
+    return () => {
+      live = false;
+    };
+  }, []);
+  return on;
+}

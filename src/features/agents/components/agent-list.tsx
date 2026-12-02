@@ -6,6 +6,7 @@ import {
   ArchiveRestore,
   Copy,
   Ellipsis,
+  Pencil,
   Rocket,
   Trash2,
   TriangleAlert,
@@ -57,13 +58,26 @@ import { useAgentsStore } from "../stores/agents-store";
 /** How often the next-run chips' times re-render. Display only: no backend read. */
 const CLOCK_MS = 30_000;
 
+/** Selects an agent's definition in the Agents tab, then runs `after`. */
+const showDefinition = (key: string, after?: () => void) => showAgent(key, false, after);
+
 /**
  * Every user-owned agent you can see: Mine (only you, kept in your scratch space) and one
  * group per synced team, each in a fixed order by name. The starters CodeSense ships are
  * templates, not agents — they live behind the New agent dialog, not here. Every row is
  * fully usable: anyone can launch, edit, archive, duplicate or delete any agent.
  */
-export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
+export function AgentList({
+  onDelete,
+  onOpen,
+  onShow = showDefinition,
+}: {
+  onDelete: (row: AgentRow) => void;
+  /** What a row's click does, in place of showing its definition (the left nav's Agents view). */
+  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
+  /** Shows a definition, then runs `after` (default: select it in the Agents tab). */
+  onShow?: (key: string, after?: () => void) => void;
+}) {
   const rows = useAgentsStore((s) => s.rows);
   const routineRows = useRoutinesStore((s) => s.rows);
   const now = useNowClock(CLOCK_MS);
@@ -73,7 +87,10 @@ export function AgentList({ onDelete }: { onDelete: (row: AgentRow) => void }) {
     const keys = new Set(routineRows.flatMap((r) => (r.agent_key ? [r.agent_key] : [])));
     return new Map([...keys].map((k) => [k, routinesOf(routineRows, k)] as const));
   }, [routineRows]);
-  const routinesContext = useMemo(() => ({ byAgent, now, instances }), [byAgent, now, instances]);
+  const routinesContext = useMemo(
+    () => ({ byAgent, now, instances, onOpen, onShow }),
+    [byAgent, now, instances, onOpen, onShow],
+  );
   const listError = useAgentsStore((s) => s.listError);
   const includeArchived = useAgentsStore((s) => s.includeArchived);
   const setIncludeArchived = useAgentsStore((s) => s.setIncludeArchived);
@@ -218,7 +235,7 @@ function TeamGroup({
 }
 
 function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: AgentRow) => void }) {
-  const { byAgent, now, instances } = useContext(RoutinesByAgent);
+  const { byAgent, now, instances, onOpen, onShow } = useContext(RoutinesByAgent);
   return (
     <ul className="flex flex-col">
       {rows.map((row) => (
@@ -229,6 +246,8 @@ function AgentRows({ rows, onDelete }: { rows: AgentRow[]; onDelete: (row: Agent
           own={byAgent ? (byAgent.get(row.key) ?? []) : null}
           now={now}
           instances={instances.get(row.key) ?? NO_INSTANCES}
+          onOpen={onOpen}
+          onShow={onShow}
         />
       ))}
     </ul>
@@ -240,7 +259,9 @@ const RoutinesByAgent = createContext<{
   byAgent: ReadonlyMap<string, RoutineRow[]> | null;
   now: number;
   instances: ReadonlyMap<string, readonly RunningInstance[]>;
-}>({ byAgent: null, now: 0, instances: new Map() });
+  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
+  onShow: (key: string, after?: () => void) => void;
+}>({ byAgent: null, now: 0, instances: new Map(), onShow: showDefinition });
 
 const NO_INSTANCES: readonly RunningInstance[] = [];
 
@@ -250,6 +271,8 @@ function AgentListRow({
   own,
   now,
   instances,
+  onOpen,
+  onShow,
 }: {
   row: AgentRow;
   onDelete: (row: AgentRow) => void;
@@ -257,6 +280,8 @@ function AgentListRow({
   own: RoutineRow[] | null;
   now: number;
   instances: readonly RunningInstance[];
+  onOpen?: (row: AgentRow, instances: readonly RunningInstance[]) => void;
+  onShow: (key: string, after?: () => void) => void;
 }) {
   const selected = useAgentsStore((s) => s.selectedKey === row.key);
   const inUse = useAgentsStore((s) => s.inUse[row.key]);
@@ -288,16 +313,14 @@ function AgentListRow({
   // A ready or archived row is quiet: its face wears no mark.
   const mark = state === "ready" ? null : STATE_MARK[state];
   // Opening another agent leaves a routine page; an unsaved routine edit asks first.
-  const open = () => showAgent(row.key);
+  const open = () => (onOpen ? onOpen(row, instances) : onShow(row.key));
   // Fix goes where the reason is mended: Edit → Runs on for a model endpoint, else Overview.
   const fix = () => {
     if (status.fix === "endpoint") {
-      showAgent(row.key, false, () =>
-        useAgentsStore.getState().openEditSection(row.key, "runs-on"),
-      );
+      onShow(row.key, () => useAgentsStore.getState().openEditSection(row.key, "runs-on"));
       return;
     }
-    showAgent(row.key);
+    onShow(row.key);
     useAgentsStore.getState().setView("overview");
   };
 
@@ -460,6 +483,13 @@ function AgentListRow({
                     Archive
                   </DropdownMenuItem>
                 )}
+                <DropdownMenuItem
+                  aria-label={`Edit ${row.name}'s definition`}
+                  onSelect={() => onShow(row.key, () => useAgentsStore.getState().setView("edit"))}
+                >
+                  <Pencil />
+                  Edit definition
+                </DropdownMenuItem>
                 <DropdownMenuItem
                   disabled={copying}
                   aria-label={`Duplicate ${row.name}`}

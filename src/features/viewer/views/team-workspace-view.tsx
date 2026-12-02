@@ -147,6 +147,10 @@ import { PaneCollapseDivider, type PaneSize } from "../components/pane-collapse-
 import type { DragResizeOptions } from "./use-drag-resize";
 import { hasCmd, hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { basename } from "@/shared/lib/path";
+import { LeftNavToggle } from "@/features/workspaces-nav/components/left-nav-toggle";
+import { NavAgentsView } from "@/features/workspaces-nav/components/nav-agents-view";
+import { WorkspacesList } from "@/features/workspaces-nav/components/workspaces-list";
+import { useLeftNavView, useNavViewsOn } from "@/features/workspaces-nav/lib/left-nav-view";
 
 const EMPTY_PATHS: string[] = [];
 
@@ -262,6 +266,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   const navRefreshKey = useFileRefreshStore((s) => s.fileRefreshKeys[navRefreshPath]) ?? 0;
 
   const isActiveView = useActiveTeamKey() === teamKey;
+  // With tiles on, the nav switches between Agents, Context and Workspaces.
+  const navViewsOn = useNavViewsOn();
+  const [navView, setNavView] = useLeftNavView();
   // F.4: single full-tree scan (scope="") shared by the nav, the viewer tabs
   // and the right pane (scoped views derived client-side).
   const {
@@ -1502,116 +1509,129 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
           color: "var(--cs-sidebar-text, var(--foreground))",
         }}
       >
-        {/* The scope row (context pivot + the context repo's status button). The
+        {navViewsOn && <LeftNavToggle view={navView} onChange={setNavView} />}
+        {navViewsOn && navView === "agents" && <NavAgentsView teamKey={teamKey} />}
+        {navViewsOn && navView === "workspaces" && <WorkspacesList teamKey={teamKey} />}
+        {/* Context stays mounted while another view shows, so its tree keeps its state. */}
+        <div
+          className="flex min-h-0 flex-1 flex-col"
+          hidden={navViewsOn === true && navView !== "context"}
+        >
+          {/* The scope row (context pivot + the context repo's status button). The
                     org/team identity lives only in the title bar. Mounted for the active
                     team only, so backgrounded teams don't each read their context repo. */}
-        {isActiveView ? (
-          <LeftNavHeader
-            teamKey={teamKey}
-            navRepoPath={navRepoPath}
-            resolvedSource={navSource}
-            pivot={agentContext}
-            agentContext={isPrivate ? undefined : navAgentContext}
-          />
-        ) : null}
-        {navSource.note && (
-          <p role="status" className="px-2 text-xs text-muted-foreground">
-            {navSource.note}
-          </p>
-        )}
-        {isPrivate && navSource.privateSource?.baselineStarted && (
-          <p role="status" className="px-2 text-xs text-muted-foreground">
-            Started tracking your private files. Edits from now on show here.
-          </p>
-        )}
-        {isPrivate && navSource.privateSource?.baselineError && (
-          <p role="status" className="px-2 text-xs">
-            Couldn't set a starting point ({navSource.privateSource.baselineError}), so every
-            private file shows as new. <button onClick={navSource.retryBaseline}>Try again</button>
-          </p>
-        )}
-        {navReadError && (
-          <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-            <p>{navReadError}</p>
-            {!isPrivate && teamContent.kind === "unavailable" ? (
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
-              </button>
-            ) : (
-              <button type="button" onClick={isPrivate ? privateTree.refetch : refetchTree}>
-                Retry
-              </button>
-            )}
-          </div>
-        )}
-        {(isPrivate ? privateTree.loading : fullTreeLoading || teamContent.kind === "loading") &&
-          !navTree && (
-            <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
-              Loading team context…
+          {isActiveView ? (
+            <LeftNavHeader
+              teamKey={teamKey}
+              navRepoPath={navRepoPath}
+              resolvedSource={navSource}
+              pivot={agentContext}
+              agentContext={isPrivate ? undefined : navAgentContext}
+            />
+          ) : null}
+          {navSource.note && (
+            <p role="status" className="px-2 text-xs text-muted-foreground">
+              {navSource.note}
+            </p>
+          )}
+          {isPrivate && navSource.privateSource?.baselineStarted && (
+            <p role="status" className="px-2 text-xs text-muted-foreground">
+              Started tracking your private files. Edits from now on show here.
+            </p>
+          )}
+          {isPrivate && navSource.privateSource?.baselineError && (
+            <p role="status" className="px-2 text-xs">
+              Couldn't set a starting point ({navSource.privateSource.baselineError}), so every
+              private file shows as new.{" "}
+              <button onClick={navSource.retryBaseline}>Try again</button>
+            </p>
+          )}
+          {navReadError && (
+            <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
+              <p>{navReadError}</p>
+              {!isPrivate && teamContent.kind === "unavailable" ? (
+                <button
+                  type="button"
+                  onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}
+                >
+                  Choose a team
+                </button>
+              ) : (
+                <button type="button" onClick={isPrivate ? privateTree.refetch : refetchTree}>
+                  Retry
+                </button>
+              )}
             </div>
           )}
-        <FileNavSlotMount teamKey={teamKey} selected={activeTabPath}>
-          {
-            displayedNavTree ? (
-              <PipelineStatusNav
-                teamKey={teamKey}
-                scopeTree={fullPipelineTree ?? undefined}
-                fileProjectionTree={fileProjectionTree ?? undefined}
-                tree={displayedNavTree}
-                // SF-8 review iter-1 (EC-2): the relaxed skeleton gate
-                // can land on this branch with `pipelineGraph === null`
-                // (loading=false, tree=null case). `navTree` being
-                // truthy means `scopedPipelineTree` (→ `fullPipelineTree`)
-                // is truthy → the memo's `pipelineGraph` is non-null in
-                // practice; coerce null to undefined to satisfy the
-                // optional prop type. (SLW-NC-1: `navTree` = context
-                // scoped tree + any installed groups.)
-                graph={
-                  (isPrivate && privateTree.tree
-                    ? buildPipelineGraph(privateTree.tree)
-                    : pipelineGraph) ?? undefined
-                }
-                repoPath={navRepoPath}
-                selectedPath={activeTabPath}
-                onFileSelect={handleFileSelect}
-                onFileDoubleClick={handleFileDoubleClick}
-                onDrillPathChange={handleDrillPathChange}
-                onStatusChange={handleNavStatusChange}
-                repoName={repo?.repoName}
-                rootDisplayName={isPrivate ? "Private" : rootDisplayName}
-                isDrilledIn={!!drillPath && drillPath !== viewerRootAbsolute}
-                rootPath={viewerRootAbsolute}
-                onOpenStoryWorkspace={openStoryWorkspaceByPath}
-                renderOpenCli={renderOpenCli}
-                onOpenEpicTerminal={handleOpenEpicTerminal}
-                isStoryFilePath={handleIsStoryFilePath}
-                onExportPdf={handleExportPdf}
-                viewerRootPath={viewerRootAbsolute}
-                refreshKey={navRefreshKey}
-                // SLW-NC-1 Phase 2: provenance badge inputs for installed
-                // group headers (P2-AC-3). Memoized/stable — no blocking.
-                provenance={navProvenance}
-                onRelateDrop={handleRelateDrop}
-                sprintRegistry={navSprintRegistry}
-                privateFiles={isPrivate ? privateFiles : undefined}
-                moveActionSlot={
-                  isPrivate
-                    ? (path) => {
-                        const file = privateFiles.get(path);
-                        return file ? <ScratchTreeBadge file={file} /> : null;
-                      }
-                    : moveActionSlot
-                }
-                agentContext={isPrivate ? undefined : navAgentContext}
-              />
-            ) : null
-            /* SF-8: when `fullPipelineTree` is non-null but the scoped
+          {(isPrivate ? privateTree.loading : fullTreeLoading || teamContent.kind === "loading") &&
+            !navTree && (
+              <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
+                Loading team context…
+              </div>
+            )}
+          <FileNavSlotMount teamKey={teamKey} selected={activeTabPath}>
+            {
+              displayedNavTree ? (
+                <PipelineStatusNav
+                  teamKey={teamKey}
+                  scopeTree={fullPipelineTree ?? undefined}
+                  fileProjectionTree={fileProjectionTree ?? undefined}
+                  tree={displayedNavTree}
+                  // SF-8 review iter-1 (EC-2): the relaxed skeleton gate
+                  // can land on this branch with `pipelineGraph === null`
+                  // (loading=false, tree=null case). `navTree` being
+                  // truthy means `scopedPipelineTree` (→ `fullPipelineTree`)
+                  // is truthy → the memo's `pipelineGraph` is non-null in
+                  // practice; coerce null to undefined to satisfy the
+                  // optional prop type. (SLW-NC-1: `navTree` = context
+                  // scoped tree + any installed groups.)
+                  graph={
+                    (isPrivate && privateTree.tree
+                      ? buildPipelineGraph(privateTree.tree)
+                      : pipelineGraph) ?? undefined
+                  }
+                  repoPath={navRepoPath}
+                  selectedPath={activeTabPath}
+                  onFileSelect={handleFileSelect}
+                  onFileDoubleClick={handleFileDoubleClick}
+                  onDrillPathChange={handleDrillPathChange}
+                  onStatusChange={handleNavStatusChange}
+                  repoName={repo?.repoName}
+                  rootDisplayName={isPrivate ? "Private" : rootDisplayName}
+                  isDrilledIn={!!drillPath && drillPath !== viewerRootAbsolute}
+                  rootPath={viewerRootAbsolute}
+                  onOpenStoryWorkspace={openStoryWorkspaceByPath}
+                  renderOpenCli={renderOpenCli}
+                  onOpenEpicTerminal={handleOpenEpicTerminal}
+                  isStoryFilePath={handleIsStoryFilePath}
+                  onExportPdf={handleExportPdf}
+                  viewerRootPath={viewerRootAbsolute}
+                  refreshKey={navRefreshKey}
+                  // SLW-NC-1 Phase 2: provenance badge inputs for installed
+                  // group headers (P2-AC-3). Memoized/stable — no blocking.
+                  provenance={navProvenance}
+                  onRelateDrop={handleRelateDrop}
+                  sprintRegistry={navSprintRegistry}
+                  privateFiles={isPrivate ? privateFiles : undefined}
+                  moveActionSlot={
+                    isPrivate
+                      ? (path) => {
+                          const file = privateFiles.get(path);
+                          return file ? <ScratchTreeBadge file={file} /> : null;
+                        }
+                      : moveActionSlot
+                  }
+                  agentContext={isPrivate ? undefined : navAgentContext}
+                />
+              ) : null
+              /* SF-8: when `fullPipelineTree` is non-null but the scoped
                  subtree is empty (a drilled scope that resolves to no
                  entries), render nothing here — the user already passed
                  the SF-8 skeleton gate, so a layout-shift to a "Loading"
                  placeholder would be misleading. */
-          }
-        </FileNavSlotMount>
+            }
+          </FileNavSlotMount>
+        </div>
       </div>
 
       {/* SW-FX-8: nav resize + collapse affordance — the border IS the

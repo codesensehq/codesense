@@ -63,10 +63,6 @@ export function AgentsTab({
   const dismiss = useAgentsStore((s) => s.dismissActionError);
   const notice = useAgentsStore((s) => s.notice);
   const dismissNotice = useAgentsStore((s) => s.dismissNotice);
-  const remove = useAgentsStore((s) => s.remove);
-  const deleting = useAgentsStore((s) =>
-    Object.keys(s.pending).some((id) => id.startsWith("delete:")),
-  );
   const [confirmDelete, setConfirmDelete] = useState<AgentRow | null>(null);
   const pendingLeave = useAgentsStore((s) => s.pendingLeave);
   const confirmLeave = useAgentsStore((s) => s.confirmLeave);
@@ -138,23 +134,7 @@ export function AgentsTab({
         onConfirm={confirmRoutineLeave}
         testId="routine-discard-confirm"
       />
-      <ConfirmActionDialog
-        open={confirmDelete !== null}
-        onOpenChange={(open) => {
-          if (!open) setConfirmDelete(null);
-        }}
-        title={`Delete ${confirmDelete?.name ?? "agent"}?`}
-        description={DELETE_WARNING}
-        confirmLabel="Delete"
-        loadingLabel="Deleting…"
-        loading={deleting}
-        onConfirm={() => {
-          const row = confirmDelete;
-          if (!row) return;
-          void remove(row.key, row.revision).then(() => setConfirmDelete(null));
-        }}
-        testId="agent-delete-confirm"
-      />
+      <AgentDeleteConfirm row={confirmDelete} onClose={() => setConfirmDelete(null)} />
       <ConfirmActionDialog
         open={pendingLeave !== null}
         onOpenChange={(open) => {
@@ -206,6 +186,38 @@ export function AgentsTab({
         </div>
       )}
     </div>
+  );
+}
+
+/** Asks before deleting `row`; closes once it's gone or on Cancel. */
+export function AgentDeleteConfirm({
+  row,
+  onClose,
+}: {
+  row: AgentRow | null;
+  onClose: () => void;
+}) {
+  const remove = useAgentsStore((s) => s.remove);
+  const deleting = useAgentsStore((s) =>
+    Object.keys(s.pending).some((id) => id.startsWith("delete:")),
+  );
+  return (
+    <ConfirmActionDialog
+      open={row !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      title={`Delete ${row?.name ?? "agent"}?`}
+      description={DELETE_WARNING}
+      confirmLabel="Delete"
+      loadingLabel="Deleting…"
+      loading={deleting}
+      onConfirm={() => {
+        if (!row) return;
+        void remove(row.key, row.revision).then(onClose);
+      }}
+      testId="agent-delete-confirm"
+    />
   );
 }
 
