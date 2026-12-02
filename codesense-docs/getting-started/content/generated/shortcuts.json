@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-12-02T00:28:23.328Z",
+  "generatedAt": "2026-12-02T05:15:28.479Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
   "totalCount": 91,
   "groups": [
@@ -199,17 +199,17 @@
       "shortcuts": [
         {
           "id": "viewer.toggle-story-hud",
-          "label": "Toggle Story HUD",
+          "label": "Toggle Story in Chat",
           "mac": "⌘⇧H",
           "winLinux": "Ctrl+Shift+H",
-          "menu": "Tile options (or View options) → Story summary (Epic summary on an epic)"
+          "menu": "View → Toggle Story in Chat"
         },
         {
           "id": "viewer.toggle-story-hud-size",
-          "label": "Expand / Collapse Story HUD",
+          "label": "Open Story in Viewer",
           "mac": "⌘⇧U",
           "winLinux": "Ctrl+Shift+U",
-          "menu": "(not in menu)"
+          "menu": "View → Open Story in Viewer"
         },
         {
           "id": "viewer.toggle-source-diff",

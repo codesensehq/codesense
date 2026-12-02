@@ -46,11 +46,10 @@ export const SETTINGS_TAB_BLOCKED: ReadonlySet<string> = new Set([
  * and insets, the workspace tray), which stays on screen beneath the tab. An
  * allowlist, so a new workspace action stays off the Settings tab until someone
  * decides its target is visible there. Left out: `viewer.export-pdf`, which exports
- * the active viewer document (Settings is not a document).
+ * the active viewer document (Settings is not a document), and the two story keys, which
+ * can open the story as a viewer document.
  */
 export const SETTINGS_TAB_WORKSPACE_ALLOWED: ReadonlySet<string> = new Set([
-  "viewer.toggle-story-hud",
-  "viewer.toggle-story-hud-size",
   "viewer.toggle-source-diff",
   "viewer.toggle-code-editor",
   "viewer.toggle-agent-inbox",

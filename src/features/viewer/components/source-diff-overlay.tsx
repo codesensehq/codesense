@@ -131,8 +131,7 @@ interface SourceDiffOverlayProps {
    *  no live tab yet. The overlay's shown state keys on this (per-tab); on
    *  `undefined` the overlay never paints. */
   activeTabSessionId: string | undefined;
-  /** Is THIS the focused tile — WD-2 renders ONLY on the focused tile (AC-1), a
-   *  deliberate divergence from StoryHud (which renders per-tile). */
+  /** Is THIS the focused tile — WD-2 renders ONLY on the focused tile (AC-1). */
   isFocused?: boolean;
   /** A tile is zoomed — while zoomed, Escape belongs to zoom-restore, so the
    *  overlay defers (one Escape must not both un-zoom and close). Defaults false. */
