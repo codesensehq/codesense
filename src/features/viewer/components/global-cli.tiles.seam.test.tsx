@@ -157,7 +157,7 @@ describe("the terminal section with tiles on", () => {
 });
 
 describe("the terminal section while it is hidden", () => {
-  it("mounts no host and no WorkspaceTerminalPanels: the host is over the content area", async () => {
+  it("mounts no host and no WorkspaceTerminalPanels", async () => {
     mount(false);
     await flush();
     expect(host()).toBeNull();

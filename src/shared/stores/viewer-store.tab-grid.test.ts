@@ -46,6 +46,7 @@ import {
   shouldRenderTabGrid,
   selectWorkspaceKey,
   selectWorkspaceTabs,
+  tabGridTargetId,
 } from "./viewer-store";
 import { CROWDED_TAB_COUNT, crowdedTabIds } from "../../../tests/fixtures/legacy-launch-layouts";
 import { buildPresetTree, setNodeSizes, type MosaicNode } from "@/shared/tiling";
@@ -387,5 +388,75 @@ describe("a launch with tiles on and no saved tab grid", () => {
     expect(s().gridsAsTabs).toEqual({});
     expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(true);
     expect(paned()).toEqual(tabs);
+  });
+});
+
+describe("the terminal layout picker with tiles on, where a workspace tile has no tab strip", () => {
+  const s = () => useViewerStore.getState();
+  const showsTabs = () =>
+    useViewerStore.setState({ gridsAsTabs: { [selectWorkspaceKey(s(), TEAM, WS)]: true } });
+
+  it("offers the picker for a workspace with several terminals and no grid", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    showsTabs();
+    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(false);
+    expect(tabGridTargetId(s(), TEAM)).toBe(WS);
+  });
+
+  it("offers none for a workspace with one terminal", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    const SOLO = "story:acme/repo/solo";
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [mkWs(SOLO)] },
+      activeWorkspace: { [TEAM]: SOLO },
+    });
+    seedTerminalTabs(TEAM, SOLO, ["a"], { active: "a" });
+    expect(tabGridTargetId(s(), TEAM)).toBeNull();
+  });
+
+  it.each(["columns", "rows", "grid"] as const)(
+    "picking %s draws every terminal as a pane in that preset",
+    (preset) => {
+      s().applyLayout({ kind: "tiles", on: true });
+      showsTabs();
+      s().setTabGridPreset(TEAM, WS, preset);
+      expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(true);
+      expect(paned()).toEqual(["a", "b", "c"]);
+      expect(workspaceTabGridPreset(s(), TEAM, WS)).toBe(preset);
+      expect(s().gridsAsTabs).toEqual({});
+    },
+  );
+
+  it("with several workspace tiles, offers it for the active workspace's terminals", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    const OTHER = "story:acme/repo/other";
+    useViewerStore.setState({ workspaces: { [TEAM]: [mkWs(WS), mkWs(OTHER)] } });
+    seedTerminalTabs(TEAM, OTHER, ["x", "y"], { active: "x" });
+    expect(tabGridTargetId(s(), TEAM)).toBe(WS);
+    s().switchWorkspace(TEAM, OTHER);
+    expect(tabGridTargetId(s(), TEAM)).toBe(OTHER);
+  });
+
+  it("a workspace tile keeps its grid when another workspace becomes active", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    const OTHER = "story:acme/repo/other";
+    useViewerStore.setState({ workspaces: { [TEAM]: [mkWs(WS), mkWs(OTHER)] } });
+    seedTerminalTabs(TEAM, OTHER, ["x", "y"], { active: "x" });
+    s().setTabGridPreset(TEAM, WS, "rows");
+    s().switchWorkspace(TEAM, OTHER);
+    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(true);
+    expect(shouldRenderTabGrid(s(), TEAM, OTHER)).toBe(false);
+  });
+
+  it("with the flag off, a workspace shown as tabs offers no picker, as today", () => {
+    s().applyLayout({ kind: "tiles", on: false });
+    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(false);
+    expect(tabGridTargetId(s(), TEAM)).toBeNull();
+  });
+
+  it("a gridded workspace is the picker's target whatever the flag", () => {
+    s().applyLayout({ kind: "tiles", on: false });
+    s().gridAllTerminalTabs(TEAM, WS);
+    expect(tabGridTargetId(s(), TEAM)).toBe(WS);
   });
 });

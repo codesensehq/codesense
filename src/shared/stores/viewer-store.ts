@@ -5188,18 +5188,41 @@ export function expandedWorkspaceId(s: ViewerState, teamKey: string): string | n
  *  right now" — the body render, the `Cmd+Shift+L` branch, and directional
  *  arrow-nav all resolve through it, so they can never disagree. */
 export function expandedGridWorkspaceId(s: ViewerState, teamKey: string): string | null {
-  const wsId = expandedWorkspaceId(s, teamKey);
-  if (!wsId || workspacePanedTabIds(s, teamKey, wsId).length === 0) return null;
-  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, wsId)]) return null;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && workspaceGridShown(s, teamKey, wsId) ? wsId : null;
+}
+
+/** Whether the workspace's terminals show as a grid, wherever it is drawn: it has cells, isn't
+ *  shown as tabs (`gridsAsTabs`), and isn't collapsed. */
+function workspaceGridShown(s: ViewerState, teamKey: string, wsId: string): boolean {
+  if (workspacePanedTabIds(s, teamKey, wsId).length === 0) return false;
   // SW-EW-46: a COLLAPSED grid keeps its (warm) paned set but renders as tabs — so
   // toggling grid⇄tabs flips this flag, never the paned membership (which would
   // dispose+respawn the cell terminals). `showGrid` is false while collapsed.
-  return selectTabGridCollapsed(s, teamKey, wsId) ? null : wsId;
+  return !selectTabGridCollapsed(s, teamKey, wsId);
 }
 
-/** SW-EW-46: true when `workspaceId` is the expanded, currently-gridded workspace —
- *  i.e. its terminals should render as a live grid right now. */
+/** The workspace the grid keys and the layout picker act on: the expanded one, or with tiles
+ *  on, where each workspace is its own tile, the active one. */
+function gridKeyedWorkspaceId(s: ViewerState, teamKey: string): string | null {
+  if (s.terminalLayout.tiles !== true) return expandedWorkspaceId(s, teamKey);
+  return s.activeWorkspace[teamKey] ?? null;
+}
+
+/** The workspace whose terminals the layout picker and its cycle arrange: the gridded one, or,
+ *  with tiles on, where a workspace tile draws no tab strip to grid from, the active workspace
+ *  holding 2+ terminals. Null when there is none. */
+export function tabGridTargetId(s: ViewerState, teamKey: string): string | null {
+  const gridded = expandedGridWorkspaceId(s, teamKey);
+  if (gridded || s.terminalLayout.tiles !== true) return gridded;
+  const wsId = gridKeyedWorkspaceId(s, teamKey);
+  return wsId && selectWorkspaceTabs(s, teamKey, wsId).length > 1 ? wsId : null;
+}
+
+/** SW-EW-46: true when `workspaceId`'s terminals should render as a live grid right now: the
+ *  expanded, gridded workspace, or with tiles on any gridded workspace, in its own tile. */
 export function shouldRenderTabGrid(s: ViewerState, teamKey: string, workspaceId: string): boolean {
+  if (s.terminalLayout.tiles === true) return workspaceGridShown(s, teamKey, workspaceId);
   return expandedGridWorkspaceId(s, teamKey) === workspaceId;
 }
 
@@ -8653,7 +8676,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTabGridPreset: (teamKey, workspaceId, preset) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     const s = get();
-    setWorkspaceGrid(s, teamKey, workspaceId, { preset });
+    // A workspace shown as tabs grids every terminal in the picked preset.
+    const shown = shouldRenderTabGrid(s, teamKey, workspaceId)
+      ? {}
+      : {
+          paned: selectWorkspaceTabs(s, teamKey, workspaceId).map((t) => t.id),
+          collapsed: false,
+        };
+    setWorkspaceGrid(s, teamKey, workspaceId, { preset, ...shown });
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
     if (!(key in s.tabGridLayout)) return;
     const { [key]: _evened, ...rest } = s.tabGridLayout;

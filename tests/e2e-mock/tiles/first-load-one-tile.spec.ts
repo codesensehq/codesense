@@ -130,7 +130,7 @@ const workspaces = (page: Page) =>
     };
   });
 
-test("one open workspace: the foreground is one tile, the active workspace, and no stale leaf", async ({
+test("one open workspace: the foreground is one tile, the active workspace, and no stale leaf @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
@@ -139,7 +139,7 @@ test("one open workspace: the foreground is one tile, the active workspace, and 
   await expect.poll(() => frameKeys(page)).toEqual([active]);
 });
 
-test("several open workspaces: one tile each, and no stale leaf", async ({ page }) => {
+test("several open workspaces: one tile each, and no stale leaf @p0", async ({ page }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
   const { open } = await workspaces(page);
   expect(open.length).toBeGreaterThan(1);
@@ -151,7 +151,7 @@ test("several open workspaces: one tile each, and no stale leaf", async ({ page 
   expect(keys.filter((key) => key.startsWith("ws-stale-"))).toEqual([]);
 });
 
-test("42 open terminals the host grids: one tile holds them all as tabs, the active one shown", async ({
+test("42 open terminals the host grids: one tile holds them all as tabs, the active one shown @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: true });
@@ -200,7 +200,7 @@ const within = (
   inner.right <= outer.right + 1 &&
   inner.bottom <= outer.bottom + 1;
 
-test("every body draws within its tile's frame, at full width and with tiles under the floor", async ({
+test("every body draws within its tile's frame, at full width and with tiles under the floor @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
@@ -220,7 +220,7 @@ test("every body draws within its tile's frame, at full width and with tiles und
     expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
 });
 
-test("a terminal shown as a tab is reached with the tab-cycle key", async ({ page }) => {
+test("a terminal shown as a tab is reached with the tab-cycle key @p0", async ({ page }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
   const { active } = await workspaces(page);
   const tile = page.locator(`[data-tile-frame="${active}"]`);

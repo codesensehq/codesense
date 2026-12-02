@@ -346,8 +346,8 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
         .toEqual([KEY, ...holds]);
       await expect(page.locator(XTERM)).toHaveCount(1);
       expect(await same(page, XTERM, "xterm"), name).toBe(true);
-      // Hiding the section moves the one tile host over the content area: a workspace body is
-      // drawn again there, so only the agent's parked display is held to its node.
+      // Hiding the section takes the tile host down and showing it draws a workspace body again,
+      // so only the agent's parked display is held to its node.
       if (name !== "hide and show") expect(await same(page, SIBLING, "sibling"), name).toBe(true);
       else await mark(page, SIBLING, "sibling");
       await expectView(page, "chat");
