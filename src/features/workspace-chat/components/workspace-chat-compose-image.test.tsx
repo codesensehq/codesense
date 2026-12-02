@@ -1,0 +1,155 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The composer's dropped and pasted images: staged as one chip, sent by their token, and
+ * replaced by a GIF (or replacing one).
+ */
+import { useState } from "react";
+import { describe, expect, it, vi, beforeEach } from "vitest";
+import { act, fireEvent, render, screen } from "@/test-utils";
+import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
+import type { IngestedImage } from "@/tauri/commands";
+
+type DragDropHandler = (event: { payload: unknown }) => void;
+const handlers: DragDropHandler[] = [];
+vi.mock("@tauri-apps/api/webview", () => ({
+  getCurrentWebview: () => ({
+    onDragDropEvent: (handler: DragDropHandler) => {
+      handlers.push(handler);
+      return Promise.resolve(() => {});
+    },
+  }),
+}));
+
+const image = (alt: string): IngestedImage => ({
+  token: `t-${alt}`,
+  alt,
+  mime: "image/png",
+  width: 2,
+  height: 3,
+  bytes: 20,
+  preview: "data:image/png;base64,AA==",
+});
+const ingestDrop = vi.fn(async (path: string) => image(path.split("/").pop()!));
+const ingestPaste = vi.fn(async (_bytes: Uint8Array) => image("Pasted image"));
+vi.mock("@/tauri/commands", async (original) => ({
+  ...(await original<typeof import("@/tauri/commands")>()),
+  workspaceChatIngestDrop: (path: string) => ingestDrop(path),
+  workspaceChatIngestPaste: (bytes: Uint8Array) => ingestPaste(bytes),
+}));
+
+import { WorkspaceChatCompose, type WorkspaceChatComposeProps } from "./workspace-chat-compose";
+
+const TEAM = { org: "acme", team: "core" };
+
+function Harness({
+  initialMedia = null,
+  ...props
+}: Partial<WorkspaceChatComposeProps> & {
+  initialMedia?: DraftGif | null;
+}) {
+  const [text, setText] = useState("");
+  const [media, setMedia] = useState<DraftGif | null>(initialMedia);
+  return (
+    <section className="wc">
+      <WorkspaceChatCompose
+        draft={{ text, setText, media, setMedia }}
+        displayName="Ada"
+        sending={false}
+        error={null}
+        onDismissError={() => {}}
+        onSend={async () => {}}
+        gifTeam={null}
+        {...props}
+      />
+    </section>
+  );
+}
+
+/** Lay the composer out at the origin and drop `paths` on it. */
+async function dropOn(paths: string[]) {
+  const form = screen.getByTestId("workspace-chat-compose");
+  form.getBoundingClientRect = () => ({ left: 0, top: 0, right: 300, bottom: 100 }) as DOMRect;
+  document.elementFromPoint = () => form;
+  await act(async () => {
+    for (const h of handlers) h({ payload: { type: "drop", paths, position: { x: 10, y: 10 } } });
+  });
+}
+
+beforeEach(() => {
+  handlers.length = 0;
+  ingestDrop.mockClear();
+  ingestPaste.mockClear();
+});
+
+describe("a dropped or pasted image", () => {
+  it("stages as a chip with its preview and name, and sends alone by its token", async () => {
+    const onSend = vi.fn(async () => {});
+    render(<Harness onSend={onSend} />);
+    await dropOn(["/Users/me/cat.png"]);
+    const chip = screen.getByTestId("workspace-chat-image");
+    expect(chip.querySelector("img")!.getAttribute("src")).toBe("data:image/png;base64,AA==");
+    expect(chip.textContent).toContain("cat.png");
+    const send = screen.getByTestId("workspace-chat-send");
+    expect(send).not.toBeDisabled();
+    await act(async () => fireEvent.click(send));
+    expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
+    expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+  });
+
+  it("is removed by its Remove button", async () => {
+    render(<Harness />);
+    await dropOn(["/cat.png"]);
+    fireEvent.click(screen.getByLabelText("Remove image"));
+    expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+    expect(screen.getByTestId("workspace-chat-send")).toBeDisabled();
+  });
+
+  it("is replaced by a second drop, and a multi-file drop says it took the first", async () => {
+    render(<Harness />);
+    await dropOn(["/a.png"]);
+    await dropOn(["/b.png", "/c.png"]);
+    expect(screen.getAllByTestId("workspace-chat-image")).toHaveLength(1);
+    expect(screen.getByTestId("workspace-chat-image").textContent).toContain("b.png");
+    expect(screen.getByTestId("workspace-chat-stage-note").textContent).toContain("first image");
+  });
+
+  it("shows an inline note for a non-image file and stages nothing", async () => {
+    render(<Harness />);
+    await dropOn(["/report.pdf"]);
+    expect(screen.queryByTestId("workspace-chat-image")).toBeNull();
+    expect(screen.getByTestId("workspace-chat-stage-note").textContent).toBe(
+      "Only images can be sent for now.",
+    );
+  });
+
+  it("stages a pasted image", async () => {
+    render(<Harness />);
+    const file = new File([new Uint8Array(4)], "image.png", { type: "image/png" });
+    await act(async () => {
+      fireEvent.paste(screen.getByLabelText("Compose message"), {
+        clipboardData: { getData: () => "", files: [file] },
+      });
+    });
+    expect(ingestPaste).toHaveBeenCalled();
+    expect(screen.getByTestId("workspace-chat-image").textContent).toContain("Pasted image");
+  });
+
+  it("replaces a staged GIF: one picture per message", async () => {
+    const onSend = vi.fn(async () => {});
+    const gif: DraftGif = {
+      provider: "giphy",
+      id: "g1",
+      url: "https://media.giphy.com/g1.gif",
+      title: "Ship it",
+      alt: "Ship it",
+      previewData: "data:image/gif;base64,R0lGODlhAQABAAAAACw=",
+      width: 4,
+      height: 3,
+      team: TEAM,
+    };
+    render(<Harness initialMedia={gif} onSend={onSend} />);
+    await dropOn(["/cat.png"]);
+    await act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
+    expect(onSend).toHaveBeenCalledWith("", undefined, "t-cat.png");
+  });
+});
