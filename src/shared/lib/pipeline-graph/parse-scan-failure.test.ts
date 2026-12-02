@@ -22,10 +22,7 @@ function dir(absoluteDirPath: string, subEpics: DerivedPipelineTree[] = []): Der
 }
 
 const held = dir("/ctx/acme", [
-  dir("/ctx/acme/reviews", [
-    dir("/ctx/acme/reviews/2026-11"),
-    dir("/ctx/acme/reviews/2026-11b"),
-  ]),
+  dir("/ctx/acme/reviews", [dir("/ctx/acme/reviews/2026-11"), dir("/ctx/acme/reviews/2026-11b")]),
   dir("/ctx/acme/a: b", [dir("/ctx/acme/a: b/x")]),
 ]);
 
@@ -60,8 +57,7 @@ describe("parseScanFailure", () => {
   });
 
   it("never splits a path on `: `", () => {
-    const error =
-      "Failed to read directory: /ctx/acme/a: b/x: Permission denied (os error 13)";
+    const error = "Failed to read directory: /ctx/acme/a: b/x: Permission denied (os error 13)";
     expect(parseScanFailure(error, held)).toMatchObject({
       cause: "permission",
       absoluteDirPath: "/ctx/acme/a: b/x",
@@ -96,6 +92,12 @@ describe("parseScanFailure", () => {
 
   it("maps a stall, a crashed scan and anything else, and never throws", () => {
     expect(parseScanFailure(CONTENT_SCAN_TIMED_OUT, null).cause).toBe("timedOut");
+    expect(
+      parseScanFailure(
+        "Loading team context timed out. Retry after workspace setup finishes.",
+        null,
+      ).cause,
+    ).toBe("timedOut");
     expect(
       parseScanFailure("scan_pipeline_tree task panicked: JoinError::Panic(Id(7), ...)", held)
         .cause,

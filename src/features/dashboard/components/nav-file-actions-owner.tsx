@@ -293,8 +293,10 @@ export function NavFileActionsOwner({
     return { stories, agents };
   }, [scopeTree, selectedPath, openTabs, scopeAgents, teamKey]);
   // A partial or stopped tree (one with `progress`) lists only part of the team, so the live hub
-  // keeps the last complete story list instead of churning on every partial.
-  const scopeTreeIncomplete = !!scopeTree?.progress;
+  // keeps the last complete story list instead of churning on every partial. So does the empty
+  // root the list holds before its first read or after that read failed.
+  const scopeTreeIncomplete =
+    !!scopeTree?.progress || readState?.kind === "cold" || readState?.kind === "failedEmpty";
   useEffect(() => {
     if (scopeTreeIncomplete) return;
     const at = teamKey.lastIndexOf(":");

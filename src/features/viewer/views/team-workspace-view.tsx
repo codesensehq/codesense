@@ -49,7 +49,8 @@ import { useContextMoveRowSlot } from "@/features/context-mobility/context-mobil
 import { useSprintRegistry } from "@/features/viewer/hooks/use-sprint-registry";
 import { LeftNavHeader } from "@/features/dashboard/components/left-nav-header";
 import { findScopedSubtree } from "@/shared/lib/pipeline-graph/pipeline-utils";
-import { withoutPendingRows } from "@/shared/lib/pipeline-graph/without-pending-rows";
+import { deriveReadState, type NavReadState } from "@/shared/lib/pipeline-graph/read-state";
+import { parseScanFailure } from "@/shared/lib/pipeline-graph/parse-scan-failure";
 import { useStrandedDrillFallback } from "../hooks/use-stranded-drill-fallback";
 import { buildPipelineGraph } from "@/shared/lib/pipeline-graph/pipeline-graph";
 import type { DerivedPipelineTree, PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -271,6 +272,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
     error: fullTreeError,
     partialTree: fullPartialTree,
     stopped: fullTreeStopped,
+    stalled: fullTreeStalled,
     refetch: refetchTree,
   } = usePipelineTree(navRepoPath, "", undefined, isActiveView, teamKey);
   // The shell's surfaces for the active team (the shared tray, the epic repos overlay) read this
@@ -309,16 +311,43 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   );
   const selectedFullTree = isPrivate ? privateTree.tree : fullPipelineTree;
   const selectedStopped = isPrivate ? privateTree.stopped : fullTreeStopped;
-  // While a scan runs with no complete tree yet, the nav shows its latest partial, with the rows
-  // still being read left out. Every other consumer keeps `selectedFullTree`.
+  // The nav alone reads the raw partial (its unread rows included) ahead of the full tree: while a
+  // scan runs, after a stop (the full tree is the stopped one, stripped) and after a failure partway.
+  // Every other consumer keeps `selectedFullTree`.
   const selectedPartialTree = isPrivate ? privateTree.partialTree : fullPartialTree;
   const selectedTreeError = isPrivate ? privateTree.error : fullTreeError;
-  const shownPartialTree = useMemo(
-    () =>
-      selectedPartialTree && !selectedTreeError ? withoutPendingRows(selectedPartialTree) : null,
-    [selectedPartialTree, selectedTreeError],
-  );
-  const navSourceTree = selectedFullTree ?? shownPartialTree;
+  const selectedLoading = isPrivate ? privateTree.loading : fullTreeLoading;
+  const selectedStalled = isPrivate ? privateTree.stalled : fullTreeStalled;
+  const selectedRefetch = isPrivate ? privateTree.refetch : refetchTree;
+  const navSourceTree = selectedPartialTree ?? selectedFullTree;
+  const readState = useMemo<NavReadState | null>(() => {
+    const { kind, reading } = deriveReadState({
+      tree: selectedFullTree,
+      partialTree: selectedPartialTree,
+      loading: selectedLoading,
+      error: selectedTreeError,
+      stalled: selectedStalled,
+    });
+    if (!kind) return null;
+    return {
+      kind,
+      reading,
+      progress: navSourceTree?.progress,
+      stalled: !!selectedStalled,
+      failure: selectedTreeError ? parseScanFailure(selectedTreeError, navSourceTree) : null,
+      source: isPrivate ? "private" : "team",
+      retry: selectedRefetch,
+    };
+  }, [
+    selectedFullTree,
+    selectedPartialTree,
+    selectedLoading,
+    selectedTreeError,
+    selectedStalled,
+    selectedRefetch,
+    navSourceTree,
+    isPrivate,
+  ]);
   const scopedPipelineTree = useMemo(() => {
     if (!navSourceTree) return null;
     const scoped = findScopedSubtree(navSourceTree, pipelineScope);
@@ -1010,11 +1039,13 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
   // re-firing when only render-scoped values change.
   const viewerRootAbsolute =
     (isPrivate ? navSource.content?.teamContentPath : repo?.teamContentPath) ?? "";
-  // Keep the ordinary Source picker available when the first private scan fails.
+  // An empty root while nothing is read yet, or nothing could be: the filter row, the Source picker
+  // and the status line stay mounted.
+  const readStateKind = readState?.kind;
   const displayedNavTree = useMemo<DerivedPipelineTree | null>(
     () =>
       navTree ??
-      (isPrivate && privateTree.error
+      (readStateKind === "cold" || readStateKind === "failedEmpty"
         ? {
             dirPath: "",
             dirName: "",
@@ -1026,11 +1057,11 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
             mainDoc: null,
           }
         : null),
-    [navTree, isPrivate, privateTree.error, viewerRootAbsolute],
+    [navTree, readStateKind, viewerRootAbsolute],
   );
-  const navReadError = isPrivate
-    ? privateTree.error
-    : (fullTreeError ?? (teamContent.kind === "unavailable" ? teamContent.error : null));
+  // A team whose context isn't set up: the scan never runs, so this is the only line.
+  const teamUnavailableError =
+    !isPrivate && teamContent.kind === "unavailable" ? teamContent.error : null;
 
   // SW-XS-15: what the nav overlay and its context menu need from the picked agent's
   // context. Absent on Team (everything): no overlay, no edits.
@@ -1553,26 +1584,14 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
             private file shows as new. <button onClick={navSource.retryBaseline}>Try again</button>
           </p>
         )}
-        {navReadError && (
+        {teamUnavailableError && (
           <div role="alert" className="px-3 py-2 text-sm text-muted-foreground">
-            <p>{navReadError}</p>
-            {!isPrivate && teamContent.kind === "unavailable" ? (
-              <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
-                Choose a team
-              </button>
-            ) : (
-              <button type="button" onClick={isPrivate ? privateTree.refetch : refetchTree}>
-                Retry
-              </button>
-            )}
+            <p>{teamUnavailableError}</p>
+            <button type="button" onClick={() => useUiStore.getState().setTeamSwitcherOpen(true)}>
+              Choose a team
+            </button>
           </div>
         )}
-        {(isPrivate ? privateTree.loading : fullTreeLoading || teamContent.kind === "loading") &&
-          !navTree && (
-            <div role="status" className="px-3 py-2 text-sm text-muted-foreground">
-              Loading team context…
-            </div>
-          )}
         <FileNavSlotMount teamKey={teamKey} selected={activeTabPath}>
           {
             displayedNavTree ? (
@@ -1628,6 +1647,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                     : moveActionSlot
                 }
                 agentContext={isPrivate ? undefined : navAgentContext}
+                readState={readState}
               />
             ) : null
             /* SF-8: when `fullPipelineTree` is non-null but the scoped
@@ -1869,9 +1889,9 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                 })}
                 {!activeTabPath && teamContent.kind !== "no-teams" && (
                   <div className="absolute inset-0 flex items-center justify-center px-8 text-center text-sm text-muted-foreground">
-                    {fullTreeLoading || teamContent.kind === "loading"
+                    {(fullTreeLoading && !fullPartialTree) || teamContent.kind === "loading"
                       ? "Loading team context…"
-                      : fullTreeError || teamContent.kind === "unavailable"
+                      : (fullTreeError && !fullPartialTree) || teamContent.kind === "unavailable"
                         ? "Your context is unavailable. See the sidebar for recovery."
                         : "Open a file from the sidebar, or create a document to build your team context."}
                   </div>

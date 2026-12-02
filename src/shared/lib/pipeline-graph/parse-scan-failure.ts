@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { CONTENT_SCAN_TIMED_OUT } from "./content-scan-queue";
 import type { DerivedPipelineTree } from "./types";
 
 /**
@@ -34,10 +33,12 @@ export type ScanFailure = {
 // `: <io error> (os error N)` at the very end. The io message never holds a `:`, so a path that
 // does is never cut.
 const OS_TAIL = /: ([^:]*) \(os error -?\d+\)$/;
+// The stall frame (`CONTENT_SCAN_TIMED_OUT`) and the hook's bootstrap deadline.
+const TIMED_OUT = /^(?:Reading|Loading) team context timed out\./;
 const CRASHED = /^\S+ task (?:panicked|cancelled): /;
 
 function causeOf(error: string, tail: string | undefined): ScanFailureCause {
-  if (error === CONTENT_SCAN_TIMED_OUT) return "timedOut";
+  if (TIMED_OUT.test(error)) return "timedOut";
   if (CRASHED.test(error)) return "crashed";
   if (tail !== undefined) {
     if (/no such file|cannot find/i.test(tail)) return "missing";
