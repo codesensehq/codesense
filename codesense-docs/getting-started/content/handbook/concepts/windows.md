@@ -81,7 +81,7 @@ Terminal output goes to the window that shows the terminal. A terminal that need
 
 ## When a display comes and goes
 
-Unplug a display and each window on it moves to a display that's still there, inside the screen, at the same size. A maximized window stays maximized. Plug the display in again and each window goes back to where it was on it. The same happens when a display changes resolution or wakes late from sleep.
+Unplug a display and each window on it moves to a display that's still there, inside the screen, at the same size where it fits. A maximized window stays maximized. Plug the display in again and each window goes back to where it was on it. The same happens when a display changes resolution or wakes late from sleep.
 
 - A window that moved because its display is gone tells you once: "‹title› moved here because its display is gone. It goes back when you plug it in."
 - A window you move or resize while its display is away stays where you put it. It doesn't go back when the display returns.
