@@ -67,9 +67,9 @@ type AgentState = ReturnType<typeof useAgentStateStore.getState>;
 /**
  * Where a CLI started by hand stands on its chat cover: the chat covers the tab once the CLI is
  * first Ready, never before. `pending`: it runs, with hooks or an observed host, but is not yet
- * idle; `ready`: its first idle. Null for a launched tab, a tab with a chat entry (shown, or hidden by the person's
- * choice) or a pending launch mark, a plain shell, and a CLI only the process tree knows of,
- * which never reports Ready and so stays on the CLI.
+ * idle; `ready`: its first idle. Null for a launched tab, a tab with a chat entry (shown, or
+ * hidden by the person's choice) or a pending launch mark, a plain shell, and a CLI only the
+ * process tree knows of, which never reports Ready and so stays on the CLI.
  */
 export function handCoverOf(
   agent: AgentState,
