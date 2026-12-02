@@ -29,7 +29,7 @@ export interface CanMoveCheck {
 
 /** Whether each key may leave this window now: a key with an unsaved edit is `dirty`, and so is
  *  a tile key whose body cannot go yet (its tab's unsaved edit, or its terminal attaching). */
-export function canMoveAnswers(keys: readonly ItemKey[]): CanMoveResult[] {
+function canMoveAnswers(keys: readonly ItemKey[]): CanMoveResult[] {
   return keys.map((key) =>
     (key.kind === TILE_ITEM_KIND ? tileBusy(key.id) : isItemDirty(key))
       ? { key, ok: false, reason: "dirty" }

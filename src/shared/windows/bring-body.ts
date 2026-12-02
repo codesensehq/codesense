@@ -21,7 +21,7 @@ import { tabItemOfTile } from "./tile-tab-item";
 import type { BringEnd } from "./window-slice";
 
 /** `tile`'s window item key: a bare (shell) id takes its team from the terminal tab rows. */
-export function tileItemKey(tile: string): ItemKey | null {
+function tileItemKey(tile: string): ItemKey | null {
   const rows = terminalTabMirrorRows(useViewerStore.getState());
   return itemKeyForTile(tile, new Map(rows.map((row) => [row.id, row.team])));
 }
