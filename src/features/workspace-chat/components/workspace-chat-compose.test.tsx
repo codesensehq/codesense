@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The composer's GIF button, picker and stage, with the real kit picker and a fake adapter, and
- * its emoji button and picker over the kit's emoji data.
+ * its emoji button, picker and `:` shortcode list over the kit's emoji data.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -215,6 +215,83 @@ describe("the emoji button and picker", () => {
     await settle();
     rerender(<Harness gifAdapter={fakeAdapter().factory} visible={false} />);
     expect(emojiPicker().hidden).toBe(true);
+  });
+});
+
+const shortcodes = () => document.querySelector<HTMLElement>(".cs-emoji.sc")!;
+const options = () => [...shortcodes().querySelectorAll<HTMLElement>('[role="option"]')];
+/** Type `value` into the message, as a person does, with the caret at its end. */
+async function typeText(value: string) {
+  const box = textarea() as HTMLTextAreaElement;
+  box.focus();
+  fireEvent.input(box, { target: { value } });
+  await settle();
+  await settle();
+}
+
+describe("the : shortcode list", () => {
+  it("lists matches above the message as it is typed, in the emoji button's host", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    expect(textarea()).toHaveAttribute("aria-autocomplete", "list");
+    await typeText("Merged and green :party");
+    const list = screen.getByRole("listbox", { name: "Emoji matching :party" });
+    expect(list).toBe(shortcodes());
+    expect(list.parentElement).toHaveClass("wc-emoji-anchor");
+    expect(options().map((o) => o.getAttribute("aria-label"))).toEqual([
+      "party popper",
+      "partying face",
+    ]);
+    expect(textarea()).toHaveAttribute("aria-activedescendant", options()[0]!.id);
+    expect(document.activeElement).toBe(textarea());
+  });
+
+  it("↓ then Enter puts that emoji in place of the shortcode without sending; the next Enter sends", async () => {
+    const onSend = vi.fn(async () => {});
+    render(<Harness onSend={onSend} gifAdapter={fakeAdapter().factory} />);
+    await typeText("Merged and green :party");
+    fireEvent.keyDown(textarea(), { key: "ArrowDown" });
+    expect(textarea()).toHaveAttribute("aria-activedescendant", options()[1]!.id);
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(textarea()).toHaveValue("Merged and green 🥳 ");
+    expect(shortcodes().hidden).toBe(true);
+    expect(textarea()).not.toHaveAttribute("aria-activedescendant");
+    expect(onSend).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(onSend).toHaveBeenCalledTimes(1);
+    expect((onSend.mock.calls[0] as unknown[])[0]).toBe("Merged and green 🥳");
+  });
+
+  it("Tab inserts too, and Recent then offers the emoji", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await typeText(":rocket");
+    fireEvent.keyDown(textarea(), { key: "Tab" });
+    await settle();
+    expect(textarea()).toHaveValue("🚀 ");
+    expect(document.activeElement).toBe(textarea());
+    fireEvent.click(emojiButton());
+    await settle();
+    const recent = emojiPicker().querySelector(
+      '[role="rowgroup"][aria-label="Recent"] [role="gridcell"]',
+    );
+    expect(recent?.textContent).toBe("🚀");
+  });
+
+  it("does not open for a time, a link or one letter", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    for (const text of ["at 12:30", "see http://x", "a :b"]) {
+      await typeText(text);
+      expect(screen.queryByRole("listbox")).toBeNull();
+    }
+  });
+
+  it("closes when the host hides", async () => {
+    const { rerender } = render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await typeText(":party");
+    expect(shortcodes().hidden).toBe(false);
+    rerender(<Harness gifAdapter={fakeAdapter().factory} visible={false} />);
+    expect(shortcodes().hidden).toBe(true);
   });
 });
 
@@ -526,6 +603,22 @@ describe("Escape stays in the composer", () => {
     expect(textarea()).toHaveValue("half a thought");
     expect(s.overlayEscape).not.toHaveBeenCalled();
     expect(s.interrupt).not.toHaveBeenCalled();
+    s.done();
+  });
+
+  it("in the : shortcode list: it closes, nothing above hears it, and the next Enter sends", async () => {
+    const onSend = vi.fn(async () => {});
+    const s = withSpies({ onSend });
+    await typeText(":party");
+    expect(shortcodes().hidden).toBe(false);
+    fireEvent.keyDown(textarea(), { key: "Escape" });
+    expect(shortcodes().hidden).toBe(true);
+    expect(document.activeElement).toBe(textarea());
+    expect(s.overlayEscape).not.toHaveBeenCalled();
+    expect(s.interrupt).not.toHaveBeenCalled();
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(onSend).toHaveBeenCalledWith(":party", undefined);
     s.done();
   });
 

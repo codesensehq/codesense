@@ -2331,7 +2331,8 @@ button.ibx-chip::after,
   right: 10px;
   pointer-events: none;
 }
-.ibx-emoji-anchor .cs-emoji.ep {
+.ibx-emoji-anchor .cs-emoji.ep,
+.ibx-emoji-anchor .cs-emoji.sc {
   pointer-events: auto;
 }
 .ibx .ibx-emoji-btn {
@@ -3265,6 +3266,15 @@ button.ibx-media-open {
   top: -1px;
   left: 0;
   right: 0;
+}
+/* The `:` shortcode list stays above the box, at its left edge; the compact chat gets 24 px rows
+   and no key line. */
+[data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.sc {
+  left: 10px;
+}
+.ibx-comp.compact {
+  --cs-sc-row: 24px;
+  --cs-sc-foot: none;
 }
 [data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.ep {
   left: 0;

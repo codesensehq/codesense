@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
- * The 1:1 agent chat's emoji button inside the real chat overlay: a pick goes in at the caret and
- * focus goes back to the message; Escape in the picker closes it there and stops, so the overlay
- * neither flips to the CLI nor interrupts the agent's turn.
+ * The 1:1 agent chat's emoji button and `:` shortcode list inside the real chat overlay: a pick
+ * goes in at the caret and focus goes back to the message; Escape in the picker or the list closes
+ * it there and stops, so the overlay neither flips to the CLI nor interrupts the agent's turn.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -115,6 +115,13 @@ const emojiButton = () => screen.getByRole("button", { name: "Add emoji" });
 const picker = () => document.querySelector<HTMLElement>(".cs-emoji.ep")!;
 const search = () => picker().querySelector<HTMLInputElement>('input[type="search"]')!;
 
+const shortcodes = () => document.querySelector<HTMLElement>(".cs-emoji.sc")!;
+async function typeText(value: string) {
+  box().focus();
+  fireEvent.input(box(), { target: { value } });
+  await waitFor(() => expect(shortcodes().hidden).toBe(false));
+}
+
 async function openPicker() {
   fireEvent.click(emojiButton());
   await waitFor(() => expect(document.activeElement).toBe(search()));
@@ -171,5 +178,34 @@ describe("the 1:1 chat's emoji button", () => {
     expect(document.activeElement).toBe(box());
     expect(interrupt).not.toHaveBeenCalled();
     expect(showAgentCli).not.toHaveBeenCalled();
+  });
+
+  it("lists : shortcode matches in the emoji host, and Enter puts one in without sending", async () => {
+    const interrupt = await openChat();
+    await typeText("ship :thumbs");
+    const list = screen.getByRole("listbox", { name: "Emoji matching :thumbs" });
+    expect(list.parentElement).toHaveClass("ibx-emoji-anchor");
+    expect(box()).toHaveAttribute(
+      "aria-activedescendant",
+      list.querySelector('[role="option"]')!.id,
+    );
+    fireEvent.keyDown(box(), { key: "Enter" });
+    expect(box()).toHaveValue("ship 👍 ");
+    expect(list.hidden).toBe(true);
+    expect(document.activeElement).toBe(box());
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => /as_human/.test(cmd))).toEqual([]);
+  });
+
+  it("Escape in the : shortcode list closes it, with no CLI flip and no interrupt", async () => {
+    const interrupt = await openChat();
+    await typeText("half :party");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(shortcodes().hidden).toBe(true);
+    expect(box()).toHaveValue("half :party");
+    expect(document.activeElement).toBe(box());
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(showAgentCli).not.toHaveBeenCalled();
+    expect(useAgentInboxRailStore.getState().bySession[SESSION]).toBeDefined();
   });
 });

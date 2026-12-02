@@ -8,6 +8,10 @@ import {
   type EmojiPicker,
   type EmojiRecent,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
+import {
+  mountEmojiShortcodes,
+  type EmojiShortcodes,
+} from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js";
 import emojiUrl from "../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json?url";
 // The kit's picker styles, mounted with styles:false; each composer maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
@@ -39,7 +43,8 @@ function remember(item: EmojiPick) {
  * The composers' emoji button and the kit's All emoji picker (`emoji-picker.js`, the Inbox
  * pane's), mounted in `hostRef` above the composer. A pick goes in at the textarea's caret (over
  * a selection) and focus goes back to it; Esc in the picker, or on the button while it is open,
- * closes it there too, and stops, so nothing above the composer hears it.
+ * closes it there too, and stops, so nothing above the composer hears it. The textarea also gets
+ * the kit's `:` shortcode list (`emoji-shortcodes.js`) in the same host, sharing Recent and tone.
  */
 export function useEmojiCompose({
   textareaRef,
@@ -59,6 +64,7 @@ export function useEmojiCompose({
   const hostRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPicker | null>(null);
+  const shortcodesRef = useRef<EmojiShortcodes | null>(null);
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -98,15 +104,33 @@ export function useEmojiCompose({
       },
     });
     pickerRef.current = picker;
+    const box = textareaRef.current;
+    const shortcodes =
+      box &&
+      mountEmojiShortcodes(box, {
+        load: loadEmojiData,
+        host,
+        styles: false,
+        tone: () => tone,
+        onInsert: (value, item) => {
+          remember(item);
+          onChangeRef.current(value);
+        },
+      });
+    shortcodesRef.current = shortcodes;
     return () => {
       picker.close("quiet");
       picker.destroy();
       if (pickerRef.current === picker) pickerRef.current = null;
+      shortcodes?.destroy();
+      if (shortcodesRef.current === shortcodes) shortcodesRef.current = null;
     };
   }, [textareaRef]);
 
   useEffect(() => {
-    if (!visible) pickerRef.current?.close("quiet");
+    if (visible) return;
+    pickerRef.current?.close("quiet");
+    shortcodesRef.current?.close();
   }, [visible]);
 
   const button = (
