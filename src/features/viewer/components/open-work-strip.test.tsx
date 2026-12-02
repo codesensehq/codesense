@@ -99,7 +99,7 @@ import {
   storyWs,
   strip,
   stripSequence,
-} from "./open-work-strip.test-util";
+} from "./test-utils/open-work-strip";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 beforeEach(resetStrip);
