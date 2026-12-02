@@ -506,9 +506,7 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
         onEvenPair();
         options.onDoubleClick?.(index);
       }}
-      className={`transition-colors ${
-        lit ? "bg-[var(--cs-accent,#388bfd)]" : "bg-[var(--cs-sidebar-border,#30363d)]"
-      } ${hidden ? "hidden" : ""}`}
+      className={`transition-colors ${lit ? "bg-accent" : "bg-border"} ${hidden ? "hidden" : ""}`}
     >
       <span
         aria-hidden="true"
