@@ -680,15 +680,35 @@ mod split {
         run(root, scan, cache, until)
     }
 
-    /// A streaming scan of `root` as `scan` says, sending a partial at every
-    /// tick: its result and counters, and the partials it sent.
+    /// The files under `root`, at every depth, not following symlinks; a
+    /// dir that can't be read counts none.
+    fn file_count(root: &Path) -> usize {
+        let Ok(entries) = fs::read_dir(root) else {
+            return 0;
+        };
+        let mut files = 0;
+        for entry in entries.flatten() {
+            match entry.file_type() {
+                Ok(kind) if kind.is_dir() => files += file_count(&entry.path()),
+                Ok(kind) if kind.is_file() => files += 1,
+                _ => {}
+            }
+        }
+        files
+    }
+
+    /// A streaming scan of `root` as `scan` says: its result and counters,
+    /// and the partials it sent. A partial is due at every tick on a small
+    /// tree, and about 64 times a scan on a large one: each partial builds and
+    /// serializes the whole tree so far, so one at every tick of a large tree
+    /// would cost the square of its size.
     fn scan_streaming(
         root: &Path,
         scan: &Scan,
         cache: Option<&SharedScanParseCache>,
     ) -> (Result<DerivedPipelineTree, String>, Counters, Vec<String>) {
         let (budget, sent) = stream();
-        seams::set_partial_every(Some(1));
+        seams::set_partial_every(Some((file_count(root) / 32).max(1)));
         let (result, counters) = run_with(root, scan, cache, budget);
         seams::set_partial_every(None);
         (result, counters, sent.take())
