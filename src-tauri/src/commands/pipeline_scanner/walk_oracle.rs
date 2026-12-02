@@ -83,7 +83,7 @@ fn oracle_detect_main_doc(
 // Navigation rejects partial enumeration. Legacy scanner helpers retain
 // their existing best-effort behavior while callers migrate independently.
 fn oracle_record_read_failure(stats: &ScanStats, path: &Path, error: &std::io::Error) -> bool {
-    if stats.deadline.is_none() {
+    if !stats.budget.strict() {
         return false;
     }
     stats
@@ -354,7 +354,7 @@ pub(super) fn oracle_walk_dir(
         // that touches disk beyond the walk's `read_dir`. Its cost is what
         // `cold − warm` isolates in the benchmark.
         let parse = stats.entry_parse(path, scan_cache::stamp_of(metadata));
-        if parse.is_none() && stats.deadline.is_some() {
+        if parse.is_none() && stats.budget.strict() {
             stats
                 .read_failure
                 .borrow_mut()

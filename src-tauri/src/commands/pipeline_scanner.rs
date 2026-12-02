@@ -32,11 +32,13 @@ use tauri::Manager;
 
 mod build;
 mod inherited;
+mod partial;
 mod scan_cache;
 mod walk;
 #[cfg(test)]
 mod walk_oracle;
 
+use partial::ScanBudget;
 use scan_cache::{EntryParse, MainParse, ScanParse};
 
 // ----- Normalization ---------------------------------------------------------
@@ -1117,7 +1119,8 @@ const MAX_LOGGED_MISSES: usize = 20;
 struct ScanStats {
     caller: crate::context_repo::caller_scope::CallerScope,
     view: Option<std::sync::Arc<crate::context_repo::inheritance::TeamView>>,
-    deadline: Option<std::time::Instant>,
+    /// The clock the scan runs against, and whether a read failure fails it.
+    budget: ScanBudget,
     read_failure: std::cell::RefCell<Option<String>>,
     cache_misses: std::cell::Cell<usize>,
     /// SW-FX-9: count of stale cache hits — entries whose backing file is
@@ -1177,7 +1180,7 @@ impl ScanStats {
         Self {
             view: None,
             caller: Default::default(),
-            deadline: None,
+            budget: ScanBudget::Unbounded,
             read_failure: std::cell::RefCell::new(None),
             cache_misses: std::cell::Cell::new(0),
             cache_stale: std::cell::Cell::new(0),
@@ -1198,8 +1201,7 @@ impl ScanStats {
         {
             return true;
         }
-        self.deadline
-            .is_some_and(|deadline| std::time::Instant::now() >= deadline)
+        self.budget.out_of_time()
     }
 
     /// The parse of a md/html file the frontmatter cache didn't serve fresh:
@@ -1495,7 +1497,7 @@ pub(crate) fn scan_pipeline_tree_with_index_gaps(
         summary_headings,
         cache,
         meta_cfg,
-        None,
+        ScanBudget::Unbounded,
     )
 }
 
@@ -1508,7 +1510,7 @@ fn scan_pipeline_tree_with_deadline(
     summary_headings: &[String],
     cache: Option<&crate::install::frontmatter_cache::FrontmatterCache>,
     meta_cfg: &MetadataValidityConfig,
-    deadline: Option<std::time::Instant>,
+    budget: ScanBudget,
 ) -> Result<(DerivedPipelineTree, Vec<PathBuf>), String> {
     scan_pipeline_tree_with_deadline_for(
         team_content_path,
@@ -1518,7 +1520,7 @@ fn scan_pipeline_tree_with_deadline(
         summary_headings,
         cache,
         meta_cfg,
-        deadline,
+        budget,
         &Default::default(),
         None,
         None,
@@ -1538,7 +1540,7 @@ pub(crate) fn scan_pipeline_tree_for(
         &default_summary_headings(),
         cache,
         &MetadataValidityConfig::default(),
-        None,
+        ScanBudget::Unbounded,
         caller,
         None,
         None,
@@ -1625,7 +1627,7 @@ pub fn scan_for_bench(
         &default_summary_headings(),
         Some(index),
         &MetadataValidityConfig::default(),
-        None,
+        ScanBudget::Unbounded,
         &crate::context_repo::caller_scope::CallerScope::Human,
         Some(&cache.0),
         None,
@@ -1656,7 +1658,7 @@ fn scan_outcome(
     if stats.expired() {
         return Err("Reading team context timed out; the incomplete scan was discarded".into());
     }
-    if stats.deadline.is_some() {
+    if stats.budget.strict() {
         if let Some(error) = stats.read_failure.borrow().as_ref() {
             return Err(error.clone());
         }
@@ -1680,7 +1682,7 @@ fn scan_pipeline_tree_with_deadline_for(
     summary_headings: &[String],
     cache: Option<&crate::install::frontmatter_cache::FrontmatterCache>,
     meta_cfg: &MetadataValidityConfig,
-    deadline: Option<std::time::Instant>,
+    budget: ScanBudget,
     caller: &crate::context_repo::caller_scope::CallerScope,
     scan_cache: Option<&scan_cache::SharedScanParseCache>,
     overlay: Option<ScanOverlay<'_>>,
@@ -1697,7 +1699,7 @@ fn scan_pipeline_tree_with_deadline_for(
     // below stay live for the in-content-but-scope-missing case (drilled
     // into a deleted subdir within a real content dir), where R-14 scope
     // recovery is expected to fix the drill.
-    if deadline.is_some() {
+    if budget.strict() {
         let metadata = fs::metadata(team_content_path).map_err(|error| {
             format!(
                 "Team content is unavailable at {}: {error}",
@@ -1755,7 +1757,7 @@ fn scan_pipeline_tree_with_deadline_for(
     let stats = ScanStats {
         view,
         caller: caller.clone(),
-        deadline,
+        budget,
         scan: scan_cache.map(|cache| scan_cache::ScanSession::new(Arc::clone(cache), whole_root)),
         ..ScanStats::new()
     };
@@ -2078,11 +2080,12 @@ pub(crate) fn scan_pipeline_tree_and_heal_index(
         main_doc,
         summary_headings,
         meta_cfg,
+        ScanBudget::for_command(None, std::time::Instant::now()),
     )
 }
 
 /// The scan command's body against the root's scan cache, which also serves
-/// the inherited files the overlay reads.
+/// the inherited files the overlay reads, under `budget`.
 #[allow(clippy::too_many_arguments)]
 fn scan_and_heal_index(
     shared: Option<&crate::install::frontmatter_cache::SharedFrontmatterCache>,
@@ -2093,14 +2096,15 @@ fn scan_and_heal_index(
     main_doc: &str,
     summary_headings: &[String],
     meta_cfg: &MetadataValidityConfig,
+    budget: ScanBudget,
 ) -> Result<DerivedPipelineTree, String> {
     // R-14 + code-review P11: snapshot-clone at scan entry, then walk the owned
     // snapshot, so watcher commits don't queue behind the recursive walk.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let deadline = ScanBudget::deadline(&budget);
     let snapshot = shared.map(crate::install::frontmatter_cache::FrontmatterCache::snapshot);
     let mut overlay = |tree: &mut DerivedPipelineTree, stats: &ScanStats| {
         inherited::overlay_inherited_teams(tree, team_content_path, pipeline_root, |path| {
-            if std::time::Instant::now() >= deadline {
+            if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
                 return Err("Reading team context timed out during inherited resolution".into());
             }
             let name = path
@@ -2157,25 +2161,27 @@ fn scan_and_heal_index(
         summary_headings,
         snapshot.as_deref(),
         meta_cfg,
-        Some(deadline),
+        budget,
         &Default::default(),
         scan_cache,
         Some(&mut overlay),
     )?;
     drop(snapshot);
-    if std::time::Instant::now() >= deadline {
+    let past_deadline =
+        || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
+    if past_deadline() {
         return Err("Reading team context timed out during inherited resolution".into());
     }
     if let (Some(shared), false) = (shared, index_gaps.is_empty()) {
         if !crate::install::frontmatter_cache::FrontmatterCache::reindex_scan_gaps_with_deadline(
             shared,
             &index_gaps,
-            deadline,
+            partial::reindex_until(deadline, std::time::Instant::now()),
         ) {
             return Err("Reading team context timed out during index refresh".into());
         }
     }
-    if std::time::Instant::now() >= deadline {
+    if past_deadline() {
         return Err("Reading team context timed out during index refresh".into());
     }
     Ok(tree)
@@ -2232,6 +2238,7 @@ pub async fn scan_pipeline_tree(
         let persist = crate::commands::paths::codesense_home_dir().map(|home| {
             scan_cache::persist::Persist::new(crate::commands::paths::scan_cache_dir(&home))
         });
+        let budget = ScanBudget::for_command(None, std::time::Instant::now());
         let (tree, _writer) = scan_with_persisted_cache(
             persist.as_ref(),
             shared.as_ref(),
@@ -2241,6 +2248,7 @@ pub async fn scan_pipeline_tree(
             &main_doc,
             &headings,
             &meta_cfg,
+            budget,
         );
         tree
     })
@@ -2261,6 +2269,7 @@ fn scan_with_persisted_cache(
     main_doc: &str,
     headings: &[String],
     meta_cfg: &MetadataValidityConfig,
+    budget: ScanBudget,
 ) -> (
     Result<DerivedPipelineTree, String>,
     Option<std::thread::JoinHandle<()>>,
@@ -2275,6 +2284,7 @@ fn scan_with_persisted_cache(
         main_doc,
         headings,
         meta_cfg,
+        budget,
     );
     let writer = persist.and_then(|persist| scan_cache::persist::after_scan(repo, persist));
     (tree, writer)
@@ -6838,7 +6848,7 @@ mod navigation_scan_tests {
             &default_summary_headings(),
             None,
             &MetadataValidityConfig::default(),
-            Some(std::time::Instant::now()),
+            ScanBudget::Deadline(std::time::Instant::now()),
         );
         assert!(result.unwrap_err().contains("timed out"));
     }

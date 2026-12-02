@@ -43,7 +43,7 @@ pub(super) struct ListedDir {
     pub(super) pipeline_json: Option<Result<String, String>>,
     /// Why `read_dir` failed: the dir becomes an `order_error` node.
     pub(super) list_error: Option<String>,
-    /// A deadline scan's failure to read an entry; `resolve` raises it.
+    /// A strict scan's failure to read an entry; `resolve` raises it.
     pub(super) walk_failure: Option<String>,
 }
 
@@ -110,12 +110,12 @@ pub(super) fn walk(listing: &mut DirListing, stats: &ScanStats) {
     }
 }
 
-/// The failure a deadline scan keeps for an entry it couldn't read; a scan
-/// with no deadline skips the entry.
+/// The failure a strict scan keeps for an entry it couldn't read; an
+/// unbounded scan skips the entry.
 fn walk_failure(stats: &ScanStats, path: &Path, error: &std::io::Error) -> Option<String> {
     stats
-        .deadline
-        .is_some()
+        .budget
+        .strict()
         .then(|| format!("Failed to read directory: {}: {}", path.display(), error))
 }
 
@@ -307,7 +307,7 @@ pub(super) enum Resolved<'c> {
     Parse(Arc<EntryParse>),
     /// The dir's main doc.
     Main(Arc<MainParse>),
-    /// A deadline scan couldn't read it; the scan fails.
+    /// A strict scan couldn't read it; the scan fails.
     Unread,
     /// Not resolved: not a story or main doc, or past a cut or a failure.
     Skipped,
@@ -385,7 +385,7 @@ fn resolve_dir<'c>(
         }
         // RF-perf-11 (AC-1): a read here is the read+parse phase.
         let parse: Option<Arc<EntryParse>> = stats.entry_parse(path, file.stamp);
-        if parse.is_none() && stats.deadline.is_some() {
+        if parse.is_none() && stats.budget.strict() {
             let mut read_failure = stats.read_failure.borrow_mut();
             read_failure
                 .get_or_insert_with(|| format!("Failed to read content file: {}", path.display()));
@@ -393,7 +393,7 @@ fn resolve_dir<'c>(
             // The rest of this dir's stories stay unread; its sub-dirs don't.
             return true;
         }
-        // A legacy scan with no deadline still lists an unreadable file, as a
+        // An unbounded scan still lists an unreadable file, as a
         // doc with default fields.
         let parse: Arc<EntryParse> = parse.unwrap_or_else(|| {
             Arc::new(EntryParse {

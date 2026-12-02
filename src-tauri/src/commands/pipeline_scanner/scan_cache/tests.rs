@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use super::super::{
     default_summary_headings, scan_and_heal_index, scan_for_bench, BenchScanCache,
-    DerivedPipelineTree, MetadataValidityConfig,
+    DerivedPipelineTree, MetadataValidityConfig, ScanBudget,
 };
 use super::seams::{self, Counts};
 use super::{
@@ -167,6 +167,7 @@ fn scan_full(
         "",
         headings,
         &MetadataValidityConfig::default(),
+        ScanBudget::for_command(None, std::time::Instant::now()),
     )
 }
 
@@ -522,7 +523,7 @@ mod split {
     use crate::commands::pipeline_scanner::walk_oracle::oracle_walk_dir;
     use crate::commands::pipeline_scanner::{
         default_summary_headings, scan_dir, scan_outcome, walk, DerivedPipelineTree,
-        MetadataValidityConfig, PhaseAccum, ScanStats,
+        MetadataValidityConfig, PhaseAccum, ScanBudget, ScanStats,
     };
     use crate::context_repo::caller_scope::CallerScope;
     use crate::install::frontmatter_cache::FrontmatterCache;
@@ -596,7 +597,7 @@ mod split {
         let stats = ScanStats {
             view: crate::context_repo::inheritance::view_for_content(root),
             caller: scan.caller.clone(),
-            deadline,
+            budget: deadline.map_or(ScanBudget::Unbounded, ScanBudget::Deadline),
             scan: cache.map(|cache| ScanSession::new(Arc::clone(cache), true)),
             ..ScanStats::new()
         };
@@ -916,7 +917,7 @@ mod split {
     fn walk_failures(root: &Path) -> Vec<String> {
         let stats = ScanStats {
             view: crate::context_repo::inheritance::view_for_content(root),
-            deadline: Some(Instant::now() + Duration::from_secs(600)),
+            budget: ScanBudget::Deadline(Instant::now() + Duration::from_secs(600)),
             ..ScanStats::new()
         };
         let mut listing = walk::DirListing::new(root, String::new(), MAIN_DOC);

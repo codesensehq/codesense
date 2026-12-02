@@ -982,6 +982,7 @@ fn command_scan(
         "",
         &default_summary_headings(),
         &MetadataValidityConfig::default(),
+        ScanBudget::for_command(None, Instant::now()),
     )
 }
 
