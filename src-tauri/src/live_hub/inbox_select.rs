@@ -58,6 +58,13 @@ impl InboxFilter {
             && !self.human_only
             && self.media.is_none()
     }
+    /// Whether `row` carries its image hash as a cached image, as presented; true when it
+    /// names none.
+    pub(crate) fn carries_cached(&self, row: &InboxRow) -> bool {
+        self.media
+            .as_deref()
+            .is_none_or(|sha| crate::media::cached_attachment(&row.attachments, sha).is_some())
+    }
     pub(crate) fn of_row<'a>(&self, row: &'a InboxRow) -> Fields<'a> {
         Fields {
             id: row.message_id,
@@ -67,10 +74,7 @@ impl InboxFilter {
             kind: row.kind,
             story: row.story_id.as_deref(),
             conversation: &row.conversation,
-            media: self
-                .media
-                .as_deref()
-                .is_none_or(|sha| crate::media::cached_attachment(&row.attachments, sha).is_some()),
+            media: InboxFilter::carries_cached(self, row),
         }
     }
     fn of_record<'a>(&self, record: &'a IndexRecord) -> Fields<'a> {
@@ -144,8 +148,8 @@ fn thread(messages: &[Fields], addresses: &[String]) -> HashSet<i64> {
 }
 
 impl InboxIndex {
-    /// Whether the view carries the projection's index; a view built from the store carries
-    /// none.
+    /// Whether the view carries the projection's index: every view a projection builds does,
+    /// `fresh_projection`'s too, until a read takes it off.
     pub(crate) fn is_some(&self) -> bool {
         self.0.is_some()
     }

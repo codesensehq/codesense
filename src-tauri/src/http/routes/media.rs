@@ -300,8 +300,13 @@ mod tests {
         fn path(&self, team: &str) -> std::path::PathBuf {
             self.dir.path().join(team).join("weft.sqlite3")
         }
-        /// A message in `team` carrying the image `sha`, stored in `state`.
+        /// A message in `team` carrying the image `sha`, fetched from a URL and stored in
+        /// `state`.
         fn carrying(&self, team: &str, sha: &str, state: &str) -> i64 {
+            self.carrying_from(team, sha, state, true)
+        }
+        /// As [`MediaHost::carrying`], the image fetched from a URL or not.
+        fn carrying_from(&self, team: &str, sha: &str, state: &str, fetched: bool) -> i64 {
             use crate::weft::inbox;
             let store = crate::weft::WeftStore::open(self.path(team)).unwrap();
             let id = inbox::inbox_insert(
@@ -325,6 +330,9 @@ mod tests {
             .unwrap();
             image.sha256 = Some(sha.into());
             image.state = state.into();
+            if !fetched {
+                image.source_url = None;
+            }
             inbox::inbox_set_attachments(&store, id, &[image]).unwrap();
             id
         }
@@ -363,6 +371,14 @@ mod tests {
     }
     #[async_trait::async_trait]
     impl crate::commands::agent_inbox::InboxHost for MediaHost {
+        /// `e` blocks images fetched from a URL.
+        fn media_config(&self, team: &Team) -> crate::media::Config {
+            let mut config: crate::media::Config = Default::default();
+            if team.team == "e" {
+                config.remote = crate::media::Remote::Off;
+            }
+            config
+        }
         async fn team_store(&self, team: &Team) -> Result<std::path::PathBuf, String> {
             Ok(self.path(&team.team))
         }
@@ -474,5 +490,33 @@ mod tests {
             (Some(("d".into(), sha('8'))), (0, 1))
         );
         assert_eq!(authorize(&["d"], sha('7')).await, (None, (0, 1)));
+    }
+
+    /// An older carrier the index selects that presents blocked is passed over for the next
+    /// older one, read in bounded batches newest first: the first batch holds a carrier that
+    /// authorizes, so the read stops there.
+    #[tokio::test]
+    async fn a_blocked_newest_carrier_passes_to_an_older_one_in_bounded_batches() {
+        let host = MediaHost {
+            dir: tempfile::tempdir().unwrap(),
+            views: Default::default(),
+        };
+        let sha = "9".repeat(64);
+        // Nine cached carriers not fetched from a URL, then one fetched from a URL, which
+        // `e` blocks, all older than the window.
+        for _ in 0..9 {
+            host.carrying_from("e", &sha, "cached", false);
+        }
+        host.carrying("e", &sha, "cached");
+        host.plain("e", 2 * W);
+        MediaHost::project(&host, "e").await;
+        let path = MediaHost::path(&host, "e");
+        let before = crate::live_hub::inbox::store_reads(&path);
+        let found = authorizing_attachment(&host, vec![team("e")], &sha).await;
+        let after = crate::live_hub::inbox::store_reads(&path);
+        let found = found.map(|(team, a)| (team.team, a.source_url, a.sha256.unwrap()));
+        assert_eq!(found, Some(("e".into(), None, sha)));
+        // One batch of eight of the ten carriers: the blocked one and seven older.
+        assert_eq!((after.0 - before.0, after.1 - before.1), (8, 0));
     }
 }

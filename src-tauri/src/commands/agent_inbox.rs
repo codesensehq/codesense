@@ -2722,8 +2722,13 @@ pub(crate) async fn read_inbox(
     Ok(view)
 }
 
-/// The newest row of `team`'s inbox that `filter` admits, a row the window holds first: the
-/// store is read only when the window holds none, and then for one row, by id.
+/// How many older carriers [`read_carrier`] reads from the store at a time.
+const CARRIER_BATCH: usize = 8;
+
+/// The newest row of `team`'s inbox that `filter` admits once presented, the rows the window
+/// holds first: the store is read only when none of those is admitted, then the older rows the
+/// index selects, newest first, [`CARRIER_BATCH`] at a time by id, stopping at the first one
+/// admitted. A row that presents otherwise (its image blocked) or is gone is passed over.
 pub(crate) async fn read_carrier(
     host: &dyn InboxHost,
     team: &LaunchTeam,
@@ -2733,32 +2738,60 @@ pub(crate) async fn read_carrier(
     if view.truncated && !index.is_some() {
         (view, index) = whole_view(host, team).await?;
     }
-    let held = {
+    let held_ids = {
         let fields: Vec<_> = view
             .messages
             .iter()
             .rev()
             .map(|m| InboxFilter::of_row(filter, m))
             .collect();
-        InboxFilter::select(filter, &fields).first().copied()
+        InboxFilter::select(filter, &fields)
     };
-    let mut row = match held {
-        Some(id) => Iterator::find(&mut std::mem::take(&mut view.messages).into_iter(), |m| {
-            m.message_id == id
-        }),
-        None if view.truncated => {
-            let newest = index.select(filter).and_then(|ids| ids.first().copied());
-            match newest {
-                Some(id) => read_missing(host, team, index, &[id]).await?.remove(&id),
-                None => None,
+    let mut held: std::collections::BTreeMap<i64, InboxRow> = std::mem::take(&mut view.messages)
+        .into_iter()
+        .map(|m| (m.message_id, m))
+        .collect();
+    for id in &held_ids {
+        let Some(mut row) = held.remove(id) else {
+            continue;
+        };
+        host.present_media(team, &mut row.attachments);
+        if InboxFilter::carries_cached(filter, &row) {
+            return Ok(Some(row));
+        }
+    }
+    if !view.truncated {
+        return Ok(None);
+    }
+    let older: Vec<i64> = index
+        .select(filter)
+        .unwrap_or_default()
+        .into_iter()
+        // The window's rows are passed over: those it holds were tried or carry no cached image.
+        .filter(|id| !held_ids.contains(id) && !held.contains_key(id))
+        .collect();
+    // What each batch's read needs is taken now: the index is let go before any store read.
+    let batches: Vec<_> = older
+        .chunks(CARRIER_BATCH)
+        .map(|ids| index.continuation(ids))
+        .collect();
+    drop(index);
+    if <[_]>::is_empty(&batches) {
+        return Ok(None);
+    }
+    let sessions = InboxHost::sessions(host).await?;
+    let path = InboxHost::team_store(host, team).await?;
+    for batch in batches {
+        let read = batch.read_rows(host, &sessions, team, path.clone()).await?;
+        // Newest first, as the index selected them.
+        for (_, mut row) in read.into_iter().rev() {
+            host.present_media(team, &mut row.attachments);
+            if InboxFilter::carries_cached(filter, &row) {
+                return Ok(Some(row));
             }
         }
-        None => None,
-    };
-    if let Some(row) = &mut row {
-        host.present_media(team, &mut row.attachments);
     }
-    Ok(row)
+    Ok(None)
 }
 
 /// `team`'s whole history projected from its store, as [`projected_view`] gives it.
