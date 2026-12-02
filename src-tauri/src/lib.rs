@@ -944,6 +944,8 @@ pub fn run() {
                 windows::persist::boot(&handle, &registry, tiles_on);
                 windows::placement::place_main(&handle, &registry);
             }
+            // A display that comes or goes moves each window off it, and back when it returns.
+            windows::placement::observe_screens(&windows::placement_macos::screen_observer_host(), &handle);
             app.manage(commands::guest_session::GuestSessionState::load(commands::paths::codesense_home_dir().as_deref()));
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.

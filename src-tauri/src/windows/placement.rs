@@ -921,7 +921,13 @@ pub fn run_monitor_step(host: &impl MonitorHost, registry: &WindowRegistry, now:
         );
         on_monitors_changed(&windows, &monitors, now)
     };
-    log::info!(target: "windows", "monitor step: {} monitors, {} changes", monitors.len(), changes.len());
+    log::info!(
+        target: "windows",
+        "monitor step: {} monitors, {} changes, main thread {}",
+        monitors.len(),
+        changes.len(),
+        super::placement_macos::on_main_thread()
+    );
     for change in changes {
         match change {
             PlacementChange::RevertHome { label, placement } => {
@@ -935,6 +941,40 @@ pub fn run_monitor_step(host: &impl MonitorHost, registry: &WindowRegistry, now:
             }
         }
     }
+}
+
+/// The queue a screen observer's block runs on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ObserverQueue {
+    /// The main thread's queue, where the step's applies and their settle window run.
+    Main,
+}
+
+/// What a screen observer runs on each screen-parameter change.
+pub type ScreenBlock = Box<dyn Fn() + Send + Sync + 'static>;
+
+/// Registers a block for the OS's screen-parameter changes: `NSNotificationCenter` on macOS
+/// (`placement_macos.rs`), nothing elsewhere, a recorder in tests.
+pub trait ObserverHost {
+    fn observe_screens(&self, queue: ObserverQueue, block: ScreenBlock);
+}
+
+/// Set by the first [`register_screen_observer`] of the app's life.
+pub static SCREEN_OBSERVER: std::sync::Once = std::sync::Once::new();
+
+/// Registers `run` once on the main queue, however often it is called.
+pub fn register_screen_observer(host: &impl ObserverHost, once: &std::sync::Once, run: ScreenBlock) {
+    std::sync::Once::call_once(once, || ObserverHost::observe_screens(host, ObserverQueue::Main, run));
+}
+
+/// `.setup()`'s registration: each screen-parameter change runs [`run_monitor_step`].
+pub fn observe_screens<R: Runtime>(host: &impl ObserverHost, app: &tauri::AppHandle<R>) {
+    let app = tauri::AppHandle::clone(app);
+    let run: ScreenBlock = Box::new(move || {
+        let registry = tauri::Manager::state::<WindowRegistry>(&app);
+        run_monitor_step(&app, &registry, Instant::now());
+    });
+    register_screen_observer(host, &SCREEN_OBSERVER, run);
 }
 
 #[cfg(test)]
@@ -2112,6 +2152,69 @@ mod step {
             ..window(Some(saved(&a(), 10.0, 10.0, 1000.0, 700.0, false)), None)
         };
         assert_eq!(on_monitors_changed(&[w], &[a(), b()], at), []);
+    }
+}
+
+#[cfg(test)]
+mod observer {
+    use super::*;
+    use std::cell::RefCell;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Once};
+
+    #[derive(Default)]
+    struct FakeObserverHost {
+        registered: RefCell<Vec<(ObserverQueue, ScreenBlock)>>,
+    }
+
+    impl ObserverHost for FakeObserverHost {
+        fn observe_screens(&self, queue: ObserverQueue, block: ScreenBlock) {
+            self.registered.borrow_mut().push((queue, block));
+        }
+    }
+
+    fn counting(runs: &Arc<AtomicUsize>) -> ScreenBlock {
+        let runs = Arc::clone(runs);
+        Box::new(move || {
+            runs.fetch_add(1, Ordering::SeqCst);
+        })
+    }
+
+    #[test]
+    fn registration_runs_once_however_often_setup_calls_it() {
+        let host = FakeObserverHost::default();
+        let once = Once::new();
+        let runs = Arc::new(AtomicUsize::new(0));
+        for _ in 0..3 {
+            register_screen_observer(&host, &once, counting(&runs));
+        }
+        assert_eq!(host.registered.borrow().len(), 1);
+    }
+
+    #[test]
+    fn the_block_is_captured_on_the_main_queue() {
+        let host = FakeObserverHost::default();
+        let runs = Arc::new(AtomicUsize::new(0));
+        register_screen_observer(&host, &Once::new(), counting(&runs));
+        let registered = host.registered.borrow();
+        let [(queue, _)] = registered.as_slice() else {
+            panic!("one registration");
+        };
+        assert_eq!(*queue, ObserverQueue::Main);
+        assert_eq!(runs.load(Ordering::SeqCst), 0, "nothing runs at registration");
+    }
+
+    #[test]
+    fn each_notification_runs_the_step_once() {
+        let host = FakeObserverHost::default();
+        let runs = Arc::new(AtomicUsize::new(0));
+        register_screen_observer(&host, &Once::new(), counting(&runs));
+        let registered = host.registered.borrow();
+        let (_, block) = &registered[0];
+        block();
+        assert_eq!(runs.load(Ordering::SeqCst), 1);
+        block();
+        assert_eq!(runs.load(Ordering::SeqCst), 2);
     }
 }
 
