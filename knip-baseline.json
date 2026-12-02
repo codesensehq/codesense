@@ -382,7 +382,6 @@
   "exports src/shared/lib/use-prefers-reduced-motion.ts prefersReducedMotion",
   "exports src/shared/lib/wake-events.ts WAKE_SYNC_HEALTH_EVENT",
   "exports src/shared/lib/warm-scopes/index.ts SUSPENDED_AFTER_SWITCHES",
-  "exports src/shared/lib/warm-scopes/index.ts ScopedPortal",
   "exports src/shared/lib/warm-scopes/index.ts WARM_CAPACITY",
   "exports src/shared/lib/warm-scopes/index.ts WarmScopes",
   "exports src/shared/lib/warm-scopes/index.ts useScopedResource",
