@@ -120,9 +120,12 @@ test("one strip in both slots; Reload re-mints, preserves the built-in, then res
   await page.clock.fastForward(30000);
   await expectStandardFallback(page, {
     name: "Triage inbox",
-    builtIn: "Agents list",
+    builtIn: null,
     detail: "What happened",
   });
+  // The dock host passes no built-in body, so the strip stands alone with Reload.
+  await expect(page.getByTestId("native-selection")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
   await mount("right-pane");
   await page.clock.fastForward(30000);
   await expect(strip).toBeVisible();

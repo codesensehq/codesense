@@ -45,15 +45,15 @@ for (const slotId of ["right-pane", "dock"] as const) {
           ...(dock ? agentListFixtures(3) : {}),
           title: "Broken pane",
           surface: "notes",
-          ui: dock ? { selected: "s1" } : { conversation: "#qa" },
+          ...(dock ? {} : { ui: { conversation: "#qa" } }),
         },
         { awaitFrame: false },
       );
       await expectThrowOnLoadFallback(page, {
         name: "Broken pane",
-        builtIn: dock ? "Agents list" : "Notes",
+        builtIn: dock ? null : "Notes",
         message: "chart failed",
-        selection: dock ? "s1" : "#qa",
+        ...(dock ? {} : { selection: "#qa" }),
       });
     });
 
