@@ -49,6 +49,22 @@ function namingFocused(label: string): string {
   return key ? `${label}: ${tabItemName(key)}` : label;
 }
 
+function moveFocusedToNewWindow(): void {
+  const key = focusedMoveItem();
+  if (key) void moveItemToNewWindow(key);
+}
+
+function moveFocusedToMain(): void {
+  const key = isMainWindow() ? null : focusedMoveItem();
+  if (key) void moveItemToMain(key);
+}
+
+function closeFocusedItem(): void {
+  const key = isMainWindow() ? null : focusedMoveItem();
+  if (key) closeItem(key);
+}
+
+// The three act on the item of the window they run in, so a satellite runs them itself.
 export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
   id: "window.move-item-to-new-window",
   label: MOVE_TO_NEW_WINDOW,
@@ -60,10 +76,11 @@ export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
   // Windows come with tiles: with the flag off the palette offers no move.
   available: () => tileKeysOn() && focusedMoveItem() !== null,
   windowScope: "focused",
-  run: () => {
-    const key = focusedMoveItem();
-    if (key) void moveItemToNewWindow(key);
+  satellite: () => {
+    moveFocusedToNewWindow();
+    return "done";
   },
+  run: moveFocusedToNewWindow,
 };
 
 export const MOVE_ITEM_TO_MAIN_ACTION: ShortcutAction = {
@@ -76,10 +93,11 @@ export const MOVE_ITEM_TO_MAIN_ACTION: ShortcutAction = {
   palette: "Windows",
   available: () => !isMainWindow() && focusedMoveItem() !== null,
   windowScope: "focused",
-  run: () => {
-    const key = isMainWindow() ? null : focusedMoveItem();
-    if (key) void moveItemToMain(key);
+  satellite: () => {
+    moveFocusedToMain();
+    return "done";
   },
+  run: moveFocusedToMain,
 };
 
 /** Drops `key` from this satellite: it goes nowhere, now or at the next boot. */
@@ -98,8 +116,9 @@ export const CLOSE_ITEM_ACTION: ShortcutAction = {
   palette: "Windows",
   available: () => !isMainWindow() && focusedMoveItem() !== null,
   windowScope: "focused",
-  run: () => {
-    const key = isMainWindow() ? null : focusedMoveItem();
-    if (key) closeItem(key);
+  satellite: () => {
+    closeFocusedItem();
+    return "done";
   },
+  run: closeFocusedItem,
 };

@@ -4,6 +4,10 @@
 import type { ShortcutAction } from "@/shared/lib/shortcuts/registry";
 import { windowShowMain } from "@/tauri/commands";
 
+function showMain(): void {
+  void windowShowMain().catch(() => {});
+}
+
 export const SHOW_MAIN_ACTION: ShortcutAction = {
   id: "window.show-main",
   label: "Show Main Window",
@@ -11,7 +15,9 @@ export const SHOW_MAIN_ACTION: ShortcutAction = {
   defaultKeystroke: "",
   scope: "global",
   windowScope: "focused",
-  run: () => {
-    void windowShowMain().catch(() => {});
+  satellite: () => {
+    showMain();
+    return "done";
   },
+  run: showMain,
 };

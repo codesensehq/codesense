@@ -14,11 +14,26 @@ import { emitTo } from "@tauri-apps/api/event";
 import { dispatchMenuAction } from "@/app/menu-action-dispatch";
 import { currentWebviewWindow, isMainWindow, MAIN_WINDOW_LABEL } from "@/shared/lib/current-window";
 import { logger } from "@/shared/lib/logger";
-import { findShortcutAction } from "@/shared/lib/shortcuts/registry";
+import {
+  findShortcutAction,
+  type SatelliteRunContext,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 
 /** The event a native menu click arrives on. */
 export const MENU_ACTION_EVENT = "menu:action";
+
+/** Whether a satellite ran `action` itself (`done`) or hands it to `main` (`forward`): a
+ *  `focused` action's runner decides, and a `main` action, or a `focused` one with no runner,
+ *  forwards. */
+export function satelliteVerdict(
+  action: ShortcutAction,
+  ctx: SatelliteRunContext,
+): "done" | "forward" {
+  if (action.windowScope !== "focused" || !action.satellite) return "forward";
+  return action.satellite(ctx);
+}
 
 /** A satellite's half of a menu click: run a `focused` action here, forward the rest to `main`. */
 export function dispatchSatelliteMenuAction(id: string): void {
