@@ -481,7 +481,8 @@ pub(crate) async fn leave_when_gone(host: Arc<dyn HandChatHost>, session: String
 }
 
 fn idle_for(host: &dyn HandChatHost, session: &str) -> Option<Duration> {
-    Connections::idle_for(&host.connections()?, session)
+    let connections: Arc<Connections> = host.connections()?;
+    Connections::idle_for(&connections, session)
 }
 
 /// The row a leaving member's room shows.
