@@ -50,6 +50,16 @@ On every platform, the main window's command palette (<kbd>⌘⇧P</kbd>) lists 
 
 Bringing a window forward changes nothing in it: what it shows stays as it was.
 
+## Keys in a window of its own
+
+Your keys work in whichever window you're in. In a window that shows a moved tab, a few keys act on that window:
+
+- <kbd>⌘W</kbd> closes the tab, as **Close** does: it doesn't go back to the main window. In a window with nothing left in it, <kbd>⌘W</kbd> closes the window.
+- <kbd>F6</kbd> and <kbd>⇧F6</kbd> move focus between that window's regions.
+- **Move to New Window**, **Move into Main Window**, **Close**, **Show Main Window** and **Next Window** act on the window you're in, from the menu bar or a shortcut you set.
+
+Every other key brings the main window forward and runs there, once, as if you had pressed it in the main window. The command palette (<kbd>⌘⇧P</kbd>), a new terminal tab (<kbd>⌘T</kbd>) and the workspace keys, such as closing a workspace, all work this way. A key pressed while a dashboard has focus works the same. A dashboard's own commands run only in the main window, so their shortcuts do nothing in a window of its own.
+
 ## When a move is refused
 
 A move that can't happen leaves everything where it was and says why, in the menu row or in a message:
