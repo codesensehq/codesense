@@ -13,8 +13,8 @@ import { PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { InfoTip, TooltipProvider } from "@/components/ui/tooltip";
-import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
+import { InfoTip } from "@/components/ui/tooltip";
+import { KIND_ICONS, railNameOf } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
@@ -222,46 +222,43 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
     >
       <BarToggle />
       <hr role="presentation" className="w-4 flex-shrink-0 border-border" />
-      {/* Its own provider, so a strip drawn outside the app's still shows a pin's name. */}
-      <TooltipProvider>
-        <div
-          data-pin-list=""
-          className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto"
-        >
-          {pins.map((key) => {
-            const face = tabFaceOfKey(key);
-            const Icon = KIND_ICONS[face.kind];
-            const isPlaced = placed.has(key);
-            const shows = isPlaced || open === key;
-            const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
-            return (
-              <InfoTip key={key} label={face.fullName ?? face.name} side="left">
-                <button
-                  type="button"
-                  data-pin={key}
-                  aria-label={pinName(key, waiting, shows)}
-                  aria-pressed={shows}
-                  onClick={(event) => {
-                    if (isPlaced) onFocusPlaced(key);
-                    // Safari does not focus a clicked button: focus goes back to this pin.
-                    else pressPin(key, event.currentTarget);
-                  }}
-                  className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                    shows ? "bg-muted text-foreground" : ""
-                  }`}
-                >
-                  <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
-                  {badge !== null && (
-                    <Badge tone="needs" data-pin-badge="">
-                      {badge}
-                    </Badge>
-                  )}
-                </button>
-              </InfoTip>
-            );
-          })}
-        </div>
-      </TooltipProvider>
+      <div
+        data-pin-list=""
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto"
+      >
+        {pins.map((key) => {
+          const face = tabFaceOfKey(key);
+          const Icon = KIND_ICONS[face.kind];
+          const isPlaced = placed.has(key);
+          const shows = isPlaced || open === key;
+          const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
+          return (
+            <InfoTip key={key} label={railNameOf(face)} side="left">
+              <button
+                type="button"
+                data-pin={key}
+                aria-label={pinName(key, waiting, shows)}
+                aria-pressed={shows}
+                onClick={(event) => {
+                  if (isPlaced) onFocusPlaced(key);
+                  // Safari does not focus a clicked button: focus goes back to this pin.
+                  else pressPin(key, event.currentTarget);
+                }}
+                className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  shows ? "bg-muted text-foreground" : ""
+                }`}
+              >
+                <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
+                {badge !== null && (
+                  <Badge tone="needs" data-pin-badge="">
+                    {badge}
+                  </Badge>
+                )}
+              </button>
+            </InfoTip>
+          );
+        })}
+      </div>
     </aside>
   );
 }

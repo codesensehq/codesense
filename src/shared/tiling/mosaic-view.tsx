@@ -5,13 +5,14 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useId,
   useLayoutEffect,
   useMemo,
   useRef,
   type ReactNode,
 } from "react";
 
-import { InfoTip, TooltipProvider } from "@/components/ui/tooltip";
+import { InfoTip } from "@/components/ui/tooltip";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
@@ -58,7 +59,7 @@ export interface MosaicViewProps {
   /** What a folded tile's rail shows: its tab's icon, and its count. */
   renderRail?: (id: string) => ReactNode;
   /** A folded tile's name: the rail's tooltip, and its accessible name as "Unfold <name>". */
-  railName?: (id: string) => string;
+  renderRailName?: (id: string) => ReactNode;
   /** Each rail holds its place only, empty and out of the accessibility tree: a view drawn
    *  under this one draws the rail a person sees and clicks. */
   railSpacer?: boolean;
@@ -77,7 +78,7 @@ interface MosaicContextValue {
     rails: ReadonlySet<string>;
     drawn: ReadonlyMap<string, readonly number[]>;
     renderRail?: (id: string) => ReactNode;
-    railName?: (id: string) => string;
+    renderRailName?: (id: string) => ReactNode;
     railSpacer: boolean;
     unfold: (id: string) => void;
   };
@@ -98,7 +99,7 @@ export function MosaicView({
   renderProbe,
   arrangement,
   renderRail,
-  railName,
+  renderRailName,
   railSpacer = false,
   onUnfold,
 }: MosaicViewProps) {
@@ -131,8 +132,9 @@ export function MosaicView({
   );
   const rails = arrangement?.rails;
   const folding = useMemo(
-    () => (folds && rails ? { rails, drawn, renderRail, railName, railSpacer, unfold } : undefined),
-    [folds, rails, drawn, renderRail, railName, railSpacer, unfold],
+    () =>
+      folds && rails ? { rails, drawn, renderRail, renderRailName, railSpacer, unfold } : undefined,
+    [folds, rails, drawn, renderRail, renderRailName, railSpacer, unfold],
   );
 
   const minRow = minSizePx?.row;
@@ -252,25 +254,32 @@ function MosaicLeafView({ id }: { id: string }) {
 }
 
 /** A folded tile's rail: what the caller draws, its name the tooltip, never text turned sideways.
- *  The tooltip has its own provider, so a host drawn outside the app's still shows it. */
+ *  The name is a node the caller draws, so it follows the tile's tabs as the face does. */
 function MosaicRail({ id }: { id: string }) {
   const { folding } = useMosaic();
-  const name = folding?.railName?.(id);
+  const labelId = useId();
+  const name = folding?.renderRailName?.(id);
   return (
-    <TooltipProvider>
+    <>
       <InfoTip label={name} side="left">
         {/* Clickable even in a host laid over the page that takes no input of its own. */}
         <button
           type="button"
           data-tile-rail={id}
-          aria-label={name ? `Unfold ${name}` : "Unfold this tile"}
+          aria-label={name ? undefined : "Unfold this tile"}
+          aria-labelledby={name ? labelId : undefined}
           onClick={() => folding?.unfold(id)}
           className="pointer-events-auto flex h-full w-full flex-col items-center gap-2 overflow-hidden border-x bg-muted/40 py-2 text-xs text-muted-foreground hover:bg-muted"
         >
           {folding?.renderRail?.(id)}
         </button>
       </InfoTip>
-    </TooltipProvider>
+      {name && (
+        <span id={labelId} hidden>
+          Unfold {name}
+        </span>
+      )}
+    </>
   );
 }
 

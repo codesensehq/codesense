@@ -39,7 +39,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -64,7 +63,6 @@ import {
   useRightBarDock,
 } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
-import { railNameOf, TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
   TerminalTabBody,
@@ -77,6 +75,8 @@ import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/ti
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
+  CellRailFace,
+  CellRailName,
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
@@ -109,7 +109,6 @@ import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
@@ -357,26 +356,13 @@ function TabFrame({
   );
 }
 
-/** A folded cell's rail: its front tab, and how many tabs it holds. */
-function railOf(
-  { cells, describe }: { cells: CellTabsMap; describe: (key: string) => TileTab },
-  cell: string,
-) {
-  const { keys, active } = tabsOf(cells, cell);
-  return { tab: describe(active), count: keys.length };
-}
-
 /** The host's width floor for the team on screen. While the team grid is drawn it solves over
  *  the grid's width, which no nav shares (the grid sits in the terminal section, below the nav),
  *  and leaves the rails to the grid. With no grid drawn it solves over the host's width as if the
  *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
  *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
  *  the stored nav state. */
-function useTeamWidthFloor(
-  teamKey: string | null,
-  cells: CellTabsMap,
-  describe: (key: string) => TileTab,
-): TileWidthFloor | undefined {
+function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore(
     (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
@@ -392,10 +378,6 @@ function useTeamWidthFloor(
     navGives,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
-  const describeRef = useRef({ cells, describe });
-  useEffect(() => {
-    describeRef.current = { cells, describe };
-  }, [cells, describe]);
   useEffect(() => {
     if (!teamKey) return;
     return () => {
@@ -432,11 +414,9 @@ function useTeamWidthFloor(
               };
             },
             onNavFold,
-            renderRail: (key) => {
-              const { tab, count } = railOf(describeRef.current, key);
-              return <TileRailFace tab={tab} count={count} />;
-            },
-            railName: (key) => railNameOf(railOf(describeRef.current, key).tab),
+            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+            renderRail: (key) => <CellRailFace cell={key} />,
+            renderRailName: (key) => <CellRailName cell={key} />,
             onArrangement: (drawn, unfold) => {
               publishTileArrangement(teamKey, { drawn, unfold });
               const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
@@ -556,7 +536,7 @@ function ActiveTeamHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey, tabs.cells, tabs.describe);
+  const widthFloor = useTeamWidthFloor(teamKey);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],

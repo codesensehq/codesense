@@ -107,7 +107,7 @@ export interface TileWidthFloor {
   /** What a folded tile's rail shows: its front tab's icon, and its count. Keep it stable. */
   renderRail(key: string): ReactNode;
   /** A folded tile's name: its rail's tooltip, and "Unfold <name>". Keep it stable. */
-  railName?(key: string): string;
+  renderRailName?(key: string): ReactNode;
   /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
   onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
   /** That view is drawn and draws the rails, so the host's own are empty spacers. */
@@ -541,7 +541,7 @@ export function TileHost({
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}
             renderRail={widthFloor?.renderRail}
-            railName={widthFloor?.railName}
+            renderRailName={widthFloor?.renderRailName}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
           />

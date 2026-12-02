@@ -7,8 +7,8 @@ import { describe, expect, it } from "vitest";
 /**
  * No text in the app is drawn sideways: a name that does not fit is its tooltip, never a rotated
  * caption. This guard fails if any source under `src/` sets `writing-mode` to a vertical or
- * sideways value, in CSS, in a Tailwind arbitrary class or in an inline style. Turning an icon
- * (`rotate-90`, `rotate(-90deg)`) turns a glyph, not text, and stays allowed.
+ * sideways value, in CSS, in a Tailwind arbitrary class, in an inline style or in a style write.
+ * Turning an icon (`rotate-90`, `rotate(-90deg)`) turns a glyph, not text, and stays allowed.
  */
 
 const REPO = resolve(__dirname, "../..");
@@ -16,10 +16,11 @@ const SELF = relative(REPO, __filename);
 const SKIP_DIRS = new Set(["node_modules", "dist"]);
 const SOURCE = /\.(ts|tsx|css)$/;
 
-/** `writing-mode: vertical-rl` in CSS, and `[writing-mode:vertical-rl]` in a class. */
-const CSS_FORM = /writing-mode\s*:\s*(vertical|sideways)-(rl|lr)\b/i;
-/** `writingMode: "vertical-rl"` in an inline style. */
-const STYLE_FORM = /writingMode\s*:\s*["'`](vertical|sideways)-(rl|lr)\b/i;
+/** `writing-mode: vertical-rl` in CSS, `[writing-mode:vertical-rl]` in a class, and
+ *  `setProperty("writing-mode", "vertical-rl")`. */
+const CSS_FORM = /writing-mode["'`]?\s*[:,]\s*["'`]?(vertical|sideways)-(rl|lr)\b/i;
+/** `writingMode: "vertical-rl"` in an inline style, and `el.style.writingMode = "vertical-rl"`. */
+const STYLE_FORM = /writingMode\s*[:=]\s*["'`](vertical|sideways)-(rl|lr)\b/i;
 
 function verticalTextHits(text: string): number[] {
   const hits: number[] = [];
@@ -44,13 +45,15 @@ function sourceFiles(dir: string): string[] {
 }
 
 describe("no text is drawn sideways", () => {
-  it("flags each vertical writing mode, in CSS, a Tailwind class and an inline style", () => {
+  it("flags each vertical writing mode, in CSS, a Tailwind class, an inline style and a style write", () => {
     const v = "vertical";
     const s = "sideways";
     for (const mode of [`${v}-rl`, `${v}-lr`, `${s}-rl`, `${s}-lr`]) {
       expect(verticalTextHits(`.a { writing-mode: ${mode}; }`)).toEqual([1]);
       expect(verticalTextHits(`<span className="truncate [writing-mode:${mode}]" />`)).toEqual([1]);
       expect(verticalTextHits(`style={{ writingMode: "${mode}" }}`)).toEqual([1]);
+      expect(verticalTextHits(`el.style.writingMode = "${mode}";`)).toEqual([1]);
+      expect(verticalTextHits(`el.style.setProperty("writing-mode", "${mode}");`)).toEqual([1]);
     }
   });
 

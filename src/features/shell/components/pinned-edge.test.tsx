@@ -4,7 +4,7 @@
  * with its icon, its name as its tooltip and (the Inbox) its count; a pin past the third goes in at once and a
  * full bar says so; and the Move to row's text, read before any click.
  */
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@/test-utils";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 

@@ -523,7 +523,7 @@ export function WorkspaceTerminalPanels({
     [railNames],
   );
   const renderRail = useCallback((id: string) => <TileRailFace tab={railTab(id)} />, [railTab]);
-  const railName = useCallback((id: string) => railNameOf(railTab(id)), [railTab]);
+  const renderRailName = useCallback((id: string) => railNameOf(railTab(id)), [railTab]);
 
   // PT-13: the whole grid stays a drop target for the empty-area / center
   // fallback; SW-EW-17 adds per-tile edge zones inside each frame.
@@ -562,7 +562,7 @@ export function WorkspaceTerminalPanels({
             renderLeaf={renderLeaf}
             arrangement={floor?.drawn}
             renderRail={renderRail}
-            railName={railName}
+            renderRailName={renderRailName}
             onUnfold={floor?.unfold}
           />
         </div>
