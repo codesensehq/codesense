@@ -728,5 +728,21 @@
     "owner": null,
     "pending": false,
     "gestureWork": "story-workspace"
+  },
+  {
+    "id": "permissionCard.allow",
+    "gesture": "Allow a permission ask once on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
+  },
+  {
+    "id": "permissionCard.deny",
+    "gesture": "Deny a permission ask on its card",
+    "verb": "permission_answer",
+    "owner": null,
+    "pending": false,
+    "gestureWork": "permission-card"
   }
 ]

@@ -31,6 +31,7 @@ const MIN_ROWS: Record<string, number> = {
   "swap-and-sizes": 6,
   "agent-interrupt": 2,
   "split-and-move": 3,
+  "permission-card": 2,
 };
 
 const SHIPPED: Record<string, { verb: string; owner: string }> = {
@@ -200,17 +201,32 @@ describe("the gesture registry", () => {
 });
 
 describe("the verb refusals table", () => {
-  it("holds the four reasons the dispatcher gives, each with text and a fix kind", () => {
+  it("holds the reasons the tile and permission verbs give, each with text and a fix kind", () => {
     expect(Object.keys(refusals).sort()).toEqual([
+      "cliOnly",
       "flagOff",
+      "noCallerTab",
+      "noOpenAsk",
       "noSuchWindow",
+      "notAgentLaunch",
+      "otherTeam",
+      "ownLaunchChain",
+      "personOnly",
+      "remoteSession",
+      "sessionHeld",
       "shownIn",
+      "staleAsk",
+      "unknownChoice",
       "windowsUnavailable",
     ]);
     for (const [reason, { text, fix }] of Object.entries(refusals)) {
       expect(text, reason).toMatch(/\S/);
-      expect([null, "confirm", "windows"], reason).toContain(fix);
+      expect([null, "confirm", "windows", "choices"], reason).toContain(fix);
     }
     expect(refusals.noSuchWindow.fix).toBe("windows");
+    expect(refusals.unknownChoice.fix).toBe("choices");
+    expect(refusals.personOnly.text).toBe(
+      "Only a person can allow this for the future; use the card or the CLI.",
+    );
   });
 });

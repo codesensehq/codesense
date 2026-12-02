@@ -271,6 +271,7 @@ impl DashboardLaunchState {
         entry.meta.launcher_context = launcher_context;
         entry.meta.display_name = launch.name.clone();
         entry.meta.launched_by = launch.launched_by.clone().or(persisted_launched_by);
+        entry.launched_by_restored = entry.meta.launched_by.is_some();
         entry.meta.role = launch.role.clone();
         entry.meta.avatar = launch.avatar.clone();
         entry.meta.story = launch.story.clone();

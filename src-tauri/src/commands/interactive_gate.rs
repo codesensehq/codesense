@@ -88,6 +88,9 @@ pub const INTERACTIVE_VERBS: &[&str] = &[
     "cancel_remote_agent_task",
     "open_workspace",
     "send_to_session",
+    // Read and answer another agent's held permission ask: it types into that CLI.
+    "permission_ask_read",
+    "permission_answer",
     // SW-AGR-9 (SPEC §9.5): every wake delivery into a live session, and every
     // session-timer change, passes the same tier as `send_to_session`. Gated in
     // `crate::delivery::authority`, the one path wakes and timers take.
