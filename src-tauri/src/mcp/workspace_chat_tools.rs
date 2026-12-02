@@ -9,11 +9,12 @@
 //! archived workspace (reads `WorkspaceRegistryState`), then
 //! append-or-reads through the engine.
 
-use rmcp::model::ErrorData;
+use rmcp::model::{CallToolResult, ErrorData};
 use rmcp::schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager};
 
+use super::agent_media;
 use crate::commands::agent_inbox::InboxHost;
 use crate::commands::dashboard_launch::DashboardLaunchState;
 use crate::commands::workspace_chat::media::{ChatSender, MediaRefusal};
@@ -152,13 +153,30 @@ impl From<WorkspaceChatMessage> for WorkspaceChatReadMessage {
 
 /// `messages` as `workspace_chat_read` returns them, each image presented against this
 /// Mac's team config first, so one from a URL reads `blocked` while media is off.
+#[cfg(test)]
 pub(crate) async fn read_view(
     host: &dyn InboxHost,
     workspace: &str,
-    mut messages: Vec<WorkspaceChatMessage>,
+    messages: Vec<WorkspaceChatMessage>,
 ) -> Vec<WorkspaceChatReadMessage> {
+    read_view_with_media(host, workspace, messages, None, i64::MAX)
+        .await
+        .0
+}
+
+/// `messages` as `workspace_chat_read` returns them, with the pictures the person posted
+/// taken before the view drops them, for a reader in team `reader` whose read watermark
+/// was `read_before`.
+pub(crate) async fn read_view_with_media(
+    host: &dyn InboxHost,
+    workspace: &str,
+    mut messages: Vec<WorkspaceChatMessage>,
+    reader: Option<&crate::commands::dashboard_launch::LaunchTeam>,
+    read_before: i64,
+) -> (Vec<WorkspaceChatReadMessage>, Vec<agent_media::Candidate>) {
     crate::commands::workspace_chat::media::present(host, workspace, &mut messages).await;
-    messages.into_iter().map(Into::into).collect()
+    let candidates = agent_media::chat_candidates(&messages, reader, read_before);
+    (messages.into_iter().map(Into::into).collect(), candidates)
 }
 
 fn resolve_bound_workspace(
@@ -354,13 +372,25 @@ pub async fn workspace_chat_send(
     })
 }
 
-/// MCP: `workspace_chat_read`.
+/// MCP: `workspace_chat_read`: the JSON, then the pictures the person posted that are new
+/// to this session (see [`agent_media`]).
 pub async fn workspace_chat_read(
     app: &AppHandle,
     params: WorkspaceChatReadParams,
-) -> Result<WorkspaceChatReadResult, ErrorData> {
+) -> Result<CallToolResult, ErrorData> {
     let (handle, bound_ws) = resolve_bound_workspace(app, &params.session_id)?;
     check_override(params.workspace.as_deref(), &bound_ws)?;
+    let remote = {
+        let launch = app.state::<DashboardLaunchState>();
+        poster_is_remote(
+            crate::mcp::remote_authority::caller_team(&handle).is_some(),
+            launch.handle_for_session(&params.session_id).is_some(),
+            launch
+                .remote_handle_for_session(&params.session_id)
+                .is_some(),
+        )
+    };
+    let reader_handle = handle.clone();
 
     let archived = app
         .state::<WorkspaceRegistryState>()
@@ -398,14 +428,40 @@ pub async fn workspace_chat_read(
 
     let _ = app.emit("codesense:workspace-chat-updated", ());
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
-    let messages = read_view(&*host, &out.page.workspace_id, out.page.messages).await;
-    Ok(WorkspaceChatReadResult {
+    read_answer(&*host, &reader_handle, out, archived, remote).await
+}
+
+/// `workspace_chat_read`'s answer to `reader_handle` for its read `out`: the JSON, then
+/// the pictures the person posted that are new to it. `remote`: the reader is answered
+/// over one reverse MCP line.
+pub(crate) async fn read_answer(
+    host: &dyn InboxHost,
+    reader_handle: &str,
+    out: crate::commands::workspace_chat::store::SessionChatRead,
+    archived: bool,
+    remote: bool,
+) -> Result<CallToolResult, ErrorData> {
+    let reader = crate::commands::agent_inbox::handle_team(host, reader_handle).await;
+    let (messages, candidates) = read_view_with_media(
+        host,
+        &out.page.workspace_id,
+        out.page.messages,
+        reader.as_ref(),
+        out.read_before,
+    )
+    .await;
+    let value = serde_json::to_value(WorkspaceChatReadResult {
         workspace_id: out.page.workspace_id,
         messages,
         head_id: out.page.head_id,
         unread_remaining: out.unread_remaining,
         archived,
     })
+    .map_err(|e| ErrorData::internal_error(format!("workspace_chat_read: {e}"), None))?;
+    // The read is already noted: a picture that can't be shown is a note, never an error.
+    let budget = agent_media::Budget::for_caller(remote, &value);
+    let images = agent_media::blocks(&agent_media::Host(host), candidates, budget).await;
+    agent_media::ok_json_with_images(value, images)
 }
 
 #[cfg(test)]

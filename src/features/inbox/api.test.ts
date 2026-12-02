@@ -107,6 +107,7 @@ describe("inbox api", () => {
       summary: null,
       inReplyTo: 9,
       media: null,
+      frameId: null,
     });
   });
 });

@@ -1157,3 +1157,129 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
         ["cached", "pending", "tapToLoad", "cached"].map(serde_json::Value::from)
     );
 }
+
+// What an agent's workspace_chat_read shows of the person's pictures.
+
+/// A cached GIPHY GIF posted to the chat by `from`, with `GIF` in the fake's media cache.
+fn post_cached(fake: &FakeHost, from: &str) -> i64 {
+    let cache = fake.dir().join("media-cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join(gif_sha()), GIF).unwrap();
+    let mut attachment = Attachment::remote(TAGGED_URL, "Typing cat", &Config::default(), true)
+        .unwrap();
+    attachment.state = "cached".into();
+    attachment.sha256 = Some(gif_sha());
+    attachment.mime = Some("image/gif".into());
+    attachment.bytes = Some(GIF.len() as u64);
+    attachment.provider = Some(MediaProvider::Giphy);
+    attachment.provider_id = Some("g1".into());
+    fake.chat()
+        .append(
+            ChatAppend {
+                workspace_id: WS.into(),
+                from: from.into(),
+                from_name: from.into(),
+                text: String::new(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: Some(ChatAppendMedia {
+                    team: team(),
+                    attachment,
+                    state: ChatMediaState::Cached,
+                }),
+            },
+            1,
+        )
+        .unwrap()
+        .message_id
+}
+
+/// H1's workspace_chat_read from `since`: the blocks after the JSON, as `text` or
+/// `image <mime>`.
+async fn h1_chat_read(fake: &Arc<FakeHost>, since: Option<i64>, remote: bool) -> Vec<String> {
+    let out = fake
+        .chat()
+        .read_for_session(WS, "H1", "S1", since, None)
+        .unwrap();
+    let read = read_answer(&*port(fake), "H1", out, false, remote)
+        .await
+        .unwrap();
+    let body: serde_json::Value =
+        serde_json::from_str(&read.content[0].as_text().unwrap().text).unwrap();
+    assert!(body["messages"].is_array(), "{body}");
+    read.content[1..]
+        .iter()
+        .map(|b| {
+            let v = serde_json::to_value(b).unwrap();
+            match v["type"].as_str().unwrap() {
+                "text" => v["text"].as_str().unwrap().to_string(),
+                "image" => {
+                    use base64::Engine as _;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(v["data"].as_str().unwrap())
+                        .unwrap();
+                    assert_eq!(bytes, GIF);
+                    format!("image {}", v["mimeType"].as_str().unwrap())
+                }
+                other => panic!("unexpected block {other}"),
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_persons_chat_gif_is_shown_once_then_shown_earlier() {
+    let fake = FakeHost::new();
+    let id = post_cached(&fake, HUMAN);
+    let first = h1_chat_read(&fake, None, false).await;
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first[0].starts_with(&format!("message {id} · GIF (GIPHY) · caption: \"Typing cat\"")),
+        "{}",
+        first[0]
+    );
+    assert_eq!(first[1], "image image/gif");
+    // Read again from the start: the same picture is not sent twice.
+    let again = h1_chat_read(&fake, Some(0), false).await;
+    assert_eq!(
+        again[1..],
+        [format!("message {id}: image not shown: shown earlier")]
+    );
+}
+
+#[tokio::test]
+async fn an_agents_chat_gif_gets_nothing() {
+    let fake = FakeHost::new();
+    post_cached(&fake, "H2");
+    assert!(h1_chat_read(&fake, None, false).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_remote_reader_gets_the_chat_picture_under_its_line() {
+    let fake = FakeHost::new();
+    post_cached(&fake, HUMAN);
+    let read = h1_chat_read(&fake, None, true).await;
+    assert_eq!(read.get(1).map(String::as_str), Some("image image/gif"), "{read:?}");
+}
+
+#[tokio::test]
+async fn media_off_or_ask_on_the_team_gives_a_chat_note() {
+    for (remote, reason) in [(Remote::Off, "blocked"), (Remote::Ask, "pending")] {
+        let fake = FakeHost::new();
+        fake.set_media_config(
+            "default",
+            Config {
+                remote,
+                ..Config::default()
+            },
+        );
+        let id = post_cached(&fake, HUMAN);
+        let read = h1_chat_read(&fake, None, false).await;
+        assert_eq!(
+            read[1..],
+            [format!("message {id}: image not shown: {reason}")]
+        );
+    }
+}

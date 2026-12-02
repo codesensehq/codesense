@@ -1085,6 +1085,8 @@ export interface InboxMediaAttachment {
   provider?: "giphy" | "klipy";
   providerId?: string;
   onloadSent?: boolean;
+  /** Sent by the person from the built-in Inbox pane, so the reading agent sees it. */
+  inboxPane?: boolean;
 }
 export const loadInboxMedia = (team: InboxTeam, messageId: number) =>
   invoke<void>("load_inbox_media", { team, messageId });
@@ -1419,7 +1421,8 @@ export interface HumanMedia {
 }
 
 /** The human answers message `messageId` of `team`'s inbox; the reply goes to its
- *  sender, who is nudged. With `media`, `text` may be blank. */
+ *  sender, who is nudged. With `media`, `text` may be blank. `frameId` is the frame the
+ *  reply came from, so the host can tell the built-in Inbox pane. */
 export const replyAsHuman = (
   team: InboxTeam,
   messageId: number,
@@ -1427,6 +1430,7 @@ export const replyAsHuman = (
   contentType: MessageContentType | null = null,
   summary: string | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
 ) =>
   invoke<InboxSendResult>("reply_as_human", {
     team,
@@ -1435,6 +1439,7 @@ export const replyAsHuman = (
     contentType,
     summary,
     media,
+    frameId,
   });
 
 /** SW-BSI-UX: an agent → UI progress notification persisted for the Inbox's
@@ -1697,7 +1702,8 @@ export type HumanSendResult =
  *  `replyTo` (a running session, `human` or `role:<id>`) is where replies go instead of
  *  to the human. `summary` is the message's one-line list preview. `inReplyTo` is the
  *  message of `team`'s inbox it answers (marked read for the human). `media` is a picture
- *  sent with it (then `text` may be blank); a role queue refuses it. */
+ *  sent with it (then `text` may be blank); a role queue refuses it. `frameId` is the frame
+ *  the send came from, so the host can tell the built-in Inbox pane. */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1709,6 +1715,7 @@ export const sendInboxAsHuman = (
   summary: string | null = null,
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1721,6 +1728,7 @@ export const sendInboxAsHuman = (
     summary,
     inReplyTo,
     media,
+    frameId,
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust

@@ -344,6 +344,7 @@ pub(crate) fn agent_inbox_answer(
 ) -> Result<serde_json::Value, String> {
     let wants = |what: InboxInclude| <[InboxInclude]>::contains(include, &what);
     let mut answer = Result::map_err(serde_json::to_value(view), |e| ToString::to_string(&e))?;
+    forget_inbox_pane(&mut answer);
     let fields = Option::ok_or(
         serde_json::Value::as_object_mut(&mut answer),
         "inbox view is not an object",
@@ -390,6 +391,33 @@ pub(crate) fn agent_inbox_answer(
         serde_json::Value::Array(kept),
     );
     Ok(answer)
+}
+
+/// Drop the Inbox-pane mark from every attachment in `value`: it is the app's own record of
+/// where the person sent from, never part of what an agent reads.
+fn forget_inbox_pane(value: &mut serde_json::Value) {
+    match value {
+        serde_json::Value::Object(fields) => {
+            if let Some(serde_json::Value::Array(attachments)) =
+                serde_json::Map::get_mut(fields, "attachments")
+            {
+                for attachment in attachments {
+                    if let Some(fields) = serde_json::Value::as_object_mut(attachment) {
+                        serde_json::Map::remove(fields, "inboxPane");
+                    }
+                }
+            }
+            for field in serde_json::Map::values_mut(fields) {
+                forget_inbox_pane(field);
+            }
+        }
+        serde_json::Value::Array(items) => {
+            for item in items {
+                forget_inbox_pane(item);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Replace a body longer than [`AGENT_TEXT_MAX_BYTES`] by its first
@@ -686,6 +714,40 @@ pub(crate) async fn send_as_human_with_media(
     summary: Option<&str>,
     media: Option<&crate::media::MediaInput>,
 ) -> Result<HumanSendResult, String> {
+    send_as_human_as(
+        host,
+        team,
+        to,
+        text,
+        content_type,
+        on_click,
+        attach_file,
+        in_reply_to,
+        reply_to,
+        summary,
+        media,
+        MediaOwner::Human,
+    )
+    .await
+}
+
+/// [`send_as_human_with_media`] with the person's `owner`: [`MediaOwner::InboxPane`] when
+/// the send came from the built-in Inbox pane.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn send_as_human_as(
+    host: &Arc<dyn InboxHost>,
+    team: &LaunchTeam,
+    to: &str,
+    text: &str,
+    content_type: Option<MessageContentType>,
+    on_click: Option<MessageOnClick>,
+    attach_file: Option<String>,
+    in_reply_to: Option<i64>,
+    reply_to: Option<&str>,
+    summary: Option<&str>,
+    media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
+) -> Result<HumanSendResult, String> {
     if let Some(message) = media.and_then(human_media_refusal) {
         return Ok(HumanSendResult::Invalid {
             message: format!("Not sent: {message}."),
@@ -778,7 +840,7 @@ pub(crate) async fn send_as_human_with_media(
             None,
             None,
             media,
-            MediaOwner::Human,
+            owner,
             story_id.as_deref(),
         )
         .await?;
@@ -1890,7 +1952,8 @@ pub async fn agent_read_roles(
 /// The human sends a message from a dashboard or the inbox (the bridge's
 /// `sendAsHuman`): `to` is `@session`, `#role`, or a bare name; `in_reply_to` is the
 /// message of `team`'s inbox it answers; `media` an optional GIF or image by url, which
-/// the action gate admits from the Inbox pane only.
+/// the action gate admits from the Inbox pane only. `frame_id` is the frame the send came
+/// from: only the built-in Inbox pane's picture is shown to the agent that reads it.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn send_inbox_as_human(
@@ -1905,9 +1968,11 @@ pub async fn send_inbox_as_human(
     reply_to: Option<String>,
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
+    frame_id: Option<String>,
 ) -> Result<HumanSendResult, String> {
+    let owner = crate::commands::agent_inbox::human_media_owner(&app, frame_id.as_deref());
     let host = AppInboxHost::port(app.clone());
-    let result = send_as_human_with_media(
+    let result = send_as_human_as(
         &host,
         &team.into(),
         &to,
@@ -1919,6 +1984,7 @@ pub async fn send_inbox_as_human(
         reply_to.as_deref(),
         summary.as_deref(),
         media.as_ref(),
+        owner,
     )
     .await?;
     if matches!(

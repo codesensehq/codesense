@@ -357,6 +357,22 @@ impl InboxHost for FakeHost {
             .map(|b| b.to_vec())
     }
 
+    async fn agent_media(
+        &self,
+        team: &LaunchTeam,
+        attachment: &crate::media::Attachment,
+    ) -> Result<Vec<u8>, String> {
+        let Some(media) = self.media_state() else {
+            let sha = attachment.sha256.as_deref().unwrap_or_default();
+            return crate::media::read_cached(&self.dir.path().join("media-cache"), sha);
+        };
+        crate::media::index_new_teams(&media, self, std::slice::from_ref(team)).await;
+        media
+            .read_unserved(&self.media_config(team), attachment)
+            .await
+            .map(|b| b.to_vec())
+    }
+
     fn present_media(&self, team: &LaunchTeam, attachments: &mut [crate::media::Attachment]) {
         let config = self.media_config(team);
         match self.media_state() {
@@ -6419,6 +6435,7 @@ fn gif_attachment(state: &str) -> crate::media::Attachment {
         provider: None,
         provider_id: None,
         onload_sent: false,
+        inbox_pane: false,
     }
 }
 
@@ -7678,4 +7695,346 @@ async fn retry_ignores_story_on_a_role_reply() {
     assert_eq!(sent_id(retry), first);
     assert_eq!(fake.rows().len(), 2);
     assert_eq!(story_of(&fake, first), None);
+}
+
+// What an agent's read_messages shows of the person's pictures.
+
+/// A message from the person to `to` in team `default`, carrying `attachment`, with `GIF`
+/// in the fake's media cache.
+fn from_person(fake: &FakeHost, from: &str, to: &str, attachment: crate::media::Attachment) -> i64 {
+    let cache = fake.dir.path().join("media-cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join(gif_sha()), GIF).unwrap();
+    let path = fake.team_store("default");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let store = WeftStore::open(path).unwrap();
+    let id = inbox::inbox_insert(&store, from, to, "look", None, None, None, None, None).unwrap();
+    inbox::inbox_set_attachments(&store, id, &[attachment]).unwrap();
+    id
+}
+
+fn pane_gif() -> crate::media::Attachment {
+    crate::media::Attachment {
+        inbox_pane: true,
+        ..gif_attachment("cached")
+    }
+}
+
+/// H1's read_messages: the JSON, and the blocks after it as `text` or `image <len> <mime>`.
+async fn h1_reads(fake: &Arc<FakeHost>, caller: Caller<'_>) -> (serde_json::Value, Vec<String>) {
+    use crate::mcp::handler::ReadMessagesParams;
+    let read = crate::mcp::caller_tools::read_messages(
+        &**fake,
+        caller,
+        ReadMessagesParams { session_id: None },
+    )
+    .await
+    .unwrap();
+    let body = serde_json::from_str(&read.content[0].as_text().unwrap().text).unwrap();
+    let rest = read.content[1..]
+        .iter()
+        .map(|b| {
+            let v = serde_json::to_value(b).unwrap();
+            match v["type"].as_str().unwrap() {
+                "text" => v["text"].as_str().unwrap().to_string(),
+                "image" => {
+                    use base64::Engine as _;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(v["data"].as_str().unwrap())
+                        .unwrap();
+                    assert_eq!(bytes, GIF);
+                    format!("image {}", v["mimeType"].as_str().unwrap())
+                }
+                other => panic!("unexpected block {other}"),
+            }
+        })
+        .collect();
+    (body, rest)
+}
+
+#[tokio::test]
+async fn the_persons_inbox_pane_gif_reaches_the_agent_as_an_image() {
+    let fake = FakeHost::new();
+    let id = from_person(&fake, HUMAN, "H1", pane_gif());
+    let (body, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(body["messages"][0]["messageId"], id);
+    assert!(!body.to_string().contains("inboxPane"), "{body}");
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert!(rest[0].starts_with(&format!("message {id} · GIF · caption: \"a wave\"")), "{}", rest[0]);
+    assert_eq!(rest[1], "image image/gif");
+    // Read once: the next read has neither the message nor its picture.
+    let (_, again) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert!(again.is_empty());
+}
+
+#[tokio::test]
+async fn only_the_persons_inbox_pane_gif_is_shown() {
+    let fake = FakeHost::new();
+    // An agent's GIF gets nothing, even marked; the person's from elsewhere gets its caption.
+    from_person(&fake, "H2", "H1", pane_gif());
+    let elsewhere = from_person(&fake, HUMAN, "H1", gif_attachment("cached"));
+    let (body, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(body["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(rest.len(), 1, "{rest:?}");
+    assert!(rest[0].starts_with(&format!("message {elsewhere} · GIF · caption: ")));
+}
+
+#[tokio::test]
+async fn an_agents_read_is_not_a_view() {
+    let fake = FakeHost::new();
+    let fetch = Arc::new(crate::media::FakeFetch::default());
+    fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+    let media = fake.use_media(fetch);
+    let served = Arc::new(Mutex::new(0usize));
+    let count = served.clone();
+    media.when_served(Arc::new(move |_: &str| *count.lock().unwrap() += 1));
+    let config = crate::media::Config::default();
+    let mut a = media
+        .fetch(
+            &config,
+            crate::media::Attachment::remote(TAGGED_URL, "a wave", &config, true).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+    a.inbox_pane = true;
+    let id = from_person(&fake, HUMAN, "H1", a.clone());
+    fake.note_media(&launch_team("default"), id, &[a]).await;
+    let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert_eq!(rest[1], "image image/gif");
+    assert_eq!(*served.lock().unwrap(), 0, "no view is reported for an agent's read");
+}
+
+#[tokio::test]
+async fn media_off_or_ask_on_the_team_gives_a_note() {
+    for (remote, reason) in [
+        (crate::media::Remote::Off, "blocked"),
+        (crate::media::Remote::Ask, "pending"),
+    ] {
+        let fake = FakeHost::new();
+        fake.set_media_config(
+            "default",
+            crate::media::Config {
+                remote,
+                ..Default::default()
+            },
+        );
+        let mut a = pane_gif();
+        a.source_url = Some(TAGGED_URL.into());
+        a.source_host = Some("media.giphy.com".into());
+        let id = from_person(&fake, HUMAN, "H1", a);
+        let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+        assert_eq!(rest.len(), 2, "{rest:?}");
+        assert_eq!(rest[1], format!("message {id}: image not shown: {reason}"));
+    }
+}
+
+#[tokio::test]
+async fn a_remote_tab_reads_the_picture_under_its_line() {
+    let fake = FakeHost::new();
+    from_person(&fake, HUMAN, "H1", pane_gif());
+    let (_, rest) = h1_reads(&fake, Caller::Authenticated("H1")).await;
+    assert_eq!(rest.len(), 2, "{rest:?}");
+    assert_eq!(rest[1], "image image/gif");
+}
+
+#[tokio::test]
+async fn only_a_send_from_the_built_in_inbox_pane_marks_its_gif() {
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    let marked = |id: i64| {
+        fake.rows().into_iter().find(|m| m.id == id).unwrap().attachments[0].inbox_pane
+    };
+    let send = |owner| {
+        let host = host.clone();
+        async move {
+            human_sent_id(
+                crate::commands::agent_read_model::send_as_human_as(
+                    &host,
+                    &launch_team("default"),
+                    "H2",
+                    "",
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    Some(&tagged_media()),
+                    owner,
+                )
+                .await
+                .unwrap(),
+            )
+        }
+    };
+    assert!(marked(send(MediaOwner::InboxPane).await));
+    assert!(!marked(send(MediaOwner::Human).await));
+    assert!(!marked(human_sent_id(human_send(&host, "H2", "", Some(&tagged_media())).await)));
+    let asked = asked_by_h2(&host, None).await;
+    let answer = sent_id(
+        reply_from_human_as(
+            &host,
+            &launch_team("default"),
+            asked,
+            "",
+            None,
+            None,
+            Some(&tagged_media()),
+            MediaOwner::InboxPane,
+        )
+        .await
+        .unwrap(),
+    );
+    assert!(marked(answer));
+    // An agent's send is never marked.
+    let sent = sent_id(send_tagged(&host, None).await);
+    assert!(!marked(sent));
+}
+
+fn pane_frame(
+    kind: crate::dashboard_stream::frame::FrameCallerKind,
+    slot: &str,
+    inbox_media: bool,
+) -> crate::dashboard_stream::frame::FrameRecord {
+    use crate::dashboard_stream::frame::*;
+    FrameStore::default().mint_with_grant(
+        9321,
+        FrameGrant {
+            frame_id: String::new(),
+            principal: "42".into(),
+            dashboard: "inbox".into(),
+            slot: slot.into(),
+            team: None,
+            scope: "open".into(),
+        },
+        "/ctx".into(),
+        "/ctx/inbox.html".into(),
+        "/ctx".into(),
+        FramePolicy {
+            inbox_media,
+            ..Default::default()
+        },
+        None,
+        Vec::new(),
+        kind,
+    )
+}
+
+#[test]
+fn only_the_built_in_inbox_pane_frame_is_the_inbox_pane() {
+    use crate::dashboard_stream::frame::{FrameCallerKind, FrameMessage};
+    assert!(is_built_in_inbox_pane(&pane_frame(FrameCallerKind::Builtin, "right-pane", true)));
+    // A team or private page in the pane, a built-in page elsewhere or without inbox media.
+    for frame in [
+        pane_frame(FrameCallerKind::Team, "right-pane", true),
+        pane_frame(FrameCallerKind::Private, "right-pane", true),
+        pane_frame(FrameCallerKind::Builtin, "centre", true),
+        pane_frame(FrameCallerKind::Builtin, "right-pane", false),
+    ] {
+        assert!(!is_built_in_inbox_pane(&frame), "{:?} {}", frame.kind, frame.grant.slot);
+    }
+    // A message frame or a child frame inside the pane.
+    let mut message = pane_frame(FrameCallerKind::Builtin, "right-pane", true);
+    message.message = Some(FrameMessage {
+        org: ORG.into(),
+        team: "default".into(),
+        message_id: 1,
+    });
+    assert!(!is_built_in_inbox_pane(&message));
+    let mut child = pane_frame(FrameCallerKind::Builtin, "right-pane", true);
+    child.parent_frame = Some("parent".into());
+    assert!(!is_built_in_inbox_pane(&child));
+}
+
+#[tokio::test]
+async fn inbox_list_never_shows_an_agent_the_inbox_pane_mark() {
+    let fake = FakeHost::new();
+    from_person(&fake, HUMAN, "H1", pane_gif());
+    let view = list_messages_unbounded(&*port(&fake), &launch_team("default"), InboxScope::All, None, &[])
+        .await
+        .unwrap();
+    assert!(view.messages[0].attachments[0].inbox_pane, "the app's own view keeps it");
+    let answer = crate::commands::agent_read_model::agent_inbox_answer(
+        &view,
+        &[crate::commands::agent_read_model::InboxInclude::Conversations],
+    )
+    .unwrap();
+    assert!(answer["messages"][0]["attachments"].is_array(), "{answer}");
+    assert!(!answer.to_string().contains("inboxPane"), "{answer}");
+}
+
+/// Every file under `dir` with its bytes, sorted by path.
+fn files_under(dir: &std::path::Path) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut out = Vec::new();
+    let mut todo = vec![dir.to_path_buf()];
+    while let Some(next) = todo.pop() {
+        let Ok(entries) = std::fs::read_dir(&next) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                todo.push(path);
+            } else {
+                out.push((path.clone(), std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+#[tokio::test]
+async fn an_agents_read_of_a_provider_gif_writes_nothing() {
+    let fake = FakeHost::new();
+    let fetch = Arc::new(crate::media::FakeFetch::default());
+    fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+    let media = fake.use_media(fetch);
+    let config = crate::media::Config::default();
+    let mut a = media
+        .fetch(
+            &config,
+            crate::media::Attachment::remote(TAGGED_URL, "a wave", &config, true).unwrap(),
+            false,
+        )
+        .await
+        .unwrap();
+    a.inbox_pane = true;
+    let store = WeftStore::open(fake.team_store("default")).unwrap();
+    let id = inbox::inbox_insert(&store, HUMAN, "H1", "look", None, None, None, None, None).unwrap();
+    inbox::inbox_set_attachments(&store, id, std::slice::from_ref(&a)).unwrap();
+    fake.note_media(&launch_team("default"), id, &[a]).await;
+    let cache = fake.dir().join("media-cache");
+    let marker = fake.dir().join(crate::media::purge::MARKER);
+    let before = (
+        files_under(&cache),
+        marker.exists(),
+        media.index.references(&gif_sha()),
+    );
+    let (_, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(rest.get(1).map(String::as_str), Some("image image/gif"), "{rest:?}");
+    let after = (
+        files_under(&cache),
+        marker.exists(),
+        media.index.references(&gif_sha()),
+    );
+    assert_eq!(before, after, "the cache folder, the purge marker and the index are unchanged");
+    assert!(
+        !cache.join(gif_sha()).exists(),
+        "a provider GIF stays in memory"
+    );
+}
+
+#[tokio::test]
+async fn a_picture_that_cannot_be_read_still_drains_its_message() {
+    let fake = FakeHost::new();
+    let id = from_person(&fake, HUMAN, "H1", pane_gif());
+    std::fs::remove_file(fake.dir().join("media-cache").join(gif_sha())).unwrap();
+    let (body, rest) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert_eq!(body["messages"][0]["messageId"], id);
+    assert_eq!(rest[1..], [format!("message {id}: image not shown: evicted")]);
+    let (again, _) = h1_reads(&fake, Caller::Named(Some("S1"))).await;
+    assert!(again["messages"].as_array().unwrap().is_empty(), "{again}");
 }

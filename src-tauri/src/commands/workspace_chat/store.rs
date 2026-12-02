@@ -216,6 +216,8 @@ pub struct ChatAppendMedia {
 pub struct SessionChatRead {
     pub page: ChatReadResult,
     pub unread_remaining: u32,
+    /// The session's read watermark before this read: a message past it is new to it.
+    pub read_before: i64,
 }
 impl std::ops::Deref for SessionChatRead {
     type Target = ChatReadResult;
@@ -395,6 +397,7 @@ impl WorkspaceChatStore {
         Ok(SessionChatRead {
             page,
             unread_remaining,
+            read_before: read,
         })
     }
     pub fn prune_positions(&self, live: &HashSet<String>) -> Result<(), ChatStoreError> {
