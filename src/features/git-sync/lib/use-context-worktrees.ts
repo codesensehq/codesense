@@ -54,7 +54,12 @@ export function useContextSourceOptions(
 ) {
   const worktrees = useContextWorktrees(teamKey);
   const visible = useWindowVisible();
-  const [counts, setCounts] = useState<Record<string, number>>({});
+  // Counts belong to the root and prefix they were read under; a new one starts empty.
+  const scope = `${orgRoot}\n${prefix ?? ""}`;
+  const [counts, setCounts] = useState<{ scope: string; byId: Record<string, number> }>({
+    scope,
+    byId: {},
+  });
   const limit = useRef(createLimiter(COUNT_READ_SLOTS)).current;
 
   useEffect(() => {
@@ -77,12 +82,16 @@ export function useContextSourceOptions(
             const set = await getPublishSet(orgRoot, undefined, undefined, prefix, row.id).catch(
               () => null,
             );
-            if (set && isCurrent()) setCounts((c) => ({ ...c, [row.id]: publishSetCount(set) }));
+            if (set && isCurrent())
+              setCounts((c) => ({
+                scope,
+                byId: { ...(c.scope === scope ? c.byId : {}), [row.id]: publishSetCount(set) },
+              }));
           }),
         ),
       );
     },
-    [limit, orgRoot, prefix, worktrees],
+    [limit, orgRoot, prefix, scope, worktrees],
   );
   useScheduledRead(sourceKey, read, { active: true, pollMs: OPEN_MENU_POLL_MS });
 
@@ -91,7 +100,7 @@ export function useContextSourceOptions(
       id: w.id,
       name: w.name,
       branch: w.branch,
-      count: counts[w.id],
+      count: counts.scope === scope ? counts.byId[w.id] : undefined,
     })),
   };
 }
