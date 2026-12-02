@@ -11121,10 +11121,8 @@ export const windowClaimWithdraw = (key: import("@/shared/windows/item-key").Ite
   invoke<void>("window_claim_withdraw", { key });
 
 /** This window owns `key`'s body, which a claim waits on, and the body can move now. */
-export const windowBodyMovable = (
-  key: import("@/shared/windows/item-key").ItemKey,
-  tab: import("@/shared/windows/item-key").ItemKey | null = null,
-) => invoke<void>("window_body_movable", { key, tab });
+export const windowBodyMovable = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_body_movable", { key });
 
 /** Marks this window shown, then shows it natively; only through `showWindow()`. */
 export const windowShowSelf = () => invoke<void>("window_show_self");
