@@ -25,7 +25,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineRename } from "@/shared/components/inline-rename";
-import { formatKeystrokeDisplay, hasCtrlAndCmd, isMac } from "@/shared/lib/shortcuts/keystroke";
+import {
+  ctrlCmdChordsFire,
+  formatKeystrokeDisplay,
+  hasCtrlAndCmd,
+} from "@/shared/lib/shortcuts/keystroke";
 import { resolveBindings } from "@/shared/lib/shortcuts/registry";
 import {
   clearStatusLine,
@@ -53,6 +57,7 @@ import {
 } from "../lib/group-menu";
 import type { WorkspaceGroup } from "../lib/workspace-groups";
 import { usePillLabel } from "./workspace-pill";
+import { useScopeActive } from "@/shared/lib/warm-scopes/use-scope-tier";
 
 /** How long ⌃⌘ is held before the key hint shows. */
 export const GROUP_HINT_MS = 600;
@@ -63,7 +68,7 @@ const FIELD_CLASS =
 /** ⌃⌘`n`'s key text, following a rebind; "" off macOS, where the group keys don't fire. */
 export function useGroupKeyText(n: number | null): string {
   const text = useShortcutText(`viewer.switch-group-${n ?? 0}`);
-  return n !== null && isMac() ? text : "";
+  return n !== null && ctrlCmdChordsFire() ? text : "";
 }
 
 /** The group `teamKey` shows, read from the store so a rename shows at once. */
@@ -84,8 +89,10 @@ function WorkspaceName({ workspace }: { workspace: Workspace }) {
   return <>{usePillLabel(workspace)}</>;
 }
 
-/** Shows the group keys on the status line while ⌃⌘ is held past `GROUP_HINT_MS`. */
-function useGroupKeyHint(groups: readonly WorkspaceGroup[]) {
+/** Shows the group keys on the status line while ⌃⌘ is held past `GROUP_HINT_MS`. Only the team on
+ *  screen listens: a hidden, still-mounted team installs nothing. */
+function useGroupKeyHint(teamKey: string, groups: readonly WorkspaceGroup[]) {
+  const ownsKeys = useScopeActive(teamKey);
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
   const bindings = resolveBindings(shortcuts);
   const keyText = (n: number) => {
@@ -95,7 +102,7 @@ function useGroupKeyHint(groups: readonly WorkspaceGroup[]) {
       return "";
     }
   };
-  const text = !isMac()
+  const text = !ctrlCmdChordsFire()
     ? ""
     : groups
         .slice(0, GROUP_KEY_COUNT)
@@ -106,6 +113,7 @@ function useGroupKeyHint(groups: readonly WorkspaceGroup[]) {
     textRef.current = text;
   }, [text]);
   useEffect(() => {
+    if (!ownsKeys) return;
     let timer: ReturnType<typeof setTimeout> | null = null;
     let shown = false;
     let held = false;
@@ -145,7 +153,7 @@ function useGroupKeyHint(groups: readonly WorkspaceGroup[]) {
       window.removeEventListener("blur", end);
       end();
     };
-  }, []);
+  }, [ownsKeys]);
 }
 
 /** Goes back to the view a switch left when a workspace outside the shown group gets focus. */
@@ -206,7 +214,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
   const workspace = useActiveWorkspace(teamKey);
   const [open, setOpen] = useState(false);
   const [naming, setNaming] = useState<"save" | "rename" | null>(null);
-  useGroupKeyHint(groups);
+  useGroupKeyHint(teamKey, groups);
   useLeaveGroupOnFocus(teamKey);
 
   const onOpenChange = (next: boolean) => {

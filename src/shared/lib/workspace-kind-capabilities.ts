@@ -15,7 +15,7 @@
  * 4-kind model (Trevor 2026-06-24): the old zombie `kind:"epic"` (never created,
  * always dropped on load) was removed and the live `integration` kind was renamed
  * to `epic`. So `epic` HERE carries the old-integration semantics (terminal,
- * README/HUD, doc title, cwd = the epic dir). The Rust `ensure_epic_workspace`
+ * README pinned in its chats, doc title, cwd = the epic dir). The Rust `ensure_epic_workspace`
  * dir-provisioner is a separate, live thing and is unaffected.
  */
 
@@ -57,8 +57,10 @@ export interface WorkspaceKindCapabilities {
   loadMigration: LoadMigrationPolicy;
   /** Shows the story-status badge/dropdown. Sites: workspace-pill, terminal-tile-chrome. */
   statusBadge: boolean;
-  /** Shows the story/epic-HUD chrome toggle. Site: terminal-tile-chrome. */
-  hudToggle: boolean;
+  /** Has a story or epic doc to open in the viewer: a shell tab's caption offers Open story
+   *  in viewer, and its agent tabs' chats pin the story. Sites: terminal-grid-caption,
+   *  workspace-terminal-panels (the chats' story), story-doc (the doc path). */
+  storyInViewer: boolean;
   /** Per-tab-primitives: this kind is rooted at a USER-POKABLE folder — a dir
    *  the viewer can list and read files from (the per-tab Source icon lights
    *  on `sourceCapable && folderResolved`). TRUE for every folder-rooted kind,
@@ -114,7 +116,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "root",
     loadMigration: "drop", // server-minted on activation; dropped on load
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -133,7 +135,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "epic-member",
     loadMigration: "keep",
     statusBadge: true,
-    hudToggle: true,
+    storyInViewer: true,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -147,14 +149,14 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
   },
   epic: {
     // Renamed from `integration` (Trevor 2026-06-24) — the live epic terminal
-    // workspace: README/HUD, epic doc title, cwd = the provisioned epic dir.
+    // workspace: README pinned in its chats, epic doc title, cwd = the epic dir.
     closableByUser: true,
     canSoftClose: true,
     foregroundTile: true,
     trayGroup: "epic-member",
     loadMigration: "keep-if-valid",
     statusBadge: false,
-    hudToggle: true,
+    storyInViewer: true,
     sourceCapable: true,
     diffCapable: false,
     resolvesDocTitle: true,
@@ -173,7 +175,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "ungrouped",
     loadMigration: "keep-if-valid",
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -199,7 +201,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "ungrouped",
     loadMigration: "keep",
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false, // no backing doc → label = the dir leaf (workspaceDisplayLabel)

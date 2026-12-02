@@ -79,11 +79,19 @@ Close a second window and what it held goes back to the main window. The same ha
 
 Terminal output goes to the window that shows the terminal. A terminal that needs you still raises its dot and the badge in the main window, wherever it's showing.
 
+## When a display comes and goes
+
+Unplug a display and each window on it moves to a display that's still there, inside the screen, at the same size where it fits. A maximized window stays maximized. Plug the display in again and each window goes back to where it was on it. The same happens when a display changes resolution or wakes late from sleep.
+
+- A window that moved because its display is gone tells you once: "‹title› moved here because its display is gone. It goes back when you plug it in."
+- A window you move or resize while its display is away stays where you put it. It doesn't go back when the display returns.
+- A minimized window moves when you open it again. A full-screen window stays where it is.
+
 ## When you quit and open CodeSense again
 
 Windows come back where you left them: each window that was open when you quit opens again on the same monitor, at the same place and size, with what it held. A maximized window comes back maximized. The main window comes back where you left it too.
 
-- A window whose monitor is gone, such as one on a display you've unplugged, comes back on the main display, inside the screen. Plug the display in again and the window opens there at the next launch.
+- A window whose monitor is gone, such as one on a display you've unplugged, comes back on the main display, inside the screen. Plug the display in again and the window goes back to it.
 - A window you closed stays closed: what it held is in the main window.
 - Switching profile puts what the other windows held back in the main window, then opens the windows the new profile had open when you last quit with it.
 - A window that can't open again puts what it held back in the main window.

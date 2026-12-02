@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { cliLabel } from "@/features/viewer/lib/hand-agents";
+import { cliLabel, useRunningAgent } from "@/features/viewer/lib/hand-agents";
+import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
+import { storyDocOf } from "@/shared/lib/story-doc";
 import { useHandStartedCli } from "@/features/viewer/hooks/use-hand-started-cli";
 import {
   useCallback,
@@ -10,7 +12,7 @@ import {
   type MouseEvent,
   type PointerEvent,
 } from "react";
-import { AlarmClock, Code, GitCompareArrows, PanelTopOpen, X } from "lucide-react";
+import { AlarmClock, BookOpen, Code, GitCompareArrows, X } from "lucide-react";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { InfoTip } from "@/components/ui/tooltip";
 import { hasAnyModifier, isMac } from "@/shared/lib/shortcuts/keystroke";
@@ -37,10 +39,8 @@ import { activityLine } from "./agents-tree-view";
 import {
   useSourceDiffShown,
   useWorktreeEditorOpen,
-  useStoryHudShown,
   toggleSourceDiffShownAction,
   toggleWorktreeEditorOpenAction,
-  toggleStoryHudShownAction,
   type Workspace,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import {
@@ -80,7 +80,7 @@ export interface TerminalGridCaptionProps {
   /** The cell the keyboard moves to when this one is closed from its caption. */
   neighbourTabId?: string;
   /** SW-TP CAP-6: the workspace that owns this tab. Required to wire the
-   *  Editor / Diff / HUD / Inbox icon cluster into store actions. */
+   *  Editor / Diff / Inbox / Open story icon cluster into store actions. */
   workspace: Workspace;
   /** SW-TP CAP-6: the team key for workspace-scoped store actions. */
   teamKey: string;
@@ -155,20 +155,26 @@ export function TerminalGridCaption({
   const canEditor = caps.sourceCapable;
   const diffOpen = useSourceDiffShown(tab.sessionId);
   const editorOpen = useWorktreeEditorOpen(tab.sessionId);
-  const hudShown = useStoryHudShown(ws.id);
+  // A shell tab opens its workspace's story in the viewer; an agent tab pins it in its chat.
+  const storyDoc = storyDocOf(ws);
+  const shellTab = !useRunningAgent(tab.sessionId);
   const inboxOpen = useAgentChatShown(tab.sessionId);
   const handCli = useHandStartedCli(tab.sessionId);
   const hand = handCli ? cliLabel(handCli) : null;
   const diffShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-source-diff"));
   const editorShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-code-editor"));
-  const hudShortcut = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-story-hud"));
+  const storyShortcut = formatKeystrokeDisplay(
+    useEffectiveShortcut("viewer.toggle-story-hud-size"),
+  );
   // The caption is as wide as its pane: the switch reads that width (not a container query).
   const [measureCaption, captionWidth] = useContainerWidth<HTMLDivElement>();
   const toggleDiff = () =>
     toggleSourceDiffShownAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
   const toggleEditor = () =>
     toggleWorktreeEditorOpenAction({ sessionId: tab.sessionId, workspaceId: ws.id, teamKey });
-  const toggleHud = () => toggleStoryHudShownAction(ws.id);
+  const openStoryDoc = () => {
+    if (storyDoc) getViewerState().openStoryDocForTeam(teamKey, storyDoc);
+  };
 
   // SW-TP CAP-11 / CAP-13: the live cwd for this tab's session, replacing the
   // duplicated agent name in the caption's identity slot. Lazy on-mount resolve;
@@ -538,14 +544,13 @@ export function TerminalGridCaption({
           if (e.key === "Enter" || e.key === " ") e.stopPropagation();
         }}
       >
-        {caps.hudToggle && (
+        {caps.storyInViewer && shellTab && storyDoc && (
           <CaptionIconButton
-            testId={`terminal-grid-caption-hud-${tab.id}`}
-            label={ws.kind === "epic" ? "Epic summary" : "Story summary"}
-            shortcut={hudShortcut}
-            icon={<PanelTopOpen size={16} strokeWidth={1.75} />}
-            active={hudShown}
-            onClick={toggleHud}
+            testId={`terminal-grid-caption-story-${tab.id}`}
+            label={ws.kind === "epic" ? "Open epic in viewer" : "Open story in viewer"}
+            shortcut={storyShortcut}
+            icon={<BookOpen size={16} strokeWidth={1.75} />}
+            onClick={openStoryDoc}
           />
         )}
         {canEditor && (
@@ -636,7 +641,8 @@ function CaptionIconButton({
   count?: number;
   shortcut?: string;
   icon: React.ReactNode;
-  active: boolean;
+  /** A toggle's state; an action button (it opens something elsewhere) has none. */
+  active?: boolean;
   onClick: () => void;
 }) {
   // Two-register tooltip layout — label on line 1, keystroke on a muted

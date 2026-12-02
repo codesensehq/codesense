@@ -125,15 +125,15 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "scroll and resize reposition this panel's own selection menu; no input, no id lookup.",
   },
+  "src/features/viewer/components/group-menu-button.tsx": {
+    count: 3,
+    reason:
+      "Gated: the group-key hint's keydown, keyup and blur listeners install only while ownsKeys (useScopeActive).",
+  },
   "src/features/viewer/components/source-diff-overlay.tsx": {
     count: 2,
     reason:
       "focusin and pointerdown only record whether focus was last inside this overlay's own shell ref (no action); its keys and watch use useScopeActive.",
-  },
-  "src/features/viewer/components/story-hud.tsx": {
-    count: 2,
-    reason:
-      "Gated: the Escape keydown and the outside pointerdown both install only while ownsKeys (useScopeActive).",
   },
   "src/shared/tiling/tile-group.tsx": {
     count: 2,
@@ -434,6 +434,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "one app-level provider mounted in main.tsx outside every team; one request at a time.",
   },
+  "src/features/viewer/components/shared-workspace-tray.tsx": {
+    count: 1,
+    reason:
+      "with tiles on, puts the open-work strip in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
+  },
   "src/features/viewer/components/workspace-tray.tsx": {
     count: 1,
     reason:
@@ -527,7 +532,7 @@ describe("hidden-team boundary", () => {
     ["an ungated keydown listener", 'document.addEventListener("keydown", onKey);'],
     ["a singular querySelector", 'document.querySelector("[data-viewer-content]");'],
     ["a querySelectorAll", 'document.querySelectorAll("[data-viewer-content]");'],
-    ["a getElementById", 'document.getElementById("story-hud-toggle");'],
+    ["a getElementById", 'document.getElementById("some-toggle");'],
     ["a typed window listener", 'window.addEventListener<"pointerdown">("pointerdown", on);'],
   ])("%s", (_name, site) => {
     it("fails in an existing retained file", () => {

@@ -2941,6 +2941,9 @@ describe("AgentsList", () => {
             null,
             null,
             null,
+            null,
+            // The chat names the send, so its row and the stored message are one row.
+            expect.any(String),
           ),
         );
         await waitFor(() => expect(box).toHaveValue(""));
@@ -2949,14 +2952,37 @@ describe("AgentsList", () => {
         expect(toast).not.toHaveBeenCalledWith(expect.stringMatching(/^Sent to/));
       });
 
-      it("a send that fails keeps the message and says so", async () => {
+      it("a send that fails stays in the thread with its text, says why, and offers no Retry for a refusal", async () => {
         sendInboxAsHuman.mockResolvedValueOnce({ status: "invalid", message: "nope" });
         const dialog = await openChat();
         const box = await within(dialog).findByRole("textbox", { name: "Message" });
         fireEvent.change(box, { target: { value: "Try this" } });
         fireEvent.keyDown(box, { key: "Enter" });
-        expect(await within(dialog).findByTestId("ibx-send-failed")).toBeVisible();
-        expect(box).toHaveValue("Try this");
+        // The box clears at once and the message stays as a row marked not sent.
+        const alert = await within(dialog).findByTestId("ibx-send-row-failed");
+        expect(alert).toBeVisible();
+        expect(alert).toHaveTextContent("Not sent: nope");
+        expect(box).toHaveValue("");
+        const row = alert.closest(".ibx-m") as HTMLElement;
+        expect(row).toHaveTextContent("Try this");
+        // The backend refused it, so sending it again as it stands would be refused too.
+        expect(within(row).queryByRole("button", { name: "Retry" })).toBeNull();
+        expect(within(row).getByRole("button", { name: "Dismiss" })).toBeVisible();
+      });
+
+      it("a send that cannot reach the backend offers Retry, which sends it again under the same id", async () => {
+        sendInboxAsHuman.mockRejectedValueOnce(new Error("connection reset"));
+        const dialog = await openChat();
+        const box = await within(dialog).findByRole("textbox", { name: "Message" });
+        fireEvent.change(box, { target: { value: "Again please" } });
+        fireEvent.keyDown(box, { key: "Enter" });
+        const alert = await within(dialog).findByTestId("ibx-send-row-failed");
+        fireEvent.click(within(alert).getByRole("button", { name: "Retry" }));
+        await waitFor(() => expect(sendInboxAsHuman).toHaveBeenCalledTimes(2));
+        const [first, second] = sendInboxAsHuman.mock.calls;
+        expect(first[2]).toBe("Again please");
+        expect(second[2]).toBe("Again please");
+        expect(second[10]).toBe(first[10]);
       });
 
       it("an agent with no messages says so", async () => {

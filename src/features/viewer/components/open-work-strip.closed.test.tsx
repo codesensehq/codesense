@@ -68,7 +68,7 @@ import {
   storyWs,
   strip,
   stripSequence,
-} from "./open-work-strip.test-util";
+} from "./test-utils/open-work-strip";
 
 beforeEach(resetStrip);
 

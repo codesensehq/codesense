@@ -1694,7 +1694,7 @@ export const agentReadRoles = (
 
 /** The outcome of the human's send from a dashboard. */
 export type HumanSendResult =
-  | { status: "sent"; messageId: number; deliveryId?: number }
+  | { status: "sent"; messageId: number; deliveryId?: number; clientId?: string }
   | { status: "invalid"; message: string };
 
 /** The human sends to `to`: `@session` (handle or session id), `#role`, or a bare name
@@ -1704,7 +1704,9 @@ export type HumanSendResult =
  *  message of `team`'s inbox it answers (marked read for the human). `media` is a picture
  *  sent with it (then `text` may be blank); a role queue refuses it. `frameId` is the frame
  *  the send came from, so the host can tell the built-in Inbox pane; `appInbox` is set
- *  only by the app's own inbox composer, which has no frame. */
+ *  only by the app's own inbox composer, which has no frame. `clientId` is the
+ *  caller's own name for the message: stored with it, echoed on the result and on every
+ *  later read of it, and a repeat send under the same id and text replays the first. */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1718,6 +1720,7 @@ export const sendInboxAsHuman = (
   media: HumanMedia | null = null,
   frameId: string | null = null,
   appInbox = false,
+  clientId: string | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1732,6 +1735,7 @@ export const sendInboxAsHuman = (
     media,
     frameId,
     appInbox,
+    clientId,
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust
@@ -1777,6 +1781,8 @@ export type ConversationMessage = {
   kind: MessageKind;
   /** Its emoji reactions, as {@link InboxMessageRow.reactions}. */
   reactions?: InboxReaction[];
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string;
 };
 
 /** One session's conversation across its own and every synced team (mirror of Rust `SessionInboxDto`). */
@@ -10270,6 +10276,8 @@ export interface WorkspaceChatMessage {
   attachments?: InboxMediaAttachment[];
   onClick?: MessageOnClick | null;
   contentType?: MessageContentType | null;
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string | null;
   workspaceId: string;
   kind: "chat" | "system";
   /** The sender's team, whose media config governs `attachments`. */
@@ -10321,6 +10329,8 @@ export interface WorkspaceChatSendResult {
   messageId: number;
   createdAtMs: number;
   headId: number;
+  /** The `clientId` the send named, echoed; absent when it named none. */
+  clientId?: string;
 }
 
 /** Result of a `workspace_chat_read`. Messages are OLDEST-FIRST regardless of
@@ -10354,6 +10364,8 @@ export const workspaceChatSend = (
     primaryFile?: string;
     media?: HumanMedia;
     team?: InboxTeam;
+    /** The caller's own name for the message, stored on it and echoed on every read. */
+    clientId?: string;
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10364,6 +10376,7 @@ export const workspaceChatSend = (
     primaryFile: options?.primaryFile ?? null,
     media: options?.media ?? null,
     team: options?.team ?? null,
+    clientId: options?.clientId ?? null,
   });
 
 /** Read a window of chat messages. `since = null` returns the tail (last

@@ -29,13 +29,30 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   sessionCwd: vi.fn().mockResolvedValue(null),
 }));
 vi.mock("./source-editor-inset", () => ({ WorktreeEditorSurface: () => null }));
-vi.mock("@/features/inbox/components/chat-overlay", () => ({ ChatOverlay: () => null }));
+vi.mock("@/features/inbox/components/chat-overlay", () => ({
+  ChatOverlay: (p: {
+    sessionId: string;
+    story?: { workspace: { id: string }; teamKey: string; repoPath?: string };
+  }) => (
+    <div
+      data-testid={`mock-chat-${p.sessionId}`}
+      data-story={p.story?.workspace.id ?? ""}
+      data-story-team={p.story?.teamKey ?? ""}
+      data-story-repo={p.story?.repoPath ?? ""}
+    />
+  ),
+}));
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({ MarkdownViewer: () => null }));
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "" }, loading: false })),
 }));
 
-import { selectActiveTerminalTab, useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  selectActiveTerminalTab,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
@@ -141,6 +158,60 @@ describe("TerminalTabBody", () => {
       <TerminalTabBody teamKey={TEAM} tabId="sid-gone" context={shown} />,
     );
     expect(container.querySelector("[data-slot]")).toBeNull();
+  });
+});
+
+describe("TerminalTabBody: an agent tile's chat", () => {
+  const home = (ws: Partial<Workspace>) =>
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [{ id: W, kind: "generic", cwd: "/w", status: "ready", ...ws }] },
+    });
+  beforeEach(() =>
+    useAgentStateStore.setState({
+      bySession: {},
+      activityBySession: {},
+      exitBySession: {},
+      processAgentBySession: { "sid-a": "claude" },
+    }),
+  );
+
+  it.each([
+    ["story", { storyFilePath: "/w/story.md" }],
+    ["epic", { epicDocPath: "/w/README.md" }],
+  ] as const)(
+    "a %s home pins its story, read from the home's repo in the home's team",
+    async (kind, doc) => {
+      home({ kind, sourceRepoSlug: "acme/app", ...doc });
+      await tileA();
+      // The tile's own team key is not the home's: the story is read where the home lives.
+      const { findByTestId } = render(
+        <TerminalTabBody teamKey="acme:elsewhere" tabId="sid-a" context={shown} chatShown />,
+      );
+      const chat = await findByTestId("mock-chat-sid-a");
+      expect(chat).toHaveAttribute("data-story", W);
+      expect(chat).toHaveAttribute("data-story-team", TEAM);
+      expect(chat).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
+    },
+  );
+
+  it("a generic home pins no story", async () => {
+    await tileA();
+    const { findByTestId } = render(
+      <TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} chatShown />,
+    );
+    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
+  });
+
+  it("a hidden tile mounts no chat; shown again, its chat mounts", async () => {
+    home({ kind: "story", storyFilePath: "/w/story.md" });
+    await tileA();
+    const { container, rerender, findByTestId } = render(
+      <TerminalTabBody teamKey={TEAM} tabId="sid-a" context={hidden} chatShown />,
+    );
+    await settle();
+    expect(container.querySelector('[data-testid="mock-chat-sid-a"]')).toBeNull();
+    rerender(<TerminalTabBody teamKey={TEAM} tabId="sid-a" context={shown} chatShown />);
+    expect(await findByTestId("mock-chat-sid-a")).toBeInTheDocument();
   });
 });
 

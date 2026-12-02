@@ -8,6 +8,7 @@ import { isRegisteredAgentRuntime } from "@/shared/lib/agent-runtimes";
 import type { AgentRuntime } from "@/tauri/commands";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { sessionTarget } from "@/shared/lib/terminal-layout-projection";
+import { queryShown } from "@/shared/lib/warm-scopes";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -66,9 +67,9 @@ type AgentState = ReturnType<typeof useAgentStateStore.getState>;
 /**
  * Where a CLI started by hand stands on its chat cover: the chat covers the tab once the CLI is
  * first Ready, never before. `pending`: it runs, with hooks or an observed host, but is not yet
- * idle; `ready`: its first idle. Null for a launched tab, a tab with a chat entry (shown, or hidden by the person's
- * choice) or a pending launch mark, a plain shell, and a CLI only the process tree knows of,
- * which never reports Ready and so stays on the CLI.
+ * idle; `ready`: its first idle. Null for a launched tab, a tab with a chat entry (shown, or
+ * hidden by the person's choice) or a pending launch mark, a plain shell, and a CLI only the
+ * process tree knows of, which never reports Ready and so stays on the CLI.
  */
 export function handCoverOf(
   agent: AgentState,
@@ -165,7 +166,7 @@ function watchEligibility(): void {
 /**
  * The per-terminal-tab agent chat's state: which tabs have a chat, whether it covers the tab or
  * waits hidden behind the CLI, and whether the composer was asked for. Not persisted — every
- * tile boots with no chat, same as the HUD and source-diff overlays.
+ * tile boots with no chat, same as the source-diff overlay and the chat's story sheet.
  */
 export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
   bySession: {},
@@ -313,14 +314,15 @@ export function useChatCovers(sessionId: string): boolean {
 
 const CHAT_PANE = "[data-focus-pane], [data-pane-id], [data-pane-active]";
 
-/** The pane (caption and body) of the tab whose chat is mounted for `sessionId`. */
+/** The pane (caption and body) of the tab whose chat is mounted for `sessionId`; before its
+ *  agent is Ready no chat is mounted, and the tab's shown split stands in. */
 function paneOfChat(sessionId: string): Element | null {
   if (typeof document === "undefined") return null;
-  return (
-    document
-      .querySelector(`[data-testid="chat-overlay"][data-session-id="${CSS.escape(sessionId)}"]`)
-      ?.closest(CHAT_PANE) ?? null
-  );
+  const id = CSS.escape(sessionId);
+  const chat = queryShown(`[data-testid="chat-overlay"][data-session-id="${id}"]`);
+  if (chat) return chat.closest(CHAT_PANE);
+  const split = queryShown(`.ibx-split[data-session-id="${id}"]`);
+  return split?.closest(CHAT_PANE) ?? split;
 }
 
 /**

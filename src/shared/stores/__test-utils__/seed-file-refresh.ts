@@ -31,6 +31,7 @@ export function seedFileRefresh(
       fileRefreshKeys: {},
       lastChangedContextFile: {},
       contentRefreshKeys: {},
+      fileChangedAt: {},
     });
     return;
   }

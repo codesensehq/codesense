@@ -7,6 +7,7 @@ import {
   selectActiveTerminalTab,
   selectMinimizedTerminalTabIndex,
   selectWorkspaceTabs,
+  viewerMirrorFields,
 } from "./viewer-store";
 import type { Workspace } from "./viewer-store";
 import { teamWorkspaceOrder } from "@/features/viewer/lib/workspace-order";
@@ -652,12 +653,18 @@ describe("workspaces — close", () => {
     expect(useViewerStore.getState().softClosedWorkspaces[repo]?.["30-10"]).toBeUndefined();
   });
 
+  it("a chat's story sheet starts closed on launch and is never saved", () => {
+    expect(useViewerStore.getInitialState().storySheetOpen).toEqual({});
+    useViewerStore.getState().toggleStorySheet("30-10", true);
+    expect(useViewerStore.getState().storySheetOpen).toEqual({ "30-10": true });
+    expect(viewerMirrorFields(useViewerStore.getState())).not.toHaveProperty("storySheetOpen");
+  });
+
   it("closeWorkspace cleans up the workspace's per-tile state", () => {
     useViewerStore.setState(() => ({
-      // SW-EW-28: per-tile HUD state must be pruned on close (deterministic story
-      // ids are reused, so a reopened tile must not inherit a stale shown/expanded).
-      storyHudShown: { "30-10": true },
-      storyHudExpanded: { "30-10": true },
+      // The chat's story sheet must be pruned on close (deterministic story ids are
+      // reused, so a reopened workspace must not inherit an open sheet).
+      storySheetOpen: { "30-10": true },
       // SLW-WD-2/WD-6: per-tile source-diff state must also be pruned on close.
       sourceDiffShown: { "30-10": true },
       sourceDiffSelectedFile: { "30-10": "src/a.ts" },
@@ -686,8 +693,7 @@ describe("workspaces — close", () => {
 
     useViewerStore.getState().closeWorkspace(repo, "30-10");
 
-    expect("30-10" in useViewerStore.getState().storyHudShown).toBe(false);
-    expect("30-10" in useViewerStore.getState().storyHudExpanded).toBe(false);
+    expect("30-10" in useViewerStore.getState().storySheetOpen).toBe(false);
     // Per-tab slices key on sessionId, so a workspace close drops the entries
     // for the workspace's tabs (not the wsId). Here the workspace was closed
     // with no live tabs, so visibility maps are empty.
@@ -709,15 +715,13 @@ describe("workspaces — close", () => {
 });
 
 describe("tile overlays — mutually exclusive within a tab (one work-surface per tab)", () => {
-  // The two per-tab overlays (source + editor) key on sessionId; the HUD stays
-  // per-workspace. These tests seed state directly so the mutual-exclusion
-  // logic can run without needing a live terminal projection.
+  // The two per-tab overlays (source + editor) key on sessionId. These tests seed state
+  // directly so the mutual-exclusion logic can run without needing a live terminal projection.
 
   const workspaceId = "mx-ws";
   const sessionId = "mx-sid";
   const teamKey = "team-a";
 
-  const flagHud = (id: string) => useViewerStore.getState().storyHudShown[id] ?? false;
   const flagSource = (sid: string) =>
     useViewerStore.getState().sourceDiffShownBySession[sid] ?? false;
   const flagEditor = (sid: string) =>
@@ -725,8 +729,6 @@ describe("tile overlays — mutually exclusive within a tab (one work-surface pe
 
   beforeEach(() => {
     useViewerStore.setState({
-      storyHudShown: {},
-      storyHudExpanded: {},
       sourceDiffShownBySession: {},
       worktreeEditorOpenBySession: {},
     });
@@ -827,18 +829,6 @@ describe("tile overlays — mutually exclusive within a tab (one work-surface pe
     expect(flagEditor("sid-α")).toBe(false);
     expect(flagSource("sid-β")).toBe(false);
     expect(flagEditor("sid-β")).toBe(true);
-  });
-
-  it("closing a HUD by exclusion resets it to compact", () => {
-    useViewerStore.setState({
-      storyHudShown: { [workspaceId]: true },
-      storyHudExpanded: { [workspaceId]: true },
-    });
-    useViewerStore
-      .getState()
-      .toggleSourceDiffShown({ sessionId, workspaceId, teamKey, shown: true });
-    expect(flagHud(workspaceId)).toBe(false);
-    expect(useViewerStore.getState().storyHudExpanded[workspaceId]).toBe(false);
   });
 });
 

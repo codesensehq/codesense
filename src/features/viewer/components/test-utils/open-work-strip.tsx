@@ -9,11 +9,11 @@ import { SAMPLE_DAY } from "@/app/mock/sample-day";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
-import { sampleDayRows } from "../lib/story-workspace.test-util";
-import { clearTeamTree } from "../lib/team-surface-store";
-import { resetStripSlotsForTests } from "../stores/strip-slots-store";
-import type { WorkspaceGroup } from "../lib/workspace-groups";
-import { strip } from "./open-work-strip.test-state";
+import { sampleDayRows } from "../../lib/story-workspace.test-util";
+import { clearTeamTree } from "../../lib/team-surface-store";
+import { resetStripSlotsForTests } from "../../stores/strip-slots-store";
+import type { WorkspaceGroup } from "../../lib/workspace-groups";
+import { strip } from "../open-work-strip.test-state";
 
 export const TEAM = "acme:delivery";
 
