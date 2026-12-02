@@ -378,7 +378,7 @@ impl State {
     /// Tells every window that the window list changed, if it did since they were last told.
     fn tell_list(&mut self, host: &impl WindowHost) {
         if std::mem::take(&mut self.list_stale) {
-            host.list_changed(self.entries.keys().cloned().collect());
+            WindowHost::list_changed(host, self.entries.keys().cloned().collect());
         }
     }
 

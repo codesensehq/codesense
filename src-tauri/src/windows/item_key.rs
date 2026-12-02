@@ -81,7 +81,7 @@ fn leaf_team(tile: &str) -> Option<String> {
         .find_map(|prefix| tile.strip_prefix(prefix))?;
     let (org, after) = rest.split_once(':')?;
     let (team, tail) = after.split_once('/')?;
-    let well_formed = !org.is_empty() && !team.is_empty() && !tail.is_empty();
+    let well_formed = !str::is_empty(org) && !str::is_empty(team) && !str::is_empty(tail);
     well_formed.then(|| format!("{org}:{team}"))
 }
 
