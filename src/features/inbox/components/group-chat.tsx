@@ -29,6 +29,7 @@ import {
   type InboxDraft,
   type InboxView,
 } from "./inbox-view-context";
+import { countLabel } from "../lib/count-label";
 import { Ico, navRow } from "./primitives";
 import "@/features/workspace-chat/workspace-chat.css";
 
@@ -39,7 +40,7 @@ export interface GroupRoom {
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
 }
 export const groupUnread = (room: GroupRoom) => Math.max(0, ...room.sessions.map((s) => s.unread));
-export const countLabel = (n: number) => (n > 99 ? "99+" : n);
+export { countLabel };
 
 /** How the group chat names a message's sender; only a remote session carries a machine tag. */
 export function chatIdentity(
