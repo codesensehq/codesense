@@ -12,9 +12,10 @@
  * each also sits in its tab frame, every key a file tab; `floor` turns the 250 px width floor on,
  * folding this harness's nav first.
  *
- * The pinned edge sits at the right, as in the app: `pin` adds a key to it, and a pin opens as
- * the host's overlay rect (`openPin`, or a click on the pin) and collapses (`closePin`, Esc or a
- * click outside).
+ * The right bar sits at the right, as in the app: `pin` adds a key to its rail, and a pin shows
+ * in the docked bar beside the tiles (`openPin`, or a click on the pin), which narrows them, until
+ * the bar closes (`closePin`). Bodies are drawn in one layer at the row, as the workbench draws
+ * them, so a pin's body keeps its element between a tile and the bar.
  *
  * `openStory` opens a story's workspace through the app's own open (`openStoryWorkspace`), its
  * workspace a leaf the spec names and its tiles laid out in the shown tree.
@@ -32,11 +33,10 @@ import { createPortal } from "react-dom";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
 import { PinStrip } from "@/features/shell/components/pinned-edge";
-import {
-  closePinOverlay,
-  openPinOverlay,
-  usePinnedEdge,
-} from "@/features/shell/lib/pinned-edge-store";
+import { setBarOpen, showPin, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { BAR_RAIL_PX } from "@/features/shell/lib/right-bar-dock";
+import { BAR_DEFAULT_RATIO, barWidth } from "@/features/shell/lib/right-bar-width";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
   TileTabFrame,
@@ -190,9 +190,9 @@ const api = {
   dragLayer: (open: boolean) => set({ dragLayer: open }),
   /** Pins `key` on the edge, as `pinTile` does once the write is kept. */
   pin: (key: string) => usePinnedEdge.setState((s) => ({ pins: [...s.pins, key] })),
-  /** Opens a pin's overlay, as a click on the pin or ⌘J does. */
-  openPin: (key: string) => openPinOverlay(key),
-  closePin: () => closePinOverlay(),
+  /** Shows a pin in the docked bar, as a click on the pin or ⌘J does. */
+  openPin: (key: string) => showPin(key),
+  closePin: () => setBarOpen(false),
 };
 Object.assign(window, { __tileHost: api });
 
@@ -270,7 +270,11 @@ export function TileHostHarness() {
   const widthFloor = useHarnessFloor(s);
   const pinKeys = usePinnedEdge((p) => p.pins);
   const pins = useMemo(() => new Set(pinKeys), [pinKeys]);
-  const overlay = usePinnedEdge((p) => p.open);
+  const selected = usePinnedEdge((p) => p.open);
+  const barOpen = useViewerStore((v) => v.rightPaneOpen);
+  const paneKey = barOpen ? selected : null;
+  const [layer, setLayer] = useState<HTMLDivElement | null>(null);
+  const [slot, setSlot] = useState<HTMLDivElement | null>(null);
   const tabsView = useMemo<TileTabsView>(
     () => ({
       cells: s.tabs,
@@ -281,7 +285,7 @@ export function TileHostHarness() {
     [s.tabs],
   );
   return (
-    <main className="flex h-screen" style={{ width: s.width }}>
+    <main className="relative flex h-screen" style={{ width: s.width }}>
       {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
       <section className="min-w-0 flex-1">
         <TileTabsContext.Provider value={tabsView}>
@@ -296,11 +300,26 @@ export function TileHostHarness() {
             keepAliveCap={s.cap}
             widthFloor={widthFloor}
             pins={pins}
-            overlay={overlay}
+            paneKey={paneKey}
+            paneSlot={paneKey === null ? null : slot}
+            bodyLayer={layer}
           />
         </TileTabsContext.Provider>
       </section>
+      {paneKey !== null && (
+        <div
+          ref={setSlot}
+          data-testid="right-bar"
+          className="shrink-0"
+          style={{ flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }}
+        />
+      )}
       {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
+      <div
+        ref={setLayer}
+        data-tile-body-layer=""
+        className="pointer-events-none absolute inset-0 z-0"
+      />
       <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
         <DialogContent data-testid="harness-modal">
           <DialogTitle>Modal</DialogTitle>

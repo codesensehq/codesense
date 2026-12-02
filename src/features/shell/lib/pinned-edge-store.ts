@@ -1,50 +1,69 @@
 // SPDX-License-Identifier: MIT
 /**
- * The pinned edge's state: this window's pins (at most three tile keys, kept by the group store
- * behind `window-pins.ts`), the one pin whose overlay is open, the pin used last (⌘J opens it
- * again) and where focus goes back when the overlay closes.
+ * The right bar's state: this window's pins (tile keys, kept by the group store behind
+ * `window-pins.ts`, which holds at most `WINDOW_PINS_MAX`), the pin the bar shows, the pin used
+ * last (⌘J shows it again), whether the bar is folded and opened over the tiles, and where focus
+ * goes back when that overlay closes.
  *
- * Every pin change is one write of the whole list, and the edge shows a change only once the
- * store has kept it. Nothing here reads the tiles flag: the edge (`pinned-edge.tsx`) does, and
- * draws nothing with it off.
+ * Whether the docked bar is open is the viewer store's `rightPaneOpen`, the fact the flag-off
+ * right pane keeps too; the fold and the overlay are drawn only and never saved. Every pin change
+ * is one write of the whole list, and the bar shows a change only once the store has kept it.
+ * Nothing here reads the tiles flag: the bar (`pinned-edge.tsx`) does, and draws nothing with it
+ * off.
  */
 import { create } from "zustand";
 
 import { openKeyInTiles, tileNameOf } from "@/features/viewer/lib/tile-key-actions";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { getActiveTeamKey, parseTeamKey } from "@/shared/lib/team-key";
+import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
-import { readWindowPins, writeWindowPins } from "@/shared/stores/window-pins";
+import { readWindowPins, WINDOW_PINS_MAX, writeWindowPins } from "@/shared/stores/window-pins";
 import { listenScoped } from "@/shared/windows/listen-scoped";
 import { WINDOW_PINS_CHANGED_EVENT, type WindowPinsChangedPayload } from "@/tauri/events";
 
-/** The most pins a window holds. */
-export const PIN_LIMIT = 3;
+/** The status line a refused pin posts once the bar holds the most it can. */
+export const BAR_FULL_LINE = `The right bar holds ${WINDOW_PINS_MAX} pins. Unpin one to add another.`;
+
+/** The status line's key and text while the bar is folded: one key, so a window dragged back and
+ *  forth across the fold replaces the line rather than repeating it. */
+export const BAR_FOLD_KEY = "right-bar-fold";
+export const BAR_FOLD_LINE =
+  "Right bar folded: the window is too narrow to dock it. Below 530 px it opens over your tiles.";
+
+/** The toggle's tooltip and name while the bar is folded. */
+export const BAR_FOLDED_TOGGLE = "Open over the tiles: window too narrow to dock";
+
+/** What the folded bar's overlay announces as it opens. */
+export const BAR_OVERLAY_LINE = "Right bar open over your tiles. Esc or a click outside closes it.";
 
 interface PinnedEdgeState {
   /** This window's pins, in order, as the store last kept them. */
   pins: string[];
-  /** The pin whose overlay is open, or null. */
+  /** The pin the bar shows, or null. */
   open: string | null;
-  /** The pin whose overlay opened last. */
+  /** The pin the bar showed last. */
   lastUsed: string | null;
+  /** The bar row is too narrow to dock the bar: drawn only, never saved. */
+  folded: boolean;
+  /** The folded bar is open over the tiles. */
+  overlay: boolean;
   /** What held focus when the overlay opened. */
   returnFocus: HTMLElement | null;
-  /** The "Pinned holds 3" chooser while it asks: the key to pin, and how it settles. */
-  chooser: { key: string; settle(unpin: string | null): void } | null;
 }
 
 export const usePinnedEdge = create<PinnedEdgeState>(() => ({
   pins: [],
   open: null,
   lastUsed: null,
+  folded: false,
+  overlay: false,
   returnFocus: null,
-  chooser: null,
 }));
 
-/** Reads this window's pins into the edge. */
+/** Reads this window's pins into the bar. */
 export async function loadPins(): Promise<string[]> {
   const pins = await readWindowPins();
   keep(pins);
@@ -64,10 +83,14 @@ export function followPinRewrites(org: string): () => void {
   return () => void sub.then(safeUnlisten).catch(() => {});
 }
 
-/** Replaces this window's pins with `keys` in one write; false when the store refuses it. */
+/** Replaces this window's pins with `keys` in one write; false when the store refuses it, with
+ *  the status line saying so when the bar is full. */
 export async function replacePins(keys: string[]): Promise<boolean> {
   const result = await writeWindowPins(keys);
-  if (!("ok" in result)) return false;
+  if (!("ok" in result)) {
+    if (result.refused === "full") postStatusLine({ text: BAR_FULL_LINE, kind: "info" });
+    return false;
+  }
   keep(keys);
   return true;
 }
@@ -75,56 +98,91 @@ export async function replacePins(keys: string[]): Promise<boolean> {
 function keep(pins: string[]) {
   const { open } = usePinnedEdge.getState();
   usePinnedEdge.setState({ pins });
-  // An unpinned key's overlay closes with it.
-  if (open !== null && !pins.includes(open)) closePinOverlay();
+  // An unpinned key leaves the bar with it.
+  if (open !== null && !pins.includes(open)) {
+    closePinOverlay();
+    usePinnedEdge.setState({ open: null });
+  }
 }
 
-/** Opens `key`'s overlay, remembering where focus goes back to: `from`, else what holds focus. */
+/** Opens or closes the docked bar: `rightPaneOpen`, saved, without the flag-off pane's notes
+ *  load and navigation. */
+export function setBarOpen(open: boolean) {
+  const viewer = useViewerStore.getState();
+  if (viewer.rightPaneOpen === open) return;
+  useViewerStore.setState({ rightPaneOpen: open });
+  viewer.persistState();
+}
+
+/** Shows `key` in the docked bar, opening it. */
+export function showPin(key: string) {
+  usePinnedEdge.setState({ open: key, lastUsed: key });
+  setBarOpen(true);
+}
+
+/** Opens the folded bar over the tiles on `key`, remembering where focus goes back to: `from`,
+ *  else what holds focus. Writes nothing the docked bar keeps. */
 export function openPinOverlay(key: string, from?: HTMLElement) {
-  const { open, returnFocus } = usePinnedEdge.getState();
+  const { overlay, returnFocus } = usePinnedEdge.getState();
   const active = from ?? document.activeElement;
-  // Switching from one pin's overlay to another's keeps the focus to go back to.
-  const back = open !== null ? returnFocus : active instanceof HTMLElement ? active : null;
-  usePinnedEdge.setState({ open: key, lastUsed: key, returnFocus: back });
+  // Switching from one pin to another over the tiles keeps the focus to go back to.
+  const back = overlay ? returnFocus : active instanceof HTMLElement ? active : null;
+  usePinnedEdge.setState({ open: key, lastUsed: key, overlay: true, returnFocus: back });
 }
 
-/** Closes the open overlay and puts focus back where it was; a click elsewhere passes
+/** Closes the overlay and puts focus back where it was; a click elsewhere passes
  *  `restoreFocus: false`, as focus is already where the person put it. */
 export function closePinOverlay({ restoreFocus = true } = {}) {
-  const { open, returnFocus } = usePinnedEdge.getState();
-  if (open === null) return;
-  usePinnedEdge.setState({ open: null, returnFocus: null });
+  const { overlay, returnFocus } = usePinnedEdge.getState();
+  if (!overlay) return;
+  usePinnedEdge.setState({ overlay: false, returnFocus: null });
   if (restoreFocus && returnFocus?.isConnected) returnFocus.focus();
 }
 
-/** Asks which pin to unpin so `key` can be pinned: the pin chosen, or null when cancelled. A
- *  second ask cancels the first. */
-export function chooseUnpin(key: string): Promise<string | null> {
-  usePinnedEdge.getState().chooser?.settle(null);
-  return new Promise((resolve) => {
-    const settle = (unpin: string | null) => {
-      if (usePinnedEdge.getState().chooser?.settle === settle)
-        usePinnedEdge.setState({ chooser: null });
-      resolve(unpin);
-    };
-    usePinnedEdge.setState({ chooser: { key, settle } });
-  });
+/** Posts why the bar is folded, replacing the line any earlier fold posted. */
+function postBarFolded() {
+  postStatusLine({ key: BAR_FOLD_KEY, text: BAR_FOLD_LINE, kind: "info" });
+}
+
+/** Follows the drawn fold: a fold says why; an unfold closes the overlay. */
+export function setBarFolded(folded: boolean) {
+  if (usePinnedEdge.getState().folded === folded) return;
+  usePinnedEdge.setState({ folded });
+  if (folded) postBarFolded();
+  else closePinOverlay({ restoreFocus: false });
+}
+
+/** Whether the docked bar shows a pin now. */
+function barShowing(): boolean {
+  const { open, folded } = usePinnedEdge.getState();
+  return open !== null && !folded && useViewerStore.getState().rightPaneOpen;
+}
+
+/** A pin's strip, clicked: the shown pin closes the bar, another shows in it. Folded, the strip
+ *  opens and closes the overlay instead. */
+export function pressPin(key: string, from?: HTMLElement) {
+  const { open, folded, overlay } = usePinnedEdge.getState();
+  if (folded) {
+    if (overlay && open === key) closePinOverlay();
+    else openPinOverlay(key, from);
+  } else if (open === key && barShowing()) setBarOpen(false);
+  else showPin(key);
 }
 
 /** The Move to ▸ "Pinned edge" row's text for `tileKey`, read before any click: what pinning
- *  does, with the edge full the hint that a pin has to go first, and the status line's hint once
+ *  does, with the bar full the hint that a pin has to go first, and the status line's hint once
  *  the pin lands. A pinned key is never full: pinning it again changes nothing. The tile menu
- *  reads it through the pin slot the edge registers. */
+ *  reads it through the pin slot the bar registers. */
 export function pinEdgeRow(
   tileKey: string,
   pins: readonly string[] = usePinnedEdge.getState().pins,
 ): { explanation: string; hint: string | null; full: boolean; pinned: string } {
-  const full = !pins.includes(tileKey) && pins.length >= PIN_LIMIT;
+  const full = !pins.includes(tileKey) && pins.length >= WINDOW_PINS_MAX;
   // Named as the tile menu names a tile, a workspace by its label.
   const name = tileNameOf(getActiveTeamKey(), tileKey);
   return {
-    explanation: `Moves ${name} to the right edge, one click away; up to ${PIN_LIMIT} pins`,
-    hint: full ? `Pinned holds ${PIN_LIMIT}: choose one to unpin` : null,
+    explanation: `Moves ${name} to the right edge, one click away`,
+    hint: full ? BAR_FULL_LINE : null,
     full,
     pinned: `Pinned ${name} to the right edge`,
   };
@@ -154,26 +212,31 @@ function isPlaced(teamKey: string, key: string): boolean {
   return placedAmong([key], leaves, held).length > 0;
 }
 
-/** ⌘J with the tiles flag on: opens the last-used pin's overlay (the first pin before any is
- *  used), or closes the one open. A pin that is also placed focuses its tile instead. */
-export function openLastPinOverlay() {
-  const { pins, open, lastUsed } = usePinnedEdge.getState();
-  if (open !== null) return closePinOverlay();
-  const key = lastUsed !== null && pins.includes(lastUsed) ? lastUsed : pins[0];
+/** ⌘J with the tiles flag on: closes the bar when it shows a pin, else shows the pin it showed
+ *  last (the first pin before any is used). A pin that is also placed focuses its tile instead.
+ *  Folded, it opens or closes the overlay and says why the bar is folded. */
+export function openLastPinOverlay(from?: HTMLElement) {
+  const { pins, open, lastUsed, folded, overlay } = usePinnedEdge.getState();
+  if (folded && overlay) return closePinOverlay();
+  if (!folded && barShowing()) return setBarOpen(false);
+  const key = [open, lastUsed].find((k) => k !== null && pins.includes(k)) ?? pins[0];
   if (key === undefined) return;
   const teamKey = getActiveTeamKey();
-  if (isPlaced(teamKey, key)) openKeyInTiles(teamKey, key);
-  else openPinOverlay(key);
+  if (isPlaced(teamKey, key)) return openKeyInTiles(teamKey, key);
+  if (!folded) return showPin(key);
+  postBarFolded();
+  openPinOverlay(key, from);
 }
 
 /** ⇧⌘I with the tiles flag on: the Inbox wherever it is. A placed Inbox is focused in its tile,
- *  a pinned one opens its overlay, and one in neither place (its count is in the title bar)
+ *  a pinned one shows in the bar, and one in neither place (its count is in the title bar)
  *  opens in the tiles. */
 export function openInboxWherever(teamKey: string) {
   const { orgSlug } = parseTeamKey(teamKey);
   if (!orgSlug) return;
   const inbox = `inbox:${orgSlug}`;
   if (isPlaced(teamKey, inbox)) openKeyInTiles(teamKey, inbox);
-  else if (usePinnedEdge.getState().pins.includes(inbox)) openPinOverlay(inbox);
-  else openKeyInTiles(teamKey, inbox);
+  else if (!usePinnedEdge.getState().pins.includes(inbox)) openKeyInTiles(teamKey, inbox);
+  else if (usePinnedEdge.getState().folded) openPinOverlay(inbox);
+  else showPin(inbox);
 }

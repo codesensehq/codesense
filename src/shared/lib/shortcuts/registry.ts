@@ -266,7 +266,7 @@ export interface DashboardCommandInfo {
 }
 
 /** ⌘J's name: the last-used pin's overlay with the tiles flag on, else the right pane. */
-const rightPaneKeyLabel = () => (tileKeysOn() ? "Last-Used Pin's Overlay" : "Toggle Right Pane");
+const rightPaneKeyLabel = () => (tileKeysOn() ? "Toggle Right Bar" : "Toggle Right Pane");
 
 const shortcutActions: readonly ShortcutAction[] = [
   {

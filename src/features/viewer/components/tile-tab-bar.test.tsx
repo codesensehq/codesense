@@ -564,7 +564,7 @@ describe("TileTabFrame in the tile host", () => {
     expect(screen.getByTestId(`counted-${SHELL}`)).toBe(body);
   });
 
-  it("draws a pin's overlay with no tab bar, as a region named for it, and keeps its body", () => {
+  it("draws a pin in the pane with no tab bar, as a region named for it, and keeps its body", () => {
     const PIN = "doc:acme:core/pinned.md";
     const pins = new Set([PIN]);
     const one: CellTabsMap = new Map();
@@ -575,6 +575,9 @@ describe("TileTabFrame in the tile host", () => {
       onClose: vi.fn(),
       menuOf: () => <DropdownMenuItem>Split right</DropdownMenuItem>,
     };
+    // The workbench's one body layer and the pane's place beside the tiles.
+    const layer = document.body.appendChild(document.createElement("div"));
+    const slot = document.body.appendChild(document.createElement("div"));
     const Pinned = ({ node, overlay }: { node: MosaicNode; overlay: string | null }) => (
       <TileTabsContext.Provider value={view}>
         <TileHost
@@ -583,14 +586,17 @@ describe("TileTabFrame in the tile host", () => {
           wrapBody={TileTabFrame}
           cellTabs={one}
           pins={pins}
-          overlay={overlay}
+          paneKey={overlay}
+          paneSlot={slot}
+          bodyLayer={layer}
           onSizesCommit={vi.fn()}
         />
       </TileTabsContext.Provider>
     );
     const page = render(<Pinned node={leaf(DOC.key)} overlay={PIN} />);
     const body = screen.getByTestId(`body-${PIN}`);
-    const overlay = body.closest("[data-tile-overlay]") as HTMLElement;
+    expect(layer.contains(body)).toBe(true);
+    const overlay = body.closest("[data-tile-pane]") as HTMLElement;
     // No tab, close, drag or tile menu: those act on a tile the tree holds.
     expect(within(overlay).queryByTestId("tile-tab-bar")).toBeNull();
     expect(within(overlay).queryByRole("tab")).toBeNull();
@@ -601,6 +607,7 @@ describe("TileTabFrame in the tile host", () => {
     act(() => page.rerender(<Pinned node={row(DOC.key, PIN)} overlay={null} />));
     expect(screen.getByTestId(`body-${PIN}`)).toBe(body);
     expect(counts.mounts[PIN]).toBeUndefined();
+    expect(layer.contains(body)).toBe(true);
     const frame = body.closest("[data-tile-frame]") as HTMLElement;
     expect(within(frame).getByRole("tab", { name: PIN })).toBeTruthy();
   });

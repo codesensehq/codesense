@@ -40,7 +40,9 @@ export {
 export {
   NO_ARRANGEMENT,
   arrangementPathKey,
+  solvePane,
   solveWidths,
+  type PaneDrawn,
   type TileArrangement,
   type TileSpace,
 } from "./width-solver";

@@ -17,6 +17,10 @@ export const TILE_SHORT_BELOW_PX = 360;
 export const TILE_FLOOR_PX = 250;
 /** A folded tile's width. */
 export const TILE_RAIL_PX = 30;
+/** No dedicated pane (the right bar) is drawn narrower while it is open beside the tiles. */
+export const PANE_FLOOR_PX = 220;
+/** Under this bar row (the width the tiles and the bar share) the bar folds to its rail. */
+export const PANE_FOLD_BELOW_PX = 500;
 /** Under this width a tab bar drops the folders from its tabs' names. */
 export const TAB_FOLDERS_BELOW_PX = 420;
 /** Under this width the agent tab folds Summary, Editor and Diff into ⋯. */
