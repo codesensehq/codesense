@@ -239,7 +239,11 @@ mod tests {
     /// Helper: init a bare git repo with one commit on `refs/heads/main`
     /// and a `teams.yml` file seeded with the given YAML content.
     fn init_repo_with_teams_yml(dir: &Path, teams_yml_content: &str) {
-        let repo = git2::Repository::init(dir).unwrap();
+        let repo = git2::Repository::init_opts(
+            dir,
+            git2::RepositoryInitOptions::new().initial_head("main"),
+        )
+        .unwrap();
         // Write teams.yml to the working tree.
         std::fs::write(dir.join("teams.yml"), teams_yml_content).unwrap();
         // Stage and commit.
