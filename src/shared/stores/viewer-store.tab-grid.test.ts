@@ -47,9 +47,10 @@ import {
   selectWorkspaceKey,
   selectWorkspaceTabs,
   tabGridTargetId,
+  selectForegroundTileRoot,
 } from "./viewer-store";
 import { CROWDED_TAB_COUNT, crowdedTabIds } from "../../../tests/fixtures/legacy-launch-layouts";
-import { buildPresetTree, setNodeSizes, type MosaicNode } from "@/shared/tiling";
+import { buildPresetTree, leafWorkspaceIds, setNodeSizes, type MosaicNode } from "@/shared/tiling";
 import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 import type { Workspace } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import * as commands from "@/tauri/commands";
@@ -458,5 +459,41 @@ describe("the terminal layout picker with tiles on, where a workspace tile has n
     s().applyLayout({ kind: "tiles", on: false });
     s().gridAllTerminalTabs(TEAM, WS);
     expect(tabGridTargetId(s(), TEAM)).toBe(WS);
+  });
+});
+
+describe("with tiles on, the foreground draws what its tree holds and the active workspace", () => {
+  const s = () => useViewerStore.getState();
+  const A = "story:acme/repo/a";
+  const B = "story:acme/repo/b";
+  const C = "story:acme/repo/c";
+  const drawn = () => leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM)).sort();
+  beforeEach(() => {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [mkWs(A), mkWs(B), mkWs(C)] },
+      activeWorkspace: { [TEAM]: B },
+      foregroundLayout: {},
+    });
+  });
+
+  it("with no tree, one tile: the active workspace, never one per open workspace", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    expect(drawn()).toEqual([B]);
+    s().switchWorkspace(TEAM, C);
+    expect(drawn()).toEqual([C]);
+  });
+
+  it("with a tree, its workspaces and the active one, no other open workspace", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    const root: MosaicNode = { kind: "leaf", id: A };
+    useViewerStore.setState({
+      foregroundLayout: { [TEAM]: { sizes: [], direction: "row", preset: "custom", root } },
+    });
+    expect(drawn()).toEqual([A, B]);
+  });
+
+  it("with the flag off, every open workspace, as today", () => {
+    s().applyLayout({ kind: "tiles", on: false });
+    expect(drawn()).toEqual([A, B, C]);
   });
 });

@@ -2091,11 +2091,29 @@ export function effectiveMosaicRoot(
  *  workspace's leaf is still pruned. */
 function tileMosaicRoot(
   s: ViewerState,
+  teamKey: string,
   layout: ForegroundLayout,
   orderedWorkspaceIds: string[],
 ): MosaicNode | null {
-  if (layout.root == null) return effectiveMosaicRoot(layout, orderedWorkspaceIds);
-  return reconcileMosaic(layout.root, [...orderedWorkspaceIds, ...tileLeavesOf(s, layout.root)]);
+  const ids =
+    s.terminalLayout.tiles === true
+      ? drawnWorkspaceIds(s, teamKey, layout.root, orderedWorkspaceIds)
+      : orderedWorkspaceIds;
+  if (layout.root == null) return effectiveMosaicRoot(layout, ids);
+  return reconcileMosaic(layout.root, [...ids, ...tileLeavesOf(s, layout.root)]);
+}
+
+/** With tiles on, the open workspaces a foreground draws: those its tree places and the active
+ *  one. The others stay reachable from the strip, never a tile each. */
+function drawnWorkspaceIds(
+  s: ViewerState,
+  teamKey: string,
+  root: MosaicNode | null,
+  orderedWorkspaceIds: string[],
+): string[] {
+  const placed = new Set(leafWorkspaceIds(root));
+  const active = s.activeWorkspace[teamKey];
+  return orderedWorkspaceIds.filter((id) => placed.has(id) || id === active);
 }
 
 /** The leaves of `root` that are tiles rather than workspaces: a doc or an agent always, a bare
@@ -2109,7 +2127,14 @@ function tileLeavesOf(s: ViewerState, root: MosaicNode | null): string[] {
 
 const tileRootMemo = new Map<
   string,
-  { layout: ForegroundLayout | undefined; ids: string; byKey: unknown; root: MosaicNode | null }
+  {
+    layout: ForegroundLayout | undefined;
+    ids: string;
+    byKey: unknown;
+    active: string | undefined;
+    tiles: boolean | undefined;
+    root: MosaicNode | null;
+  }
 >();
 
 /** The tree the tile host draws for `teamKey`'s active foreground: the stored tree with its
@@ -2119,10 +2144,20 @@ export function selectForegroundTileRoot(s: ViewerState, teamKey: string): Mosai
   const slot = activeForegroundSlot(s, teamKey);
   const ids = slot.tileIds.join("\u0000");
   const byKey = s.terminalLayout.byKey;
+  const active = s.activeWorkspace[teamKey];
+  const tiles = s.terminalLayout.tiles;
   const hit = tileRootMemo.get(teamKey);
-  if (hit && hit.layout === slot.layout && hit.ids === ids && hit.byKey === byKey) return hit.root;
-  const root = tileMosaicRoot(s, defaultForegroundLayout(slot.layout), slot.tileIds);
-  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, root });
+  if (
+    hit &&
+    hit.layout === slot.layout &&
+    hit.ids === ids &&
+    hit.byKey === byKey &&
+    hit.active === active &&
+    hit.tiles === tiles
+  )
+    return hit.root;
+  const root = tileMosaicRoot(s, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
+  tileRootMemo.set(teamKey, { layout: slot.layout, ids, byKey, active, tiles, root });
   return root;
 }
 
@@ -2333,7 +2368,7 @@ function saveActiveForeground(
   const tree =
     root !== undefined
       ? root
-      : tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds);
+      : tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds);
   saveLayout(target, tree, cause, gesture, closes);
 }
 
@@ -2350,7 +2385,7 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
     const slot = foregroundSlotForRail(state, teamKey, railKey);
     saveLayout(
       { kind: "foreground", teamKey, railKey },
-      tileMosaicRoot(state, defaultForegroundLayout(slot.layout), slot.tileIds),
+      tileMosaicRoot(state, teamKey, defaultForegroundLayout(slot.layout), slot.tileIds),
       { system: "rekey.team" },
     );
   }
@@ -8355,7 +8390,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Start from the CURRENT effective arrangement (derives the grid/flat tree
       // when no custom root is stored yet) so a split off a preset preserves
       // what's on screen; reconcile has already appended a just-restored ws.
-      const current = tileMosaicRoot(s, base, slot.tileIds);
+      const current = tileMosaicRoot(s, teamKey, base, slot.tileIds);
       if (!current) return {};
       const onScreen = leafWorkspaceIds(current).includes(workspaceId);
       const nextRoot = onScreen
@@ -8409,7 +8444,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // Materialize the tree FIRST (root is null on the default preset — derives
     // from preset/direction) and BEFORE any membership swap, so `F` is still in
     // it. This is the placeWorkspaceTile idiom.
-    const current = tileMosaicRoot(state, base, slot.tileIds);
+    const current = tileMosaicRoot(state, teamKey, base, slot.tileIds);
     const focusedWs = state.workspaces[teamKey]?.find((w) => w.id === focusedId);
     const canReplace =
       !!focusedId &&
