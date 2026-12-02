@@ -294,7 +294,6 @@
   "exports src/features/weft/hooks/use-attention-board.ts FIRST_READ_RETRY_MS",
   "exports src/features/weft/hooks/use-attention-board.ts FIRST_READ_TIMEOUT_MS",
   "exports src/features/weft/lib/locate-agent.ts __test_findSessionForAgentId",
-  "exports src/features/workspace-chat/components/workspace-chat-body.tsx annotateMessages",
   "exports src/features/workspace-chat/components/workspace-chat-compose.tsx NO_ENGINE_ERROR",
   "exports src/features/workspace-chat/hooks/use-workspace-chat.ts applyPatches",
   "exports src/features/workspace-chat/lib/export-transcript.ts DEFAULT_HUMAN_SENTINEL",

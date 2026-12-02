@@ -33,7 +33,7 @@ export interface SeenSends {
   messageIds: ReadonlySet<number>;
 }
 
-export const newClientId = (): string => globalThis.crypto.randomUUID();
+const newClientId = (): string => globalThis.crypto.randomUUID();
 
 const scopes = new Map<string, readonly PendingSend[]>();
 const listeners = new Set<() => void>();
