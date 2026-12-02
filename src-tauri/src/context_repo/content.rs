@@ -236,7 +236,7 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
-    /// Helper: init a bare git repo with one commit on `refs/heads/main`
+    /// Helper: init a git repo with one commit on `refs/heads/main`
     /// and a `teams.yml` file seeded with the given YAML content.
     fn init_repo_with_teams_yml(dir: &Path, teams_yml_content: &str) {
         let repo = git2::Repository::init_opts(
