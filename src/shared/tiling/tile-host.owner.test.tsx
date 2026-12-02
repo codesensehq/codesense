@@ -34,6 +34,11 @@ const io = vi.hoisted(() => ({
   focusOwner: vi.fn(),
   openKeyInTiles: vi.fn(),
   toastError: vi.fn(),
+  rows: [] as { id: string; team: string }[],
+}));
+vi.mock("@/shared/stores/viewer-store", async (original) => ({
+  ...(await original<object>()),
+  terminalTabMirrorRows: () => io.rows,
 }));
 vi.mock("@/tauri/commands", async (original) => ({
   ...(await original<object>()),
@@ -119,6 +124,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.clearAllMocks();
+  io.rows = [];
   resetOwnerMapForTests();
   resetTileOwnersForTests();
   resetWindowListForTests();
@@ -140,6 +146,14 @@ describe("main and a satellite that holds a frame tile's tab", () => {
   it("a tile held by its own tile key is held elsewhere too", async () => {
     hold({ [canonicalItemKey(itemKeyForTile(AGENT, new Map())!)]: "sat-2" });
     mount(AGENT);
+    expect(counts.mounts).toEqual({});
+    expect(await screen.findByText("Showing in window 2")).toBeTruthy();
+  });
+
+  it("a shell tile is held by its tile key under the team its mirror row gives", async () => {
+    io.rows = [{ id: "tab-7", team: TEAM }];
+    hold({ [canonicalItemKey(itemKeyForTile("tab-7", new Map([["tab-7", TEAM]]))!)]: "sat-2" });
+    mount("tab-7");
     expect(counts.mounts).toEqual({});
     expect(await screen.findByText("Showing in window 2")).toBeTruthy();
   });

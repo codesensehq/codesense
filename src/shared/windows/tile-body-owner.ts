@@ -11,16 +11,33 @@
 import { useState, useSyncExternalStore } from "react";
 
 import { currentWindowLabel } from "@/shared/lib/current-window";
+import {
+  terminalTabMirrorRows,
+  useViewerStore,
+  type TerminalTabMirrorRow,
+} from "@/shared/stores/viewer-store";
 import type { TileHostHandle, TileOwnerGate } from "@/shared/tiling/tile-host";
 
 import { onOwnerMapChange, ownerOfBody, type BodyFacts } from "./owner-map";
 import { tabItemOfTile } from "./tile-tab-item";
 
-/** No bare id has a team yet: the viewer-state mirror has no terminal-tab rows, so a shell
- *  tile's body stays `main`'s. */
-const NO_TEAMS: ReadonlyMap<string, string> = new Map();
+let teamsOfRows: { rows: TerminalTabMirrorRow[]; teams: ReadonlyMap<string, string> } | null =
+  null;
 
-const FACTS: BodyFacts = { teams: NO_TEAMS, tabOf: tabItemOfTile };
+/** The team of each terminal tab's bare id, from the same rows the native mirror holds. */
+function teams(): ReadonlyMap<string, string> {
+  const rows = terminalTabMirrorRows(useViewerStore.getState());
+  if (teamsOfRows?.rows !== rows)
+    teamsOfRows = { rows, teams: new Map(rows.map((row) => [row.id, row.team])) };
+  return teamsOfRows.teams;
+}
+
+const FACTS: BodyFacts = {
+  get teams() {
+    return teams();
+  },
+  tabOf: tabItemOfTile,
+};
 
 /** The owner last read for each tile asked about. */
 const seen = new Map<string, string>();
