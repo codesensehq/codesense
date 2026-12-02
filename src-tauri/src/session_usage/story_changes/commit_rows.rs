@@ -25,7 +25,8 @@ const BACKOFF_MS: i64 = 300_000;
 const BACKOFF_CAP_MS: i64 = 21_600_000;
 
 /// How a story holds a commit: through a merged PR, through a story branch that may still be open,
-/// or only through a branch proven never to merge while other PRs of the story did.
+/// or only through a branch proven never to merge, or a merged branch's commits after its last
+/// merge, while other PRs of the story did.
 const LANDED: &str = "landed";
 const BRANCH: &str = "branch";
 const SIDE: &str = "side";

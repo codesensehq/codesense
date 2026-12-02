@@ -167,6 +167,8 @@ pub(crate) const TOTALS_STEPS: &[(i64, Bump)] = &[
     // Lines come from per-commit rows, and `linesInProgress` joins the facets: every story walks
     // once more, which writes its rows and queues the commits to count.
     (9, Bump::Added { half: super::story_totals::Half::Git, fields: &["linesInProgress"], fill: None }),
+    // A merged branch's commits after its last merge leave the landed lines: every git half walks once.
+    (10, Bump::Changed(super::story_totals::Half::Git)),
 ];
 
 /// What one version step of the totals changed.

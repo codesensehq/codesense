@@ -1381,7 +1381,8 @@ async fn an_unmerged_branch_beside_a_merged_pr_does_not_mark_commits_unavailable
 /// it is reported as `unavailable.branches` beside a merged PR, and as `commits` with none.
 #[tokio::test]
 async fn an_unmerged_branch_with_missing_objects_is_a_side_range() {
-    for merged in [true, false] {
+    // The third case is a merged branch whose own commit after the merge has missing objects.
+    for (merged, after_merge) in [(true, false), (false, false), (true, true)] {
         let (home, mut store) = store();
         let f = GitStory::new();
         f.seed(home.path(), &mut store, "feat/SV-29-one", false);
@@ -1392,13 +1393,21 @@ async fn an_unmerged_branch_with_missing_objects_is_a_side_range() {
         }
         let tree = f.repo.find_commit(one).unwrap().tree_id();
         let missing = "1".repeat(40);
-        let raw = format!("tree {tree}\nparent {missing}\nauthor fixture <fixture@example.com> 1300 +0000\ncommitter fixture <fixture@example.com> 1300 +0000\n\nside\n");
+        let parents = if after_merge { format!("parent {one}\nparent {missing}") } else { format!("parent {missing}") };
+        let raw = format!("tree {tree}\n{parents}\nauthor fixture <fixture@example.com> 1300 +0000\ncommitter fixture <fixture@example.com> 1300 +0000\n\nside\n");
         let side = f.repo.odb().unwrap().write(git2::ObjectType::Commit, raw.as_bytes()).unwrap();
-        f.repo.reference("refs/heads/feat/SV-29-side", side, true, "side").unwrap();
+        let branch = if after_merge { "feat/SV-29-one" } else { "feat/SV-29-side" };
+        f.repo.reference(&format!("refs/heads/{branch}"), side, true, "side").unwrap();
         let v = get(home.path()).await;
         let (here, there) = if merged { ("branches", "commits") } else { ("commits", "branches") };
         assert_eq!(v["unavailable"][here], "history objects not in local copy", "{}", v["unavailable"]);
         assert!(v["unavailable"].get(there).is_none(), "{}", v["unavailable"]);
+        if after_merge {
+            // The gap is the branch's, so it does not null the story's lines.
+            assert_ne!(v["unavailable"]["lines"], "history objects not in local copy", "{}", v["unavailable"]);
+            let row = v["branches"].as_array().unwrap().iter().find(|b| b["name"] == "feat/SV-29-one").unwrap();
+            assert_eq!(row["unavailable"], "history objects not in local copy", "{row}");
+        }
     }
 }
 #[tokio::test]
@@ -3957,26 +3966,74 @@ async fn rounds_without_review_tasks_count_in_story_changes() {
     assert!(result["warnings"].get("reviewRounds").is_none());
 }
 
+/// Review-rounds markers that cannot be read, with no typed review task, leave the review task
+/// count unknown and say why.
+#[tokio::test]
+async fn unreadable_review_markers_leave_review_tasks_unknown() {
+    let (dir, mut s) = store();
+    std::fs::write(
+        dir.path().join("story.md"),
+        "---\nstatus: in-progress\n---\n",
+    )
+    .unwrap();
+    seed(&mut s, dir.path(), "dev", true, false);
+    let rounds = team_markers(dir.path(), "DEMO-2");
+    let team = rounds.parent().unwrap().parent().unwrap();
+    std::fs::write(team.join("schema/review-rounds.yaml"), "options: [unclosed\n").unwrap();
+    let mut dev = TaskRecord::new("dev", "build");
+    dev.story_id = Some("SV-29".into());
+    dev.org = Some("acme".into());
+    dev.team = Some("riverside".into());
+    s.insert_task_if_absent(&dev).unwrap();
+    let result = get(dir.path()).await;
+    assert!(result["totals"]["reviewTasks"].is_null());
+    assert_eq!(result["unavailable"]["reviewTasks"], REVIEW_TASKS_UNREAD);
+}
+
 /// SV-PBF-296: land the fixture's branch (a merge or a squash) on origin's default branch, with
 /// a second, never-merged branch holding a commit of its own. Returns the story's read.
 async fn landed_story_with_side_branch(squash: bool) -> Value {
-    use crate::attribution::git_ai::tests::git;
     let (home, repo) = line_share_story(true).await;
-    let work = git(repo.path(), &["rev-parse", "HEAD"]).trim().to_owned();
-    let base = git(repo.path(), &["rev-parse", "HEAD~2"]).trim().to_owned();
-    let landed = if squash {
-        git(repo.path(), &["commit-tree", "HEAD^{tree}", "-p", &base, "-m", "SV-29: work (#1)"])
-    } else {
-        git(repo.path(), &["commit-tree", "HEAD^{tree}", "-p", &base, "-p", &work, "-m", "Merge pull request #1 from acme/feat/SV-29-work"])
-    };
-    git(repo.path(), &["update-ref", "refs/remotes/origin/main", landed.trim()]);
-    git(repo.path(), &["checkout", "-q", "-b", "feat/SV-29-side", &base]);
-    std::fs::write(repo.path().join("side.txt"), "one\ntwo\n").unwrap();
-    git(repo.path(), &["add", "side.txt"]);
-    git(repo.path(), &["commit", "-qm", "side"]);
-    git(repo.path(), &["checkout", "-q", &work]);
+    land_with_side_branch(repo.path(), squash);
     let params: Params = serde_json::from_value(json!({"storyId":"SV-29"})).unwrap();
     serde_json::to_value(read(home.path(), &params, &CallerScope::Human).await.unwrap()).unwrap()
+}
+
+/// `landed_story_with_side_branch`'s history: the fixture's branch landed by a merge or a squash,
+/// and a never-merged branch beside it. Leaves a detached HEAD at the landed branch's tip.
+fn land_with_side_branch(repo: &Path, squash: bool) {
+    use crate::attribution::git_ai::tests::git;
+    let work = git(repo, &["rev-parse", "HEAD"]).trim().to_owned();
+    let base = git(repo, &["rev-parse", "HEAD~2"]).trim().to_owned();
+    let landed = if squash {
+        git(repo, &["commit-tree", "HEAD^{tree}", "-p", &base, "-m", "SV-29: work (#1)"])
+    } else {
+        git(repo, &["commit-tree", "HEAD^{tree}", "-p", &base, "-p", &work, "-m", "Merge pull request #1 from acme/feat/SV-29-work"])
+    };
+    git(repo, &["update-ref", "refs/remotes/origin/main", landed.trim()]);
+    git(repo, &["checkout", "-q", "-b", "feat/SV-29-side", &base]);
+    std::fs::write(repo.join("side.txt"), "one\ntwo\n").unwrap();
+    git(repo, &["add", "side.txt"]);
+    git(repo, &["commit", "-qm", "side"]);
+    git(repo, &["checkout", "-q", &work]);
+}
+
+/// Commit a new file on the fixture's story branch; returns the commit.
+fn commit_on_the_story_branch(repo: &Path) -> String {
+    use crate::attribution::git_ai::tests::git;
+    git(repo, &["checkout", "-q", "feat/SV-29-work"]);
+    std::fs::write(repo.join("later.txt"), "one\ntwo\n").unwrap();
+    git(repo, &["add", "later.txt"]);
+    git(repo, &["commit", "-qm", "later"]);
+    git(repo, &["rev-parse", "HEAD"]).trim().to_owned()
+}
+
+/// The story's git facts as a walk reads them.
+async fn story_facts(home: &Path, store: &UsageStore) -> git::GitFacts {
+    let scope = CallerScope::Human;
+    let report = story_report(store, home, "SV-29", &scope).unwrap();
+    let full = read_sessions(home, &scope, report.sessions).await.unwrap();
+    git::collect(home, store, "SV-29", &full, &[scope]).unwrap()
 }
 
 /// SV-PBF-296 end to end: beside a merged PR, a never-merged branch leaves the line totals
@@ -3994,6 +4051,100 @@ async fn an_unmerged_side_branch_leaves_the_landed_line_totals_alone() {
 async fn a_squash_merged_story_with_a_live_branch_never_counts_zero_lines() {
     let v = landed_story_with_side_branch(true).await;
     assert!(v["totals"]["lines"]["total"].as_u64().unwrap() > 0, "{}", v["totals"]["lines"]);
+}
+
+/// A commit on a merged branch after its merge never reached the default branch: the story's
+/// lines leave it out, and its commit row is a side row that the fold leaves out too.
+#[tokio::test]
+async fn a_merged_branchs_commit_after_the_merge_leaves_the_landed_lines_alone() {
+    let (home, repo) = line_share_story(true).await;
+    land_with_side_branch(repo.path(), false);
+    let later = commit_on_the_story_branch(repo.path());
+    let landed = line_share::Lines::of(&[("claude", 3), ("codex", 3)], 1, 0);
+
+    let params: Params = serde_json::from_value(json!({"storyId":"SV-29"})).unwrap();
+    let v = serde_json::to_value(read(home.path(), &params, &CallerScope::Human).await.unwrap()).unwrap();
+    assert_eq!(v["totals"]["lines"], serde_json::to_value(&landed).unwrap(), "{}", v["unavailable"]);
+
+    let store = UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    let facts = story_facts(home.path(), &store).await;
+    let commit = facts.commits.iter().find(|c| c.sha == later).unwrap();
+    assert!(commit.unlanded && !commit.landed, "{commit:?}");
+
+    let store = std::sync::Mutex::new(store);
+    commit_rows::write(&store.lock().unwrap(), "scope", "SV-29", &facts, 1).unwrap();
+    let nothing: &dyn Fn(&rusqlite::Connection, &[(String, String)]) -> Result<(), String> = &|_, _| Ok(());
+    commit_rows::sweep(&store, home.path(), 1, (std::time::Duration::from_secs(600), std::time::Duration::from_secs(60)), nothing).unwrap();
+    let rows = commit_rows::rows(&store.lock().unwrap(), "scope", "SV-29").unwrap().unwrap();
+    let row = rows.iter().find(|r| r.source.1 == later).unwrap();
+    assert_eq!(row.contribution.extra["state"], "side");
+    assert_eq!(commit_rows::fold(&rows).lines, commit_rows::Share::Lines(landed));
+}
+
+/// A scan of the default branch that stops at a shallow boundary below the merge still reads the
+/// merged branch's commit after the merge as not landed.
+#[tokio::test]
+async fn a_merged_branchs_commit_after_the_merge_is_unlanded_past_a_shallow_boundary() {
+    use crate::attribution::git_ai::tests::git;
+    let (home, repo) = line_share_story(true).await;
+    let work = git(repo.path(), &["rev-parse", "HEAD"]).trim().to_owned();
+    let base = git(repo.path(), &["rev-parse", "HEAD~2"]).trim().to_owned();
+    // A commit on the default branch below the merge, so the boundary is not the root.
+    let below = git(repo.path(), &["commit-tree", &format!("{base}^{{tree}}"), "-p", &base, "-m", "main work"]).trim().to_owned();
+    let merge = git(repo.path(), &["commit-tree", "HEAD^{tree}", "-p", &below, "-p", &work, "-m", "Merge pull request #1 from acme/feat/SV-29-work"]);
+    git(repo.path(), &["update-ref", "refs/remotes/origin/main", merge.trim()]);
+    let later = commit_on_the_story_branch(repo.path());
+    std::fs::write(repo.path().join(".git/shallow"), format!("{below}\n")).unwrap();
+
+    let store = UsageStore::open(&home.path().join("usage.sqlite")).unwrap();
+    let facts = story_facts(home.path(), &store).await;
+    assert_eq!(
+        facts.unavailable.get("commits").copied(),
+        Some(crate::attribution::ranges::HISTORY_PAST_SHALLOW_PARTIAL),
+        "the scan stopped at the boundary"
+    );
+    let commit = facts.commits.iter().find(|c| c.sha == later).unwrap();
+    assert!(commit.unlanded && !commit.landed, "{commit:?}");
+}
+
+/// Commits are one map across clones: a commit after the merge that one clone reads plain (its
+/// default branch holds a squash of another PR of the story) stays counted, even though another
+/// clone reads it as side work.
+#[tokio::test]
+async fn a_commit_after_the_merge_read_plain_in_another_clone_stays_counted() {
+    let (home, mut store) = store();
+    let clone = |squash: bool| {
+        let f = GitStory::new();
+        let one = f.commit("refs/heads/feat/SV-29-one", "one", "one.rs", 1100, &[f.root]);
+        let mut landed = f.commit("refs/heads/main", "Merge pull request #1 from acme/feat/SV-29-one", "one.rs", 1200, &[f.root, one]);
+        if squash {
+            landed = f.commit("refs/heads/main", "SV-29: other (#2)", "other.rs", 1250, &[landed]);
+        }
+        f.repo.reference("refs/remotes/origin/main", landed, true, "landed").unwrap();
+        let later = f.commit("refs/heads/feat/SV-29-one", "later", "later.rs", 1300, &[one]);
+        (f, later.to_string())
+    };
+    let (a, later) = clone(false);
+    let (b, later_in_b) = clone(true);
+    assert_eq!(later, later_in_b, "the clones hold the same commit");
+
+    a.seed(home.path(), &mut store, "feat/SV-29-one", false);
+    let facts = story_facts(home.path(), &store).await;
+    let commit = facts.commits.iter().find(|c| c.sha == later).unwrap();
+    assert!(commit.unlanded, "clone A alone reads it as side work: {commit:?}");
+
+    seed(&mut store, home.path(), "git-session-b", true, false);
+    let mut record = store.read_session_record("git-session-b").unwrap().unwrap();
+    record.branch = Some("feat/SV-29-one".into());
+    record.worktree = Some(b.dir.path().to_string_lossy().into());
+    store.write_session_record(&record).unwrap();
+    let facts = story_facts(home.path(), &store).await;
+    let commit = facts.commits.iter().find(|c| c.sha == later).unwrap();
+    assert!(!commit.unlanded && !commit.landed, "{commit:?}");
+    commit_rows::write(&store, "scope", "SV-29", &facts, 1).unwrap();
+    let rows = commit_rows::rows(&store, "scope", "SV-29").unwrap().unwrap();
+    let row = rows.iter().find(|r| r.source.1 == later).unwrap();
+    assert_eq!(row.contribution.extra["state"], "branch");
 }
 
 /// SV-CDE-91: `linesInProgress` is the old full count's own classification. After a squash merge the

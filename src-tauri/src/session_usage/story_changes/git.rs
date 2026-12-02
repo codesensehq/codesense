@@ -31,8 +31,9 @@ pub struct Commit {
     pub basis: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable: Option<&'static str>,
-    /// Read only through a branch that never merged: not part of what landed when the story has
-    /// merged PRs, so the story's lines leave it out then.
+    /// Read only through a branch that never merged, or a merged branch's commits after its last
+    /// merge: not part of what landed when the story has merged PRs, so the story's lines leave it
+    /// out then.
     #[serde(skip)]
     pub unlanded: bool,
     /// Read through a merged PR's range (not only through a branch that may still be open).
@@ -795,12 +796,16 @@ pub(super) fn collect_refs(
                 }
             }
             // The branch's own commits beyond the default branch: when the branch never merged
-            // and other PRs of the story did, they are side work, not what landed.
+            // and other PRs of the story did, or when they came after the branch's last merge,
+            // they are side work, not what landed.
             let mut side_ranges = std::vec::Vec::new();
-            let mut side = Option::is_none(&history) && !squash_seen;
+            let merged = !ranges.is_empty();
+            let mut side = !squash_seen && (history.is_none() || merged);
             if let Some(head) = head {
                 if let Some(base) = default_branch(repo) {
-                    if side && !reached_root {
+                    // Only a never-merged branch needs its fork proven: a merged branch's fork is
+                    // its merge's second parent, never on the first-parent chain scanned.
+                    if side && !merged && !reached_root {
                         let fork = Result::ok(git2::Repository::merge_base(repo, base, git2::Commit::id(&head)));
                         side = Option::is_some_and(fork, |fork| BTreeSet::contains(&scanned, &fork));
                     }
