@@ -33,6 +33,20 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
   WorkspaceInitOverlay: () => null,
 }));
 
+const trayCrash = vi.hoisted(() => ({ active: false }));
+// The real tray, unless a test makes it throw.
+vi.mock("@/features/viewer/components/shared-workspace-tray", async (importOriginal) => {
+  const real =
+    await importOriginal<typeof import("@/features/viewer/components/shared-workspace-tray")>();
+  return {
+    ...real,
+    SharedWorkspaceTray: (props: { teamKey: string }) => {
+      if (trayCrash.active) throw new Error("tray crashed");
+      return <real.SharedWorkspaceTray {...props} />;
+    },
+  };
+});
+
 // The workbench's DndContext as drawn: a test drives a drag through its own handlers.
 const dnd = vi.hoisted(() => ({
   onDragStart: null as ((event: { active: { id: string } }) => void) | null,
@@ -154,6 +168,7 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
 
   afterEach(() => {
     cliCrash.active = false;
+    trayCrash.active = false;
     cleanup();
     vi.restoreAllMocks();
     document.body.innerHTML = "";
@@ -254,6 +269,22 @@ describe("Workbench: one CLI, one divider, one tray, one drag context", () => {
     cliCrash.active = false;
     const retry = q("[data-crashed-team='global-cli'] button")!;
     act(() => retry.click());
+    expect(q("[data-testid='cli-panels']")).not.toBeNull();
+    expect(q("[data-crashed-team='global-cli']")).toBeNull();
+  });
+
+  it("a tray render failure shows its own retry card and leaves the CLI running", async () => {
+    seed();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    trayCrash.active = true;
+    await mount();
+    expect(q("[data-testid='cli-panels']")).not.toBeNull();
+    expect(q("[data-workspace-bar]")).toBeNull();
+    expect(document.querySelectorAll("[data-crashed-team='global-cli']")).toHaveLength(1);
+    trayCrash.active = false;
+    act(() => q("[data-crashed-team='global-cli'] button")!.click());
+    await act(async () => {});
+    expect(q("[data-workspace-bar]")).not.toBeNull();
     expect(q("[data-testid='cli-panels']")).not.toBeNull();
     expect(q("[data-crashed-team='global-cli']")).toBeNull();
   });

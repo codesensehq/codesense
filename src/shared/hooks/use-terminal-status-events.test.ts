@@ -20,6 +20,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { notePersonInput } from "@/shared/terminal/person-input";
 import type { ActivitySnapshot, SessionListRow } from "@/tauri/commands";
 import { TERMINAL_AI_STATUSES, TERMINAL_WIRE_STATUSES } from "@/shared/lib/terminal-ai-status";
+import { isAskOnlyNeed } from "@/shared/lib/agent-state";
 
 const row = (sessionId: string, state: string): SessionListRow =>
   ({ handle: `_worker/${sessionId}`, sessionId, state }) as SessionListRow;
@@ -113,6 +114,52 @@ describe("useTerminalStatusEvents (SLW-FX-17 AC-5/AC-6 listener contract)", () =
   });
 });
 
+describe("useTerminalStatusEvents: the hook's tool name reaches the agent record", () => {
+  const record = (id: string) => useAgentStateStore.getState().bySession[id];
+
+  it("an ask_user's own approval, the ask, then its close: never a CLI approval", () => {
+    renderHook(() => useTerminalStatusEvents());
+    const id = "ask-own-approval";
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "running",
+      hook_event: "UserPromptSubmit",
+    });
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      hook_event: "PermissionRequest",
+      tool_name: "mcp__codesense__ask_user",
+    });
+    // The MCP bridge's event carries no tool name.
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      source: "mcp",
+      agent_signal: { kind: "ask-user" },
+    });
+    expect(isAskOnlyNeed(record(id)!)).toBe(true);
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "running",
+      source: "mcp",
+      agent_signal: { kind: "ask-resolved" },
+    });
+    expect(record(id)!.state).not.toBe("needs-permission");
+  });
+
+  it("a hook event with no tool name still folds", () => {
+    renderHook(() => useTerminalStatusEvents());
+    const id = "no-tool-name";
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      hook_event: "PermissionRequest",
+    });
+    expect(record(id)!.state).toBe("needs-permission");
+  });
+});
+
 describe("the ask a PermissionRequest carries", () => {
   const ask = {
     runtime: "claude",
@@ -169,6 +216,37 @@ describe("the ask a PermissionRequest carries", () => {
     expect(entry()).toEqual({
       cleared: { ask, by: "input", atMs: expect.any(Number) },
     });
+  });
+
+  it("resolves the card from a reject's own answer event, which carries no hook or status", () => {
+    renderHook(() => useTerminalStatusEvents());
+    hook("PermissionRequest", { ask });
+    const answered_by = {
+      askId: "ask-run-1",
+      askAtMs: ask.at_ms,
+      by: "lead-b",
+      choiceId: "deny",
+      choiceLabel: "No, tell it what to do",
+      atMs: 99,
+    };
+    const statusBefore = useViewerStore.getState().aiStatusBySession["ask-1"];
+    emit("terminal-status-update", {
+      tab_session_id: "ask-1",
+      answered_by: { ...answered_by, askAtMs: 999 },
+    });
+    expect(entry(), "an answer to another ask").toEqual({ ask });
+    emit("terminal-status-update", { tab_session_id: "ask-1", answered_by });
+    expect(entry()).toEqual({
+      cleared: {
+        ask,
+        by: "agent",
+        atMs: expect.any(Number),
+        agent: { by: "lead-b", choice: "No, tell it what to do" },
+      },
+    });
+    expect(useViewerStore.getState().aiStatusBySession["ask-1"], "no status rides it").toBe(
+      statusBefore,
+    );
   });
 
   it("stops watching the person's input once unmounted", () => {

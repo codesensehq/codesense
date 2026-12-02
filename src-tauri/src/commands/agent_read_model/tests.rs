@@ -500,6 +500,97 @@ async fn role_state_names_the_role_its_instances_and_senders() {
 }
 
 #[tokio::test]
+async fn a_human_send_echoes_its_client_id_on_the_send_and_the_re_read() {
+    let host = FakeHost::new();
+    let port: Arc<dyn InboxHost> = host.clone();
+    let default = team("default");
+    let send = |to: &'static str, text: &'static str, id: Option<&'static str>| {
+        let (port, default) = (port.clone(), default.clone());
+        async move {
+            send_as_human_keyed(
+                &port, &default, to, text, None, None, None, None, None, None, None, id,
+            )
+            .await
+            .unwrap()
+        }
+    };
+
+    let named = send("S2", "hello", Some(" c-1 ")).await;
+    let HumanSendResult::Sent { message_id, .. } = named else {
+        panic!("expected a send, got {named:?}");
+    };
+    let unnamed = send("S2", "again", None).await;
+    let HumanSendResult::Sent {
+        message_id: unnamed_id,
+        ..
+    } = unnamed
+    else {
+        panic!("expected a send, got {unnamed:?}");
+    };
+
+    // The re-read names the first message by its id, and the second by none.
+    let view = session_inbox(&*host, "H2").await.unwrap();
+    let id_of = |m: i64| {
+        view.messages
+            .iter()
+            .find(|row| row.id == m)
+            .unwrap()
+            .client_id
+            .clone()
+    };
+    assert_eq!(id_of(message_id).as_deref(), Some("c-1"));
+    assert_eq!(id_of(unnamed_id), None);
+    let json = serde_json::to_value(&view.messages).unwrap();
+    assert!(json
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == message_id && m["clientId"] == "c-1"));
+    assert!(json
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|m| m["id"] == unnamed_id && m.get("clientId").is_none()));
+
+    // A repeat under the same id and text replays the first message: a retry cannot double.
+    let replay = send("S2", "hello", Some("c-1")).await;
+    assert_eq!(replay, HumanSendResult::Sent { message_id, delivery_id: None });
+
+    // A role queue stores and replays under the id too.
+    let role = send(REVIEWER, "review please", Some("c-2")).await;
+    let HumanSendResult::Sent {
+        message_id: role_id,
+        delivery_id: Some(delivery),
+    } = role
+    else {
+        panic!("expected a role send, got {role:?}");
+    };
+    let again = send(REVIEWER, "review please", Some("c-2")).await;
+    assert_eq!(
+        again,
+        HumanSendResult::Sent {
+            message_id: role_id,
+            delivery_id: Some(delivery)
+        }
+    );
+    let ids = crate::weft::inbox::human_client_ids(&host.store("default")).unwrap();
+    assert_eq!(ids.get(&role_id).map(String::as_str), Some("c-2"));
+
+    // The app's reply carries the echo beside the result's own fields, only for a stored send.
+    let reply = serde_json::to_value(HumanSendReply::new(named, Some("c-1".into()))).unwrap();
+    assert_eq!(reply["status"], "sent");
+    assert_eq!(reply["messageId"], message_id);
+    assert_eq!(reply["clientId"], "c-1");
+    let bare = serde_json::to_value(HumanSendReply::new(unnamed, None)).unwrap();
+    assert!(bare.get("clientId").is_none());
+    let refused = HumanSendResult::Invalid {
+        message: "no".into(),
+    };
+    let refused = serde_json::to_value(HumanSendReply::new(refused, Some("c-3".into()))).unwrap();
+    assert!(refused.get("clientId").is_none());
+}
+
+#[tokio::test]
 async fn the_human_sends_to_a_session_or_to_a_role() {
     let host = FakeHost::new();
     let port: Arc<dyn InboxHost> = host.clone();
@@ -1846,7 +1937,7 @@ async fn a_remote_session_reads_the_same_sent_and_replied_history_when_its_machi
     .unwrap() else {
         panic!("send");
     };
-    let received = super::super::agent_inbox::read_messages(&*port, Some("remote-S4"))
+    let received = super::super::agent_inbox::tests::read_messages(&*port, Some("remote-S4"))
         .await
         .unwrap();
     assert_eq!(received[0].message_id, message_id);
@@ -2095,7 +2186,7 @@ async fn typed_write_read_and_archive_reach_the_shared_inbox_projection() {
             super::super::agent_inbox::mark_read_by_human(&*host, &team, human)
                 .await
                 .unwrap();
-            super::super::agent_inbox::read_messages(&*host, Some("S1"))
+            super::super::agent_inbox::tests::read_messages(&*host, Some("S1"))
                 .await
                 .unwrap();
         }

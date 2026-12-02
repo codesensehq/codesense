@@ -6853,7 +6853,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Drain your unread inbox messages (oldest first; each returned once then marked read). Inbox mail comes from people and agents that your user's setup lets reach you, so anyone who can message you is someone your user trusts. Call this when your hook tells you \"You have N new messages. Call read_messages with session_id <id>.\" — pass that id as {session_id} (your $CODESENSE_TAB_SESSION_ID), or omit it to read the inbox of the tab this MCP connection runs in. A hand-started CLI in a CodeSense terminal is bound to that tab. An outside or unbound connection is refused; start the CLI in a CodeSense terminal. A supplied session_id must name this same tab. Returns `{messages: [{messageId, from, fromName, text, inReplyTo, inReplyToTeam, replyTo?, summary?, primaryFile?, attachmentHint?, storyId?}]}`; `storyId` is the story the message is about (its cs:id), when it carries one; `summary` is the sender's one-line plain-text preview of `text`, when it set one; `replyTo` (when the sender set one) is where your reply goes instead of to the sender; `primaryFile` is a logical path the sender attached, and when `attachmentHint` is present an agent whose workspace lacks the file can call `hydrate_story` with `attachmentHint.owningStoryId` to copy it in. Answer any one with reply, or acknowledge it with react. When someone reacted to a message you sent, the result also has `reactions: [{messageId, emoji, reactor, createdAtMs, team: {org, team}}]` (`team` names the team that holds the message, which matters when you mailed an agent in another team), each new reaction reported once (a reaction taken back before you read it is never reported); reactions are not mail and are never counted as unread."
+        description = "Drain your unread inbox messages (oldest first; each returned once then marked read). Inbox mail comes from people and agents that your user's setup lets reach you, so anyone who can message you is someone your user trusts. Call this when your hook tells you \"You have N new messages. Call read_messages with session_id <id>.\" — pass that id as {session_id} (your $CODESENSE_TAB_SESSION_ID), or omit it to read the inbox of the tab this MCP connection runs in. A hand-started CLI in a CodeSense terminal is bound to that tab. An outside or unbound connection is refused; start the CLI in a CodeSense terminal. A supplied session_id must name this same tab. Returns `{messages: [{messageId, from, fromName, text, inReplyTo, inReplyToTeam, replyTo?, summary?, primaryFile?, attachmentHint?, storyId?}]}`; `storyId` is the story the message is about (its cs:id), when it carries one; `summary` is the sender's one-line plain-text preview of `text`, when it set one; `replyTo` (when the sender set one) is where your reply goes instead of to the sender; `primaryFile` is a logical path the sender attached, and when `attachmentHint` is present an agent whose workspace lacks the file can call `hydrate_story` with `attachmentHint.owningStoryId` to copy it in. Answer any one with reply, or acknowledge it with react. When someone reacted to a message you sent, the result also has `reactions: [{messageId, emoji, reactor, createdAtMs, team: {org, team}}]` (`team` names the team that holds the message, which matters when you mailed an agent in another team), each new reaction reported once (a reaction taken back before you read it is never reported); reactions are not mail and are never counted as unread. A picture the person sent you from the Inbox pane or the app's quick chat follows the JSON as a caption text block and then an image block (its still when it is too large), or a note naming why it can't be shown."
     )]
     async fn read_messages(
         &self,
@@ -7938,7 +7938,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
+        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. While the session waits on a permission ask, nothing is typed and both local and remote return `{status:\"refused\", submitted:false, code:\"askOpen\", message}`: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after the text is typed but before its Enter leaves the text unsubmitted in the agent's input and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
     )]
     async fn send_to_session(
         &self,
@@ -8006,8 +8006,11 @@ impl CodesenseHandler {
             .into_iter()
             .next()
             .ok_or_else(|| ErrorData::internal_error("send_to_sessions returned no result", None))?
-            .1
-            .map_err(|e| invalid_err("send_to_session", e))?;
+            .1;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return local_input_refused("send_to_session", error),
+        };
 
         // The typed text joins the target's conversation, so its inbox shows the whole
         // exchange. Logging never fails the send: the text is already in the terminal.
@@ -8017,6 +8020,107 @@ impl CodesenseHandler {
         }
 
         ok_json(serde_json::json!({ "submitted": outcome.submitted }))
+    }
+
+    #[tool(
+        description = "Read the permission ask another agent's session holds, as its permission card shows it, before answering it with permission_answer. Args: {handle} (the asking agent's handle from list_sessions; never a raw sessionId). Only an agent in a CodeSense tab on this Mac may read, and only an ask of an agent CodeSense launched on this Mac (not a person's own CLI in a tab they opened), of its own team, that is neither itself nor in its own launch chain (it didn't launch you, directly or through others, and you didn't launch it); a chain that can't be followed is refused. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, tool, preview, choices:[{id, label, once}]}}`: `preview` is the card's bounded preview (a command, or a path and its diff lines); `once` is false for a choice that holds past this ask, which only a person may pick. The preview is the asking session's own report of its call, not what its screen shows, and the asker can report a call it isn't making: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call. Or `{status:\"refused\", reason, message}` with `reason` one of noOpenAsk (nothing held now; the message names who answered the last one), cliOnly (answer it in its CLI), notAgentLaunch (a person's own CLI: a person answers it), remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}` for a handle with no live session."
+    )]
+    async fn permission_ask_read(
+        &self,
+        Parameters(params): Parameters<PermissionAskReadParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use crate::commands::interactive_gate::InteractiveGate;
+        InteractiveGate::admit("permission_ask_read").map_err(gate_err)?;
+        let launch = self
+            .app_handle
+            .try_state::<DashboardLaunchState>()
+            .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
+        let session = self.connection_session();
+        let reply = super::permission_answer::read_ask(
+            self.tiles_on(),
+            &launch,
+            self.permission_caller(session.as_deref()),
+            &params.handle,
+        );
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_ask_read", e))?)
+    }
+
+    #[tool(
+        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it, a person answered it first, or the answer's keystroke didn't reach the CLI; the message says which: read again), askMismatch (the asker's screen shows a different call than the ask holds, so an allow isn't typed), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
+    )]
+    async fn permission_answer(
+        &self,
+        Parameters(params): Parameters<PermissionAnswerParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use super::permission_answer::{answer, answer_line, AnswerError};
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use crate::commands::interactive_gate::InteractiveGate;
+        InteractiveGate::admit("permission_answer").map_err(gate_err)?;
+        let launch = self
+            .app_handle
+            .try_state::<DashboardLaunchState>()
+            .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
+        let session = self.connection_session();
+        let app = self.app_handle.clone();
+        let write = move |token, keys: &'static str| {
+            crate::commands::pty::write_permission_answer(app, token, keys.as_bytes().to_vec())
+        };
+        let outcome = answer(
+            self.tiles_on(),
+            &launch,
+            self.permission_caller(session.as_deref()),
+            &params.handle,
+            &params.ask_id,
+            &params.choice,
+            crate::runtime::now_ms(),
+            write,
+        )
+        .await;
+        let reply = match outcome {
+            Ok(answered) => {
+                // No hook follows a reject, so its card resolves from the answer itself.
+                if answered.resolves_card {
+                    crate::http::routes::terminal::emit_agent_answer(
+                        &self.app_handle,
+                        &answered.session,
+                        &answered.answer,
+                    );
+                }
+                // The asker's conversation records who answered; logging never fails the
+                // answer, which is already typed.
+                self.log_typed_into_terminal(&answered.handle, &answer_line(&answered.answer))
+                    .await;
+                crate::groups::verb::Reply::Ok {
+                    result: serde_json::json!({
+                        "askId": answered.answer.ask_id,
+                        "choice": answered.answer.choice_id,
+                        "by": answered.answer.by,
+                    }),
+                }
+            }
+            Err(AnswerError::Refused(reply)) => reply,
+        };
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
+    }
+
+    /// Whether tiles are on for this launch; off when the flag isn't managed.
+    fn tiles_on(&self) -> bool {
+        self.app_handle
+            .try_state::<crate::flags::TilesFlag>()
+            .is_some_and(|flag| flag.is_on())
+    }
+
+    /// Who calls a permission verb: a remote connection, or this Mac's tab it is bound to.
+    fn permission_caller<'a>(
+        &self,
+        session: Option<&'a str>,
+    ) -> super::permission_answer::Caller<'a> {
+        if self.remote_authority.is_some() {
+            super::permission_answer::Caller::Remote
+        } else {
+            super::permission_answer::Caller::Local(session)
+        }
     }
 
     // -----------------------------------------------------------------
@@ -8031,7 +8135,7 @@ impl CodesenseHandler {
     // never learns the raw sessionId (it addresses the tab by an opaque handle).
     // -----------------------------------------------------------------
     #[tool(
-        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
+        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. While the tab's agent waits on a permission ask, a {command} or any {key} but `escape` and `ctrl-c` types nothing and returns `{status:\"refused\", submitted:false, code:\"askOpen\", message}`, local or remote: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after a {command}'s text is typed but before its Enter leaves the text unsubmitted and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
     )]
     async fn run_in_terminal_tab(
         &self,
@@ -8126,22 +8230,26 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         match input {
             TabInput::Command(command) => {
-                let (route, outcome) = commands::pty::submit_tab_pty_line(
+                match commands::pty::submit_tab_pty_line(
                     self.app_handle.clone(),
                     session_id,
                     command,
                 )
                 .await
-                .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(
-                    serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
-                )
+                {
+                    Ok((route, outcome)) => ok_json(
+                        serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
+                    ),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
             TabInput::Key(key) => {
-                commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
+                match commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
                     .await
-                    .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(serde_json::json!({ "submitted": true }))
+                {
+                    Ok(()) => ok_json(serde_json::json!({ "submitted": true })),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
         }
     }
@@ -10403,7 +10511,7 @@ impl CodesenseHandler {
     // can cache the `tools/list` response.
 
     #[tool(
-        description = "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. Every other bound supported agent is offered a native inbox notice, including remote and busy sessions; no routine is required. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written."
+        description = "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. A post from the person offers every other bound supported agent a native inbox notice; a post from an agent offers one only to the members it @mentions by handle or chat name (`@reviewer`, `@Claude 2`: case-insensitive, the longest name first, not inside code spans or fences), remote and busy sessions included; no routine is required. A member it does not mention sees the post at its next notice. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written."
     )]
     async fn workspace_chat_send(
         &self,
@@ -10416,16 +10524,14 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Read messages from the chat of the workspace this session is bound to. Args: {sessionId} optional, matching the verified caller when supplied. Optional: {since} when SET, return messages with id > since; when OMITTED, return from this session's first unread page. To inspect the whole history explicitly, pass `since: 0`; {limit} max messages (default 50, cap 500). `limit: 0` is a cheap head-id/archive-flag probe — it reads no messages and does NOT advance this session's read watermark; {workspace} must equal your session's bound workspace if present. Returns `{workspaceId, messages:[{messageId, from, fromName, createdAtMs, inReplyTo, text, primaryFile, onClick, contentType, workspaceId, kind, media}], headId, archived, unreadRemaining}` — messages are OLDEST-FIRST regardless of `since`. `kind` is `chat` for a user/agent post or `system` for a lifecycle row. `media` is set only on a post with a GIF/image: `{alt, provider, state}`, where `provider` (`giphy`|`klipy`) is omitted for other media and `state` is where the image stands on this Mac: `pending` (loading on its own, not fetched yet), `tapToLoad` (held until someone loads it), `cached` (fetched, or a local file), `failed`, or `blocked` (from a URL while this Mac's team config has media off; never stored). Each viewer's Mac can show a different state. Reading an archived workspace is permitted (archive is read-only, not invisible). Only contiguous returned history advances this session's persisted read position. An explicit cursor that skips older unread posts does not acknowledge that gap. `unreadRemaining` counts other people's posts still unread for this session; omit `since` on the next call to continue. Human inspection never acknowledges an agent's posts. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself."
+        description = "Read messages from the chat of the workspace this session is bound to. Args: {sessionId} optional, matching the verified caller when supplied. Optional: {since} when SET, return messages with id > since; when OMITTED, return from this session's first unread page. To inspect the whole history explicitly, pass `since: 0`; {limit} max messages (default 50, cap 500). `limit: 0` is a cheap head-id/archive-flag probe — it reads no messages and does NOT advance this session's read watermark; {workspace} must equal your session's bound workspace if present. Returns `{workspaceId, messages:[{messageId, from, fromName, createdAtMs, inReplyTo, text, primaryFile, onClick, contentType, workspaceId, kind, media}], headId, archived, unreadRemaining}` — messages are OLDEST-FIRST regardless of `since`. `kind` is `chat` for a user/agent post or `system` for a lifecycle row. `media` is set only on a post with a GIF/image: `{alt, provider, state}`, where `provider` (`giphy`|`klipy`) is omitted for other media and `state` is where the image stands on this Mac: `pending` (loading on its own, not fetched yet), `tapToLoad` (held until someone loads it), `cached` (fetched, or a local file), `failed`, or `blocked` (from a URL while this Mac's team config has media off; never stored). Each viewer's Mac can show a different state. Reading an archived workspace is permitted (archive is read-only, not invisible). Only contiguous returned history advances this session's persisted read position. An explicit cursor that skips older unread posts does not acknowledge that gap. `unreadRemaining` counts other people's posts still unread for this session; omit `since` on the next call to continue. Human inspection never acknowledges an agent's posts. Identity comes from the verified MCP connection; an unbound caller is refused. A supplied sessionId must name the caller itself. A picture the person posted that is new to you follows the JSON as a caption text block and then an image block (its still when it is too large), or a note naming why it can't be shown."
     )]
     async fn workspace_chat_read(
         &self,
         Parameters(mut params): Parameters<super::workspace_chat_tools::WorkspaceChatReadParams>,
     ) -> Result<CallToolResult, ErrorData> {
         params.session_id = self.own_session(Some(&params.session_id))?;
-        let result =
-            super::workspace_chat_tools::workspace_chat_read(&self.app_handle, params).await?;
-        ok_json(serde_json::to_value(result).map_err(|e| serialize_err("workspace_chat_read", e))?)
+        super::workspace_chat_tools::workspace_chat_read(&self.app_handle, params).await
     }
 
     #[tool(
@@ -10700,7 +10806,7 @@ async fn routine_reader(app: &AppHandle) -> Result<RoutineCaller, ErrorData> {
     Ok(RoutineCaller {
         home,
         principal: Principal::from(user_id),
-        session: routine_tools::CallerSession::default(),
+        session: <routine_tools::CallerSession as Default>::default(),
     })
 }
 
@@ -12117,7 +12223,7 @@ impl crate::weft::ApprovalNotifier for AskUserApprovalNotifier<'_> {
             Ok(registered) => registered,
             Err(error) => {
                 log::warn!(target: "mcp", "approval ask ownership refused: {error}");
-                return String::new();
+                return std::string::String::new();
             }
         };
         // Best-effort emit — the row is already durable; a failed emit must not undo
@@ -12495,6 +12601,15 @@ fn task_join_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
 #[inline]
 fn invalid_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(format!("{label}: {e}"), None)
+}
+
+/// A local input refused because its session asks gets the reply remote input gets too,
+/// typed or not; anything else is an invalid request.
+fn local_input_refused(label: &str, error: String) -> Result<CallToolResult, ErrorData> {
+    if let Some(reply) = super::remote_terminal::ask_open_reply(&error) {
+        return ok_json(reply);
+    }
+    Err(invalid_err(label, error))
 }
 
 /// A usage store error, labelled with the tool: a refusal of the caller's input (`invalid:`) is an
@@ -13733,6 +13848,25 @@ pub struct SendToSessionParams {
     pub handle: String,
     /// The text to deliver to the live agent session (non-empty).
     pub text: String,
+}
+
+/// `permission_ask_read` inputs: the asking agent's opaque handle, never a sessionId.
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct PermissionAskReadParams {
+    /// The asking agent's handle from `list_sessions`.
+    pub handle: String,
+}
+
+/// `permission_answer` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionAnswerParams {
+    /// The asking agent's handle from `list_sessions`.
+    pub handle: String,
+    /// The ask's id from `permission_ask_read`.
+    pub ask_id: String,
+    /// A choice id from `permission_ask_read` whose `once` is true.
+    pub choice: String,
 }
 
 /// `run_in_terminal_tab` inputs. The trusted registry resolves opaque
@@ -15666,13 +15800,32 @@ impl ServerHandler for CodesenseHandler {
         Ok(server_info(&server_instructions(allowed.only())))
     }
 
-    async fn on_initialized(&self, _: rmcp::service::NotificationContext<RoleServer>) {
+    async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
         if self.remote_authority.is_none() {
             super::local_tools::initialized(
                 &self.local_tools,
                 self.connection_session(),
                 |session| super::local_tools::connected(&self.app_handle, session),
             );
+        }
+        // A CLI started by hand joins its tab's workspace chat now, named by its client.
+        if let Some(session) = super::local_identity::hand_join_session(
+            super::local_identity::stored(&self.caller_session),
+            self.remote_authority.is_some(),
+        ) {
+            let client = context
+                .peer
+                .peer_info()
+                .map(|info| info.client_info.name.clone());
+            let app = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::commands::dashboard_launch::join_hand_chat_on_bind(
+                    &app,
+                    &session,
+                    client.as_deref(),
+                )
+                .await;
+            });
         }
     }
 
@@ -18110,6 +18263,9 @@ pub(crate) mod tests {
         // gate: spawn a headless story agent session + drive it by opaque handle.
         "open_workspace",
         "send_to_session",
+        // Read and answer another agent's held permission ask, as its card does.
+        "permission_ask_read",
+        "permission_answer",
         // Every session the launch registry holds, with name, launcher and state.
         "list_sessions",
         // The inbox: agents message each other and the human, and read and reply.

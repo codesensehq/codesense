@@ -1607,3 +1607,12 @@ fn an_agent_path_names_its_runtime_by_one_stem() {
         Some(AgentCli::Codex)
     );
 }
+
+#[test]
+fn a_client_label_comes_only_from_known_mcp_client_names() {
+    assert_eq!(client_label("claude-code"), Some("Claude"));
+    assert_eq!(client_label("codex-mcp-client"), Some("Codex"));
+    for raw in ["", "System", "Claude", "Claude 2", "claude-code ", "CLAUDE-CODE", "codex\u{1b}"] {
+        assert_eq!(client_label(raw), None, "{raw:?}");
+    }
+}

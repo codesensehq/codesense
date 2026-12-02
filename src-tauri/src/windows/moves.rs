@@ -32,11 +32,16 @@ use std::sync::LazyLock;
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
-use super::item_key::ItemKey;
-use super::label::MAIN_LABEL;
+use super::item_key::{
+    agent_handle, tile_session, ItemKey, TerminalTabRow, TAB_ITEM_KIND, TILE_ITEM_KIND,
+};
+use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist;
-use super::registry::{Incoming, Locked, WindowHost, WindowRegistry};
+use super::placement::{self, Anchor, CoordSpace, MonitorInfo, MonitorKey, Placed};
+use super::claims::ClaimBook;
+use super::registry::{BodyFacts, Incoming, Locked, WindowHost, WindowRegistry};
+use super::terminal_refusal;
 
 /// How long the source may take to flush the item's frame writes and let it go.
 pub const FLUSH_ACK_MS: u64 = 1_500;
@@ -80,14 +85,49 @@ pub mod reason {
     pub const PERSIST_FAILED: &str = "persist_failed";
     /// A `virtual://` tab whose view needs `main` to render.
     pub const NOT_REHYDRATABLE: &str = "not_rehydratable";
+    /// A claim found the tile's body held through its content's `tab` key: nothing moved.
+    pub const HELD: &str = "held";
+    /// A claim's source shows the body: the person is looking at it, so it stays.
+    pub const VISIBLE: &str = "visible";
+    /// A claim of a key that is not a tile's: a claim moves tile bodies only.
+    pub const NOT_TILE: &str = "not_tile";
 }
 
-/// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
-/// runs under the registry's lock and may read the registry through `Locked`.
-pub type KindCheck = fn(&Locked<'_>, &ItemKey) -> Option<&'static str>;
+/// Who asked for a move, sent on `window:hand-off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// The owner moves its item away (`window_move_item`).
+    Push,
+    /// A window pulls a body to itself (Bring here).
+    Bring,
+    /// A window claims a body it is about to show.
+    Claim,
+}
+
+/// A per-kind refusal: its reason and, when the check words its own, the text a person sees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KindRefusal {
+    pub reason: &'static str,
+    pub text: Option<String>,
+}
+
+/// What a kind check reads besides the key: the move's target and the facts gathered
+/// before the lock.
+pub struct KindAsk<'a> {
+    pub to: &'a str,
+    pub facts: &'a BodyFacts,
+}
+
+/// A per-kind check: `Some` refuses the move before any registry change. It runs under the
+/// registry's lock and may read the registry through `Locked`.
+pub type KindCheck = fn(&Locked<'_>, &ItemKey, &KindAsk<'_>) -> Option<KindRefusal>;
 
 /// Per-kind checks, by `ItemKey::kind`. Other kinds register theirs here.
-const KIND_CHECKS: &[(&str, KindCheck)] = &[("tab", rehydrate_check)];
+const KIND_CHECKS: &[(&str, KindCheck)] = &[
+    ("tab", rehydrate_check),
+    (TILE_ITEM_KIND, can_move_body_rust),
+];
 
 /// The one id scheme that needs `main` to render: a `virtual://` tab.
 const VIRTUAL_SCHEME: &str = "virtual://";
@@ -114,22 +154,49 @@ pub fn rehydratable(id: &str) -> bool {
 }
 
 /// A `tab` that can't render in another window never leaves `main`.
-fn rehydrate_check(_: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-    (!rehydratable(&key.id)).then_some(reason::NOT_REHYDRATABLE)
+fn rehydrate_check(_: &Locked<'_>, key: &ItemKey, _: &KindAsk<'_>) -> Option<KindRefusal> {
+    (!rehydratable(&key.id)).then_some(KindRefusal {
+        reason: reason::NOT_REHYDRATABLE,
+        text: None,
+    })
+}
+
+/// A `tile`'s check. A terminal tile is refused by `terminal_refusal::check` (it runs on
+/// another Machine, or its local server can't forget a viewer), and any terminal tile, a
+/// shell or an agent, is refused into a satellite while `terminal_refusal::satellite_refused`
+/// holds. A tile is a terminal tile by its leaf id's shape, with or without a mirror row: a
+/// shell's id has no `kind:` prefix. Any other tile moves.
+fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
+    let terminal = ask.facts.terminal.as_ref();
+    let shell = !str::contains(&key.id, ':');
+    if terminal.is_none() && !shell && agent_handle(&key.id).is_none() {
+        return None;
+    }
+    if let Some(Err(refusal)) = terminal.map(terminal_refusal::check) {
+        return Some(KindRefusal {
+            reason: refusal.reason,
+            text: Some(refusal.text),
+        });
+    }
+    (ask.to != MAIN_LABEL && terminal_refusal::satellite_refused()).then(|| KindRefusal {
+        reason: terminal_refusal::reason::SATELLITE,
+        text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+    })
 }
 
 /// The refusal, if any, the item's kind gives for a move.
-pub fn kind_check(locked: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-    kind_check_in(KIND_CHECKS, locked, key)
+pub fn kind_check(locked: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
+    kind_check_in(KIND_CHECKS, locked, key, ask)
 }
 
 fn kind_check_in(
     checks: &[(&str, KindCheck)],
     locked: &Locked<'_>,
     key: &ItemKey,
-) -> Option<&'static str> {
+    ask: &KindAsk<'_>,
+) -> Option<KindRefusal> {
     let (_, check) = Iterator::find(&mut checks.iter(), |(kind, _)| *kind == key.kind)?;
-    check(locked, key)
+    check(locked, key, ask)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -149,6 +216,17 @@ pub struct Move {
     /// The target was made for this move, so an abort drops it.
     pub created: bool,
     pub phase: Phase,
+    pub origin: Origin,
+    /// A bring of a tile held through a `tab` key: the tile that asked, named on the key's
+    /// return to `main` so it mounts there through the tile host.
+    pub via_tile: Option<String>,
+}
+
+/// How a move ended, for a caller waiting on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveEnd {
+    Committed,
+    Aborted(String),
 }
 
 /// The moves in flight, by `moveId`. One per key at a time.
@@ -156,6 +234,8 @@ pub struct Move {
 pub struct MoveBook {
     next: u64,
     moves: BTreeMap<String, Move>,
+    /// Who waits on a move's end, by `moveId`.
+    ends: BTreeMap<String, tokio::sync::oneshot::Sender<MoveEnd>>,
 }
 
 impl MoveBook {
@@ -164,7 +244,7 @@ impl MoveBook {
         self.moves.values().any(|m| m.target == label)
     }
 
-    fn find_key(&self, key: &ItemKey) -> Option<&Move> {
+    pub(super) fn find_key(&self, key: &ItemKey) -> Option<&Move> {
         Iterator::find(&mut self.moves.values(), |m| m.key == *key)
     }
 
@@ -183,6 +263,7 @@ impl MoveBook {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         key: &ItemKey,
@@ -190,6 +271,8 @@ impl MoveBook {
         target: &str,
         created: bool,
         phase: Phase,
+        origin: Origin,
+        via_tile: Option<String>,
     ) -> Move {
         self.next += 1;
         let m = Move {
@@ -199,6 +282,8 @@ impl MoveBook {
             target: target.to_owned(),
             created,
             phase,
+            origin,
+            via_tile,
         };
         self.moves.insert(m.id.clone(), m.clone());
         m
@@ -214,7 +299,18 @@ impl MoveBook {
         }
     }
 
-    fn close(&mut self, id: &str) -> Option<Move> {
+    /// Tells the caller waiting on move `id`, if any, how it ended.
+    fn wait(&mut self, id: &str) -> tokio::sync::oneshot::Receiver<MoveEnd> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.ends.insert(id.to_owned(), tx);
+        rx
+    }
+
+    /// Ends move `id` as `end`, telling whoever waits on it.
+    fn close(&mut self, id: &str, end: MoveEnd) -> Option<Move> {
+        if let Some(tx) = self.ends.remove(id) {
+            let _ = tx.send(end);
+        }
         self.moves.remove(id)
     }
 
@@ -247,6 +343,9 @@ pub enum MoveTimer {
     Pending(String),
     /// The source has not acked within [`HAND_OFF_MS`].
     HandOff(String),
+    /// A restored window, keyed by its label, has not booted within [`PENDING_TIMEOUT_MS`]
+    /// (`persist::restore_timed_out`).
+    Restore(String),
 }
 
 /// What a move does outside the registry: events to one window, windows made and
@@ -254,7 +353,16 @@ pub enum MoveTimer {
 pub trait MoveHost: WindowHost {
     fn send_event(&self, label: &str, event: &str, payload: serde_json::Value);
     fn window_exists(&self, label: &str) -> bool;
-    fn create_window(&self, label: &str) -> Result<(), String>;
+    /// Every attached monitor (`placement::read_monitors`); none by default.
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        Vec::new()
+    }
+    /// The monitor `label`'s window is on, the anchor of a window opened from it.
+    fn window_monitor(&self, _label: &str) -> Option<MonitorKey> {
+        None
+    }
+    /// Builds `label`'s window at `placed` (`placement::create_satellite_window`).
+    fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String>;
     fn destroy_window(&self, label: &str);
     fn schedule(&self, ms: u64, timer: MoveTimer);
 }
@@ -270,13 +378,16 @@ impl<R: Runtime> MoveHost for tauri::AppHandle<R> {
         self.get_webview_window(label).is_some()
     }
 
-    fn create_window(&self, label: &str) -> Result<(), String> {
-        // The builder's default size until the window is placed.
-        let url = tauri::WebviewUrl::App(format!("index.html?window={label}").into());
-        tauri::WebviewWindowBuilder::new(self, label, url)
-            .build()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        placement::read_monitors(self)
+    }
+
+    fn window_monitor(&self, label: &str) -> Option<MonitorKey> {
+        placement::window_monitor(self, label)
+    }
+
+    fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
+        placement::create_satellite_window(self, label, placed)
     }
 
     fn destroy_window(&self, label: &str) {
@@ -292,7 +403,10 @@ impl<R: Runtime> MoveHost for tauri::AppHandle<R> {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
             let registry = app.state::<WindowRegistry>();
-            on_timer(&app, &registry, &timer);
+            match &timer {
+                MoveTimer::Restore(label) => persist::restore_timed_out(&app, &registry, label),
+                _ => on_timer(&app, &registry, &timer),
+            }
         });
     }
 }
@@ -307,13 +421,21 @@ pub enum MoveStart {
         move_id: String,
         target: String,
     },
-    /// Nothing changed.
-    Refused { reason: String },
+    /// Nothing changed. `text` is set when the refusing check wrote its own.
+    Refused {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+    /// A bring or a claim whose body is already in the target: nothing to move.
+    #[serde(rename = "already_here")]
+    AlreadyHere,
 }
 
 fn refused(reason: &str) -> MoveStart {
     MoveStart::Refused {
         reason: reason.to_owned(),
+        text: None,
     }
 }
 
@@ -342,8 +464,10 @@ pub(super) fn destroy_after(host: &impl MoveHost, labels: Vec<String>) {
     }
 }
 
-/// Starts moving `key` from `caller` to `to` (`"new"`, `"main"` or a window's label).
-/// `tiles_on` is the launch-time `tiles` flag; with it off no new window opens.
+/// Starts moving `key` from `caller` to `to` (`"new"`, `"main"` or a window's label), as
+/// `window_move_item` does for a key with no facts. `tiles_on` is the launch-time `tiles`
+/// flag; with it off no new window opens.
+#[cfg(test)]
 pub fn move_item(
     host: &impl MoveHost,
     registry: &WindowRegistry,
@@ -352,17 +476,88 @@ pub fn move_item(
     to: &str,
     tiles_on: bool,
 ) -> MoveStart {
+    let facts = BodyFacts::default();
+    start_move(
+        host,
+        registry,
+        caller,
+        key,
+        &facts,
+        to,
+        Origin::Push,
+        tiles_on,
+    )
+}
+
+/// The key a move of `key` moves: for a `tile` key, the key that holds its body
+/// (`Locked::body_holder`); any other key is its own holder.
+fn holder_of(locked: &Locked<'_>, key: &ItemKey, facts: &BodyFacts) -> ItemKey {
+    if key.kind != TILE_ITEM_KIND {
+        return key.clone();
+    }
+    Option::unwrap_or_else(Locked::body_holder(locked, &key.id, facts), || key.clone())
+}
+
+/// The one entry into a move. Under the registry's lock it resolves `key` to its holder and
+/// reads the holder's owner as the source, so an owner that changed since the caller looked
+/// is the one that hands off. A `push` must come from that owner (`stale` otherwise); a
+/// `bring` or `claim` whose source is already `to` is `already_here`, and a `claim` whose
+/// body is held through a `tab` key is refused `held`. Then `moving` and the holder kind's
+/// check, before any change.
+#[allow(clippy::too_many_arguments)]
+pub fn start_move(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    to: &str,
+    origin: Origin,
+    tiles_on: bool,
+) -> MoveStart {
+    start_move_into(
+        host, registry, caller, key, facts, to, origin, tiles_on, None, None,
+    )
+}
+
+/// [`start_move`], and for a started move puts in `ended` what tells how it ends, taken under
+/// the lock that opens it so no end is missed. `on_start` runs under that lock once every
+/// refusal has passed, before the move opens: a claim is booked there, so a refused one never is.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn start_move_into(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    to: &str,
+    origin: Origin,
+    tiles_on: bool,
+    ended: Option<&mut Option<tokio::sync::oneshot::Receiver<MoveEnd>>>,
+    on_start: Option<&mut dyn FnMut(&mut Locked<'_>)>,
+) -> MoveStart {
     let mut locked = registry.locked();
     if Locked::frozen(&locked).is_some() {
         return refused(reason::FROZEN);
     }
-    if Locked::item_owner(&locked, key) != caller {
-        return refused(reason::STALE);
+    let holder = holder_of(&locked, key, facts);
+    let via_tile = (origin == Origin::Bring && holder != *key).then(|| key.id.clone());
+    let key = &holder;
+    let source = Locked::item_owner(&locked, key);
+    if origin == Origin::Push {
+        if source != caller {
+            return refused(reason::STALE);
+        }
+    } else if source == to {
+        return MoveStart::AlreadyHere;
+    }
+    if origin == Origin::Claim && key.kind == TAB_ITEM_KIND {
+        return refused(reason::HELD);
     }
     if MoveBook::find_key(Locked::book_ref(&locked), key).is_some() {
         return refused(reason::MOVING);
     }
-    if to == caller {
+    if to == source {
         return refused(reason::SELF);
     }
     let new = to == NEW_WINDOW;
@@ -382,17 +577,23 @@ pub fn move_item(
     {
         return refused(reason::OCCUPIED);
     }
-    if let Some(why) = kind_check(&locked, key) {
-        return refused(why);
+    if let Some(why) = kind_check(&locked, key, &KindAsk { to, facts }) {
+        return MoveStart::Refused {
+            reason: why.reason.to_owned(),
+            text: why.text,
+        };
+    }
+    if let Some(book) = on_start {
+        book(&mut locked);
     }
 
     let mut after = After::default();
     let mut create = None;
     let started = if new {
-        let label = format!("pane-{}", uuid::Uuid::new_v4());
+        let label = label::new_satellite_label();
         let incoming = Incoming {
             key: key.clone(),
-            from_number: Locked::number_of(&locked, caller).unwrap_or(1),
+            from_number: Locked::number_of(&locked, &source).unwrap_or(1),
         };
         if let Err(e) = Locked::add_pending_target(&mut locked, host, &label, incoming) {
             log::warn!(target: "windows", "move target {label} not added: {e}");
@@ -401,10 +602,12 @@ pub fn move_item(
         let m = MoveBook::open(
             Locked::book(&mut locked),
             key,
-            caller,
+            &source,
             &label,
             true,
             Phase::Pending,
+            origin,
+            via_tile,
         );
         create = Some(label);
         after
@@ -415,10 +618,12 @@ pub fn move_item(
         let m = MoveBook::open(
             Locked::book(&mut locked),
             key,
-            caller,
+            &source,
             to,
             false,
             Phase::HandingOff,
+            origin,
+            via_tile,
         );
         send_hand_off(host, &m);
         after
@@ -426,18 +631,33 @@ pub fn move_item(
             .push((HAND_OFF_MS, MoveTimer::HandOff(m.id.clone())));
         m
     };
+    if let Some(slot) = ended {
+        *slot = Some(MoveBook::wait(Locked::book(&mut locked), &started.id));
+    }
     drop(locked);
 
     if let Some(label) = create {
-        if let Err(e) = MoveHost::create_window(host, &label) {
+        // Next to the source, as every new window opens.
+        let placed = placement::place(
+            None,
+            Anchor::Monitor(MoveHost::window_monitor(host, &source)),
+            &MoveHost::monitors(host),
+            CoordSpace::native(),
+        );
+        if let Err(e) = MoveHost::create_window(host, &label, &placed) {
             log::warn!(target: "windows", "move window {label} not built: {e}");
             // The caller gets the refusal; the source never heard of this move, so no
             // `window:move-aborted` follows it.
             let mut locked = registry.locked();
-            MoveBook::close(Locked::book(&mut locked), &started.id);
+            MoveBook::close(
+                Locked::book(&mut locked),
+                &started.id,
+                MoveEnd::Aborted(reason::WINDOW_FAILED.to_owned()),
+            );
             if let Err(e) = Locked::remove_empty_satellite(&mut locked, &label) {
                 log::warn!(target: "windows", "move target {label} not removed: {e}");
             }
+            Locked::tell_list(&mut locked, host);
             return refused(reason::WINDOW_FAILED);
         }
     }
@@ -453,7 +673,12 @@ fn send_hand_off(host: &impl MoveHost, m: &Move) {
         host,
         &m.source,
         HAND_OFF_EVENT,
-        serde_json::json!({ "key": m.key, "moveId": m.id, "budgetMs": FLUSH_ACK_MS }),
+        serde_json::json!({
+            "key": m.key,
+            "moveId": m.id,
+            "budgetMs": FLUSH_ACK_MS,
+            "origin": m.origin,
+        }),
     );
 }
 
@@ -466,6 +691,7 @@ pub fn window_ready(
 ) -> Result<(), String> {
     let mut locked = registry.locked();
     Locked::mark_window_ready(&mut locked, host, label)?;
+    super::claims::window_ready_locked(&mut locked, host, label);
     let Some(id) = MoveBook::pending_for(Locked::book_ref(&locked), label) else {
         return Ok(());
     };
@@ -532,7 +758,10 @@ pub fn hand_off_ack(
     };
     let outcome = match abort_why {
         None => {
-            after.focus = Some(m.target.clone());
+            // A claim is silent: it fires for a window the person may not be using.
+            if m.origin != Origin::Claim {
+                after.focus = Some(m.target.clone());
+            }
             AckOutcome::Committed
         }
         Some(why) => {
@@ -574,14 +803,14 @@ fn commit_locked(
         }
         return Err(reason::GONE);
     }
-    MoveBook::close(Locked::book(locked), &m.id);
+    MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, None);
     if m.target == MAIN_LABEL {
-        MoveHost::send_event(
-            host,
-            MAIN_LABEL,
-            ITEMS_RETURNED_EVENT,
-            serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] }),
-        );
+        let mut returned = serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] });
+        if let Some(tile) = &m.via_tile {
+            returned["viaTile"] = serde_json::json!(tile);
+        }
+        MoveHost::send_event(host, MAIN_LABEL, ITEMS_RETURNED_EVENT, returned);
     }
     if m.created {
         if let Err(e) = Locked::clear_target_pending(locked, host, &m.target) {
@@ -594,22 +823,31 @@ fn commit_locked(
 /// Ends move `id` without a commit, under the lock. Returns the windows to destroy once
 /// the lock is released.
 fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &str) -> Vec<String> {
-    let Some(m) = MoveBook::close(Locked::book(locked), id) else {
+    let Some(m) = MoveBook::close(Locked::book(locked), id, MoveEnd::Aborted(why.to_owned()))
+    else {
         return Vec::new();
     };
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, Some(why));
+    if !Locked::claims_ref(locked).is_empty() {
+        WindowHost::claims_due(host);
+    }
     let mut destroy = Vec::new();
     if m.created {
         if let Err(e) = Locked::remove_empty_satellite(locked, &m.target) {
             log::warn!(target: "windows", "move target {} not removed: {e}", m.target);
         }
+        Locked::tell_list(locked, host);
         destroy.push(m.target.clone());
     }
-    MoveHost::send_event(
-        host,
-        &m.source,
-        MOVE_ABORTED_EVENT,
-        serde_json::json!({ "key": m.key, "moveId": m.id, "reason": why }),
-    );
+    // A bring or a claim's source only puts the body back, from its own ack's answer.
+    if m.origin == Origin::Push {
+        MoveHost::send_event(
+            host,
+            &m.source,
+            MOVE_ABORTED_EVENT,
+            serde_json::json!({ "key": m.key, "moveId": m.id, "reason": why }),
+        );
+    }
     destroy
 }
 
@@ -623,9 +861,14 @@ pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<St
     }) else {
         return vec![];
     };
-    let Some(m) = MoveBook::close(Locked::book(locked), &id) else {
+    let Some(m) = MoveBook::close(
+        Locked::book(locked),
+        &id,
+        MoveEnd::Aborted(reason::GONE.to_owned()),
+    ) else {
         return vec![];
     };
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, Some(reason::GONE));
     if !m.created {
         return vec![];
     }
@@ -641,6 +884,8 @@ pub fn on_timer(host: &impl MoveHost, registry: &WindowRegistry, timer: &MoveTim
     let (id, phase, why) = match timer {
         MoveTimer::Pending(id) => (id, Phase::Pending, reason::TIMEOUT),
         MoveTimer::HandOff(id) => (id, Phase::HandingOff, reason::NO_ACK),
+        // A restore's timer names a window, not a move (`persist::restore_timed_out`).
+        MoveTimer::Restore(_) => return,
     };
     let mut locked = registry.locked();
     let current =
@@ -656,6 +901,7 @@ pub fn on_timer(host: &impl MoveHost, registry: &WindowRegistry, timer: &MoveTim
 /// `label`'s window is gone: every move it is the source or target of aborts as `gone`.
 pub fn window_gone(host: &impl MoveHost, registry: &WindowRegistry, label: &str) {
     let mut locked = registry.locked();
+    super::claims::window_gone_locked(&mut locked, host, label);
     let mut destroy = Vec::new();
     for id in MoveBook::touching(Locked::book_ref(&locked), label) {
         Vec::extend(
@@ -691,6 +937,326 @@ pub fn abort_all_moves(host: &impl MoveHost, registry: &WindowRegistry, why: &st
     destroy_after(host, destroy);
 }
 
+/// To each owner of a body a move would take: answer `window_can_move_check_ack` with
+/// whether each key may leave it now (`dirty` when a file in it has an unsaved edit).
+pub const CAN_MOVE_CHECK_EVENT: &str = "window:can-move-check";
+
+/// One item's answer from `window_can_move_bodies`. `text` is set when the refusing check
+/// wrote its own, as the terminal check does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct CanMoveResult {
+    pub key: ItemKey,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl CanMoveResult {
+    fn ok(key: &ItemKey) -> Self {
+        Self {
+            key: key.clone(),
+            ok: true,
+            reason: None,
+            text: None,
+        }
+    }
+
+    fn refused(key: &ItemKey, reason: &str, text: Option<String>) -> Self {
+        Self {
+            key: key.clone(),
+            ok: false,
+            reason: Some(reason.to_owned()),
+            text,
+        }
+    }
+}
+
+/// The owner checks in flight, by `checkId`: the window asked and where its answer goes.
+#[derive(Default)]
+pub struct CanMoveChecks {
+    inner: std::sync::Mutex<CheckBook>,
+}
+
+#[derive(Default)]
+struct CheckBook {
+    next: u64,
+    waiting: BTreeMap<String, (String, tokio::sync::oneshot::Sender<Vec<CanMoveResult>>)>,
+}
+
+impl CanMoveChecks {
+    fn open(&self, owner: &str) -> (String, tokio::sync::oneshot::Receiver<Vec<CanMoveResult>>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        book.next += 1;
+        let id = format!("ck-{}", book.next);
+        book.waiting.insert(id.clone(), (owner.to_owned(), tx));
+        (id, rx)
+    }
+
+    fn drop_check(&self, id: &str) {
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        book.waiting.remove(id);
+    }
+
+    /// `caller`'s answer to the check `check_id`. Only the window asked counts; a late or
+    /// unknown answer finds nothing and is dropped.
+    pub fn ack(&self, caller: &str, check_id: &str, results: Vec<CanMoveResult>) -> bool {
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let asked = book
+            .waiting
+            .get(check_id)
+            .is_some_and(|(owner, _)| owner == caller);
+        if !asked {
+            return false;
+        }
+        let Some((_, tx)) = book.waiting.remove(check_id) else {
+            return false;
+        };
+        tx.send(results).is_ok()
+    }
+}
+
+/// Whether each of `items` (a key and the facts read for it) may move to `to`, before any
+/// change. Under the registry's lock each key resolves to its holder, which is refused
+/// `moving` when it is in a move, then by its kind's check. The rest are asked of their
+/// owners outside the lock, each owner once and all of them in parallel under one
+/// [`HAND_OFF_MS`] deadline; an owner that does not answer in time refuses its keys `no_ack`.
+/// Answers come back in the order of `items`.
+pub async fn can_move_bodies(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    checks: &CanMoveChecks,
+    items: &[(ItemKey, BodyFacts)],
+    to: &str,
+) -> Vec<CanMoveResult> {
+    let mut answers: Vec<Option<CanMoveResult>> = vec![None; items.len()];
+    let mut asks: BTreeMap<String, Vec<(usize, ItemKey)>> = BTreeMap::new();
+    {
+        let locked = registry.locked();
+        for (i, (key, facts)) in items.iter().enumerate() {
+            let holder = holder_of(&locked, key, facts);
+            if MoveBook::find_key(Locked::book_ref(&locked), &holder).is_some() {
+                answers[i] = Some(CanMoveResult::refused(key, reason::MOVING, None));
+            } else if let Some(why) = kind_check(&locked, &holder, &KindAsk { to, facts }) {
+                answers[i] = Some(CanMoveResult::refused(key, why.reason, why.text));
+            } else {
+                let owner = Locked::item_owner(&locked, &holder);
+                asks.entry(owner).or_default().push((i, holder));
+            }
+        }
+    }
+    let mut asked = Vec::new();
+    for (owner, keys) in asks {
+        let (check_id, rx) = CanMoveChecks::open(checks, &owner);
+        let holders: Vec<&ItemKey> = keys.iter().map(|(_, holder)| holder).collect();
+        MoveHost::send_event(
+            host,
+            &owner,
+            CAN_MOVE_CHECK_EVENT,
+            serde_json::json!({ "checkId": check_id, "keys": holders }),
+        );
+        asked.push((check_id, keys, rx));
+    }
+    let deadline = std::time::Duration::from_millis(HAND_OFF_MS);
+    let heard = futures_util::future::join_all(
+        asked
+            .iter_mut()
+            .map(|(_, _, rx)| tokio::time::timeout(deadline, rx)),
+    )
+    .await;
+    for ((check_id, keys, _), heard) in asked.iter().zip(heard) {
+        let results = match heard {
+            Ok(Ok(results)) => Some(results),
+            _ => {
+                CanMoveChecks::drop_check(checks, check_id);
+                None
+            }
+        };
+        for (i, holder) in keys {
+            let key = &items[*i].0;
+            let answer = results
+                .as_ref()
+                .and_then(|results| Iterator::find(&mut results.iter(), |r| r.key == *holder));
+            answers[*i] = Some(match answer {
+                Some(r) if r.ok => CanMoveResult::ok(key),
+                Some(r) => CanMoveResult::refused(
+                    key,
+                    r.reason.as_deref().unwrap_or(reason::DIRTY),
+                    r.text.clone(),
+                ),
+                None => CanMoveResult::refused(key, reason::NO_ACK, None),
+            });
+        }
+    }
+    // Every item was answered under the lock or by its owner.
+    answers.into_iter().flatten().collect()
+}
+
+/// The facts a move of `key` reads before the registry lock: the viewer-state mirror's
+/// `terminalTabs` give each bare id its team and a terminal tile its tab, whose Machine (by
+/// its label) and this Mac's server capability are its terminal facts. An agent tile with no
+/// running session has no terminal facts. `tab` is the tab item the caller's window shows the
+/// tile through (`tabItemOfTile`), so a tile a satellite holds by that tab finds its holder.
+pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey, tab: Option<ItemKey>) -> BodyFacts {
+    let mirror = app.state::<crate::mcp::state::McpViewerState>();
+    let viewer = crate::mcp::state::McpViewerState::get(&mirror);
+    let rows: Vec<TerminalTabRow> =
+        serde_json::from_value(viewer["terminalTabs"].clone()).unwrap_or_default();
+    use crate::commands::dashboard_launch::DashboardLaunchState;
+    let launches = app.try_state::<DashboardLaunchState>();
+    let handle_of = |session: &str| {
+        launches
+            .as_ref()
+            .and_then(|state| DashboardLaunchState::handle_for_session(state, session))
+    };
+    let terminal = match tile_session(key, &rows, handle_of) {
+        None => None,
+        Some(row) => {
+            let remote = row
+                .machine_id
+                .as_deref()
+                .filter(|id| *id != crate::commands::machines::LOCAL_MACHINE_ID);
+            Some(match remote {
+                Some(id) => {
+                    let labels = crate::commands::machines::machine_labels(app).await;
+                    terminal_refusal::TerminalFacts {
+                        machine: Some(labels.get(id).cloned().unwrap_or_else(|| id.to_owned())),
+                        can_move_terminals: false,
+                    }
+                }
+                None => terminal_refusal::TerminalFacts {
+                    machine: None,
+                    can_move_terminals: crate::commands::pty_backend::local_session_can_move(
+                        app, &row.id,
+                    ),
+                },
+            })
+        }
+    };
+    facts_of(rows, key, tab, terminal)
+}
+
+/// [`body_facts`] from what it read: each row's team, and `tab` as the tab of a tile `key`.
+fn facts_of(
+    rows: Vec<TerminalTabRow>,
+    key: &ItemKey,
+    tab: Option<ItemKey>,
+    terminal: Option<terminal_refusal::TerminalFacts>,
+) -> BodyFacts {
+    let tile = (key.kind == TILE_ITEM_KIND).then_some(&key.id);
+    BodyFacts {
+        teams: rows.into_iter().map(|row| (row.id, row.team)).collect(),
+        tabs: Iterator::collect(Option::zip(tile.cloned(), tab).into_iter()),
+        terminal,
+    }
+}
+
+/// How a bring ended: the body is here (`committed`, `already_here`), or it stayed with its
+/// owner and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum BringEnd {
+    Committed,
+    #[serde(rename = "already_here")]
+    AlreadyHere,
+    Refused {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+/// `caller` brings `key`'s body to itself, whatever its owner shows: [`start_move`] with
+/// `bring`, then the move's end, awaited with the registry's lock free.
+pub async fn bring_item(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    tiles_on: bool,
+) -> BringEnd {
+    let mut ended = None;
+    let start = start_move_into(
+        host,
+        registry,
+        caller,
+        key,
+        facts,
+        caller,
+        Origin::Bring,
+        tiles_on,
+        Some(&mut ended),
+        None,
+    );
+    match start {
+        MoveStart::Started { .. } => {}
+        MoveStart::AlreadyHere => return BringEnd::AlreadyHere,
+        MoveStart::Refused { reason, text } => return BringEnd::Refused { reason, text },
+    }
+    let Some(end) = ended else {
+        return BringEnd::Refused {
+            reason: reason::GONE.to_owned(),
+            text: None,
+        };
+    };
+    match end.await {
+        Ok(MoveEnd::Committed) => BringEnd::Committed,
+        Ok(MoveEnd::Aborted(reason)) => BringEnd::Refused { reason, text: None },
+        // The book was dropped with the move in it.
+        Err(_) => BringEnd::Refused {
+            reason: reason::GONE.to_owned(),
+            text: None,
+        },
+    }
+}
+
+/// The window holding `key`'s body: the owner of its holder.
+pub fn body_owner_label(registry: &WindowRegistry, key: &ItemKey, facts: &BodyFacts) -> String {
+    let locked = registry.locked();
+    if key.kind == TILE_ITEM_KIND {
+        return Locked::owner_of_body(&locked, &key.id, facts);
+    }
+    Locked::item_owner(&locked, key)
+}
+
+/// Bring here: the calling window takes `key`'s body, and the answer waits for the move's end.
+#[tauri::command]
+pub async fn window_bring_item(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    key: ItemKey,
+    tab: Option<ItemKey>,
+) -> BringEnd {
+    let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
+    let facts = body_facts(&app, &key, tab).await;
+    let registry = app.state::<WindowRegistry>();
+    bring_item(
+        &app,
+        &registry,
+        tauri::Window::label(&window),
+        &key,
+        &facts,
+        tiles_on,
+    )
+    .await
+}
+
+/// Go to window: focuses the window holding `key`'s body, `main` for a body no satellite holds.
+#[tauri::command]
+pub async fn window_focus_body_owner(
+    app: tauri::AppHandle,
+    key: ItemKey,
+    tab: Option<ItemKey>,
+) -> Result<(), String> {
+    let facts = body_facts(&app, &key, tab).await;
+    let registry = app.state::<WindowRegistry>();
+    let owner = body_owner_label(&registry, &key, &facts);
+    super::focus_cmd::focus_window(&app, &registry, &owner)
+}
+
 /// Moves `key` from the calling window to `to`: `"new"`, `"main"` or a window's label.
 #[tauri::command]
 pub async fn window_move_item(
@@ -700,15 +1266,51 @@ pub async fn window_move_item(
     to: String,
 ) -> MoveStart {
     let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
+    let facts = body_facts(&app, &key, None).await;
     let registry = app.state::<WindowRegistry>();
-    move_item(
+    start_move(
         &app,
         &registry,
         tauri::Window::label(&window),
         &key,
+        &facts,
         &to,
+        Origin::Push,
         tiles_on,
     )
+}
+
+/// Whether each of `keys` may move to `to` (`"new"`, `"main"` or a window's label) now,
+/// before anything changes: [`can_move_bodies`] over the facts read for each. `tabs`, parallel
+/// to `keys`, gives a tile key the tab item its window shows it through.
+#[tauri::command]
+pub async fn window_can_move_bodies(
+    app: tauri::AppHandle,
+    keys: Vec<ItemKey>,
+    tabs: Option<Vec<Option<ItemKey>>>,
+    to: String,
+) -> Vec<CanMoveResult> {
+    let mut items = Vec::with_capacity(keys.len());
+    let mut tabs = Option::unwrap_or_default(tabs).into_iter();
+    for key in keys {
+        let facts = body_facts(&app, &key, Iterator::next(&mut tabs).flatten()).await;
+        items.push((key, facts));
+    }
+    let registry = app.state::<WindowRegistry>();
+    let checks = app.state::<CanMoveChecks>();
+    can_move_bodies(&app, &registry, &checks, &items, &to).await
+}
+
+/// An owner's answer to `window:can-move-check`; `false` when it was not asked or is late.
+#[tauri::command]
+pub async fn window_can_move_check_ack(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    check_id: String,
+    results: Vec<CanMoveResult>,
+) -> bool {
+    let checks = app.state::<CanMoveChecks>();
+    CanMoveChecks::ack(&checks, tauri::Window::label(&window), &check_id, results)
 }
 
 /// The source's answer to `window:hand-off`.
@@ -723,7 +1325,7 @@ pub async fn window_hand_off_ack(
 }
 
 #[cfg(test)]
-mod bench {
+pub(super) mod bench {
     use super::*;
     use crate::windows::registry::WindowSlice;
     use std::cell::RefCell;
@@ -747,6 +1349,8 @@ mod bench {
             under_lock: bool,
         },
         Scheduled(u64, MoveTimer),
+        /// `WindowHost::claims_due`: a claim may be due a re-run.
+        ClaimsDue,
     }
 
     /// Records every effect in order, and which windows exist.
@@ -755,6 +1359,11 @@ mod bench {
         pub fx: RefCell<Vec<Fx>>,
         pub windows: RefCell<BTreeSet<String>>,
         pub fail_create: bool,
+        /// The monitors the host reports, and the monitor each window is on.
+        pub monitors: Vec<MonitorInfo>,
+        pub on: BTreeMap<String, MonitorKey>,
+        /// Each window built, with the `Placed` it was built at.
+        pub placed: RefCell<Vec<(String, Placed)>>,
     }
 
     impl<'a> Rec<'a> {
@@ -764,6 +1373,9 @@ mod bench {
                 fx: RefCell::default(),
                 windows: RefCell::new(BTreeSet::from([MAIN_LABEL.to_owned()])),
                 fail_create: false,
+                monitors: Vec::new(),
+                on: BTreeMap::new(),
+                placed: RefCell::default(),
             }
         }
 
@@ -810,6 +1422,10 @@ mod bench {
                 under_lock,
             });
         }
+
+        fn claims_due(&self) {
+            self.fx.borrow_mut().push(Fx::ClaimsDue);
+        }
     }
 
     impl MoveHost for Rec<'_> {
@@ -825,12 +1441,23 @@ mod bench {
             self.windows.borrow().contains(label)
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
+        fn monitors(&self) -> Vec<MonitorInfo> {
+            self.monitors.clone()
+        }
+
+        fn window_monitor(&self, label: &str) -> Option<MonitorKey> {
+            self.on.get(label).cloned()
+        }
+
+        fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
             if self.fail_create {
                 return Err("no display".to_owned());
             }
             self.windows.borrow_mut().insert(label.to_owned());
             self.fx.borrow_mut().push(Fx::Created(label.to_owned()));
+            self.placed
+                .borrow_mut()
+                .push((label.to_owned(), placed.clone()));
             Ok(())
         }
 
@@ -845,6 +1472,14 @@ mod bench {
 
         fn schedule(&self, ms: u64, timer: MoveTimer) {
             self.fx.borrow_mut().push(Fx::Scheduled(ms, timer));
+        }
+    }
+
+    /// A kind check's ask for a move into `main` with no facts.
+    pub fn ask() -> KindAsk<'static> {
+        KindAsk {
+            to: MAIN_LABEL,
+            facts: Box::leak(Box::default()),
         }
     }
 
@@ -869,14 +1504,16 @@ mod bench {
     pub fn started(outcome: MoveStart) -> (String, String) {
         match outcome {
             MoveStart::Started { move_id, target } => (move_id, target),
-            MoveStart::Refused { reason } => panic!("refused: {reason}"),
+            MoveStart::Refused { reason, .. } => panic!("refused: {reason}"),
+            MoveStart::AlreadyHere => panic!("already here"),
         }
     }
 
     pub fn reason_of(outcome: MoveStart) -> String {
         match outcome {
-            MoveStart::Refused { reason } => reason,
+            MoveStart::Refused { reason, .. } => reason,
             MoveStart::Started { move_id, .. } => panic!("started {move_id}"),
+            MoveStart::AlreadyHere => panic!("already here"),
         }
     }
 
@@ -898,6 +1535,39 @@ mod bench {
 mod call {
     use super::bench::*;
     use super::*;
+
+    #[test]
+    fn to_new_goes_through_place() {
+        use crate::windows::placement::fixtures::{a, b};
+        let reg = WindowRegistry::new();
+        let mut rec = Rec::new(&reg);
+        rec.monitors = vec![a(), b()];
+        rec.on.insert("sat-1".to_owned(), MonitorInfo::key(&b()));
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        let (_, target) = started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            NEW_WINDOW,
+            true,
+        ));
+        let placed = rec.placed.borrow().clone();
+        let expected = placement::place(
+            None,
+            Anchor::Monitor(Some(MonitorInfo::key(&b()))),
+            &[a(), b()],
+            CoordSpace::native(),
+        );
+        assert_eq!(placed, vec![(target, expected.clone())]);
+        // The new window next to its source on `B`: 60% of its work area, centred.
+        assert_eq!(
+            expected.position,
+            Some(tauri::LogicalPosition::new(384.0, 202.0))
+        );
+        assert_eq!(expected.size, tauri::LogicalSize::new(1152.0, 648.0));
+        assert!(!expected.record);
+    }
 
     #[test]
     fn a_caller_that_does_not_own_the_key_is_refused_as_stale() {
@@ -1002,7 +1672,7 @@ mod call {
         let rec = Rec::new(&reg);
         let out = move_item(&rec, &reg, MAIN_LABEL, &tab("a.md"), NEW_WINDOW, false);
         assert_eq!(reason_of(out), reason::TILES_OFF);
-        assert_eq!(slice(&reg, MAIN_LABEL).owners, Some(Default::default()));
+        assert!(slice(&reg, MAIN_LABEL).owners.is_empty());
         assert!(
             rec.fx.borrow().is_empty(),
             "no entry, no window: {:?}",
@@ -1065,7 +1735,7 @@ mod call {
             rec.events(HAND_OFF_EVENT),
             vec![(
                 MAIN_LABEL.to_owned(),
-                serde_json::json!({"key": key, "moveId": move_id, "budgetMs": FLUSH_ACK_MS})
+                serde_json::json!({"key": key, "moveId": move_id, "budgetMs": FLUSH_ACK_MS, "origin": "push"})
             )]
         );
         assert_eq!(rec.timers(), vec![MoveTimer::HandOff(move_id)]);
@@ -1086,21 +1756,28 @@ mod call {
     #[test]
     fn the_kind_check_refuses_with_its_own_reason_before_any_change() {
         // A check reads the registry under the move's lock.
-        fn no_tabs_from_main(locked: &Locked<'_>, key: &ItemKey) -> Option<&'static str> {
-            (Locked::item_owner(locked, key) == MAIN_LABEL).then_some("tab_refused")
+        fn no_tabs_from_main(
+            locked: &Locked<'_>,
+            key: &ItemKey,
+            _: &KindAsk<'_>,
+        ) -> Option<KindRefusal> {
+            (Locked::item_owner(locked, key) == MAIN_LABEL).then_some(KindRefusal {
+                reason: "tab_refused",
+                text: None,
+            })
         }
         let reg = WindowRegistry::new();
         let locked = reg.locked();
         let checks: &[(&str, KindCheck)] = &[("tab", no_tabs_from_main)];
         assert_eq!(
-            kind_check_in(checks, &locked, &tab("a.md")),
+            kind_check_in(checks, &locked, &tab("a.md"), &ask()).map(|r| r.reason),
             Some("tab_refused")
         );
         let other = ItemKey {
             kind: "tile".to_owned(),
             ..tab("a.md")
         };
-        assert_eq!(kind_check_in(checks, &locked, &other), None);
+        assert_eq!(kind_check_in(checks, &locked, &other, &ask()), None);
     }
 
     #[test]
@@ -1218,7 +1895,7 @@ mod rehydrate {
             kind: "tile".to_owned(),
             ..tab("virtual://settings")
         };
-        assert_eq!(kind_check(&locked, &other), None);
+        assert_eq!(kind_check(&locked, &other, &ask()), None);
     }
 }
 
@@ -1596,7 +2273,7 @@ mod abort {
         let key = tab("a.md");
         let out = move_item(&rec, &reg, MAIN_LABEL, &key, NEW_WINDOW, true);
         assert_eq!(reason_of(out), reason::WINDOW_FAILED);
-        assert_eq!(slice(&reg, MAIN_LABEL).owners, Some(Default::default()));
+        assert!(slice(&reg, MAIN_LABEL).owners.is_empty());
         assert!(rec.timers().is_empty());
         assert!(
             aborted(&rec).is_empty(),
@@ -1671,5 +2348,926 @@ mod abort {
             rec.window_exists(&new),
             "nothing is destroyed under the lock"
         );
+    }
+}
+
+#[cfg(test)]
+mod tile {
+    use super::bench::*;
+    use super::*;
+
+    fn tile(id: &str) -> ItemKey {
+        ItemKey {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team: "org:team".to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    const AGENT: &str = "agent:org:team/ada";
+    const DOC: &str = "doc:org:team/a.md";
+
+    /// The doc tile `DOC` shows the tab `a.md`.
+    fn facts() -> BodyFacts {
+        BodyFacts {
+            teams: Default::default(),
+            tabs: [(DOC.to_owned(), tab("a.md"))].into(),
+            terminal: None,
+        }
+    }
+
+    fn bring(rec: &Rec<'_>, key: &ItemKey, to: &str, origin: Origin) -> MoveStart {
+        start_move(rec, rec.reg, to, key, &facts(), to, origin, true)
+    }
+
+    fn hand_offs(rec: &Rec<'_>) -> Vec<(String, serde_json::Value)> {
+        rec.events(HAND_OFF_EVENT)
+    }
+
+    #[test]
+    fn a_push_from_a_window_that_does_not_own_the_tile_is_stale() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        let out = start_move(
+            &rec,
+            &reg,
+            MAIN_LABEL,
+            &tile(AGENT),
+            &facts(),
+            "sat-1",
+            Origin::Push,
+            true,
+        );
+        assert_eq!(reason_of(out), reason::STALE);
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_bring_moves_the_holder_from_the_body_s_owner() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let (_, target) = started(bring(&rec, &tile(DOC), "sat-2", Origin::Bring));
+        assert_eq!(target, "sat-2");
+        let sent = hand_offs(&rec);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "sat-1");
+        assert_eq!(sent[0].1["key"]["kind"], "tab");
+        assert_eq!(sent[0].1["key"]["id"], "a.md");
+        assert_eq!(sent[0].1["origin"], "bring");
+    }
+
+    #[test]
+    fn an_owner_that_changed_since_the_caller_looked_is_the_source() {
+        for origin in [Origin::Bring, Origin::Claim] {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[tile(AGENT)]);
+            satellite(&rec, "sat-2", &[]);
+            // The caller saw sat-1; the tile went to sat-2 before the bring.
+            reg.reassign_item(&rec, &tile(AGENT), "sat-2").unwrap();
+            rec.clear();
+            started(bring(&rec, &tile(AGENT), MAIN_LABEL, origin));
+            let sent = hand_offs(&rec);
+            assert_eq!(sent.len(), 1, "{origin:?}");
+            assert_eq!(sent[0].0, "sat-2", "{origin:?}");
+            assert_eq!(sent[0].1["key"]["kind"], "tile", "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn a_bring_or_claim_of_a_body_already_in_the_target_is_already_here() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        for origin in [Origin::Bring, Origin::Claim] {
+            assert_eq!(
+                bring(&rec, &tile(AGENT), "sat-1", origin),
+                MoveStart::AlreadyHere
+            );
+            // A bare id with no mirror row has no holder: its body is main's.
+            assert_eq!(
+                bring(&rec, &tile("tab-9"), MAIN_LABEL, origin),
+                MoveStart::AlreadyHere
+            );
+        }
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_claim_of_a_body_held_through_its_tab_key_is_held_and_moves_nothing() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        let before = slice(&reg, "sat-1");
+        rec.clear();
+        let out = bring(&rec, &tile(DOC), "sat-2", Origin::Claim);
+        assert_eq!(reason_of(out), reason::HELD);
+        assert!(hand_offs(&rec).is_empty());
+        assert_eq!(slice(&reg, "sat-1"), before);
+    }
+
+    #[test]
+    fn a_locked_holder_is_moving_before_any_window_is_asked() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            MAIN_LABEL,
+            true,
+        ));
+        rec.clear();
+        let out = bring(&rec, &tile(DOC), "sat-2", Origin::Bring);
+        assert_eq!(reason_of(out), reason::MOVING);
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_push_s_hand_off_says_push() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[]);
+        started(move_item(
+            &rec,
+            &reg,
+            MAIN_LABEL,
+            &tab("a.md"),
+            "sat-1",
+            true,
+        ));
+        assert_eq!(hand_offs(&rec)[0].1["origin"], "push");
+    }
+
+    fn terminal(machine: Option<&str>, can_move_terminals: bool) -> BodyFacts {
+        BodyFacts {
+            terminal: Some(terminal_refusal::TerminalFacts {
+                machine: machine.map(str::to_owned),
+                can_move_terminals,
+            }),
+            ..facts()
+        }
+    }
+
+    fn push(rec: &Rec<'_>, key: &ItemKey, facts: &BodyFacts, from: &str, to: &str) -> MoveStart {
+        start_move(rec, rec.reg, from, key, facts, to, Origin::Push, true)
+    }
+
+    #[test]
+    fn a_terminal_on_another_machine_is_refused_with_its_text_and_nothing_changes() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        let before = slice(&reg, "sat-1");
+        rec.clear();
+        // The tab's Machine is read from its mirror row, so a tab with no live session on
+        // that Machine reads the same and is refused the same.
+        let out = push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(Some("Studio"), false),
+            "sat-1",
+            MAIN_LABEL,
+        );
+        assert_eq!(
+            out,
+            MoveStart::Refused {
+                reason: terminal_refusal::reason::OTHER_MACHINE.to_owned(),
+                text: Some(terminal_refusal::other_machine_text("Studio")),
+            }
+        );
+        assert!(hand_offs(&rec).is_empty());
+        assert_eq!(slice(&reg, "sat-1"), before);
+    }
+
+    #[test]
+    fn a_terminal_on_an_old_server_is_refused_with_the_update_text() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        let out = push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(None, false),
+            "sat-1",
+            MAIN_LABEL,
+        );
+        assert_eq!(
+            out,
+            MoveStart::Refused {
+                reason: terminal_refusal::reason::OLD_SERVER.to_owned(),
+                text: Some(terminal_refusal::OLD_SERVER_TEXT.to_owned()),
+            }
+        );
+    }
+
+    #[test]
+    fn a_clean_local_terminal_moves() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile("shell-1")]);
+        started(push(
+            &rec,
+            &tile("shell-1"),
+            &terminal(None, true),
+            "sat-1",
+            MAIN_LABEL,
+        ));
+    }
+
+    #[test]
+    fn a_terminal_tile_is_refused_into_a_satellite_until_the_refusal_is_lifted() {
+        for (key, facts) in [
+            (tile("shell-1"), terminal(None, true)),
+            // A shell tile with no mirror row is a terminal tile by its id.
+            (tile("shell-1"), facts()),
+            (tile(AGENT), facts()),
+        ] {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[]);
+            let out = push(&rec, &key, &facts, MAIN_LABEL, "sat-1");
+            assert_eq!(
+                out,
+                MoveStart::Refused {
+                    reason: terminal_refusal::reason::SATELLITE.to_owned(),
+                    text: Some(terminal_refusal::SATELLITE_TEXT.to_owned()),
+                },
+                "{key:?}"
+            );
+            let out = push(&rec, &key, &facts, MAIN_LABEL, NEW_WINDOW);
+            assert_eq!(reason_of(out), terminal_refusal::reason::SATELLITE);
+            terminal_refusal::without_satellite_refusal(|| {
+                started(push(&rec, &key, &facts, MAIN_LABEL, "sat-1"));
+            });
+        }
+    }
+
+    #[test]
+    fn a_doc_tile_moves_into_a_satellite() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[]);
+        started(push(&rec, &tile(DOC), &facts(), MAIN_LABEL, "sat-1"));
+    }
+
+    fn asked(rec: &Rec<'_>) -> Vec<(String, String, Vec<ItemKey>)> {
+        rec.events(CAN_MOVE_CHECK_EVENT)
+            .into_iter()
+            .map(|(label, payload)| {
+                let id = payload["checkId"].as_str().unwrap().to_owned();
+                let keys = serde_json::from_value(payload["keys"].clone()).unwrap();
+                (label, id, keys)
+            })
+            .collect()
+    }
+
+    /// Answers every check `rec` sent with `answer(label, key)`, except `silent`'s.
+    async fn answer_all(
+        rec: &Rec<'_>,
+        checks: &CanMoveChecks,
+        silent: &str,
+        answer: impl Fn(&str, &ItemKey) -> CanMoveResult,
+    ) {
+        tokio::task::yield_now().await;
+        for (label, id, keys) in asked(rec) {
+            if label != silent {
+                let results = keys.iter().map(|key| answer(&label, key)).collect();
+                assert!(checks.ack(&label, &id, results));
+            }
+        }
+    }
+
+    fn clean(_: &str, key: &ItemKey) -> CanMoveResult {
+        CanMoveResult::ok(key)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_check_asks_each_owner_once_and_returns_a_dirty_owner_s_answer() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[tile(AGENT)]);
+        rec.clear();
+        let items = vec![
+            (tile(DOC), facts()),
+            (tile(AGENT), facts()),
+            (tab("b.md"), facts()),
+            (tab("c.md"), facts()),
+        ];
+        let dirty_a = |_: &str, key: &ItemKey| {
+            if key.id == "a.md" {
+                CanMoveResult::refused(key, reason::DIRTY, None)
+            } else {
+                CanMoveResult::ok(key)
+            }
+        };
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            answer_all(&rec, &checks, "", dirty_a)
+        );
+        let mut owners: Vec<_> = asked(&rec).into_iter().map(|(l, _, k)| (l, k)).collect();
+        owners.sort();
+        assert_eq!(
+            owners,
+            vec![
+                (MAIN_LABEL.to_owned(), vec![tab("b.md"), tab("c.md")]),
+                ("sat-1".to_owned(), vec![tab("a.md")]),
+                ("sat-2".to_owned(), vec![tile(AGENT)]),
+            ]
+        );
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::refused(&tile(DOC), reason::DIRTY, None),
+                CanMoveResult::ok(&tile(AGENT)),
+                CanMoveResult::ok(&tab("b.md")),
+                CanMoveResult::ok(&tab("c.md")),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_owner_that_never_answers_is_no_ack_under_one_deadline_and_its_late_ack_is_dropped()
+    {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[tab("b.md")]);
+        rec.clear();
+        let items = vec![(tab("a.md"), facts()), (tab("b.md"), facts())];
+        let start = tokio::time::Instant::now();
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            answer_all(&rec, &checks, "sat-2", clean)
+        );
+        assert_eq!(
+            start.elapsed(),
+            std::time::Duration::from_millis(HAND_OFF_MS)
+        );
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::ok(&tab("a.md")),
+                CanMoveResult::refused(&tab("b.md"), reason::NO_ACK, None),
+            ]
+        );
+        let (_, late, _) = asked(&rec)
+            .into_iter()
+            .find(|(l, _, _)| l == "sat-2")
+            .unwrap();
+        assert!(!checks.ack("sat-2", &late, vec![CanMoveResult::ok(&tab("b.md"))]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_from_a_window_not_asked_is_ignored() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let items = vec![(tab("a.md"), facts())];
+        let imposter = async {
+            tokio::task::yield_now().await;
+            let (_, id, keys) = asked(&rec).remove(0);
+            let results = vec![CanMoveResult::ok(&keys[0])];
+            assert!(!checks.ack("sat-2", &id, results));
+        };
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            imposter
+        );
+        assert_eq!(
+            out,
+            vec![CanMoveResult::refused(&tab("a.md"), reason::NO_ACK, None)]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_moving_holder_and_a_kind_refusal_are_answered_before_any_window_is_asked() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            MAIN_LABEL,
+            true,
+        ));
+        rec.clear();
+        let items = vec![
+            (tile(DOC), facts()),
+            (tile("shell-1"), terminal(Some("Studio"), false)),
+        ];
+        let out = can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL).await;
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::refused(&tile(DOC), reason::MOVING, None),
+                CanMoveResult::refused(
+                    &tile("shell-1"),
+                    terminal_refusal::reason::OTHER_MACHINE,
+                    Some(terminal_refusal::other_machine_text("Studio")),
+                ),
+            ]
+        );
+        assert!(asked(&rec).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bring {
+    use super::bench::*;
+    use super::*;
+
+    fn tile(id: &str) -> ItemKey {
+        ItemKey {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team: "org:team".to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    const AGENT: &str = "agent:org:team/ada";
+    const DOC: &str = "doc:org:team/a.md";
+    const BOARD: &str = "dashboard:team:org:team/board";
+
+    /// The doc tile `DOC` shows the tab `a.md`.
+    fn facts() -> BodyFacts {
+        BodyFacts {
+            teams: Default::default(),
+            tabs: [(DOC.to_owned(), tab("a.md"))].into(),
+            terminal: None,
+        }
+    }
+
+    /// The move id of the last hand-off sent.
+    fn handed_off(rec: &Rec<'_>) -> String {
+        let sent = rec.events(HAND_OFF_EVENT);
+        let (_, payload) = sent.last().expect("a hand-off");
+        payload["moveId"].as_str().unwrap().to_owned()
+    }
+
+    /// Lets the bring start, checks the registry's lock is free while it waits, then runs `then`.
+    async fn while_waiting(reg: &WindowRegistry, then: impl FnOnce()) {
+        tokio::task::yield_now().await;
+        assert!(
+            !reg.is_locked(),
+            "the bring waits with the registry's lock free"
+        );
+        then();
+    }
+
+    #[tokio::test]
+    async fn a_dirty_ack_refuses_the_bring_and_the_source_hears_no_abort() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, f) = (tile(AGENT), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &agent, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, false, Some(reason::DIRTY)));
+            })
+        );
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::DIRTY.to_owned(),
+                text: None
+            }
+        );
+        assert!(rec.events(MOVE_ABORTED_EVENT).is_empty());
+        assert_eq!(Locked::item_owner(&reg.locked(), &agent), "sat-1");
+    }
+
+    #[tokio::test]
+    async fn a_silent_source_refuses_the_bring_no_ack() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, f) = (tile(AGENT), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &agent, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                on_timer(&rec, &reg, &MoveTimer::HandOff(id));
+            })
+        );
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::NO_ACK.to_owned(),
+                text: None
+            }
+        );
+        assert!(rec.events(MOVE_ABORTED_EVENT).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bring_from_a_satellite_moves_the_body_its_owner_shows() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let f = facts();
+        // A frame tile: a terminal tile is refused into a satellite.
+        let board = tile(BOARD);
+        satellite(&rec, "sat-1", std::slice::from_ref(&board));
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, "sat-2", &board, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed);
+        assert_eq!(Locked::item_owner(&reg.locked(), &board), "sat-2");
+    }
+
+    #[tokio::test]
+    async fn a_bring_during_a_move_in_flight_is_refused_moving() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, f) = (tile(AGENT), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        satellite(&rec, "sat-2", &[]);
+        started(start_move(
+            &rec,
+            &reg,
+            "sat-1",
+            &tile(AGENT),
+            &facts(),
+            MAIN_LABEL,
+            Origin::Push,
+            true,
+        ));
+        let end = bring_item(&rec, &reg, "sat-2", &agent, &f, true).await;
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::MOVING.to_owned(),
+                text: None
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bring_already_here_answers_at_once() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let f = facts();
+        let end = bring_item(&rec, &reg, MAIN_LABEL, &tile("tab-9"), &f, true).await;
+        assert_eq!(end, BringEnd::AlreadyHere);
+    }
+
+    #[tokio::test]
+    async fn a_bring_of_a_tab_held_tile_moves_the_key_and_names_the_tile_on_its_return() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (doc, f) = (tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &doc, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed);
+        let returned = rec.events(ITEMS_RETURNED_EVENT);
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0].1["items"][0]["id"], "a.md");
+        assert_eq!(returned[0].1["viaTile"], DOC);
+        // The satellite stays open, holding nothing.
+        assert!(rec.windows.borrow().contains("sat-1"));
+        assert!(slice(&reg, "sat-1").items.is_empty());
+    }
+
+    #[test]
+    fn a_push_returned_to_main_names_no_tile() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let (id, _) = started(start_move(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            &facts(),
+            MAIN_LABEL,
+            Origin::Push,
+            true,
+        ));
+        hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+        let returned = rec.events(ITEMS_RETURNED_EVENT);
+        assert!(returned[0].1.get("viaTile").is_none());
+    }
+
+    #[test]
+    fn the_body_owner_is_main_for_a_tile_no_satellite_holds() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        assert_eq!(body_owner_label(&reg, &tile("tab-9"), &facts()), MAIN_LABEL);
+        assert_eq!(body_owner_label(&reg, &tile(DOC), &facts()), "sat-1");
+    }
+
+    /// The facts the commands build for the doc tile `DOC` when its window shows it through the
+    /// tab `a.md`, read through `body_facts`'s own path.
+    fn read_facts(tab_sent: bool) -> BodyFacts {
+        facts_of(Vec::new(), &tile(DOC), tab_sent.then(|| tab("a.md")), None)
+    }
+
+    #[tokio::test]
+    async fn the_commands_facts_find_a_doc_tile_a_satellite_holds_by_its_tab() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        let (doc, f) = (tile(DOC), read_facts(true));
+        assert_eq!(body_owner_label(&reg, &doc, &f), "sat-1", "Go to window");
+        assert_eq!(
+            body_owner_label(&reg, &doc, &read_facts(false)),
+            MAIN_LABEL,
+            "without the tab, the holder is not found"
+        );
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &doc, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed, "Bring here");
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_up_front_check_of_a_tab_held_doc_tile_asks_the_satellite() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-2", &[]);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let items = vec![(tile(DOC), read_facts(true))];
+        can_move_bodies(&rec, &reg, &checks, &items, "sat-2").await;
+        let asked: Vec<_> = rec
+            .events(CAN_MOVE_CHECK_EVENT)
+            .into_iter()
+            .map(|(label, payload)| (label, payload["keys"][0]["id"].clone()))
+            .collect();
+        assert_eq!(asked, vec![("sat-1".to_owned(), serde_json::json!("a.md"))]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_up_front_check_waits_with_the_registry_s_lock_free() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        let items = vec![(tile(AGENT), facts())];
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            while_waiting(&reg, || {})
+        );
+        assert_eq!(out[0].reason.as_deref(), Some(reason::NO_ACK));
+    }
+}
+
+/// A tile's move never ends its terminal: the source's `terminal_detach_view` on a live session
+/// leaves the child running, the session in the layout and its whole scrollback in the snapshot a
+/// second viewer's attach reads. The host is a real one, with a real PTY child, behind a recorder
+/// of the calls that end a session or drop it from the layout; the control row ends one through
+/// the recorder, so the rows can fail.
+#[cfg(test)]
+#[cfg(unix)]
+mod terminal_survives {
+    use std::sync::{Arc, Mutex};
+
+    use codesense_pty_core::domain::{
+        ClientBootId, PtySessionId, TerminalDomain, ViewerId, ViewportId, WorkspaceKey,
+    };
+    use codesense_pty_core::emulator::TextMode;
+    use codesense_pty_core::layout::{
+        CloseMode, EntryState, OpenTab, Placement, Tags, WorkspaceDescriptor,
+    };
+    use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner, PtySpec};
+    use codesense_pty_core::TerminalHost;
+    use codesense_session_server::testing::{registration, wait_until, RecordingSink};
+    use portable_pty::{CommandBuilder, PtySize};
+
+    use crate::commands::pty_viewer::{detach_view, ViewerHost};
+
+    /// The host, and every call made through it that ends a session or drops it.
+    struct Recorder {
+        host: TerminalHost,
+        ended: Mutex<Vec<&'static str>>,
+        _runtime: tokio::runtime::Runtime,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let host = TerminalHost::new(
+                codesense_pty_core::layout::ServerIdentity::ephemeral("survives"),
+                Arc::new(RecordingSink::default()),
+                runtime.handle().clone(),
+            );
+            // The emulator in-process, as the host's own tests run it.
+            host.attach_echo_emulator();
+            Self {
+                host,
+                ended: Mutex::new(Vec::new()),
+                _runtime: runtime,
+            }
+        }
+
+        fn ended(&self) -> Vec<&'static str> {
+            self.ended.lock().unwrap().clone()
+        }
+
+        fn record(&self, call: &'static str) {
+            self.ended.lock().unwrap().push(call);
+        }
+
+        fn close_tab(&self, viewer: &ViewerId, session: &PtySessionId) {
+            self.record("terminal_close_tab");
+            TerminalDomain::close_tab(&self.host, viewer, session, CloseMode::Kill).unwrap();
+        }
+
+        fn close_workspace(&self, workspace: &WorkspaceKey) {
+            self.record("terminal_close_workspace");
+            TerminalDomain::close_workspace(&self.host, workspace).unwrap();
+        }
+
+        fn kill_session(&self, session: &PtySessionId) {
+            self.record("kill_session");
+            TerminalDomain::kill(&self.host, session).unwrap();
+        }
+
+        /// Opens `session` running `cat` in `viewer`'s `workspace`.
+        fn open(&self, viewer: &ViewerId, workspace: &str, session: &str) -> PtySessionId {
+            let id = PtySessionId::new(session);
+            let request = OpenTab {
+                cwd: None,
+                viewer: viewer.clone(),
+                workspace: WorkspaceKey::new(workspace),
+                session: id.clone(),
+                descriptor: Some(WorkspaceDescriptor {
+                    display_name: "ws".into(),
+                    kind: "cli".into(),
+                    ..WorkspaceDescriptor::default()
+                }),
+                name: None,
+                role: None,
+                tags: Tags::new(),
+                placement: Placement::Tab,
+                index: None,
+                activate: true,
+            };
+            let spawn = || {
+                let pty = self
+                    ._runtime
+                    .block_on(LocalPtyRunner.spawn(PtySpec {
+                        command: CommandBuilder::new("cat"),
+                        size: PtySize::default(),
+                    }))
+                    .map_err(String::from)?;
+                self.host.register(pty, registration(session, None, false))
+            };
+            TerminalDomain::open_tab(&self.host, request, Box::new(spawn)).unwrap();
+            id
+        }
+
+        /// Writes `chunk` to `session`'s `cat` and waits for its echo in the emulator.
+        fn chunk(&self, session: &PtySessionId, chunk: &str) {
+            TerminalDomain::write(
+                &self.host,
+                session,
+                format!("{chunk}\n").as_bytes(),
+                codesense_pty_core::domain::InputOrigin::Person,
+            )
+            .unwrap();
+            assert!(
+                wait_until(|| self.text(session).contains(chunk)),
+                "{chunk} never reached the emulator"
+            );
+        }
+
+        fn text(&self, session: &PtySessionId) -> String {
+            TerminalDomain::read_terminal_text(&self.host, session, u32::MAX, TextMode::Normal)
+                .unwrap()
+                .text
+        }
+
+        /// What a viewer attaching now is built from.
+        fn snapshot(&self, session: &PtySessionId) -> String {
+            TerminalDomain::subscribe(&self.host, session, &ViewportId::new("vp-b"))
+                .unwrap()
+                .snapshot
+                .vt
+        }
+
+        /// Whether the layout lists `session` live, as `viewer` sees it.
+        fn listed_live(&self, viewer: &ViewerId, session: &PtySessionId) -> bool {
+            TerminalDomain::layout_snapshot(&self.host, viewer, &ClientBootId::new("boot"))
+                .unwrap()
+                .workspaces
+                .values()
+                .flat_map(|ws| ws.tabs.iter())
+                .any(|t| t.session == *session && t.state == EntryState::Live)
+        }
+
+        fn alive(&self, session: &PtySessionId) -> bool {
+            TerminalDomain::has_session(&self.host, session).unwrap()
+        }
+    }
+
+    impl ViewerHost for Recorder {
+        fn forgets_viewers(&self) -> bool {
+            true
+        }
+
+        fn forget_viewer(&self, viewer: &ViewerId) -> Result<(), String> {
+            ViewerHost::forget_viewer(&self.host, viewer)
+        }
+
+        fn forget_viewers_but(&self, keep: &[ViewerId], prefix: &str) -> Result<(), String> {
+            ViewerHost::forget_viewers_but(&self.host, keep, prefix)
+        }
+
+        fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String> {
+            ViewerHost::forget_view(&self.host, viewer, session)
+        }
+    }
+
+    #[test]
+    fn a_detached_view_leaves_the_session_running_listed_and_whole() {
+        let host = Recorder::new();
+        let (a, b) = (ViewerId::new("satellite-a"), ViewerId::new("main-b"));
+        let session = host.open(&a, "ws", "tab-7");
+        for chunk in ["one", "two", "three"] {
+            host.chunk(&session, chunk);
+        }
+
+        detach_view(&host, &a, &session).unwrap();
+        for chunk in ["four", "five"] {
+            host.chunk(&session, chunk);
+        }
+
+        assert!(host.alive(&session), "the child still runs");
+        assert!(host.listed_live(&b, &session), "the layout still lists it");
+        let replay = host.snapshot(&session);
+        for chunk in ["one", "two", "three", "four", "five"] {
+            assert!(replay.contains(chunk), "{chunk} is missing from the replay");
+        }
+        assert_eq!(host.ended(), Vec::<&str>::new());
+    }
+
+    /// Ends a session through each recorded call in turn.
+    #[test]
+    fn control_each_ending_call_is_recorded_and_ends_its_session() {
+        type End = fn(&Recorder, &ViewerId, &PtySessionId);
+        let ends: [(&str, End); 3] = [
+            ("terminal_close_tab", |h, v, s| h.close_tab(v, s)),
+            ("terminal_close_workspace", |h, _, _| {
+                h.close_workspace(&WorkspaceKey::new("ws-2"))
+            }),
+            ("kill_session", |h, _, s| h.kill_session(s)),
+        ];
+        for (call, end) in ends {
+            let host = Recorder::new();
+            let a = ViewerId::new("satellite-a");
+            let kept = host.open(&a, "ws", "tab-7");
+            let ended = host.open(&a, "ws-2", "tab-8");
+
+            end(&host, &a, &ended);
+
+            assert_eq!(host.ended(), vec![call]);
+            assert!(wait_until(|| !host.alive(&ended)), "{call} ends the child");
+            assert!(!host.listed_live(&a, &ended), "{call}");
+            assert!(host.alive(&kept), "{call} ends only its own");
+        }
     }
 }

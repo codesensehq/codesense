@@ -2,8 +2,8 @@
 /**
  * + New tab on a tile's bar, with the tiles flag on: a button named "New tab" that says it opens a
  * dialog and whether it is open. Enter, Space or a click opens the menu anchored to it, listing
- * exactly Agent…, Terminal, File… (Markdown or HTML), Dashboard…, Story page…, Note and Inbox with
- * the footer "Joins this tile as a tab", and no Diff row. A pick focuses the tile and lands there
+ * exactly Agent…, Terminal, File… (Markdown or HTML), Note and Inbox with the footer "Joins this
+ * tile as a tab", and no Diff, Dashboard or Story page row. A pick focuses the tile and lands there
  * as its front, focused tab; Esc closes the menu and hands focus back to +. ⌥⇧⌘N opens the same
  * menu on the focused tile. The window's own cell tabs drive the bar (`useCellTabs`); only the
  * opens are spied.
@@ -116,15 +116,7 @@ describe("+ New tab on a tile's bar", () => {
   it("lists exactly the kinds a tile takes, in order, with the footer and no Diff row", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    expect(rowNames()).toEqual([
-      "Agent…",
-      "Terminal",
-      "File…",
-      "Dashboard…",
-      "Story page…",
-      "Note",
-      "Inbox",
-    ]);
+    expect(rowNames()).toEqual(["Agent…", "Terminal", "File…", "Note", "Inbox"]);
     expect(within(menu()).queryByText(/diff/i)).toBeNull();
     expect(row("File…")).toHaveTextContent("Markdown or HTML");
     expect(menu()).toHaveTextContent("Joins this tile as a tab");
@@ -138,16 +130,11 @@ describe("+ New tab on a tile's bar", () => {
     expect(row("Note")).not.toHaveAttribute("aria-keyshortcuts");
   });
 
-  it("draws Dashboard… and Story page… disabled, saying why", async () => {
+  it("has no Dashboard… or Story page… row until a tile can open them", async () => {
     render(<Tile />);
     await userEvent.click(plus());
-    for (const label of ["Dashboard…", "Story page…"]) {
-      expect(row(label)).toHaveAttribute("aria-disabled", "true");
-      expect(row(label)).toHaveAttribute("title", "Not available in a tile yet");
-    }
-    await userEvent.click(row("Dashboard…"));
-    expect(opens.key).not.toHaveBeenCalled();
-    expect(menu()).toBeInTheDocument();
+    expect(within(menu()).queryByText(/dashboard/i)).toBeNull();
+    expect(within(menu()).queryByText(/story page/i)).toBeNull();
   });
 
   it("opens on Enter and on Space", async () => {

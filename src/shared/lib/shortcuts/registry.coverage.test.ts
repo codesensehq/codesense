@@ -86,7 +86,16 @@ describe("SHORTCUT_ACTIONS", () => {
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(92);
+    // Named groups: + 9 (viewer.switch-group-1..9 — ⌃⌘1…9, tiles on, main window only).
+    expect(SHORTCUT_ACTIONS).toHaveLength(101);
+  });
+
+  it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.jump-root-workspace");
+    expect(action?.label).toBe("Jump to Root Workspace");
+    expect(action?.defaultKeystroke).toBe("CmdOrCtrl+0");
+    expect(action?.available).toBeUndefined();
+    expect(SHORTCUT_ACTIONS.some((a) => a.defaultKeystroke === "Ctrl+CmdOrCtrl+0")).toBe(false);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
@@ -246,19 +255,21 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(findConflict("CmdOrCtrl+Shift+\\", {}, "viewer.toggle-console")).toBeNull();
   });
 
-  it("includes the SW-EW-28 viewer.toggle-story-hud action (CmdOrCtrl+Shift+H, workspace-scoped, no conflict)", () => {
-    const hud = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud");
-    expect(hud).toBeDefined();
-    expect(hud?.defaultKeystroke).toBe("CmdOrCtrl+Shift+H");
-    expect(hud?.scope).toBe("workspace");
+  it("includes Toggle Story in Chat (CmdOrCtrl+Shift+H, workspace-scoped, View menu, no conflict)", () => {
+    const pin = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud");
+    expect(pin?.label).toBe("Toggle Story in Chat");
+    expect(pin?.menuPath).toEqual(["View", "Toggle Story in Chat"]);
+    expect(pin?.defaultKeystroke).toBe("CmdOrCtrl+Shift+H");
+    expect(pin?.scope).toBe("workspace");
     expect(findConflict("CmdOrCtrl+Shift+H", {}, "viewer.toggle-story-hud")).toBeNull();
   });
 
-  it("includes the SW-EW-28 viewer.toggle-story-hud-size action (CmdOrCtrl+Shift+U, workspace-scoped, no conflict)", () => {
-    const size = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size");
-    expect(size).toBeDefined();
-    expect(size?.defaultKeystroke).toBe("CmdOrCtrl+Shift+U");
-    expect(size?.scope).toBe("workspace");
+  it("includes Open Story in Viewer (CmdOrCtrl+Shift+U, workspace-scoped, View menu, no conflict)", () => {
+    const viewer = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.toggle-story-hud-size");
+    expect(viewer?.label).toBe("Open Story in Viewer");
+    expect(viewer?.menuPath).toEqual(["View", "Open Story in Viewer"]);
+    expect(viewer?.defaultKeystroke).toBe("CmdOrCtrl+Shift+U");
+    expect(viewer?.scope).toBe("workspace");
     expect(findConflict("CmdOrCtrl+Shift+U", {}, "viewer.toggle-story-hud-size")).toBeNull();
   });
 

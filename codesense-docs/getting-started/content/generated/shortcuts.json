@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-11-30T21:01:49.623Z",
+  "generatedAt": "2026-12-02T06:25:19.036Z",
   "source": "arc-n-reference/shortcuts.manifest.json",
-  "totalCount": 82,
+  "totalCount": 91,
   "groups": [
     {
       "slug": "global",
@@ -199,17 +199,17 @@
       "shortcuts": [
         {
           "id": "viewer.toggle-story-hud",
-          "label": "Toggle Story HUD",
+          "label": "Toggle Story in Chat",
           "mac": "⌘⇧H",
           "winLinux": "Ctrl+Shift+H",
-          "menu": "Tile options (or View options) → Story summary (Epic summary on an epic)"
+          "menu": "Story pin in an agent tab's chat (on a shell tab: Open story in viewer in its caption)"
         },
         {
           "id": "viewer.toggle-story-hud-size",
-          "label": "Expand / Collapse Story HUD",
+          "label": "Open Story in Viewer",
           "mac": "⌘⇧U",
           "winLinux": "Ctrl+Shift+U",
-          "menu": "(not in menu)"
+          "menu": "Open story in viewer in a shell tab's caption"
         },
         {
           "id": "viewer.toggle-source-diff",
@@ -440,6 +440,60 @@
           "label": "Jump to Workspace 9",
           "mac": "⌘9",
           "winLinux": "Ctrl+9",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-1",
+          "label": "Switch to Group 1",
+          "mac": "⌃⌘1",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-2",
+          "label": "Switch to Group 2",
+          "mac": "⌃⌘2",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-3",
+          "label": "Switch to Group 3",
+          "mac": "⌃⌘3",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-4",
+          "label": "Switch to Group 4",
+          "mac": "⌃⌘4",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-5",
+          "label": "Switch to Group 5",
+          "mac": "⌃⌘5",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-6",
+          "label": "Switch to Group 6",
+          "mac": "⌃⌘6",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-7",
+          "label": "Switch to Group 7",
+          "mac": "⌃⌘7",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-8",
+          "label": "Switch to Group 8",
+          "mac": "⌃⌘8",
+          "menu": "(not in menu)"
+        },
+        {
+          "id": "viewer.switch-group-9",
+          "label": "Switch to Group 9",
+          "mac": "⌃⌘9",
           "menu": "(not in menu)"
         },
         {

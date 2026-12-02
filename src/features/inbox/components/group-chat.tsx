@@ -17,6 +17,7 @@ import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-
 import { useChatHumanView } from "@/features/workspace-chat/hooks/use-chat-human-view";
 import { useRoomGifTeam } from "@/features/workspace-chat/hooks/use-room-gif-team";
 import type { GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
+import { GIF_OTHER_TEAM } from "@/features/workspace-chat/lib/use-gif-compose";
 import { useInboxSessions } from "../hooks/use-inbox-sessions";
 import { roomName } from "../lib/room-label";
 import { initials, middleTruncate, participant, sameTeam } from "../model";
@@ -28,18 +29,18 @@ import {
   type InboxDraft,
   type InboxView,
 } from "./inbox-view-context";
+import { countLabel } from "../lib/count-label";
 import { Ico, navRow } from "./primitives";
 import "@/features/workspace-chat/workspace-chat.css";
 
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
 /** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
-const GIF_OTHER_TEAM_ERROR = "This GIF was picked for another team. Pick it again.";
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
 }
 export const groupUnread = (room: GroupRoom) => Math.max(0, ...room.sessions.map((s) => s.unread));
-export const countLabel = (n: number) => (n > 99 ? "99+" : n);
+export { countLabel };
 
 /** How the group chat names a message's sender; only a remote session carries a machine tag. */
 export function chatIdentity(
@@ -260,7 +261,7 @@ export function GroupChatPane({
   useEffect(() => {
     if (draftMedia && gifTeam && !sameTeam(gifTeam, draftMedia.team)) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
     }
   }, [draftMedia, gifTeam, setDraftMedia]);
   const allSessions = useInboxSessions();
@@ -274,6 +275,15 @@ export function GroupChatPane({
     chat,
   );
   const sendDraft = async (text: string, media?: HumanMedia) => {
+    if (!media) {
+      // Text shows in the log at once, pending, and goes behind the box, so the next message
+      // can be written while this one lands. A failure stays on its row with its text.
+      setStageError(null);
+      drafts.delete(draftKey);
+      drafts.announce(draftKey);
+      actions.submit(text);
+      return;
+    }
     if (drafts.inFlight.has(draftKey)) return;
     const sent: InboxDraft = {
       ...(drafts.get(draftKey) ?? { to: null, inReplyTo: null }),
@@ -281,8 +291,8 @@ export function GroupChatPane({
     };
     if (media && !(gifTeam && sent.media && sameTeam(gifTeam, sent.media.team))) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
-      throw new Error(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
+      throw new Error(GIF_OTHER_TEAM);
     }
     setStageError(null);
     drafts.inFlight.set(draftKey, sent);
@@ -371,6 +381,10 @@ export function GroupChatPane({
                   : undefined
             }
             identify={(from, fromName) => chatIdentity(view, from, fromName)}
+            pending={actions.pending}
+            pendingName={user?.display_name || "you"}
+            onRetry={actions.retry}
+            onDismiss={actions.dismiss}
           />
         </div>
         {chat.archived ? (

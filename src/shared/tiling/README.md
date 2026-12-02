@@ -103,8 +103,10 @@ data by id: its session row, its team (`useTabTeamOf`), that team's faces
 (`useTeamFaces(team)`), its handle's look and its handle's inbox counts. Each
 returns primitives or a shallow-compared row. So another tile's agent, another
 team's packs or looks commits nothing in that tile. A switch of the active team
-commits nothing in the chrome or tab bar. StoryHud and SourceDiffOverlay may
-commit once, through `useScopeActive`, when the tile's own team is left or entered.
+commits nothing in the chrome or tab bar. SourceDiffOverlay may
+commit once, through `useScopeActive`, when the tile's own team is left or entered. So may
+an agent chat's story: `StoryPin` and `StorySheet` hold their file's changes, and the chat
+overlay its story keys, through `useOwnsScope`.
 The CLI workspace's render seam test checks this. Its `FrameProbe.descendants` hook
 wraps each tile frame's whole tree in a `Profiler` and records every commit under
 it as `tile:<id>`. A row that changes one tile then asserts that no other tile

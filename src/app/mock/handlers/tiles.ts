@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
+import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
@@ -7,8 +8,10 @@ import {
   serializeMosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
-import { setTileOwners } from "@/shared/tiling/tile-owners";
 import refusals from "@/shared/tiling/verb-refusals.json";
+import { canonicalItemKey, itemKeyForTile } from "@/shared/windows/item-key";
+import { applyOwnerMap } from "@/shared/windows/owner-map";
+import { tabItemOfTile } from "@/shared/windows/tile-tab-item";
 import type { GroupFileRef } from "@/tauri/commands";
 
 import type { MockEventBus } from "../mock-events";
@@ -55,6 +58,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     tiles_enabled: () => on,
     // The mock renderer is never over the watchdog's memory ceiling.
     renderer_memory_pressure_state: () => false,
+    group_reveal: () => null,
     group_read: (args) => heads.get(viewKeyOf(args.org, args.file)) ?? null,
     group_commit: (args) => {
       const key = viewKeyOf(args.org, args.file);
@@ -72,6 +76,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     window_pins_read: () => pins,
     window_pins_write: (args) => {
       if (!on) return { refused: "flag-off" };
+      if ((args.keys as string[]).length > WINDOW_PINS_MAX) return { refused: "full" };
       pins = (args.keys as string[]).slice();
       return { ok: true };
     },
@@ -102,7 +107,10 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
       return heads.get(viewKeyOf(org, file))?.rev ?? 0;
     };
-    // Window numbers by label, read through `window_get_slice`; `main` is window 1.
+    // Window numbers by label, read through `window_get_slice`; `main` is window 1. `bodies` is
+    // the registry's owner map: the canonical key of a tile's body holder → the window holding it.
+    // A frame tile (a dashboard, file or story page) is held by its `tab` item, as the owner gate
+    // reads it (`bodyHolder`).
     const numbers = new Map([["main", 1]]);
     const bodies: Record<string, string> = {};
     handlers.window_get_slice = (args) => ({
@@ -112,13 +120,14 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       layoutRef: null,
       items: [],
       pending: false,
-      owners: {},
+      owners: { ...bodies },
       number: numbers.get(String(args.label)) ?? null,
     });
     const liveIn = (tileKey: string, label: string, number: number) => {
       numbers.set(label, number);
-      bodies[tileKey] = label;
-      setTileOwners({ ...bodies });
+      const key = itemKeyForTile(tileKey, new Map()) ?? tabItemOfTile(tileKey);
+      if (key) bodies[canonicalItemKey(key)] = label;
+      applyOwnerMap({ ...bodies });
     };
     // Each window's `layoutRef`, as the registry holds it. `group_show` reads it as Rust's
     // `shown_in::show` does: refused, naming the window, while another window shows the file.

@@ -23,7 +23,7 @@ export function feedTileFocus(teamKey: string): () => void {
 
 /** The cell of the tile holding `el`, or null outside the host's tiles. */
 function cellOf(el: Element): string | null {
-  if (!el.closest("[data-tile-host-mount]")) return null;
+  if (!el.closest("[data-tile-host-mount], [data-tile-body-layer]")) return null;
   const frame = el.closest<HTMLElement>("[data-tile-frame]");
   if (frame) return frame.dataset.tileFrame ?? null;
   return el.closest<HTMLElement>("[data-tile-body]")?.dataset.tileBody ?? null;

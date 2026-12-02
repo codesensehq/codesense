@@ -47,6 +47,11 @@ vi.mock("./workspace-terminal-panels", () => ({
   ),
   TerminalTabBody: ({ tabId }: { tabId: string }) => <div data-terminal-of={tabId} />,
 }));
+vi.mock("./workspace-tile-tab-bar", () => ({
+  WorkspaceTileTabBar: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-workspace-bar-of={workspaceId} />
+  ),
+}));
 vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => {},
@@ -110,13 +115,13 @@ afterEach(() => {
 });
 
 describe("the terminal section with tiles on", () => {
-  it("mounts a host tree of the CLI workspaces and no WorkspaceTerminalPanels", async () => {
+  it("mounts a host tree of the active workspace, not one tile per open workspace, and no WorkspaceTerminalPanels", async () => {
     mount();
     await flush();
     expect(screen.queryByTestId("panels")).toBeNull();
     const cli = screen.getByTestId("global-cli");
     expect(cli.contains(host())).toBe(true);
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
     expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
   });
 
@@ -157,7 +162,7 @@ describe("the terminal section with tiles on", () => {
 });
 
 describe("the terminal section while it is hidden", () => {
-  it("mounts no host and no WorkspaceTerminalPanels: the host is over the content area", async () => {
+  it("mounts no host and no WorkspaceTerminalPanels", async () => {
     mount(false);
     await flush();
     expect(host()).toBeNull();
@@ -177,7 +182,7 @@ describe("the terminal section while the flag is read", () => {
     await act(async () => flag.settle(true));
     await flush();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
   });
 });
 

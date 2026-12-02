@@ -123,7 +123,12 @@ function acker(outcome: AckOutcome = "committed") {
   });
 }
 
-const request = (key: ItemKey, moveId = "mv-1") => ({ key, moveId, budgetMs: 200 });
+const request = (key: ItemKey, moveId = "mv-1") => ({
+  key,
+  moveId,
+  budgetMs: 200,
+  origin: "push" as const,
+});
 
 // The team's content root is known before the item mounts, so its frame mounts at once.
 beforeAll(() => teamContentRoot(TEAM));

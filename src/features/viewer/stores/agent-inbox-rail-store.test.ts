@@ -12,6 +12,7 @@ import {
   markOpenedAsAgent,
   openAgentInboxRail,
   showAgentChat,
+  showAgentCli,
   useAgentInboxRailStore,
 } from "./agent-inbox-rail-store";
 
@@ -338,6 +339,24 @@ describe("a CLI started by hand", () => {
     closeAgentInboxRail(HAND);
     expect(entry()).toEqual({ composeRequest: 0, shown: false });
     expect(useAgentInboxRailStore.getState().pending[HAND]).toBeUndefined();
+  });
+
+  it("choosing the CLI it already shows before Ready hands the keyboard to its terminal", async () => {
+    hooked("claude", "working");
+    // No chat is mounted yet: the tab's split is all there is.
+    const split = document.createElement("div");
+    split.className = "ibx-split";
+    split.setAttribute("data-session-id", HAND);
+    split.innerHTML = '<div class="xterm"><textarea data-testid="term"></textarea></div>';
+    const other = document.createElement("button");
+    document.body.append(split, other);
+    other.focus();
+    showAgentCli(HAND, "focus");
+    expect(entry()).toEqual({ composeRequest: 0, shown: false });
+    await new Promise((resolve) => requestAnimationFrame(resolve));
+    expect(document.activeElement).toBe(split.querySelector("textarea"));
+    split.remove();
+    other.remove();
   });
 
   it("a plain shell gets nothing, and closing it records nothing", () => {

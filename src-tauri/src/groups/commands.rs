@@ -129,8 +129,8 @@ pub enum PinsReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PinsRefusal {
-    /// The window already holds three pins.
-    Fourth,
+    /// The window already holds [`PINS_MAX`](super::store::PINS_MAX) pins.
+    Full,
     /// The tiles flag is off.
     FlagOff,
     /// No org is active, so there is no group folder to hold them.
@@ -175,7 +175,7 @@ pub fn write_pins(
             refused: PinsRefusal::FlagOff,
         }),
         Err(StoreError::PinsFull) => Ok(PinsReply::Refused {
-            refused: PinsRefusal::Fourth,
+            refused: PinsRefusal::Full,
         }),
         Err(error) => Err(error.to_string()),
     }
@@ -295,6 +295,37 @@ pub async fn window_pins_write(
     await_blocking("window_pins_write", move || {
         let store = active_store(&app, tiles)?;
         write_pins(tiles, store.as_ref(), &label, keys)
+    })
+    .await
+}
+
+/// Where the group file `id` is, for Open file on a group row that can't be read: the existing
+/// file the id names, checked by the store. Refused with tiles off.
+pub fn reveal_target(
+    tiles: bool,
+    store: &GroupStore,
+    id: &str,
+) -> Result<std::path::PathBuf, String> {
+    if !tiles {
+        return Err("tiles are off".into());
+    }
+    store.file_to_reveal(id).map_err(|e| e.to_string())
+}
+
+/// Selects the group file `id` of the context repo `org` in the file manager. Never opens it and
+/// never writes it.
+#[tauri::command]
+pub async fn group_reveal(
+    app: tauri::AppHandle,
+    flag: tauri::State<'_, crate::flags::TilesFlag>,
+    org: String,
+    id: String,
+) -> Result<(), String> {
+    let tiles = flag.is_on();
+    await_blocking("group_reveal", move || {
+        let path = reveal_target(tiles, &store_for(&app, tiles, &org)?, &id)?;
+        crate::shared::opener::open(crate::shared::opener::Open::Reveal(&path))
+            .map_err(|e| format!("failed to open the file manager: {e}"))
     })
     .await
 }

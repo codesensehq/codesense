@@ -31,7 +31,12 @@ vi.mock("@/shared/stores/layout-store-client", async (actual) => ({
   saveLayout: client.saveLayout,
 }));
 
-import { selectForegroundTileRoot, useViewerStore, type Workspace } from "./viewer-store";
+import {
+  createTerminalTab,
+  selectForegroundTileRoot,
+  useViewerStore,
+  type Workspace,
+} from "./viewer-store";
 
 installTerminalLayoutHarness();
 
@@ -92,10 +97,10 @@ describe("a foreground gesture saves the tiles its tree holds", () => {
     expect(storedLeaves()).toEqual(["w1", "w2", DOC, "t"]);
   });
 
-  it("a preset with no tiles is today's: the tree goes and is derived again", () => {
+  it("a preset with no tiles keeps the workspaces the tree draws, in its arrangement", () => {
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
     s().setForegroundPreset(TEAM, "rows");
-    expect(s().foregroundLayout[TEAM]?.root).toBeNull();
+    expect(storedLeaves()).toEqual(["w1", "w2"]);
     expect(savedLeaves()).toEqual(["w1", "w2"]);
   });
 
@@ -131,9 +136,9 @@ describe("the tree the tile host draws", () => {
     expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1", "w2", DOC, "t"]);
   });
 
-  it("is the preset's arrangement of the workspaces when no tree is stored", () => {
+  it("is the active workspace alone when no tree is stored, never one tile per open workspace", () => {
     seed(null);
-    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1", "w2"]);
+    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1"]);
   });
 
   it("keeps its identity while nothing it reads changes", () => {
@@ -141,5 +146,47 @@ describe("the tree the tile host draws", () => {
     const first = selectForegroundTileRoot(s(), TEAM);
     useViewerStore.setState({ cliExpanded: !s().cliExpanded });
     expect(selectForegroundTileRoot(s(), TEAM)).toBe(first);
+  });
+});
+
+describe("making a tile's workspace active keeps every tile on screen", () => {
+  const drawn = () => leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM));
+  /** The tree places w1; w2 is drawn beside it only because it is active. */
+  function seedBeside() {
+    seed(leaf("w1"));
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [ws("w1"), ws("w2"), ws("w4")] },
+      activeWorkspace: { [TEAM]: "w2" },
+    });
+    seedTerminalTabs(TEAM, "w1", ["a", "a2"]);
+    client.saveLayout.mockClear();
+    expect(drawn()).toEqual(["w1", "w2"]);
+  }
+
+  it("a press in the other tile stores the tree it draws, so neither tile goes", () => {
+    seedBeside();
+    s().switchWorkspace(TEAM, "w1");
+    expect(drawn()).toEqual(["w1", "w2"]);
+    expect(storedLeaves()).toEqual(["w1", "w2"]);
+    expect(savedLeaves()).toEqual(["w1", "w2"]);
+  });
+
+  it("a tab picked, opened or closed in the other tile leaves the tiles as they were", async () => {
+    seedBeside();
+    s().switchWorkspace(TEAM, "w1");
+    s().setActiveTerminalTab(TEAM, "a2", "w1");
+    expect(drawn()).toEqual(["w1", "w2"]);
+    await s().addTerminalTab(TEAM, createTerminalTab(), "w1");
+    expect(drawn()).toEqual(["w1", "w2"]);
+    s().hideTerminalTab(TEAM, "a", "w1");
+    expect(drawn()).toEqual(["w1", "w2"]);
+  });
+
+  it("saves nothing when the tree already places every tile it draws", () => {
+    seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
+    s().switchWorkspace(TEAM, "w2");
+    s().switchWorkspace(TEAM, "w1");
+    expect(storedLeaves()).toEqual(["w1", "w2"]);
+    expect(client.saveLayout).not.toHaveBeenCalled();
   });
 });

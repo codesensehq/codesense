@@ -281,6 +281,10 @@ pub struct Attachment {
     /// its first view on the sending machine. Missing reads as false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub onload_sent: bool,
+    /// The person sent it from the built-in Inbox pane, so an agent that reads its message
+    /// is shown the picture. Missing reads as false. Kept out of what an agent reads.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inbox_pane: bool,
 }
 impl Attachment {
     pub fn remote(url: &str, alt: &str, config: &Config, own: bool) -> Result<Self, Failure> {
@@ -327,6 +331,7 @@ impl Attachment {
             provider: None,
             provider_id: None,
             onload_sent: false,
+            inbox_pane: false,
         }
     }
     /// `self` with `input`'s provider claim, once [`MediaInput::validate`] has passed it.

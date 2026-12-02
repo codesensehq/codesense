@@ -116,7 +116,7 @@
     {
       "id": "workspaces-workspace-and-tab-lifecycle",
       "title": "Terminal tab control",
-      "tools": ["send_to_session", "open_terminal_tab", "run_in_terminal_tab", "read_terminal_tab"],
+      "tools": ["send_to_session", "open_terminal_tab", "run_in_terminal_tab", "read_terminal_tab", "permission_ask_read", "permission_answer"],
       "docs": "arc-c-workspaces-and-worktrees/workspace-and-tab-lifecycle.html",
       "searchTerms": ["terminal", "tab", "control"],
       "calls": [{"tool": "read_terminal_tab", "arguments": {"handle": "tab-handle"}}]

@@ -69,12 +69,12 @@ describe("NEXT_WINDOW_ACTION", () => {
   });
 
   it("in a satellite focuses the window after it and reports done", async () => {
-    expect(NEXT_WINDOW_ACTION.satellite?.({ label: "pane-z" })).toBe("done");
+    expect(NEXT_WINDOW_ACTION.satellite?.({ label: "pane-z", kind: "tab" })).toBe("done");
     await vi.waitFor(() => expect(state.focused).toEqual(["pane-a"]));
   });
 
   it("in the last satellite wraps to main", async () => {
-    expect(NEXT_WINDOW_ACTION.satellite?.({ label: "pane-a" })).toBe("done");
+    expect(NEXT_WINDOW_ACTION.satellite?.({ label: "pane-a", kind: "tab" })).toBe("done");
     await vi.waitFor(() => expect(state.focused).toEqual(["main"]));
   });
 

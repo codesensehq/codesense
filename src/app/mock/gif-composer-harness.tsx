@@ -4,10 +4,12 @@
  * GIF picker on a recording fake adapter, in one of two hosts at a size the page picks:
  *
  * - `host=inbox` (default): the chat overlay's box (`.ibx-ov`);
- * - `host=tile`: the real tile host, the chat a tile with its tab bar beside a neighbour tile.
+ * - `host=tile`: the real tile host, the chat a tile with its tab bar beside a neighbour tile;
+ * - `host=dm`: an agent's 1:1 chat in the overlay's box (its messages, one a lone emoji, and the
+ *   quick composer), the composer one row as the overlay draws it on a small or short pane.
  *
  * `w` × `h` is the chat's own size (its `.wc`, which the composer measures): the host grows by
- * its chrome (the room's head, the tab bar) around it.
+ * its chrome (the room's head, the tab bar) around it. In `host=dm` it is the overlay's size.
  *
  * Other params: `theme=light|dark`, `consent=1` (the provider already allowed), `fail=1` (sends
  * are refused, see `handlers/gif-composer.ts`). The size bar above the host changes the size;
@@ -25,8 +27,12 @@ import {
 import { useTheme } from "next-themes";
 
 import { TooltipProvider } from "@/components/ui/tooltip";
+import type { ConversationMessage } from "@/features/inbox/api";
+import { Composer } from "@/features/inbox/components/composer";
 import { GroupChatPane } from "@/features/inbox/components/group-chat";
 import { InboxViewProvider, type InboxView } from "@/features/inbox/components/inbox-view-context";
+import { Bubble } from "@/features/inbox/components/threads-lens";
+import { overlayLayout } from "@/features/inbox/lib/overlay-layout";
 import { HUMAN, buildDirectory, roleSummaries } from "@/features/inbox/model";
 import type { GifAdapter } from "@/features/workspace-chat/lib/gif-act";
 import type { TileTab } from "@/features/viewer/components/tile-tab-bar";
@@ -192,6 +198,61 @@ function InboxHost({ w, h }: { w: number; h: number }) {
   );
 }
 
+const AGENT = "builder";
+const AT = Date.UTC(2026, 10, 29, 9, 0);
+const dm = (id: number, from: string, text: string): ConversationMessage => ({
+  id,
+  team: TEAM,
+  from,
+  fromName: from === HUMAN ? "You" : "Builder",
+  to: from === HUMAN ? AGENT : HUMAN,
+  toName: null,
+  toRole: null,
+  text,
+  contentType: "markdown",
+  createdAtMs: AT + id * 6 * 60_000,
+  archivedAtMs: null,
+  inReplyTo: null,
+  via: null,
+  replyTo: null,
+  summary: null,
+  unread: false,
+  delivery: null,
+  kind: "update",
+});
+const DM_MESSAGES = [
+  dm(1, AGENT, "The picker is in the composer now. Want to try it?"),
+  dm(2, HUMAN, "🎉"),
+];
+const dmView: InboxView = { ...view, messages: DM_MESSAGES, fallbackTeam: TEAM };
+
+/** The overlay's 1:1 chat at `w` × `h`: its messages, then the quick composer (`Conversation`'s
+ *  markup, with the fake adapter). */
+function DirectHost({ w, h }: { w: number; h: number }) {
+  const layout = overlayLayout(w, h);
+  return (
+    <InboxViewProvider value={dmView}>
+      <div className="ibx ibx-ov" data-testid="gif-host" style={{ width: w, height: h }}>
+        <div className="ibx-body ibx-ov-chat">
+          <div className="ibx-scrollwrap">
+            <div className="ibx-msgs" data-testid="ibx-msgs">
+              {DM_MESSAGES.map((m) => (
+                <Bubble key={m.id} m={m} plain roving />
+              ))}
+            </div>
+          </div>
+          <Composer
+            defaultTo={AGENT}
+            quick
+            compact={layout.width === "XS" || layout.height === "short"}
+            gifAdapter={adapterFactory}
+          />
+        </div>
+      </div>
+    </InboxViewProvider>
+  );
+}
+
 const TREE = parseMosaicNode({
   kind: "split",
   axis: "row",
@@ -256,7 +317,7 @@ export function GifComposerHarness() {
     if (themeParam === "light" || themeParam === "dark") setTheme(themeParam);
   }, [themeParam, setTheme]);
   const { w, h } = useSyncExternalStore(subscribeSize, () => size);
-  const [host] = useState(params.get("host") === "tile" ? "tile" : "inbox");
+  const [host] = useState(params.get("host") ?? "inbox");
   return (
     <TooltipProvider delayDuration={200}>
       <InboxViewProvider value={view}>
@@ -274,7 +335,13 @@ export function GifComposerHarness() {
               </button>
             ))}
           </div>
-          {host === "tile" ? <TileHostBox w={w} h={h} /> : <InboxHost w={w} h={h} />}
+          {host === "tile" ? (
+            <TileHostBox w={w} h={h} />
+          ) : host === "dm" ? (
+            <DirectHost w={w} h={h} />
+          ) : (
+            <InboxHost w={w} h={h} />
+          )}
         </main>
       </InboxViewProvider>
     </TooltipProvider>

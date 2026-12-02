@@ -9,8 +9,9 @@ import { leaf, split, type SavedNode } from "./fixtures/tile-host";
  * The window's regions in the app itself, with tiles on (`?tiles=on`): the title bar is the
  * banner, the team nav a named navigation, the tiles the window's main, named for what they show,
  * the CLI workspace that holds them a named group, and the pinned edge (the window's default pins,
- * Inbox and Notes) a named complementary region. F6 visits the regions that show, in order, the
- * pinned edge after the tiles, wrapping at the end, and ⇧F6 goes back; a story workspace's header
+ * Inbox and Notes) a named complementary region, and the open-work strip a named navigation. F6
+ * visits the regions that show, in order, the pinned edge after the tiles and the strip after
+ * the pinned edge, wrapping at the end, and ⇧F6 goes back; a story workspace's header
  * is the stop after the nav and before the tiles. Another writer's change to the layout never
  * moves focus. Two tiles pass axe.
  */
@@ -49,8 +50,10 @@ const focusedRegion = (page: Page) =>
     const active = document.activeElement;
     if (!active || active === document.body) return "none";
     if (active.closest('[role="complementary"][aria-label="Pinned"]')) return "pinned";
+    if (active.closest('nav[aria-label="Open work"]')) return "strip";
     if (active.closest('[role="toolbar"][aria-label="Workspace header"]')) return "header";
-    if (active.closest('[role="main"]')) return "main";
+    // The tile bodies are drawn in the main row's layer, counted with the tiles.
+    if (active.closest('[role="main"], [data-tile-body-layer]')) return "main";
     if (active.closest('[role="group"][aria-label="CLI workspace"]')) return "cli";
     if (active.closest('[role="navigation"][aria-label="Team"]')) return "navigation";
     if (active.closest('[role="banner"]')) return "banner";
@@ -81,12 +84,12 @@ async function openTwoTiles(page: Page) {
   await writeLayout(page, TEAM_KEY, split("row", [leaf(CONTENT_WS), leaf(NOTES)]));
   await expect(page.locator(`[data-tile-body="${NOTES}"]`)).toHaveCount(1);
   await expect(
-    page.locator('[data-tile-host-mount] [data-tile-body][data-tile-shown="true"]'),
+    page.locator('[data-tile-body-layer] [data-tile-body][data-tile-shown="true"]'),
   ).toHaveCount(2);
   // The window's default pins are on screen.
-  await expect(page.getByRole("complementary", { name: "Pinned" }).getByRole("button")).toHaveCount(
-    2,
-  );
+  await expect(
+    page.getByRole("complementary", { name: "Pinned" }).getByRole("button", { name: /pinned/ }),
+  ).toHaveCount(2);
 }
 
 test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", async ({ page }) => {
@@ -96,6 +99,7 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
   await expect(page.getByRole("main", { name: /^(Workspace|Group): \S/ })).toHaveCount(1);
   await expect(page.getByRole("group", { name: "CLI workspace" })).toBeVisible();
   await expect(page.getByRole("complementary", { name: "Pinned" })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Open work" })).toBeVisible();
 
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const walk = async (key: string, times: number) => {
@@ -107,9 +111,24 @@ test("the regions are named landmarks and F6 and ⇧F6 walk them in order @p1", 
     return seen;
   };
   // From outside every region, F6 starts at the first and wraps after the last; the pinned edge
-  // comes after the tiles.
-  expect(await walk("F6", 6)).toEqual(["banner", "navigation", "main", "pinned", "cli", "banner"]);
-  expect(await walk("Shift+F6", 5)).toEqual(["cli", "pinned", "main", "navigation", "banner"]);
+  // comes after the tiles and the strip after the pinned edge.
+  expect(await walk("F6", 7)).toEqual([
+    "banner",
+    "navigation",
+    "main",
+    "pinned",
+    "strip",
+    "cli",
+    "banner",
+  ]);
+  expect(await walk("Shift+F6", 6)).toEqual([
+    "cli",
+    "strip",
+    "pinned",
+    "main",
+    "navigation",
+    "banner",
+  ]);
 });
 
 test("a story workspace's header is the F6 stop after the nav and before the tiles @p1", async ({
@@ -171,9 +190,21 @@ test("two tiles in the window pass axe, and the page's landmarks are well formed
     violations.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(" | ")}`);
   const tiles = await new AxeBuilder({ page })
     .include("[data-tile-host-mount]")
+    .include("[data-tile-body-layer]")
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
   expect(listed(tiles.violations)).toEqual([]);
+  // Every tile body is in a landmark: the body layer is its own region, so none is left outside.
+  const regions = await new AxeBuilder({ page })
+    .include("[data-tile-host-mount]")
+    .include("[data-tile-body-layer]")
+    .withRules(["region"])
+    .analyze();
+  expect(listed(regions.violations)).toEqual([]);
+  await expect(page.getByRole("region", { name: "Tiles" })).toHaveAttribute(
+    "data-tile-body-layer",
+    "",
+  );
   // Over the whole window: one main, top-level banner and main, and each navigation named apart.
   const landmarks = await new AxeBuilder({ page })
     .withRules([

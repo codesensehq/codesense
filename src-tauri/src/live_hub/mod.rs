@@ -407,6 +407,10 @@ impl Default for LiveHub {
     }
 }
 impl LiveHub {
+    /// The agent CLI the last process probe found running in `session`'s tab.
+    pub(crate) fn probed_cli(&self, session: &str) -> Option<String> {
+        self.model.lock().unwrap().processes.get(session).cloned()
+    }
     pub(crate) fn note_process_probe(
         &self,
         probes: &[(String, String, Option<bool>)],

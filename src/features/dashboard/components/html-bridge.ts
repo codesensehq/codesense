@@ -1576,6 +1576,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         validateSummary(a.summary, "sendAsHuman"),
         inReplyTo,
         media,
+        ctx?.frame?.frameId ?? null,
       ),
     );
   },
@@ -1630,6 +1631,7 @@ export const HTML_BRIDGE_ALLOWLIST: Record<string, BridgeHandler> = {
         validateContentType(a.contentType),
         validateSummary(a.summary, "replyAsHuman"),
         media,
+        ctx?.frame?.frameId ?? null,
       ),
     );
   },

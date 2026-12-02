@@ -310,6 +310,19 @@ pub(crate) fn set_app_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visi
     }
 }
 
+/// The one map from tauri's window event to the kind placement reads (its `ScaleFactorChanged`
+/// and `CloseRequested` cannot be built in a test, so placement's rows use the kind).
+fn window_event_kind(event: &tauri::WindowEvent) -> windows::placement::WindowEventKind {
+    use windows::placement::WindowEventKind;
+    match event {
+        tauri::WindowEvent::Moved(_) => WindowEventKind::Moved,
+        tauri::WindowEvent::Resized(_) => WindowEventKind::Resized,
+        tauri::WindowEvent::ScaleFactorChanged { .. } => WindowEventKind::ScaleFactorChanged,
+        tauri::WindowEvent::Focused(focused) => WindowEventKind::Focused(*focused),
+        _ => WindowEventKind::Other,
+    }
+}
+
 /// The window focus handler (`WindowEvent::Focused`). SW-XS-4: a focus change
 /// starts no sync work — the focus-regain reverse sweeps and the adaptive reverse
 /// cadence they fed are gone (X1: no unattended writers). Kept as the named
@@ -472,6 +485,25 @@ pub fn run() {
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
+        let kind = window_event_kind(event);
+        let class = match kind {
+            // The person's move or size is saved; a move made by code is not.
+            windows::placement::WindowEventKind::Moved
+            | windows::placement::WindowEventKind::Resized
+            | windows::placement::WindowEventKind::ScaleFactorChanged => {
+                Some(windows::placement::window_geometry_event(window, kind))
+            }
+            _ => None,
+        };
+        // A monitor may have come or gone: the step runs with the registry lock released.
+        if windows::placement::monitor_check_trigger(kind, class) {
+            let registry = tauri::Manager::state::<windows::registry::WindowRegistry>(window);
+            windows::placement::run_monitor_step(
+                window.app_handle(),
+                &registry,
+                std::time::Instant::now(),
+            );
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();
             live_hub::drop_window(window.app_handle(), label);
@@ -660,6 +692,8 @@ pub fn run() {
         .manage(<renderer_watchdog::RendererPressure as Default>::default())
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
+        // The up-front move checks waiting on their owners' answers.
+        .manage(windows::moves::CanMoveChecks::default())
         // Every window and the items satellites hold; created with `main`'s entry.
         .manage(windows::registry::WindowRegistry::with_persist_sink(
             std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
@@ -902,10 +936,18 @@ pub fn run() {
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
             app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
             commands::local_profile::LocalProfileState::start_import(handle.clone());
-            // Saved satellites: their items return to `main` before it renders (tiles on or off
-            // until windows are restored); `main` asks for them once its state is applied.
+            // Saved satellites: with tiles on they are seeded now and built at `main`'s first
+            // `window_ready`; with tiles off their items return to `main`, which asks for them
+            // once its state is applied. `main` is placed before its webview can show it.
             windows::persist::AppSink::attach_app(&window_sink, handle.clone());
-            windows::persist::boot(&app.state::<windows::registry::WindowRegistry>());
+            {
+                let registry = app.state::<windows::registry::WindowRegistry>();
+                let tiles_on = app.state::<flags::TilesFlag>().is_on();
+                windows::persist::boot(&handle, &registry, tiles_on);
+                windows::placement::place_main(&handle, &registry);
+            }
+            // A display that comes or goes moves each window off it, and back when it returns.
+            windows::placement::observe_screens(&windows::placement_macos::screen_observer_host(), &handle);
             app.manage(commands::guest_session::GuestSessionState::load(commands::paths::codesense_home_dir().as_deref()));
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.
@@ -1523,6 +1565,7 @@ pub fn run() {
             commands::user_shell::set_terminal_shell_override,
             // SW-RT-7b: the host-owned terminal layout and its verbs.
             commands::pty_layout::terminal_layout_snapshot,
+            commands::pty_viewer::terminal_detach_view,
             commands::pty_layout::terminal_activity_snapshot,
             commands::pty_layout::terminal_prepare_shell_activity,
             commands::pty_layout::terminal_launch_activity_line,
@@ -1836,6 +1879,7 @@ pub fn run() {
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,
+            groups::commands::group_reveal,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
@@ -1956,7 +2000,15 @@ pub fn run() {
             windows::commands::window_rekey_team,
             windows::commands::window_team_removed,
             windows::moves::window_move_item,
+            windows::moves::window_bring_item,
+            windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,
+            windows::shown::window_show_self,
+            windows::claims::window_claim_item,
+            windows::claims::window_claim_withdraw,
+            windows::claims::window_body_movable,
+            windows::moves::window_can_move_bodies,
+            windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
             windows::open_in_main::window_team_content_root,
             // The two-window e2e driver's commands, in webdriver builds only.
@@ -2075,7 +2127,7 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
     // The install takes a few seconds; hide the windows first so the app doesn't look frozen.
     if updates.has_staged() {
         for window in app.webview_windows().values() {
-            let _ = window.hide();
+            let _ = windows::shown::hide(window);
         }
     }
     let plan = updates.finish_exit();

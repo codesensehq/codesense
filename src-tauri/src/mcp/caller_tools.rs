@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Shared receivers for the connection-bound inbox and completion tools.
+use super::agent_media;
 use super::handler::{
     ok_json, CodesenseCallToolParams, ReactParams, ReadMessagesParams, ReplyParams,
     SendMessageParams, SignalDoneParams,
@@ -40,17 +41,26 @@ pub(crate) async fn read_messages(
     caller: Caller<'_>,
     _params: ReadMessagesParams,
 ) -> Result<CallToolResult, ErrorData> {
-    let messages = agent_inbox::read_messages(host, caller)
+    let (team, mut messages) = agent_inbox::read_messages_in_team(host, caller)
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
+    let candidates = team.map_or_else(Vec::new, |team| {
+        agent_media::inbox_candidates(&team, &mut messages)
+    });
     // Reactions are not mail: they ride alongside the messages and only when there are some.
     let reactions = agent_inbox::take_reaction_notices(host, caller)
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
-    if reactions.is_empty() {
-        return ok_json(serde_json::json!({"messages":messages}));
-    }
-    ok_json(serde_json::json!({"messages":messages,"reactions":reactions}))
+    let value = if reactions.is_empty() {
+        serde_json::json!({"messages":messages})
+    } else {
+        serde_json::json!({"messages":messages,"reactions":reactions})
+    };
+    // The messages are already taken: a picture that can't be shown is a note, never an
+    // error.
+    let budget = agent_media::Budget::for_reader(super::remote_authority::in_remote_call(), &value);
+    let images = agent_media::blocks(&agent_media::Host(host), candidates, budget).await;
+    agent_media::ok_json_with_images(value, images)
 }
 
 pub(crate) async fn react(

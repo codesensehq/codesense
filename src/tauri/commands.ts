@@ -773,8 +773,13 @@ export const terminalShellInfo = () => invoke<TerminalShellInfo>("terminal_shell
 export const setTerminalShellOverride = (shell?: string) =>
   invoke<TerminalShellInfo>("set_terminal_shell_override", { shell: shell?.trim() || null });
 
-export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
-  invoke<void>("write_pty", { sessionId, data });
+/**
+ * Write `data` into a session as typed. A page's automatic write (a chat bind's prime and its
+ * Enter nudges) passes `"agent"`: it is refused `askOpen` while the session waits on a
+ * permission ask, and never counts as the person's keystroke.
+ */
+export const writePty = (sessionId: RuntimeSessionReference, data: string, origin?: "agent") =>
+  invoke<void>("write_pty", { sessionId, data, ...(origin ? { origin } : {}) });
 
 /**
  * SW-GS-23: reliably submit a single line to an agent CLI's PTY. Unlike
@@ -791,6 +796,10 @@ export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
  * "left the box" from "still held"; callers that must know (the guarded auto-inject
  * path) map `submitted:false` to a distinct `send-not-submitted` reason. Callers
  * that don't care (the user chat/conflict send) ignore the result.
+ *
+ * `origin` is who the line comes from: an agent's or a page's (the default) is refused
+ * `askOpen` while the session waits on a permission ask; the person's own composer
+ * passes `"person"`.
  */
 export const submitPtyLine = (
   sessionId: RuntimeSessionReference,
@@ -800,6 +809,7 @@ export const submitPtyLine = (
     confirmMs?: number;
     timeoutMs?: number;
     maxNudges?: number;
+    origin?: "person" | "agent";
   } = {},
 ) =>
   invoke<{ submitted: boolean }>("submit_pty_line", {
@@ -809,6 +819,7 @@ export const submitPtyLine = (
     confirmMs: opts.confirmMs ?? SUBMIT_CONFIRM_MS,
     timeoutMs: opts.timeoutMs ?? SUBMIT_TIMEOUT_MS,
     maxNudges: opts.maxNudges ?? SUBMIT_MAX_NUDGES,
+    origin: opts.origin ?? "agent",
   });
 
 /** What became of a person's prompt (`send_prompt_to_agent`). `unknown` may have
@@ -1085,6 +1096,8 @@ export interface InboxMediaAttachment {
   provider?: "giphy" | "klipy";
   providerId?: string;
   onloadSent?: boolean;
+  /** Sent by the person from the built-in Inbox pane, so the reading agent sees it. */
+  inboxPane?: boolean;
 }
 export const loadInboxMedia = (team: InboxTeam, messageId: number) =>
   invoke<void>("load_inbox_media", { team, messageId });
@@ -1419,7 +1432,8 @@ export interface HumanMedia {
 }
 
 /** The human answers message `messageId` of `team`'s inbox; the reply goes to its
- *  sender, who is nudged. With `media`, `text` may be blank. */
+ *  sender, who is nudged. With `media`, `text` may be blank. `frameId` is the frame the
+ *  reply came from, so the host can tell the built-in Inbox pane. */
 export const replyAsHuman = (
   team: InboxTeam,
   messageId: number,
@@ -1427,6 +1441,7 @@ export const replyAsHuman = (
   contentType: MessageContentType | null = null,
   summary: string | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
 ) =>
   invoke<InboxSendResult>("reply_as_human", {
     team,
@@ -1435,6 +1450,7 @@ export const replyAsHuman = (
     contentType,
     summary,
     media,
+    frameId,
   });
 
 /** SW-BSI-UX: an agent → UI progress notification persisted for the Inbox's
@@ -1689,7 +1705,7 @@ export const agentReadRoles = (
 
 /** The outcome of the human's send from a dashboard. */
 export type HumanSendResult =
-  | { status: "sent"; messageId: number; deliveryId?: number }
+  | { status: "sent"; messageId: number; deliveryId?: number; clientId?: string }
   | { status: "invalid"; message: string };
 
 /** The human sends to `to`: `@session` (handle or session id), `#role`, or a bare name
@@ -1697,7 +1713,11 @@ export type HumanSendResult =
  *  `replyTo` (a running session, `human` or `role:<id>`) is where replies go instead of
  *  to the human. `summary` is the message's one-line list preview. `inReplyTo` is the
  *  message of `team`'s inbox it answers (marked read for the human). `media` is a picture
- *  sent with it (then `text` may be blank); a role queue refuses it. */
+ *  sent with it (then `text` may be blank); a role queue refuses it. `frameId` is the frame
+ *  the send came from, so the host can tell the built-in Inbox pane; `appInbox` is set
+ *  only by the app's own inbox composer, which has no frame. `clientId` is the
+ *  caller's own name for the message: stored with it, echoed on the result and on every
+ *  later read of it, and a repeat send under the same id and text replays the first. */
 export const sendInboxAsHuman = (
   team: InboxTeam,
   to: string,
@@ -1709,6 +1729,9 @@ export const sendInboxAsHuman = (
   summary: string | null = null,
   inReplyTo: number | null = null,
   media: HumanMedia | null = null,
+  frameId: string | null = null,
+  appInbox = false,
+  clientId: string | null = null,
 ) =>
   invoke<HumanSendResult>("send_inbox_as_human", {
     team,
@@ -1721,6 +1744,9 @@ export const sendInboxAsHuman = (
     summary,
     inReplyTo,
     media,
+    frameId,
+    appInbox,
+    clientId,
   });
 
 /** One message as a session's conversation and the rollup show it (mirror of Rust
@@ -1766,6 +1792,8 @@ export type ConversationMessage = {
   kind: MessageKind;
   /** Its emoji reactions, as {@link InboxMessageRow.reactions}. */
   reactions?: InboxReaction[];
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string;
 };
 
 /** One session's conversation across its own and every synced team (mirror of Rust `SessionInboxDto`). */
@@ -6113,11 +6141,14 @@ export type GroupCommitReply =
 /** The group file's head, or null when it never existed. Refused with tiles off. */
 export const groupRead = (org: string, file: GroupFileRef) =>
   invoke<GroupHead | null>("group_read", { org, file });
+/** Selects the group file `id` in the file manager, never opening or writing it. Refused with
+ *  tiles off and for an id the store refuses or that names no file. */
+export const groupReveal = (org: string, id: string) => invoke<void>("group_reveal", { org, id });
 /** Writes a gesture's kit ops on the rev the window last read. Refused with tiles off. */
 export const groupCommit = (org: string, file: GroupFileRef, baseRev: number, ops: KitOp[]) =>
   invoke<GroupCommitReply>("group_commit", { org, file, baseRev, ops });
 /** Why a window's pins write wrote nothing. */
-export type WindowPinsRefusal = "fourth" | "flag-off" | "no-org";
+export type WindowPinsRefusal = "full" | "flag-off" | "no-org";
 /** The calling window's pins, from the active org's group folder. The host keys them by the
  *  window that calls, never by a label the page passes. */
 export const windowPinsRead = () => invoke<string[]>("window_pins_read");
@@ -10259,6 +10290,8 @@ export interface WorkspaceChatMessage {
   attachments?: InboxMediaAttachment[];
   onClick?: MessageOnClick | null;
   contentType?: MessageContentType | null;
+  /** The id the human's send gave it, so the sender's pending row is matched to it. */
+  clientId?: string | null;
   workspaceId: string;
   kind: "chat" | "system";
   /** The sender's team, whose media config governs `attachments`. */
@@ -10310,6 +10343,8 @@ export interface WorkspaceChatSendResult {
   messageId: number;
   createdAtMs: number;
   headId: number;
+  /** The `clientId` the send named, echoed; absent when it named none. */
+  clientId?: string;
 }
 
 /** Result of a `workspace_chat_read`. Messages are OLDEST-FIRST regardless of
@@ -10343,6 +10378,8 @@ export const workspaceChatSend = (
     primaryFile?: string;
     media?: HumanMedia;
     team?: InboxTeam;
+    /** The caller's own name for the message, stored on it and echoed on every read. */
+    clientId?: string;
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10353,6 +10390,7 @@ export const workspaceChatSend = (
     primaryFile: options?.primaryFile ?? null,
     media: options?.media ?? null,
     team: options?.team ?? null,
+    clientId: options?.clientId ?? null,
   });
 
 /** Read a window of chat messages. `since = null` returns the tail (last
@@ -11048,6 +11086,60 @@ export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey
 /** Moves `key` from this window to `to`: `"new"`, `"main"` or a window's label. */
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
+
+/** Whether each key may move to `to` now, before anything changes: locks and each kind's
+ *  check in Rust, then each owner's answer to `window:can-move-check`. `tabs`, parallel to
+ *  `keys`, gives a tile key the tab item this window shows it through (`canMoveBodies` in
+ *  `bring-body.ts` fills it). */
+export const windowCanMoveBodies = (
+  keys: readonly import("@/shared/windows/item-key").ItemKey[],
+  to: string,
+  tabs?: readonly (import("@/shared/windows/item-key").ItemKey | null)[],
+) =>
+  invoke<import("@/shared/windows/move-commands").CanMoveResult[]>("window_can_move_bodies", {
+    keys,
+    tabs,
+    to,
+  });
+
+/** This window's answer to `window:can-move-check`; false when it was not asked or is late. */
+export const windowCanMoveCheckAck = (
+  checkId: string,
+  results: readonly import("@/shared/windows/move-commands").CanMoveResult[],
+) => invoke<boolean>("window_can_move_check_ack", { checkId, results });
+
+/** The session server forgets this window's view of `session`: a terminal tile moved out. */
+export const terminalDetachView = (session: string) =>
+  invoke<void>("terminal_detach_view", { session });
+
+/** Bring here: moves `key`'s live body into this window and resolves with the move's end. */
+export const windowBringItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").BringEnd>("window_bring_item", { key, tab });
+
+/** Go to window: focuses the window holding `key`'s live body. */
+export const windowFocusBodyOwner = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<void>("window_focus_body_owner", { key, tab });
+
+/** Claims `key`'s live body for this window, which shows it; resolves with how the claim ended. */
+export const windowClaimItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").ClaimEnd>("window_claim_item", { key, tab });
+
+/** This window stopped showing `key`: its claim on the body is dropped. */
+export const windowClaimWithdraw = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_claim_withdraw", { key });
+
+/** This window owns `key`'s body, which a claim waits on, and the body can move now. */
+export const windowBodyMovable = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_body_movable", { key });
+
+/** Marks this window shown, then shows it natively; only through `showWindow()`. */
+export const windowShowSelf = () => invoke<void>("window_show_self");
 
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>

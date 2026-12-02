@@ -9,10 +9,18 @@
  */
 import { windowGetSlice } from "@/tauri/commands";
 import { logger } from "@/shared/lib/logger";
-import { canonicalItemKey, parseCanonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import {
+  canonicalItemKey,
+  itemKeyForTile,
+  parseCanonicalItemKey,
+  TAB_ITEM_KIND,
+  type ItemKey,
+} from "./item-key";
 import { createSliceHolder, type SliceHolder } from "./registry-client";
 import { MAIN_WINDOW_LABEL } from "@/shared/lib/current-window";
 import type { WindowSlice } from "./window-slice";
+import { applyWindowClaimed } from "./window-claimed";
+import { applyWindowShown } from "./window-shown";
 
 const EMPTY_TABS: ReadonlyMap<string, ReadonlySet<string>> = new Map();
 
@@ -56,6 +64,33 @@ export function ownerOfItem(key: ItemKey): string {
   return owners.get(canonicalItemKey(key)) ?? MAIN_WINDOW_LABEL;
 }
 
+/** What a window knows of a tile's body: the viewer-state mirror's team of a bare id, and the
+ *  `tab` key of a frame tile's content (`null` for any other tile). */
+export interface BodyFacts {
+  teams: ReadonlyMap<string, string>;
+  tabOf(tile: string): ItemKey | null;
+}
+
+/**
+ * The key that holds the body of the tile `tile`: its `tile` key when a satellite holds it,
+ * else its content's `tab` key when a satellite holds that, else its own `tile` key. `null`
+ * for a tile with no key, whose body is `main`'s. Rust's `Locked::body_holder` is the twin,
+ * pinned by `fixtures/body-owners.json`.
+ */
+export function bodyHolder(tile: string, facts: BodyFacts): ItemKey | null {
+  const own = itemKeyForTile(tile, facts.teams);
+  if (own && owners.has(canonicalItemKey(own))) return own;
+  const tab = facts.tabOf(tile);
+  if (tab && owners.has(canonicalItemKey(tab))) return tab;
+  return own;
+}
+
+/** The label of the window that owns the body of the tile `tile`. */
+export function ownerOfBody(tile: string, facts: BodyFacts): string {
+  const holder = bodyHolder(tile, facts);
+  return holder ? ownerOfItem(holder) : MAIN_WINDOW_LABEL;
+}
+
 /** The number of the window `label` (its slice's `number`), or `null` when it can't be read. */
 export async function windowNumberOf(label: string): Promise<number | null> {
   try {
@@ -72,7 +107,11 @@ export function onOwnerMapChange(listener: () => void): () => void {
 }
 
 function createMainHolder() {
-  return createSliceHolder((slice: WindowSlice) => applyOwnerMap(slice.owners ?? {}));
+  return createSliceHolder((slice: WindowSlice) => {
+    applyOwnerMap(slice.owners ?? {});
+    applyWindowShown(slice.shown);
+    applyWindowClaimed(slice.claimed);
+  });
 }
 
 let mainHolder = createMainHolder();

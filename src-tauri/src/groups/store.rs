@@ -66,7 +66,7 @@ const LOCK_FILE: &str = ".lock";
 const INDEX_FILE: &str = "index.json";
 const INDEX_ID: &str = "index";
 /// The most pins a window holds.
-pub const PINS_MAX: usize = 3;
+pub const PINS_MAX: usize = 64;
 /// The longest window label the pins file keys.
 const LABEL_MAX: usize = 128;
 
@@ -700,6 +700,16 @@ impl GroupStore {
 
     fn group_dir(&self) -> PathBuf {
         groups_dir(&self.space)
+    }
+
+    /// The existing file of a valid `id`, its folders and itself checked, to show where it is.
+    /// Reads nothing in it and writes nothing.
+    pub fn file_to_reveal(&self, id: &str) -> Result<PathBuf, StoreError> {
+        let path = self.group_file(id)?;
+        match std::fs::symlink_metadata(&path) {
+            Ok(meta) if meta.is_file() => Ok(path),
+            _ => Err(StoreError::Refused("no such group file".into())),
+        }
     }
 
     /// The file of a valid `id`, its folders and itself checked.

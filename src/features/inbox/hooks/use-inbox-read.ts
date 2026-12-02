@@ -27,6 +27,9 @@ export function useInboxRead<T>(
   /** A stable loader (a module-level function): what it reads is named by `key`. */
   load: (key: string) => Promise<{ dto: T; source: InboxSource }>,
   also: readonly string[] = NO_EVENTS,
+  /** Given the read it replaces and the one that came, the one to show: where it can keep
+   *  what did not change, so what shows it does not render again. */
+  keep?: (prev: T | null, next: T) => T,
 ): InboxRead<T> {
   const [state, setState] = useState<{ key: string; data: T; source: InboxSource } | null>(null);
   // The error is kept with its key, like the data: an older key's failure never shows under
@@ -40,7 +43,11 @@ export function useInboxRead<T>(
     try {
       const { dto, source } = await load(key);
       if (mine !== seq.current) return;
-      setState({ key, data: dto, source });
+      setState((s) => ({
+        key,
+        data: keep ? keep(s?.key === key ? s.data : null, dto) : dto,
+        source,
+      }));
       setFailure(null);
     } catch (err) {
       if (mine !== seq.current) return;
@@ -48,7 +55,7 @@ export function useInboxRead<T>(
       logger.info("inbox", `Inbox read failed: ${message}`);
       setFailure({ key, message });
     }
-  }, [key, load]);
+  }, [key, load, keep]);
 
   useEffect(() => {
     if (key === null) return;

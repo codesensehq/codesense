@@ -28,6 +28,7 @@ import {
   labelOf,
   msgKey,
   normalizeMessage,
+  reuseMessages,
   replyTarget,
   roleSummaries,
   routingHint,
@@ -174,6 +175,34 @@ describe("message identity", () => {
     };
     expect(normalizeMessage(withdrawn)).toMatchObject({ toRole: "reviewer", to: null });
     expect(normalizeMessage(messages[0]!)).toBe(messages[0]);
+    // One message normalizes to one object, so its row keeps its props.
+    expect(normalizeMessage(withdrawn)).toBe(normalizeMessage(withdrawn));
+  });
+
+  it("keys a message the person sent by the id it was sent under", () => {
+    const m = messages[0]!;
+    expect(msgKey({ ...m, clientId: "c-1" })).toBe("c:c-1");
+    expect(msgKey(m)).toBe(`${m.team.org}/${m.team.team}#${m.id}`);
+  });
+
+  it("keeps the message objects of a read that did not change them", () => {
+    const read = (texts: string[]) => ({
+      handle: "h",
+      roles: [],
+      messages: texts.map((text, i) => ({ ...messages[0]!, id: i + 1, text })),
+    });
+    const first = read(["a", "b"]);
+    const next = read(["a", "b", "c"]);
+    const kept = reuseMessages(first, next);
+    expect(kept.messages[0]).toBe(first.messages[0]);
+    expect(kept.messages[1]).toBe(first.messages[1]);
+    expect(kept.messages[2]).toBe(next.messages[2]);
+    // A message that changed is the new one.
+    const edited = reuseMessages(first, read(["a", "B"]));
+    expect(edited.messages[0]).toBe(first.messages[0]);
+    expect(edited.messages[1]!.text).toBe("B");
+    // Nothing to keep: the read as it came.
+    expect(reuseMessages(null, next)).toBe(next);
   });
 });
 

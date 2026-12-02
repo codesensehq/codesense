@@ -202,12 +202,65 @@ fn refusal_table_matches_enum_one_to_one() {
 }
 
 #[test]
-fn refusal_table_holds_four_reasons() {
+fn refusal_table_holds_the_tile_and_permission_reasons() {
     let keys: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.table_key()).collect();
     assert_eq!(
         keys,
-        ["noSuchWindow", "windowsUnavailable", "flagOff", "shownIn"]
+        [
+            "noSuchWindow",
+            "windowsUnavailable",
+            "flagOff",
+            "shownIn",
+            "noOpenAsk",
+            "staleAsk",
+            "unknownChoice",
+            "personOnly",
+            "cliOnly",
+            "remoteSession",
+            "ownLaunchChain",
+            "otherTeam",
+            "noCallerTab",
+            "notAgentLaunch",
+            "sessionHeld",
+            "askOpen",
+            "askMismatch",
+        ]
     );
+}
+
+/// An agent's input into an asking session is refused in the words the host's refusal
+/// carries, so the local and remote replies read the same.
+#[test]
+fn ask_open_reads_as_the_hosts_refusal() {
+    assert_eq!(
+        RefusalReason::AskOpen.table_key(),
+        codesense_pty_core::domain::ASK_OPEN
+    );
+    assert_eq!(
+        RefusalReason::AskOpen.refusal_text(),
+        codesense_pty_core::domain::ASK_OPEN_MESSAGE
+    );
+}
+
+#[test]
+fn an_unknown_choice_lists_the_choices() {
+    let reply = Reply::refused(
+        RefusalReason::UnknownChoice,
+        Some(Fix::Choices {
+            choices: vec!["allow-once".into(), "deny".into()],
+        }),
+    );
+    let shown = serde_json::to_value(&reply).unwrap();
+    assert_eq!(
+        shown,
+        json!({
+            "status": "refused",
+            "reason": "unknownChoice",
+            "message": RefusalReason::UnknownChoice.refusal_text(),
+            "fix": { "choices": ["allow-once", "deny"] }
+        })
+    );
+    assert_eq!(serde_json::from_value::<Reply>(shown).unwrap(), reply);
 }
 
 // ---- AC 3: one shared target.

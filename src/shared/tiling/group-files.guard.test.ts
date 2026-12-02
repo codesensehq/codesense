@@ -140,6 +140,8 @@ const LAYOUT_KEYS = [
   "customGroupsByTeam",
   "foregroundLayout",
   "foregroundLayoutByRail",
+  // The tiles' named groups: names, order and members, no layout (a group's tiles are its file).
+  "namedGroupsByTeam",
   "rightPaneLayout",
   "rightPaneRatio",
   "rightPaneSplitRatio",

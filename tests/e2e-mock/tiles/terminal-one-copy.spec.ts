@@ -94,7 +94,9 @@ const displaysOutsideHost = (page: Page) =>
   page.evaluate(
     () =>
       [...document.querySelectorAll(".xterm")].filter(
-        (el) => !el.closest("[data-tile-host-mount]") && !el.closest("#cs-terminal-parking"),
+        (el) =>
+          !el.closest("[data-tile-host-mount], [data-tile-body-layer]") &&
+          !el.closest("#cs-terminal-parking"),
       ).length,
   );
 
@@ -166,22 +168,18 @@ const placeBeside = (page: Page, key: string, beside: string, side: "before" | "
     [STORE, TEAM_KEY, key, beside, side] as const,
   );
 
-/** Where each mounted tile host is: in the terminal section, or over the content area. */
+/** Where each mounted tile host is: in the terminal section, or anywhere else. */
 const hostPlaces = (page: Page) =>
   page.evaluate(() =>
     [...document.querySelectorAll("[data-tile-host-mount]")].map((el) =>
-      el.closest('[data-testid="terminal-section"]')
-        ? "section"
-        : el.closest('[data-testid="workbench-viewer-region"]')
-          ? "content"
-          : "elsewhere",
+      el.closest('[data-testid="terminal-section"]') ? "section" : "elsewhere",
     ),
   );
 
 const setTerminalVisible = (page: Page, visible: boolean) =>
   page.evaluate((v) => window.__stores!.useViewerStore.getState().setTerminalVisible(v), visible);
 
-test("one tile host mounts, in the terminal section while it shows and over the content area while it is hidden @p0", async ({
+test("one tile host mounts in the terminal section while it shows; hidden, the file viewer shows and no tile @p0", async ({
   page,
 }) => {
   await page.goto("/?agents=team&tiles=on");
@@ -189,7 +187,11 @@ test("one tile host mounts, in the terminal section while it shows and over the 
   await expect.poll(() => viewerLoaded(page)).toBe(true);
   for (const visible of [true, false, true]) {
     await setTerminalVisible(page, visible);
-    await expect.poll(() => hostPlaces(page)).toEqual([visible ? "section" : "content"]);
+    await expect.poll(() => hostPlaces(page)).toEqual(visible ? ["section"] : []);
+    if (!visible) {
+      await expect(page.getByTestId("workbench-viewer-region")).toBeVisible();
+      await expect(page.locator("[data-tile-frame]")).toHaveCount(0);
+    }
   }
   expect(await displaysOutsideHost(page)).toBe(0);
 });

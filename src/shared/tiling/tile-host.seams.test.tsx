@@ -66,11 +66,14 @@ interface Props {
   gate?: TileOwnerGate;
   shown?: WindowShownSource;
   pins?: ReadonlySet<string>;
-  overlay?: string | null;
+  paneKey?: string | null;
   tabs?: ReadonlyMap<string, CellTabs>;
 }
 
-function mount({ node, gate, shown, pins, overlay, tabs }: Props) {
+/** The dedicated pane's place, as the workbench draws it. */
+const paneSlot = () => document.body.appendChild(document.createElement("div"));
+
+function mount({ node, gate, shown, pins, paneKey, tabs }: Props) {
   const handle = createRef<TileHostHandle>();
   const view = render(
     <TileHost
@@ -81,7 +84,8 @@ function mount({ node, gate, shown, pins, overlay, tabs }: Props) {
       ownerGate={gate}
       windowShown={shown}
       pins={pins}
-      overlay={overlay}
+      paneKey={paneKey}
+      paneSlot={paneKey ? paneSlot() : null}
       cellTabs={tabs}
       handleRef={handle}
       renderProbe={counts.probe}
@@ -144,7 +148,7 @@ describe("isBodyVisible", () => {
     expect(host.isBodyVisible("b")).toBe(true);
   });
 
-  it("is false for a background tab, a tile outside the tree and a pin with no overlay open", () => {
+  it("is false for a background tab, a tile outside the tree and a pin the pane doesn't show", () => {
     const { host } = mount({ node: row("a"), tabs, pins: new Set(["p"]) });
     expect(host.isBodyVisible("a2")).toBe(false);
     expect(host.isBodyVisible("elsewhere")).toBe(false);
@@ -156,9 +160,9 @@ describe("isBodyVisible", () => {
     expect(host.isBodyVisible("p")).toBe(true);
   });
 
-  it("is true for the pin whose overlay is open, and for no other pin", () => {
+  it("is true for the pin the pane shows, and for no other pin", () => {
     const pins = new Set(["p", "q"]);
-    const { host } = mount({ node: row("a"), pins, overlay: "p" });
+    const { host } = mount({ node: row("a"), pins, paneKey: "p" });
     expect(host.isBodyVisible("p")).toBe(true);
     expect(host.isBodyVisible("q")).toBe(false);
     const body = document.querySelector<HTMLElement>('[data-tile-body="p"]')!;
@@ -166,10 +170,10 @@ describe("isBodyVisible", () => {
     expect(body.style.visibility).toBe("visible");
   });
 
-  it("opens no overlay for a key that is not a pin", () => {
-    const { host } = mount({ node: row("a"), overlay: "x" });
+  it("shows no key in the pane that is not a pin", () => {
+    const { host } = mount({ node: row("a"), paneKey: "x" });
     expect(host.isBodyVisible("x")).toBe(false);
-    expect(document.querySelector("[data-tile-overlay-slot]")).toBeNull();
+    expect(document.querySelector("[data-tile-pane]")).toBeNull();
   });
 
   it("is false while the app hides the window, and true for a minimized (shown) one", () => {

@@ -2721,7 +2721,10 @@ describe("agents read model verbs", () => {
       null,
       7,
       null,
+      // No frame here; and the bridge never sets `appInbox`, so it stays false.
+      null,
     );
+    expect(mockSendInboxAsHuman.mock.calls[0]).toHaveLength(11);
     await expect(runBridgeCommand("sendAsHuman", { to: "H1", text: " " }, DOC)).rejects.toThrow(
       /text/,
     );
@@ -2739,6 +2742,7 @@ describe("agents read model verbs", () => {
       null,
       null,
       "role:manager",
+      null,
       null,
       null,
       null,
@@ -2764,6 +2768,7 @@ describe("agents read model verbs", () => {
       null,
       null,
       "Deploy: green",
+      null,
       null,
       null,
     );
@@ -2858,7 +2863,7 @@ describe("agents read model verbs", () => {
 
     mockReplyAsHuman.mockResolvedValue({ status: "sent", messageId: 10 });
     await runBridgeCommand("replyAsHuman", { messageId: 9, text: "yes" }, DOC);
-    expect(mockReplyAsHuman).toHaveBeenCalledWith(TEAM, 9, "yes", null, null, null);
+    expect(mockReplyAsHuman).toHaveBeenCalledWith(TEAM, 9, "yes", null, null, null, null);
     await expect(
       runBridgeCommand("replyAsHuman", { messageId: "9", text: "yes" }, DOC),
     ).rejects.toThrow(/messageId/);
@@ -2882,16 +2887,22 @@ describe("agents read model verbs", () => {
       null,
       null,
       gif,
+      null,
     );
     await runBridgeCommand(
       "replyAsHuman",
       { messageId: 9, text: "", media: { url: gif.url, alt: "A cat" } },
       DOC,
     );
-    expect(mockReplyAsHuman).toHaveBeenLastCalledWith(TEAM, 9, "", null, null, {
-      url: gif.url,
-      alt: "A cat",
-    });
+    expect(mockReplyAsHuman).toHaveBeenLastCalledWith(
+      TEAM,
+      9,
+      "",
+      null,
+      null,
+      { url: gif.url, alt: "A cat" },
+      null,
+    );
     const sends = mockSendInboxAsHuman.mock.calls.length;
     const replies = mockReplyAsHuman.mock.calls.length;
     for (const media of [undefined, null]) {

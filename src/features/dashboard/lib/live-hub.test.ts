@@ -739,6 +739,30 @@ it("says since when a frame went stale, and stays stale once shown until it read
   expect(hub.staleSinceOf("no-such-frame")).toBeNull();
 });
 
+it("is current once shown when it drops, or rekeys away from, the view it was asked to read", async () => {
+  vi.setSystemTime(Date.UTC(2026, 11, 1, 14, 2));
+  const since = Date.UTC(2026, 11, 1, 14, 2);
+  const goneStale = async (id: string) => {
+    const f = hub.attach(id, "all", vi.fn(), true);
+    await f.subscribe("sessions");
+    f.visible(false);
+    hub.receive({ topic: "sessions", viewKey: "all", rev: 1, upserts: [], removes: [] });
+    f.visible(true);
+    expect(hub.staleSinceOf(id)).toBe(since);
+    return f;
+  };
+  // It unsubscribes before reading again: nothing is left to read.
+  await (await goneStale("dropped")).unsubscribe("sessions");
+  expect(hub.staleSinceOf("dropped")).toBeNull();
+  // It rekeys: the old key's view no longer counts, and reading the new key's makes it current.
+  const rekeyed = await goneStale("rekeyed");
+  rekeyed.rekey("other");
+  expect(hub.staleSinceOf("rekeyed")).toBe(since);
+  read.mockResolvedValueOnce({ ...snapshot(), viewKey: "other" });
+  await rekeyed.subscribe("sessions", 0);
+  expect(hub.staleSinceOf("rekeyed")).toBeNull();
+});
+
 it("never calls a frame that subscribes to nothing stale", () => {
   const post = vi.fn();
   const onStale = vi.fn();

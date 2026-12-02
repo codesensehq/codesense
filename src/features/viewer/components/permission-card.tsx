@@ -9,11 +9,26 @@
  * the person's own input to its CLI, or a card's answer. An ask the store holds (it came while
  * another was open, or names another CLI session) offers only "Open its CLI".
  *
+ * In a tile under 360 px tall or 320 px wide (`useTileSizeClass`), the stack is one line: the oldest
+ * ask ("‹agent›: edit ‹file›", "+N" when more wait) and Review, which opens the full stack in place
+ * until it is answered, Esc'd from inside it, or its asks clear.
+ *
  * Nothing here renders with the tiles flag off: the chat is as it was, "Input needed" included.
  */
-import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { Eye } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 
+import { Ico } from "@/features/inbox/components/ico";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { permissionPeek } from "@/features/inbox/lib/chat-core";
 import { formatClock } from "@/features/inbox/model";
@@ -25,6 +40,7 @@ import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { cellHoldingTab, cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { activateTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 import { writePty } from "@/tauri/commands";
 
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
@@ -121,7 +137,8 @@ function shortAction(ask: PermissionAsk): string {
 }
 
 /** A resolved card's outcome: only what its clearing is known to say. */
-function outcomeOf(by: string): string {
+function outcomeOf(by: string, agent?: { by: string; choice: string }): string {
+  if (agent) return `Answered by ${agent.by} · ${agent.choice}`;
   if (by === "here") return "Answered here";
   return by === "PostToolUse" ? "Allowed in its CLI" : "Answered in its CLI";
 }
@@ -187,6 +204,14 @@ function PermissionStack({
     {},
   );
   const [expanded, setExpanded] = useState(false);
+  const { xs, short } = useTileSizeClass();
+  // The full stack Review opened in a small tile: it stays open across the size boundary until
+  // its asks clear or Esc closes it.
+  const [review, setReview] = useState(false);
+  const stackRef = useRef<HTMLDivElement>(null);
+  const reviewRef = useRef<HTMLButtonElement>(null);
+  // Where focus goes once Review opens the stack or Esc closes it.
+  const moveFocus = useRef(false);
   // An ask that clears from now on resolves in place; one that cleared before the stack showed
   // was never on screen here.
   const [shownAt] = useState(() => Date.now());
@@ -225,7 +250,13 @@ function PermissionStack({
     // An agent that exited takes its card with it.
     if (failed[id] || clear.by === "exit" || superseded(sessions[i], clear.ask)) return;
     const entry = { key: keys[i], sessionId: sessions[i], name: names[i], ask: clear.ask };
-    resolved.push({ id, entry, outcome: outcomeOf(clear.by), atMs: clear.atMs, failed: false });
+    resolved.push({
+      id,
+      entry,
+      outcome: outcomeOf(clear.by, clear.agent),
+      atMs: clear.atMs,
+      failed: false,
+    });
   });
   resolved.sort((a, b) => a.entry.ask.at_ms - b.entry.ask.at_ms);
 
@@ -255,10 +286,57 @@ function PermissionStack({
     chooseAgentTileView(entry.key, entry.sessionId, "cli", "focus");
   };
 
+  if (review && open.length === 0) setReview(false);
+  const reviewing = review && open.length > 0;
+  const line = (xs || short) && !reviewing;
+
+  // Review moves focus to the peek (or the card); Esc back to the line's Review.
+  useEffect(() => {
+    if (!moveFocus.current) return;
+    moveFocus.current = false;
+    if (reviewing) {
+      const card = stackRef.current?.querySelector<HTMLElement>('[data-testid="permission-card"]');
+      (card?.querySelector<HTMLElement>(".ibx-ask-peek") ?? card)?.focus();
+    } else {
+      reviewRef.current?.focus();
+    }
+  }, [reviewing]);
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key !== "Escape" || !reviewing || e.defaultPrevented) return;
+    // Taken here, so the chat does not also flip to the CLI.
+    e.preventDefault();
+    moveFocus.current = true;
+    setReview(false);
+  };
+
+  if (line) {
+    const [oldest] = open;
+    if (!oldest) return null;
+    return (
+      <div className="ibx-asks ibx-asks-line" data-testid="permission-stack">
+        <AskLine
+          key={askId(oldest.sessionId, oldest.ask)}
+          entry={oldest}
+          more={open.length - 1}
+          reviewRef={reviewRef}
+          onReview={() => {
+            moveFocus.current = true;
+            setReview(true);
+          }}
+        />
+      </div>
+    );
+  }
   if (open.length === 0 && resolved.length === 0) return null;
   const [first, ...rest] = open;
   return (
-    <div className="ibx-asks" data-testid="permission-stack">
+    <div
+      ref={stackRef}
+      className="ibx-asks"
+      data-testid="permission-stack"
+      onKeyDown={reviewing ? onKeyDown : undefined}
+    >
       {first && (
         // Keyed by ask, so the next one mounts afresh: unarmed, and with no button focused.
         <AskCard
@@ -301,6 +379,153 @@ function PermissionStack({
           )}
         </div>
       ))}
+    </div>
+  );
+}
+
+/** What an ask's one line says, by `permissionPeek`'s kind: the file it edits (named by its base
+ *  name; its full path in the tooltip and the accessible name), the command it runs, or neither. */
+function lineOf(name: string, ask: PermissionAsk) {
+  const peek = permissionPeek(ask);
+  const { verb, object } = askAction(ask);
+  if (peek.kind === "diff" && object) {
+    return {
+      verb,
+      file: object.split("/").pop() || object,
+      full: object,
+      label: `${name} asks to ${verb} ${object}`,
+    };
+  }
+  const command = peek.kind === "command" ? peek.lines[0] : undefined;
+  if (command !== undefined) {
+    return { verb: "run", command, full: command, label: `${name} asks to run ${command}` };
+  }
+  return { verb: "needs permission", label: `${name} needs permission` };
+}
+
+/** How a line fits: Review named, Review as its icon, or wrapped to two lines. */
+type LineFit = "label" | "icon" | "wrap";
+/** What the agent's name keeps once it ellipsizes: a letter or two and the ellipsis. */
+const LINE_NAME_MIN_PX = 28;
+/** At most this much of a command is kept before it ellipsizes. */
+const LINE_COMMAND_MIN_PX = 96;
+
+/** The fit of a line `width` px wide, from what its parts take on one line. */
+export function lineFit(
+  width: number,
+  parts: { what: number; more: number; label: number; icon: number; gaps: number },
+): LineFit {
+  const base = LINE_NAME_MIN_PX + parts.what + parts.more + parts.gaps;
+  if (width >= base + parts.label) return "label";
+  return width >= base + parts.icon ? "icon" : "wrap";
+}
+
+/** A small tile's ask: "‹agent›: edit ‹file›", "+N" when more wait, and Review, which opens the
+ *  full card. The agent's name ellipsizes first, then Review becomes its icon, then the line
+ *  wraps to two: the file name is never cut. */
+function AskLine({
+  entry,
+  more,
+  reviewRef,
+  onReview,
+}: {
+  entry: Pick<AskEntry, "name" | "ask">;
+  more: number;
+  reviewRef: RefObject<HTMLButtonElement | null>;
+  onReview: () => void;
+}) {
+  const { name, ask } = entry;
+  const said = lineOf(name, ask);
+  const lineRef = useRef<HTMLDivElement>(null);
+  const whatRef = useRef<HTMLSpanElement>(null);
+  const moreRef = useRef<HTMLSpanElement>(null);
+  // Review's widths as last drawn, named and as its icon, and the line's words on one line.
+  const drawn = useRef({ label: 0, icon: 0, what: 0 });
+  const [fit, setFit] = useState<LineFit>("label");
+  useLayoutEffect(() => {
+    const el = lineRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const measure = () => {
+      const width = el.clientWidth;
+      const what = whatRef.current;
+      const review = reviewRef.current;
+      if (!width || !what || !review) return;
+      // Widths are read as drawn: the fit the line shows now, not one pending.
+      const shown = el.dataset.fit as LineFit;
+      // Wrapped, the words take two lines: their one-line width is the one last drawn.
+      if (shown !== "wrap") {
+        drawn.current[shown] = review.offsetWidth;
+        drawn.current.what = what.scrollWidth;
+      }
+      const gap = parseFloat(getComputedStyle(el).columnGap) || 0;
+      const whatWidth = said.command
+        ? Math.min(drawn.current.what, LINE_COMMAND_MIN_PX)
+        : drawn.current.what;
+      setFit(
+        lineFit(width, {
+          what: whatWidth,
+          more: moreRef.current?.offsetWidth ?? 0,
+          label: drawn.current.label || review.offsetWidth * 2,
+          icon: drawn.current.icon || 28,
+          gaps: gap * (more > 0 ? 3 : 2),
+        }),
+      );
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [said.command, more, reviewRef]);
+  return (
+    <div
+      ref={lineRef}
+      role="group"
+      className="ibx-ask-line"
+      data-fit={fit}
+      aria-label={said.label}
+      data-testid="permission-line"
+    >
+      <span className="ibx-ask-line-who" aria-hidden>
+        {name}
+      </span>
+      <span
+        ref={whatRef}
+        className="ibx-ask-line-what"
+        data-command={said.command !== undefined ? "" : undefined}
+        aria-hidden
+      >
+        : {said.verb}
+        {said.file && (
+          <>
+            {" "}
+            <code className="ibx-ask-line-file" title={said.full}>
+              {said.file}
+            </code>
+          </>
+        )}
+        {said.command !== undefined && (
+          <>
+            {" "}
+            <code className="ibx-ask-line-cmd" title={said.full}>
+              {said.command}
+            </code>
+          </>
+        )}
+      </span>
+      {more > 0 && (
+        <span ref={moreRef} className="ibx-ask-line-more" aria-hidden>
+          +{more}
+        </span>
+      )}
+      <button
+        ref={reviewRef}
+        type="button"
+        className="ibx-gobtn ibx-ask-line-review"
+        aria-label="Review"
+        onClick={onReview}
+      >
+        {fit === "label" ? "Review" : <Ico icon={Eye} sm />}
+      </button>
     </div>
   );
 }

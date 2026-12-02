@@ -119,7 +119,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
 
     fn hide_main(&self) {
         if let Some(window) = super::main_window(self) {
-            if let Err(e) = window.hide() {
+            if let Err(e) = super::shown::hide(&window) {
                 log::warn!(target: "windows", "hide main failed: {e}");
             }
         }
@@ -128,7 +128,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
     fn show_main_window(&self) {
         match super::main_window(self) {
             Some(window) => {
-                let _ = window.show();
+                let _ = super::shown::show(&window);
                 let _ = window.set_focus();
             }
             None => log::warn!(target: "system", "no 'main' window to show"),
@@ -560,6 +560,9 @@ pub async fn return_all(
     life: &Lifecycle,
     wait: u64,
 ) -> Result<ReturnedAll, ReturnRefusal> {
+    // Step 0 of the switch: a geometry write still waiting goes to the profile it was made in,
+    // before any return writes the section.
+    persist::flush_geometry(registry);
     let (labels, destroy) = {
         let mut locked = WindowRegistry::locked(registry);
         if Locked::frozen(&locked) == Some(Frozen::Quit) {
@@ -640,21 +643,6 @@ pub async fn return_all(
 /// Clears a `Switch` freeze when the switch failed after [`return_all`].
 pub fn unfreeze_membership(registry: &WindowRegistry) {
     Locked::unfreeze_switch(&mut WindowRegistry::locked(registry));
-}
-
-/// After the profile changed: the new profile's saved satellites return to `main` (under
-/// `returning`), for `main`'s reload to open and confirm.
-pub fn after_profile_selected(registry: &WindowRegistry) {
-    let locked = WindowRegistry::locked(registry);
-    let sink = Locked::sink(&locked);
-    let Some(principal) = persist::PersistSink::principal(&*sink) else {
-        return;
-    };
-    match persist::boot_return(&*sink, &principal) {
-        Ok(0) => {}
-        Ok(moved) => log::info!(target: "windows", "{moved} saved items return after the switch"),
-        Err(e) => log::warn!(target: "windows", "saved windows not returned after the switch: {e}"),
-    }
 }
 
 // ── Quit flush ───────────────────────────────────────────────────────────────────────────
@@ -867,7 +855,11 @@ pub(crate) mod bench {
             self.windows.borrow().contains(label)
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
+        fn create_window(
+            &self,
+            label: &str,
+            _: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
             self.windows.borrow_mut().insert(label.to_owned());
             self.fx.borrow_mut().push(Fx::Created(label.to_owned()));
             Ok(())
@@ -1659,6 +1651,7 @@ mod return_all {
         move_item(host, reg, MAIN_LABEL, &tab("z.md"), NEW_WINDOW, true)
             == MoveStart::Refused {
                 reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
     }
 
@@ -1818,7 +1811,7 @@ mod return_all {
             returned.seqs
         );
         assert_eq!(returned.main_slice.label, MAIN_LABEL);
-        assert_eq!(returned.main_slice.owners, Some(Default::default()));
+        assert!(returned.main_slice.owners.is_empty());
         let wire = serde_json::to_value(&returned).unwrap();
         assert!(wire.get("mainSlice").is_some() && wire.get("seqs").is_some());
         let mut journal = returning(&sink.file(), "A");
@@ -1944,7 +1937,7 @@ mod return_all {
     }
 
     #[test]
-    fn the_new_profile_s_saved_windows_return_to_main_after_the_switch() {
+    fn with_tiles_off_the_new_profile_s_saved_windows_return_to_main_after_the_switch() {
         let sink = Fake::new("A");
         let reg =
             WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
@@ -1955,10 +1948,10 @@ mod return_all {
         let reg =
             WindowRegistry::with_persist_sink(Arc::clone(&sink) as Arc<dyn persist::PersistSink>);
         *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("B"));
-        after_profile_selected(&reg);
+        persist::restore_active_section(&host, &reg, false);
         assert!(returning(&sink.file(), "B").is_empty(), "B saved nothing");
         *sink.principal.lock().unwrap() = Some(crate::domain::Principal::from("A"));
-        after_profile_selected(&reg);
+        persist::restore_active_section(&host, &reg, false);
         assert_eq!(returning(&sink.file(), "A"), vec![tab("a.md")]);
     }
 }

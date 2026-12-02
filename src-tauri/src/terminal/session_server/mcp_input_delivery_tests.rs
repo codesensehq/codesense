@@ -82,8 +82,13 @@ fn remote_mcp_lost_input_ack_is_unknown_and_never_replayed() {
         )
         .unwrap();
     client.claim_writable_typed(&session).unwrap();
-    let result =
-        client.submit_shell_line_typed(&session, "printf 'ONCE_%s\\n' DELIVERED", 20, 2000);
+    let result = client.submit_shell_line_typed(
+        &session,
+        "printf 'ONCE_%s\\n' DELIVERED",
+        20,
+        2000,
+        InputOrigin::Agent,
+    );
     assert!(
         matches!(result, Err(InputDeliveryError::Unknown(_))),
         "{result:?}"
@@ -106,7 +111,7 @@ fn remote_mcp_lost_input_ack_is_unknown_and_never_replayed() {
     let output = text();
     assert_eq!(output.matches("ONCE_DELIVERED").count(), 1, "{output}");
     assert!(matches!(
-        client.submit_shell_line_typed(&session, "must-not-send", 20, 100),
+        client.submit_shell_line_typed(&session, "must-not-send", 20, 100, InputOrigin::Agent),
         Err(InputDeliveryError::NotSent(_))
     ));
 }
@@ -301,7 +306,9 @@ fn remote_native_submit_uses_agent_protocol_and_preserves_unconfirmed_delivery()
     use crate::commands::pty::InputRoute;
     let root = short_root();
     let listener = UnixListener::bind(socket_path(root.path())).unwrap();
-    let hello = mock_hello(instance_id(root.path()));
+    let mut hello = mock_hello(instance_id(root.path()));
+    // It predates input origins, so the client reads its activity before an agent's line.
+    hello.capabilities.push(Capability::ActivityV1);
     let host = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         stream
@@ -312,6 +319,11 @@ fn remote_native_submit_uses_agent_protocol_and_preserves_unconfirmed_delivery()
         while let Some((rid, request)) = next_call(&stream) {
             if matches!(request, Request::Listen) {
                 answer(&stream, rid, Ok(Reply::Done));
+                continue;
+            }
+            if matches!(request, Request::ActivitySnapshot) {
+                let snapshots = Vec::new();
+                answer(&stream, rid, Ok(Reply::ActivitySnapshot { snapshots }));
                 continue;
             }
             if submitted == 0 {
@@ -466,6 +478,8 @@ fn remote_run_against_mock_host(
     hello
         .capabilities
         .extend([Capability::WritableAttachment, Capability::AgentProcessV1]);
+    // It predates input origins, so the client reads its activity before an agent's line.
+    hello.capabilities.push(Capability::ActivityV1);
     let request_id = uuid::Uuid::new_v4();
     let workspace = crate::commands::pty_layout::workspace_key("org:team", "work");
     let session = sid("remote-input-tab");
@@ -519,6 +533,9 @@ fn remote_run_against_mock_host(
                             .collect(),
                     }
                 }
+                Request::ActivitySnapshot => Reply::ActivitySnapshot {
+                    snapshots: Vec::new(),
+                },
                 Request::SubmitLine { .. } => {
                     seen.agent_submit = true;
                     Reply::Flag { value: true }
@@ -696,7 +713,15 @@ fn cx3_send_to_a_starting_codex_local_and_remote_requires_turn_start() {
                         }
                     } else {
                         client
-                            .submit_line(&session, "first prompt", 200, 400, 4000, 3)
+                            .submit_line(
+                                &session,
+                                "first prompt",
+                                200,
+                                400,
+                                4000,
+                                3,
+                                InputOrigin::Agent,
+                            )
                             .unwrap()
                             .submitted
                     }

@@ -62,6 +62,7 @@ import {
   useSessionTab,
   useSessionHomeWorkspace,
   useSessionHomeWorkspaceId,
+  useSessionTeamKey,
   useSessionTiled,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -70,12 +71,15 @@ import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
 import { TileNeedsYouSlot } from "./tile-needs-you-slot";
-import { TileRailFace } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
-import { StoryHud } from "./story-hud";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
+import type { ChatStory } from "@/features/inbox/components/story-pin";
+import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { NoLeadAgentCell } from "@/features/shell/components/empty-workspace-cell";
+import { storyLead } from "../lib/story-workspace";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { SourceDiffOverlay } from "./source-diff-overlay";
 import { WorktreeEditorSurface } from "./source-editor-inset";
@@ -243,8 +247,9 @@ interface WorkspaceTerminalPanelsProps {
   /** This team's grid is hidden behind the shown team's (a warm team): its terminals are not
    *  visible, yet its panes stay mounted so coming back attaches nothing. */
   teamHidden?: boolean;
-  /** T.6: source repo identity for the workspace's terminal cwd. */
-  repoPath: string;
+  /** T.6: source repo identity for the workspace's terminal cwd. Nothing in the panels reads it
+   *  now that each workspace's chat roots its own story at its own repo. */
+  repoPath?: string;
   /** SW-EW-12 AC-11: double-clicking a split-tile's story-id opens the story doc
    *  (reuses `openFile`). Restores the
    *  behavior the retired flat WorkspaceBar pill carried. */
@@ -264,9 +269,6 @@ interface TileView {
   shown: boolean;
   /** See {@link WorkspaceTerminalPanelsProps.teamHidden}, with the same zoom rule. */
   teamHidden: boolean;
-  /** T.6: synthetic repo key for the active workspace — drives the file-refresh
-   *  live-reload signal the SW-EW-28 expanded HUD shares (SW-SC-4 gate). */
-  repoPath: string;
   /** SW-EW-18 AC-2: ≥2 foreground tiles → window controls (zoom/minimize) +
    *  drag handle are live; at N=1 the identity chrome still renders but those
    *  controls are omitted (nothing to zoom/rearrange against). */
@@ -316,7 +318,6 @@ export function WorkspaceTerminalPanels({
   teamKey,
   shown: shownProp,
   teamHidden = false,
-  repoPath,
   onOpenStoryDoc,
   onStoryStatusChange,
   frameProbe,
@@ -478,7 +479,6 @@ export function WorkspaceTerminalPanels({
       workspace: ws,
       shown: shown && !covered,
       teamHidden: teamHidden && !covered,
-      repoPath,
       split,
       isConsole,
       isFocused: ws.id === focusedWorkspaceId,
@@ -517,17 +517,15 @@ export function WorkspaceTerminalPanels({
     () => new Map(tiles.map((w) => [w.id, w.storyId?.trim() || w.storyTitle?.trim() || w.id])),
     [tiles],
   );
-  const renderRail = useCallback(
-    (id: string) => {
+  const railTab = useCallback(
+    (id: string): TileTab => {
       const name = railNames.get(id);
-      return (
-        <TileRailFace
-          tab={name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name }}
-        />
-      );
+      return name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name };
     },
     [railNames],
   );
+  const renderRail = useCallback((id: string) => <TileRailFace tab={railTab(id)} />, [railTab]);
+  const renderRailName = useCallback((id: string) => railNameOf(railTab(id)), [railTab]);
 
   // PT-13: the whole grid stays a drop target for the empty-area / center
   // fallback; SW-EW-17 adds per-tile edge zones inside each frame.
@@ -566,6 +564,7 @@ export function WorkspaceTerminalPanels({
             renderLeaf={renderLeaf}
             arrangement={floor?.drawn}
             renderRail={renderRail}
+            renderRailName={renderRailName}
             onUnfold={floor?.unfold}
           />
         </div>
@@ -1160,7 +1159,7 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
         </ProbedTree>
       </div>
       {/* SW-TP CAP-13: the standalone per-tab primitives toolbar is retired.
-          Its contents (cwd, progress note, Editor/Diff/Inbox/HUD toggles) have
+          Its contents (cwd, progress note, Editor/Diff/Inbox toggles) have
           moved into the per-tab TerminalGridCaption strip above each visible
           tab's terminal body. See mount in `TerminalPane`. */}
       {/* The tile's "agent needs you" slot: a pending ask_user from one of this
@@ -1214,20 +1213,9 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             <WorkspaceKeptModified ws={ws} teamKey={teamKey} />
           </div>
         )}
-        {/* SW-EW-28: per-tile story-context HUD floats over the terminal (z-10,
-            below the z-20 drag bands). Visibility/size are per-workspace (the
-            chrome toggle drives show/hide); the compact card shows the story
-            summary / epic purpose, the expanded view the full doc. */}
-        <StoryHud
-          hostTeamKey={teamKey}
-          workspace={ws}
-          isFocused={isFocused}
-          repoPath={view.repoPath}
-          zoomActive={view.zoomActive}
-        />
-        {/* The per-tab source-diff review overlay — same per-tile mount as
-            StoryHud, but render-gated on `isFocused` AND keyed on the active
-            tab's sessionId (DESIGN-per-tab-primitives.md §3.2). */}
+        {/* The per-tab source-diff review overlay — a per-tile mount, render-gated on
+            `isFocused` AND keyed on the active tab's sessionId
+            (DESIGN-per-tab-primitives.md §3.2). */}
         <SourceDiffOverlay
           workspace={ws}
           teamKey={teamKey}
@@ -1508,8 +1496,7 @@ interface PaneView {
   isCell: boolean;
   isActiveTab: boolean;
   isVisible: boolean;
-  /** The inbox beside the terminal is shown: the pane is visible, or the CLI is hidden and the
-   *  rail stays up. */
+  /** Its chat is mounted: the pane shows (its chat may be hidden behind the CLI). */
   inboxVisible: boolean;
   paneFocus: FocusIndicator | undefined;
   /** The owning tile's focus, threaded only to the active tab's caption. */
@@ -1536,6 +1523,22 @@ interface PaneView {
   inTile?: boolean;
   /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
   firstNewLine?: boolean;
+  /** Its workspace's story, pinned first in its chat: a story or epic workspace's only. */
+  story?: ChatStory;
+}
+
+/** The story a story or epic workspace's chats pin, read from its team's files (the
+ *  workspace's own repo, as a strip's terminals are rooted). */
+function chatStoryOf(
+  ws: Workspace | undefined,
+  teamKey: string | undefined,
+): ChatStory | undefined {
+  if (!ws || !teamKey || !getKindCapabilities(ws.kind).storyInViewer) return undefined;
+  const repoPath = ws.sourceRepoSlug
+    ? (buildSyntheticRepoPathFromPrompt({ teamKey, sourceRepoSlug: ws.sourceRepoSlug }) ??
+      undefined)
+    : undefined;
+  return { workspace: ws, teamKey, repoPath };
 }
 
 /** The values every pane of a body shares. */
@@ -1652,6 +1655,7 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
         visible={view.inboxVisible}
         shown={view.chatShown}
         chatSlot={view.chatSlot}
+        story={view.story}
       >
         {tab.origin && ws ? (
           <RemoteTerminalPane
@@ -1789,6 +1793,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   // + the one-shot clear-on-settle + the materialize-start watchdog all live in
   // one focused hook (`useWorkspaceOverlayState`) so the body stays a thin render.
   const overlay = useWorkspaceOverlayState(ws, teamKey);
+  const story = useMemo(() => chatStoryOf(ws, teamKey), [ws, teamKey]);
   const operationAnnouncement = useOperationAnnouncement(ws);
   // SW-LN-29 (M-28): a command held for context that had to run without it
   // (hold timeout). Cleared once the context lands, so the chip then says ready.
@@ -1851,7 +1856,9 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           isCell,
           isActiveTab,
           isVisible,
-          inboxVisible: isVisible || !shown,
+          // Only a shown workspace's chats are mounted (a CLI-side one included).
+          inboxVisible: isVisible,
+          story,
           paneFocus: isCell ? paneFocusIndicator(tab.id) : undefined,
           tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
           autoFocus: isFocused && isActiveTab,
@@ -2025,7 +2032,8 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
 });
 
 /** A workspace leaf's body in a tile: the workspace's terminal body, as the team view draws
- *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. */
+ *  it, shown while its tile is. Nothing renders for a workspace the team no longer has. A story
+ *  workspace with no lead and no terminal shows the no-lead agent cell instead. */
 export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   teamKey,
   workspaceId,
@@ -2039,7 +2047,15 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
+  const storyId = ws?.kind === "story" ? ws.storyId : undefined;
+  // An unread session list is not "no lead": the cell waits for it rather than flash.
+  const noLead = useInboxSessionsStore(
+    (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
+  );
+  const noTabs = useWorkspaceTabs(teamKey, workspaceId).tabs.length === 0;
   if (!ws) return null;
+  // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.
+  if (noLead && noTabs) return <NoLeadAgentCell teamKey={teamKey} />;
   return (
     <WorkspaceTerminalBody
       workspace={ws}
@@ -2087,6 +2103,9 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   const tiled = useSessionTiled(tabId);
   const ws = useSessionHomeWorkspace(tabId);
   const workspaceId = useSessionHomeWorkspaceId(tabId);
+  // The chat's story is its home's, read from the home team's files.
+  const homeTeamKey = useSessionTeamKey(tabId);
+  const story = useMemo(() => chatStoryOf(ws, homeTeamKey), [ws, homeTeamKey]);
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const lives = useTerminalLives();
@@ -2101,9 +2120,10 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       isCell: false,
       isActiveTab: true,
       isVisible: context.visible,
-      // A hidden agent tile keeps its chat mounted, as a hidden strip does.
-      inboxVisible: chatShown !== undefined,
+      // An agent tile mounts its chat only while the tile shows.
+      inboxVisible: chatShown !== undefined && context.visible,
       chatShown,
+      story,
       firstNewLine: chatShown !== undefined,
       chatSlot,
       paneFocus: undefined,
@@ -2131,6 +2151,15 @@ export const TerminalTabBody = memo(function TerminalTabBody({
     </div>
   );
 });
+
+/** A workspace's terminal tabs, its active tab and the CLI area's tab actions for its tile, for a
+ *  bar drawn outside the team view: a workspace leaf's bar in the tile host. */
+export function useWorkspaceTileTabs(teamKey: string, workspaceId: string) {
+  const { tabs, activeTabId } = useWorkspaceTabs(teamKey, workspaceId);
+  const focusTile = useFocusTile(teamKey, workspaceId);
+  const actions = useTileTabActions(teamKey, workspaceId, focusTile);
+  return { tabs, activeTabId, actions };
+}
 
 // ---------------------------------------------------------------------------
 // useTileTabActions — tab bundle scoped to ONE tile's workspace

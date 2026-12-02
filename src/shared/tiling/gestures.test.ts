@@ -20,7 +20,7 @@ const MIN_ROWS: Record<string, number> = {
   "docs-tile": 2,
   "story-workspace": 5,
   "cli-group": 8,
-  "named-groups": 5,
+  "named-groups": 4,
   "other-window": 3,
   "pin-dashboard": 1,
   "agent-arrange": 4,
@@ -31,6 +31,7 @@ const MIN_ROWS: Record<string, number> = {
   "swap-and-sizes": 6,
   "agent-interrupt": 2,
   "split-and-move": 3,
+  "permission-card": 2,
 };
 
 const SHIPPED: Record<string, { verb: string; owner: string }> = {
@@ -62,6 +63,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "notFound.openMatch": { verb: "tile_move", owner: "tile-verbs" },
   "notFound.remove": { verb: "tile_close", owner: "tile-verbs" },
   "docTile.openSide": { verb: "tile_open", owner: "read-and-open" },
+  "group.saveAs": { verb: "group_create", owner: "group-verbs" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);
@@ -199,17 +201,37 @@ describe("the gesture registry", () => {
 });
 
 describe("the verb refusals table", () => {
-  it("holds the four reasons the dispatcher gives, each with text and a fix kind", () => {
+  it("holds the reasons the tile and permission verbs give, each with text and a fix kind", () => {
     expect(Object.keys(refusals).sort()).toEqual([
+      "askMismatch",
+      "askOpen",
+      "cliOnly",
       "flagOff",
+      "noCallerTab",
+      "noOpenAsk",
       "noSuchWindow",
+      "notAgentLaunch",
+      "otherTeam",
+      "ownLaunchChain",
+      "personOnly",
+      "remoteSession",
+      "sessionHeld",
       "shownIn",
+      "staleAsk",
+      "unknownChoice",
       "windowsUnavailable",
     ]);
     for (const [reason, { text, fix }] of Object.entries(refusals)) {
       expect(text, reason).toMatch(/\S/);
-      expect([null, "confirm", "windows"], reason).toContain(fix);
+      expect([null, "confirm", "windows", "choices"], reason).toContain(fix);
     }
     expect(refusals.noSuchWindow.fix).toBe("windows");
+    expect(refusals.unknownChoice.fix).toBe("choices");
+    expect(refusals.askOpen.text).toBe(
+      "it is waiting on a permission ask; ask the person to answer on its card, or answer with permission_answer if you may",
+    );
+    expect(refusals.personOnly.text).toBe(
+      "Only a person can allow this for the future; use the card or the CLI.",
+    );
   });
 });

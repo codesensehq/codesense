@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: MIT
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import { render, screen, waitFor } from "@/test-utils";
+
+// The strip's world: every strip test file mocks these the same way, from `strip`'s state.
+vi.mock("@/shared/lib/tiles-enabled", async () => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return { tilesEnabled: async () => strip.tiles };
+});
+vi.mock("@/tauri/commands", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("@/tauri/commands")>()),
+    readFile: async (path: string) => strip.stories[path] ?? "",
+  };
+});
+vi.mock("../hooks/use-waiting-set", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("../hooks/use-waiting-set")>()),
+    useWaitingItems: () => strip.needs,
+  };
+});
+vi.mock("../hooks/use-workspace-crews", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("../hooks/use-workspace-crews")>()),
+    useWorkspaceCrews: () => strip.crews,
+  };
+});
+vi.mock("@/features/inbox/hooks/use-inbox-sessions", async (original) => ({
+  ...(await original<typeof import("@/features/inbox/hooks/use-inbox-sessions")>()),
+  useWatchInboxSessions: () => {},
+}));
+vi.mock("../lib/terminal-close", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("../lib/terminal-close")>()),
+    hideWorkspace: strip.hide,
+  };
+});
+vi.mock("../lib/story-workspace-app", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("../lib/story-workspace-app")>()),
+    closeAndKeepInApp: strip.closeAndKeep,
+  };
+});
+vi.mock("../lib/focus-cascade", async (original) => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return {
+    ...(await original<typeof import("../lib/focus-cascade")>()),
+    revealOrToggleTerminal: strip.toggleTerminal,
+  };
+});
+
+vi.mock("@/features/shell/components/tile-host-mount", async () => {
+  const { strip } = await import("./open-work-strip.test-state");
+  return { useTilesFlag: () => strip.tiles };
+});
+vi.mock("./workspace-tray", () => ({
+  WorkspaceTray: () => <div data-testid="workspace-tray" />,
+}));
+
+import { SharedWorkspaceTray } from "./shared-workspace-tray";
+import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./test-utils/open-work-strip";
+
+beforeEach(resetStrip);
+
+describe("the tiles flag", () => {
+  it("off: today's tray shows and the strip is not mounted", () => {
+    strip.tiles = false;
+    seedStrip([storyWs("1")]);
+    render(<SharedWorkspaceTray teamKey={TEAM} />);
+    expect(screen.getByTestId("workspace-tray")).toBeInTheDocument();
+    expect(screen.queryByTestId("open-work-strip")).toBeNull();
+  });
+
+  it("on: the strip takes the tray's place, with the same items", async () => {
+    seedStrip([storyWs("1"), storyWs("2")]);
+    render(<SharedWorkspaceTray teamKey={TEAM} />);
+    expect(screen.queryByTestId("workspace-tray")).toBeNull();
+    await waitFor(() => expect(screen.getByTestId("open-work-strip")).toBeInTheDocument());
+    expect(screen.getByRole("button", { name: /^2, ⌘2/ })).toBeInTheDocument();
+  });
+});

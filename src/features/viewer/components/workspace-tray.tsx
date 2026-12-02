@@ -33,6 +33,7 @@ import {
   useTrayMoveRefused,
 } from "../lib/tray-reorder-drag";
 import { clearTrayMove, useLastTrayMove } from "@/shared/lib/tray-move-announcement";
+import { useJumpKeyText } from "../hooks/use-shortcut-text";
 import { useTrayReorder } from "../hooks/use-tray-reorder";
 import { closeWorkspace, endWorkspace, hideWorkspace, useCloseVerb } from "../lib/terminal-close";
 import {
@@ -55,7 +56,6 @@ import {
 import { useWorkspaceCrews, type PillCrew } from "../hooks/use-workspace-crews";
 import { usePillLabel, WorkspacePill } from "./workspace-pill";
 import { formatKeystrokeDisplay, hasMod, isMac } from "@/shared/lib/shortcuts/keystroke";
-import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { ScopedStatusMark } from "./session-status-mark";
 import { HiddenTabMenuItems } from "./hidden-tab-menu-items";
 import {
@@ -507,13 +507,7 @@ function WorkspaceName({ workspace }: { workspace: Workspace }) {
 /** The pill's jump key (`Cmd+N` on a Mac, `Ctrl+N` elsewhere, unless rebound), as Settings →
  *  Shortcuts binds it: the hint follows a rebind. A long binding truncates inside the end slot. */
 function TrayShortcutHint({ n }: { n: number }) {
-  const binding = useEffectiveShortcut(`viewer.jump-workspace-${n}`);
-  let shown = "";
-  try {
-    shown = formatKeystrokeDisplay(binding);
-  } catch {
-    // A stale saved binding that no longer parses shows no hint.
-  }
+  const shown = useJumpKeyText(n);
   if (!shown) return null;
   return (
     <span

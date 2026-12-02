@@ -787,6 +787,48 @@ pub(crate) fn inbox_replay_request(
         .optional()?)
 }
 
+/// The id each message of the human's was sent under, by message id: the part of the retry
+/// key after `mail:human:`. A send that named none is absent.
+pub(crate) fn human_client_ids(
+    store: &WeftStore,
+) -> WvWriteResult<std::collections::HashMap<i64, String>> {
+    let conn = store.conn()?;
+    client_ids_in(&conn)
+}
+
+/// A caller's `client_id` as stored: trimmed, and none when it is blank.
+pub(crate) fn clean_client_id(raw: Option<&str>) -> Option<&str> {
+    let id: &str = raw?.trim();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+fn client_ids_in(
+    conn: &rusqlite::Connection,
+) -> WvWriteResult<std::collections::HashMap<i64, String>> {
+    let prefix = format!("mail:{HUMAN}:");
+    // The key is a text primary key: a range over the prefix reads only the human's sends.
+    let upper = format!("mail:{HUMAN};");
+    let mut stmt = conn.prepare(
+        "SELECT request_id, message_id FROM wv_send_message_request \
+         WHERE request_id >= ?1 AND request_id < ?2",
+    )?;
+    let rows = stmt.query_map([&prefix, &upper], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+    })?;
+    let mut ids = std::collections::HashMap::new();
+    for row in rows {
+        let (key, message_id) = row?;
+        if let Some(id) = key.strip_prefix(&prefix) {
+            ids.insert(message_id, id.to_string());
+        }
+    }
+    Ok(ids)
+}
+
 /// A retry key commits with its message, so losing the response cannot duplicate mail.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn inbox_insert_request(

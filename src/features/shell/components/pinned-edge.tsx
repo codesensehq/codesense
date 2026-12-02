@@ -1,41 +1,37 @@
 // SPDX-License-Identifier: MIT
 /**
- * The pinned edge: this window's pins, up to three, as 32 px strips on the right of the window,
- * each with its kind's icon and its name, the Inbox with its count. A click opens the pin's
- * overlay over the right of the tiles; a pinned key that is also placed shows as open, and its
- * strip focuses the placed tile instead.
+ * The right bar's rail: the bar's toggle, then this window's pins as 32 px strips on the right of
+ * the window, each with its kind's icon and its name, the Inbox with its count. The pins scroll
+ * when they outgrow the window; the toggle stays put. A click shows the pin in the docked bar
+ * (`right-bar.tsx`), or over the tiles while the bar is folded; a pinned key that is also placed
+ * shows as open, and its strip focuses the placed tile instead.
  *
  * Main window only, and only with the tiles flag on: a satellite and a flag-off window draw
  * nothing and read no pins.
  */
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type RefObject,
-} from "react";
+import { PanelRight } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
+import { InfoTip } from "@/components/ui/tooltip";
+import { KIND_ICONS, railNameOf } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { useInboxWaiting } from "@/features/shell/lib/inbox-waiting";
 import {
-  chooseUnpin,
+  BAR_FOLDED_TOGGLE,
   closePinOverlay,
   followPinRewrites,
   loadPins,
-  openPinOverlay,
-  PIN_LIMIT,
+  openLastPinOverlay,
   pinEdgeRow,
   placedAmong,
+  pressPin,
   replacePins,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { useBarDocked } from "@/features/shell/lib/right-bar-dock";
 import { currentWindowLabel, isMainWindow } from "@/shared/lib/current-window";
 import { useActiveTeamKey } from "@/shared/lib/team-key";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -110,13 +106,13 @@ function pinName(key: string, waiting: number | null | undefined, open: boolean)
   return parts.join(", ");
 }
 
-/** The open overlay's body in the tile host. */
+/** The folded bar's body over the tiles. */
 const overlayBody = (key: string) =>
   document.querySelector<HTMLElement>(`[data-tile-body="${CSS.escape(key)}"]`);
 
 /**
- * While a pin's overlay is open: focus moves into it, Esc collapses it with focus going back, and
- * a click or a focus outside the overlay and the edge collapses it where focus went. A frame
+ * While the folded bar is open over the tiles: focus moves into it, Esc closes it with focus
+ * going back, and a click or a focus outside it and the rail closes it where focus went. A frame
  * takes the pointer from the page, so a click into one outside is seen as the window losing focus
  * to it.
  */
@@ -166,10 +162,44 @@ interface PinStripProps {
   waiting?: number | null;
 }
 
-/** The edge's strips, one per pin, in order. */
+/** The bar's toggle: opens and closes the docked bar, or the folded bar over the tiles. */
+function BarToggle() {
+  const docked = useBarDocked();
+  const folded = usePinnedEdge((s) => s.folded);
+  const over = usePinnedEdge((s) => s.folded && s.overlay);
+  const expanded = folded ? over : docked;
+  const label = folded
+    ? over
+      ? "Right bar, open over the tiles"
+      : "Right bar, opens over the tiles: window too narrow to dock it"
+    : "Right bar";
+  const tip = folded && !over ? BAR_FOLDED_TOGGLE : expanded ? "Close right bar" : "Open right bar";
+  return (
+    <button
+      type="button"
+      data-right-bar-toggle=""
+      aria-label={label}
+      aria-expanded={expanded}
+      title={tip}
+      // Folded, the overlay's focus goes back here.
+      onClick={(event) => openLastPinOverlay(event.currentTarget)}
+      className={`flex h-[26px] w-[26px] flex-shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+        expanded ? "bg-muted text-foreground" : ""
+      }`}
+    >
+      <PanelRight className="h-[15px] w-[15px]" aria-hidden="true" />
+    </button>
+  );
+}
+
+/** The bar's rail: its toggle, then one strip per pin, in order. */
 export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
   const pins = usePinnedEdge((s) => s.pins);
-  const open = usePinnedEdge((s) => s.open);
+  const selected = usePinnedEdge((s) => s.open);
+  const over = usePinnedEdge((s) => s.folded && s.overlay);
+  const docked = useBarDocked();
+  // The pin the bar shows now, docked or over the tiles.
+  const open = docked || over ? selected : null;
   // An F6 stop between the tiles and the strip while the edge holds a pin.
   const landmarkRef = useLandmark("pinned-edge", pins.length > 0);
   const edge = useRef<HTMLElement | null>(null);
@@ -180,7 +210,7 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
     },
     [landmarkRef],
   );
-  useOverlayFocus(open, edge);
+  useOverlayFocus(over ? selected : null, edge);
   if (pins.length === 0) return null;
   return (
     <aside
@@ -190,155 +220,66 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
       data-testid="pinned-edge"
       className="flex w-8 flex-shrink-0 flex-col items-center gap-1 border-l border-border bg-background py-1.5"
     >
-      {pins.map((key) => {
-        const face = tabFaceOfKey(key);
-        const Icon = KIND_ICONS[face.kind];
-        const isPlaced = placed.has(key);
-        const shows = isPlaced || open === key;
-        const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
-        return (
-          <button
-            key={key}
-            type="button"
-            data-pin={key}
-            aria-label={pinName(key, waiting, shows)}
-            aria-pressed={shows}
-            title={face.fullName ?? face.name}
-            onClick={(event) => {
-              if (isPlaced) onFocusPlaced(key);
-              else if (open === key) closePinOverlay();
-              // Safari does not focus a clicked button: focus goes back to this pin.
-              else openPinOverlay(key, event.currentTarget);
-            }}
-            className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-              shows ? "bg-muted text-foreground" : ""
-            }`}
-          >
-            <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
-            {badge !== null && (
-              <Badge tone="needs" data-pin-badge="">
-                {badge}
-              </Badge>
-            )}
-            <span
-              data-pin-caption=""
-              className="max-h-40 truncate text-sm text-foreground [writing-mode:vertical-rl]"
-            >
-              {face.name}
-            </span>
-          </button>
-        );
-      })}
+      <BarToggle />
+      <hr role="presentation" className="w-4 flex-shrink-0 border-border" />
+      <div
+        data-pin-list=""
+        className="flex min-h-0 w-full flex-1 flex-col items-center gap-1 overflow-y-auto"
+      >
+        {pins.map((key) => {
+          const face = tabFaceOfKey(key);
+          const Icon = KIND_ICONS[face.kind];
+          const isPlaced = placed.has(key);
+          const shows = isPlaced || open === key;
+          const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
+          return (
+            <InfoTip key={key} label={railNameOf(face)} side="left">
+              <button
+                type="button"
+                data-pin={key}
+                aria-label={pinName(key, waiting, shows)}
+                aria-pressed={shows}
+                onClick={(event) => {
+                  if (isPlaced) onFocusPlaced(key);
+                  // Safari does not focus a clicked button: focus goes back to this pin.
+                  else pressPin(key, event.currentTarget);
+                }}
+                className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  shows ? "bg-muted text-foreground" : ""
+                }`}
+              >
+                <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
+                {badge !== null && (
+                  <Badge tone="needs" data-pin-badge="">
+                    {badge}
+                  </Badge>
+                )}
+              </button>
+            </InfoTip>
+          );
+        })}
+      </div>
     </aside>
   );
 }
 
 /**
- * Pins `tileKey` to this window's edge, in one write. With the edge full it asks which pin to
- * unpin first and resolves once that closes: `"pinned"` on a pick, `"cancelled"` on a cancel. A
+ * Pins `tileKey` to this window's right bar, in one write, and resolves `"pinned"` once kept. A
  * key already pinned stays as it is. Nothing is pinned in a satellite, with the tiles flag off,
- * or when the store refuses the write. The caller removes a placed tile from the tree and
- * records the change.
+ * or when the store refuses the write (a full bar says so on the status line). The caller
+ * removes a placed tile from the tree and records the change.
  */
 export async function pinTile(tileKey: string): Promise<"pinned" | "cancelled"> {
   if (!isMainWindow() || !(await tilesEnabled())) return "cancelled";
   try {
-    // The list is built on the stored pins, never on what the edge last read: that may not be
+    // The list is built on the stored pins, never on what the bar last read: that may not be
     // read yet, may have failed, or may be another org's.
     const stored = await loadPins();
     if (stored.includes(tileKey)) return "pinned";
-    let unpin: string | null = null;
-    if (stored.length >= PIN_LIMIT) {
-      unpin = await chooseUnpin(tileKey);
-      if (unpin === null) return "cancelled";
-    }
-    // Read again: the pins may have changed while the chooser asked.
-    const kept = (await loadPins()).filter((key) => key !== unpin && key !== tileKey);
-    if (kept.length >= PIN_LIMIT) return "cancelled";
-    return (await replacePins([...kept, tileKey])) ? "pinned" : "cancelled";
+    return (await replacePins([...stored, tileKey])) ? "pinned" : "cancelled";
   } catch {
     return "cancelled";
   }
-}
-
-/** "Pinned holds 3": which pin to unpin so another can be pinned. Its rows are menu items; the
- *  arrows move between them, Enter picks one and Esc cancels. Focus goes back on close. */
-function UnpinChooser() {
-  const chooser = usePinnedEdge((s) => s.chooser);
-  const pins = usePinnedEdge((s) => s.pins);
-  const menu = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    if (!chooser) return;
-    const from = document.activeElement;
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
-    return () => {
-      if (from instanceof HTMLElement && from.isConnected) from.focus();
-    };
-  }, [chooser]);
-
-  if (!chooser) return null;
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    const items = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
-    const at = items.indexOf(document.activeElement as HTMLElement);
-    const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-    if (step !== undefined) {
-      event.preventDefault();
-      items[(at + step + items.length) % items.length]?.focus();
-    } else if (event.key === "Home" || event.key === "End") {
-      event.preventDefault();
-      items[event.key === "Home" ? 0 : items.length - 1]?.focus();
-    } else if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      items[at]?.click();
-    } else if (event.key === "Escape") {
-      event.preventDefault();
-      event.stopPropagation();
-      chooser.settle(null);
-    }
-  };
-  return (
-    <div
-      ref={menu}
-      role="menu"
-      aria-label={`Pinned holds ${PIN_LIMIT}`}
-      onKeyDown={onKeyDown}
-      className="fixed top-12 right-10 z-50 w-72 rounded-md border border-border bg-popover p-1.5 text-sm text-popover-foreground shadow-md"
-    >
-      <div className="px-2 pt-1.5 pb-1 text-xs font-semibold text-muted-foreground">
-        Unpin one to pin {tabFaceOfKey(chooser.key).name}:
-      </div>
-      {pins.map((key) => {
-        const face = tabFaceOfKey(key);
-        const Icon = KIND_ICONS[face.kind];
-        return (
-          <button
-            key={key}
-            type="button"
-            role="menuitem"
-            tabIndex={-1}
-            aria-label={`Unpin ${face.name}`}
-            onClick={() => chooser.settle(key)}
-            className="flex min-h-7 w-full items-center gap-2 rounded-md px-2 py-0.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-          >
-            <Icon className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
-            <span className="min-w-0 flex-1 truncate">{face.name}</span>
-            <span className="text-xs text-muted-foreground">Unpin</span>
-          </button>
-        );
-      })}
-      <hr className="my-1 border-border" />
-      <button
-        type="button"
-        role="menuitem"
-        tabIndex={-1}
-        onClick={() => chooser.settle(null)}
-        className="flex min-h-7 w-full items-center rounded-md px-2 py-0.5 text-left hover:bg-muted focus-visible:bg-muted focus-visible:outline-none"
-      >
-        Cancel
-      </button>
-    </div>
-  );
 }
 
 /** The Inbox's count in the title bar, while the Inbox is neither placed nor pinned, so it never
@@ -397,13 +338,10 @@ export function PinnedEdge() {
 
   if (!shown) return null;
   return (
-    <>
-      <PinStrip
-        placed={placed}
-        onFocusPlaced={(key) => openKeyInTiles(teamKey, key)}
-        waiting={waiting}
-      />
-      <UnpinChooser />
-    </>
+    <PinStrip
+      placed={placed}
+      onFocusPlaced={(key) => openKeyInTiles(teamKey, key)}
+      waiting={waiting}
+    />
   );
 }

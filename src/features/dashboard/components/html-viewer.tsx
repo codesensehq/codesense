@@ -26,7 +26,7 @@ import { focusActiveWorkspaceTerminal } from "@/features/viewer/lib/focus-cascad
 import { buildTeamKey, parseTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, selectFocusedSession } from "@/shared/stores/viewer-store";
 import { messageFrameHeight } from "@/features/weft/lib/inbox-message-frame";
-import { matchShortcut } from "@/shared/hooks/use-shortcut-handler";
+import { matchShortcut } from "@/shared/hooks/handle-shortcut-keydown";
 import { dispatchFrameShortcut, getMenuActionGate } from "@/app/menu-action-dispatch";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import {
@@ -58,6 +58,12 @@ import { bridgeResolveOpenTarget, getHttpApiPort, writeContentFile } from "@/tau
 import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
+import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
+import {
+  closeSatelliteForCmdW,
+  satelliteClaims,
+  satelliteGate,
+} from "@/shared/windows/satellite-shortcuts";
 import { openInMain } from "@/shared/windows/move-commands";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
@@ -260,22 +266,30 @@ export type FrameShortcutHandler = (
   textFieldTarget: boolean,
 ) => boolean;
 
-/** Match a key forwarded from a frame against the registry with the host's UI gate,
- *  and run what it finds. */
+/** Match a key forwarded from a frame against the registry with this window's gate, and run
+ *  what it finds: `main` runs it, a satellite dispatches it by the forward rule as its own keys
+ *  do (`satellite-shortcuts.ts`). */
 function dispatchFrameKey(
   key: KeyboardEventInit & { key: string; code: string },
   editorTarget = false,
   textFieldTarget = false,
 ): boolean {
+  const main = isMainWindow();
   const action = matchShortcut(
     keydownEvent(key),
     useShortcutsStore.getState().shortcuts,
-    getMenuActionGate(),
+    main ? getMenuActionGate() : satelliteGate(),
     editorTarget,
     textFieldTarget,
   );
-  if (action) dispatchFrameShortcut(action.id);
-  return !!action;
+  if (!action) return false;
+  if (main) {
+    dispatchFrameShortcut(action.id);
+    return true;
+  }
+  if (!satelliteClaims(action)) return false;
+  void dispatchSatelliteMenuAction(action.id, "frame");
+  return true;
 }
 
 /** What a doc's `sessions()` would return now, as a comparable key. Every live
@@ -1777,7 +1791,10 @@ export function HtmlViewer({
         // A maximized surface in front closes first, as ⌘W does from its chrome.
         if (exitTopmostOverlay(focusElement)) return;
         // A pane or a message is not a tab: ⌘W inside it must not close the centre tab.
-        if (!embedded) closeActiveFileTab(filePath);
+        if (embedded) return;
+        // A satellite closes its item, or itself when empty, as its own ⌘W does.
+        if (isMainWindow()) closeActiveFileTab(filePath);
+        else closeSatelliteForCmdW();
         return;
       }
 
@@ -1966,8 +1983,8 @@ export function HtmlViewer({
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
         if (overlay) requestOverlayExit(overlay);
-        // A frame in a pin's open overlay collapses it, as Esc does on the page.
-        else if (focusElement?.closest("[data-tile-overlay]")) closePinOverlay();
+        // A frame in the right bar open over the tiles closes it, as Esc does on the page.
+        else if (focusElement?.closest('[data-tile-pane="over"]')) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.
         else if (focusTileTab(focusElement)) return;
         else if (

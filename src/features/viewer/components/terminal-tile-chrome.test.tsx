@@ -149,11 +149,10 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
     await user.click(screen.getByTestId("tile-view-options-g"));
     expect(await screen.findByTestId("source-diff-toggle-g")).toBeInTheDocument();
     expect(screen.getByTestId("code-editor-toggle-g")).toBeInTheDocument();
-    // No story-HUD on a `generic` kind — that one stays kind-gated.
-    expect(screen.queryByTestId("story-hud-toggle-g")).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitemcheckbox", { name: /summary/i })).toBeNull();
   });
 
-  it("a kind without story-HUD still gets ⋮ via Split, and Split splits the active tab", async () => {
+  it("a root tile still gets ⋮ via Split, and Split splits the active tab", async () => {
     const user = userEvent.setup();
     const onSplitTab = vi.fn();
     const root: Workspace = { id: "r", kind: "root", cwd: "/r", status: "ready" };
@@ -180,23 +179,26 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
     expect(onToggleZoom).toHaveBeenCalledTimes(1);
   });
 
-  it("opens to the three view toggles on a story tile", async () => {
+  it("opens to the diff and editor toggles on a story tile, with no story summary item", async () => {
     const user = userEvent.setup();
     renderChrome();
     await user.click(screen.getByTestId(`tile-view-options-${ws.id}`));
-    expect(await screen.findByTestId(`story-hud-toggle-${ws.id}`)).toBeInTheDocument();
+    const menu = await screen.findByTestId(`tile-view-options-menu-${ws.id}`);
     expect(screen.getByTestId(`source-diff-toggle-${ws.id}`)).toBeInTheDocument();
     expect(screen.getByTestId(`code-editor-toggle-${ws.id}`)).toBeInTheDocument();
+    // The story is pinned in each agent chat now: the menu has no story item.
+    expect(menu).not.toHaveTextContent(/summary/i);
+    expect(screen.queryAllByRole("menuitemcheckbox")).toHaveLength(2);
   });
 
-  it("SW-VE-12: an epic tile offers the epic summary + code-editor (source-diff stays off)", async () => {
+  it("SW-VE-12: an epic tile offers the code-editor (source-diff stays off), and no epic summary", async () => {
     const user = userEvent.setup();
     const epic: Workspace = { id: "e", kind: "epic", cwd: "/r", status: "ready" };
     renderChrome({ workspace: epic });
+    expect(screen.getByTestId("tile-view-options-e")).toBeInTheDocument();
     await user.click(screen.getByTestId("tile-view-options-e"));
-    const hud = await screen.findByTestId("story-hud-toggle-e");
-    // The epic HUD renders the epic README, so the item reads "Epic summary".
-    expect(hud).toHaveTextContent("Epic summary");
+    const menu = await screen.findByTestId("tile-view-options-menu-e");
+    expect(menu).not.toHaveTextContent("Epic summary");
     // SW-VE-12: epic gains code-editor via `sourceCapable`. Source diff still
     // gates on `diffCapable` (false for epic) so the overlay never opens on
     // a cwd whose enclosing-repo diff would mislead.
@@ -206,10 +208,9 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
 
   // Table-driven so a copy-paste swap (wrong toggle action on a descriptor) fails:
   // each item must flip ONLY its own store slice, and exactly once (a double-fire
-  // would land back on `before` and fail the `!before` assertion). Story-HUD stays
-  // keyed by workspaceId; the per-tab primitives key on the active tab's sessionId.
+  // would land back on `before` and fail the `!before` assertion). The per-tab
+  // primitives key on the active tab's sessionId.
   it.each([
-    { testId: "story-hud-toggle", slice: "storyHudShown" as const, keyBy: "ws" as const },
     {
       testId: "source-diff-toggle",
       slice: "sourceDiffShownBySession" as const,
@@ -220,36 +221,33 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
       slice: "worktreeEditorOpenBySession" as const,
       keyBy: "session" as const,
     },
-  ])(
-    "toggling $testId flips only its own store slice ($slice)",
-    async ({ testId, slice, keyBy }) => {
-      const user = userEvent.setup();
-      const id = `oc14-${testId}`;
-      const storyWs: Workspace = { ...ws, id };
-      const key = keyBy === "ws" ? id : "t1";
-      const before = useViewerStore.getState()[slice][key] ?? false;
-      renderChrome({ workspace: storyWs });
-      await user.click(screen.getByTestId(`tile-view-options-${id}`));
-      await user.click(await screen.findByTestId(`${testId}-${id}`));
-      expect(useViewerStore.getState()[slice][key]).toBe(!before);
-    },
-  );
+  ])("toggling $testId flips only its own store slice ($slice)", async ({ testId, slice }) => {
+    const user = userEvent.setup();
+    const id = `oc14-${testId}`;
+    const storyWs: Workspace = { ...ws, id };
+    const key = "t1";
+    const before = useViewerStore.getState()[slice][key] ?? false;
+    renderChrome({ workspace: storyWs });
+    await user.click(screen.getByTestId(`tile-view-options-${id}`));
+    await user.click(await screen.findByTestId(`${testId}-${id}`));
+    expect(useViewerStore.getState()[slice][key]).toBe(!before);
+  });
 
   it("closes the menu on select and still fires the toggle", async () => {
     const user = userEvent.setup();
     // A dedicated id keeps this test's toggle mutation out of the shared `ws`.
     const id = "oc14-close-on-select";
     const storyWs: Workspace = { ...ws, id };
-    const before = useViewerStore.getState().storyHudShown[id] ?? false;
+    const before = useViewerStore.getState().worktreeEditorOpenBySession.t1 ?? false;
     renderChrome({ workspace: storyWs });
     await user.click(screen.getByTestId(`tile-view-options-${id}`));
-    await user.click(await screen.findByTestId(`story-hud-toggle-${id}`));
+    await user.click(await screen.findByTestId(`code-editor-toggle-${id}`));
     // A stray double-fire would land back on `before`, so this guards the toggle
     // firing on the closing select.
-    expect(useViewerStore.getState().storyHudShown[id]).toBe(!before);
+    expect(useViewerStore.getState().worktreeEditorOpenBySession.t1 ?? false).toBe(!before);
     // Selecting closes the menu — the selected item and its siblings all leave.
     await waitFor(() => {
-      expect(screen.queryByTestId(`story-hud-toggle-${id}`)).not.toBeInTheDocument();
+      expect(screen.queryByTestId(`code-editor-toggle-${id}`)).not.toBeInTheDocument();
       expect(screen.queryByTestId(`source-diff-toggle-${id}`)).not.toBeInTheDocument();
     });
   });
@@ -269,8 +267,7 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
     const epic: Workspace = { id: "e2", kind: "epic", cwd: "/r", status: "ready" };
     renderChrome({ workspace: epic });
     await user.click(screen.getByTestId("tile-view-options-e2"));
-    await screen.findByTestId("story-hud-toggle-e2");
-    expect(screen.getByTestId("code-editor-toggle-e2")).toBeInTheDocument();
+    expect(await screen.findByTestId("code-editor-toggle-e2")).toBeInTheDocument();
     // The source-diff toggle stays off on epic (`diffCapable` is false).
     expect(screen.queryByTestId("source-diff-toggle-e2")).not.toBeInTheDocument();
   });
@@ -280,8 +277,6 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
     const id = "mx-menu";
     const storyWs: Workspace = { ...ws, id };
     useViewerStore.setState({
-      storyHudShown: {},
-      storyHudExpanded: {},
       sourceDiffShownBySession: { t1: true },
       worktreeEditorOpenBySession: {},
     });
@@ -293,7 +288,6 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
       "aria-checked",
       "true",
     );
-    expect(screen.getByTestId(`story-hud-toggle-${id}`)).toHaveAttribute("aria-checked", "false");
     expect(screen.getByTestId(`code-editor-toggle-${id}`)).toHaveAttribute("aria-checked", "false");
 
     // Opening the code editor closes the diff → the check moves (only one checked).
@@ -304,7 +298,6 @@ describe("TerminalTileChrome — view-options overflow menu (OC-14)", () => {
       "true",
     );
     expect(screen.getByTestId(`source-diff-toggle-${id}`)).toHaveAttribute("aria-checked", "false");
-    expect(screen.getByTestId(`story-hud-toggle-${id}`)).toHaveAttribute("aria-checked", "false");
     expect(useViewerStore.getState().sourceDiffShownBySession.t1 ?? false).toBe(false);
   });
 

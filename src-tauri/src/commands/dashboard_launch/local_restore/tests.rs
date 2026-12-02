@@ -1087,3 +1087,69 @@ fn a_routine_launch_tag_survives_registry_restoration() {
         Some("acme/backend/triage")
     );
 }
+
+/// A hand member's tab, tagged the way the join tags it.
+fn hand_member_tags(leave: bool) -> Tags {
+    let before = DashboardLaunchState::new(4);
+    before.register("s-hand", "s-hand", None);
+    let story = codesense_pty_core::layout::WorkspaceDescriptor {
+        kind: "story".into(),
+        story_id: Some("story-a".into()),
+        ..Default::default()
+    };
+    assert!(before.join_hand_chat("s-hand", &story, "Claude").unwrap().fresh);
+    if leave {
+        before.leave_hand_chat("s-hand").unwrap();
+    }
+    let mut recorded = Tags::new();
+    apply(&mut recorded, before.launch_tags_for_session("s-hand").unwrap());
+    recorded
+}
+
+#[test]
+fn a_restored_hand_member_is_not_joined_or_announced_again() {
+    let story = codesense_pty_core::layout::WorkspaceDescriptor {
+        kind: "story".into(),
+        story_id: Some("story-a".into()),
+        ..Default::default()
+    };
+    for keep_binding in [true, false] {
+        let mut recorded = hand_member_tags(false);
+        assert!(recorded.keys().all(|key| is_launch_tag(key) || key == "chatWorkspaceId"));
+        if !keep_binding {
+            recorded.remove("chatWorkspaceId");
+        }
+        let launch =
+            restorable_launches(&snapshot(vec![tab("s-hand", recorded, EntryState::Live)]))
+                .remove(0);
+        let after = DashboardLaunchState::new(4);
+        assert!(after.restore_launch(&launch, None, None));
+        assert_eq!(after.chat_name("s-hand"), "Claude");
+        // In its room from the restore on, its binding tag or not.
+        assert_eq!(
+            after.chat_recipients("story:story-a", None),
+            ["s-hand"],
+            "keep_binding={keep_binding}"
+        );
+        // The CLI's reconnect after the restart finds its marker: no second joined row.
+        let again = after.join_hand_chat("s-hand", &story, "Codex").unwrap();
+        assert!(!again.fresh, "keep_binding={keep_binding}");
+        assert_eq!(again.name, "Claude");
+        assert_eq!(after.chat_recipients("story:story-a", None), ["s-hand"]);
+    }
+}
+
+#[test]
+fn a_restored_tab_its_member_left_stays_out_of_the_room() {
+    let launch = restorable_launches(&snapshot(vec![tab(
+        "s-hand",
+        hand_member_tags(true),
+        EntryState::Live,
+    )]))
+    .remove(0);
+    let after = DashboardLaunchState::new(4);
+    assert!(after.restore_launch(&launch, None, None));
+    after.set_worktree_dir_if_absent("s-hand", "/work/a".into());
+    assert_eq!(after.workspace_for_session("s-hand"), None);
+    assert_eq!(after.chat_name("s-hand"), "s-hand");
+}

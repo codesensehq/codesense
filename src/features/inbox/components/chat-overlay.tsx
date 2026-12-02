@@ -25,6 +25,8 @@ import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { agentStatusWords } from "@/shared/lib/terminal-dot-words";
 import { useCarriesAsk, useSubagentsOpen } from "@/shared/stores/agent-state-store";
 import { useOrgStore } from "@/shared/stores/org-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useOwnsScope } from "@/shared/lib/warm-scopes";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import { markInboxMessageRead, type AgentPin, type AgentSessionRow } from "@/tauri/commands";
 
@@ -44,12 +46,13 @@ import { openAgentFullView, teamAgentPage } from "../lib/agent-full-view";
 import { createDeliveryTracker } from "../lib/delivery-marks";
 import { mayCoverTakeFocus } from "../lib/overlay-focus";
 import { overlayLayout, type OverlayRecordField } from "../lib/overlay-layout";
-import { HUMAN, formatClock, labelOf, msgKey, sameTeam } from "../model";
+import { HUMAN, formatClock, labelOf, msgKey, participant, sameTeam } from "../model";
 import { InboxViewProvider, type InboxView } from "./inbox-view-context";
 import { ChatOverlayRooms } from "./chat-overlay-rooms";
 import { GroupChatPane, type GroupRoom } from "./group-chat";
 import { Ico, InboxLoading, MessageBody, ReadFailure, StaleNotice } from "./primitives";
 import { PinPreview, type OwnPinCard } from "./pin-preview";
+import { StoryPin, StorySheet, type ChatStory } from "./story-pin";
 import { Conversation } from "./threads-lens";
 
 const NO_ROWS: readonly AgentSessionRow[] = [];
@@ -71,6 +74,8 @@ const CLI_NEEDS_WORDS = {
  * a Dev | Party switch in the head, between its own chat and its workspace's room. `activity`
  * (an agent tile's activity row) sits above the composer and takes the place of the head's
  * status word and the CLI's Input needed line; `composerClosed` stands in the composer's place.
+ * `story` (a story or epic workspace's chat) pins the story first; it opens in the sheet, open
+ * or shut for every chat of that workspace at once.
  */
 export function ChatOverlay({
   tabId,
@@ -84,6 +89,7 @@ export function ChatOverlay({
   rooms = false,
   activity,
   composerClosed,
+  story,
 }: {
   tabId: string;
   sessionId: string;
@@ -97,6 +103,7 @@ export function ChatOverlay({
   rooms?: boolean;
   activity?: React.ReactNode;
   composerClosed?: React.ReactNode;
+  story?: ChatStory;
 }) {
   // This session's own row only: in a tile, another agent's roster change redraws no chat.
   const row = useAgentListProjectionStore(
@@ -125,7 +132,8 @@ export function ChatOverlay({
   );
   const { data, source, error, reload } = useAgentInbox(sessionId, agentThread);
   const handle = data?.handle ?? row?.handle ?? "";
-  const name = row?.displayName || handle || sessionId;
+  // A CLI started by hand is named as its CLI ("Claude"), never by its session id.
+  const name = row?.displayName || (handCli ? cliLabel(handCli) : handle || sessionId);
   const statusRows = useMemo(() => (row ? [row] : NO_ROWS), [row]);
   const statusOf = useAgentStatusOf(statusRows);
   const status = row ? statusOf(row) : null;
@@ -139,18 +147,33 @@ export function ChatOverlay({
 
   // The chat's team is fixed while it shows this session, as the quick chat's is.
   const chatKey = JSON.stringify([teamKey, sessionId]);
-  const { messages, home, team, teamMessages, conversation, dir, roles, peers } =
-    useAgentConversation({
-      data,
-      source,
-      handle,
-      teamKey,
-      chatKey,
-    });
+  const {
+    messages,
+    home,
+    team,
+    teamMessages,
+    conversation,
+    dir: rosterDir,
+    roles,
+    peers,
+  } = useAgentConversation({
+    data,
+    source,
+    handle,
+    teamKey,
+    chatKey,
+  });
   // Queued or Delivered on what you send here, by the kit's rule: each message's own
   // messageDelivery row where the host pushes it, else the lead's sessions() row.
   // Its own session's row and counts only: another agent's unread redraws no chat.
   const lead = useInboxSessionOf(handle);
+  // A CLI started by hand has no roster name: its CLI's label stands in for its handle.
+  const dir = useMemo(() => {
+    if (!handCli || !handle) return rosterDir;
+    const named = new Map(rosterDir);
+    named.set(handle, { ...participant(rosterDir, handle), name: cliLabel(handCli) });
+    return named;
+  }, [rosterDir, handCli, handle]);
   const { thread, setupLive } = useForemanThread(foreman && handle ? handle : null, conversation);
   // While the page's hosted setup runs, its messages and cards are the full view's: the overlay
   // says so once, with Open full view. A published session that has since ended is not running.
@@ -299,7 +322,19 @@ export function ChatOverlay({
       rest: quoteOf(m, who).rest,
     };
   };
-  const opened = pins.find((p) => p.messageId === openPin) ?? null;
+  // The story's sheet is the workspace's: every chat of it opens and shuts it together. Out
+  // of sight, a chat shows its thread, so its sheet neither renders nor takes the keyboard.
+  const storyWsId = story?.workspace.id ?? "";
+  const storyFlag = useViewerStore((s) =>
+    storyWsId ? (s.storySheetOpen[storyWsId] ?? false) : false,
+  );
+  const toggleStorySheet = useViewerStore((s) => s.toggleStorySheet);
+  const storyOpen = storyFlag && visible;
+  const storyKeys = useOwnsScope();
+  const storyPinRef = useRef<HTMLButtonElement>(null);
+  // One sheet at a time: the story opening (here or in a sibling chat) shuts an agent pin's.
+  if (storyFlag && openPin !== null) setOpenPin(null);
+  const opened = storyFlag ? null : (pins.find((p) => p.messageId === openPin) ?? null);
   const openedMessage = opened ? pinnedMessage(opened.messageId) : null;
   const pinRefs = useRef(new Map<number, HTMLButtonElement>());
   // The person pins this chat's messages into the same thread: Show pins goes to the strip.
@@ -324,10 +359,27 @@ export function ChatOverlay({
     setOpenPin(null);
     if (id !== null) pinRefs.current.get(id)?.focus();
   };
+  const openAgentPin = (id: number) => {
+    if (storyWsId) toggleStorySheet(storyWsId, false);
+    setOpenPin(id === openPin ? null : id);
+  };
+  const closeStory = () => {
+    toggleStorySheet(storyWsId, false);
+    storyPinRef.current?.focus();
+  };
+  // Shut from elsewhere (its key, a sibling overlay, another chat of the workspace) with the
+  // keyboard inside it, the sheet would drop the focus to the page: it goes back to the pin.
+  const focusInSheet = useRef(false);
+  useEffect(() => {
+    if (storyOpen || !focusInSheet.current) return;
+    focusInSheet.current = false;
+    const held = document.activeElement;
+    if (storyKeys && (!held || held === document.body)) storyPinRef.current?.focus();
+  }, [storyOpen, storyKeys]);
   // Open on a tall pane, the pins fold to the line above the sheet; shorter, the sheet takes
-  // the chat's place.
-  const pinShape = opened && tall ? "line" : layout.pins;
-  const sheetInPlace = opened !== null && !tall;
+  // the chat's place. The story's sheet always takes the thread's place.
+  const pinShape = (opened || storyOpen) && tall ? "line" : layout.pins;
+  const sheetInPlace = storyOpen || (opened !== null && !tall);
   // In the chat's place the sheet leaves the composer: the person can still write (the
   // design: "the composer stays"), the room's as the chat's. A read that failed or is loading
   // has no composer to keep.
@@ -353,6 +405,17 @@ export function ChatOverlay({
     const composer = root.querySelector<HTMLTextAreaElement>(".ibx-comp textarea");
     (composer ?? root).focus({ preventScroll: true });
   }, [visible, loaded, groupShown]);
+
+  // Opened by its key, the sheet takes the keyboard as the chat would, from nothing outside.
+  useEffect(() => {
+    const root = rootRef.current;
+    const held = document.activeElement;
+    if (!storyOpen || !root || root.contains(held)) return;
+    if (!mayCoverTakeFocus(root, held)) return;
+    root
+      .querySelector<HTMLElement>('[data-testid="chat-overlay-story-sheet"]')
+      ?.focus({ preventScroll: true });
+  }, [storyOpen]);
 
   const now = useNow(visible, 60_000);
   // An activity row says the state itself: the head does not repeat it.
@@ -408,6 +471,16 @@ export function ChatOverlay({
       )}
     </span>
   );
+  const pinsFailed = pinsError && pins.length === 0;
+  const pinsAlert = (
+    <>
+      <span>Couldn't read pins</span>
+      <span aria-hidden>·</span>
+      <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
+        Retry
+      </button>
+    </>
+  );
   const button = (label: string, icon: typeof X, onClick: () => void, title = label) => (
     <button type="button" className="ibx-ov-btn" aria-label={label} title={title} onClick={onClick}>
       <Ico icon={icon} sm />
@@ -431,18 +504,25 @@ export function ChatOverlay({
         data-avatars={layout.avatars ? "true" : "false"}
         data-text={layout.textPx}
         style={{ ...style, fontSize: layout.textPx }}
+        onFocus={(e) => {
+          focusInSheet.current = !!(e.target as HTMLElement).closest(".ibx-ov-story-sheet");
+        }}
         onKeyDown={(e) => {
           const t = e.target as HTMLElement;
           if (e.key !== "Escape") return;
           // From the composer (which leaves the box on Escape), it also closes an open pin when
           // there is no draft to lose.
           if (t.matches("input, textarea")) {
-            if (opened && (t as HTMLTextAreaElement).value === "") closePin();
+            const empty = (t as HTMLTextAreaElement).value === "";
+            if (storyOpen && storyKeys && empty) closeStory();
+            else if (opened && empty) closePin();
             return;
           }
           if (e.defaultPrevented) return;
+          if (storyOpen && !storyKeys) return;
           e.preventDefault();
-          if (opened) closePin();
+          if (storyOpen) closeStory();
+          else if (opened) closePin();
           else if (groupShown) setGroup((g) => ({ ...g, shown: false }));
           else toTerminal();
         }}
@@ -483,27 +563,45 @@ export function ChatOverlay({
           )}
           {layout.record === "own-line" && record}
         </header>
-        {pinsError && pins.length === 0 && (
+        {pinsFailed && !story && (
           <div
             className="ibx-ov-pins ibx-ov-pins-failed"
             data-shape={pinShape}
             role="alert"
             data-testid="chat-overlay-pins-failed"
           >
-            <span>Couldn't read pins</span>
-            <span aria-hidden>·</span>
-            <button type="button" className="ibx-ov-pins-retry" onClick={retryPins}>
-              Retry
-            </button>
+            {pinsAlert}
           </div>
         )}
-        {pins.length > 0 && (
+        {(story || pins.length > 0) && (
           <div
             className="ibx-ov-pins"
             data-shape={pinShape}
             role="group"
-            aria-label={`Pinned, ${capLabel(pins.length).replace(" pinned", "")}`}
+            // The count is the agent's pins only: the story pin is not one of them.
+            aria-label={
+              pins.length > 0 ? `Pinned, ${capLabel(pins.length).replace(" pinned", "")}` : "Pinned"
+            }
           >
+            {story && (
+              <StoryPin
+                ref={storyPinRef}
+                story={story}
+                shape={pinShape}
+                open={storyOpen}
+                onOpen={() => toggleStorySheet(storyWsId, !storyFlag)}
+              />
+            )}
+            {/* Beside the story, the alert takes no row of its own. */}
+            {story && pinsFailed && (
+              <div
+                className="ibx-ov-pins-failed"
+                role="alert"
+                data-testid="chat-overlay-pins-failed"
+              >
+                {pinsAlert}
+              </div>
+            )}
             {pins.map((p) => (
               <PinPreview
                 key={p.messageId}
@@ -519,11 +617,12 @@ export function ChatOverlay({
                 replacing={personPins?.replacing === p.messageId}
                 tall={tall}
                 open={p.messageId === openPin}
-                onOpen={() => setOpenPin(p.messageId === openPin ? null : p.messageId)}
+                onOpen={() => openAgentPin(p.messageId)}
               />
             ))}
           </div>
         )}
+        {story && storyOpen && <StorySheet story={story} onClose={closeStory} />}
         {opened && (
           <section
             className="ibx-ov-sheet"

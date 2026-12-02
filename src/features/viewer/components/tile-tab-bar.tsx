@@ -59,6 +59,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover";
+import { Badge } from "@/components/ui/badge";
 import { InfoTip } from "@/components/ui/tooltip";
 import { useTabRenameRequestStore } from "@/features/viewer/lib/terminal-tab-keys";
 import {
@@ -69,8 +70,10 @@ import { AgentTabIcon } from "./agent-tab-face";
 import { FoldedTabsMark } from "./tile-tab-folded-mark";
 import { useTileTabDetails, useTrackTabArrivals } from "@/features/viewer/lib/tile-tab-live";
 import { InlineRename } from "@/shared/components/inline-rename";
+import { StatusMark } from "@/shared/components/status-mark";
 import { isCloseKey } from "@/shared/lib/shortcuts/close-key";
 import { hasAnyModifier, hasCommandModifier } from "@/shared/lib/shortcuts/keystroke";
+import { MARK_WORDS } from "@/shared/lib/status-mark";
 import type { TileKind } from "@/shared/tiling/tile-kinds";
 import { useTabBarFit } from "@/shared/tiling/use-tile-size-class";
 
@@ -88,6 +91,9 @@ export interface TileTab {
   /** An agent waiting on the person, and said so: a narrow bar keeps it ahead of the other
    *  tabs after the active one, and folds it into +N with a mark when there is no room. */
   waiting?: boolean;
+  /** An agent whose tile shows a problem (crashed, its machine offline): folded into +N, its row
+   *  keeps the mark and +N says how many. */
+  problem?: "crashed" | "offline";
   /** The folder it is in, muted after the name; dropped with the names' folders in a narrow
    *  tile. */
   folder?: string;
@@ -219,6 +225,11 @@ export function TileTabBar({
   const { shown: tabs, folded } = splitFit(allTabs, activeKey, fit.fits);
   // Waiting tabs past what fits fold into +N, which says so.
   const foldedWaiting = folded.filter((t) => t.waiting).length;
+  // So do crashed and offline agents', marked with the worse of them.
+  const foldedProblems = folded.filter((t) => t.problem);
+  const foldedProblem = foldedProblems.some((t) => t.problem === "crashed")
+    ? "crashed"
+    : foldedProblems[0]?.problem;
   // A tab whose words change on its own (an agent's) adds them through its live detail.
   const details = useTileTabDetails(tabs.map((t) => t.key));
   useTrackTabArrivals(
@@ -496,11 +507,13 @@ export function TileTabBar({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              aria-label={
-                foldedWaiting > 0
-                  ? `${folded.length} more tabs, ${foldedWaiting} waiting for you`
-                  : `${folded.length} more tabs`
-              }
+              aria-label={[
+                `${folded.length} more tabs`,
+                foldedWaiting > 0 && `${foldedWaiting} waiting for you`,
+                foldedProblems.length > 0 && `${foldedProblems.length} crashed or offline`,
+              ]
+                .filter(Boolean)
+                .join(", ")}
               data-tile-tab-more=""
               className="relative mb-0.5 flex h-6 flex-shrink-0 items-center gap-1 self-center rounded px-1.5 text-xs text-muted-foreground hover:bg-foreground/5 hover:text-foreground"
             >
@@ -512,6 +525,9 @@ export function TileTabBar({
                   className="h-1.5 w-1.5 rounded-full bg-[var(--cs-status-needs)]"
                 />
               )}
+              {foldedProblem && (
+                <StatusMark mark={foldedProblem} size="sm" data-tile-tab-more-problem="" />
+              )}
               <FoldedTabsMark keys={folded.map((t) => t.key)} />
             </button>
           </DropdownMenuTrigger>
@@ -521,14 +537,28 @@ export function TileTabBar({
                 key={tab.key}
                 title={tab.fullName ?? tab.name}
                 aria-label={
-                  tab.waiting
-                    ? `${fit.folders ? tab.name : leafName(tab.name)}, waiting for you`
+                  tab.waiting || tab.problem
+                    ? [
+                        fit.folders ? tab.name : leafName(tab.name),
+                        tab.problem && MARK_WORDS[tab.problem].toLowerCase(),
+                        tab.waiting && "waiting for you",
+                      ]
+                        .filter(Boolean)
+                        .join(", ")
                     : undefined
                 }
                 onSelect={() => onSelect(tab.key)}
               >
                 {fit.folders ? tab.name : leafName(tab.name)}
-                {tab.waiting && tab.badge}
+                {tab.waiting
+                  ? tab.badge
+                  : tab.problem && (
+                      <StatusMark
+                        mark={tab.problem}
+                        size="sm"
+                        data-tile-tab-problem={tab.problem}
+                      />
+                    )}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -686,17 +716,27 @@ function RenameField({
   );
 }
 
-/** A folded tile's rail face: its tab's icon and name, drawn down the rail. */
-export function TileRailFace({ tab }: { tab: TileTab }) {
+/** A folded tile's name: the rail's tooltip and, after "Unfold", its accessible name. */
+export const railNameOf = (tab: TileTab) => tab.fullName ?? tab.name;
+
+/** A folded tile's rail face: its front tab's icon, and the tile's tab count from two tabs. No
+ *  text is drawn sideways: the name is the rail's tooltip (`railNameOf`). */
+export function TileRailFace({ tab, count = 1 }: { tab: TileTab; count?: number }) {
   const Icon = KIND_ICONS[tab.kind];
   return (
-    <>
-      <span className="flex flex-shrink-0 items-center" aria-hidden>
-        {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
-      </span>
-      <span data-tile-rail-name="" title={tab.fullName ?? tab.name} className="min-h-0 truncate">
-        {leafName(tab.name)}
-      </span>
-    </>
+    <span
+      className="relative flex h-[22px] w-[22px] flex-shrink-0 items-center justify-center"
+      aria-hidden
+    >
+      {tab.icon ?? <TabKindIcon tab={tab} Icon={Icon} />}
+      {count > 1 && (
+        <Badge
+          data-tile-rail-count=""
+          className="absolute -top-1 -right-1.5 h-4 min-w-4 px-1 text-[10px] ring-2 ring-background"
+        >
+          {count}
+        </Badge>
+      )}
+    </span>
   );
 }

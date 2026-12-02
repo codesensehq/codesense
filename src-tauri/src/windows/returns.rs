@@ -101,6 +101,7 @@ pub fn return_and_remove_locked(
             out.not_removed.push(label.clone());
         }
     }
+    Locked::tell_list(locked, host);
     out
 }
 
@@ -206,7 +207,11 @@ mod bench {
             true
         }
 
-        fn create_window(&self, _: &str) -> Result<(), String> {
+        fn create_window(
+            &self,
+            _: &str,
+            _: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
             Ok(())
         }
 

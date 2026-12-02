@@ -346,3 +346,21 @@ describe("WorkspaceChatMessageRow failed and blocked", () => {
     expect(readWorkspaceChatMedia).not.toHaveBeenCalled();
   });
 });
+
+describe("WorkspaceChatMessageRow lone emoji", () => {
+  it("draws one to three emoji alone large", () => {
+    const { container } = row({ text: "👍" });
+    expect(container.querySelector(".wc-msg__lone")?.textContent).toBe("👍");
+  });
+
+  it("draws an emoji beside words as it always has", () => {
+    const { container } = row({ text: "thanks 👍" });
+    expect(container.querySelector(".wc-msg__lone")).toBeNull();
+    expect(screen.getByTestId("inbox-content").textContent).toBe("thanks 👍");
+  });
+
+  it("draws an emoji caption on a GIF as a caption", () => {
+    const { container } = row({ text: "👍", ...cached });
+    expect(container.querySelector(".wc-msg__lone")).toBeNull();
+  });
+});

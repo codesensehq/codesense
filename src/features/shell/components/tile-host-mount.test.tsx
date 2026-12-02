@@ -132,6 +132,12 @@ vi.mock("@/features/viewer/components/workspace-terminal-panels", () => ({
     </div>
   ),
 }));
+// A workspace leaf's bar is its own file's to test; here it marks where it draws.
+vi.mock("@/features/viewer/components/workspace-tile-tab-bar", () => ({
+  WorkspaceTileTabBar: ({ teamKey, workspaceId }: { teamKey: string; workspaceId: string }) => (
+    <div data-workspace-bar-of={workspaceId} data-team={teamKey} />
+  ),
+}));
 // An agent tab's bar parts are their own file's to test; here the bar draws none.
 vi.mock("@/features/viewer/components/agent-tile-parts", () => ({
   AgentTileSwitch: () => null,
@@ -154,6 +160,9 @@ const terminals = vi.hoisted(() => ({
 }));
 vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
+  // The terminal layout is read and holds each session's terminal: no agent is resuming.
+  useTerminalLayoutHydrated: () => true,
+  useSessionTab: (id: string) => (terminals.teams[id] ? { id } : undefined),
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessionsStore: Object.assign(
@@ -177,6 +186,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
+  terminalTabMirrorRows: () => [],
 }));
 // The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
 vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
@@ -189,18 +199,18 @@ const orgs = vi.hoisted(() => ({
   ],
 }));
 vi.mock("@/shared/stores/org-store", () => ({
-  useOrgStore: (select: (s: unknown) => unknown) => select({ orgs: orgs.list }),
+  // The owner gate reads it outside React too, to map a doc tile to its file's tab.
+  useOrgStore: Object.assign((select: (s: unknown) => unknown) => select({ orgs: orgs.list }), {
+    getState: () => ({ orgs: orgs.list }),
+  }),
 }));
 vi.mock(
   "@/components/ui/resizable",
   async () => (await import("@/shared/tiling/tile-host.test-util")).resizableMock,
 );
 
-import {
-  closePinOverlay,
-  openPinOverlay,
-  usePinnedEdge,
-} from "@/features/shell/lib/pinned-edge-store";
+import { usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
+import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
 import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import {
@@ -208,6 +218,7 @@ import {
   useTileFilePanel,
 } from "@/features/viewer/lib/tile-file-panels";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { renderHook } from "@testing-library/react";
 import { TileHostMount } from "./tile-host-mount";
 
@@ -531,20 +542,32 @@ describe("the tile host mount", () => {
     expect(viewers.mounts).toEqual([BOARD]);
   });
 
-  it("mounts a pin's body for its overlay only, out of the tiles, shown while it is open", async () => {
+  it("mounts a pin's body for the right bar only, in the main row's layer, shown while it is open", async () => {
     flag.on = true;
     const PINNED = "doc:acme:core/pinned.html";
+    const layer = document.body.appendChild(document.createElement("div"));
+    const slot = document.body.appendChild(document.createElement("div"));
+    useRightBarDock.setState({ layer, slot });
     usePinnedEdge.setState({ pins: [PINNED] });
-    const { container } = await mount();
-    expect(frames(container)).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
-    expect(shownOf(container, PINNED)).toBe("false");
-    act(() => openPinOverlay(PINNED));
-    expect(shownOf(container, PINNED)).toBe("true");
-    expect(container.querySelector("[data-tile-overlay-slot]")).toBeTruthy();
-    act(() => closePinOverlay());
-    expect(shownOf(container, PINNED)).toBe("false");
+    await mount();
+    // The host solves the row, so the workbench folds the bar with the nav folded first.
+    expect(useRightBarDock.getState().hosted).toBe(true);
+    const body = () => layer.querySelector<HTMLElement>(`[data-tile-body="${PINNED}"]`);
+    expect(body()?.dataset.tileShown).toBe("false");
+    const before = body();
+    // The docked bar is open (this store's mock is read on each render): choosing the pin shows it.
+    store.state.rightPaneOpen = true;
+    act(() => usePinnedEdge.setState({ open: PINNED }));
+    expect(body()?.dataset.tileShown).toBe("true");
+    expect(body()?.dataset.tilePane).toBe("");
+    act(() => usePinnedEdge.setState({ open: null }));
+    expect(body()?.dataset.tileShown).toBe("false");
+    expect(body()).toBe(before);
     expect(viewers.mounts).toEqual([BOARD, "/orgs/acme/core/content/pinned.html"]);
     usePinnedEdge.setState(usePinnedEdge.getInitialState(), true);
+    useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+    layer.remove();
+    slot.remove();
   });
 
   it("mounts no pin before its org root is known", async () => {
@@ -583,7 +606,7 @@ describe("the tile host mount", () => {
     expect(frames(container)).toEqual(["/orgs/acme/core/content/ok.html"]);
   });
 
-  it("puts each tile-ref body under its tab bar, and no bar on a hosted workspace leaf", async () => {
+  it("puts each tile-ref body under its tab bar, and a hosted workspace leaf under its terminals' bar", async () => {
     flag.on = true;
     const { container } = await mount();
     const doc = container.querySelector('[data-tile-body="doc:acme:core/board.html"]');
@@ -591,7 +614,9 @@ describe("the tile host mount", () => {
       doc?.querySelector('[role="tablist"] [data-tile-tab="doc:acme:core/board.html"]'),
     ).toBeTruthy();
     expect(doc?.querySelector("[data-tile-tab-name]")?.textContent).toContain("board.html");
-    expect(container.querySelector('[data-tile-body="ws-1"] [role="tablist"]')).toBeNull();
+    const workspace = container.querySelector('[data-tile-body="ws-1"] [data-tile-frame="ws-1"]');
+    expect(workspace?.firstElementChild?.getAttribute("data-workspace-bar-of")).toBe("ws-1");
+    expect(workspace?.querySelector('[data-workspace-of="ws-1"]')).toBeTruthy();
   });
 
   it.each([
@@ -863,6 +888,64 @@ describe("the mount's width floor", () => {
     const id = rail.dataset.tileRail!;
     act(() => rail.click());
     expect(container.querySelector(`[data-tile-rail="${id}"]`)).toBeNull();
+  });
+
+  it("a rail shows its front tab's icon and its tab count, the tab's name its tooltip", async () => {
+    const first = await mount("acme:core");
+    const id = first.container.querySelector<HTMLElement>("[data-tile-rail]")!.dataset.tileRail!;
+    first.unmount();
+    const doc = "doc:acme:core/plan.md";
+    act(() =>
+      useTileCellTabs.getState().update("acme:core", (cells) => {
+        const next = new Map(cells);
+        next.set(id, { keys: ["doc:acme:core/notes.md", doc], active: doc });
+        return next;
+      }),
+    );
+    try {
+      const { container } = await mount("acme:core");
+      const rail = container.querySelector<HTMLElement>(`[data-tile-rail="${id}"]`)!;
+      expect(rail).toHaveAccessibleName("Unfold plan.md");
+      expect(rail.querySelector("[data-tile-rail-count]")?.textContent).toBe("2");
+      expect(rail.textContent).toBe("2");
+    } finally {
+      act(() => useTileCellTabs.setState(useTileCellTabs.getInitialState(), true));
+    }
+  });
+
+  it("a folded rail follows its cell's tabs as they arrive and change, with no remount", async () => {
+    const { container } = await mount("acme:core");
+    const rail = container.querySelector<HTMLElement>("[data-tile-rail]")!;
+    const id = rail.dataset.tileRail!;
+    const setTabs = (keys: string[], active: string) =>
+      act(() =>
+        useTileCellTabs.getState().update("acme:core", (cells) => {
+          const next = new Map(cells);
+          next.set(id, { keys, active });
+          return next;
+        }),
+      );
+    const count = () => rail.querySelector("[data-tile-rail-count]")?.textContent ?? null;
+    try {
+      // The tabs arrive after the fold.
+      setTabs(["doc:acme:core/notes.md", "doc:acme:core/plan.md"], "doc:acme:core/plan.md");
+      expect(container.querySelector(`[data-tile-rail="${id}"]`)).toBe(rail);
+      expect(rail).toHaveAccessibleName("Unfold plan.md");
+      expect(count()).toBe("2");
+      // It gains a tab, and another comes to the front.
+      setTabs(
+        ["doc:acme:core/notes.md", "doc:acme:core/plan.md", "doc:acme:core/todo.md"],
+        "doc:acme:core/todo.md",
+      );
+      expect(rail).toHaveAccessibleName("Unfold todo.md");
+      expect(count()).toBe("3");
+      // It loses all but one: no count.
+      setTabs(["doc:acme:core/notes.md"], "doc:acme:core/notes.md");
+      expect(rail).toHaveAccessibleName("Unfold notes.md");
+      expect(count()).toBeNull();
+    } finally {
+      act(() => useTileCellTabs.setState(useTileCellTabs.getInitialState(), true));
+    }
   });
 
   it("while the team grid is drawn, the host's rail is a spacer and its own comes back when the grid goes", async () => {
