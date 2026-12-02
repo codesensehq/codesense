@@ -278,6 +278,54 @@ fn closing_a_workspace_kills_every_session() {
         .is_empty());
 }
 
+/// Writes `chunk` to `session`'s `cat` and waits for its echo in the emulator.
+fn chunk(host: &TerminalHost, session: &PtySessionId, chunk: &str) {
+    host.write(session, format!("{chunk}\n").as_bytes())
+        .unwrap();
+    let deadline = std::time::Instant::now() + WAIT;
+    while !host
+        .read_terminal_text(session, u32::MAX, crate::emulator::TextMode::Normal)
+        .unwrap()
+        .text
+        .contains(chunk)
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "{chunk} never arrived"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn a_viewer_attaching_after_another_detached_its_view_sees_every_chunk() {
+    let (_sink, host) = host();
+    open(&host, "cat", "cat").unwrap();
+    let session = sid("cat");
+    chunk(&host, &session, "one");
+
+    host.detach_view(&viewer(), &session).unwrap();
+    for c in ["two", "three", "four"] {
+        chunk(&host, &session, c);
+    }
+
+    let b = ViewerId::new("other");
+    host.layout_snapshot(&b, &ClientBootId::new("boot-b"))
+        .unwrap();
+    let replay = host
+        .subscribe(&session, &ViewportId::new("vp-b"))
+        .unwrap()
+        .snapshot
+        .vt;
+    let at = |c: &str| {
+        replay
+            .find(c)
+            .unwrap_or_else(|| panic!("{c} missing: {replay:?}"))
+    };
+    assert!(at("one") < at("two") && at("two") < at("three") && at("three") < at("four"));
+    assert_eq!(state_of(&host, "cat"), Some(EntryState::Live));
+}
+
 #[test]
 fn the_session_operations_work_through_the_domain_contract() {
     let (_sink, host) = host();

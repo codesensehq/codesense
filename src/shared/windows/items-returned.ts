@@ -9,6 +9,10 @@
  *   (`tryOpenKeyInTiles`); one another window holds focuses that window and opens nothing here,
  *   and with every tile full or no tiles shown it opens as a viewer tab. An item whose team is
  *   not ready yet is queued and opens when the team is;
+ * - a tile, and a tab a Bring here moved for a tile (`viaTile`), opens nothing: the tile is
+ *   already in `main`'s files and its host mounts the body once the owner map names `main`. Its
+ *   seq is applied at once. For `removed_team` the sessions of its terminal tiles end, through
+ *   the path `closeTeam` takes for `main`'s, so a deleted team leaves no PTY no window shows;
  * - a kind this build does not know (a newer version's) opens nothing, and one notice
  *   lists how many; a move posts none, since the item was live a moment ago;
  * - an item whose team was removed (`removed_team`) is closed, with one "team was removed"
@@ -34,18 +38,24 @@ import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
 import { resolveTeamContentContext } from "@/shared/lib/team-content-context";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { useViewerStore } from "@/shared/stores/viewer-store";
+import { endTerminalSessions, useViewerStore } from "@/shared/stores/viewer-store";
 import { windowReturning } from "@/tauri/commands";
 
 import { firstNoticeOf, markSeqApplied } from "./boot-return";
-import { canonicalItemKey, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { canonicalItemKey, TAB_ITEM_KIND, TILE_ITEM_KIND, type ItemKey } from "./item-key";
 import { resetDeletedTeamsForTests, teamWasDeleted } from "./team-removal";
+import { terminalSessionOfTile } from "./tile-session";
 import { tileKeyOfItem } from "./tile-tab-item";
 import type { ItemsReturned } from "./window-slice";
 
-/** The kinds `main` knows. Only a tab has an opener so far; a workspace, tile or notes
+/** The kinds `main` knows. A tab has an opener and a tile needs none; a workspace or notes
  *  item gets its branch with the window that shows it. */
-const KNOWN_KINDS: ReadonlySet<string> = new Set([TAB_ITEM_KIND, "workspace", "tile", "notes"]);
+const KNOWN_KINDS: ReadonlySet<string> = new Set([
+  TAB_ITEM_KIND,
+  "workspace",
+  TILE_ITEM_KIND,
+  "notes",
+]);
 
 /** The content repo `openFile` takes for `key`'s team, or `null` while the team's
  *  context is not ready. */
@@ -220,16 +230,25 @@ function applyWhenRemoved(key: ItemKey, seq: number | null): void {
 
 /** The one applier of returned items: opens, closes or lists each by its kind and its
  *  team, and marks the seqs it may confirm (see above). */
-export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void {
+export function applyReturnedItems({ items, reason, seqs, viaTile }: ItemsReturned): void {
   const removed: ItemKey[] = [];
+  const ending: string[] = [];
   const unavailable: ItemKey[] = [];
   let newer = 0;
   items.forEach((key, i) => {
     const seq = seqs[i] ?? null;
     if (reason === "removed_team") {
       removed.push(key);
+      const session = key.kind === TILE_ITEM_KIND ? terminalSessionOfTile(key.id) : null;
+      if (session !== null) ending.push(session);
       // The reason is the event's word: the seq goes only once `main` sees the team gone too.
       applyWhenRemoved(key, seq);
+    } else if (
+      key.kind === TILE_ITEM_KIND ||
+      (viaTile !== undefined && key.kind === TAB_ITEM_KIND)
+    ) {
+      // Resolved at once, so `main`'s next flush confirms it and the registry stops re-sending it.
+      applySeq(seq);
     } else if (!KNOWN_KINDS.has(key.kind)) {
       // A move shows no notice, so it leaves the notice for the next time the item is sent.
       if (reason !== "move" && firstNoticeOf(seq)) newer += 1;
@@ -243,6 +262,7 @@ export function applyReturnedItems({ items, reason, seqs }: ItemsReturned): void
   if (newer > 0) {
     toast.info(`Couldn't reopen ${plural(newer)} from a newer version`);
   }
+  if (ending.length > 0) endTerminalSessions(ending, "end removed team's tile terminals");
   noticeRemoved(removed);
   noticeUnavailable(unavailable);
 }

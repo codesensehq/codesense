@@ -1651,6 +1651,7 @@ mod return_all {
         move_item(host, reg, MAIN_LABEL, &tab("z.md"), NEW_WINDOW, true)
             == MoveStart::Refused {
                 reason: moves::reason::FROZEN.to_owned(),
+                text: None,
             }
     }
 
@@ -1810,7 +1811,7 @@ mod return_all {
             returned.seqs
         );
         assert_eq!(returned.main_slice.label, MAIN_LABEL);
-        assert_eq!(returned.main_slice.owners, Some(Default::default()));
+        assert!(returned.main_slice.owners.is_empty());
         let wire = serde_json::to_value(&returned).unwrap();
         assert!(wire.get("mainSlice").is_some() && wire.get("seqs").is_some());
         let mut journal = returning(&sink.file(), "A");

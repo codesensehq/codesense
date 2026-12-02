@@ -357,6 +357,8 @@ export interface TerminalManager {
   sized(sessionId: TerminalDisplayReference): Promise<void>;
   /** Whether `slot` is the one slot holding the session's display. */
   holds(sessionId: TerminalDisplayReference, slot: HTMLElement): boolean;
+  /** The session's display is still attaching: its snapshot is not written yet. */
+  attaching(sessionId: TerminalDisplayReference): boolean;
   /** End the display for good: its tab closed. */
   dispose(sessionId: TerminalDisplayReference): void;
   /** Release the session's display if it is hidden and idle; its session
@@ -1807,6 +1809,10 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
     holds(reference, slot) {
       const sessionId = terminalDisplayKey(reference);
       return sessions.get(sessionId)?.slot === slot;
+    },
+
+    attaching(reference) {
+      return !!sessions.get(terminalDisplayKey(reference))?.opening;
     },
 
     holdsVisible(reference) {

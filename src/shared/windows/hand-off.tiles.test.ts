@@ -102,7 +102,12 @@ describe("main lets a file tile's tab go", () => {
     const side = mainSide();
     expect(side.letGo(ITEM, side.record(ITEM))).toBe("gone");
     const ack = vi.fn(async () => "aborted" as const);
-    await createHandOff(mainTabSide(), ack).onHandOff({ key: ITEM, moveId: "m1", budgetMs: 0 });
+    await createHandOff(mainTabSide(), ack).onHandOff({
+      key: ITEM,
+      moveId: "m1",
+      budgetMs: 0,
+      origin: "push",
+    });
     expect(ack).toHaveBeenCalledWith({ moveId: "m1", ok: false, reason: "gone" });
   });
 

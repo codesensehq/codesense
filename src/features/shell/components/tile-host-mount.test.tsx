@@ -177,6 +177,7 @@ vi.mock("@/shared/stores/viewer-store", () => ({
   }),
   activeForegroundLayout: (_: unknown, teamKey: string) => ({ root: store.roots[teamKey] ?? null }),
   selectForegroundTileRoot: (_: unknown, teamKey: string) => store.roots[teamKey] ?? null,
+  terminalTabMirrorRows: () => [],
 }));
 // The name reads the whole store, which this one mocks; `tiles-landmark-label.test.ts` covers it.
 vi.mock("@/features/viewer/lib/tiles-landmark-label", () => ({
@@ -189,7 +190,10 @@ const orgs = vi.hoisted(() => ({
   ],
 }));
 vi.mock("@/shared/stores/org-store", () => ({
-  useOrgStore: (select: (s: unknown) => unknown) => select({ orgs: orgs.list }),
+  // The owner gate reads it outside React too, to map a doc tile to its file's tab.
+  useOrgStore: Object.assign((select: (s: unknown) => unknown) => select({ orgs: orgs.list }), {
+    getState: () => ({ orgs: orgs.list }),
+  }),
 }));
 vi.mock(
   "@/components/ui/resizable",

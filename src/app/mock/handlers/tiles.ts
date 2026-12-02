@@ -8,8 +8,9 @@ import {
   serializeMosaicNode,
   type SavedMosaicNode,
 } from "@/shared/tiling/mosaic-tree";
-import { setTileOwners } from "@/shared/tiling/tile-owners";
 import refusals from "@/shared/tiling/verb-refusals.json";
+import { canonicalItemKey, itemKeyForTile } from "@/shared/windows/item-key";
+import { applyOwnerMap } from "@/shared/windows/owner-map";
 import type { GroupFileRef } from "@/tauri/commands";
 
 import type { MockEventBus } from "../mock-events";
@@ -104,7 +105,8 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       const { org, file } = await layoutFileRef({ kind: "foreground", teamKey, railKey: null });
       return heads.get(viewKeyOf(org, file))?.rev ?? 0;
     };
-    // Window numbers by label, read through `window_get_slice`; `main` is window 1.
+    // Window numbers by label, read through `window_get_slice`; `main` is window 1. `bodies` is
+    // the registry's owner map: a tile's canonical `tile` key → the window holding its body.
     const numbers = new Map([["main", 1]]);
     const bodies: Record<string, string> = {};
     handlers.window_get_slice = (args) => ({
@@ -114,13 +116,14 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       layoutRef: null,
       items: [],
       pending: false,
-      owners: {},
+      owners: { ...bodies },
       number: numbers.get(String(args.label)) ?? null,
     });
     const liveIn = (tileKey: string, label: string, number: number) => {
       numbers.set(label, number);
-      bodies[tileKey] = label;
-      setTileOwners({ ...bodies });
+      const key = itemKeyForTile(tileKey, new Map());
+      if (key) bodies[canonicalItemKey(key)] = label;
+      applyOwnerMap({ ...bodies });
     };
     // Each window's `layoutRef`, as the registry holds it. `group_show` reads it as Rust's
     // `shown_in::show` does: refused, naming the window, while another window shows the file.
