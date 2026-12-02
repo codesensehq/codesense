@@ -189,6 +189,64 @@ fn a_dead_sink_stops_partials_not_the_scan() {
     assert_eq!(json(&result.unwrap()), json(&plain));
 }
 
+#[test]
+fn partials_share_one_channel() {
+    use std::str::FromStr;
+    use std::sync::{Arc, Mutex};
+    use tauri::ipc::{InvokeResponseBody, JavaScriptChannelId};
+
+    // What reached the webview: the channel's callback, the message index
+    // and the partial.
+    type Seen = Arc<Mutex<Vec<(u32, usize, String)>>>;
+    let seen = Seen::default();
+    let into = Arc::clone(&seen);
+    let app = tauri::test::mock_builder()
+        .channel_interceptor(move |_, callback, index, body| {
+            let InvokeResponseBody::Json(json) = body else {
+                panic!("a partial is JSON");
+            };
+            into.lock().unwrap().push((callback.0, index, json.clone()));
+            true
+        })
+        .build(tauri::test::mock_context(tauri::test::noop_assets()))
+        .unwrap();
+    let window = tauri::WebviewWindowBuilder::new(&app, "main", tauri::WebviewUrl::default())
+        .build()
+        .unwrap();
+    let webview = Clone::clone(AsRef::<tauri::Webview<_>>::as_ref(&window));
+    let channel = JavaScriptChannelId::from_str("__CHANNEL__:7")
+        .unwrap()
+        .channel_on::<_, InvokeResponseBody>(webview);
+
+    let m = mixed();
+    seams::set_partial_every(Some(1));
+    let result = scan_and_heal_index(
+        None,
+        None,
+        &m.own,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        &MetadataValidityConfig::default(),
+        ScanBudget::for_command(
+            Some(super::super::super::channel_sink(channel)),
+            Instant::now(),
+        ),
+    );
+    seams::set_partial_every(None);
+    result.unwrap();
+
+    let seen = seen.lock().unwrap();
+    assert!(seen.len() >= 2, "{} partials", seen.len());
+    for (at, (callback, index, json)) in seen.iter().enumerate() {
+        assert_eq!(*callback, 7, "every partial on the one channel");
+        assert_eq!(*index, at, "indexes rise from 0 on one channel");
+        let partial: DerivedPipelineTree = serde_json::from_str(json).unwrap();
+        assert!(!progress(&partial).stopped);
+    }
+}
+
 /// A team's content with no parent: a README and 12 docs at the root, and
 /// 3 notes in `sub`. 16 files to read.
 fn small() -> tempfile::TempDir {

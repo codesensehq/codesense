@@ -1714,7 +1714,10 @@ fn scan_outcome(
 ) -> Result<DerivedPipelineTree, String> {
     // A streaming scan that runs out of time keeps what it has instead.
     if !stats.budget.stops() && stats.expired() {
-        return Err("Reading team context timed out; the incomplete scan was discarded".into());
+        return Err(
+            "Reading team context timed out after 10 s; what was read is kept for the next try"
+                .into(),
+        );
     }
     if stats.budget.strict() {
         if let Some(error) = stats.read_failure.borrow().as_ref() {
@@ -2256,6 +2259,7 @@ fn scan_and_heal_index(
 #[allow(clippy::too_many_arguments)]
 pub async fn scan_pipeline_tree(
     app: tauri::AppHandle,
+    webview: tauri::Webview,
     team_content_path: String,
     pipeline_root: String,
     scope_path: String,
@@ -2274,8 +2278,19 @@ pub async fn scan_pipeline_tree(
     // membership badges.
     configured_source_repos: Option<Vec<String>>,
     valid_teams: Option<Vec<String>>,
+    // A channel for partial trees while the scan runs. With one, the scan
+    // streams and stops at its hard limit with what it has; without, it has
+    // 10 s to finish.
+    partial: Option<tauri::ipc::JavaScriptChannelId>,
 ) -> Result<DerivedPipelineTree, String> {
     let headings = effective_headings(summary_headings.unwrap_or_default());
+    // One channel for the whole scan: its messages carry rising indexes, and
+    // dropping it after the final tree tells the caller no partial follows.
+    let channel = Option::map(partial, |id| {
+        tauri::ipc::JavaScriptChannelId::channel_on::<_, tauri::ipc::InvokeResponseBody>(
+            &id, webview,
+        )
+    });
     let meta_cfg = MetadataValidityConfig {
         configured_repos: configured_source_repos.unwrap_or_default(),
         valid_teams: valid_teams.unwrap_or_default(),
@@ -2303,7 +2318,10 @@ pub async fn scan_pipeline_tree(
         let persist = crate::commands::paths::codesense_home_dir().map(|home| {
             scan_cache::persist::Persist::new(crate::commands::paths::scan_cache_dir(&home))
         });
-        let budget = ScanBudget::for_command(None, std::time::Instant::now());
+        let budget = ScanBudget::for_command(
+            Option::map(channel, channel_sink),
+            std::time::Instant::now(),
+        );
         let (tree, _writer) = scan_with_persisted_cache(
             persist.as_ref(),
             shared.as_ref(),
@@ -2318,6 +2336,15 @@ pub async fn scan_pipeline_tree(
         tree
     })
     .await
+}
+
+/// A streaming scan's sink: each partial tree goes to the caller's channel
+/// as JSON.
+fn channel_sink(channel: tauri::ipc::Channel<tauri::ipc::InvokeResponseBody>) -> partial::Sink {
+    Box::new(move |json| {
+        tauri::ipc::Channel::send(&channel, tauri::ipc::InvokeResponseBody::Json(json))
+            .map_err(|error| ToString::to_string(&error))
+    })
 }
 
 /// The scan behind [`scan_pipeline_tree`], on `repo`'s scan cache: loaded
@@ -6902,7 +6929,7 @@ mod navigation_scan_tests {
         );
     }
     #[test]
-    fn navigation_deadline_discards_incomplete_traversal() {
+    fn a_timed_out_scan_says_what_was_read_is_kept() {
         let temp = tempfile::tempdir().unwrap();
         fs::write(temp.path().join("notes.md"), "# Notes").unwrap();
         let result = scan_pipeline_tree_with_deadline(
@@ -6915,7 +6942,9 @@ mod navigation_scan_tests {
             &MetadataValidityConfig::default(),
             ScanBudget::Deadline(std::time::Instant::now()),
         );
-        assert!(result.unwrap_err().contains("timed out"));
+        let error = result.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
+        assert!(error.contains("what was read is kept"), "{error}");
     }
 
     #[cfg(unix)]
