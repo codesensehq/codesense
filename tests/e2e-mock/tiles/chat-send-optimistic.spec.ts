@@ -96,7 +96,7 @@ const elapsed = (page: Page) =>
   });
 
 test.describe("a chat send shows at once", () => {
-  test("the story chat: a text send is in the log within the budget, the box free and focused", async ({
+  test("the story chat: a text send is in the log within the budget, the box free and focused @p1", async ({
     page,
   }) => {
     await holdOpen(page, "workspace_chat_send");
@@ -126,7 +126,7 @@ test.describe("a chat send shows at once", () => {
     await expect(page.locator(".wc-msg[data-send='sending']")).toHaveCount(2);
   });
 
-  test("the agent chat: a text send is in the thread within the budget, the box free and focused", async ({
+  test("the agent chat: a text send is in the thread within the budget, the box free and focused @p1", async ({
     page,
   }) => {
     await holdOpen(page, "send_inbox_as_human", true);
