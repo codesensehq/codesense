@@ -10380,6 +10380,9 @@ export const workspaceChatSend = (
     team?: InboxTeam;
     /** The caller's own name for the message, stored on it and echoed on every read. */
     clientId?: string;
+    /** The token of an image staged with `workspaceChatIngestDrop` or `…Paste`; sent with
+     *  `team` like `media`, never with it. */
+    imageToken?: string;
   },
 ) =>
   invoke<WorkspaceChatSendResult>("workspace_chat_send", {
@@ -10391,7 +10394,29 @@ export const workspaceChatSend = (
     media: options?.media ?? null,
     team: options?.team ?? null,
     clientId: options?.clientId ?? null,
+    imageToken: options?.imageToken ?? null,
   });
+
+/** An image the person staged in a chat composer: the host keeps it in the media cache, and
+ *  the send carries its single-use `token` (10 minutes). `preview` is a `data:` URL. */
+export interface IngestedImage {
+  token: string;
+  alt: string;
+  mime: string;
+  width: number;
+  height: number;
+  bytes: number;
+  preview: string;
+}
+
+/** Stage the image the OS dropped at `path` on the main window. The host reads it only when
+ *  that window's drag-drop delivered the path in the last minute, once. */
+export const workspaceChatIngestDrop = (path: string) =>
+  invoke<IngestedImage>("workspace_chat_ingest_drop", { path });
+
+/** Stage a pasted image from its bytes, sent as the raw IPC body. */
+export const workspaceChatIngestPaste = (bytes: Uint8Array) =>
+  invoke<IngestedImage>("workspace_chat_ingest_paste", bytes);
 
 /** Read a window of chat messages. `since = null` returns the tail (last
  *  `limit` messages). `since = k` returns messages with id > k up to `limit`. */

@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: MIT
+import { useCallback, useEffect, useRef, useState } from "react";
+import { currentWebview } from "@/shared/lib/current-window";
+import { dropPositionHitsElement } from "@/shared/lib/drag-drop-hit-test";
+import {
+  workspaceChatIngestDrop,
+  workspaceChatIngestPaste,
+  type IngestedImage,
+} from "@/tauri/commands";
+
+/** The host's cap on one image (`media::MAX_BYTES`), checked here first for a paste. */
+export const IMAGE_MAX_BYTES = 8 * 1024 * 1024;
+
+export const NOT_AN_IMAGE = "Only images can be sent for now.";
+export const UNSUPPORTED_IMAGE = "Only PNG, JPEG, GIF and WebP images can be sent.";
+export const IMAGE_TOO_BIG = "That image is over 8 MB.";
+export const tookFirst = (count: number) => `Took the first image of the ${count} files dropped.`;
+
+const IMAGE_EXTENSION = /\.(png|jpe?g|gif|webp)$/i;
+const IMAGE_MIME = /^image\/(png|jpeg|gif|webp)$/;
+
+const fileName = (path: string) => path.split(/[\\/]/).pop() ?? path;
+const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+export interface ComposerFileDrop {
+  /** True while a Finder drag is over the composer and nothing is drawn over it there. */
+  isDragOver: boolean;
+  /** The composer's `onPaste`: an image-only clipboard stages its image; text always wins. */
+  onPaste: (event: React.ClipboardEvent) => void;
+}
+
+/**
+ * Images from Finder or the clipboard into a chat composer. One image at a time: each
+ * stage replaces the last, through `onStaged`. The host checks the bytes; the extension
+ * here only picks which dropped file to offer it.
+ *
+ * Like `useTerminalDragDrop`, the webview's drag-drop event is global: `targetRef` is
+ * the composer's element, and only a drop whose position hits it, with nothing drawn over
+ * it there, is taken. The terminal, nav and pane listeners hit-test their own elements,
+ * so a drop goes to exactly one of them.
+ */
+export function useComposerFileDrop(options: {
+  targetRef: React.RefObject<HTMLElement | null>;
+  /** Read on every event: false while the composer is hidden or sending. */
+  enabledRef: React.RefObject<boolean>;
+  /** An image was staged, with an inline `note` (a multi-file drop) or null. */
+  onStaged: (image: IngestedImage, note: string | null) => void;
+  /** Nothing was staged: an inline error to show. */
+  onError: (message: string) => void;
+}): ComposerFileDrop {
+  const { targetRef, enabledRef } = options;
+  const [isDragOver, setIsDragOver] = useState(false);
+  const latest = useRef(options);
+  useEffect(() => {
+    latest.current = options;
+  });
+  // Only the newest ingest stages: an earlier one finishing later is dropped.
+  const generation = useRef(0);
+
+  const stage = useCallback(async (ingest: Promise<IngestedImage>, note: string | null) => {
+    const mine = ++generation.current;
+    try {
+      const image = await ingest;
+      if (mine === generation.current) latest.current.onStaged(image, note);
+    } catch (err) {
+      if (mine === generation.current) latest.current.onError(message(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    let live = true;
+    const hits = (position: { x: number; y: number }) => {
+      const el = targetRef.current;
+      return Boolean(enabledRef.current && el && dropPositionHitsElement(position, el));
+    };
+    const unlisten = currentWebview().onDragDropEvent((event) => {
+      if (!live) return;
+      const payload = event.payload;
+      if (payload.type === "enter" || payload.type === "over") {
+        setIsDragOver(hits(payload.position));
+      } else if (payload.type === "leave") {
+        setIsDragOver(false);
+      } else if (payload.type === "drop") {
+        setIsDragOver(false);
+        if (!hits(payload.position) || payload.paths.length === 0) return;
+        const image = payload.paths.find((p) => IMAGE_EXTENSION.test(fileName(p)));
+        if (!image) {
+          latest.current.onError(NOT_AN_IMAGE);
+          return;
+        }
+        const note = payload.paths.length > 1 ? tookFirst(payload.paths.length) : null;
+        void stage(workspaceChatIngestDrop(image), note);
+      }
+    });
+    return () => {
+      live = false;
+      void unlisten.then((fn) => fn());
+    };
+  }, [targetRef, enabledRef, stage]);
+
+  const onPaste = useCallback(
+    (event: React.ClipboardEvent) => {
+      const data = event.clipboardData;
+      // Text wins: a spreadsheet or a web page puts a picture of the copy beside its text.
+      if (data.getData("text/plain") !== "" || data.files.length === 0) return;
+      event.preventDefault();
+      if (!enabledRef.current) return;
+      const file = data.files[0];
+      if (!file.type.startsWith("image/")) {
+        latest.current.onError(NOT_AN_IMAGE);
+      } else if (!IMAGE_MIME.test(file.type)) {
+        latest.current.onError(UNSUPPORTED_IMAGE);
+      } else if (file.size > IMAGE_MAX_BYTES) {
+        latest.current.onError(IMAGE_TOO_BIG);
+      } else {
+        void stage(
+          file.arrayBuffer().then((buffer) => workspaceChatIngestPaste(new Uint8Array(buffer))),
+          null,
+        );
+      }
+    },
+    [enabledRef, stage],
+  );
+
+  return { isDragOver, onPaste };
+}
