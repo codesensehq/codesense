@@ -158,3 +158,142 @@ test("Esc closes the : list and goes no further; a time or a link never opens it
   expect(await frame.evaluate(() => (window as unknown as { heard: number }).heard)).toBe(0);
   await expect(frame.locator("#composer")).toBeVisible();
 });
+
+test("↑ wraps to the last row and Tab puts it in, which Recent then offers; Esc then Enter sends the draft as typed", async ({
+  mountPane,
+}) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially("so :thumbs");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :thumbs" });
+  const options = list.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await pane.page.keyboard.press("ArrowUp");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(draft).toHaveAttribute(
+    "aria-activedescendant",
+    (await options.last().getAttribute("id"))!,
+  );
+  await pane.page.keyboard.press("Tab");
+  await expect(list).toBeHidden();
+  await expect(draft).toHaveValue("so 👎 ");
+  await expect(draft).toBeFocused();
+  expect((await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb))).toHaveLength(0);
+  // A shortcode pick counts toward Recent, as a picker pick does.
+  await frame.getByRole("button", { name: "Add emoji" }).click();
+  const picker = frame.getByRole("dialog", { name: "All emoji" });
+  await expect(
+    picker.locator('[role="rowgroup"][aria-label="Recent"] [role="gridcell"]').first(),
+  ).toHaveText("👎");
+  await pane.page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await draft.pressSequentially(":rocket");
+  await expect(frame.getByRole("listbox", { name: "Emoji matching :rocket" })).toBeVisible();
+  await pane.page.keyboard.press("Escape");
+  await pane.page.keyboard.press("Enter");
+  await expect
+    .poll(async () =>
+      (await pane.verbs())
+        .filter(({ verb }) => /AsHuman$/.test(verb))
+        .map(({ args }) => JSON.stringify(args)),
+    )
+    .toEqual([expect.stringContaining("so 👎 :rocket")]);
+});
+
+test("a click on a row puts it in and keeps focus in the draft", async ({ mountPane }) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially(":party");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :party" });
+  await list.getByRole("option", { name: "partying face" }).click();
+  await expect(list).toBeHidden();
+  await expect(draft).toHaveValue("🥳 ");
+  await expect(draft).toBeFocused();
+});
+
+test("opening another conversation closes the list", async ({ mountPane }) => {
+  const base = fixtures();
+  const pane = await mountPane(INBOX_PANE, {
+    ...base,
+    inbox: [
+      ...base.inbox,
+      inboxFixtureRow(
+        2,
+        "Second thread",
+        { from: "reviewer", fromName: "Reviewer", contentType: "markdown", unread: false },
+        team,
+      ),
+    ],
+  });
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially("half :party");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :party" });
+  await expect(list).toBeVisible();
+  const other = (await frame.locator(".ib-row").count()) > 1;
+  expect(other).toBe(true);
+  // The host opens the other one, with focus still in the draft.
+  await pane.sendIntent({ messageId: 2, ...team });
+  await expect(draft).not.toHaveValue("half :party");
+  await expect(list).toBeHidden();
+  await expect(draft).not.toHaveAttribute("aria-activedescendant");
+});
+
+for (const scheme of ["light", "dark"] as const)
+  test(`the list's text holds 4.5:1 on its ground in ${scheme}`, async ({ mountPane }) => {
+    const pane = await mountPane(INBOX_PANE, { ...fixtures(), theme: { id: "codesense", scheme } });
+    const frame = pane.frame;
+    await frame.locator(".ib-row").first().click();
+    const draft = frame.locator("#draft");
+    await draft.click();
+    await draft.pressSequentially(":celebrat");
+    const list = frame.getByRole("listbox", { name: "Emoji matching :celebrat" });
+    await expect(list.getByRole("option")).toHaveCount(6);
+    const selected = list.locator('[aria-selected="true"]');
+    const foot = list.locator(".sc-foot");
+    for (const [name, text] of [
+      ["selected name", selected.locator(".sc-nm")],
+      ["selected keyword", selected.locator(".sc-kw")],
+      ["name", list.locator('[aria-selected="false"] .sc-nm').first()],
+      ["keyword", list.locator('[aria-selected="false"] .sc-kw').first()],
+      ["key line", foot],
+      ["key", foot.locator("kbd").first()],
+    ] as const)
+      expect(await contrastOf(text), name).toBeGreaterThanOrEqual(4.5);
+  });
+
+/** Text colour against the first opaque background at or above it. */
+function contrastOf(l: import("@playwright/test").Locator) {
+  return l.evaluate((el) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "rgba(0,0,0,0)";
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    let bg: number[] | null = null;
+    for (let n: Element | null = el; n && !bg; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor);
+      if (c[3] === 255) bg = c;
+    }
+    const lum = ([r, g, b]: number[]) => {
+      const ch = (v: number) => {
+        const s = v / 255;
+        return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+      };
+      return 0.2126 * ch(r!) + 0.7152 * ch(g!) + 0.0722 * ch(b!);
+    };
+    const [a, b] = [lum(rgba(getComputedStyle(el).color)), lum(bg ?? [255, 255, 255])];
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  });
+}

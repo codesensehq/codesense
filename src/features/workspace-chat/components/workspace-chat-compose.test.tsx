@@ -263,6 +263,41 @@ describe("the : shortcode list", () => {
     expect((onSend.mock.calls[0] as unknown[])[0]).toBe("Merged and green 🥳");
   });
 
+  it("↑ from the first row wraps to the last, and Enter puts that one in", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    await typeText(":thumbs");
+    fireEvent.keyDown(textarea(), { key: "ArrowUp" });
+    expect(textarea()).toHaveAttribute("aria-activedescendant", options()[1]!.id);
+    expect(options()[1]).toHaveAttribute("aria-label", "thumbs down");
+    fireEvent.keyDown(textarea(), { key: "Enter" });
+    await settle();
+    expect(textarea()).toHaveValue("👎 ");
+  });
+
+  it("draws and inserts in the skin tone chosen in the picker", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const chooseTone = async (name: string) => {
+      fireEvent.click(emojiButton());
+      await settle();
+      fireEvent.click(emojiPicker().querySelector<HTMLElement>(".ep-tone")!);
+      fireEvent.click(
+        emojiPicker().querySelector<HTMLElement>(`[role="radio"][aria-label="${name}"]`)!,
+      );
+      fireEvent.click(emojiButton());
+    };
+    await chooseTone("Medium");
+    try {
+      await typeText(":thumbs");
+      expect(options()[0]!.querySelector(".sc-em")!.textContent).toBe("👍🏽");
+      fireEvent.keyDown(textarea(), { key: "Enter" });
+      await settle();
+      expect(textarea()).toHaveValue("👍🏽 ");
+    } finally {
+      // The tone is the session's, shared by every composer: back to the default for the rest.
+      await chooseTone("Default");
+    }
+  });
+
   it("Tab inserts too, and Recent then offers the emoji", async () => {
     render(<Harness gifAdapter={fakeAdapter().factory} />);
     await typeText(":rocket");
@@ -280,7 +315,7 @@ describe("the : shortcode list", () => {
 
   it("does not open for a time, a link or one letter", async () => {
     render(<Harness gifAdapter={fakeAdapter().factory} />);
-    for (const text of ["at 12:30", "see http://x", "a :b"]) {
+    for (const text of ["at 12:30", "see http://x", "a :b", "a:bc"]) {
       await typeText(text);
       expect(screen.queryByRole("listbox")).toBeNull();
     }

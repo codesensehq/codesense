@@ -208,4 +208,48 @@ describe("the 1:1 chat's emoji button", () => {
     expect(showAgentCli).not.toHaveBeenCalled();
     expect(useAgentInboxRailStore.getState().bySession[SESSION]).toBeDefined();
   });
+
+  it("↓ and ↑ move round the : shortcode list, and Tab puts the selected one in without sending", async () => {
+    const interrupt = await openChat();
+    await typeText("ship :thumbs");
+    const rows = () => [...shortcodes().querySelectorAll<HTMLElement>('[role="option"]')];
+    const selected = () => rows().find((r) => r.getAttribute("aria-selected") === "true");
+    fireEvent.keyDown(box(), { key: "ArrowDown" });
+    expect(selected()).toBe(rows()[1]);
+    expect(box()).toHaveAttribute("aria-activedescendant", rows()[1]!.id);
+    fireEvent.keyDown(box(), { key: "ArrowUp" });
+    expect(selected()).toBe(rows()[0]);
+    fireEvent.keyDown(box(), { key: "ArrowUp" });
+    expect(selected()).toBe(rows()[1]);
+    fireEvent.keyDown(box(), { key: "Tab" });
+    expect(box()).toHaveValue("ship 👎 ");
+    expect(document.activeElement).toBe(box());
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(vi.mocked(invoke).mock.calls.filter(([cmd]) => /as_human/.test(cmd))).toEqual([]);
+  });
+
+  it("Escape closes the : shortcode list, then Enter sends the message as typed", async () => {
+    const interrupt = await openChat();
+    await typeText("half :party");
+    fireEvent.keyDown(box(), { key: "Escape" });
+    expect(shortcodes().hidden).toBe(true);
+    fireEvent.keyDown(box(), { key: "Enter" });
+    await waitFor(() =>
+      expect(
+        vi
+          .mocked(invoke)
+          .mock.calls.filter(([cmd]) => /as_human/.test(cmd))
+          .map(([, args]) => args),
+      ).toEqual([expect.objectContaining({ text: "half :party" })]),
+    );
+    expect(interrupt).not.toHaveBeenCalled();
+  });
+
+  it("does not open the : shortcode list after a word character", async () => {
+    await openChat();
+    box().focus();
+    fireEvent.input(box(), { target: { value: "a:bc" } });
+    await act(async () => {});
+    expect(screen.queryByRole("listbox")).toBeNull();
+  });
 });

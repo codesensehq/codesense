@@ -3267,14 +3267,15 @@ button.ibx-media-open {
   left: 0;
   right: 0;
 }
-/* The `:` shortcode list stays above the box, at its left edge; the compact chat gets 24 px rows
-   and no key line. */
+/* The `:` shortcode list stays above the box, at its left edge; the compact chat gets 24 px rows,
+   16 px glyphs and no key line. */
 [data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.sc {
-  left: 10px;
+  --cs-sc-inset: 10px;
   width: min(320px, calc(100% - 20px));
 }
 .ibx-comp.compact {
   --cs-sc-row: 24px;
+  --cs-sc-glyph: 16px;
   --cs-sc-foot: none;
 }
 [data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.ep {

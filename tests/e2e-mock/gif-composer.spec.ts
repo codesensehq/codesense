@@ -286,6 +286,8 @@ async function shortcodesFit(
   if (o.compact) {
     await expect(foot).toBeHidden();
     expect(Math.round((await box(selected)).height)).toBe(24);
+    // A 16 px glyph, so its ink fits the 24 px row.
+    await expect(selected.locator(".sc-em")).toHaveCSS("font-size", "16px");
   } else {
     await expect(foot).toBeVisible();
     expect(await contrast(foot)).toBeGreaterThanOrEqual(4.5);
