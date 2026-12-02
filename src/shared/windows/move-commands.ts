@@ -77,8 +77,7 @@ const TAB_REASONS = new Map([
 ]);
 
 /** The text a refusal or an abort shows for `key`, or `null` for one that shows nothing. */
-function refusalText(reason: string, key: ItemKey): string | null {
-  const name = itemName(key);
+function refusalText(reason: string, key: ItemKey, name = itemName(key)): string | null {
   if (key.kind === TAB_ITEM_KIND && reason !== "occupied") {
     const why = TAB_REASONS.get(reason);
     return why ? `Couldn’t move ${name}: ${why}` : `Couldn’t move ${name}`;
@@ -107,6 +106,13 @@ function refusalText(reason: string, key: ItemKey): string | null {
     default:
       return `Couldn’t move ${name}`;
   }
+}
+
+/** Shows a move's refusal of `key`: the refusing check's own `text`, else the reason's, with the
+ *  item called `name`. A reason with no text shows nothing. */
+export function showMoveRefusal(key: ItemKey, reason: string, text?: string, name?: string): void {
+  const shown = text ?? refusalText(reason, key, name);
+  if (shown) toast.error(shown);
 }
 
 /** The first refusal's text in `check`, or `null` when every answer passes. */

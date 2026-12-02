@@ -9,6 +9,8 @@ import { currentWebviewWindow, currentWindowLabel } from "@/shared/lib/current-w
 import { logger } from "@/shared/lib/logger";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { createHandOff, createReleasedItems, type ReleasedItems } from "./hand-off";
+import { tileHandOffSide } from "./hand-off-tile";
+import { applyOwnerMap } from "./owner-map";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 import type { SliceSource } from "./slice";
 import {
@@ -31,6 +33,8 @@ export function startSatelliteRegistry(label = currentWindowLabel()): SatelliteR
   const listeners = new Set<() => void>();
   const holder = createSliceHolder((slice) => {
     released.keepOnly(slice.items);
+    // Every window holds the owner map: here it feeds the tile host's mount gate only.
+    applyOwnerMap(slice.owners ?? {});
     for (const listener of listeners) listener();
   });
   const source: SliceSource = {
@@ -40,7 +44,7 @@ export function startSatelliteRegistry(label = currentWindowLabel()): SatelliteR
       return () => listeners.delete(onChange);
     },
   };
-  const handOff = createHandOff(released.side, windowHandOffAck);
+  const handOff = createHandOff(released.side, windowHandOffAck, tileHandOffSide());
   void (async () => {
     await currentWebviewWindow().listen<HandOffRequest>(HAND_OFF_EVENT, (event) => {
       void handOff.onHandOff(event.payload);

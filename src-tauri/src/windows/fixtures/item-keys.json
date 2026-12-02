@@ -66,6 +66,27 @@
       "canonical": "[\"other-kind\",\"acme:docs\",\"x\"]"
     }
   ],
+  "tileTeams": {
+    "tab_7F3e": "acme:core",
+    "ws-1a2b3c": "acme:core",
+    "AB-12-tile-keys.story": "acme:core"
+  },
+  "tiles": [
+    { "name": "agent tile", "tile": "agent:acme:core/dev", "key": { "kind": "tile", "team": "acme:core", "id": "agent:acme:core/dev" } },
+    { "name": "agent tile of a nested org", "tile": "agent:acme/app:core/dev", "key": { "kind": "tile", "team": "acme/app:core", "id": "agent:acme/app:core/dev" } },
+    { "name": "file tile", "tile": "doc:acme:core/notes/plan.md", "key": { "kind": "tile", "team": "acme:core", "id": "doc:acme:core/notes/plan.md" } },
+    { "name": "shell tile with a mirror row", "tile": "tab_7F3e", "key": { "kind": "tile", "team": "acme:core", "id": "tab_7F3e" } },
+    { "name": "workspace tile with a mirror row", "tile": "ws-1a2b3c", "key": { "kind": "tile", "team": "acme:core", "id": "ws-1a2b3c" } },
+    { "name": "story workspace tile with a mirror row", "tile": "AB-12-tile-keys.story", "key": { "kind": "tile", "team": "acme:core", "id": "AB-12-tile-keys.story" } },
+    { "name": "bare id with no mirror row", "tile": "tab_unknown", "key": null },
+    { "name": "story page", "tile": "story-page:DEMO-63", "key": null },
+    { "name": "dashboard", "tile": "dashboard:team:acme/app:core/board", "key": null },
+    { "name": "inbox", "tile": "inbox:acme", "key": null },
+    { "name": "diff", "tile": "diff:context:ctx-demo", "key": null },
+    { "name": "notes", "tile": "notes:scratch", "key": null },
+    { "name": "workspace with no mirror row", "tile": "generic:/home/me/code/app", "key": null },
+    { "name": "agent id with no team", "tile": "agent:acme", "key": null }
+  ],
   "distinct": [
     ["query x then session", "query session then x"],
     ["upper case", "lower case"],

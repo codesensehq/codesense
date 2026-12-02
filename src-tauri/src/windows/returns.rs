@@ -101,6 +101,7 @@ pub fn return_and_remove_locked(
             out.not_removed.push(label.clone());
         }
     }
+    Locked::tell_list(locked, host);
     out
 }
 

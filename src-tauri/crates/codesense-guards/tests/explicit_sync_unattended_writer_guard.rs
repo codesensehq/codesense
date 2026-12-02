@@ -2514,7 +2514,9 @@ fn the_retired_preview_has_no_writer_exception() {
 /// 281: images in workspace chat add the derived `ChatMediaSidecar::default()` in the media
 /// sidecar's `load` (commands/workspace_chat/store/media.rs) and `String::new()` for a blank
 /// caption in `validate_text` (commands/workspace_chat/store.rs). Neither has a body here.
-const MAX_UNRESOLVED_PATHS: usize = 281;
+/// 282: the up-front move check's waiting book adds the derived `CanMoveChecks::default()`
+/// managed in `run` (lib.rs). It has no body here.
+const MAX_UNRESOLVED_PATHS: usize = 282;
 /// The most method calls that several crate types define and that resolve to
 /// none of them, because the caller names none of those types (`.name()`, `.id()`
 /// on a value whose type is inferred). This is the walk's main blind spot; the

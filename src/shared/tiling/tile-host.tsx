@@ -91,6 +91,8 @@ export interface TileHostHandle {
   isBodyVisible(key: string): boolean;
   /** The frames mounted in that body, none for a body not mounted. */
   framesOf(key: string): HTMLIFrameElement[];
+  /** The body is mounted, shown or not. */
+  hasBody(key: string): boolean;
 }
 
 /** The 250 px floor, for a host that draws it: the tiles' space, and the rail's face. */
@@ -311,6 +313,8 @@ class TileHostStore implements TileHostHandle {
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
+  hasBody = (key: string) => this.bodies.has(key);
+
   subscribeWidth(changed: () => void) {
     this.widthListeners.add(changed);
     return () => {
@@ -343,6 +347,7 @@ class TileHostStore implements TileHostHandle {
       getTileRect: this.getTileRect,
       isBodyVisible: this.isBodyVisible,
       framesOf: this.framesOf,
+      hasBody: this.hasBody,
     };
   }
 }

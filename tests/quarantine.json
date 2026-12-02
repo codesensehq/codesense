@@ -129,7 +129,7 @@
   {
     "id": "playwright:tests/e2e-mock/tiles/agent-tile-chat.spec.ts#an agent in a tile flips Chat and CLI over one display, through the tile gestures @p0",
     "reason": "times out on Linux WebKit under CI load; passes on chromium and on re-run",
-    "issue": "https://github.com/codesensehq/codesense/issues/567",
+    "issue": "https://github.com/codesensehq/codesense/issues/602",
     "added": "2026-12-01",
     "projects": ["tiles-webkit"]
   }
