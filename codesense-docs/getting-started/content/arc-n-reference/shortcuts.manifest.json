@@ -200,14 +200,14 @@
           "label": "Toggle Story in Chat",
           "mac": "⌘⇧H",
           "winLinux": "Ctrl+Shift+H",
-          "menu": "Story pin in an agent tab's chat (on a shell tab: Open story in viewer in its caption)"
+          "menu": "View → Toggle Story in Chat"
         },
         {
           "id": "viewer.toggle-story-hud-size",
           "label": "Open Story in Viewer",
           "mac": "⌘⇧U",
           "winLinux": "Ctrl+Shift+U",
-          "menu": "Open story in viewer in a shell tab's caption"
+          "menu": "View → Open Story in Viewer"
         },
         {
           "id": "viewer.toggle-source-diff",
