@@ -2677,7 +2677,7 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     };
     if reread {
         // The next pass reads them by id against the projection just stored.
-        hub.invalidate(INBOX);
+        LiveHub::invalidate(&hub, INBOX);
     }
     let (deltas, resets) = published?;
     if hydrated {
