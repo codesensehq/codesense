@@ -21,7 +21,7 @@ import {
   type SessionListRow,
   useInboxSessionsStore,
 } from "@/features/inbox/hooks/use-inbox-sessions";
-import { asPermissionAsk } from "@/shared/lib/permission-ask";
+import { asAgentAnswer, asPermissionAsk } from "@/shared/lib/permission-ask";
 import { onPersonInput } from "@/shared/terminal/person-input";
 import { asPhase } from "@/shared/lib/roles";
 import { admitsAgentUpdate, useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -34,6 +34,11 @@ interface TerminalStatusPayload {
   status: string;
   /** The Claude hook behind `status`; feeds the agent-state record. */
   hook_event?: string;
+  /**
+   * The tool a `PermissionRequest` hook asks to run. Absent on other hooks and on the MCP
+   * bridge's own events (`agent_dot.rs`).
+   */
+  tool_name?: string;
   /** `"mcp"` for a write from the MCP explicit-signal bridge (`agent_dot.rs`). */
   source?: string;
   /** With `source: "mcp"`: the Tier-1 input behind `status`. */
@@ -42,6 +47,9 @@ interface TerminalStatusPayload {
   ask?: unknown;
   /** With `hook_event`: the CLI's own session id, when its hook names one. */
   cli_session?: unknown;
+  /** With a clearing `hook_event`: another agent's answer to the ask it cleared. Alone, with
+   *  no `hook_event`: an agent's answer no hook follows (a reject), which clears the ask. */
+  answered_by?: unknown;
 }
 
 function asClaudeHookEvent(e: string | undefined): ClaudeHookEvent | null {
@@ -181,18 +189,30 @@ export function useTerminalStatusEvents() {
         "owning-window",
         (event) => {
           if (cancelled) return;
-          const { tab_session_id, status, hook_event } = event.payload;
+          const { tab_session_id, status, hook_event, tool_name } = event.payload;
           const hookEvent = asClaudeHookEvent(hook_event);
+          if (hook_event === undefined) {
+            const answer = asAgentAnswer(event.payload.answered_by);
+            if (answer) {
+              useAgentStateStore.getState().recordAsk(tab_session_id, {
+                kind: "agent-answered",
+                answer,
+              });
+              return;
+            }
+          }
           // The ask is the hook route's alone, so it folds even while the host's activity
           // speaks for the record and the update itself is not admitted.
           if (hookEvent) {
             const ask =
               hookEvent === "PermissionRequest" ? asPermissionAsk(event.payload.ask) : null;
             const cliSession = event.payload.cli_session;
+            const answeredBy = asAgentAnswer(event.payload.answered_by);
             useAgentStateStore.getState().recordAsk(tab_session_id, {
               kind: "hook",
               event: hookEvent,
               ...(ask ? { ask } : {}),
+              ...(answeredBy ? { answeredBy } : {}),
               ...(typeof cliSession === "string" && cliSession ? { cliSession } : {}),
             });
           }
@@ -203,7 +223,11 @@ export function useTerminalStatusEvents() {
           );
 
           const signal: ExplicitSignal | null = hookEvent
-            ? { kind: "claude-hook", event: hookEvent }
+            ? {
+                kind: "claude-hook",
+                event: hookEvent,
+                ...(typeof tool_name === "string" ? { tool: tool_name } : {}),
+              }
             : asMcpSignal(event.payload);
           const wasBlocked =
             useAgentStateStore.getState().bySession[tab_session_id]?.state === "blocked";

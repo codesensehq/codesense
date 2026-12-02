@@ -5,6 +5,7 @@
 pub mod commands;
 pub mod index;
 pub mod media;
+pub(crate) mod mention;
 pub mod model;
 pub mod resolve;
 pub mod send;

@@ -1307,6 +1307,11 @@
         max-width: calc(100% - 2 * var(--cs-space-3));
         max-height: calc(100vh - 120px);
       }
+      /* Its `:` shortcode list (kit.chat.emojiShortcodes): there too, at the box's left edge. */
+      .ib .ib-comp > .cs-emoji.sc {
+        --cs-sc-inset: var(--cs-space-3);
+        max-width: calc(100% - 2 * var(--cs-space-3));
+      }
       .ib-wait {
         font-size: var(--cs-text-xs);
         font-weight: 600;
@@ -2540,8 +2545,9 @@
           // The GIF popover (null without the kit chat bundle) and the staged GIF's handle.
           gifPicker = null,
           gifStaged = null,
-          // The composer's emoji picker (null without the kit chat bundle).
+          // The composer's emoji picker and `:` shortcode list (null without the kit chat bundle).
           draftEmoji = null,
+          draftShortcodes = null,
           drafts = {},
           hiddenSent = [],
           sentArchivedThrough = {};
@@ -4305,12 +4311,15 @@
           return bar;
         }
         function fillStrip(bar) {
-          if (bar.querySelector(".more")) return;
+          if (bar.dataset.filled) return;
+          bar.dataset.filled = "true";
           const first = bar.firstChild.dataset.e;
           for (const entry of quickReactions(7)
             .filter(([emoji]) => emoji !== first)
             .slice(0, 5))
             bar.append(stripButton(entry));
+          // All emoji only where the kit's picker loaded.
+          if (!cs.kit?.chat?.emojiPicker) return;
           const sep = decor("span", "sep");
           const more = button("All emoji", "more", null, "plus");
           more.tabIndex = -1;
@@ -4964,6 +4973,7 @@
           if (key !== selected) unstageGif();
           gifPicker?.close();
           draftEmoji?.close("quiet");
+          draftShortcodes?.close();
           clearTimeout(tintTimer);
           clearTimeout(clearTintTimer);
           targetId = options.messageId ?? null;
@@ -6362,8 +6372,9 @@
           gifPicker?.toggle();
         };
         // Emoji: kit.chat.emojiPicker above the composer, with the reactions' data, Recent and skin
-        // tone. A pick goes in at the caret (over a selection); a pick, Esc or the button's own
-        // close goes back to the message, and an outside click leaves focus where it went.
+        // tone. A pick goes in at the caret (over a selection) and counts toward Recent, as the
+        // app's composers' do; a pick, Esc or the button's own close goes back to the message, and
+        // an outside click leaves focus where it went.
         draftEmoji = cs.kit?.chat?.emojiPicker
           ? cs.kit.chat.emojiPicker($("composer"), {
               load: loadEmojiData,
@@ -6376,19 +6387,48 @@
                 drawLog();
               },
               anchor: $("emoji"),
+              // A quiet close (a thread switch) leaves focus alone too.
               onClose: (reason) =>
-                reason === "outside" || $("draft").focus({ preventScroll: true }),
-              onPick: (glyph) => {
+                reason === "outside" ||
+                reason === "quiet" ||
+                $("draft").focus({ preventScroll: true }),
+              onPick: (glyph, item) => {
                 const draft = $("draft");
                 draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberReaction([item.e, item.name, item.toneable]);
+                rememberDraft();
+                drawComposer();
+              },
+            })
+          : null;
+        // `:` and two letters list matching emoji above the composer (kit.chat.emojiShortcodes), with
+        // the same data and skin tone; a pick replaces the shortcode and counts toward Recent, as the
+        // picker's does.
+        draftShortcodes = cs.kit?.chat?.emojiShortcodes
+          ? cs.kit.chat.emojiShortcodes($("draft"), {
+              load: loadEmojiData,
+              host: $("composer"),
+              tone: () => skinTone,
+              onInsert: (value, item) => {
+                rememberReaction([item.e, item.name, item.toneable]);
                 rememberDraft();
                 drawComposer();
               },
             })
           : null;
         $("emoji").hidden = !draftEmoji;
+        // As many 36px columns as the composer takes, inside its side margins and the picker's
+        // 40px of padding and gutter: eight at most, one in the narrowest pane.
+        function draftEmojiColumns() {
+          const composer = $("composer");
+          const margin =
+            parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
+          return Math.max(1, Math.min(8, Math.floor((composer.clientWidth - 2 * margin - 40) / 36)));
+        }
+        window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
         $("emoji").onclick = () => {
           closeMenus(false);
+          draftEmoji?.setColumns(draftEmojiColumns());
           draftEmoji?.toggle();
         };
         $("emoji").onkeydown = (e) => {

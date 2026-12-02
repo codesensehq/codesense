@@ -17,6 +17,7 @@
         "visible": false,
         "width": 1024,
         "height": 768,
+        "minWidth": 480,
         "acceptFirstMouse": true,
         "titleBarStyle": "Overlay"
       }

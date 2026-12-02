@@ -164,19 +164,23 @@ describe("the tile menu", () => {
     expect(row).not.toHaveBeenCalledWith(PLAN);
   });
 
-  it("with the edge full, shows the slot's hint and opens its chooser", () => {
+  it("with the bar full, shows the slot's hint and pins nothing", () => {
+    const pin = vi.fn(async () => "cancelled" as const);
     registerPinEdge({
       row: () => ({
         explanation: "Keeps it",
-        hint: "Pinned holds 3: choose one to unpin",
+        hint: "The right bar holds 64 pins. Unpin one to add another.",
         full: true,
       }),
-      pin: async () => "cancelled",
+      pin,
     });
     menu(<TileMoveItems teamKey={TEAM} cell={PLAN} />);
-    const pinned = screen.getByRole("menuitem", { name: "Pinned edge…" });
-    expect(pinned.getAttribute("aria-haspopup")).toBe("dialog");
-    expect(screen.getByText("Pinned holds 3: choose one to unpin")).toBeTruthy();
+    const pinned = screen.getByRole("menuitem", { name: "Pinned edge" });
+    expect(pinned.getAttribute("aria-haspopup")).toBeNull();
+    expect(pinned.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.getByText("The right bar holds 64 pins. Unpin one to add another.")).toBeTruthy();
+    fireEvent.click(pinned);
+    expect(pin).not.toHaveBeenCalled();
   });
 });
 

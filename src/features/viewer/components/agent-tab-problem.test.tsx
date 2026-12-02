@@ -68,6 +68,7 @@ describe("an agent tab's problem mark", () => {
     crash("dev");
     act(() => useInboxSessionsStore.setState({ sessions: [row("dev"), row("qa", "offline")] }));
     await waitFor(() => expect(result.current(dev).fullName).toBe("default/dev · acme, crashed"));
+    expect(result.current(dev).problem).toBe("crashed");
     expect(result.current(tabFaceOfKey(QA)).fullName).toBe("default/qa · acme, machine offline");
     const shell = tabFaceOfKey(SHELL);
     expect(result.current(shell)).toBe(shell);

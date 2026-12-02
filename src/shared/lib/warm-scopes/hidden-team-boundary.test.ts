@@ -125,6 +125,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 2,
     reason: "scroll and resize reposition this panel's own selection menu; no input, no id lookup.",
   },
+  "src/features/viewer/components/group-menu-button.tsx": {
+    count: 3,
+    reason:
+      "Gated: the group-key hint's keydown, keyup and blur listeners install only while ownsKeys (useScopeActive).",
+  },
   "src/features/viewer/components/source-diff-overlay.tsx": {
     count: 2,
     reason:
@@ -406,6 +411,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason: "one app-level layer mounted outside every team; it serves the single shown request.",
   },
+  "src/shared/tiling/tile-host.tsx": {
+    count: 1,
+    reason:
+      "portals the tile bodies into the main row's one body layer; the host mounts for the active team only.",
+  },
   "src/features/shell/right-pane/use-reparenting-panel-bodies.tsx": {
     count: 1,
     reason:
@@ -428,6 +438,11 @@ const PORTAL_SITES: Record<string, { count: number; reason: string }> = {
   "src/features/dashboard/components/verb-confirmation-provider.tsx": {
     count: 1,
     reason: "one app-level provider mounted in main.tsx outside every team; one request at a time.",
+  },
+  "src/features/viewer/components/shared-workspace-tray.tsx": {
+    count: 1,
+    reason:
+      "with tiles on, puts the open-work strip in the full-screen title-bar switcher slot; the shared tray is mounted once for the active team, so no hidden team renders into it.",
   },
   "src/features/viewer/components/workspace-tray.tsx": {
     count: 1,

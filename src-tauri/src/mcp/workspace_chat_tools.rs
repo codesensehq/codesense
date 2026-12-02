@@ -208,6 +208,27 @@ pub(crate) struct ChatPoster {
     pub remote: bool,
 }
 
+/// The poster `handle` is, named through the launch registry: a hand-started CLI's member
+/// name, else its display name, else the handle itself.
+pub(crate) fn chat_poster(
+    launch: &DashboardLaunchState,
+    handle: String,
+    session_id: &str,
+    workspace: String,
+    remote_team: bool,
+) -> ChatPoster {
+    ChatPoster {
+        remote: poster_is_remote(
+            remote_team,
+            launch.handle_for_session(session_id).is_some(),
+            launch.remote_handle_for_session(session_id).is_some(),
+        ),
+        from_name: launch.chat_name(&handle),
+        handle,
+        workspace,
+    }
+}
+
 /// A poster runs on another machine when its handle has a remote caller team, or when only
 /// a remote session (not a local tab) answers to its session id.
 pub(crate) fn poster_is_remote(
@@ -306,26 +327,14 @@ pub async fn workspace_chat_send(
         ));
     }
 
-    // Resolve the agent's display name through the launch registry (same
-    // seam the role inbox uses). Fall back to the handle itself.
-    let from_name = app
-        .state::<DashboardLaunchState>()
-        .display_name(&handle)
-        .unwrap_or_else(|| handle.clone());
-
-    let launch = app.state::<DashboardLaunchState>();
-    let poster = ChatPoster {
-        remote: poster_is_remote(
-            crate::mcp::remote_authority::caller_team(&handle).is_some(),
-            launch.handle_for_session(&params.session_id).is_some(),
-            launch
-                .remote_handle_for_session(&params.session_id)
-                .is_some(),
-        ),
+    let remote_team = crate::mcp::remote_authority::caller_team(&handle).is_some();
+    let poster = chat_poster(
+        &app.state::<DashboardLaunchState>(),
         handle,
-        from_name,
-        workspace: bound_ws.clone(),
-    };
+        &params.session_id,
+        bound_ws.clone(),
+        remote_team,
+    );
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
     let store = store.inner().clone();
     // First-use: emit `Chat started.` so an agent's post into a fresh
@@ -344,6 +353,7 @@ pub async fn workspace_chat_send(
         message.message_id,
         message.kind,
         &message.from,
+        &message.text,
     );
     // An agent's post in its chat answers the person.
     crate::commands::reply_owed::replies_owed().answered(&message.from);
@@ -424,6 +434,27 @@ mod tests {
                 .contains("workspace override does not match"),
             "unexpected: {err}"
         );
+    }
+
+    #[test]
+    fn a_hand_members_post_carries_its_member_name() {
+        let launch = DashboardLaunchState::new(4);
+        launch.register("s-1", "s-1", None);
+        launch.set_display_name("s-1", "bright-otter");
+        let story = codesense_pty_core::layout::WorkspaceDescriptor {
+            kind: "story".into(),
+            story_id: Some("story-a".into()),
+            ..Default::default()
+        };
+        let post = |launch: &DashboardLaunchState| {
+            chat_poster(launch, "s-1".into(), "s-1", "story:story-a".into(), false)
+        };
+        assert_eq!(post(&launch).from_name, "bright-otter");
+        launch.join_hand_chat("s-1", &story, "Claude").unwrap();
+        let poster = post(&launch);
+        assert_eq!((poster.from_name.as_str(), poster.remote), ("Claude", false));
+        launch.leave_hand_chat("s-1").unwrap();
+        assert_eq!(post(&launch).from_name, "bright-otter");
     }
 
     #[test]

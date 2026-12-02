@@ -25874,7 +25874,7 @@
     }
   ],
   "sources": {
-    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "023798acfd678a9c836c6f392f4aa0a271c1a22a4462fdae6bf3067ea3961b93",
+    "src-tauri/src/http/routes/dashboard_kit/codesense.d.ts": "74c62633210f766b21e4ca7193256f8762b7930d04abdda30e9554d2e19e4404",
     "src-tauri/src/verbs/registry.generated.json": "65fea72cbaea6c0bbeb94b03039a69c009fd2a8a032d559b16f4165d302aa15d",
     "src-tauri/src/verbs/registry.rs": "ced05d80c2f82e3cbfab8967f1bb26960fa46655b6afcf11de3ce4284e25933a",
     "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5",

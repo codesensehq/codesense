@@ -4598,7 +4598,8 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
                 workspace_id: "story:SV-X".into(),
                 from: "H1".into(),
                 from_name: "Manager".into(),
-                text: "to everyone".into(),
+                // Agents' posts tell only the members they mention.
+                text: "to @H2 and @remote".into(),
                 kind: MessageKind::Chat,
                 content_type: None,
                 on_click: None,
@@ -4614,6 +4615,7 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
         &post.workspace_id,
         post.kind,
         &post.from,
+        &post.text,
         |h| notified.push(h.to_string()),
     );
     notified.sort();
@@ -4688,6 +4690,179 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
         fake.chat.head_id("story:SV-X"),
         1,
         "late join needs no append"
+    );
+}
+
+/// What a person's chat post does to each kind of member today, pinned before the wake
+/// rule narrows agents' posts: an idle launched agent is pushed a notice, a busy one's
+/// automatic input is held and retried, and a remote tab whose machine is away keeps the
+/// post for its reconnect.
+#[tokio::test]
+async fn a_persons_chat_post_offers_by_host_state() {
+    use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
+    use crate::commands::host_inbox::{offer_once, ttl, Offer, Push};
+    use crate::commands::workspace_chat::commands::notify_workspace_members;
+    use crate::commands::workspace_chat::{ChatAppend, MessageKind};
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    for (handle, session) in [("idle", "S-idle"), ("busy", "S-busy"), ("headless", "S-hl")] {
+        fake.launch
+            .begin_with_provenance(
+                handle,
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("story-a".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fake.launch.bind(handle, session, None).unwrap();
+    }
+    fake.launch.mark_headless(
+        "headless",
+        Default::default(),
+        Default::default(),
+        Default::default(),
+    );
+    let mut remote = remote_tab_record("remote", "box", "S-remote", true);
+    remote.workspace_id = "story-a-fix".into();
+    remote.workspace_story_id = Some("story-a".into());
+    fake.launch.reserve_remote_shell(remote).unwrap();
+    let post = fake
+        .chat
+        .append(
+            ChatAppend {
+                workspace_id: "story:story-a".into(),
+                from: HUMAN.into(),
+                from_name: "Person".into(),
+                text: "status?".into(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: None,
+            },
+            1,
+        )
+        .unwrap();
+    let mut told = Vec::new();
+    notify_workspace_members(
+        &fake.launch,
+        &post.workspace_id,
+        post.kind,
+        &post.from,
+        &post.text,
+        |handle| told.push(handle.to_string()),
+    );
+    told.sort();
+    assert_eq!(told, vec!["busy", "headless", "idle", "remote"]);
+
+    let pushed = Mutex::new(None);
+    let again = offer_once(&*host, "S-idle", Offer::New, 0, |notice, _| {
+        *pushed.lock().unwrap() = Some(notice);
+        async { Ok(()) }
+    })
+    .await;
+    assert_eq!(again, Some((ttl(), 0)));
+    assert!(pushed
+        .into_inner()
+        .unwrap()
+        .expect("idle agent pushed")
+        .contains("workspace_chat_read"));
+
+    *fake.automatic_refusal.lock().unwrap() = Some("busy".into());
+    let again = offer_once(&*host, "S-busy", Offer::New, 0, |_, _| async {
+        panic!("a busy host is not pushed")
+    })
+    .await;
+    assert!(again.is_some(), "a held host is checked again");
+    *fake.automatic_refusal.lock().unwrap() = None;
+
+    let again = offer_once(&*host, "S-remote", Offer::New, 0, |_, _| async {
+        Err(Push::Unreachable)
+    })
+    .await;
+    assert_eq!(again, None, "an away machine waits for its reconnect");
+    assert!(matches!(
+        check_for_mail(&*host, "S-remote", true).await,
+        Ok(Check::Offer { .. })
+    ));
+    // A headless run is never woken: its notice is pushed for the look its CLI takes.
+    let pushed = Mutex::new(None);
+    let again = offer_once(&*host, "S-hl", Offer::New, 0, |notice, _| {
+        *pushed.lock().unwrap() = Some(notice);
+        async { Ok(()) }
+    })
+    .await;
+    assert_eq!(again, Some((ttl(), 0)));
+    assert!(pushed
+        .into_inner()
+        .unwrap()
+        .expect("headless run pushed")
+        .contains("workspace_chat_read"));
+}
+
+/// An agent's plain post wakes no one, but it is deferred, not lost: a member it did not
+/// tell is announced it at its next notice, and a member told nothing new hears nothing.
+#[tokio::test]
+async fn an_agents_untold_post_is_announced_at_the_members_next_notice() {
+    use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord};
+    use crate::commands::workspace_chat::commands::notify_workspace_members;
+    use crate::commands::workspace_chat::{ChatAppend, MessageKind};
+    let fake = FakeHost::new();
+    let host = port(&fake);
+    for (handle, session) in [("H1", "S1"), ("H2", "S2")] {
+        fake.launch
+            .begin_with_provenance(
+                handle,
+                None,
+                LaunchRecord {
+                    meta: LaunchMeta {
+                        story: Some("story-a".into()),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        fake.launch.bind(handle, session, None).unwrap();
+    }
+    let post = fake
+        .chat
+        .append(
+            ChatAppend {
+                workspace_id: "story:story-a".into(),
+                from: "H1".into(),
+                from_name: "Lead".into(),
+                text: "pushed the fix".into(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: None,
+            },
+            1,
+        )
+        .unwrap();
+    let mut notified = Vec::new();
+    notify_workspace_members(
+        &fake.launch,
+        &post.workspace_id,
+        post.kind,
+        &post.from,
+        &post.text,
+        |h| notified.push(h.to_string()),
+    );
+    assert!(notified.is_empty(), "a plain agent post wakes no one");
+    // H2's next notice (mail, an arm or a reconnect) announces it.
+    let notice = hook_notice(&*host, "S2").await.unwrap();
+    assert!(notice.contains("1 new group-chat message"), "{notice}");
+    assert_eq!(
+        fake.chat.unread("story:story-a", "H2", "S2").unwrap().count,
+        1
     );
 }
 

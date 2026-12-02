@@ -387,6 +387,23 @@ describe("an agent cell's permission stack", () => {
     expect(screen.queryAllByRole("button")).toEqual([]);
   });
 
+  it("names the agent that answered an ask, its choice and when", async () => {
+    render(<Slot tileKey={LEAD} />);
+    await flagRead();
+    hook("sid-design", "PermissionRequest", editAt);
+    act(() =>
+      useAgentStateStore.getState().recordAsk("sid-design", {
+        kind: "hook",
+        event: "PostToolUse",
+        answeredBy: { by: "review", choiceLabel: "Allow once", atMs: at(7), askAtMs: editAt.at_ms },
+      }),
+    );
+    expect(screen.getByTestId("permission-resolved").textContent).toMatch(
+      /^design asked to edit notes\.txt\. Answered by review · Allow once · \d\d:\d\d$/,
+    );
+    expect(h.writes).toEqual([]);
+  });
+
   it("holds a second ask that came with nothing clearing the first, writing nothing", async () => {
     render(<Slot tileKey={LEAD} />);
     await flagRead();

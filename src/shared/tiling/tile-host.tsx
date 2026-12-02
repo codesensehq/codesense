@@ -34,6 +34,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { createPortal } from "react-dom";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
@@ -85,7 +86,7 @@ export interface TileHostHandle {
   subscribeTileRect(key: string, changed: (rect: TileRect) => void): () => void;
   getTileRect(key: string): TileRect | null;
   /** The window is shown and the body is on screen: its cell is in the shown tree and it is the
-   *  cell's active tab (a pin placed in the tree too), or it is the open overlay's pin. */
+   *  cell's active tab (a pin placed in the tree too), or it is the pin the pane shows. */
   isBodyVisible(key: string): boolean;
   /** The frames mounted in that body, none for a body not mounted. */
   framesOf(key: string): HTMLIFrameElement[];
@@ -121,8 +122,8 @@ export interface TileHostProps {
   renderSkeleton?: (key: string) => ReactNode;
   /** What goes over the skeleton of a tile another window owns. Keep it stable. */
   renderSurface?: (key: string) => ReactNode;
-  /** Mounted once inside each body's wrapper, around the body; `overlay` while the body shows as
-   *  the open pin's overlay. Keep it stable. */
+  /** Mounted once inside each body's wrapper, around the body; `overlay` while the body shows in
+   *  the pane rather than in a tile. Keep it stable. */
   wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
   onSizesCommit: (path: number[], sizes: number[]) => void;
@@ -134,8 +135,15 @@ export interface TileHostProps {
   cellTabs?: ReadonlyMap<string, CellTabs>;
   /** The window's pinned tile keys, never evicted and mounted whatever the gate says. */
   pins?: ReadonlySet<string>;
-  /** The pin whose overlay is open: its body shows over the right of the tiles, in place. */
-  overlay?: string | null;
+  /** The pin the dedicated pane shows: its body is drawn in `paneSlot`'s place, in place. */
+  paneKey?: string | null;
+  /** The pane's place, measured as a cell is. The pane shows nothing while it is null. */
+  paneSlot?: HTMLElement | null;
+  /** The pane is open over the tiles (folded, opened anyway): its body takes focus and a shadow. */
+  paneOver?: boolean;
+  /** Where the bodies are drawn: one layer for the tiles and the pane, so a body that moves
+   *  between them keeps its parent. Rects are measured from it. Default: inside the host. */
+  bodyLayer?: HTMLElement | null;
   /** Whether this window mounts each body. Default: every body. Keep it stable. */
   ownerGate?: TileOwnerGate;
   /** Whether the window is shown. Default: always. */
@@ -184,14 +192,15 @@ class TileHostStore implements TileHostHandle {
     keysOf: () => [],
     shown: () => false,
   };
-  overlay: string | null = null;
-  private overlaySlot: HTMLElement | null = null;
+  paneKey: string | null = null;
+  private paneSlot: HTMLElement | null = null;
+  private layer: HTMLElement | null = null;
   windowShown: WindowShownSource = ALWAYS_SHOWN;
 
-  /** Takes the committed render's tree view, open overlay and window source for the reads. */
-  sync(view: TileHostStore["view"], overlay: string | null, windowShown: WindowShownSource) {
+  /** Takes the committed render's tree view, the pane's pin and window source for the reads. */
+  sync(view: TileHostStore["view"], paneKey: string | null, windowShown: WindowShownSource) {
     this.view = view;
-    this.overlay = overlay;
+    this.paneKey = paneKey;
     this.windowShown = windowShown;
   }
 
@@ -203,7 +212,8 @@ class TileHostStore implements TileHostHandle {
     this.observer = new ResizeObserver(() => this.measure());
     this.observer.observe(root);
     for (const slot of this.slots.values()) this.observer.observe(slot);
-    if (this.overlaySlot) this.observer.observe(this.overlaySlot);
+    if (this.paneSlot) this.observer.observe(this.paneSlot);
+    if (this.layer) this.observer.observe(this.layer);
   }
 
   registerSlot(cell: string, element: HTMLElement | null) {
@@ -217,10 +227,19 @@ class TileHostStore implements TileHostHandle {
     this.observer?.observe(element);
   }
 
-  /** The overlay's place over the right of the tiles, measured as a cell is. */
-  registerOverlaySlot(element: HTMLElement | null) {
-    if (this.overlaySlot) this.observer?.unobserve(this.overlaySlot);
-    this.overlaySlot = element;
+  /** The pane's place, measured as a cell is. */
+  registerPaneSlot(element: HTMLElement | null) {
+    if (this.paneSlot === element) return;
+    if (this.paneSlot) this.observer?.unobserve(this.paneSlot);
+    this.paneSlot = element;
+    if (element) this.observer?.observe(element);
+  }
+
+  /** The layer the bodies are drawn in, whose origin the rects are measured from. */
+  registerLayer(element: HTMLElement | null) {
+    if (this.layer === element) return;
+    if (this.layer) this.observer?.unobserve(this.layer);
+    this.layer = element;
     if (element) this.observer?.observe(element);
   }
 
@@ -232,11 +251,13 @@ class TileHostStore implements TileHostHandle {
   /** Reads every cell's place and tells each body whose rect changed. */
   measure() {
     if (!this.root) return;
-    const origin = this.root.getBoundingClientRect();
-    if (origin.width !== this.width) {
-      this.width = origin.width;
+    const box = this.root.getBoundingClientRect();
+    if (box.width !== this.width) {
+      this.width = box.width;
       this.widthListeners.forEach((changed) => changed());
     }
+    // Rects are the layer's: the host's own place in it is added once, here.
+    const origin = this.layer?.getBoundingClientRect() ?? box;
     const rectOf = (slot: HTMLElement): TileRect => {
       const box = slot.getBoundingClientRect();
       return {
@@ -251,8 +272,8 @@ class TileHostStore implements TileHostHandle {
       const rect = rectOf(slot);
       for (const key of this.view.keysOf(cell)) this.setRect(key, rect);
     }
-    if (this.overlay !== null && this.overlaySlot) {
-      this.setRect(this.overlay, rectOf(this.overlaySlot));
+    if (this.paneKey !== null && this.paneSlot) {
+      this.setRect(this.paneKey, rectOf(this.paneSlot));
     }
   }
 
@@ -277,7 +298,7 @@ class TileHostStore implements TileHostHandle {
   getTileRect = (key: string) => this.rects.get(key) ?? null;
 
   isBodyVisible = (key: string) =>
-    (key === this.overlay || this.view.shown(key)) && this.windowShown.get();
+    (key === this.paneKey || this.view.shown(key)) && this.windowShown.get();
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
@@ -403,7 +424,10 @@ export function TileHost({
   resizeIdentity,
   cellTabs = NO_TABS,
   pins = NO_PINS,
-  overlay = null,
+  paneKey = null,
+  paneSlot = null,
+  paneOver = false,
+  bodyLayer = null,
   ownerGate = OWN_EVERY_TILE,
   windowShown = ALWAYS_SHOWN,
   keepAliveCap,
@@ -416,8 +440,8 @@ export function TileHost({
   useImperativeHandle(handleRef, () => handle, [handle]);
 
   const view = useMemo(() => readView(node, zoomPath, cellTabs), [node, zoomPath, cellTabs]);
-  // Only a pin opens as the overlay.
-  const open = overlay !== null && pins.has(overlay) ? overlay : null;
+  // Only a pin shows in the pane, and only while the pane has a place.
+  const open = paneKey !== null && paneSlot !== null && pins.has(paneKey) ? paneKey : null;
   useLayoutEffect(
     () =>
       store.sync({ keysOf: view.keysOf, shown: (key) => view.active.has(key) }, open, windowShown),
@@ -463,10 +487,38 @@ export function TileHost({
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
   const drawn = arrangement.drawn;
-  useLayoutEffect(() => store.measure(), [store, view, drawn, open]);
-  const overlaySlotRef = useCallback(
-    (slot: HTMLDivElement | null) => store.registerOverlaySlot(slot),
-    [store],
+  const [ownLayer, setOwnLayer] = useState<HTMLDivElement | null>(null);
+  const layerEl = bodyLayer ?? ownLayer;
+  useLayoutEffect(() => {
+    store.registerLayer(bodyLayer);
+    store.registerPaneSlot(paneSlot);
+  }, [store, bodyLayer, paneSlot]);
+  useLayoutEffect(() => store.measure(), [store, view, drawn, open, layerEl, paneOver]);
+
+  const layer = (
+    <div
+      ref={bodyLayer ? undefined : setOwnLayer}
+      data-tile-layer=""
+      className="pointer-events-none absolute inset-0 z-0"
+    >
+      {mounted.map((key) => (
+        <TileBody
+          key={key}
+          tileKey={key}
+          shown={view.displayed.has(key) || key === open}
+          inPane={key === open}
+          paneOver={key === open && paneOver}
+          pinned={pins.has(key)}
+          store={store}
+          ownerGate={ownerGate}
+          renderBody={renderBody}
+          renderSkeleton={renderSkeleton}
+          renderSurface={renderSurface}
+          wrapBody={wrapBody}
+          renderProbe={renderProbe}
+        />
+      ))}
+    </div>
   );
 
   return (
@@ -485,32 +537,7 @@ export function TileHost({
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
           />
-          {open !== null && (
-            <div
-              ref={overlaySlotRef}
-              data-tile-overlay-slot=""
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-y-0 right-0 w-[min(380px,80%)]"
-            />
-          )}
-          <div data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
-            {mounted.map((key) => (
-              <TileBody
-                key={key}
-                tileKey={key}
-                shown={view.displayed.has(key) || key === open}
-                overlay={key === open}
-                pinned={pins.has(key)}
-                store={store}
-                ownerGate={ownerGate}
-                renderBody={renderBody}
-                renderSkeleton={renderSkeleton}
-                renderSurface={renderSurface}
-                wrapBody={wrapBody}
-                renderProbe={renderProbe}
-              />
-            ))}
-          </div>
+          {bodyLayer ? createPortal(layer, bodyLayer) : layer}
         </div>
       </SlotContext.Provider>
     </TileHostContext.Provider>
@@ -529,6 +556,8 @@ interface Solved {
 const sameArrangement = (a: TileArrangement, b: TileArrangement) =>
   a === b ||
   (a.collapseNav === b.collapseNav &&
+    a.pane?.px === b.pane?.px &&
+    a.pane?.folded === b.pane?.folded &&
     a.rails.size === b.rails.size &&
     [...a.rails].every((id) => b.rails.has(id)) &&
     a.sizes.size === b.sizes.size &&
@@ -604,8 +633,10 @@ function useWidthFloor(
 interface TileBodyProps {
   tileKey: string;
   shown: boolean;
-  /** Shown as the open pin's overlay, over the tiles. */
-  overlay: boolean;
+  /** Shown in the pane, not in a tile. */
+  inPane: boolean;
+  /** Shown in the pane while it is open over the tiles. */
+  paneOver: boolean;
   pinned: boolean;
   store: TileHostStore;
   ownerGate: TileOwnerGate;
@@ -620,7 +651,8 @@ interface TileBodyProps {
 const TileBody = memo(function TileBody({
   tileKey,
   shown,
-  overlay,
+  inPane,
+  paneOver,
   pinned,
   store,
   ownerGate,
@@ -689,13 +721,15 @@ const TileBody = memo(function TileBody({
       ref={ref}
       data-tile-body={tileKey}
       data-tile-shown={shown ? "true" : "false"}
-      data-tile-overlay={overlay ? "" : undefined}
-      // The overlay takes focus as it opens, so Esc reaches the page.
-      tabIndex={overlay ? -1 : undefined}
+      data-tile-pane={inPane ? (paneOver ? "over" : "") : undefined}
+      // The pane takes focus as it opens, so Esc reaches the page.
+      tabIndex={inPane ? -1 : undefined}
       className={
-        overlay
+        paneOver
           ? "absolute z-10 border-l border-border bg-background shadow-xl outline-none"
-          : "absolute"
+          : inPane
+            ? "absolute bg-background outline-none"
+            : "absolute"
       }
       style={{
         visibility: shown ? "visible" : "hidden",
@@ -711,7 +745,7 @@ const TileBody = memo(function TileBody({
         >
           {owned &&
             (Wrap ? (
-              <Wrap tileKey={tileKey} overlay={overlay}>
+              <Wrap tileKey={tileKey} overlay={inPane}>
                 {body}
               </Wrap>
             ) : (

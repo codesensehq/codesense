@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Types for emoji-core.js, the emoji helpers the kit's picker, the Inbox pane and the app's composers and chat rows share.
+// Types for emoji-core.js, the emoji helpers the kit's picker and shortcode list, the Inbox pane and the app's composers and chat rows share.
 /** `0`: no skin tones; `1`: the tone follows the first code point; or the five toned variants, light to dark. */
 export type EmojiToneable = 0 | 1 | string[];
 export interface EmojiItem {
@@ -29,3 +29,14 @@ export function insertAt(
   text: string,
 ): { value: string; caret: number };
 export function isLoneEmoji(text: string): boolean;
+export function toneMark(tone: number): string;
+export function withTone(emoji: string, tones: EmojiToneable, tone: number): string;
+export function shortcodeAt(
+  value: string,
+  caret: number,
+): { start: number; end: number; query: string } | null;
+export function shortcodeMatches(
+  data: EmojiData,
+  query: string,
+  limit?: number,
+): { item: EmojiItem; keyword: string | null; mark: [number, number] | null }[];

@@ -20,6 +20,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import { notePersonInput } from "@/shared/terminal/person-input";
 import type { ActivitySnapshot, SessionListRow } from "@/tauri/commands";
 import { TERMINAL_AI_STATUSES, TERMINAL_WIRE_STATUSES } from "@/shared/lib/terminal-ai-status";
+import { isAskOnlyNeed } from "@/shared/lib/agent-state";
 
 const row = (sessionId: string, state: string): SessionListRow =>
   ({ handle: `_worker/${sessionId}`, sessionId, state }) as SessionListRow;
@@ -110,6 +111,52 @@ describe("useTerminalStatusEvents (SLW-FX-17 AC-5/AC-6 listener contract)", () =
     useViewerStore.getState().setSessionAiStatus("s1", "running");
     emit("terminal-status-update", { tab_session_id: "s1", status: "bogus" });
     expect(useViewerStore.getState().aiStatusBySession["s1"]).toBe("running");
+  });
+});
+
+describe("useTerminalStatusEvents: the hook's tool name reaches the agent record", () => {
+  const record = (id: string) => useAgentStateStore.getState().bySession[id];
+
+  it("an ask_user's own approval, the ask, then its close: never a CLI approval", () => {
+    renderHook(() => useTerminalStatusEvents());
+    const id = "ask-own-approval";
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "running",
+      hook_event: "UserPromptSubmit",
+    });
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      hook_event: "PermissionRequest",
+      tool_name: "mcp__codesense__ask_user",
+    });
+    // The MCP bridge's event carries no tool name.
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      source: "mcp",
+      agent_signal: { kind: "ask-user" },
+    });
+    expect(isAskOnlyNeed(record(id)!)).toBe(true);
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "running",
+      source: "mcp",
+      agent_signal: { kind: "ask-resolved" },
+    });
+    expect(record(id)!.state).not.toBe("needs-permission");
+  });
+
+  it("a hook event with no tool name still folds", () => {
+    renderHook(() => useTerminalStatusEvents());
+    const id = "no-tool-name";
+    emit("terminal-status-update", {
+      tab_session_id: id,
+      status: "needs-permission",
+      hook_event: "PermissionRequest",
+    });
+    expect(record(id)!.state).toBe("needs-permission");
   });
 });
 

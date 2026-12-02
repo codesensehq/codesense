@@ -56,11 +56,12 @@ export const GIF_COPY={
 };
 // The emoji picker's words. Its skin tones, Default to Dark, name tone 0..5.
 export const EMOJI_COPY={
- dialog:'All emoji',search:'Search emoji',clear:'Clear search',categories:'Categories',grid:'Emoji',skinTone:'Skin tone',
+ dialog:'All emoji',search:'Search emoji',clear:'Clear search',close:'Close',categories:'Categories',grid:'Emoji',skinTone:'Skin tone',
  tones:['Default','Light','Medium-light','Medium','Medium-dark','Dark'],toneLabel:name=>`Skin tone: ${name}`,toneNote:name=>`${name} skin tone`,
  recent:'Recent',recentlyUsed:'Recently used',results:'Results',
  loading:'Loading emoji',loadFailed:"Couldn't load emoji.",loadFailedStatus:"Couldn't load emoji",retry:'Retry',
  noResults:query=>`No emoji for "${query}"`,noResultsHint:'Try a shorter word, or a feeling like "happy" or "done".',noResultsStatus:query=>`No emoji for ${query}`,
  resultCount:n=>n+(n===1?' result':' results'),
  move:'move',inserts:'inserts',clears:'clears',closes:'closes',clearsSearch:'clears the search',
+ shortcodes:query=>`Emoji matching :${query}`,shortcodesStatus:n=>`${n} emoji, up and down arrows to choose`,choose:'choose',or:'or',dismisses:'dismisses',
 };

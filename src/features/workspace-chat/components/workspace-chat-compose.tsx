@@ -4,10 +4,11 @@ import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
 import type { HumanMedia, InboxTeam } from "@/tauri/commands";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
-import { stopEscape, useGifCompose } from "../lib/use-gif-compose";
+import { stopEscape, toHumanMedia, useGifCompose } from "../lib/use-gif-compose";
+import { useEmojiCompose } from "../lib/use-emoji-compose";
+import { ComposeTip, EmojiButton, GifIcon } from "./compose-buttons";
 
 export { GIF_POPOVER_ROOM_PX } from "../lib/use-gif-compose";
-import { useEmojiCompose } from "../lib/use-emoji-compose";
 
 /** Error strings the engine (`workspace_chat_send`) carries. SW-WC-2 handoff:
  *  the Tauri path emits `workspace archived` as its one distinguished refusal;
@@ -81,18 +82,20 @@ export function WorkspaceChatCompose({
     stageHostRef,
     pickerOpen,
     form,
+    sheet,
     staged,
     onAnchorKeyDown,
     toggle,
     onButtonKeyDown,
   } = useGifCompose({ media, setMedia, gifTeam, gifAdapter, visible, onLockChange, textareaRef });
-  const emoji = useEmojiCompose({
-    textareaRef,
-    onChange: setText,
-    disabled: sending,
-    visible,
-    className: "wc-gif-btn wc-emoji-btn",
-  });
+  const {
+    hostRef: emojiHostRef,
+    buttonRef: emojiButtonRef,
+    open: emojiOpen,
+    toggle: toggleEmoji,
+    onButtonKeyDown: onEmojiButtonKeyDown,
+    onHostKeyDown: onEmojiHostKeyDown,
+  } = useEmojiCompose({ textareaRef, onChange: setText, visible, sheet });
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -108,14 +111,7 @@ export function WorkspaceChatCompose({
   const handleSend = useCallback(async () => {
     if (!canSend) return;
     const toSend = trimmed;
-    const gif: HumanMedia | undefined = media
-      ? {
-          url: media.url,
-          alt: media.alt.trim() || "GIF",
-          provider: media.provider,
-          providerId: media.id,
-        }
-      : undefined;
+    const gif: HumanMedia | undefined = media ? toHumanMedia(media) : undefined;
     try {
       await onSend(toSend, gif);
       setText((current) => (current.trim() === toSend ? "" : current));
@@ -152,7 +148,7 @@ export function WorkspaceChatCompose({
       }}
     >
       {gifTeam && <div ref={anchorRef} className="wc-gif-anchor" onKeyDown={onAnchorKeyDown} />}
-      <div ref={emoji.hostRef} className="wc-emoji-anchor" />
+      <div ref={emojiHostRef} className="wc-emoji-anchor" onKeyDown={onEmojiHostKeyDown} />
       <div className="wc-compose__field">
         <div className="wc-compose__who">
           posting as <b>{displayName}</b>
@@ -187,23 +183,31 @@ export function WorkspaceChatCompose({
         )}
         <div className="wc-compose__foot">
           {gifTeam && (
-            <button
-              ref={gifButtonRef}
-              type="button"
-              className="wc-gif-btn"
-              aria-label={gifLabel}
-              title={gifLabel}
-              aria-haspopup="dialog"
-              aria-expanded={pickerOpen}
-              disabled={sending}
-              data-testid="workspace-chat-gif"
-              onClick={toggle}
-              onKeyDown={onButtonKeyDown}
-            >
-              <GifIcon />
-            </button>
+            <ComposeTip label={gifLabel}>
+              <button
+                ref={gifButtonRef}
+                type="button"
+                className="wc-gif-btn"
+                aria-label={gifLabel}
+                aria-haspopup="dialog"
+                aria-expanded={pickerOpen}
+                disabled={sending}
+                data-testid="workspace-chat-gif"
+                onClick={toggle}
+                onKeyDown={onButtonKeyDown}
+              >
+                <GifIcon />
+              </button>
+            </ComposeTip>
           )}
-          {emoji.button}
+          <EmojiButton
+            ref={emojiButtonRef}
+            className="wc-gif-btn wc-emoji-btn"
+            open={emojiOpen}
+            disabled={sending}
+            onClick={toggleEmoji}
+            onKeyDown={onEmojiButtonKeyDown}
+          />
           <span className="wc-compose__hint">
             <span>
               <kbd>{formatKeystrokeDisplay("Enter")}</kbd> send
@@ -224,17 +228,6 @@ export function WorkspaceChatCompose({
         </div>
       </div>
     </form>
-  );
-}
-
-function GifIcon(): React.JSX.Element {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="5" width="20" height="14" rx="2.5" />
-      <text x="12" y="15.6" textAnchor="middle">
-        GIF
-      </text>
-    </svg>
   );
 }
 

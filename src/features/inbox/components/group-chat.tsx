@@ -17,6 +17,7 @@ import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-
 import { useChatHumanView } from "@/features/workspace-chat/hooks/use-chat-human-view";
 import { useRoomGifTeam } from "@/features/workspace-chat/hooks/use-room-gif-team";
 import type { GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
+import { GIF_OTHER_TEAM } from "@/features/workspace-chat/lib/use-gif-compose";
 import { useInboxSessions } from "../hooks/use-inbox-sessions";
 import { roomName } from "../lib/room-label";
 import { initials, middleTruncate, participant, sameTeam } from "../model";
@@ -33,7 +34,6 @@ import "@/features/workspace-chat/workspace-chat.css";
 
 export const groupKey = (workspaceId: string) => `group:${workspaceId}`;
 /** Shown when a staged GIF's team is no longer the room's, so it is dropped unsent. */
-const GIF_OTHER_TEAM_ERROR = "This GIF was picked for another team. Pick it again.";
 export interface GroupRoom {
   workspaceId: string;
   sessions: Array<{ handle: string; name: string; unread: number; readId: number }>;
@@ -260,7 +260,7 @@ export function GroupChatPane({
   useEffect(() => {
     if (draftMedia && gifTeam && !sameTeam(gifTeam, draftMedia.team)) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
     }
   }, [draftMedia, gifTeam, setDraftMedia]);
   const allSessions = useInboxSessions();
@@ -290,8 +290,8 @@ export function GroupChatPane({
     };
     if (media && !(gifTeam && sent.media && sameTeam(gifTeam, sent.media.team))) {
       setDraftMedia(null);
-      setStageError(GIF_OTHER_TEAM_ERROR);
-      throw new Error(GIF_OTHER_TEAM_ERROR);
+      setStageError(GIF_OTHER_TEAM);
+      throw new Error(GIF_OTHER_TEAM);
     }
     setStageError(null);
     drafts.inFlight.set(draftKey, sent);

@@ -36,9 +36,19 @@ import {
 import type { ConversationMessage } from "../api";
 import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
-import type { HumanMedia } from "@/tauri/commands";
 import { nativeGifAdapter, type GifAdapterFactory } from "@/features/workspace-chat/lib/gif-act";
-import { stopEscape, useGifCompose } from "@/features/workspace-chat/lib/use-gif-compose";
+import {
+  GIF_OTHER_TEAM,
+  sameGif,
+  stopEscape,
+  toHumanMedia,
+  useGifCompose,
+} from "@/features/workspace-chat/lib/use-gif-compose";
+import {
+  ComposeTip,
+  EmojiButton,
+  GifIcon,
+} from "@/features/workspace-chat/components/compose-buttons";
 import { useEmojiCompose } from "@/features/workspace-chat/lib/use-emoji-compose";
 
 /** A session's line in the mention list: its state, then where it runs when that is known. */
@@ -153,17 +163,6 @@ export function Composer({
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
   // The chat's emoji button, in the box before Send; a pick edits the draft as typing does.
-  const emoji = useEmojiCompose({
-    textareaRef: boxRef,
-    onChange: (value) => {
-      setText(value);
-      clearFailure(draftKey);
-      setEmptyNudge(false);
-      if (boxRef.current) grow(boxRef.current);
-    },
-    disabled: sending,
-    className: "ibx-emoji-btn",
-  });
   // The box re-grows from the swapped-in draft's own height.
   useEffect(() => {
     const box = boxRef.current;
@@ -245,6 +244,17 @@ export function Composer({
     room: threadPane,
     field: ".ibx-box",
   });
+  // The chat's emoji button, in the box before Send; a pick edits the draft as typing does.
+  const emoji = useEmojiCompose({
+    textareaRef: boxRef,
+    onChange: (value) => {
+      setText(value);
+      clearFailure(draftKey);
+      setEmptyNudge(false);
+      if (boxRef.current) grow(boxRef.current);
+    },
+    sheet: gif.sheet,
+  });
   useEffect(() => {
     if (!media) return;
     if (to && isRoleKey(to)) {
@@ -253,6 +263,7 @@ export function Composer({
     } else if (recipientTeam && !sameTeam(recipientTeam, media.team)) {
       // A GIF is sent only under the team its search used.
       setMedia(null);
+      toast(GIF_OTHER_TEAM);
     }
   }, [media, to, recipientTeam]);
 
@@ -322,14 +333,7 @@ export function Composer({
     const sent = text;
     const sentPick = current;
     const sentMedia = media;
-    const sentGif: HumanMedia | null = media
-      ? {
-          url: media.url,
-          alt: media.alt.trim() || "GIF",
-          provider: media.provider,
-          providerId: media.id,
-        }
-      : null;
+    const sentGif = media ? toHumanMedia(media) : null;
     // Out of the kept drafts while it is on its way: a surface closed and reopened meanwhile
     // must not offer it again. The box keeps it until the send lands.
     drafts.inFlight.set(sentScope, sent);
@@ -382,13 +386,14 @@ export function Composer({
     // Clear only what was sent: text typed meanwhile (or another thread's draft) stays, and
     // no longer answers the message this send answered, even when the surface has closed.
     const kept = drafts.get(sentScope);
-    if (kept?.text === sent && kept.media === (sentMedia ?? undefined)) drafts.delete(sentScope);
+    // The GIF by what it is: a description edited while it was on its way went with it.
+    if (kept?.text === sent && sameGif(kept.media, sentMedia)) drafts.delete(sentScope);
     else if (kept?.inReplyTo && kept.inReplyTo === sentPick?.inReplyTo)
       drafts.set(sentScope, { ...kept, inReplyTo: null });
     if (!mounted.current) return;
     if (shownScope.current === sentScope) {
       setText((t) => (t === sent ? "" : t));
-      setMedia((m) => (m === sentMedia ? null : m));
+      setMedia((m) => (sameGif(m, sentMedia) ? null : m));
     }
     // A reply answers once; the next message in the thread is not another reply to it. Only
     // the pick this send used: a Reply made elsewhere while it was in flight keeps its target.
@@ -451,7 +456,9 @@ export function Composer({
       {gifTeam && (
         <div ref={gif.anchorRef} className="ibx-gif-anchor" onKeyDown={gif.onAnchorKeyDown} />
       )}
-      {quick && <div ref={emoji.hostRef} className="ibx-emoji-anchor" />}
+      {quick && (
+        <div ref={emoji.hostRef} className="ibx-emoji-anchor" onKeyDown={emoji.onHostKeyDown} />
+      )}
       {quick ? (
         endedNote
       ) : (
@@ -573,24 +580,34 @@ export function Composer({
         />
         {gifTeam && (
           <span className="ibx-tools">
-            <button
-              ref={gif.gifButtonRef}
-              type="button"
-              className="ibx-gif-btn"
-              aria-label={gif.staged ? "Replace GIF" : "Add a GIF"}
-              title={gif.staged ? "Replace GIF" : "Add a GIF"}
-              aria-haspopup="dialog"
-              aria-expanded={gif.pickerOpen}
-              disabled={sending}
-              data-testid="ibx-gif"
-              onClick={gif.toggle}
-              onKeyDown={gif.onButtonKeyDown}
-            >
-              <GifIcon />
-            </button>
+            <ComposeTip label={gif.staged ? "Replace GIF" : "Add a GIF"}>
+              <button
+                ref={gif.gifButtonRef}
+                type="button"
+                className="ibx-gif-btn"
+                aria-label={gif.staged ? "Replace GIF" : "Add a GIF"}
+                aria-haspopup="dialog"
+                aria-expanded={gif.pickerOpen}
+                disabled={sending}
+                data-testid="ibx-gif"
+                onClick={gif.toggle}
+                onKeyDown={gif.onButtonKeyDown}
+              >
+                <GifIcon />
+              </button>
+            </ComposeTip>
           </span>
         )}
-        {quick && emoji.button}
+        {quick && (
+          <EmojiButton
+            ref={emoji.buttonRef}
+            className="ibx-gif-btn ibx-emoji-btn"
+            open={emoji.open}
+            disabled={sending}
+            onClick={emoji.toggle}
+            onKeyDown={emoji.onButtonKeyDown}
+          />
+        )}
         {quick && interrupt ? (
           <button
             type="button"
@@ -659,17 +676,6 @@ export function Composer({
         </div>
       )}
     </div>
-  );
-}
-
-function GifIcon() {
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true">
-      <rect x="2" y="5" width="20" height="14" rx="2.5" />
-      <text x="12" y="15.6" textAnchor="middle">
-        GIF
-      </text>
-    </svg>
   );
 }
 
