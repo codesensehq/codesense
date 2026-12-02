@@ -11,6 +11,7 @@ import {
 import refusals from "@/shared/tiling/verb-refusals.json";
 import { canonicalItemKey, itemKeyForTile } from "@/shared/windows/item-key";
 import { applyOwnerMap } from "@/shared/windows/owner-map";
+import { tabItemOfTile } from "@/shared/windows/tile-tab-item";
 import type { GroupFileRef } from "@/tauri/commands";
 
 import type { MockEventBus } from "../mock-events";
@@ -107,7 +108,9 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       return heads.get(viewKeyOf(org, file))?.rev ?? 0;
     };
     // Window numbers by label, read through `window_get_slice`; `main` is window 1. `bodies` is
-    // the registry's owner map: a tile's canonical `tile` key → the window holding its body.
+    // the registry's owner map: the canonical key of a tile's body holder → the window holding it.
+    // A frame tile (a dashboard, file or story page) is held by its `tab` item, as the owner gate
+    // reads it (`bodyHolder`).
     const numbers = new Map([["main", 1]]);
     const bodies: Record<string, string> = {};
     handlers.window_get_slice = (args) => ({
@@ -122,7 +125,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     });
     const liveIn = (tileKey: string, label: string, number: number) => {
       numbers.set(label, number);
-      const key = itemKeyForTile(tileKey, new Map());
+      const key = itemKeyForTile(tileKey, new Map()) ?? tabItemOfTile(tileKey);
       if (key) bodies[canonicalItemKey(key)] = label;
       applyOwnerMap({ ...bodies });
     };
