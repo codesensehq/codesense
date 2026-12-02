@@ -619,6 +619,7 @@ mod human_send {
             on_click: None,
             primary_file: None,
             media,
+            local_image: None,
         }
     }
 
@@ -808,6 +809,80 @@ mod human_send {
             assert!(methods.contains(&method), "{method} in {methods:?}");
         }
         assert_eq!(fanouts, 1);
+    }
+
+    /// A PNG the person pasted, ingested through a real media state and resolved from
+    /// its token, as `workspace_chat_send` does.
+    fn ingested_png(dir: &std::path::Path) -> crate::media::Attachment {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+        png.extend_from_slice(&[0, 0, 0, 2, 0, 0, 0, 3, 8, 6, 0, 0, 0]);
+        let media = crate::media::MediaState::for_test(dir.into(), Arc::new(FakeFetch::default()));
+        let tokens = crate::media::ingest::IngestTokens::default();
+        let now = std::time::Instant::now();
+        let image = crate::media::ingest::ingest_paste(&media, &tokens, png, now).unwrap();
+        tokens.take(&image.token, now).unwrap()
+    }
+
+    async fn send_local(
+        fake: &Arc<FakeHost>,
+        sender: ChatSender,
+        text: &str,
+        media: Option<MediaInput>,
+        image: crate::media::Attachment,
+    ) -> Result<WorkspaceChatMessage, SendRefusal> {
+        let host = port(fake);
+        let store = fake.chat().clone();
+        let post = ChatPost {
+            local_image: Some(image),
+            ..post(text, media)
+        };
+        send(&host, &store, sender, post, async {}, |_| {}).await
+    }
+
+    #[tokio::test]
+    async fn the_persons_ingested_image_is_stored_cached_with_no_fetch() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = FakeHost::new();
+        let image = ingested_png(dir.path());
+        let sent = send_local(&fake, human(Some("default")), "", None, image.clone())
+            .await
+            .unwrap();
+        assert_eq!(sent.media_team, Some(launch_team("default")));
+        assert_eq!(sent.attachments, vec![image]);
+        assert_eq!(sent.media_state, Some(ChatMediaState::Cached));
+        assert!(fake.prepare_calls().is_empty(), "no url or path prepared");
+    }
+
+    #[tokio::test]
+    async fn a_local_image_is_refused_from_a_session_with_a_gif_or_with_no_team() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = ingested_png(dir.path());
+        let session = ChatSender::Session {
+            handle: "H1".into(),
+            remote: false,
+        };
+        for (sender, media, want) in [
+            (session, None, "Invalid"),
+            (human(Some("default")), Some(gif()), "Invalid"),
+            (human(None), None, "NoTeam"),
+        ] {
+            let fake = FakeHost::new();
+            let err = send_local(&fake, sender, "hi", media, image.clone())
+                .await
+                .unwrap_err();
+            assert!(format!("{err:?}").contains(want), "{err:?}");
+            untouched(&fake);
+        }
+    }
+
+    #[test]
+    fn a_refused_image_send_says_image() {
+        use super::super::commands::{human_send_error_for, SentMedia};
+        let err = SendRefusal::Media(MediaRefusal::Invalid("x".into()));
+        assert_eq!(
+            human_send_error_for(&err, Some(SentMedia::Image)),
+            "This image can't be sent. Add it again, or send text."
+        );
     }
 
     #[tokio::test]

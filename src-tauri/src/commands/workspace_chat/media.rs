@@ -139,14 +139,7 @@ pub(crate) async fn prepare(
             (team, own, scope, workspace_root)
         }
         ChatSender::Human { team } => {
-            let team = team.clone().ok_or(MediaRefusal::NoTeam)?;
-            let team = team_inbox(host, team)
-                .await
-                .map_err(|e| {
-                    log::warn!(target: "workspace_chat", "chat media: team inbox unavailable: {e:?}");
-                    MediaRefusal::NoTeam
-                })?
-                .team;
+            let team = human_team(host, team).await?;
             if input.alt.trim() == "" {
                 return Err(MediaRefusal::NoAlt);
             }
@@ -182,6 +175,47 @@ pub(crate) async fn prepare(
             state,
         },
         fetch: state == ChatMediaState::Pending,
+    })
+}
+
+/// The person's chat team, which must be one this Mac syncs.
+async fn human_team(
+    host: &dyn InboxHost,
+    team: &Option<LaunchTeam>,
+) -> Result<LaunchTeam, MediaRefusal> {
+    let team = team.clone().ok_or(MediaRefusal::NoTeam)?;
+    Ok(team_inbox(host, team)
+        .await
+        .map_err(|e| {
+            log::warn!(target: "workspace_chat", "chat media: team inbox unavailable: {e:?}");
+            MediaRefusal::NoTeam
+        })?
+        .team)
+}
+
+/// Prepare the person's own image, which the host ingested and resolved from its token,
+/// for a post: it is already cached on this Mac, so nothing is fetched. Only the person
+/// sends one, with a team this Mac syncs; the url rules and the Off switch, which govern
+/// remote media, don't apply.
+pub(crate) async fn prepare_local(
+    host: &dyn InboxHost,
+    sender: &ChatSender,
+    attachment: Attachment,
+) -> Result<PreparedChatMedia, MediaRefusal> {
+    let ChatSender::Human { team } = sender else {
+        return Err(MediaRefusal::Invalid("only the person sends a local image".into()));
+    };
+    let team = human_team(host, team).await?;
+    if attachment.state != "cached" || attachment.source_url.is_some() {
+        return Err(MediaRefusal::Invalid("not an ingested image".into()));
+    }
+    Ok(PreparedChatMedia {
+        media: ChatAppendMedia {
+            team,
+            attachment,
+            state: ChatMediaState::Cached,
+        },
+        fetch: false,
     })
 }
 
