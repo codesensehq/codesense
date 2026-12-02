@@ -1307,6 +1307,11 @@
         max-width: calc(100% - 2 * var(--cs-space-3));
         max-height: calc(100vh - 120px);
       }
+      /* Its `:` shortcode list (kit.chat.emojiShortcodes): there too, at the box's left edge. */
+      .ib .ib-comp > .cs-emoji.sc {
+        left: var(--cs-space-3);
+        max-width: calc(100% - 2 * var(--cs-space-3));
+      }
       .ib-wait {
         font-size: var(--cs-text-xs);
         font-weight: 600;
@@ -2540,8 +2545,9 @@
           // The GIF popover (null without the kit chat bundle) and the staged GIF's handle.
           gifPicker = null,
           gifStaged = null,
-          // The composer's emoji picker (null without the kit chat bundle).
+          // The composer's emoji picker and `:` shortcode list (null without the kit chat bundle).
           draftEmoji = null,
+          draftShortcodes = null,
           drafts = {},
           hiddenSent = [],
           sentArchivedThrough = {};
@@ -4964,6 +4970,7 @@
           if (key !== selected) unstageGif();
           gifPicker?.close();
           draftEmoji?.close("quiet");
+          draftShortcodes?.close();
           clearTimeout(tintTimer);
           clearTimeout(clearTintTimer);
           targetId = options.messageId ?? null;
@@ -6381,6 +6388,19 @@
               onPick: (glyph) => {
                 const draft = $("draft");
                 draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberDraft();
+                drawComposer();
+              },
+            })
+          : null;
+        // `:` and two letters list matching emoji above the composer (kit.chat.emojiShortcodes), with
+        // the same data and skin tone; a pick replaces the shortcode, as the picker's goes in at the caret.
+        draftShortcodes = cs.kit?.chat?.emojiShortcodes
+          ? cs.kit.chat.emojiShortcodes($("draft"), {
+              load: loadEmojiData,
+              host: $("composer"),
+              tone: () => skinTone,
+              onInsert: () => {
                 rememberDraft();
                 drawComposer();
               },
