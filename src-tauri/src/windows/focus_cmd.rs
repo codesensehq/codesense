@@ -91,7 +91,7 @@ impl<R: Runtime> WindowSurface for tauri::AppHandle<R> {
 
     fn show(&self, label: &str) {
         if let Some(window) = webview_window(self, label) {
-            if let Err(e) = WebviewWindow::show(&window) {
+            if let Err(e) = super::shown::show(&window) {
                 log::warn!(target: "windows", "show {label} failed: {e}");
             }
         }
