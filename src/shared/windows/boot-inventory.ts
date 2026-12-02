@@ -281,7 +281,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "worktree-file-change", kind: "effect", class: "skip", why: "path event for main's editor inset" },
   { id: "local-profiles-changed", kind: "effect", class: "skip", why: "main's account gate" },
   { id: "fsmonitor-nudge", kind: "effect", class: "skip", why: why.singleton },
-  { id: "close-tab-shortcut", kind: "effect", class: "skip", why: "Cmd+W closes main's tabs" },
+  { id: "close-tab-shortcut", kind: "effect", class: "skip", why: "Cmd+W runs main's cases of closeForCmdW; a satellite's keys run its own" },
   { id: "viewer-restore", kind: "effect", class: "skip", why: "restores main's tabs from the app state and shows the window" },
   { id: "close-flush", kind: "effect", class: "skip", why: "main's close flush; Rust closes satellites" },
   { id: "useQuitFlushListener", kind: "hook", class: "run", why: "Rust waits for every window's ack: main saves its state, a satellite its frames" },

@@ -266,6 +266,7 @@ import {
 import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
   groupFilesOwnRoots,
+  heldTabGrids,
   hydrateLayouts,
   savedRoot,
   saveLayout,
@@ -828,7 +829,8 @@ export function selectHeldTerminalOpens(
 }
 
 /** SW-EW-46: the workspace's paned tab ids (the grid cells), in pane order.
- *  Empty ⇒ tab mode. Identity-stable across unrelated updates (a frozen
+ *  Empty ⇒ tab mode, as for a workspace shown as tabs though its host grids it
+ *  (`gridsAsTabs`). Identity-stable across unrelated updates (a frozen
  *  sentinel when empty), so a component can subscribe to it or `useMemo` a
  *  `Set` from it without churn. */
 export function workspacePanedTabIds(
@@ -836,6 +838,7 @@ export function workspacePanedTabIds(
   teamKey: string,
   workspaceId: string,
 ): string[] {
+  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, workspaceId)]) return EMPTY_PANED_IDS;
   return projectedWorkspace(s, teamKey, workspaceId)?.grid.paned ?? EMPTY_PANED_IDS;
 }
 
@@ -1339,9 +1342,12 @@ function setWorkspaceGrid(
     collapsed: selectTabGridCollapsed(s, teamKey, workspaceId),
     ...patch,
   };
-  terminalSetGrid(selectWorkspaceKey(s, teamKey, workspaceId), grid).catch(
-    logLayoutVerb("arrange terminal grid"),
-  );
+  const key = selectWorkspaceKey(s, teamKey, workspaceId);
+  terminalSetGrid(key, grid).catch(logLayoutVerb("arrange terminal grid"));
+  if (s.gridsAsTabs[key]) {
+    const { [key]: _set, ...rest } = s.gridsAsTabs;
+    useViewerStore.setState({ gridsAsTabs: rest });
+  }
 }
 
 /** Move every terminal of the workspace keyed `fromKey` — its tabs and its
@@ -1989,8 +1995,8 @@ function restoredForegroundLayouts(saved: unknown): Record<string, ForegroundLay
 }
 
 /** Layouts a prefs apply restored, each one's live root kept when the group files own the roots
- *  (the tiles flag on): app-state then holds launch roots, never the ones shown. A layout the
- *  prefs no longer hold stays gone. */
+ *  (the tiles flag on): app-state then holds launch roots, never the ones shown, so a layout the
+ *  window doesn't hold yet comes with no root. A layout the prefs no longer hold stays gone. */
 function withLiveRoots<T extends { root: MosaicNode | null }>(
   restored: Record<string, T>,
   live: Record<string, T>,
@@ -1999,7 +2005,7 @@ function withLiveRoots<T extends { root: MosaicNode | null }>(
   return Object.fromEntries(
     Object.entries(restored).map(([key, layout]) => [
       key,
-      Object.hasOwn(live, key) ? { ...layout, root: live[key].root } : layout,
+      { ...layout, root: Object.hasOwn(live, key) ? live[key].root : null },
     ]),
   );
 }
@@ -2681,6 +2687,10 @@ export interface ViewerState {
    *  the preset they were dragged under (another preset voids them). This
    *  viewer's presentation only — never sent to a host. Persisted. */
   tabGridLayout: Record<string, SavedPresetTree>;
+  /** Workspace keys whose terminals show as tabs though their host grids them: with the tiles
+   *  flag on, a launch with no saved tab grid shows every tab in one body. A workspace leaves it
+   *  once its grid is set again. Runtime-only. */
+  gridsAsTabs: Record<string, true>;
   /** SW-RT-6d: per workspace key, how many new terminals an incompatible
    *  terminal server refused and are held — no tab, no pane, nothing typed —
    *  until it restarts, when they open. Runtime-only; drives the pane's held
@@ -5180,6 +5190,7 @@ export function expandedWorkspaceId(s: ViewerState, teamKey: string): string | n
 export function expandedGridWorkspaceId(s: ViewerState, teamKey: string): string | null {
   const wsId = expandedWorkspaceId(s, teamKey);
   if (!wsId || workspacePanedTabIds(s, teamKey, wsId).length === 0) return null;
+  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, wsId)]) return null;
   // SW-EW-46: a COLLAPSED grid keeps its (warm) paned set but renders as tabs — so
   // toggling grid⇄tabs flips this flag, never the paned membership (which would
   // dispose+respawn the cell terminals). `showGrid` is false while collapsed.
@@ -6501,7 +6512,11 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // Remote tab focus belongs to this viewer; local focus comes from its host.
     terminalViewerFocus: state.terminalLayout.focus ?? {},
     // The sizes each workspace's tab grid was dragged to (this viewer's own).
-    terminalTabGridSizes: savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    // With the tiles flag on, the ones read at launch and not shown are saved as read.
+    terminalTabGridSizes: {
+      ...heldTabGrids(state.tabGridLayout),
+      ...savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    },
     statusNavExpandedPaths,
     settings,
     pipelineScope,
@@ -7671,6 +7686,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   trayMode: {},
   selectedEpicDirName: {},
   railKeyByWorkspaceId: {},
+  gridsAsTabs: {},
   openFileLifecycleByPath: {},
   workspaceTraySeenCoachmark: false,
   cliShortcutsHintSeen: false,
