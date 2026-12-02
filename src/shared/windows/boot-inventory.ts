@@ -57,6 +57,7 @@ import { selectSessionHome, useViewerStore } from "@/shared/stores/viewer-store"
 
 import { useMenuActionListener } from "./menu-listener";
 import { useQuitFlushListener } from "./quit-flush";
+import { useRescueNoticeListener } from "./rescue-notice";
 import { setSessionLocator, sliceSource, sliceWorkspaceIds } from "./slice";
 
 setSessionLocator(
@@ -190,6 +191,7 @@ export const BOOT_EXPORTS: Record<string, () => unknown> = {
   useBootLoad,
   useMenuActionListener,
   useQuitFlushListener,
+  useRescueNoticeListener,
   useTerminalLayoutRestore,
 };
 
@@ -216,6 +218,7 @@ export const BOOT_ROWS: readonly BootRow[] = [
   { id: "useCanvasRenderBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
   { id: "useRenderedDocumentBridge", kind: "hook", class: "skip", why: "render replies are main-only" },
   { id: "useQuitRefusedListener", kind: "hook", class: "skip", why: "main says why its close did not quit" },
+  { id: "useRescueNoticeListener", kind: "hook", class: "run", why: "the one notice Rust sends this window when a display change moved it" },
   { id: "useMainWindowRegistry", kind: "hook", class: "skip", why: "keeps main's map of the items satellites own" },
   { id: "useMainWindowMoves", kind: "hook", class: "skip", why: "main's side of a move (its tabs' hand-off, returned items); a satellite's registry client runs its own" },
   { id: "useManagedSessionBridge", kind: "hook", class: "skip", why: "a request/reply bridge: one window answers" },

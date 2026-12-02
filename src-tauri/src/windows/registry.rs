@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
@@ -35,8 +36,8 @@ use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
-use super::persist::{PendingGeometry, PersistSink, Placements};
-use super::placement::Placement;
+use super::persist::{self, PendingGeometry, PersistSink, Placements};
+use super::placement::{self, Placement, RescueReason, RescuedOn, StepWindow, WindowState};
 use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
@@ -71,6 +72,17 @@ pub struct WindowEntry {
     version: u64,
     /// Where the window is saved to come back: in no slice, so a change re-renders nothing.
     placement: Option<Placement>,
+    /// The monitor a display change moved the window onto, home kept. In memory only.
+    rescued_on: Option<RescuedOn>,
+    /// The home a person's move replaced, and when: held for [`placement::PREVIOUS_HOME_HOLD`]
+    /// so the monitor step can revert a move that was the OS's. In memory only.
+    previous_home: Option<(Placement, Instant)>,
+    /// Until when the window's events are the last apply's own ([`placement::SETTLE`]).
+    settle_until: Option<Instant>,
+    /// Whether the window's listeners have mounted: its first `ready`.
+    listening: bool,
+    /// A rescue notice held until the window is ready to hear it.
+    notice_pending: Option<RescueReason>,
 }
 
 impl WindowEntry {
@@ -85,6 +97,11 @@ impl WindowEntry {
             incoming: None,
             version: 1,
             placement: None,
+            rescued_on: None,
+            previous_home: None,
+            settle_until: None,
+            listening: false,
+            notice_pending: None,
         }
     }
 }
@@ -141,6 +158,19 @@ pub enum RemapOutcome {
 pub trait WindowHost {
     fn send_slice(&self, slice: &WindowSlice);
     fn focus(&self, label: &str);
+    /// Tells the window `label`, and only it, that a display change moved it. A host that
+    /// shows no windows ignores it.
+    fn emit_rescued(&self, _label: &str, _reason: RescueReason) {}
+}
+
+/// The event a rescued window hears, once per rescue.
+pub const RESCUED_EVENT: &str = "window:rescued";
+
+/// [`RESCUED_EVENT`]'s payload: the reason only; the window names itself.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescuedNotice {
+    pub reason: RescueReason,
 }
 
 impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
@@ -156,6 +186,12 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
         match Manager::try_state::<WindowRegistry>(self) {
             Some(registry) => focus_cmd::focus_window_or_log(self, &registry, label),
             None => log::warn!(target: "windows", "focus {label}: no window registry"),
+        }
+    }
+
+    fn emit_rescued(&self, label: &str, reason: RescueReason) {
+        if let Err(e) = Emitter::emit_to(self, label, RESCUED_EVENT, RescuedNotice { reason }) {
+            log::warn!(target: "windows", "rescue notice to {label} not sent: {e}");
         }
     }
 }
@@ -325,10 +361,23 @@ impl State {
             .entries
             .get_mut(label)
             .ok_or_else(|| format!("no window {label:?}"))?;
+        entry.listening = true;
         // A move's target stays pending until the move commits or aborts.
-        if entry.pending && !held {
+        let cleared = entry.pending && !held;
+        if cleared {
             entry.pending = false;
+        }
+        // A held rescue notice is sent once the window is no longer pending.
+        let notice = if entry.pending {
+            None
+        } else {
+            Option::take(&mut entry.notice_pending)
+        };
+        if cleared {
             self.bump_slice(host, label);
+        }
+        if let Some(reason) = notice {
+            WindowHost::emit_rescued(host, label, reason);
         }
         Ok(())
     }
@@ -865,6 +914,88 @@ impl Locked<'_> {
 
     pub fn placement_of(&self, label: &str) -> Option<Placement> {
         BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.placement))
+    }
+
+    /// Opens `label`'s settle window until `until`, replacing any open one.
+    pub fn settle(&mut self, label: &str, until: Instant) {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.settle_until = Some(until);
+        }
+    }
+
+    pub fn rescued_on_of(&self, label: &str) -> Option<RescuedOn> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.rescued_on))
+    }
+
+    /// Whether `now` is inside `label`'s settle window.
+    pub fn settling(&self, label: &str, now: Instant) -> bool {
+        BTreeMap::get(&self.state.entries, label)
+            .and_then(|e| e.settle_until)
+            .is_some_and(|until| now < until)
+    }
+
+    pub fn previous_home_of(&self, label: &str) -> Option<(Placement, Instant)> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.previous_home))
+    }
+
+    pub fn set_previous_home(&mut self, label: &str, previous: Option<(Placement, Instant)>) {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.previous_home = previous;
+        }
+    }
+
+    /// The rescue notice for `label`: `Some` to send now, when the window is ready to hear
+    /// it; otherwise held on its entry for its `ready`. `None` drops a held one.
+    pub fn notice(&mut self, label: &str, notice: Option<RescueReason>) -> Option<RescueReason> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        if notice.is_some() && entry.listening && !entry.pending {
+            return notice;
+        }
+        entry.notice_pending = notice;
+        None
+    }
+
+    /// Sets `label`'s rescue state, returning the one it replaces.
+    pub fn set_rescued_on(
+        &mut self,
+        label: &str,
+        rescued_on: Option<RescuedOn>,
+    ) -> Option<RescuedOn> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        std::mem::replace(&mut entry.rescued_on, rescued_on)
+    }
+
+    /// A move the step found was the OS's: `label`'s home is `placement` again, written through
+    /// the geometry debounce, its previous home used up and its rescue state untouched. Returns
+    /// whether the caller arms the debounce timer.
+    pub fn revert_home(&mut self, label: &str, placement: Placement) -> bool {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.previous_home = None;
+        }
+        persist::geometry_changed(self, label, placement)
+    }
+
+    /// `label` as the monitor step reads it, with `state` read before the lock. A previous home
+    /// no longer held at `now` is dropped. `None` when the window has no entry.
+    pub fn step_window(
+        &mut self,
+        label: &str,
+        state: WindowState,
+        now: Instant,
+    ) -> Option<StepWindow> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        if Option::is_some_and(Option::as_ref(&entry.previous_home), |(_, at)| {
+            !placement::previous_home_held(*at, now)
+        }) {
+            entry.previous_home = None;
+        }
+        Some(StepWindow {
+            label: Clone::clone(&entry.label),
+            home: Option::clone(&entry.placement),
+            rescued_on: Option::clone(&entry.rescued_on),
+            previous_home: Option::clone(&entry.previous_home),
+            state,
+        })
     }
 
     /// Every window's placement: `main`'s and each satellite's that has one.

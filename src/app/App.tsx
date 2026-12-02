@@ -116,6 +116,7 @@ import {
 } from "@/shared/windows/boot-inventory";
 import { useMenuActionListener } from "@/shared/windows/menu-listener";
 import { useQuitFlushListener } from "@/shared/windows/quit-flush";
+import { useRescueNoticeListener } from "@/shared/windows/rescue-notice";
 
 registerVirtualTabs();
 
@@ -232,6 +233,10 @@ function App() {
   // hand the PNG sidecar path back over the bridge.
   useCanvasRenderBridge();
   useRenderedDocumentBridge();
+
+  // A display change that moved this window says so once; mounted before the registry
+  // client reports ready, so a notice held for `ready` is heard.
+  useRescueNoticeListener();
 
   // The window registry: `main`'s slice keeps its map of satellite-owned items, and
   // `main`'s side of a move hands its tabs off and opens the items that come back.
