@@ -94,6 +94,63 @@ mod tests {
     use super::*;
     use tempfile::tempdir;
 
+    fn git(dir: &Path, args: &[&str]) {
+        let out = std::process::Command::new("git")
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// A clone with one commit and a linked worktree on `feat/a`, as CodeSense makes them.
+    fn clone_with_linked_worktree(root: &Path) -> PathBuf {
+        let clone = root.join("clone");
+        std::fs::create_dir_all(&clone).unwrap();
+        git(&clone, &["init", "--initial-branch=main"]);
+        git(&clone, &["config", "user.email", "test@test.com"]);
+        git(&clone, &["config", "user.name", "Test"]);
+        std::fs::write(clone.join("README.md"), "init").unwrap();
+        git(&clone, &["add", "."]);
+        git(&clone, &["commit", "-m", "init"]);
+        let worktree = root.join("wt");
+        git(
+            &clone,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/a",
+                worktree.to_str().unwrap(),
+            ],
+        );
+        worktree
+    }
+
+    #[test]
+    fn a_branch_switch_seen_by_the_watch_nudges_the_roster_once() {
+        let dir = tempdir().unwrap();
+        let worktree = clone_with_linked_worktree(dir.path());
+        let mut last = roster_stamp(&worktree);
+        assert!(
+            last.is_some(),
+            "a linked worktree has a HEAD and index stamp"
+        );
+
+        // An event with the stamp unchanged (a source edit) nudges nothing.
+        std::fs::write(worktree.join("README.md"), "edited").unwrap();
+        assert!(!roster_moved(&worktree, &mut last));
+
+        // A real `git switch` rewrites the worktree's HEAD: the next event nudges, once.
+        git(&worktree, &["switch", "-c", "feat/a-longer-name"]);
+        assert!(roster_moved(&worktree, &mut last));
+        assert!(!roster_moved(&worktree, &mut last));
+    }
+
     #[tokio::test]
     async fn attach_offloads_through_await_blocking_and_returns_token() {
         // SLW-FX-24 (AC-1): the attach must run on the blocking pool. Drive
