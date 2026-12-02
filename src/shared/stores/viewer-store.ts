@@ -266,6 +266,7 @@ import {
 import type { Heading } from "@/features/viewer/lib/note-headings";
 import {
   groupFilesOwnRoots,
+  heldTabGrids,
   hydrateLayouts,
   savedRoot,
   saveLayout,
@@ -828,7 +829,8 @@ export function selectHeldTerminalOpens(
 }
 
 /** SW-EW-46: the workspace's paned tab ids (the grid cells), in pane order.
- *  Empty ⇒ tab mode. Identity-stable across unrelated updates (a frozen
+ *  Empty ⇒ tab mode, as for a workspace shown as tabs though its host grids it
+ *  (`gridsAsTabs`). Identity-stable across unrelated updates (a frozen
  *  sentinel when empty), so a component can subscribe to it or `useMemo` a
  *  `Set` from it without churn. */
 export function workspacePanedTabIds(
@@ -836,6 +838,7 @@ export function workspacePanedTabIds(
   teamKey: string,
   workspaceId: string,
 ): string[] {
+  if (s.gridsAsTabs[selectWorkspaceKey(s, teamKey, workspaceId)]) return EMPTY_PANED_IDS;
   return projectedWorkspace(s, teamKey, workspaceId)?.grid.paned ?? EMPTY_PANED_IDS;
 }
 
@@ -6509,7 +6512,11 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // Remote tab focus belongs to this viewer; local focus comes from its host.
     terminalViewerFocus: state.terminalLayout.focus ?? {},
     // The sizes each workspace's tab grid was dragged to (this viewer's own).
-    terminalTabGridSizes: savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    // With the tiles flag on, the ones read at launch and not shown are saved as read.
+    terminalTabGridSizes: {
+      ...heldTabGrids(state.tabGridLayout),
+      ...savedLayouts(state.tabGridLayout, "tabGridLayout"),
+    },
     statusNavExpandedPaths,
     settings,
     pipelineScope,

@@ -29,6 +29,9 @@ vi.mock("@/tauri/commands", () => ({
   checkPathExists: vi.fn().mockResolvedValue(true),
 }));
 
+// Off unless a row turns it on.
+const tiles = vi.hoisted(() => ({ on: false }));
+vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: () => Promise.resolve(tiles.on) }));
 vi.mock("@/shared/lib/logger", () => ({
   logger: { info: vi.fn(), error: vi.fn(), warn: vi.fn(), debug: vi.fn() },
   initLogging: vi.fn().mockResolvedValue(undefined),
@@ -50,6 +53,7 @@ import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-
 import type { Workspace } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import * as commands from "@/tauri/commands";
 import { useOrgStore } from "./org-store";
+import { hydrateLayouts } from "./layout-store-client";
 
 const saveAppStateMock = commands.saveAppState as ReturnType<typeof vi.fn>;
 
@@ -335,6 +339,9 @@ describe("a launch with tiles on and no saved tab grid", () => {
   const CROWDED = "story:acme/repo/crowded";
   const tabs = crowdedTabIds();
   const paned = () => workspacePanedTabIds(s(), TEAM, CROWDED);
+  /** The cells the host grids, whatever this window shows. */
+  const hostPaned = () =>
+    s().terminalLayout.byKey[selectWorkspaceKey(s(), TEAM, CROWDED)]?.grid.paned;
   const active = () => selectActiveTerminalTab(s(), TEAM, CROWDED);
   /** The crowded workspace, alone, its host still gridding every tab from an earlier session. */
   function seedCrowded() {
@@ -353,7 +360,15 @@ describe("a launch with tiles on and no saved tab grid", () => {
     expect(selectWorkspaceTabs(s(), TEAM, CROWDED)).toHaveLength(CROWDED_TAB_COUNT);
     expect(active()).toBe("tab-07");
     // The host's grid is left as it was: only this window shows it as tabs.
-    expect(paned()).toEqual(tabs);
+    expect(hostPaned()).toEqual(tabs);
+  });
+
+  it("offers no tab as a cell while it shows them as tabs, so no one click brings the grid back", () => {
+    seedCrowded();
+    useViewerStore.setState({ gridsAsTabs: { [selectWorkspaceKey(s(), TEAM, CROWDED)]: true } });
+    // The tab menu reads these to offer "Remove from all tabs".
+    expect(paned()).toEqual([]);
+    expect(hostPaned()).toEqual(tabs);
   });
 
   it("grids again, and for good, once the person asks for the grid", () => {
@@ -365,8 +380,10 @@ describe("a launch with tiles on and no saved tab grid", () => {
     expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(true);
   });
 
-  it("with the flag off, shows the host's grid as today", () => {
+  it("with the flag off, a launch shows the host's grid as today", async () => {
+    tiles.on = false;
     seedCrowded();
+    await hydrateLayouts(s(), useViewerStore.setState);
     expect(s().gridsAsTabs).toEqual({});
     expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(true);
     expect(paned()).toEqual(tabs);

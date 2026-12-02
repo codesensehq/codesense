@@ -1876,21 +1876,19 @@ describe("a launch over a long-used install's layouts", () => {
     children: crowdedTabIds().map((id) => ({ kind: "leaf", id, workspaceId: id })),
     sizes: crowdedTabIds().map(() => 100 / CROWDED_TAB_COUNT),
   };
-  async function launch() {
+  /** The viewer section a flag-off build left, its foreground under `preset`. */
+  const leftViewer = (preset = "custom") => ({
+    schemaVersion: 15,
+    workspaces: { [TEAM_KEY]: [live] },
+    activeWorkspace: { [TEAM_KEY]: "S-1" },
+    foregroundLayout: { [TEAM_KEY]: { ...staleForegroundLayout(["S-1"]), preset } },
+    terminalTabGridSizes: { [gridKey]: { preset: "columns", root: gridRoot } },
+  });
+  async function launch(viewer = leftViewer()) {
     resetViewer();
     useViewerStore.setState({ gridsAsTabs: {} });
     seedOrg([SLUG_A]);
-    loadAppStateMock.mockResolvedValue(
-      JSON.stringify({
-        viewer: {
-          schemaVersion: 15,
-          workspaces: { [TEAM_KEY]: [live] },
-          activeWorkspace: { [TEAM_KEY]: "S-1" },
-          foregroundLayout: { [TEAM_KEY]: staleForegroundLayout(["S-1"]) },
-          terminalTabGridSizes: { [gridKey]: { preset: "columns", root: gridRoot } },
-        },
-      }),
-    );
+    loadAppStateMock.mockResolvedValue(JSON.stringify({ viewer }));
     await useViewerStore.getState().loadPersistedState();
     await flushGroupCommits();
     return useViewerStore.getState();
@@ -1905,6 +1903,25 @@ describe("a launch over a long-used install's layouts", () => {
       expect(s.foregroundLayout[TEAM_KEY].root).toEqual({ kind: "leaf", id: "S-1" });
       expect(s.tabGridLayout).toEqual({});
       expect(s.gridsAsTabs).toEqual({ [gridKey]: true });
+    } finally {
+      tiles.on = false;
+      resetLayoutClientForTests();
+    }
+  });
+
+  it("with the tiles flag on, saves both layouts back as the flag-off build left them", async () => {
+    tiles.on = true;
+    try {
+      const left = leftViewer("columns");
+      await launch(left);
+      // Any save writes the whole viewer section the store holds.
+      useViewerStore.getState().updateSettings({ editorLineWrap: "on" });
+      await useViewerStore.getState().flushPersist();
+      const { viewer } = committedViewerState({ viewer: structuredClone(left) });
+      const layouts = ["foregroundLayout", "terminalTabGridSizes"] as const;
+      expect(JSON.stringify(layouts.map((key) => viewer[key]))).toBe(
+        JSON.stringify(layouts.map((key) => left[key])),
+      );
     } finally {
       tiles.on = false;
       resetLayoutClientForTests();

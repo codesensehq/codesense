@@ -219,3 +219,25 @@ test("every body draws within its tile's frame, at full width and with tiles und
   for (const { key, body, frame } of await bodiesAndFrames(page))
     expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
 });
+
+test("a terminal shown as a tab is reached with the tab-cycle key", async ({ page }) => {
+  await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
+  const { active } = await workspaces(page);
+  const tile = page.locator(`[data-tile-frame="${active}"]`);
+  const shown = tile.locator('[data-testid^="terminal-grid-caption-status-"]');
+  await expect(shown).toHaveCount(1);
+  // The terminal after the shown one in the workspace's tab order.
+  const next = await page.evaluate(
+    ([shownId]) => {
+      const layouts = Object.values(
+        window.__stores!.useViewerStore.getState().terminalLayout.byKey,
+      ) as { tabs: { id: string }[] }[];
+      const ids = layouts.flatMap((l) => l.tabs.map((t) => t.id));
+      return ids[(ids.indexOf(shownId) + 1) % ids.length];
+    },
+    [(await shown.getAttribute("data-testid"))!.replace("terminal-grid-caption-status-", "")],
+  );
+  await tile.click({ position: { x: 200, y: 150 } });
+  await page.keyboard.press("ControlOrMeta+Shift+BracketRight");
+  await expect(shown).toHaveAttribute("data-testid", `terminal-grid-caption-status-${next}`);
+});
