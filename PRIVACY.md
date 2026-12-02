@@ -105,7 +105,8 @@ Install & Restart.
   Both requests reach the provider's servers, which see your IP address and
   which picture, as for any download; the app sends no view ping for an
   agent's read. An agent in a remote tab gets the picture over its
-  connection to that machine. Other pictures are kept
+  connection to that machine. The output a background run saves keeps only
+  `[image omitted]` where a picture it was shown would be. Other pictures are kept
   in the app's cache folder
   (`inbox-media`, 256 MiB at most, oldest removed first). On the first start
   after this update, the app deletes GIPHY and KLIPY pictures that earlier
