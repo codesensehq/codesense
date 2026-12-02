@@ -8,9 +8,8 @@ The strip lists your open work in the order you opened it:
 
 - **Stories and scratches,** each numbered with the key that shows it: <kbd>⌘1</kbd> for the first, up to <kbd>⌘9</kbd>.
 - **Groups,** each by its whole name, after the numbered chips. A group's chip shows the workspace you used last in it.
-- **"⌘\ CLI",** always last, even when no CLI is open. It shows or hides the CLI.
 
-The chip for what the tiles show now is the current one.
+The chip for what the tiles show now is the current one. The strip has no CLI chip: <kbd>⌘\</kbd> shows or hides the CLI.
 
 ## Numbers that stay put
 
@@ -18,7 +17,7 @@ A chip keeps its number while it is open. When one closes, its slot shows a mute
 
 ## More than nine
 
-Past nine numbered chips, the rest fold into a "+N" button before the CLI chip. It opens a menu of what folded in, each row with a story or shell icon; choose one to show it.
+Past nine numbered chips, the rest fold into a "+N" button at the end. It opens a menu of what folded in, each row with a story or shell icon; choose one to show it.
 
 ## Marks
 

@@ -73,7 +73,7 @@ beforeEach(resetStrip);
 const ELEVEN = [...Array.from({ length: 10 }, (_, i) => storyWs(String(i + 1))), shellWs("eleven")];
 
 describe("more than nine numbered items", () => {
-  it("shows nine numbers and +2, before the CLI chip", () => {
+  it("shows nine numbers and +2, last", () => {
     seedStrip(ELEVEN);
     render(<OpenWorkStrip teamKey={TEAM} />);
     expect(chipNames()).toHaveLength(9);
