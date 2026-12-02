@@ -2946,7 +2946,10 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
   it("the story card shows its stage rail, the machine it runs on, who has it and when it changed", async () => {
     const changed = Date.now() - 1000;
     useFileRefreshStore.setState({ fileChangedAt: { [STORY_WS.storyFilePath!]: changed } });
-    const remote: Workspace = { ...STORY_WS, location: { kind: "machine", machineId: "m-1" } };
+    const remote: Workspace = {
+      ...STORY_WS,
+      location: { kind: "machine", machineId: "m-1", requestId: "r-1" },
+    };
     await renderStory(640, 480, { story: story(remote) });
     expect(storyPin().querySelector(".cs-rail")).not.toBeNull();
     expect(within(storyPin()).getByTestId("chat-overlay-story-machine")).toBeInTheDocument();
