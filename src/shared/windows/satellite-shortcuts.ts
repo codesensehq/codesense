@@ -28,7 +28,7 @@ export function satelliteGate(): DispatchGateState {
 }
 
 /** A satellite leaves a dashboard command's chord alone: its frames are `main`'s to run. */
-function claims(action: ShortcutAction): boolean {
+export function satelliteClaims(action: ShortcutAction): boolean {
   return !action.command;
 }
 
@@ -41,7 +41,12 @@ export function useSatelliteShortcutHandler(): void {
   const shortcuts = useShortcutsStore((s) => s.shortcuts);
   useEffect(() => {
     const handler = (e: KeyboardEvent) =>
-      handleShortcutKeydown(e, { shortcuts, gate: satelliteGate, claims, run: runInSatellite });
+      handleShortcutKeydown(e, {
+        shortcuts,
+        gate: satelliteGate,
+        claims: satelliteClaims,
+        run: runInSatellite,
+      });
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
   }, [shortcuts]);

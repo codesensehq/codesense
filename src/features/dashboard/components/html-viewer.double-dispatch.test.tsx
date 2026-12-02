@@ -21,8 +21,23 @@ vi.mock("../lib/verb-dispatch", () => ({
   verbAnswer: vi.fn(),
 }));
 vi.mock("@/shared/lib/local-profile-session", () => ({ rendererPrincipal: async () => "42" }));
+const satellite = vi.hoisted(() => ({
+  label: "main",
+  emitTo: vi.fn(async () => {}),
+  windowShowMain: vi.fn(async () => {}),
+}));
+vi.mock("@/shared/lib/current-window", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/shared/lib/current-window")>()),
+  currentWindowLabel: () => satellite.label,
+  isMainWindow: () => satellite.label === "main",
+}));
+vi.mock("@tauri-apps/api/event", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@tauri-apps/api/event")>()),
+  emitTo: satellite.emitTo,
+}));
 vi.mock("@/tauri/commands", async () => ({
   ...(await import("../../../../tests/support/fixtures/frame")).frameCommands(),
+  windowShowMain: satellite.windowShowMain,
   bridgeDocContext: async () => null,
   admitRenderedDocument: vi.fn().mockResolvedValue(undefined),
   getHttpApiPort: async () => 9123,
@@ -43,6 +58,7 @@ import { dispatchMenuAction } from "@/app/menu-action-dispatch";
 import { toggleTerminalWithFocus } from "@/features/viewer/lib/focus-cascade";
 import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
 import { HtmlViewer, type FrameShortcutHandler } from "./html-viewer";
 
 globalThis.fetch = vi.fn().mockResolvedValue({ status: 200 }) as unknown as typeof fetch;
@@ -247,5 +263,45 @@ describe("another menu-mirrored chord sent from a frame", () => {
     menuHalf("viewer.toggle-right-pane");
     frameHalf(CMD_J);
     await waitFor(() => expect(useViewerStore.getState().rightPaneOpen).toBe(false));
+  });
+});
+
+describe("a main chord sent from a frame in a satellite", () => {
+  beforeEach(() => {
+    satellite.label = "pane-1";
+    satellite.emitTo.mockClear();
+    satellite.windowShowMain.mockClear();
+  });
+  afterEach(() => {
+    satellite.label = "main";
+  });
+
+  async function mountFrame() {
+    render(<HtmlViewer {...SURFACES[1].props} />);
+    await waitFor(() =>
+      expect(document.querySelector("iframe")?.getAttribute("src")).toContain(
+        "http://f-test.localhost:9123",
+      ),
+    );
+  }
+
+  it("shows main and forwards it once, running nothing in the satellite", async () => {
+    await mountFrame();
+    frameHalf(CMD_BACKSLASH);
+    await waitFor(() => expect(satellite.emitTo).toHaveBeenCalledTimes(1));
+    expect(satellite.emitTo).toHaveBeenCalledWith("main", "menu:action", TOGGLE);
+    expect(satellite.windowShowMain).toHaveBeenCalledTimes(1);
+    expect(cliShown()).toBe(false);
+  });
+
+  it("forwards once when its menu twin arrives within 150 ms", async () => {
+    await mountFrame();
+    frameHalf(CMD_BACKSLASH);
+    vi.advanceTimersByTime(50);
+    await act(() => dispatchSatelliteMenuAction(TOGGLE, "menu"));
+    await waitFor(() => expect(satellite.emitTo).toHaveBeenCalledTimes(1));
+    nextPress();
+    await act(() => dispatchSatelliteMenuAction(TOGGLE, "menu"));
+    expect(satellite.emitTo).toHaveBeenCalledTimes(2);
   });
 });
