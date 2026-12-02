@@ -5,7 +5,7 @@
  * surface. A frame tile is held through its content's `tab` key, any tile through its own
  * `tile` key.
  */
-import { act, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderShowingElsewhere } from "@/features/viewer/components/showing-elsewhere";
@@ -25,6 +25,25 @@ vi.mock(
   "@/components/ui/resizable",
   async () => (await import("./tile-host.test-util")).resizableMock,
 );
+const io = vi.hoisted(() => ({
+  bring: vi.fn(),
+  focusOwner: vi.fn(),
+  openKeyInTiles: vi.fn(),
+  toastError: vi.fn(),
+}));
+vi.mock("@/tauri/commands", async (original) => ({
+  ...(await original<object>()),
+  windowBringItem: io.bring,
+  windowFocusBodyOwner: io.focusOwner,
+}));
+vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
+  ...(await original<object>()),
+  openKeyInTiles: io.openKeyInTiles,
+}));
+vi.mock("sonner", async (original) => ({
+  ...(await original<object>()),
+  toast: { error: io.toastError },
+}));
 vi.mock("@/shared/lib/pipeline-graph/resolve-story-file-path", () => ({
   storyFilePathFromTree: (_tree: unknown, storyId: string) =>
     storyId === "DEMO-63" ? "/r/acme/core/content/stories/DEMO-63.md" : null,
@@ -95,6 +114,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.clearAllMocks();
   resetOwnerMapForTests();
   resetTileOwnersForTests();
   resetWindowListForTests();
@@ -172,5 +192,34 @@ describe("a satellite", () => {
     expect(gate.TILE_OWNER_GATE.owns(AGENT)).toBe(true);
     expect(gate.TILE_OWNER_GATE.owns(FILE)).toBe(false);
     vi.doUnmock("@/shared/lib/current-window");
+  });
+});
+
+describe("Bring here", () => {
+  it("refused, writes no group commit, goes to the body's window and shows the reason", async () => {
+    io.bring.mockResolvedValue({ status: "refused", reason: "dirty" });
+    io.focusOwner.mockResolvedValue(undefined);
+    hold({ [TABS[FILE]]: "sat-2" });
+    mount(FILE);
+    fireEvent.click(await screen.findByRole("button", { name: "Bring here" }));
+
+    const key = { kind: "tile", team: TEAM, id: FILE };
+    await waitFor(() => expect(io.focusOwner).toHaveBeenCalledWith(key));
+    expect(io.bring).toHaveBeenCalledWith(key);
+    expect(io.openKeyInTiles).not.toHaveBeenCalled();
+    expect(io.toastError).toHaveBeenCalledWith(
+      expect.stringContaining("has an unsaved edit; finish or discard it first"),
+    );
+  });
+
+  it("committed, places the tile here and shows nothing", async () => {
+    io.bring.mockResolvedValue({ status: "committed" });
+    hold({ [TABS[FILE]]: "sat-2" });
+    mount(FILE);
+    fireEvent.click(await screen.findByRole("button", { name: "Bring here" }));
+
+    await waitFor(() => expect(io.openKeyInTiles).toHaveBeenCalledWith(TEAM, FILE));
+    expect(io.focusOwner).not.toHaveBeenCalled();
+    expect(io.toastError).not.toHaveBeenCalled();
   });
 });

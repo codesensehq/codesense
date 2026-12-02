@@ -180,6 +180,19 @@ describe("a frame tile moving out", () => {
     off();
   });
 
+  it.each(["bring", "claim"] as const)(
+    "mounts the body again when a %s's ack does not commit, with no abort to hear",
+    async (origin) => {
+      mounted = host([DASHBOARD]);
+      const { acks, handOff: source } = handOff("ignored");
+
+      await source.onHandOff(request(DASHBOARD, origin));
+
+      expect(acks).toEqual([{ moveId: "m1", ok: true }]);
+      expect(TILE_OWNER_GATE.owns(DASHBOARD)).toBe(true);
+    },
+  );
+
   it("acks ok at once with no flush for a body this window never mounted", async () => {
     mounted = host([]);
     const { acks, handOff: source } = handOff();
