@@ -163,7 +163,7 @@ fn rehydrate_check(_: &Locked<'_>, key: &ItemKey, _: &KindAsk<'_>) -> Option<Kin
 /// shell's id has no `kind:` prefix. Any other tile moves.
 fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
     let terminal = ask.facts.terminal.as_ref();
-    let shell = !str::contains(&*key.id, ':');
+    let shell = !str::contains(&key.id, ':');
     if terminal.is_none() && !shell && agent_handle(&key.id).is_none() {
         return None;
     }
