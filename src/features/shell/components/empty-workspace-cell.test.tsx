@@ -30,9 +30,11 @@ vi.mock("@/shared/lib/shortcuts/registry", async (original) => {
 
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { WorkspaceLeafBody } from "@/features/viewer/components/workspace-terminal-panels";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useUiStore } from "@/shared/stores/ui-store";
+import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { SessionListRow } from "@/tauri/commands";
 
 import { EmptyWorkspaceCell, keepRunningLine, NoLeadAgentCell } from "./empty-workspace-cell";
@@ -152,10 +154,7 @@ describe("the agent cell of a story with no story lead", () => {
 });
 
 describe("the workspace cell in a tile", () => {
-  it("shows the no-lead agent cell for a story with no lead and no terminal, else the body", async () => {
-    const { WorkspaceLeafBody } =
-      await import("@/features/viewer/components/workspace-terminal-panels");
-    const { useViewerStore } = await import("@/shared/stores/viewer-store");
+  it("shows the no-lead agent cell for a story with no lead and no terminal, else the body", () => {
     const ws = {
       id: "story:DEMO-7",
       kind: "story" as const,
