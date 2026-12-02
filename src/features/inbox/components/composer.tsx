@@ -226,6 +226,8 @@ export function Composer({
     gifTeam,
     gifAdapter,
     textareaRef: boxRef,
+    room: threadPane,
+    field: ".ibx-box",
   });
   useEffect(() => {
     if (!media) return;
@@ -608,6 +610,10 @@ interface Pick {
   inReplyTo?: ConversationMessage | null;
   team?: ConversationMessage["team"] | null;
 }
+
+/** The quick composer's GIF picker opens over the thread above it: a sheet that stops at the
+ *  composer when the thread is short. */
+const threadPane = (root: HTMLElement) => root.parentElement;
 
 /** How long the chat's "write a message first" shows after an Enter on an empty box. */
 const EMPTY_NUDGE_MS = 2000;

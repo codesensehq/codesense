@@ -48,7 +48,15 @@ export interface GifComposeOptions {
   /** True while the picker is open or a GIF is staged, so the host holds the room's team. */
   onLockChange?: (locked: boolean) => void;
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
+  /** The chat the picker opens in, whose size decides popover or sheet: the story chat's `.wc`
+   *  by default. It gets `data-gif-sheet` while the picker is a sheet, and `--cs-gif-room`, the
+   *  height above the composer. */
+  room?: (root: HTMLElement) => HTMLElement | null;
+  /** What in the composer an open sheet makes inert, with the rest of the chat. */
+  field?: string;
 }
+
+const storyChat = (root: HTMLElement) => root.closest<HTMLElement>(".wc");
 
 /**
  * The GIF picker and staged GIF a chat composer shares (`gif-picker.js`, the Inbox pane's): the
@@ -63,6 +71,8 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
   visible = true,
   onLockChange,
   textareaRef,
+  room = storyChat,
+  field = ".wc-compose__field",
 }: GifComposeOptions) {
   const formRef = useRef<Root>(null);
   const gifButtonRef = useRef<HTMLButtonElement>(null);
@@ -86,50 +96,58 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
   // The composer's own height counts too: the popover opens above it.
   useEffect(() => {
     const formEl = formRef.current;
-    const wc = formEl?.closest<HTMLElement>(".wc");
+    const wc = formEl && room(formEl);
     if (!formEl || !wc || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => {
+      const above = wc.clientHeight - formEl.offsetHeight;
+      wc.style.setProperty("--cs-gif-room", `${above}px`);
       const narrow = wc.clientWidth < TILE_XS_BELOW_PX;
-      const sheet = narrow || wc.clientHeight - formEl.offsetHeight < GIF_POPOVER_ROOM_PX;
+      const sheet = narrow || above < GIF_POPOVER_ROOM_PX;
       setForm((f) => (f.narrow === narrow && f.sheet === sheet ? f : { narrow, sheet }));
     });
     observer.observe(wc);
     observer.observe(formEl);
-    return () => observer.disconnect();
-  }, []);
+    return () => {
+      observer.disconnect();
+      wc.style.removeProperty("--cs-gif-room");
+    };
+  }, [room]);
   useEffect(() => {
-    const wc = formRef.current?.closest<HTMLElement>(".wc");
+    const wc = formRef.current && room(formRef.current);
     if (!wc || !form.sheet) return;
     wc.setAttribute("data-gif-sheet", "");
     return () => wc.removeAttribute("data-gif-sheet");
-  }, [form.sheet]);
+  }, [form.sheet, room]);
 
   // An open sheet covers the chat: what it hides is inert (the thread, the field and the foot
   // note), and it is modal, so Tab stays in it. Set and cleared at once, not after a render, so
   // a close's focus return reaches the textarea. What was marked is held, so the clear needs no
   // ref: on unmount the form's is already gone.
   const sheetModal = useRef<{ inert: Element[]; dialog: Element | null } | null>(null);
-  const setSheetModal = useCallback((on: boolean) => {
-    const held = sheetModal.current;
-    if (!on) {
-      if (!held) return;
-      sheetModal.current = null;
-      for (const el of held.inert) el.removeAttribute("inert");
-      held.dialog?.removeAttribute("aria-modal");
-      return;
-    }
-    const formEl = formRef.current;
-    const wc = formEl?.closest<HTMLElement>(".wc");
-    if (held || !formEl || !wc) return;
-    const inert = [
-      ...[...wc.children].filter((el) => el !== formEl),
-      ...formEl.querySelectorAll(".wc-compose__field"),
-    ];
-    for (const el of inert) el.setAttribute("inert", "");
-    const dialog = anchorRef.current?.querySelector(".cs-gif.gp") ?? null;
-    dialog?.setAttribute("aria-modal", "true");
-    sheetModal.current = { inert, dialog };
-  }, []);
+  const setSheetModal = useCallback(
+    (on: boolean) => {
+      const held = sheetModal.current;
+      if (!on) {
+        if (!held) return;
+        sheetModal.current = null;
+        for (const el of held.inert) el.removeAttribute("inert");
+        held.dialog?.removeAttribute("aria-modal");
+        return;
+      }
+      const formEl = formRef.current;
+      const wc = formEl && room(formEl);
+      if (held || !formEl || !wc) return;
+      const inert = [
+        ...[...wc.children].filter((el) => el !== formEl),
+        ...formEl.querySelectorAll(field),
+      ];
+      for (const el of inert) el.setAttribute("inert", "");
+      const dialog = anchorRef.current?.querySelector(".cs-gif.gp") ?? null;
+      dialog?.setAttribute("aria-modal", "true");
+      sheetModal.current = { inert, dialog };
+    },
+    [room, field],
+  );
   useEffect(() => setSheetModal(form.sheet && pickerOpen), [form.sheet, pickerOpen, setSheetModal]);
   useEffect(() => () => setSheetModal(false), [setSheetModal]);
 

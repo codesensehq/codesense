@@ -2,11 +2,13 @@
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { compositeOver, contrastRatio, toHexColor } from "../../src/shared/lib/color-contrast";
 
 // The story chat's GIF picker in the app (`?harness=gif-composer`): the real composer and kit
 // picker on a recording fake adapter, in the chat overlay's box and in a tile beside a
 // neighbour. It checks the popover and sheet forms at each size, the foot text, and the 250 px
-// form with an error, and writes screenshots to GIF_SHOTS_DIR (test-results by default).
+// form with an error, and writes screenshots to GIF_SHOTS_DIR (test-results by default). The
+// 1:1 chat's composer (`host=dm`) gets the same checks, and a lone emoji's screenshot.
 
 const SHOTS = process.env.GIF_SHOTS_DIR ?? "test-results/gif-composer";
 mkdirSync(SHOTS, { recursive: true });
@@ -147,7 +149,163 @@ function contrastOf(el: Element): number {
   return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
 }
 
+/** The 1:1 chat in the overlay's box, `w` × `h`. */
+async function openDm(page: Page, o: Omit<Open, "host"> = {}) {
+  const [w, h] = [o.w ?? INBOX[0], o.h ?? INBOX[1]];
+  await page.setViewportSize({ width: Math.max(1200, w + 80), height: Math.max(800, h + 120) });
+  const q = new URLSearchParams({
+    harness: "gif-composer",
+    host: "dm",
+    w: String(w),
+    h: String(h),
+    theme: o.theme ?? "dark",
+    consent: "1",
+    fail: o.fail ? "1" : "0",
+  });
+  await page.goto(`/?${q}`);
+  await expect(page.locator("html")).toHaveClass(new RegExp(o.theme ?? "dark"));
+  await expect(dmGif(page)).toBeVisible();
+  return page;
+}
+const dmGif = (page: Page) => page.getByTestId("ibx-gif");
+const dmSend = (page: Page) => page.getByRole("button", { name: "Send" });
+const dmComposer = (page: Page) => page.locator(".ibx-comp");
+async function dmStage(page: Page) {
+  await dmGif(page).click();
+  await expect(picker(page)).toBeVisible();
+  await search(page);
+  await page.locator(".gp-grid [role=option]").first().click();
+  await expect(page.locator(".ibx-gif-stage .gs")).toBeVisible();
+}
+
+/** Two boxes share no area. */
+const apart = (a: Awaited<ReturnType<typeof box>>, b: typeof a) =>
+  a.x + a.width <= b.x + 0.5 ||
+  b.x + b.width <= a.x + 0.5 ||
+  a.y + a.height <= b.y + 0.5 ||
+  b.y + b.height <= a.y + 0.5;
+
+/** The WCAG contrast of `l`'s text over the first opaque background behind it, worked out by
+ *  `color-contrast.ts` from the page's computed colours. */
+async function contrast(l: Locator) {
+  const { fg, bg } = await l.evaluate((el) => {
+    const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true })!;
+    const rgba = (c: string) => {
+      ctx.clearRect(0, 0, 1, 1);
+      ctx.fillStyle = "rgba(0,0,0,0)";
+      ctx.fillStyle = c;
+      ctx.fillRect(0, 0, 1, 1);
+      return [...ctx.getImageData(0, 0, 1, 1).data];
+    };
+    let bg: number[] | null = null;
+    for (let n: Element | null = el; n && !bg; n = n.parentElement) {
+      const c = rgba(getComputedStyle(n).backgroundColor);
+      if (c[3] === 255) bg = c;
+    }
+    return { fg: rgba(getComputedStyle(el).color), bg: bg ?? [255, 255, 255, 255] };
+  });
+  const hex = (c: number[]) => toHexColor([c[0], c[1], c[2]]);
+  const alpha = Math.round(fg[3]).toString(16).padStart(2, "0");
+  return contrastRatio(compositeOver(hex(fg) + alpha, hex(bg)), hex(bg));
+}
+
 for (const theme of ["light", "dark"] as const) {
+  test.describe(`1:1 chat (${theme})`, () => {
+    test(`the popover sits above the composer, right-aligned, clear of Send, and a GIF sends with its alt (${theme})`, async ({
+      page,
+    }) => {
+      await openDm(page, { theme });
+      await shot(page, `dm-lone-emoji-${theme}`);
+      await expect(page.locator(".ibx-lone")).toHaveText("🎉");
+      await dmGif(page).click();
+      await expect(page.locator(".gp-input")).toBeFocused();
+      const pop = await box(picker(page));
+      const comp = await box(dmComposer(page));
+      within(pop, await box(page.locator(".ibx-ov")));
+      expect(pop.y + pop.height).toBeCloseTo(comp.y - 4, 0);
+      expect(pop.height).toBe(292);
+      expect(pop.x + pop.width).toBeCloseTo(comp.x + comp.width - 10, 0);
+      expect(apart(pop, await box(dmSend(page)))).toBe(true);
+      await expect(page.locator(".ibx-body")).not.toHaveAttribute("data-gif-sheet");
+      await search(page);
+      await shot(page, `dm-picker-${theme}`);
+      await page.locator(".gp-grid [role=option]").first().click();
+      await expect(page.locator(".gs-in")).toBeFocused();
+      await expect(dmGif(page)).toHaveAccessibleName("Replace GIF");
+      await shot(page, `dm-staged-${theme}`);
+      // The stage is its own row above the box.
+      const stage = await box(page.locator(".ibx-gif-stage"));
+      expect(stage.y + stage.height).toBeLessThanOrEqual((await box(page.locator(".ibx-box"))).y);
+      await dmSend(page).click();
+      await expect(page.locator(".ibx-gif-stage")).toHaveCount(0);
+      const sends = await page.evaluate(
+        () => (window as unknown as { __gifComposerSends: unknown[] }).__gifComposerSends,
+      );
+      expect(sends).toEqual([
+        expect.objectContaining({
+          text: "",
+          media: {
+            url: "https://media.giphy.com/media/g0/giphy.gif",
+            alt: "Ship it",
+            provider: "giphy",
+            providerId: "g0",
+          },
+        }),
+      ]);
+    });
+
+    test(`250 × 250: the picker is a sheet over the thread that stops at the composer (${theme})`, async ({
+      page,
+    }) => {
+      await openDm(page, { theme, w: 250, h: 250 });
+      await dmGif(page).click();
+      await search(page);
+      await expect(page.locator(".ibx-body")).toHaveAttribute("data-gif-sheet", "");
+      const sheet = await box(picker(page));
+      const body = await box(page.locator(".ibx-body"));
+      const comp = await box(dmComposer(page));
+      expect(sheet.y).toBeCloseTo(body.y, 0);
+      expect(sheet.y + sheet.height).toBeCloseTo(comp.y, 0);
+      expect(sheet.x).toBeCloseTo(body.x, 0);
+      expect(sheet.width).toBeCloseTo(body.width, 0);
+      for (const l of [dmGif(page), dmSend(page)]) {
+        await expect(l).toBeVisible();
+        within(await box(l), comp);
+        expect(apart(sheet, await box(l))).toBe(true);
+      }
+      expect(await dmComposer(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await shot(page, `dm-250x250-sheet-${theme}`);
+    });
+
+    test(`250 × 250 with a GIF staged: no overflow, and GIF and Send show (${theme})`, async ({
+      page,
+    }) => {
+      await openDm(page, { theme, w: 250, h: 250 });
+      await dmStage(page);
+      const comp = await box(dmComposer(page));
+      within(comp, await box(page.locator(".ibx-ov")));
+      expect(await dmComposer(page).evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      for (const l of [dmGif(page), dmSend(page), page.locator(".ibx-gif-stage .gs-thumb")]) {
+        await expect(l).toBeVisible();
+        within(await box(l), comp);
+      }
+      await shot(page, `dm-250x250-staged-${theme}`);
+    });
+
+    test(`the GIF button and the hints reach 4.5:1 (${theme})`, async ({ page }) => {
+      await openDm(page, { theme });
+      for (const l of [
+        dmGif(page),
+        page.locator(".ibx-comp-keys"),
+        page.locator(".ibx-comp-keys kbd").first(),
+        page.getByTestId("ibx-route-hint"),
+      ]) {
+        await expect(l).toBeVisible();
+        expect(await contrast(l)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+  });
+
   test.describe(`${theme}`, () => {
     test(`the Inbox popover sits above the composer, inside the overlay, unclipped (${theme})`, async ({
       page,
