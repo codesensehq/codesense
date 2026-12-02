@@ -1700,11 +1700,16 @@ pub struct ScanCounts {
     pub hits: usize,
     pub inline: usize,
     pub stale: usize,
+    /// The partial trees the scan sent.
+    pub partials: usize,
+    /// How long after its start the scan sent its first partial.
+    pub first_partial_us: Option<u64>,
 }
 
-/// A whole-root scan of `root` for the bench harness and the scale tests: no
-/// deadline, `index` as the frontmatter cache and `cache` as the scan cache,
-/// with the scan's counts. Not in a default build.
+/// A whole-root scan of `root` for the bench harness and the scale tests: a
+/// streaming scan, as the nav's will be, whose partials go nowhere, with
+/// `index` as the frontmatter cache and `cache` as the scan cache, and the
+/// scan's counts. Not in a default build.
 #[cfg(any(test, feature = "bench-support"))]
 pub fn scan_for_bench(
     root: &Path,
@@ -1712,6 +1717,8 @@ pub fn scan_for_bench(
     cache: &BenchScanCache,
 ) -> Result<(DerivedPipelineTree, ScanCounts), String> {
     scan_cache::last_counts::take();
+    scan_cache::last_counts::take_partials();
+    let sink: partial::Sink = Box::new(|_| Ok(()));
     let (tree, _) = scan_pipeline_tree_with_deadline_for(
         root,
         "",
@@ -1720,19 +1727,26 @@ pub fn scan_for_bench(
         &default_summary_headings(),
         Some(index),
         &MetadataValidityConfig::default(),
-        ScanBudget::Unbounded,
+        ScanBudget::for_command(Some(sink), std::time::Instant::now()),
         &crate::context_repo::caller_scope::CallerScope::Human,
         Some(&cache.0),
         None,
     )?;
     let (hits, inline, stale) =
         scan_cache::last_counts::take().ok_or("the scan recorded no counts")?;
+    let (partials, first_partial) =
+        scan_cache::last_counts::take_partials().ok_or("the scan recorded no partials")?;
+    let first_partial_us = Option::map(first_partial, |at| {
+        u64::try_from(std::time::Duration::as_micros(&at)).unwrap_or(u64::MAX)
+    });
     Ok((
         tree,
         ScanCounts {
             hits,
             inline,
             stale,
+            partials,
+            first_partial_us,
         },
     ))
 }
@@ -1925,7 +1939,10 @@ fn scan_pipeline_tree_with_deadline_for(
     let inline = stats.inline();
     crate::install::frontmatter_perf::note_scan(hits, inline);
     #[cfg(any(test, feature = "bench-support"))]
-    scan_cache::last_counts::record((hits, inline, stale));
+    {
+        scan_cache::last_counts::record((hits, inline, stale));
+        scan_cache::last_counts::record_partials(stats.budget.partials_sent());
+    }
     if let Some(phase) = stats.phase_totals() {
         let total = hits + inline;
         // Vacuously 1.0 for an empty scan (0 files) — the emit is a diagnostic,

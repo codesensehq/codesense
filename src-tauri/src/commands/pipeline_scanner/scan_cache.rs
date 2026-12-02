@@ -223,12 +223,28 @@ impl ScanSession {
 #[cfg(any(test, feature = "bench-support"))]
 pub(super) mod last_counts {
     use std::cell::Cell;
+    use std::time::Duration;
 
     /// `(hits, inline, stale)` of a finished scan.
     pub(in crate::commands::pipeline_scanner) type Counts = (usize, usize, usize);
 
+    /// The partials a finished scan sent, and how long after its start the
+    /// first went.
+    pub(in crate::commands::pipeline_scanner) type Partials = (usize, Option<Duration>);
+
     thread_local! {
         static LAST: Cell<Option<Counts>> = const { Cell::new(None) };
+        static PARTIALS: Cell<Option<Partials>> = const { Cell::new(None) };
+    }
+
+    pub(in crate::commands::pipeline_scanner) fn record_partials(partials: Partials) {
+        PARTIALS.with(|c| c.set(Some(partials)));
+    }
+
+    /// The partials of the last scan on this thread that finished, then
+    /// cleared.
+    pub(in crate::commands::pipeline_scanner) fn take_partials() -> Option<Partials> {
+        PARTIALS.with(|c| c.take())
     }
 
     pub(in crate::commands::pipeline_scanner) fn record(counts: Counts) {

@@ -89,6 +89,37 @@ fn classic_scenarios_report_true_counts() {
 }
 
 #[test]
+fn every_run_records_its_partials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut tree, _) = shaped(&tmp);
+    let index = index_of(tree.stories());
+    let cache_dir = tmp.path().join("scan-cache");
+    let scenarios =
+        classic_scenarios(&mut tree, &index, 1, false, APP_DEADLINE, &cache_dir).unwrap();
+    for scenario in &scenarios {
+        for run in &scenario.runs {
+            let ScanCounts {
+                partials,
+                first_partial_us,
+                ..
+            } = run.counts;
+            assert_eq!(
+                partials == 0,
+                first_partial_us.is_none(),
+                "{}: a first partial exactly when one was sent",
+                scenario.scenario
+            );
+            let json = serde_json::to_value(run).unwrap();
+            assert_eq!(json["partials"], partials);
+            assert_eq!(
+                json["first_partial_us"],
+                serde_json::json!(first_partial_us)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_scan_past_the_deadline_still_reports_its_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut tree, _) = shaped(&tmp);
@@ -397,18 +428,28 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     );
     assert_eq!(
         keys(&tree["classic"][0]["runs"][0]),
-        ["hits", "inline", "ms", "over_10s", "stale"]
+        [
+            "first_partial_us",
+            "hits",
+            "inline",
+            "ms",
+            "over_10s",
+            "partials",
+            "stale"
+        ]
     );
     assert_eq!(tree["classic"][2]["scenario"], "relaunch");
     assert_eq!(
         keys(&tree["classic"][2]["runs"][0]),
         [
             "file_bytes",
+            "first_partial_us",
             "hits",
             "inline",
             "load_ms",
             "ms",
             "over_10s",
+            "partials",
             "snapshot_ms",
             "stale",
             "write_ms"
