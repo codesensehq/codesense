@@ -9,6 +9,10 @@
 //!   [`SETTERS`], as a method or a path call, unless `window_placement_allowlist.txt` lists the
 //!   file with its reason (a `tar` header's `set_size` is not a window's).
 //! - **Capabilities.** No capability under `capabilities/` grants the frontend [`GRANTS`].
+//! - **Monitors.** No file other than [`OWNER`] calls `available_monitors`, and none other than
+//!   [`OWNER`] and [`RUNNERS`] calls `run_monitor_step`: one read of the list feeds `place()`
+//!   and one runner reacts to its changes. [`OWNER`] starts no timer for it: no `interval`, no
+//!   `thread::spawn`, and no `sleep` inside a loop body (the settle window is a deadline).
 //!
 //! Test code is scanned too. Calls are parsed with `syn`, so spacing and line breaks do not
 //! hide them, and `Iterator::position` is not a builder's. Point `CODESENSE_GUARD_ROOT` at
@@ -23,6 +27,10 @@ use syn::visit::{self, Visit};
 
 /// The one file that places windows, as [`source_label`] names it.
 const OWNER: &str = "windows/placement.rs";
+
+/// The files besides [`OWNER`] that may call `run_monitor_step`: the window-event hook and
+/// `.setup()`.
+const RUNNERS: [&str; 1] = ["lib.rs"];
 
 /// Builder calls that would place a window before `apply_placement` does.
 const BUILDER: [&str; 5] = [
@@ -89,6 +97,31 @@ fn builder_chain(mut expr: &syn::Expr) -> bool {
 struct Scan {
     builder: Vec<(usize, String)>,
     setters: Vec<(usize, String)>,
+    /// `available_monitors` and `run_monitor_step` calls.
+    monitors: Vec<(usize, String)>,
+    /// `interval`, `thread::spawn` and a `sleep` inside a loop body.
+    timers: Vec<(usize, String)>,
+    /// How many loop bodies the visitor is inside.
+    loops: usize,
+}
+
+impl Scan {
+    fn watch(&mut self, line: usize, name: &str, path: Option<&[String]>) {
+        if name == "available_monitors" || name == "run_monitor_step" {
+            self.monitors.push((line, name.to_owned()));
+        }
+        let spawn = name == "spawn" && path.is_some_and(|p| p.len() >= 2 && p[p.len() - 2] == "thread");
+        if name == "interval" || spawn || (name == "sleep" && self.loops > 0) {
+            let name = if spawn { "thread::spawn" } else { name };
+            self.timers.push((line, name.to_owned()));
+        }
+    }
+
+    fn in_loop(&mut self, body: &syn::Block) {
+        self.loops += 1;
+        self.visit_block(body);
+        self.loops -= 1;
+    }
 }
 
 impl<'ast> Visit<'ast> for Scan {
@@ -99,6 +132,7 @@ impl<'ast> Visit<'ast> for Scan {
         if any_receiver || BUILDER.contains(&name.as_str()) && builder_chain(&call.receiver) {
             self.builder.push((line, name.clone()));
         }
+        self.watch(line, &name, None);
         if SETTERS.contains(&name.as_str()) {
             self.setters.push((line, name));
         }
@@ -118,12 +152,28 @@ impl<'ast> Visit<'ast> for Scan {
             }
             if let Some(last) = path.path.segments.last() {
                 let name = last.ident.to_string();
+                let names: Vec<String> = path.path.segments.iter().map(|s| s.ident.to_string()).collect();
+                self.watch(last.ident.span().start().line, &name, Some(names.as_slice()));
                 if SETTERS.contains(&name.as_str()) {
                     self.setters.push((last.ident.span().start().line, name));
                 }
             }
         }
         visit::visit_expr_call(self, call);
+    }
+
+    fn visit_expr_loop(&mut self, expr: &'ast syn::ExprLoop) {
+        self.in_loop(&expr.body);
+    }
+
+    fn visit_expr_while(&mut self, expr: &'ast syn::ExprWhile) {
+        self.visit_expr(&expr.cond);
+        self.in_loop(&expr.body);
+    }
+
+    fn visit_expr_for_loop(&mut self, expr: &'ast syn::ExprForLoop) {
+        self.visit_expr(&expr.expr);
+        self.in_loop(&expr.body);
     }
 }
 
@@ -165,7 +215,23 @@ fn violations(
                 "{file}:{line}: a window builder calls `.{name}(`: open it unplaced and let placement::apply_placement place it"
             ));
         }
-        if file == OWNER || allowed.contains_key(file) {
+        if file == OWNER {
+            for (line, name) in scan.timers {
+                found.push(format!(
+                    "{file}:{line}: `{name}` in {OWNER}: the monitor step runs on events, and its settle window is a deadline, not a timer"
+                ));
+            }
+            continue;
+        }
+        for (line, name) in scan.monitors {
+            if name == "run_monitor_step" && RUNNERS.contains(&file.as_str()) {
+                continue;
+            }
+            found.push(format!(
+                "{file}:{line}: `{name}` outside {OWNER}: read monitors through placement::read_monitors and react through the hook's one runner"
+            ));
+        }
+        if allowed.contains_key(file) {
             continue;
         }
         for (line, name) in scan.setters {
@@ -353,4 +419,42 @@ fn apply_placements_own_calls_pass() {
 fn an_allowlist_row_without_a_reason_fails() {
     let result = std::panic::catch_unwind(|| allowlist("license/updates.rs\n"));
     assert!(result.is_err(), "a row without a reason was accepted");
+}
+
+#[test]
+fn available_monitors_outside_placement_fails_and_alone_in_placement_passes() {
+    let found = seeded("windows/persist.rs", "available_monitors.rs", &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("`available_monitors`"), "{found:?}");
+    assert_eq!(seeded(OWNER, "available_monitors.rs", &[]), Vec::<String>::new());
+}
+
+#[test]
+fn read_monitors_outside_placement_passes() {
+    assert_eq!(
+        seeded("windows/persist.rs", "read_monitors.rs", &[]),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn run_monitor_step_outside_placement_and_the_hook_fails() {
+    let found = seeded("windows/moves.rs", "run_monitor_step.rs", &[]);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert!(found[0].contains("`run_monitor_step`"), "{found:?}");
+    assert_eq!(seeded("lib.rs", "run_monitor_step.rs", &[]), Vec::<String>::new());
+}
+
+#[test]
+fn a_timer_in_placement_fails() {
+    let found = seeded(OWNER, "monitor_timers.rs", &[]);
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains("`interval`"), "{found:?}");
+    assert!(found[1].contains("`thread::spawn`"), "{found:?}");
+    assert!(found[2].contains("`sleep`"), "{found:?}");
+}
+
+#[test]
+fn the_settle_deadline_passes() {
+    assert_eq!(seeded(OWNER, "settle_deadline.rs", &[]), Vec::<String>::new());
 }
