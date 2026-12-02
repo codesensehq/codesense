@@ -34,6 +34,11 @@ describe("NoteLinkPicker (SW-SN-9 Task 2 / AC-1, AC-7)", () => {
     expect(opts[1]).toHaveAttribute("aria-selected", "false");
   });
 
+  it("keeps the editor's focus when the list itself is pressed, off any row", () => {
+    render(<NoteLinkPicker state={makeState()} registerKeyHandler={() => {}} />);
+    expect(fireEvent.mouseDown(screen.getByRole("listbox"))).toBe(false);
+  });
+
   it("draws over the page from the body, not inside the tile that opened it", () => {
     render(
       <div data-tile-body="t" className="isolate">

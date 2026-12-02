@@ -93,6 +93,8 @@ export function SlashMenu({
         aria-label="Insert a block"
         aria-activedescendant={`nt-slash-${index}`}
         className="nt-pop"
+        // A press anywhere on it (label, padding, scrollbar) leaves focus in the editor.
+        onMouseDown={(e) => e.preventDefault()}
         style={{
           position: "fixed",
           left: rect.left,

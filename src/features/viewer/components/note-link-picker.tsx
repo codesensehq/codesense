@@ -96,6 +96,8 @@ export function NoteLinkPicker({
         // its selection), so point AT at the active row explicitly.
         aria-activedescendant={items[index] ? `note-link-opt-${index}` : undefined}
         className="nt-pop"
+        // A press anywhere on it (label, padding, scrollbar) leaves focus in the editor.
+        onMouseDown={(e) => e.preventDefault()}
         style={{
           position: "fixed",
           left: rect.left,

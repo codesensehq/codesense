@@ -94,7 +94,7 @@ group). Each render runs `stabilizeTree` against the previous one:
   its path and mounts only the leaves it adds or moves to a new parent.
 
 `onSizesCommit` gets the index path of the split in the tree on screen at
-release time, so it stays right after leaves move.
+commit time, so it stays right after leaves move.
 
 **Keep `renderLeaf` stable.** Wrap it in `useCallback` with the dependencies it
 really reads. A new function every render redraws every leaf. The CLI workspace's tile
