@@ -84,7 +84,7 @@
     },
     noResults: { big: (query) => `No GIFs for “${query}”`, body: "Try fewer or different words." },
     wait: (seconds) => seconds >= 90 ? `${Math.ceil(seconds / 60)} min` : `${Math.max(1, Math.ceil(seconds))} s`,
-    stage: { remove: "Remove GIF", thumb: (alt) => `GIF: ${alt || "no alt text"}. Backspace removes it.`, alt: "Alt text", required: "required", placeholder: "Describe the GIF for agents", help: (name) => `From ${name}'s title. Agents read this instead of the GIF.`, missing: "Add alt text to send. Agents only see this text." }
+    stage: { remove: "Remove GIF", thumb: (alt) => `GIF: ${alt}. Backspace removes it.`, group: (alt) => `GIF to send: ${alt}`, more: "More for this GIF", edit: "Edit description", description: "Description", descTitle: "Description: agents read it instead of the GIF", save: "save", cancel: "cancel", fallback: "GIF" }
   };
   var EMOJI_COPY = {
     dialog: "All emoji",
@@ -2201,7 +2201,8 @@
     key: [["circle", { cx: "7.5", cy: "15.5", r: "4" }], ["path", { d: "m10.4 12.6 8.6-8.6M16 7l2.5 2.5M19 4l2 2" }]],
     clock: [["circle", { cx: "12", cy: "12", r: "9" }], ["path", { d: "M12 7v5l3 2" }]],
     cloudOff: [["path", { d: "m3 3 18 18M8.5 6.2A6 6 0 0 1 17.7 10H18a4 4 0 0 1 2.3 7.3M17 19H7a5 5 0 0 1-2.6-9.3" }]],
-    shield: [["path", { d: "M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z" }], ["path", { d: "m9 12 2 2 4-4" }]]
+    shield: [["path", { d: "M12 3 5 6v5c0 4.4 3 8.3 7 10 4-1.7 7-5.6 7-10V6z" }], ["path", { d: "m9 12 2 2 4-4" }]],
+    more: [["circle", { cx: "6", cy: "12", r: "1.6" }], ["circle", { cx: "12", cy: "12", r: "1.6" }], ["circle", { cx: "18", cy: "12", r: "1.6" }]]
   };
   function gifIcon(name) {
     const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg");
@@ -2521,7 +2522,7 @@
     function pick(index) {
       const c = candidates[index];
       if (!c) return;
-      const chosen = { provider, id: String(c.id), url: c.url, title: c.title || "", alt: c.title || "", previewData: gifStill(c.previewData), width: c.width, height: c.height };
+      const chosen = { provider, id: String(c.id), url: c.url, title: c.title || "", alt: c.title || last || GIF_COPY.stage.fallback, previewData: gifStill(c.previewData), width: c.width, height: c.height };
       Promise.resolve().then(() => act("gifPicked", { provider: chosen.provider, id: chosen.id })).catch(() => {
       });
       close("pick");
@@ -2621,50 +2622,116 @@
   }
   function mountGifStage(el, { pick, onRemove = () => {
   }, onChange = () => {
-  }, onEnter = () => {
+  }, onDone = () => {
   }, styles = true }) {
     const doc = el.ownerDocument || document;
     if (styles) linkChatStyles(doc);
-    const n = ++gifIds, altId = `cs-gif-alt-${n}`, helpId = `cs-gif-alt-help-${n}`;
+    const n = ++gifIds, menuId = `cs-gif-menu-${n}`;
     const words = GIF_PROVIDER_COPY[pick.provider] || GIF_PROVIDER_COPY.giphy, still = gifStill(pick.previewData);
-    const alt = h("input", { id: altId, class: "gs-in", type: "text", autocomplete: "off", placeholder: GIF_COPY.stage.placeholder, "aria-describedby": helpId, "aria-required": "true" });
-    alt.value = pick.alt || "";
-    const help = h("div", { id: helpId, class: "gs-help" });
+    const fallback = String(pick.alt || "").trim() || GIF_COPY.stage.fallback;
+    let alt = fallback, gone = false, field = null;
+    const desc = h("span", { class: "gs-desc", title: GIF_COPY.stage.descTitle });
+    const attr = h("span", { class: "gs-attr", text: words.poweredBy });
+    const keys = h("span", { class: "gs-keys" }, h("kbd", { text: "↵" }), ` ${GIF_COPY.stage.save} · `, h("kbd", { text: "Esc" }), ` ${GIF_COPY.stage.cancel}`);
     const removeButton = h("button", { type: "button", class: "gs-x", "aria-label": GIF_COPY.stage.remove }, gifIcon("x"));
     const thumb = h("div", { class: "gs-thumb", tabindex: "0", role: "img" }, still ? h("img", { alt: "", src: still, draggable: "false" }) : gifIcon("imageOff"), removeButton);
-    const root = h(
-      "div",
-      { class: "cs-gif gs" },
-      h("div", { class: "gs-media" }, thumb, h("span", { class: "gs-attr", text: words.poweredBy })),
-      h("div", { class: "gs-f" }, h("label", { for: altId }, GIF_COPY.stage.alt, " ", h("span", { class: "gs-req", text: GIF_COPY.stage.required })), alt, help)
-    );
-    let gone = false;
-    const valid = () => Boolean(alt.value.trim());
+    const meta = h("div", { class: "gs-meta" }, desc, attr);
+    const more = h("button", { type: "button", class: "gs-more", "aria-label": GIF_COPY.stage.more, "aria-haspopup": "menu", "aria-expanded": "false", "aria-controls": menuId }, gifIcon("more"));
+    const items = [
+      h("button", { type: "button", role: "menuitem", tabindex: "-1", text: GIF_COPY.stage.edit, onclick: () => {
+        closeMenu(false);
+        edit();
+      } }),
+      h("button", { type: "button", role: "menuitem", tabindex: "-1", class: "danger", text: GIF_COPY.stage.remove, onclick: () => {
+        closeMenu(false);
+        remove();
+      } })
+    ];
+    const menu = h("div", { id: menuId, class: "gs-menu", role: "menu", "aria-label": GIF_COPY.stage.more, hidden: true }, ...items);
+    const root = h("div", { class: "cs-gif gs", role: "group" }, thumb, meta, more, menu);
     function paint() {
-      const ok = valid();
-      thumb.setAttribute("aria-label", GIF_COPY.stage.thumb(alt.value.trim()));
-      alt.classList.toggle("err", !ok);
-      if (ok) alt.removeAttribute("aria-invalid");
-      else alt.setAttribute("aria-invalid", "true");
-      help.classList.toggle("err", !ok);
-      help.replaceChildren(...ok ? [h("span", { text: GIF_COPY.stage.help(words.name) })] : [gifIcon("alert"), h("span", { text: GIF_COPY.stage.missing })]);
+      desc.textContent = alt;
+      root.setAttribute("aria-label", GIF_COPY.stage.group(alt));
+      thumb.setAttribute("aria-label", GIF_COPY.stage.thumb(alt));
+    }
+    const outside = (event) => {
+      if (!menu.contains(event.target) && !more.contains(event.target)) closeMenu(false);
+    };
+    function openMenu() {
+      menu.hidden = false;
+      more.setAttribute("aria-expanded", "true");
+      doc.addEventListener("pointerdown", outside, true);
+      items[0].focus();
+    }
+    function closeMenu(focus) {
+      if (menu.hidden) return;
+      menu.hidden = true;
+      more.setAttribute("aria-expanded", "false");
+      doc.removeEventListener("pointerdown", outside, true);
+      if (focus) more.focus();
+    }
+    menu.addEventListener("keydown", (event) => {
+      const at = items.indexOf(event.target);
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        event.stopPropagation();
+        items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+      } else if (event.key === "Home" || event.key === "End") {
+        event.preventDefault();
+        event.stopPropagation();
+        items[event.key === "Home" ? 0 : items.length - 1].focus();
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeMenu(true);
+      } else if (event.key === "Tab") closeMenu(false);
+    });
+    more.addEventListener("click", () => {
+      if (menu.hidden) openMenu();
+      else closeMenu(true);
+    });
+    function edit() {
+      if (field || gone) return;
+      field = h("input", { class: "gs-in", type: "text", autocomplete: "off", "aria-label": GIF_COPY.stage.description });
+      field.value = alt;
+      meta.replaceChildren(field, h("span", { class: "gs-under" }, attr, keys));
+      more.hidden = true;
+      field.addEventListener("keydown", (event) => {
+        if (imeKey(event)) return;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          event.stopPropagation();
+          end(true);
+        } else if (event.key === "Escape") {
+          event.preventDefault();
+          event.stopPropagation();
+          end(false);
+        }
+      });
+      field.addEventListener("blur", () => end(true, false));
+      field.focus();
+      field.select();
+    }
+    function end(save, done = true) {
+      if (!field) return;
+      const typed = field.value.trim(), next = save ? typed || fallback : alt;
+      field = null;
+      meta.replaceChildren(desc, attr);
+      more.hidden = false;
+      if (next !== alt) {
+        alt = next;
+        paint();
+        onChange(alt);
+      }
+      if (done) onDone();
     }
     function remove() {
       if (gone) return;
       gone = true;
+      closeMenu(false);
       root.remove();
       onRemove();
     }
-    alt.addEventListener("input", () => {
-      paint();
-      onChange(valid());
-    });
-    alt.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !imeKey(event)) {
-        event.preventDefault();
-        onEnter();
-      }
-    });
     thumb.addEventListener("keydown", (event) => {
       if ((event.key === "Backspace" || event.key === "Delete") && event.target === thumb) {
         event.preventDefault();
@@ -2676,20 +2743,17 @@
     el.prepend(root);
     return {
       root,
-      alt: () => alt.value.trim(),
-      valid,
-      // The alt field with its text selected, so typing replaces the title.
-      focusAlt() {
-        alt.focus();
-        alt.select();
-      },
-      // The send's media: the animated rendition, its alt text and where it came from.
-      media: () => ({ url: pick.url, alt: alt.value.trim(), provider: pick.provider, providerId: pick.id }),
+      alt: () => alt,
+      // Edit the description, as ⋯ › Edit description does.
+      edit,
+      // The send's media: the animated rendition, its description and where it came from.
+      media: () => ({ url: pick.url, alt, provider: pick.provider, providerId: pick.id }),
       remove,
       // Gone without onRemove: the page cleared it after a send.
       clear() {
         if (gone) return;
         gone = true;
+        closeMenu(false);
         root.remove();
       }
     };
