@@ -743,15 +743,15 @@ impl Locked<'_> {
         State::reassign_item(&mut self.state, host, key, to)
     }
 
-    /// Drops an empty satellite and, in the same transaction, its saved entry
-    /// (`persist::drop_entry`): a key only that entry holds stays, for boot to return. A failed
-    /// write is logged; the window goes anyway.
     /// Tells every window that the window list changed, if a window was removed since they
     /// were last told. A removal followed by no slice calls it.
     pub fn tell_list(&mut self, host: &impl WindowHost) {
         State::tell_list(&mut self.state, host);
     }
 
+    /// Drops an empty satellite and, in the same transaction, its saved entry
+    /// (`persist::drop_entry`): a key only that entry holds stays, for boot to return. A failed
+    /// write is logged; the window goes anyway.
     pub fn remove_empty_satellite(&mut self, label: &str) -> Result<(), String> {
         State::remove_satellite(&mut self.state, label)?;
         if let Err(e) = super::persist::drop_entry(self, label) {
