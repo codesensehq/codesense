@@ -35,3 +35,35 @@ export function isDocPath(path: string): boolean {
   // eslint-disable-next-line no-restricted-syntax
   return !path.split("/").some((segment) => segment === "" || segment === "." || segment === "..");
 }
+
+/** A generic workspace's directory: absolute (`/…` or a drive letter), local (no leading `//`,
+ *  `/\`, `\\` or `\/`), at most 4096 characters, no control character, no `.` or `..` segment. */
+export function isGenericDir(dir: string): boolean {
+  if (!(dir.startsWith("/") || /^[A-Za-z]:[/\\]/.test(dir))) return false;
+  if (["//", "/\\", "\\\\", "\\/"].some((unc) => dir.startsWith(unc))) return false;
+  // eslint-disable-next-line no-control-regex
+  if (dir.length > 4096 || /[\u0000-\u001f\u007f-\u009f]/.test(dir)) return false;
+  // eslint-disable-next-line no-restricted-syntax
+  return !dir.split(/[/\\]/).some((segment) => segment === "." || segment === "..");
+}
+
+/** A named workspace's slug. */
+const ROOM_SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+/** A workspace's chat room: `story:<story id>`, `remote:<workspace id>`, `ws:<named workspace
+ *  slug>` or `generic:<absolute directory>`. */
+export function isRoomId(room: string): boolean {
+  const colon = room.indexOf(":");
+  const rest = room.slice(colon + 1);
+  switch (room.slice(0, colon + 1)) {
+    case "story:":
+    case "remote:":
+      return isLocalId(rest);
+    case "ws:":
+      return ROOM_SLUG.test(rest);
+    case "generic:":
+      return isGenericDir(rest);
+    default:
+      return false;
+  }
+}

@@ -49,6 +49,7 @@ import {
   Plus,
   StickyNote,
   TerminalSquare,
+  Users,
   X,
 } from "lucide-react";
 
@@ -162,6 +163,7 @@ export const KIND_ICONS: Record<TileKind, typeof FileText> = {
   inbox: Inbox,
   agent: Bot,
   shell: TerminalSquare,
+  party: Users,
 };
 
 const ICON_SIZE = 12;

@@ -30,8 +30,11 @@
 //!     valid in any layer;
 //!   - `dashboard:<scope>:<org>[:<team>]/<pane id>`: a `built-in` or `team` dashboard is
 //!     portable; a `private` one names the person's own pane and stays in the private layer;
-//!   - `diff:<context|source>:<worktree id>` (a worktree's diff) and `notes:<note id>` (a
-//!     scratch note): machine-local, valid only in the private layer.
+//!   - `diff:<context|source>:<worktree id>` (a worktree's diff), `notes:<note id>` (a
+//!     scratch note) and `party:<room>` (a workspace's chat room: `story:<story id>`,
+//!     `remote:<workspace id>`, `ws:<named workspace slug>` or `generic:<absolute directory>`):
+//!     machine-local, valid only in the private layer. The room is the rest after `party:`,
+//!     verbatim.
 //!
 //!   A story, worktree or note id keeps the local id's charset and length bound; an org is
 //!   `<owner>/<name>` or `<name>`, each part a local id; a pane id is `[a-z0-9][a-z0-9-]*`.
@@ -58,6 +61,9 @@ const INBOX_PREFIX: &str = "inbox:";
 const DASHBOARD_PREFIX: &str = "dashboard:";
 const DIFF_PREFIX: &str = "diff:";
 const NOTES_PREFIX: &str = "notes:";
+const PARTY_PREFIX: &str = "party:";
+const REMOTE_PREFIX: &str = "remote:";
+const NAMED_PREFIX: &str = "ws:";
 const GENERIC_PATH_MAX: usize = 4096;
 const LOCAL_ID_MAX: usize = 128;
 const SEGMENT_MAX: usize = 64;
@@ -103,7 +109,7 @@ pub fn leaf_ref_problem(leaf: &str, layer: Layer) -> Option<String> {
         return machine_local(leaf, layer);
     }
     Some(format!(
-        "{leaf:?}: not a tile ref (agent:, doc:, story-page:, inbox:, dashboard:, diff:, notes:, \
+        "{leaf:?}: not a tile ref (agent:, doc:, story-page:, inbox:, dashboard:, diff:, notes:, party:, \
          generic:, root:, story:, integration:, a workspace or a terminal tab id)"
     ))
 }
@@ -152,6 +158,13 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
             "a notes ref is notes:<note id>",
         );
     }
+    if let Some(room) = leaf.strip_prefix(PARTY_PREFIX) {
+        return check(
+            is_room_id(room),
+            Reach::Private,
+            "a party ref is party:<story:id|remote:id|ws:slug|generic:absolute directory>",
+        );
+    }
     if let Some(rest) = leaf.strip_prefix(DASHBOARD_PREFIX) {
         return Some(dashboard_reach(rest).ok_or(
             "a dashboard ref is dashboard:<built-in|private>:<org>/<pane id> or \
@@ -159,6 +172,32 @@ fn content_tab_problem(leaf: &str) -> Option<Result<Reach, &'static str>> {
         ));
     }
     None
+}
+
+/// A workspace's chat room id: `story:<story id>`, `remote:<workspace id>`, `ws:<slug>` (a named
+/// workspace, `[a-z0-9][a-z0-9-]{0,63}`) or `generic:<absolute directory>`.
+fn is_room_id(room: &str) -> bool {
+    if let Some(slug) = room.strip_prefix(NAMED_PREFIX) {
+        return is_room_slug(slug);
+    }
+    if let Some(id) = room.strip_prefix(STORY_PREFIX) {
+        return is_local_id(id);
+    }
+    if let Some(id) = room.strip_prefix(REMOTE_PREFIX) {
+        return is_local_id(id);
+    }
+    room.strip_prefix(GENERIC_PREFIX)
+        .is_some_and(|dir| generic_dir_problem(dir).is_none())
+}
+
+/// A named workspace's slug: `[a-z0-9][a-z0-9-]{0,63}`.
+fn is_room_slug(slug: &str) -> bool {
+    let bytes = slug.as_bytes();
+    (1..=SEGMENT_MAX).contains(&bytes.len())
+        && bytes[0].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
 }
 
 /// Where a `dashboard:` ref's rest may be stored, or `None` when it is not valid. An org may
@@ -185,8 +224,8 @@ fn private_only(leaf: &str, layer: Layer) -> Option<String> {
     match layer {
         Layer::Private => None,
         Layer::Shared => Some(format!(
-            "{leaf:?}: a diff, notes or private dashboard ref is this machine's or this person's \
-             own and stays in the private layer"
+            "{leaf:?}: a diff, notes, party or private dashboard ref is this machine's or this \
+             person's own and stays in the private layer"
         )),
     }
 }
@@ -398,6 +437,10 @@ mod tests {
             "integration:demo:acme/app",
             "diff:context:ctx-demo",
             "notes:scratch",
+            "party:story:DEMO-63",
+            "party:remote:ws-1a2b",
+            "party:ws:bug-hunt",
+            "party:generic:/home/me/code",
             "dashboard:private:acme/board",
         ] {
             assert_eq!(leaf_ref_problem(leaf, Layer::Private), None);

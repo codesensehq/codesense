@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MIT
 /**
  * The bodies of the tab kinds a tile renders by key: a dashboard, a story page, a diff, Notes, the
- * Inbox and an agent. A file's body and a shell's are not here: an HTML file is the host's own doc
+ * Inbox, an agent and a workspace's Party room. A file's body and a shell's are not here: an HTML file is the host's own doc
  * body, other files come later, and a shell is the host's own terminal body.
  */
 import type { ReactNode } from "react";
 
+import { PartyTileBody } from "@/features/inbox/components/party-tile-body";
 import { AgentProblemGate } from "@/features/viewer/components/agent-problem-gate";
 import { DiffTileBody } from "@/features/viewer/components/diff-tile-body";
 import { StoryTileBody } from "@/features/viewer/components/story-tile-body";
@@ -54,4 +55,6 @@ export const tileBodyKinds: readonly TileBodyKind[] = [
   { kind: "inbox", matches: ofKind("inbox"), Body: InboxTileBody, skeleton: skeleton("inbox") },
   // An agent's chat over its parked terminal, or a headless agent's run output.
   { kind: "agent", matches: ofKind("agent"), Body: AgentProblemGate, skeleton: skeleton("agent") },
+  // A workspace's chat room, its Party.
+  { kind: "party", matches: ofKind("party"), Body: PartyTileBody, skeleton: skeleton("party") },
 ];
