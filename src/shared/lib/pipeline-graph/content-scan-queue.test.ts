@@ -222,6 +222,55 @@ describe("stalls and deadlines", () => {
     await Promise.all([a, b]);
   });
 
+  it("starts a queued stream waiter's stall clock, and calls its onStart, only when its job starts", async () => {
+    vi.useFakeTimers();
+    const queue = createContentScanQueue();
+    const owner = nextOwner();
+    const running = nativeRead();
+    const runningStart = vi.fn();
+    void queue.request(owner, "first", running.read, {
+      onPartial: () => {},
+      onStart: runningStart,
+    });
+    expect(runningStart).toHaveBeenCalledTimes(1);
+    await flush();
+    const followUp = nativeRead();
+    const onStall = vi.fn();
+    const onStart = vi.fn();
+    const queued = queue.request(owner, "second", followUp.read, {
+      onPartial: () => {},
+      onStall,
+      onStart,
+    });
+    vi.advanceTimersByTime(SCAN_STALL_MS * 2);
+    expect(onStall).not.toHaveBeenCalled();
+    expect(onStart).not.toHaveBeenCalled();
+    running.finish(tree);
+    await flush();
+    expect(onStart).toHaveBeenCalledTimes(1);
+    vi.advanceTimersByTime(SCAN_STALL_MS - 1);
+    expect(onStall).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(1);
+    expect(onStall).toHaveBeenCalledWith(true);
+    followUp.finish(tree);
+    await expect(queued).resolves.toBe(tree);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("calls a joiner's onStart at once when it joins the running job", async () => {
+    const queue = createContentScanQueue();
+    const owner = nextOwner();
+    const running = nativeRead();
+    void queue.request(owner, "first", running.read, { onPartial: () => {} });
+    await flush();
+    const onStart = vi.fn();
+    void queue.request(owner, "first", running.read, { onPartial: () => {}, onStart });
+    expect(onStart).toHaveBeenCalledTimes(1);
+    running.finish(tree);
+    await flush();
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
   it("never rejects or frees the slot on a stall: the final tree still resolves the waiter", async () => {
     vi.useFakeTimers();
     const queue = createContentScanQueue();

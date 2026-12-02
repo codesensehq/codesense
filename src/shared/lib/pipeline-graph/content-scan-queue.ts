@@ -32,6 +32,7 @@ interface Waiter {
   reject: (error: Error) => void;
   onPartial?: (tree: unknown) => void;
   onStall?: (stalled: boolean) => void;
+  onStart?: () => void;
   stalled: boolean;
   timer?: ReturnType<typeof setTimeout>;
   detach?: () => void;
@@ -46,8 +47,13 @@ interface Slot {
 export interface ContentScanOptions<T> {
   /** Given, the waiter streams: it gets each partial and has no deadline, only a stall. */
   onPartial?: (tree: T) => void;
-  /** `true` after `SCAN_STALL_MS` with no activity on the scan, `false` on the next. */
+  /**
+   * `true` after `SCAN_STALL_MS` with no activity on the scan, `false` on the next. A queued
+   * follow-up's clock starts with its job: until then the running job's waiters count.
+   */
   onStall?: (stalled: boolean) => void;
+  /** The waiter's job is running: at once on joining the running job, else when it starts. */
+  onStart?: () => void;
   /** A deadline waiter's time; it rejects then and the read runs on. */
   timeoutMs?: number;
   /** Aborting detaches the waiter: it rejects with `ContentScanDetached`. */
@@ -83,17 +89,16 @@ export function createContentScanQueue() {
       waiter.onStall?.(true);
     }, SCAN_STALL_MS);
   };
-  // Job start, a partial or a job end: every stream waiter in the slot counts again from now.
+  // Job start or a partial: every stream waiter on the running job counts again from now.
   const activity = (slot: Slot) => {
-    for (const job of [slot.running, slot.next])
-      for (const waiter of job?.waiters ?? [])
-        if (waiter.onPartial) {
-          if (waiter.stalled) {
-            waiter.stalled = false;
-            waiter.onStall?.(false);
-          }
-          stall(waiter);
+    for (const waiter of slot.running?.waiters ?? [])
+      if (waiter.onPartial) {
+        if (waiter.stalled) {
+          waiter.stalled = false;
+          waiter.onStall?.(false);
         }
+        stall(waiter);
+      }
   };
   const release = (waiter: Waiter) => {
     clearTimeout(waiter.timer);
@@ -107,6 +112,7 @@ export function createContentScanQueue() {
   };
   const start = (owner: string, slot: Slot, job: Job) => {
     slot.running = job;
+    for (const waiter of [...job.waiters]) waiter.onStart?.();
     activity(slot);
     const settle = (finish: (waiter: Waiter) => void) => {
       job.settled = true;
@@ -151,6 +157,7 @@ export function createContentScanQueue() {
       {
         onPartial,
         onStall,
+        onStart,
         timeoutMs = CONTENT_SCAN_TIMEOUT_MS,
         signal,
       }: ContentScanOptions<T> = {},
@@ -179,12 +186,16 @@ export function createContentScanQueue() {
           reject,
           onPartial: onPartial as Waiter["onPartial"],
           onStall,
+          onStart,
           stalled: false,
         };
         joined.waiters.add(waiter);
         if (onPartial) {
-          stall(waiter);
-          if (joined.latest !== undefined) onPartial(joined.latest as T);
+          // A queued waiter's clock starts with its job (`start`).
+          if (slot.running === joined) {
+            stall(waiter);
+            if (joined.latest !== undefined) onPartial(joined.latest as T);
+          }
         } else
           waiter.timer = setTimeout(
             () => {
@@ -202,6 +213,7 @@ export function createContentScanQueue() {
           waiter.detach = () => signal.removeEventListener("abort", abort);
         }
         if (!slot.running) start(owner, slot, joined);
+        else if (slot.running === joined) onStart?.();
       });
     },
   };
