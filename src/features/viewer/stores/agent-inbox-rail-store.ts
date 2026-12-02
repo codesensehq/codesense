@@ -8,6 +8,7 @@ import { isRegisteredAgentRuntime } from "@/shared/lib/agent-runtimes";
 import type { AgentRuntime } from "@/tauri/commands";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { sessionTarget } from "@/shared/lib/terminal-layout-projection";
+import { queryShown } from "@/shared/lib/warm-scopes";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
@@ -313,14 +314,15 @@ export function useChatCovers(sessionId: string): boolean {
 
 const CHAT_PANE = "[data-focus-pane], [data-pane-id], [data-pane-active]";
 
-/** The pane (caption and body) of the tab whose chat is mounted for `sessionId`. */
+/** The pane (caption and body) of the tab whose chat is mounted for `sessionId`; before its
+ *  agent is Ready no chat is mounted, and the tab's shown split stands in. */
 function paneOfChat(sessionId: string): Element | null {
   if (typeof document === "undefined") return null;
-  return (
-    document
-      .querySelector(`[data-testid="chat-overlay"][data-session-id="${CSS.escape(sessionId)}"]`)
-      ?.closest(CHAT_PANE) ?? null
-  );
+  const id = CSS.escape(sessionId);
+  const chat = document.querySelector(`[data-testid="chat-overlay"][data-session-id="${id}"]`);
+  if (chat) return chat.closest(CHAT_PANE);
+  const split = queryShown(`.ibx-split[data-session-id="${id}"]`);
+  return split?.closest(CHAT_PANE) ?? split;
 }
 
 /**

@@ -75,6 +75,7 @@ export function ChatCliSwitch({
   iconOnly = false,
   disabledReason = null,
 }: ChatCliSwitchProps) {
+  const pendingId = `chat-cli-switch-${tabId}-pending`;
   const refs = useRef<Partial<Record<ChatCliMode, HTMLButtonElement | null>>>({});
   // An arrow key moves the selection and keeps focus on the switch, on the segment that is now
   // selected once the new mode has rendered.
@@ -127,29 +128,36 @@ export function ChatCliSwitch({
       ? `CLI, ${held} new ${held === 1 ? "line" : "lines"}`
       : "CLI";
   const keys = shortcut ? ` (${shortcut})` : "";
+  const pendingWords = `Chat covers this tab when ${pendingCover} is Ready.`;
+  // Choosing the CLI it shows is how the person keeps the chat from covering it.
+  const stayWords = `Stay on the CLI: the chat won't cover it when ${pendingCover} is Ready.`;
   const titled = (name: string) => (shortcut ? `${name}, ${shortcut}` : name);
   const chatTipBase = iconOnly
     ? pending
-      ? `${titled("Chat")}. Chat covers this tab when ${pendingCover} is Ready.`
+      ? `${titled("Chat")}. ${pendingWords}`
       : titled("Chat")
     : mode === "chat"
       ? "Chat"
       : pending
-        ? `Chat covers this tab when ${pendingCover} is Ready.`
+        ? pendingWords
         : `Show chat${keys}`;
   const cliTipBase = iconOnly
     ? flagged
       ? `${titled("CLI")}. The CLI needs your input.`
       : held > 0
         ? `${titled("CLI")}. ${held} new ${held === 1 ? "line" : "lines"}.`
-        : titled("CLI")
+        : pending
+          ? `${titled("CLI")}. ${stayWords}`
+          : titled("CLI")
     : flagged
       ? `The CLI needs your input. Show CLI${keys}`
       : held > 0
         ? `Show CLI${keys}. ${held} new ${held === 1 ? "line" : "lines"}. Rendering is paused while the chat shows; nothing is lost.`
-        : mode === "cli"
-          ? "CLI"
-          : `Show CLI${keys}`;
+        : pending
+          ? stayWords
+          : mode === "cli"
+            ? "CLI"
+            : `Show CLI${keys}`;
   const reasoned = (tip: string) => (disabledReason ? `${tip}. ${disabledReason}` : tip);
   const chatTip = reasoned(partyWords ? `${chatTipBase}. ${partyWords}` : chatTipBase);
   const cliTip = reasoned(cliTipBase);
@@ -196,7 +204,7 @@ export function ChatCliSwitch({
           disabled={!!disabledReason}
           data-testid={`chat-cli-switch-${tabId}-chat`}
           data-pending={pending ? "true" : undefined}
-          aria-description={pending ? chatTip : undefined}
+          aria-describedby={pending ? pendingId : undefined}
           className="ibx-sw-seg"
           onClick={() => choose("chat", "pointer")}
           onKeyDown={onArrow}
@@ -242,6 +250,11 @@ export function ChatCliSwitch({
           {hint && mode === "chat" && <kbd className="ibx-sw-kbd">{shortcut}</kbd>}
         </button>
       </InfoTip>
+      {pending && (
+        <span id={pendingId} className="sr-only">
+          {pendingWords}
+        </span>
+      )}
     </div>
   );
 }
