@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: MIT
 //! The hook token of each tab whose launch wrote one. A launch's own settings run its status
 //! and reply hooks with the token, so the agent-state routes take a post for that tab only from
 //! them: a process that knows just the tab's id can't hold, clear or replace its ask. The token

@@ -51,7 +51,7 @@ pub fn refuse_while_asking(
     origin: InputOrigin,
     bytes: &[u8],
 ) -> Result<(), String> {
-    let asking = state == Some(State::NeedsPermission);
+    let asking = state.is_some_and(crate::activity::asks);
     if asking && origin == InputOrigin::Agent && !PASS_WHILE_ASKING.contains(&bytes) {
         return Err(ask_open_error());
     }
