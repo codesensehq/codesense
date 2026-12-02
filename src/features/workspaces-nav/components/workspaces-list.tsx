@@ -33,6 +33,7 @@ import { cn } from "@/lib/utils";
 import { StatusMark } from "@/shared/components/status-mark";
 import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
+import { withErrorToast } from "@/shared/lib/with-error-toast";
 import {
   closeNamedWorkspace,
   createNamedWorkspace,
@@ -224,10 +225,15 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
         onConfirm={() => {
           const row = deleting;
           if (!row) return;
-          // An open one closes first; its agents keep running.
-          if (row.open) closeNamedWorkspace(row.id, { interactive: false });
-          deleteNamedWorkspace(row.id);
           setDeleting(null);
+          // An open one closes first; its agents keep running.
+          withErrorToast(
+            (row.open
+              ? closeNamedWorkspace(row.id, { interactive: false })
+              : Promise.resolve()
+            ).then(() => deleteNamedWorkspace(row.id)),
+            "Couldn't delete the workspace: ",
+          );
         }}
         testId="workspace-delete-confirm"
       />
@@ -399,7 +405,8 @@ const WorkspaceRow = memo(function WorkspaceRow({
             name={row.name}
             onDone={(next) => {
               setRenaming(false);
-              if (next && next !== row.name) renameNamedWorkspace(row.id, next);
+              if (next && next !== row.name)
+                withErrorToast(renameNamedWorkspace(row.id, next), "Couldn't rename: ");
             }}
           />
         ) : (
@@ -426,7 +433,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
               <button
                 type="button"
                 className="hidden rounded px-1 text-amber-600 hover:bg-accent/40 group-hover/ws:inline dark:text-amber-400"
-                onClick={() => saveNamedWorkspace(row.id)}
+                onClick={() => save(row.id)}
               >
                 Save
               </button>
@@ -454,9 +461,13 @@ const WorkspaceRow = memo(function WorkspaceRow({
   );
 });
 
+const save = (id: string) => withErrorToast(saveNamedWorkspace(id), "Couldn't save: ");
+
 function MadeBy({ session }: { session: string }) {
   const face = useTabFace(session);
-  return <span className="text-muted-foreground">by {face?.names.primary ?? "an agent"}</span>;
+  return (
+    <span className="text-muted-foreground italic">by {face?.names.primary ?? "an agent"}</span>
+  );
 }
 
 function RenameInput({ name, onDone }: { name: string; onDone: (name: string | null) => void }) {
@@ -508,14 +519,12 @@ function RowMenu({
         {!row.open && (
           <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>Open below</DropdownMenuItem>
         )}
-        {unsaved && (
-          <DropdownMenuItem onSelect={() => saveNamedWorkspace(row.id)}>Save</DropdownMenuItem>
-        )}
+        {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save</DropdownMenuItem>}
         {row.open && !unsaved && (
           <DropdownMenuItem
             onSelect={() =>
               row.named
-                ? closeNamedWorkspace(row.id, { interactive: true })
+                ? void closeNamedWorkspace(row.id, { interactive: true })
                 : workspace && void closeChip(teamKey, workspace)
             }
           >
@@ -536,7 +545,7 @@ function RowMenu({
             {unsaved ? (
               <DropdownMenuItem
                 variant="destructive"
-                onSelect={() => closeNamedWorkspace(row.id, { interactive: true })}
+                onSelect={() => void closeNamedWorkspace(row.id, { interactive: true })}
               >
                 Discard…
                 <span className="ml-auto text-xs">asks first</span>

@@ -143,5 +143,9 @@
   {
     "file": "src/features/viewer/components/open-work-strip.tsx",
     "what": "closes an open-work strip chip's tiles, keeping its agents running"
+  },
+  {
+    "file": "src/features/workspaces-nav/lib/left-nav-view.ts",
+    "what": "shows the left nav's Agents / Context / Workspaces switch only with tiles on"
   }
 ]

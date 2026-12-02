@@ -21,7 +21,7 @@ import { AppButton as Button } from "@/shared/components/app-button";
 import type { AgentRow } from "@/tauri/commands";
 
 /** The live session to show for a definition's click: its first instance (needs you first). */
-export function liveSessionOf(instances: readonly RunningInstance[]) {
+function liveSessionOf(instances: readonly RunningInstance[]) {
   const sessions = useAgentListProjectionStore.getState().sessions ?? [];
   for (const instance of instances) {
     const row = sessions.find((s) => s.handle === instance.handle && s.alive);

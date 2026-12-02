@@ -41,7 +41,7 @@ export interface GroupInput {
   workspaceIds: readonly string[];
 }
 
-export interface WorkspaceListGroup {
+interface WorkspaceListGroup {
   id: string;
   name: string;
   /** Its place among the team's groups, for its ⌃⌘ key. */
