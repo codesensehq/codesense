@@ -50,5 +50,13 @@
   "noCallerTab": {
     "text": "Only an agent running in a CodeSense tab can read or answer a permission ask. Start it from CodeSense.",
     "fix": null
+  },
+  "notAgentLaunch": {
+    "text": "That session is a person's own CLI, not an agent CodeSense launched, so only a person can answer its permission ask.",
+    "fix": null
+  },
+  "sessionHeld": {
+    "text": "The asking session takes no input from agents now, so nothing was typed. Don't retry; a person answers it on the card or in the CLI.",
+    "fix": null
   }
 }

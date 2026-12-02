@@ -246,7 +246,7 @@ pub(crate) struct LegacyAgentExit {
     pub abnormal: bool,
     pub known: bool,
 }
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionTurnState {
     last: std::sync::Mutex<std::collections::HashMap<String, TurnObservation>>,
     exit_sequence: std::sync::atomic::AtomicU64,
@@ -254,6 +254,22 @@ pub struct SessionTurnState {
     /// logged or published.
     asks: std::sync::Mutex<std::collections::HashMap<String, AskSlot>>,
     ask_sequence: std::sync::atomic::AtomicU64,
+    /// A nonce of this app run in every ask id, so an id read before a restart, while the
+    /// asker's PTY lived on, names no ask after it.
+    ask_run: String,
+}
+
+impl Default for SessionTurnState {
+    fn default() -> Self {
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        SessionTurnState {
+            last: Default::default(),
+            exit_sequence: Default::default(),
+            asks: Default::default(),
+            ask_sequence: Default::default(),
+            ask_run: run[..16].to_owned(),
+        }
+    }
 }
 
 /// The permission ask a session holds open, with the id Rust gave it.
@@ -573,7 +589,7 @@ impl SessionTurnState {
 
     fn next_ask_id(&self) -> String {
         let n = self.ask_sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
-        format!("ask-{n}")
+        format!("ask-{}-{n}", self.ask_run)
     }
 
     /// Fold the admitted Claude hook `event` into the session's held ask by its card's rule:

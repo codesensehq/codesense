@@ -162,11 +162,15 @@ pub enum RefusalReason {
     OtherTeam,
     /// The caller runs in no tab CodeSense launched or registered.
     NoCallerTab,
+    /// The asker isn't an agent launch: a person's own CLI in a tab they opened.
+    NotAgentLaunch,
+    /// The asking session takes no automatic input now: it is held, or over its spend cap.
+    SessionHeld,
 }
 
 impl RefusalReason {
     /// Every reason, in the table's order.
-    pub const ALL: [RefusalReason; 13] = [
+    pub const ALL: [RefusalReason; 15] = [
         RefusalReason::NoSuchWindow,
         RefusalReason::WindowsUnavailable,
         RefusalReason::FlagOff,
@@ -180,6 +184,8 @@ impl RefusalReason {
         RefusalReason::OwnLaunchChain,
         RefusalReason::OtherTeam,
         RefusalReason::NoCallerTab,
+        RefusalReason::NotAgentLaunch,
+        RefusalReason::SessionHeld,
     ];
 
     /// The reason's key in the refusals table.
@@ -198,6 +204,8 @@ impl RefusalReason {
             RefusalReason::OwnLaunchChain => "ownLaunchChain",
             RefusalReason::OtherTeam => "otherTeam",
             RefusalReason::NoCallerTab => "noCallerTab",
+            RefusalReason::NotAgentLaunch => "notAgentLaunch",
+            RefusalReason::SessionHeld => "sessionHeld",
         }
     }
 

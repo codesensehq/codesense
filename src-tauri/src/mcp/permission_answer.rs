@@ -5,7 +5,8 @@
 //!
 //! Who may answer: an agent in a tab CodeSense launched or registered, of the asker's team, that
 //! is neither the asker nor in its launch chain, nor has the asker in its own chain. A chain that
-//! can't be followed refuses. Both sessions are on this Mac. Each check refuses with a typed
+//! can't be followed refuses. Both sessions are on this Mac, and the asker is an agent launch, not
+//! a person's own CLI in a tab they opened. Each check refuses with a typed
 //! [`RefusalReason`] in the tile verbs' [`Reply`] envelope, and nothing is written.
 //!
 //! The ask, its preview and the answer record stay in memory; nothing here is logged or published
@@ -58,6 +59,15 @@ pub(crate) enum AnswerError {
     Write(String),
 }
 
+/// Why an answer's keystroke wasn't written.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum WriteError {
+    /// The asking session takes no automatic input now: it is held, or over its spend cap.
+    Refused(String),
+    /// The write failed.
+    Failed(String),
+}
+
 fn refused(reason: RefusalReason) -> Reply {
     Reply::refused(reason, None)
 }
@@ -95,6 +105,9 @@ fn asker_session(
     // Sessions, not handles, are compared: a handle may be reused or bound twice.
     if caller_handle == handle || asker == caller_session {
         return Err(refused(RefusalReason::OwnLaunchChain));
+    }
+    if !launch.is_agent_launch(handle) {
+        return Err(refused(RefusalReason::NotAgentLaunch));
     }
     let chain = |of: &str| {
         launch.launch_chain(of).map_err(|hop| {
@@ -237,7 +250,7 @@ fn ask_json(held: &HeldAsk) -> Value {
 /// `permission_answer`: answer `handle`'s held ask `ask_id` with `choice`, writing its keys once
 /// through `write(session, keys)`. The ask is marked as being answered before the write, so a
 /// second answer refuses; the answer replaces it once the write lands, unless a person typed
-/// meanwhile, and a failed write opens it to an answer again.
+/// meanwhile, and a refused or failed write opens it to an answer again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer<W, F>(
     tiles: bool,
@@ -251,7 +264,7 @@ pub(crate) async fn answer<W, F>(
 ) -> Result<Answered, AnswerError>
 where
     W: FnOnce(String, &'static str) -> F,
-    F: Future<Output = Result<(), String>>,
+    F: Future<Output = Result<(), WriteError>>,
 {
     if !tiles {
         return Err(AnswerError::Refused(refused_with(
@@ -294,7 +307,13 @@ where
         .map_err(AnswerError::Refused)?;
     if let Err(error) = write(asker.clone(), keys).await {
         launch.turns().unanswer(&asker, &answer.ask_id);
-        return Err(AnswerError::Write(error));
+        return Err(match error {
+            WriteError::Refused(why) => AnswerError::Refused(refused_with(
+                RefusalReason::SessionHeld,
+                format!("{} {why}", RefusalReason::SessionHeld.refusal_text()),
+            )),
+            WriteError::Failed(error) => AnswerError::Write(error),
+        });
     }
     let kept = launch.turns().commit_answer(&asker, &answer.ask_id, rejects);
     Ok(Answered {

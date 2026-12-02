@@ -3837,6 +3837,15 @@ impl DashboardLaunchState {
             .is_some_and(LaunchEntry::names_an_agent)
     }
 
+    /// Whether `handle` is an agent launch: a named agent or a dashboard launch, or a tab
+    /// another session opened. A tab a person opened, with a CLI they started by hand, is not.
+    pub(crate) fn is_agent_launch(&self, handle: &str) -> bool {
+        self.lock()
+            .by_handle
+            .get(handle)
+            .is_some_and(|entry| entry.names_an_agent() || entry.meta.launched_by.is_some())
+    }
+
     /// SW-DX-17a: snapshot every live registry entry for `dashboard_list_sessions`.
     /// Clones the `(handle, sessionId, kind)` triples under the lock and returns
     /// immediately — liveness is probed by the caller AFTER the lock is dropped

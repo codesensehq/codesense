@@ -8020,7 +8020,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Read the permission ask another agent's session holds, as its permission card shows it, before answering it with permission_answer. Args: {handle} (the asking agent's handle from list_sessions; never a raw sessionId). Only an agent in a CodeSense tab on this Mac may read, and only an ask of an agent on this Mac, of its own team, that is neither itself nor in its own launch chain (it didn't launch you, directly or through others, and you didn't launch it); a chain that can't be followed is refused. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, tool, preview, choices:[{id, label, once}]}}`: `preview` is the card's bounded preview (a command, or a path and its diff lines); `once` is false for a choice that holds past this ask, which only a person may pick. Or `{status:\"refused\", reason, message}` with `reason` one of noOpenAsk (nothing held now; the message names who answered the last one), cliOnly (answer it in its CLI), remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}` for a handle with no live session."
+        description = "Read the permission ask another agent's session holds, as its permission card shows it, before answering it with permission_answer. Args: {handle} (the asking agent's handle from list_sessions; never a raw sessionId). Only an agent in a CodeSense tab on this Mac may read, and only an ask of an agent CodeSense launched on this Mac (not a person's own CLI in a tab they opened), of its own team, that is neither itself nor in its own launch chain (it didn't launch you, directly or through others, and you didn't launch it); a chain that can't be followed is refused. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, tool, preview, choices:[{id, label, once}]}}`: `preview` is the card's bounded preview (a command, or a path and its diff lines); `once` is false for a choice that holds past this ask, which only a person may pick. The preview is the asking session's own report of its call, not what its screen shows, and the asker can report a call it isn't making: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call. Or `{status:\"refused\", reason, message}` with `reason` one of noOpenAsk (nothing held now; the message names who answered the last one), cliOnly (answer it in its CLI), notAgentLaunch (a person's own CLI: a person answers it), remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}` for a handle with no live session."
     )]
     async fn permission_ask_read(
         &self,
@@ -8044,13 +8044,13 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it: read again), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
+        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it: read again), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
     )]
     async fn permission_answer(
         &self,
         Parameters(params): Parameters<PermissionAnswerParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use super::permission_answer::{answer, answer_line, AnswerError};
+        use super::permission_answer::{answer, answer_line, AnswerError, WriteError};
         use crate::commands::dashboard_launch::DashboardLaunchState;
         use crate::commands::interactive_gate::InteractiveGate;
         use crate::commands::machines::RuntimeSessionReference;
@@ -8061,12 +8061,20 @@ impl CodesenseHandler {
             .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
         let session = self.connection_session();
         let app = self.app_handle.clone();
-        let write = move |asker: String, keys: &'static str| {
+        // A held or capped asker is a typed refusal; the write checks both again.
+        let write = move |asker: String, keys: &'static str| async move {
+            match crate::session_usage::spend_caps::session_input_refusal(&app, &asker).await {
+                Ok(None) => {}
+                Ok(Some(why)) => return Err(WriteError::Refused(why)),
+                Err(error) => return Err(WriteError::Failed(error)),
+            }
             crate::commands::pty::write_automatic_input(
                 app,
                 RuntimeSessionReference::Legacy(asker),
                 keys.as_bytes().to_vec(),
             )
+            .await
+            .map_err(WriteError::Failed)
         };
         let outcome = answer(
             self.tiles_on(),

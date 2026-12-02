@@ -71,7 +71,9 @@ fn team_tree() -> DashboardLaunchState {
 struct Spy(Arc<Mutex<Vec<(String, Vec<u8>)>>>);
 
 impl Spy {
-    fn write(&self) -> impl FnOnce(String, &'static str) -> std::future::Ready<Result<(), String>> {
+    fn write(
+        &self,
+    ) -> impl FnOnce(String, &'static str) -> std::future::Ready<Result<(), WriteError>> {
         let spy = self.clone();
         move |session, keys| {
             spy.0
@@ -236,7 +238,8 @@ async fn a_lead_outside_the_chain_denies_with_the_cards_esc() {
 async fn a_failed_write_holds_the_ask_again() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-    let failing = |_: String, _: &'static str| std::future::ready(Err("gone".to_owned()));
+    let failing =
+        |_: String, _: &'static str| std::future::ready(Err(WriteError::Failed("gone".to_owned())));
     let failed = answer(
         true,
         &state,
@@ -253,6 +256,90 @@ async fn a_failed_write_holds_the_ask_again() {
         .await
         .unwrap();
     assert_eq!(spy.written().len(), 1);
+}
+
+/// An asker that takes no automatic input now, held or over its spend cap, refuses
+/// `sessionHeld` with why, and its ask is held again.
+#[tokio::test]
+async fn a_held_or_capped_asker_refuses_typed() {
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let capped = |_: String, _: &'static str| {
+        std::future::ready(Err(WriteError::Refused(
+            "This session is over its spend cap.".to_owned(),
+        )))
+    };
+    let outcome = answer(
+        true,
+        &state,
+        caller("s-w2"),
+        "w1",
+        &ask_id,
+        "allow-once",
+        99,
+        capped,
+    )
+    .await;
+    let Err(AnswerError::Refused(Reply::Refused {
+        reason, message, ..
+    })) = outcome
+    else {
+        panic!("not refused: {outcome:?}");
+    };
+    assert_eq!(reason, RefusalReason::SessionHeld);
+    assert!(
+        message.starts_with(RefusalReason::SessionHeld.refusal_text())
+            && message.ends_with("This session is over its spend cap."),
+        "{message}"
+    );
+    assert!(matches!(
+        read_ask(true, &state, caller("s-w2"), "w1"),
+        Reply::Ok { .. }
+    ));
+}
+
+/// An ask id read before an app restart names no ask after it, though the asker's PTY lived
+/// on and its new ask is that run's first too.
+#[tokio::test]
+async fn an_ask_id_from_a_previous_run_is_stale() {
+    let before = team_tree();
+    let old = before.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let after = team_tree();
+    let new = after.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    assert_ne!(old, new);
+    let spy = Spy::default();
+    let outcome = answer_as(&after, caller("s-w2"), "w1", &old, "allow-once", &spy).await;
+    assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::StaleAsk);
+}
+
+/// A tab a person opened in the team, with a CLI started there by hand, isn't an agent
+/// launch: its ask is read and answered only by a person. A tab an agent opened is one.
+#[tokio::test]
+async fn a_persons_own_tab_is_not_answerable() {
+    let state = team_tree();
+    let core = team("core").unwrap();
+    state.register("mine", "s-mine", Some("codesense"));
+    state.set_launch_team_if_absent("mine", core.clone());
+    let ask_id = state.turns().hold_ask("s-mine", ask_of(PERMISSION_BASH));
+    assert_eq!(
+        reason_of(&read_ask(true, &state, caller("s-w2"), "mine")),
+        RefusalReason::NotAgentLaunch
+    );
+    let spy = Spy::default();
+    let outcome = answer_as(&state, caller("s-w2"), "mine", &ask_id, "deny", &spy).await;
+    assert_eq!(
+        reason_of(&refusal(outcome, &spy)),
+        RefusalReason::NotAgentLaunch
+    );
+
+    state.register("opened", "s-opened", Some("codesense"));
+    state.set_launch_team_if_absent("opened", core);
+    state.set_launched_by_if_absent("opened", "s-lead");
+    state.turns().hold_ask("s-opened", ask_of(PERMISSION_BASH));
+    assert!(matches!(
+        read_ask(true, &state, caller("s-lead-b"), "opened"),
+        Reply::Ok { .. }
+    ));
 }
 
 /// AC 4: each launch-chain refusal, both directions, and a chain that can't be followed.
@@ -682,7 +769,11 @@ async fn a_person_typing_during_an_answer_wins() {
             let second = state.turns().ask_lookup("s-w1");
             assert!(matches!(second, AskLookup::Answered(_)), "{second:?}");
             state.turns().person_typed("s-w1");
-            std::future::ready(if lands { Ok(()) } else { Err("gone".to_owned()) })
+            std::future::ready(if lands {
+                Ok(())
+            } else {
+                Err(WriteError::Failed("gone".to_owned()))
+            })
         };
         let outcome = answer(
             true,

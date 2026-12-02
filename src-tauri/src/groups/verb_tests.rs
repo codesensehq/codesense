@@ -220,6 +220,8 @@ fn refusal_table_holds_the_tile_and_permission_reasons() {
             "ownLaunchChain",
             "otherTeam",
             "noCallerTab",
+            "notAgentLaunch",
+            "sessionHeld",
         ]
     );
 }
