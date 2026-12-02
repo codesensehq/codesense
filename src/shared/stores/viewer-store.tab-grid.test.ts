@@ -449,6 +449,16 @@ describe("the terminal layout picker with tiles on, where a workspace tile has n
     expect(shouldRenderTabGrid(s(), TEAM, OTHER)).toBe(false);
   });
 
+  it("a pick shows a collapsed grid again, its cells kept", () => {
+    s().applyLayout({ kind: "tiles", on: true });
+    s().paneOutTerminalTab(TEAM, WS, "a");
+    s().paneOutTerminalTab(TEAM, WS, "c");
+    s().collapseTabGridToTabs(TEAM, WS);
+    s().setTabGridPreset(TEAM, WS, "grid");
+    expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(true);
+    expect(paned()).toEqual(["a", "c"]);
+  });
+
   it("with the flag off, a workspace shown as tabs offers no picker, as today", () => {
     s().applyLayout({ kind: "tiles", on: false });
     expect(shouldRenderTabGrid(s(), TEAM, WS)).toBe(false);

@@ -8717,13 +8717,17 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   setTabGridPreset: (teamKey, workspaceId, preset) => {
     if (teamKey === getActiveTeamKey()) beginContextNavigation();
     const s = get();
-    // A workspace shown as tabs grids every terminal in the picked preset.
-    const shown = shouldRenderTabGrid(s, teamKey, workspaceId)
-      ? {}
-      : {
-          paned: selectWorkspaceTabs(s, teamKey, workspaceId).map((t) => t.id),
-          collapsed: false,
-        };
+    // A workspace with no cells grids every terminal in the picked preset; with tiles on, where
+    // no tab strip brings a collapsed grid back, the pick shows it again.
+    const shown =
+      workspacePanedTabIds(s, teamKey, workspaceId).length === 0
+        ? {
+            paned: selectWorkspaceTabs(s, teamKey, workspaceId).map((t) => t.id),
+            collapsed: false,
+          }
+        : s.terminalLayout.tiles === true
+          ? { collapsed: false }
+          : {};
     setWorkspaceGrid(s, teamKey, workspaceId, { preset, ...shown });
     const key = selectWorkspaceKey(s, teamKey, workspaceId);
     if (!(key in s.tabGridLayout)) return;

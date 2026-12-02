@@ -110,13 +110,13 @@ afterEach(() => {
 });
 
 describe("the terminal section with tiles on", () => {
-  it("mounts a host tree of the CLI workspaces and no WorkspaceTerminalPanels", async () => {
+  it("mounts a host tree of the active workspace, not one tile per open workspace, and no WorkspaceTerminalPanels", async () => {
     mount();
     await flush();
     expect(screen.queryByTestId("panels")).toBeNull();
     const cli = screen.getByTestId("global-cli");
     expect(cli.contains(host())).toBe(true);
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
     expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
   });
 
@@ -177,7 +177,7 @@ describe("the terminal section while the flag is read", () => {
     await act(async () => flag.settle(true));
     await flush();
     expect(screen.queryByTestId("global-cli-skeleton")).toBeNull();
-    expect(leaves()).toEqual(["w1", "w2"]);
+    expect(leaves()).toEqual(["w1"]);
   });
 });
 
