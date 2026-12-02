@@ -1158,7 +1158,7 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
         </ProbedTree>
       </div>
       {/* SW-TP CAP-13: the standalone per-tab primitives toolbar is retired.
-          Its contents (cwd, progress note, Editor/Diff/Inbox/HUD toggles) have
+          Its contents (cwd, progress note, Editor/Diff/Inbox toggles) have
           moved into the per-tab TerminalGridCaption strip above each visible
           tab's terminal body. See mount in `TerminalPane`. */}
       {/* The tile's "agent needs you" slot: a pending ask_user from one of this
@@ -1212,8 +1212,9 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             <WorkspaceKeptModified ws={ws} teamKey={teamKey} />
           </div>
         )}
-        {/* The per-tab source-diff review overlay — a per-tile mount, render-gated on `isFocused` AND keyed on the active
-            tab's sessionId (DESIGN-per-tab-primitives.md §3.2). */}
+        {/* The per-tab source-diff review overlay — a per-tile mount, render-gated on
+            `isFocused` AND keyed on the active tab's sessionId
+            (DESIGN-per-tab-primitives.md §3.2). */}
         <SourceDiffOverlay
           workspace={ws}
           teamKey={teamKey}

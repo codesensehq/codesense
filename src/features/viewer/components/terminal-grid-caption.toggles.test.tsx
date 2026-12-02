@@ -383,7 +383,7 @@ describe("TerminalGridCaption: the face, pill and pending ring of a CLI started 
   });
 });
 
-describe("TerminalGridCaption Diff / Editor / HUD toggles (SW-TP CAP-6)", () => {
+describe("TerminalGridCaption Diff / Editor toggles and Open story (SW-TP CAP-6)", () => {
   it("Diff click flips sourceDiffShownBySession for the tab's sessionId", () => {
     useTabSourceRepoMock.mockReturnValue({
       folder: { kind: "folder", cwd: "/w/story" },

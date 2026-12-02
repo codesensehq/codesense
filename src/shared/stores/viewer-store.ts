@@ -3477,9 +3477,9 @@ export interface ViewerState {
   toggleStorySheet: (workspaceId: string, open?: boolean) => void;
   /** Show/hide a terminal tab's source-diff overlay. Keyed by `sessionId` — a
    *  tile with multiple tabs tracks each independently. `workspaceId` + `teamKey`
-   *  carry context: the sibling-overlay-closer needs the wsId, and the single-source slot stores the triple so an eviction
-   *  can tear down the previous occupant's state without a lookup. `shown`
-   *  omitted → toggle; provided → set explicitly. */
+   *  carry context: the single-source slot stores the triple so an eviction can
+   *  tear down the previous occupant's state without a lookup. `shown` omitted →
+   *  toggle; provided → set explicitly. */
   toggleSourceDiffShown: (opts: {
     sessionId: string;
     workspaceId: string;

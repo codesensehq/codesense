@@ -131,8 +131,8 @@ vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
   ),
 }));
 
-// SW-EW-28: the compact card's story summary comes from this lazy hook; stub it
-// so it doesn't reach for the (mocked-out) get_story_details IPC.
+// The chat's story pin reads the story's title from this lazy hook; stub it so it
+// doesn't reach for the (mocked-out) get_story_details IPC.
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "summary" }, loading: false })),
 }));

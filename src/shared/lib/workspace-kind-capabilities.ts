@@ -15,7 +15,7 @@
  * 4-kind model (Trevor 2026-06-24): the old zombie `kind:"epic"` (never created,
  * always dropped on load) was removed and the live `integration` kind was renamed
  * to `epic`. So `epic` HERE carries the old-integration semantics (terminal,
- * README/HUD, doc title, cwd = the epic dir). The Rust `ensure_epic_workspace`
+ * README pinned in its chats, doc title, cwd = the epic dir). The Rust `ensure_epic_workspace`
  * dir-provisioner is a separate, live thing and is unaffected.
  */
 
@@ -58,7 +58,8 @@ export interface WorkspaceKindCapabilities {
   /** Shows the story-status badge/dropdown. Sites: workspace-pill, terminal-tile-chrome. */
   statusBadge: boolean;
   /** Has a story or epic doc to open in the viewer: a shell tab's caption offers Open story
-   *  in viewer, and its agent tabs' chats pin the story. Site: terminal-grid-caption. */
+   *  in viewer, and its agent tabs' chats pin the story. Sites: terminal-grid-caption,
+   *  workspace-terminal-panels (the chats' story), story-doc (the doc path). */
   storyInViewer: boolean;
   /** Per-tab-primitives: this kind is rooted at a USER-POKABLE folder — a dir
    *  the viewer can list and read files from (the per-tab Source icon lights
@@ -148,7 +149,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
   },
   epic: {
     // Renamed from `integration` (Trevor 2026-06-24) — the live epic terminal
-    // workspace: README/HUD, epic doc title, cwd = the provisioned epic dir.
+    // workspace: README pinned in its chats, epic doc title, cwd = the epic dir.
     closableByUser: true,
     canSoftClose: true,
     foregroundTile: true,

@@ -133,8 +133,9 @@ export function createMockBackend(
   // SW-XS-27: the unsaved team edits world, opt-in (`?edits=demo`).
   Object.assign(handlers, teamEditsHandlers(search, { ...handlers }));
   // The `?agents=teams` world's second org: discoverable and loadable beside the fixture org, its
-  // team with its own avatar pack. Applied last so no later world replaces it; it wraps whatever
-  // the other groups answer for every other org and team.
+  // team with its own avatar pack. Applied after the other worlds so none replaces it (only the
+  // story file below wraps it); it wraps whatever the other groups answer for every other org and
+  // team.
   if (isAgentTeamsWorld(search)) Object.assign(handlers, agentTeamsOrgHandlers({ ...handlers }));
   if (isAgentTeamWorld(search))
     Object.assign(handlers, agentTeamStoryFileHandlers({ ...handlers }));

@@ -80,7 +80,7 @@ export interface TerminalGridCaptionProps {
   /** The cell the keyboard moves to when this one is closed from its caption. */
   neighbourTabId?: string;
   /** SW-TP CAP-6: the workspace that owns this tab. Required to wire the
-   *  Editor / Diff / HUD / Inbox icon cluster into store actions. */
+   *  Editor / Diff / Inbox / Open story icon cluster into store actions. */
   workspace: Workspace;
   /** SW-TP CAP-6: the team key for workspace-scoped store actions. */
   teamKey: string;

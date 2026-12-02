@@ -715,8 +715,8 @@ describe("workspaces — close", () => {
 });
 
 describe("tile overlays — mutually exclusive within a tab (one work-surface per tab)", () => {
-  // The two per-tab overlays (source + editor) key on sessionId. These tests seed state directly so the mutual-exclusion
-  // logic can run without needing a live terminal projection.
+  // The two per-tab overlays (source + editor) key on sessionId. These tests seed state
+  // directly so the mutual-exclusion logic can run without needing a live terminal projection.
 
   const workspaceId = "mx-ws";
   const sessionId = "mx-sid";

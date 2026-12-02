@@ -710,10 +710,10 @@ function EditorRow() {
 }
 
 // SW-EW-32: the ordered, comma-separated list of section headings the summary
-// extraction keys off (first match wins) — applied to the nav story cards and
-// the story HUD. A local draft string lets the user type commas/spaces freely;
-// it parses + commits on blur (trim, drop blanks, fall back to defaults if
-// empty) so the backend never receives a list that blanks every doc.
+// extraction keys off (first match wins) — applied to the nav story cards. A
+// local draft string lets the user type commas/spaces freely; it parses +
+// commits on blur (trim, drop blanks, fall back to defaults if empty) so the
+// backend never receives a list that blanks every doc.
 function SummaryHeadingsRow() {
   const summaryHeadings = useSummaryHeadings();
   const updateSettings = useViewerStore((s) => s.updateSettings);

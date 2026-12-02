@@ -386,7 +386,7 @@ export function TerminalTileChrome({
   // SW-EW-25 AC-1: an EPIC (integration) workspace has no `storyId` — left to
   // its own devices the chrome would render the raw `integration:/…/epic.md`
   // path id. `useWorkspaceLabel` shows the epic doc's real H1 title (matching
-  // the epic HUD heading), falling back to the prettified epic-dir leaf
+  // the epic's pinned README heading), falling back to the prettified epic-dir leaf
   // (`epic-workspaces` → `Epic Workspaces`) until the title resolves — through
   // the SAME label span a story tile uses.
   const isEpic = ws.kind === "epic";
@@ -533,7 +533,7 @@ export function TerminalTileChrome({
               </span>
             )}
             {/* SW-EW-35: an epic's identity glyph is its DIR icon (`FolderKanban`,
-              the same icon the pipeline nav + HUD use for an epic), NOT a
+              the same icon the pipeline nav uses for an epic), NOT a
               rolled-up lifecycle-status dot. An epic isn't a single settable
               story, so a status icon here read as a stray blue dot; agent
               activity belongs on the per-tab notification dots (like a story
@@ -567,8 +567,7 @@ export function TerminalTileChrome({
             <WorkspaceMachineMark workspace={ws} testId={`tile-machine-${ws.id}`} />
             {/* SW-EW-35: the `Epic` badge was dropped — the leading dir icon
               already marks an epic tile, so the badge was redundant chrome eating
-              horizontal space. The story-HUD toggle moved to the right controls
-              cluster (below) to keep the identity block compact. */}
+              horizontal space. */}
           </div>
         )}
 
@@ -668,7 +667,7 @@ export function TerminalTileChrome({
               </PopoverContent>
             </Popover>
           )}
-          {/* The tile's view toggles (story summary / source diff / hydration)
+          {/* The tile's view toggles (source diff / hydration)
               collapse into one ⋮ menu, which also takes the window controls and
               (narrowest) the tab list when the tile can't fit them inline. */}
           {fit.showKebab && (
@@ -860,7 +859,7 @@ export function TerminalTileChrome({
 
 // ---------------------------------------------------------------------------
 // TileViewOptionsMenu — the per-tile "view options" overflow (⋮). Collects the
-// tile's view toggles (story summary / source diff / hydration) into one kebab
+// tile's view toggles (source diff / hydration) into one kebab
 // so the chrome stays legible as more toggles are added. Each entry is a
 // descriptor gated by the workspace kind's capability flag; the kebab hides
 // entirely when the kind qualifies for none. Adding a future toggle is one more

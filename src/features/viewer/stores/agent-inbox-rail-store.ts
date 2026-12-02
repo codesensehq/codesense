@@ -166,7 +166,7 @@ function watchEligibility(): void {
 /**
  * The per-terminal-tab agent chat's state: which tabs have a chat, whether it covers the tab or
  * waits hidden behind the CLI, and whether the composer was asked for. Not persisted — every
- * tile boots with no chat, same as the HUD and source-diff overlays.
+ * tile boots with no chat, same as the source-diff overlay and the chat's story sheet.
  */
 export const useAgentInboxRailStore = create<AgentInboxRailState>((set) => ({
   bySession: {},
