@@ -15,6 +15,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use std::time::{Duration, Instant};
 
 use super::label::MAIN_LABEL;
 use super::persist;
@@ -176,12 +177,17 @@ pub struct Placed {
     pub position: Option<LogicalPosition<f64>>,
     pub size: LogicalSize<f64>,
     pub maximized: bool,
-    // Read by the tests until the rescue notice reads it.
-    #[allow(dead_code)]
     pub rescued: bool,
     pub record: bool,
     pub monitor: Option<MonitorInfo>,
     pub home: Option<Placement>,
+}
+
+impl Placed {
+    /// The key of the monitor the window is placed on; `None` when the OS places it.
+    pub fn monitor_key(&self) -> Option<MonitorKey> {
+        Option::as_ref(&self.monitor).map(MonitorInfo::key)
+    }
 }
 
 /// The primary monitor: the one at the desktop's origin, else the first listed.
@@ -673,6 +679,112 @@ pub fn apply_placement<R: Runtime>(
     }
 }
 
+// ── Monitors that come and go ────────────────────────────────────────────────────────────────
+
+/// How long after a person's move of a window at home its old home is held: a monitor gone
+/// within it reverts the move as the OS's (inclusive).
+pub const PREVIOUS_HOME_HOLD: Duration = Duration::from_secs(1);
+
+/// The monitor a rescued window was moved onto, in memory only. `NoMonitor` is a rescue onto
+/// an empty monitor list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RescuedOn {
+    On(MonitorKey),
+    NoMonitor,
+}
+
+/// What a window looks like to the OS now, read before the registry lock is taken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WindowState {
+    pub visible: bool,
+    pub minimized: bool,
+    pub fullscreen: bool,
+}
+
+/// One window as the step reads it: its home, its live rescue state and how it is shown.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StepWindow {
+    pub label: String,
+    pub home: Option<Placement>,
+    pub rescued_on: Option<RescuedOn>,
+    pub previous_home: Option<(Placement, Instant)>,
+    pub state: WindowState,
+}
+
+/// What the step decided for one window. A `RevertHome` always comes before its window's
+/// `Rescue`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum PlacementChange {
+    /// The home a person's move replaced less than [`PREVIOUS_HOME_HOLD`] ago is home again:
+    /// the move was the OS's, before the monitor list changed.
+    RevertHome { label: String, placement: Placement },
+    /// Off its home monitor, onto where `placed` puts it, with home kept.
+    Rescue { label: String, placed: Placed },
+    /// Home's monitor matches on its full key again.
+    Return { label: String, placed: Placed },
+}
+
+/// Whether `previous_home`, set at `at`, is still held at `now`.
+pub fn previous_home_held(at: Instant, now: Instant) -> bool {
+    Instant::saturating_duration_since(&now, at) <= PREVIOUS_HOME_HOLD
+}
+
+/// The one step that decides each window's rescue or return on a new monitor list. Pure: for
+/// each shown window with a home, `place(Some(home), ..)` on `monitors`. An empty list changes
+/// nothing until a non-empty one arrives.
+pub fn on_monitors_changed(
+    windows: &[StepWindow],
+    monitors: &[MonitorInfo],
+    now: Instant,
+) -> Vec<PlacementChange> {
+    let mut changes = Vec::new();
+    if <[MonitorInfo]>::is_empty(monitors) {
+        return changes;
+    }
+    let space = CoordSpace::native();
+    for window in windows {
+        let WindowState {
+            visible,
+            minimized,
+            fullscreen,
+        } = window.state;
+        if !visible || minimized || fullscreen {
+            continue;
+        }
+        let label = String::clone(&window.label);
+        // The before order: the OS moved the window, and the hook saved it as the person's,
+        // before the list changed. Its old home's monitor is gone or matches by name only.
+        let reverted = window.previous_home.as_ref().and_then(|(previous, at)| {
+            let held = previous_home_held(*at, now);
+            let gone = held && place(Some(previous), Anchor::MainDefault, monitors, space).rescued;
+            gone.then(|| Placement::clone(previous))
+        });
+        if let Some(previous) = &reverted {
+            Vec::push(
+                &mut changes,
+                PlacementChange::RevertHome {
+                    label: String::clone(&label),
+                    placement: Placement::clone(previous),
+                },
+            );
+        }
+        let Some(home) = Option::as_ref(&reverted).or(Option::as_ref(&window.home)) else {
+            continue;
+        };
+        let placed = place(Some(home), Anchor::MainDefault, monitors, space);
+        if placed.rescued {
+            let target = Placed::monitor_key(&placed).map(RescuedOn::On);
+            if reverted.is_none() && target.is_some() && window.rescued_on == target {
+                continue;
+            }
+            Vec::push(&mut changes, PlacementChange::Rescue { label, placed });
+        } else if window.rescued_on.is_some() {
+            Vec::push(&mut changes, PlacementChange::Return { label, placed });
+        }
+    }
+    changes
+}
+
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
@@ -1110,6 +1222,171 @@ mod place {
             classify(true, false, false, false),
             Classified::Person { maximized: false }
         );
+    }
+}
+
+#[cfg(test)]
+mod step {
+    use super::fixtures::*;
+    use super::*;
+
+    const SHOWN: WindowState = WindowState {
+        visible: true,
+        minimized: false,
+        fullscreen: false,
+    };
+
+    fn window(home: Option<Placement>, rescued_on: Option<RescuedOn>) -> StepWindow {
+        StepWindow {
+            label: "sat-1".to_owned(),
+            home,
+            rescued_on,
+            previous_home: None,
+            state: SHOWN,
+        }
+    }
+
+    fn on_b() -> Placement {
+        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
+    }
+
+    #[test]
+    fn a_window_whose_monitor_is_gone_is_rescued_with_home_kept() {
+        let changes = on_monitors_changed(&[window(Some(on_b()), None)], &[a()], Instant::now());
+        let [PlacementChange::Rescue { label, placed }] = changes.as_slice() else {
+            panic!("{changes:?}")
+        };
+        assert_eq!(label, "sat-1");
+        assert_eq!(placed.monitor, Some(a()));
+        assert_eq!(placed.home, Some(on_b()));
+    }
+
+    #[test]
+    fn a_window_at_home_changes_nothing() {
+        let w = window(Some(on_b()), None);
+        assert_eq!(on_monitors_changed(&[w], &[a(), b()], Instant::now()), []);
+    }
+
+    #[test]
+    fn a_rescued_window_whose_monitor_matches_again_returns() {
+        let w = window(Some(on_b()), Some(RescuedOn::On(MonitorInfo::key(&a()))));
+        let changes = on_monitors_changed(&[w], &[a(), b()], Instant::now());
+        let [PlacementChange::Return { placed, .. }] = changes.as_slice() else {
+            panic!("{changes:?}")
+        };
+        assert_eq!(placed.monitor, Some(b()));
+        assert!(placed.record);
+    }
+
+    #[test]
+    fn a_window_already_rescued_onto_the_target_is_not_applied_again() {
+        let w = window(Some(on_b()), Some(RescuedOn::On(MonitorInfo::key(&a()))));
+        assert_eq!(on_monitors_changed(&[w], &[a()], Instant::now()), []);
+    }
+
+    #[test]
+    fn a_no_monitor_rescue_is_rescued_onto_a_monitor_or_returns() {
+        let w = window(Some(on_b()), Some(RescuedOn::NoMonitor));
+        let changes = on_monitors_changed(&[w.clone()], &[a()], Instant::now());
+        assert!(matches!(changes.as_slice(), [PlacementChange::Rescue { .. }]));
+        let changes = on_monitors_changed(&[w], &[a(), b()], Instant::now());
+        assert!(matches!(changes.as_slice(), [PlacementChange::Return { .. }]));
+    }
+
+    #[test]
+    fn skipped_windows_and_an_empty_list_change_nothing() {
+        let now = Instant::now();
+        assert_eq!(on_monitors_changed(&[window(None, None)], &[a()], now), []);
+        assert_eq!(
+            on_monitors_changed(&[window(Some(on_b()), None)], &[], now),
+            []
+        );
+        for state in [
+            WindowState::default(),
+            WindowState {
+                minimized: true,
+                ..SHOWN
+            },
+            WindowState {
+                fullscreen: true,
+                ..SHOWN
+            },
+        ] {
+            let w = StepWindow {
+                state,
+                ..window(Some(on_b()), None)
+            };
+            assert_eq!(on_monitors_changed(&[w], &[a()], now), [], "{state:?}");
+        }
+    }
+
+    #[test]
+    fn a_name_only_match_is_a_rescue_on_that_monitor() {
+        let resized = monitor(
+            Some("DELL"),
+            (1440, 0),
+            (2560, 1440),
+            ((1440, 0), (2560, 1440)),
+            1.0,
+        );
+        let changes = on_monitors_changed(
+            &[window(Some(on_b()), None)],
+            &[a(), resized.clone()],
+            Instant::now(),
+        );
+        let [PlacementChange::Rescue { placed, .. }] = changes.as_slice() else {
+            panic!("{changes:?}")
+        };
+        assert_eq!(placed.monitor, Some(resized));
+        assert_eq!(placed.home, Some(on_b()));
+    }
+
+    #[test]
+    fn a_maximized_home_is_rescued_maximized() {
+        let home = saved(&b(), 100.0, 50.0, 1000.0, 700.0, true);
+        let changes = on_monitors_changed(&[window(Some(home), None)], &[a()], Instant::now());
+        let [PlacementChange::Rescue { placed, .. }] = changes.as_slice() else {
+            panic!("{changes:?}")
+        };
+        assert!(placed.maximized);
+    }
+
+    #[test]
+    fn a_held_previous_home_on_a_gone_monitor_is_reverted_before_the_rescue() {
+        let at = Instant::now();
+        let moved_to_a = saved(&a(), 10.0, 10.0, 1000.0, 700.0, false);
+        for (after, reverts) in [
+            (Duration::from_millis(500), true),
+            (Duration::from_secs(1), true),
+            (Duration::from_millis(1100), false),
+        ] {
+            let w = StepWindow {
+                previous_home: Some((on_b(), at)),
+                ..window(Some(Placement::clone(&moved_to_a)), None)
+            };
+            let changes = on_monitors_changed(&[w], &[a()], at + after);
+            if reverts {
+                let [PlacementChange::RevertHome { placement, .. }, PlacementChange::Rescue { placed, .. }] =
+                    changes.as_slice()
+                else {
+                    panic!("{after:?}: {changes:?}")
+                };
+                assert_eq!(placement, &on_b());
+                assert_eq!(placed.home, Some(on_b()));
+            } else {
+                assert_eq!(changes, [], "{after:?}: the move was the person's");
+            }
+        }
+    }
+
+    #[test]
+    fn a_held_previous_home_whose_monitor_is_still_there_is_kept() {
+        let at = Instant::now();
+        let w = StepWindow {
+            previous_home: Some((on_b(), at)),
+            ..window(Some(saved(&a(), 10.0, 10.0, 1000.0, 700.0, false)), None)
+        };
+        assert_eq!(on_monitors_changed(&[w], &[a(), b()], at), []);
     }
 }
 
