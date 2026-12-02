@@ -337,8 +337,9 @@ function bodyKindOf(key: string, leaves: Leaves) {
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
 /** A tile-ref body in its tile's size provider and tab frame; a workspace leaf hosted here has its
- *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+ *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's
+ *  worktrees, for its body and its bar's picker. A pin's overlay has no tab bar: its key is not in
+ *  the tree. */
 function TabFrame({
   tileKey,
   overlay,

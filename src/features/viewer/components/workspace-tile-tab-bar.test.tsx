@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * A workspace tile's tab bar: a tab per terminal of its workspace, the active one selected; a
- * press shows another, ✕ closes one, and + New tab opens a new terminal in the workspace.
+ * press shows another, ✕ closes one (hiding it while its agent runs), a double-click renames
+ * one, and + New tab opens a new terminal in the workspace.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@/test-utils";
@@ -13,14 +14,17 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   pushViewerState: vi.fn().mockResolvedValue(undefined),
   checkPathExists: vi.fn().mockResolvedValue(true),
   listMachines: vi.fn().mockResolvedValue([]),
-  sessionsRunningProcesses: vi.fn(async (ids: string[]) =>
-    ids.map(() => ({ foreground: null, background: [] })),
-  ),
+  sessionsRunningProcesses: vi.fn(),
   sessionCwd: vi.fn().mockResolvedValue(null),
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { selectActiveTerminalTab, useViewerStore } from "@/shared/stores/viewer-store";
+import { sessionsRunningProcesses, type RuntimeSessionReference } from "@/tauri/commands";
+import {
+  selectActiveTerminalTab,
+  selectHiddenTerminalTabs,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
 
 import { WorkspaceTileTabBar } from "./workspace-tile-tab-bar";
@@ -31,7 +35,12 @@ const TEAM = "acme:default";
 const W = "w1";
 const s = () => useViewerStore.getState();
 
+/** Every terminal idle at a prompt, unless a test runs a command in one. */
+const idle = async (ids: RuntimeSessionReference[]) =>
+  ids.map(() => ({ foreground: null, background: [] }));
+
 beforeEach(() => {
+  vi.mocked(sessionsRunningProcesses).mockImplementation(idle);
   useViewerStore.setState({
     foregroundLayout: {},
     activeWorkspace: { [TEAM]: W },
@@ -95,5 +104,26 @@ describe("WorkspaceTileTabBar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
     await waitFor(() => expect(tabs()).toHaveLength(2));
     expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Gamma"]);
+  });
+
+  it("hides a terminal whose agent is running on its ✕, rather than ending it", async () => {
+    vi.mocked(sessionsRunningProcesses).mockImplementation(async (ids) =>
+      ids.map((id) => ({ foreground: id === "sid-b" ? "claude" : null, background: [] })),
+    );
+    renderBar();
+    fireEvent.click(screen.getByRole("button", { name: "Close Beta" }));
+    await waitFor(() => expect(tabs()).toHaveLength(2));
+    expect(selectHiddenTerminalTabs(s(), TEAM, W).map((t) => t.id)).toEqual(["sid-b"]);
+  });
+
+  it("renames a terminal from a double-click on its tab", async () => {
+    renderBar();
+    fireEvent.doubleClick(within(screen.getByRole("tab", { name: "Beta" })).getByText("Beta"));
+    const edit = await screen.findByRole("textbox", { name: "Tab name" });
+    fireEvent.change(edit, { target: { value: "Build" } });
+    fireEvent.keyDown(edit, { key: "Enter" });
+    await waitFor(() =>
+      expect(tabs().map((t) => t.getAttribute("aria-label"))).toEqual(["Alpha", "Build", "Gamma"]),
+    );
   });
 });
