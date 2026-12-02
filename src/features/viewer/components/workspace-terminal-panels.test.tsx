@@ -634,9 +634,18 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
   }
   const chat = (container: HTMLElement, sid: string) =>
     container.querySelector(`[data-testid="mock-chat-${sid}"]`);
+  // No agent outlives its test: a covered terminal takes no focus.
+  afterEach(() => {
+    cleanup();
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+    useViewerStore.setState({ cliExpanded: false });
+  });
 
   it("mounts the shown workspace's chat only; a switch mounts the other's and keeps the CLI side", async () => {
     seedAgents();
+    // Zoomed on A, B's tile is covered: not shown.
+    act(() => useViewerStore.setState({ cliExpanded: true }));
     const { container, findByTestId } = renderPanels();
     await findByTestId("mock-chat-sid-a");
     expect(chat(container, "sid-b")).toBeNull();
