@@ -1,0 +1,175 @@
+// SPDX-License-Identifier: MIT
+/**
+ * The 1:1 agent chat's emoji button inside the real chat overlay: a pick goes in at the caret and
+ * focus goes back to the message; Escape in the picker closes it there and stops, so the overlay
+ * neither flips to the CLI nor interrupts the agent's turn.
+ */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
+import { invoke } from "@tauri-apps/api/core";
+import type { AgentSessionRow } from "@/tauri/commands";
+import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
+import {
+  openAgentInboxRail,
+  useAgentInboxRailStore,
+} from "@/features/viewer/stores/agent-inbox-rail-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
+import { AgentChatStateContext } from "./agent-chat-state";
+
+vi.mock("@tauri-apps/api/core", async (original) => ({
+  ...(await original<typeof import("@tauri-apps/api/core")>()),
+  invoke: vi.fn(async () => undefined),
+}));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock("sonner", () => ({ toast: vi.fn() }));
+
+const showAgentCli = vi.hoisted(() => vi.fn());
+vi.mock("@/features/viewer/stores/agent-inbox-rail-store", async (orig) => ({
+  ...(await orig<typeof import("@/features/viewer/stores/agent-inbox-rail-store")>()),
+  showAgentCli,
+}));
+
+const api = vi.hoisted(() => ({
+  loadSessionInbox: vi.fn(),
+  loadThreadInbox: vi.fn(),
+  loadInboxSessions: vi.fn(),
+}));
+vi.mock("../api", async (orig) => ({ ...(await orig<typeof import("../api")>()), ...api }));
+
+import { ChatOverlay } from "./chat-overlay";
+import { clearInboxDrafts } from "./inbox-view-context";
+
+const EMOJI = readFileSync(
+  resolve(process.cwd(), "src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+  "utf8",
+);
+const TEAM = { org: "acme", team: "widgets" };
+const LEAD = "BUG-142#lead";
+const SESSION = "sess-login-lead";
+
+beforeEach(() => {
+  clearInboxDrafts();
+  vi.clearAllMocks();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(EMOJI)),
+  );
+  useAgentInboxRailStore.setState({ bySession: {} });
+  useAgentStateStore.setState({
+    bySession: {},
+    activityBySession: {},
+    exitBySession: {},
+    processAgentBySession: { [SESSION]: "claude" },
+  });
+  useAgentListProjectionStore.setState({
+    sessions: [
+      {
+        handle: LEAD,
+        sessionId: SESSION,
+        kind: "claude",
+        alive: true,
+        displayName: "Login timeout lead",
+        agentRevision: "builtin/claude@13",
+        story: "BUG-142",
+        role: "story lead",
+        groupUnread: 0,
+        groupReadId: 0,
+      } as AgentSessionRow,
+    ],
+  });
+  useInboxSessionsStore.setState({ sessions: null });
+  api.loadInboxSessions.mockResolvedValue([{ handle: LEAD, state: "running", team: TEAM }]);
+  api.loadSessionInbox.mockResolvedValue({
+    dto: { handle: LEAD, roles: [], messages: [] },
+    source: "live",
+  });
+  api.loadThreadInbox.mockImplementation(() => api.loadSessionInbox());
+  vi.mocked(invoke).mockResolvedValue(undefined);
+});
+afterEach(() => vi.unstubAllGlobals());
+
+/** The 1:1 chat in an agent tile whose turn is running, so Esc in its box would interrupt. */
+async function openChat() {
+  const interrupt = vi.fn();
+  act(() => openAgentInboxRail(SESSION));
+  render(
+    <AgentChatStateContext.Provider value={{ interrupt, waiting: null, lastMessages: null }}>
+      <ChatOverlay
+        tabId="tab-1"
+        sessionId={SESSION}
+        teamKey="acme:widgets"
+        composeRequest={0}
+        size={{ width: 420, height: 700 }}
+      />
+    </AgentChatStateContext.Provider>,
+  );
+  await screen.findByRole("button", { name: "Add emoji" });
+  return interrupt;
+}
+const box = () =>
+  screen.getByTestId("chat-overlay").querySelector<HTMLTextAreaElement>(".ibx-comp textarea")!;
+const emojiButton = () => screen.getByRole("button", { name: "Add emoji" });
+const picker = () => document.querySelector<HTMLElement>(".cs-emoji.ep")!;
+const search = () => picker().querySelector<HTMLInputElement>('input[type="search"]')!;
+
+async function openPicker() {
+  fireEvent.click(emojiButton());
+  await waitFor(() => expect(document.activeElement).toBe(search()));
+}
+
+describe("the 1:1 chat's emoji button", () => {
+  it("sits in the box before Send, as Add emoji, and opens the All emoji picker", async () => {
+    await openChat();
+    const button = emojiButton();
+    expect(button.closest(".ibx-box")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    await openPicker();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("dialog", { name: "All emoji" })).toBe(picker());
+  });
+
+  it("inserts a pick at the caret, keeps the draft and goes back to the message", async () => {
+    await openChat();
+    fireEvent.change(box(), { target: { value: "ship it" } });
+    box().setSelectionRange(4, 4);
+    await openPicker();
+    search().value = "rocket";
+    search().dispatchEvent(new Event("input", { bubbles: true }));
+    await waitFor(() =>
+      expect(picker().querySelector('[role="rowgroup"][aria-label="Results"]')).not.toBeNull(),
+    );
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(picker().hidden).toBe(true);
+    expect(box()).toHaveValue("ship🚀 it");
+    expect(document.activeElement).toBe(box());
+    expect(box().selectionStart).toBe(4 + "🚀".length);
+  });
+
+  it("Escape in the picker closes it, back to the message, with no CLI flip and no interrupt", async () => {
+    const interrupt = await openChat();
+    fireEvent.change(box(), { target: { value: "half a thought" } });
+    await openPicker();
+    fireEvent.keyDown(search(), { key: "Escape" });
+    expect(picker().hidden).toBe(true);
+    expect(document.activeElement).toBe(box());
+    expect(box()).toHaveValue("half a thought");
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(showAgentCli).not.toHaveBeenCalled();
+    expect(useAgentInboxRailStore.getState().bySession[SESSION]).toBeDefined();
+  });
+
+  it("Escape on the button while it is open closes it the same way", async () => {
+    const interrupt = await openChat();
+    await openPicker();
+    emojiButton().focus();
+    fireEvent.keyDown(emojiButton(), { key: "Escape" });
+    expect(picker().hidden).toBe(true);
+    expect(document.activeElement).toBe(box());
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(showAgentCli).not.toHaveBeenCalled();
+  });
+});

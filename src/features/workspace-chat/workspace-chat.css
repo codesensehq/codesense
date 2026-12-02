@@ -484,6 +484,24 @@
 .wc-gif-stage .gs {
   margin-bottom: 2px;
 }
+/* The emoji picker's box, as the GIF popover's: it opens just above the composer, from the
+   field's left edge. */
+.wc-emoji-anchor {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 12px;
+  width: calc(100% - 24px);
+  pointer-events: none;
+}
+.wc-emoji-anchor .cs-emoji.ep {
+  left: 0;
+  right: auto;
+  pointer-events: auto;
+}
+.wc .wc-emoji-btn {
+  margin-left: 0;
+}
 /* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
    data-gif-sheet) shows the picker over the whole chat, so no host clips it. */
 .wc[data-gif-sheet] {

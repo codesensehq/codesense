@@ -30,6 +30,7 @@ import {
 import type { ConversationMessage } from "../api";
 import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
+import { useEmojiCompose } from "@/features/workspace-chat/lib/use-emoji-compose";
 
 /** A session's line in the mention list: its state, then where it runs when that is known. */
 export function sessionMentionDetail(p: Participant): string {
@@ -129,6 +130,18 @@ export function Composer({
     setFailure((f) => (f !== null && f.scope === key ? null : f));
   const boxRef = useRef<HTMLTextAreaElement>(null);
   const hintId = useId();
+  // The chat's emoji button, in the box before Send; a pick edits the draft as typing does.
+  const emoji = useEmojiCompose({
+    textareaRef: boxRef,
+    onChange: (value) => {
+      setText(value);
+      clearFailure(draftKey);
+      setEmptyNudge(false);
+      if (boxRef.current) grow(boxRef.current);
+    },
+    disabled: sending,
+    className: "ibx-emoji-btn",
+  });
   // The box re-grows from the swapped-in draft's own height.
   useEffect(() => {
     const box = boxRef.current;
@@ -327,6 +340,7 @@ export function Composer({
       className={quick ? (compact ? "ibx-comp quick compact" : "ibx-comp quick") : "ibx-comp"}
       data-testid="ibx-composer"
     >
+      {quick && <div ref={emoji.hostRef} className="ibx-emoji-anchor" />}
       {quick ? (
         endedNote
       ) : (
@@ -435,6 +449,7 @@ export function Composer({
             }
           }}
         />
+        {quick && emoji.button}
         {quick && interrupt ? (
           <button
             type="button"

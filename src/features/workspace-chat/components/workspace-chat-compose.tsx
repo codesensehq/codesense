@@ -12,6 +12,7 @@ import {
 // The kit's picker and stage styles, mounted with styles:false; `.wc-compose` maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
+import { useEmojiCompose } from "../lib/use-emoji-compose";
 
 /** Error strings the engine (`workspace_chat_send`) carries. SW-WC-2 handoff:
  *  the Tauri path emits `workspace archived` as its one distinguished refusal;
@@ -114,6 +115,13 @@ export function WorkspaceChatCompose({
     latest.current = { media, setMedia };
   });
   const [pickerOpen, setPickerOpen] = useState(false);
+  const emoji = useEmojiCompose({
+    textareaRef,
+    onChange: setText,
+    disabled: sending,
+    visible,
+    className: "wc-gif-btn wc-emoji-btn",
+  });
   const [form, setForm] = useState({ narrow: false, sheet: false });
 
   useEffect(() => {
@@ -313,6 +321,7 @@ export function WorkspaceChatCompose({
           }}
         />
       )}
+      <div ref={emoji.hostRef} className="wc-emoji-anchor" />
       <div className="wc-compose__field">
         <div className="wc-compose__who">
           posting as <b>{displayName}</b>
@@ -372,6 +381,7 @@ export function WorkspaceChatCompose({
               <GifIcon />
             </button>
           )}
+          {emoji.button}
           <span className="wc-compose__hint">
             <span>
               <kbd>{formatKeystrokeDisplay("Enter")}</kbd> send
