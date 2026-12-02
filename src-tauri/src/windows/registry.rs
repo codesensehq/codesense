@@ -37,7 +37,7 @@ use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
 use super::persist::{self, PendingGeometry, PersistSink, Placements};
-use super::placement::{self, Placement, RescuedOn, StepWindow, WindowState};
+use super::placement::{self, Placement, RescueReason, RescuedOn, StepWindow, WindowState};
 use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
@@ -79,6 +79,10 @@ pub struct WindowEntry {
     previous_home: Option<(Placement, Instant)>,
     /// Until when the window's events are the last apply's own ([`placement::SETTLE`]).
     settle_until: Option<Instant>,
+    /// Whether the window's listeners have mounted: its first `ready`.
+    listening: bool,
+    /// A rescue notice held until the window is ready to hear it.
+    notice_pending: Option<RescueReason>,
 }
 
 impl WindowEntry {
@@ -96,6 +100,8 @@ impl WindowEntry {
             rescued_on: None,
             previous_home: None,
             settle_until: None,
+            listening: false,
+            notice_pending: None,
         }
     }
 }
@@ -152,6 +158,19 @@ pub enum RemapOutcome {
 pub trait WindowHost {
     fn send_slice(&self, slice: &WindowSlice);
     fn focus(&self, label: &str);
+    /// Tells the window `label`, and only it, that a display change moved it. A host that
+    /// shows no windows ignores it.
+    fn emit_rescued(&self, _label: &str, _reason: RescueReason) {}
+}
+
+/// The event a rescued window hears, once per rescue.
+pub const RESCUED_EVENT: &str = "window:rescued";
+
+/// [`RESCUED_EVENT`]'s payload: the reason only; the window names itself.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RescuedNotice {
+    pub reason: RescueReason,
 }
 
 impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
@@ -167,6 +186,12 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
         match Manager::try_state::<WindowRegistry>(self) {
             Some(registry) => focus_cmd::focus_window_or_log(self, &registry, label),
             None => log::warn!(target: "windows", "focus {label}: no window registry"),
+        }
+    }
+
+    fn emit_rescued(&self, label: &str, reason: RescueReason) {
+        if let Err(e) = Emitter::emit_to(self, label, RESCUED_EVENT, RescuedNotice { reason }) {
+            log::warn!(target: "windows", "rescue notice to {label} not sent: {e}");
         }
     }
 }
@@ -336,10 +361,19 @@ impl State {
             .entries
             .get_mut(label)
             .ok_or_else(|| format!("no window {label:?}"))?;
+        entry.listening = true;
         // A move's target stays pending until the move commits or aborts.
-        if entry.pending && !held {
+        let cleared = entry.pending && !held;
+        if cleared {
             entry.pending = false;
+        }
+        // A held rescue notice is sent once the window is no longer pending.
+        let notice = if entry.pending { None } else { Option::take(&mut entry.notice_pending) };
+        if cleared {
             self.bump_slice(host, label);
+        }
+        if let Some(reason) = notice {
+            WindowHost::emit_rescued(host, label, reason);
         }
         Ok(())
     }
@@ -907,6 +941,17 @@ impl Locked<'_> {
     }
 
     /// Sets `label`'s rescue state, returning the one it replaces.
+    /// The rescue notice for `label`: `Some` to send now, when the window is ready to hear
+    /// it; otherwise held on its entry for its `ready`. `None` drops a held one.
+    pub fn notice(&mut self, label: &str, notice: Option<RescueReason>) -> Option<RescueReason> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        if notice.is_some() && entry.listening && !entry.pending {
+            return notice;
+        }
+        entry.notice_pending = notice;
+        None
+    }
+
     pub fn set_rescued_on(
         &mut self,
         label: &str,

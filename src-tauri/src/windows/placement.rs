@@ -880,7 +880,9 @@ pub const SETTLE: Duration = Duration::from_millis(500);
 
 /// Every rescue, return and restore applies through here, over [`apply_placement`]: opens the
 /// window's settle window, applies, records home when `placed.record` says so, and sets the
-/// window's rescue state, so neither a rescue, a return nor its own events become home.
+/// window's rescue state, so neither a rescue, a return nor its own events become home. A
+/// window rescued onto a monitor because its display is gone hears so once (held until it is
+/// ready); a return drops a notice still held.
 pub fn apply_tracked(
     host: &impl MonitorHost,
     registry: &WindowRegistry,
@@ -897,7 +899,23 @@ pub fn apply_tracked(
     // A window with no home is not tracked: the person's first move gives it one.
     let rescued_on = (placed.rescued && placed.home.is_some())
         .then(|| Placed::monitor_key(placed).map_or(RescuedOn::NoMonitor, RescuedOn::On));
-    Locked::set_rescued_on(&mut locked, label, rescued_on);
+    let onto = matches!(rescued_on, Some(RescuedOn::On(_)));
+    let home = Option::is_none(&rescued_on);
+    let was = Locked::set_rescued_on(&mut locked, label, rescued_on);
+    let announce = onto
+        && matches!(was, None | Some(RescuedOn::NoMonitor))
+        && placed.rescue_reason == Some(RescueReason::DisplayGone);
+    let send = if announce {
+        Locked::notice(&mut locked, label, Some(RescueReason::DisplayGone))
+    } else if home {
+        Locked::notice(&mut locked, label, None)
+    } else {
+        None
+    };
+    drop(locked);
+    if let Some(reason) = send {
+        WindowHost::emit_rescued(host, label, reason);
+    }
 }
 
 /// The only runner of [`on_monitors_changed`], called by the window-event hook and the macOS
@@ -1415,6 +1433,7 @@ pub(crate) mod fake_host {
         Applied(String, Placed),
         Slice(String),
         Armed,
+        Rescued(String, RescueReason),
     }
 
     pub struct FakeMonitorHost<'r> {
@@ -1468,6 +1487,12 @@ pub(crate) mod fake_host {
         }
 
         fn focus(&self, _: &str) {}
+
+        fn emit_rescued(&self, label: &str, reason: RescueReason) {
+            self.effects
+                .borrow_mut()
+                .push(Effect::Rescued(label.to_owned(), reason));
+        }
     }
 
     impl MonitorHost for FakeMonitorHost<'_> {
@@ -2215,6 +2240,156 @@ mod observer {
         assert_eq!(runs.load(Ordering::SeqCst), 1);
         block();
         assert_eq!(runs.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod notice {
+    use super::fake_host::*;
+    use super::fixtures::*;
+    use super::*;
+    use crate::windows::registry::{RESCUED_EVENT, WindowHost};
+    use std::sync::{Arc, Mutex};
+    use tauri::Listener;
+
+    fn on_b() -> Placement {
+        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
+    }
+
+    /// `sat-1`, ready and at home on `b`.
+    fn ready_at_home<'r>(reg: &'r WindowRegistry, monitors: &[MonitorInfo]) -> FakeMonitorHost<'r> {
+        let host = FakeMonitorHost::new(reg, monitors);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        reg.ready(&host, "sat-1").unwrap();
+        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
+        host.effects.borrow_mut().clear();
+        host
+    }
+
+    fn notices(host: &FakeMonitorHost<'_>) -> Vec<(String, RescueReason)> {
+        let effects = std::mem::take(&mut *host.effects.borrow_mut());
+        Iterator::collect(effects.into_iter().filter_map(|e| match e {
+            Effect::Rescued(label, reason) => Some((label, reason)),
+            _ => None,
+        }))
+    }
+
+    fn gone() -> Vec<(String, RescueReason)> {
+        vec![("sat-1".to_owned(), RescueReason::DisplayGone)]
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn a_rescue_tells_the_window_once_and_a_re_rescue_or_return_says_nothing() {
+        let reg = WindowRegistry::new();
+        let c = monitor(Some("LG"), (-1920, 0), (1920, 1080), ((-1920, 0), (1920, 1080)), 1.0);
+        let host = ready_at_home(&reg, &[a(), MonitorInfo::clone(&c)]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(notices(&host), gone());
+        host.set_monitors(&[MonitorInfo::clone(&c)]);
+        run_monitor_step(&host, &reg, t0 + ms(1000));
+        assert_eq!(notices(&host), [], "a rescue while rescued");
+        host.set_monitors(&[c, b()]);
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        assert_eq!(notices(&host), [], "a return");
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(3000));
+        assert_eq!(notices(&host), gone(), "again after it went home");
+    }
+
+    #[test]
+    fn a_name_only_rescue_says_nothing() {
+        let reg = WindowRegistry::new();
+        let resized = monitor(Some("DELL"), (1440, 0), (2560, 1440), ((1440, 0), (2560, 1440)), 1.0);
+        let host = ready_at_home(&reg, &[a(), resized]);
+        run_monitor_step(&host, &reg, Instant::now());
+        assert_eq!(host.take_applied().len(), 1);
+        assert_eq!(notices(&host), []);
+    }
+
+    #[test]
+    fn no_monitor_says_nothing_until_a_monitor_arrives() {
+        let reg = WindowRegistry::new();
+        let host = ready_at_home(&reg, &[]);
+        let t0 = Instant::now();
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, t0);
+        assert_eq!(notices(&host), []);
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(1000));
+        assert_eq!(notices(&host), gone());
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        assert_eq!(notices(&host), []);
+    }
+
+    #[test]
+    fn a_window_that_is_not_ready_holds_its_notice_until_ready() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, Instant::now());
+        assert_eq!(notices(&host), [], "held while pending");
+        reg.ready(&host, "sat-1").unwrap();
+        assert_eq!(notices(&host), gone());
+        reg.ready(&host, "sat-1").unwrap();
+        assert_eq!(notices(&host), [], "sent once");
+    }
+
+    #[test]
+    fn main_holds_its_boot_notice_until_its_first_ready() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        assert!(Locked::set_placement(&mut reg.locked(), MAIN_LABEL, on_b()));
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        apply_tracked(&host, &reg, MAIN_LABEL, &restored, Instant::now());
+        assert_eq!(notices(&host), []);
+        reg.ready(&host, MAIN_LABEL).unwrap();
+        assert_eq!(notices(&host), [(MAIN_LABEL.to_owned(), RescueReason::DisplayGone)]);
+    }
+
+    #[test]
+    fn a_return_before_ready_drops_the_held_notice() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
+        let t0 = Instant::now();
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, t0);
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(1000));
+        reg.ready(&host, "sat-1").unwrap();
+        assert_eq!(notices(&host), []);
+    }
+
+    #[test]
+    fn the_notice_reaches_only_the_rescued_window_with_the_reason_alone() {
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let seen: Arc<Mutex<Vec<(String, serde_json::Value)>>> = Arc::default();
+        for label in [MAIN_LABEL, "sat-1"] {
+            let window = tauri::WebviewWindowBuilder::new(&app, label, tauri::WebviewUrl::default())
+                .build()
+                .unwrap();
+            let seen = Arc::clone(&seen);
+            let me = label.to_owned();
+            Listener::listen(&window, RESCUED_EVENT, move |event| {
+                let payload = serde_json::from_str(event.payload()).unwrap();
+                seen.lock().unwrap().push((me.clone(), payload));
+            });
+        }
+        WindowHost::emit_rescued(app.handle(), "sat-1", RescueReason::DisplayGone);
+        assert_eq!(
+            *seen.lock().unwrap(),
+            [("sat-1".to_owned(), serde_json::json!({ "reason": "displayGone" }))]
+        );
     }
 }
 
