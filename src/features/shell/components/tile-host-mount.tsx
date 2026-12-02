@@ -39,7 +39,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -64,7 +63,6 @@ import {
   useRightBarDock,
 } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
-import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
   TerminalTabBody,
@@ -77,6 +75,8 @@ import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/ti
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
+  CellRailFace,
+  CellRailName,
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
@@ -109,7 +109,9 @@ import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
+import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -362,10 +364,7 @@ function TabFrame({
  *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
  *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
  *  the stored nav state. */
-function useTeamWidthFloor(
-  teamKey: string | null,
-  describe: (key: string) => Parameters<typeof TileRailFace>[0]["tab"],
-): TileWidthFloor | undefined {
+function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore(
     (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
@@ -381,10 +380,6 @@ function useTeamWidthFloor(
     navGives,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
-  const describeRef = useRef(describe);
-  useEffect(() => {
-    describeRef.current = describe;
-  }, [describe]);
   useEffect(() => {
     if (!teamKey) return;
     return () => {
@@ -421,7 +416,9 @@ function useTeamWidthFloor(
               };
             },
             onNavFold,
-            renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
+            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+            renderRail: (key) => <CellRailFace cell={key} />,
+            renderRailName: (key) => <CellRailName cell={key} />,
             onArrangement: (drawn, unfold) => {
               publishTileArrangement(teamKey, { drawn, unfold });
               const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
@@ -512,6 +509,8 @@ function ActiveTeamHost({
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
   const tileHostRef = useTileHostRef();
+  // The owner's reports for the tiles another window's claim waits on.
+  useEffect(() => startBodyMovable(), []);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
   const docked = useBarDocked();
@@ -541,7 +540,7 @@ function ActiveTeamHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
+  const widthFloor = useTeamWidthFloor(teamKey);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],
@@ -601,6 +600,7 @@ function ActiveTeamHost({
                 bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
+                windowShown={WINDOW_SHOWN}
                 handleRef={tileHostRef}
                 renderSurface={renderShowingElsewhere}
               />

@@ -11,6 +11,8 @@ import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { createHandOff, createReleasedItems, type ReleasedItems } from "./hand-off";
 import { tileHandOffSide } from "./hand-off-tile";
 import { applyOwnerMap } from "./owner-map";
+import { applyWindowClaimed } from "./window-claimed";
+import { applyWindowShown } from "./window-shown";
 import { createSliceHolder, startRegistryClient } from "./registry-client";
 import type { SliceSource } from "./slice";
 import {
@@ -35,6 +37,8 @@ export function startSatelliteRegistry(label = currentWindowLabel()): SatelliteR
     released.keepOnly(slice.items);
     // Every window holds the owner map: here it feeds the tile host's mount gate only.
     applyOwnerMap(slice.owners ?? {});
+    applyWindowShown(slice.shown);
+    applyWindowClaimed(slice.claimed);
     for (const listener of listeners) listener();
   });
   const source: SliceSource = {

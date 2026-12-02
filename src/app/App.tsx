@@ -12,6 +12,7 @@ import { AccountSection } from "@/features/settings/components/account-section";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useShortcutHandler } from "@/shared/hooks/use-shortcut-handler";
 import { currentWindow } from "@/shared/lib/current-window";
+import { showWindow } from "@/shared/windows/show-window";
 import { startWatching, stopWatching } from "@/tauri/commands";
 import { CONTEXT_FILE_CHANGE_EVENT, type ContextFileChangePayload } from "@/tauri/events";
 import { registerWorkspaceWatchBridge } from "@/app/lib/workspace-watch-bridge";
@@ -691,9 +692,7 @@ function App() {
             }
           }
           // Show window after state is fully loaded — prevents picker flash
-          currentWindow()
-            .show()
-            .catch(() => {});
+          showWindow().catch(() => {});
         });
     }
   }, [initialized]);

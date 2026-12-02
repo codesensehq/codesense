@@ -23,7 +23,7 @@ import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
-import { TileTabBar, type TileTab } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
   /** Each cell's tabs, the same map the host is given as `cellTabs`. */
@@ -57,6 +57,24 @@ export interface TileTabsView {
 }
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
+
+/** A folded cell's rail: its front tab, and how many tabs it holds. */
+function railOfCell(view: TileTabsView, cell: string) {
+  const { keys, active } = tabsOf(view.cells, cell);
+  return { tab: view.describe(active), count: keys.length };
+}
+
+/** A folded cell's rail face, read from the window's tabs, so it follows them while folded. */
+export function CellRailFace({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <TileRailFace {...railOfCell(view, cell)} /> : null;
+}
+
+/** A folded cell's name, from the same tabs: its rail's tooltip and accessible name. */
+export function CellRailName({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <>{railNameOf(railOfCell(view, cell).tab)}</> : null;
+}
 
 /** The cell whose tabs hold `key`: the cell listing it, else the key's own one-tab cell. */
 function cellOf(cells: CellTabsMap, key: string): string {

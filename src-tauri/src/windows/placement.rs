@@ -676,7 +676,7 @@ pub fn create_satellite_window<R: Runtime>(
     let shown = window.clone();
     let label = label.to_owned();
     tauri::AppHandle::run_on_main_thread(app, move || {
-        if let Err(e) = tauri::WebviewWindow::show(&shown) {
+        if let Err(e) = super::shown::show(&shown) {
             log::warn!(target: "windows", "{label} not shown: {e}");
         }
     })

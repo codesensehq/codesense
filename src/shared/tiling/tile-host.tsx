@@ -56,6 +56,10 @@ export interface TileRect {
 export interface TileOwnerGate {
   owns(key: string): boolean;
   subscribe(changed: (keys: readonly string[]) => void): () => void;
+  /** A claim of the key's body is in flight here: the host draws its skeleton, not the surface. */
+  claiming?(key: string): boolean;
+  /** The key's body turned visible here, or stopped (`isBodyVisible`'s edges; a pin never). */
+  visible?(key: string, visible: boolean): void;
 }
 
 /** Whether the window is shown: false only while the app hides it (a minimized window is
@@ -104,8 +108,10 @@ export interface TileWidthFloor {
    *  solved for its current space and tree, then on each change; a new one is told the current
    *  need, so keep it stable. */
   onNavFold(collapse: boolean): void;
-  /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
+  /** What a folded tile's rail shows: its front tab's icon, and its count. Keep it stable. */
   renderRail(key: string): ReactNode;
+  /** A folded tile's name: its rail's tooltip, and "Unfold <name>". Keep it stable. */
+  renderRailName?(key: string): ReactNode;
   /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
   onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
   /** That view is drawn and draws the rails, so the host's own are empty spacers. */
@@ -302,6 +308,28 @@ class TileHostStore implements TileHostHandle {
   isBodyVisible = (key: string) =>
     (key === this.paneKey || this.view.shown(key)) && this.windowShown.get();
 
+  /** The tiles whose visibility the gate hears of (active tabs, no pin), and what it last heard. */
+  private claimable: readonly string[] = [];
+  private claimGate: TileOwnerGate | null = null;
+  private reported = new Set<string>();
+
+  /** Tells `gate` which of `keys` turned visible or stopped since it last heard; a pin is left
+   *  out, as it is never moved. */
+  reportVisible(keys: readonly string[], gate: TileOwnerGate) {
+    this.claimable = keys;
+    this.claimGate = gate;
+    this.refreshVisible();
+  }
+
+  refreshVisible = () => {
+    const report = this.claimGate?.visible;
+    if (!report) return;
+    const now = new Set(this.windowShown.get() ? this.claimable : []);
+    for (const key of this.reported) if (!now.has(key)) report(key, false);
+    for (const key of now) if (!this.reported.has(key)) report(key, true);
+    this.reported = now;
+  };
+
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
   hasBody = (key: string) => this.bodies.has(key);
@@ -488,6 +516,12 @@ export function TileHost({
 
   useEffect(() => ownerGate.subscribe((keys) => store.ownersChanged(keys)), [ownerGate, store]);
 
+  // Visibility edges reach the gate, which claims a body another window holds.
+  const claimable = useMemo(() => [...view.active].filter((key) => !pins.has(key)), [view, pins]);
+  useLayoutEffect(() => store.reportVisible(claimable, ownerGate), [store, claimable, ownerGate]);
+  useLayoutEffect(() => () => store.reportVisible([], ownerGate), [store, ownerGate]);
+  useEffect(() => windowShown.subscribe(store.refreshVisible), [store, windowShown]);
+
   const arrangement = useWidthFloor(store, node, widthFloor);
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
@@ -539,6 +573,7 @@ export function TileHost({
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}
             renderRail={widthFloor?.renderRail}
+            renderRailName={widthFloor?.renderRailName}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
           />
@@ -679,6 +714,10 @@ const TileBody = memo(function TileBody({
     [store, tileKey],
   );
   const owned = useSyncExternalStore(subscribeOwner, () => pinned || ownerGate.owns(tileKey));
+  const claiming = useSyncExternalStore(
+    subscribeOwner,
+    () => !owned && (ownerGate.claiming?.(tileKey) ?? false),
+  );
 
   // The wrapper's place is written to its style, never rendered.
   const wrapper = useRef<HTMLDivElement | null>(null);
@@ -766,9 +805,11 @@ const TileBody = memo(function TileBody({
         ) : (
           <div data-tile-held="" className="absolute inset-0">
             {skeleton}
-            <div data-tile-surface={tileKey} className="absolute inset-0">
-              {renderSurface?.(tileKey)}
-            </div>
+            {!claiming && (
+              <div data-tile-surface={tileKey} className="absolute inset-0">
+                {renderSurface?.(tileKey)}
+              </div>
+            )}
           </div>
         )}
       </TileKeyContext.Provider>
