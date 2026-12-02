@@ -9,10 +9,17 @@
 //! `cs:*` tags. The counts are exact, so a test can assert read counts against
 //! [`ShapedTree::docs`]. [`ShapedTree::edit`], [`ShapedTree::add`] and
 //! [`ShapedTree::delete`] change docs the tree's seed picks.
+//!
+//! Every file it writes is [`settle`]d: backdated past the racy-clean window,
+//! so a scan right after the tree is written stores what it reads, as it
+//! would for a tree written earlier.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
+
+use crate::content_engine::mtime_cache::RACY_WINDOW;
 
 /// One kind of doc in a [`ShapeMix`]'s doc cycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -274,6 +281,7 @@ impl ShapedTree {
             let mut text = fs::read(path)?;
             text.extend_from_slice(b"\nEdited.\n");
             fs::write(path, text)?;
+            settle(path)?;
         }
         Ok(picked)
     }
@@ -357,7 +365,16 @@ fn write_file(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let path = dir.join(name);
     fs::write(&path, text)?;
+    settle(&path)?;
     Ok(path)
+}
+
+/// Backdate `path`'s mtime past the racy-clean window, so a cache stores the
+/// next read of it. Each call is later than the last, so a rewrite still
+/// moves the stamp.
+pub fn settle(path: &Path) -> io::Result<()> {
+    let past = SystemTime::now() - RACY_WINDOW * 2;
+    fs::File::options().write(true).open(path)?.set_modified(past)
 }
 
 #[cfg(test)]

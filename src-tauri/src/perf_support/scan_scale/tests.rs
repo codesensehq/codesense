@@ -153,6 +153,7 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
         DIRTY_FILES
     );
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let access = ContentAccess::new(
         tree.root().canonicalize().unwrap(),
         None,
@@ -503,6 +504,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
     // A file the view lists, which an edit on the root would write.
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 
