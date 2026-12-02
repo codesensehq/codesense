@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { forwardRef, useEffect, useState } from "react";
+import { forwardRef, useCallback, useEffect, useState } from "react";
 import { BookOpen, X } from "lucide-react";
 
 import {
@@ -151,6 +151,9 @@ export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () =
   const { refreshKey, changedPaths, changed } = useStoryRefresh(story, docPath);
   // When the viewer last put the doc on screen: a re-read lands after its parse, not on the bump.
   const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
+  // Stable: the viewer calls it from an effect keyed on it, so a new one each render would
+  // commit again and loop.
+  const committed = useCallback(() => setRefreshedAt(Date.now()), []);
   const key = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-story-hud"));
   const name = `${ws.kind === "epic" ? "Epic" : "Story"} ${ws.storyId ?? ""}`.trim();
   const file = docPath ? basename(docPath) : "";
@@ -195,7 +198,7 @@ export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () =
             changedPaths={changedPaths}
             teamContentPath=""
             hostTeamKey={story.teamKey}
-            onContentCommitted={() => setRefreshedAt(Date.now())}
+            onContentCommitted={committed}
           />
         ) : (
           <span className="ibx-ov-gone">This {name.split(" ")[0]!.toLowerCase()} has no file.</span>
