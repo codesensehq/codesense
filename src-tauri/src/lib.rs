@@ -497,7 +497,12 @@ pub fn run() {
         };
         // A monitor may have come or gone: the step runs with the registry lock released.
         if windows::placement::monitor_check_trigger(kind, class) {
-            log::debug!(target: "windows", "monitor check after {kind:?} on {}", window.label());
+            let registry = tauri::Manager::state::<windows::registry::WindowRegistry>(window);
+            windows::placement::run_monitor_step(
+                window.app_handle(),
+                &registry,
+                std::time::Instant::now(),
+            );
         }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();

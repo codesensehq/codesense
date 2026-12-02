@@ -27,6 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
@@ -35,8 +36,8 @@ use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
-use super::persist::{PendingGeometry, PersistSink, Placements};
-use super::placement::Placement;
+use super::persist::{self, PendingGeometry, PersistSink, Placements};
+use super::placement::{self, Placement, RescuedOn, StepWindow, WindowState};
 use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
@@ -71,6 +72,13 @@ pub struct WindowEntry {
     version: u64,
     /// Where the window is saved to come back: in no slice, so a change re-renders nothing.
     placement: Option<Placement>,
+    /// The monitor a display change moved the window onto, home kept. In memory only.
+    rescued_on: Option<RescuedOn>,
+    /// The home a person's move replaced, and when: held for [`placement::PREVIOUS_HOME_HOLD`]
+    /// so the monitor step can revert a move that was the OS's. In memory only.
+    previous_home: Option<(Placement, Instant)>,
+    /// Until when the window's events are the last apply's own ([`placement::SETTLE`]).
+    settle_until: Option<Instant>,
 }
 
 impl WindowEntry {
@@ -85,6 +93,9 @@ impl WindowEntry {
             incoming: None,
             version: 1,
             placement: None,
+            rescued_on: None,
+            previous_home: None,
+            settle_until: None,
         }
     }
 }
@@ -865,6 +876,56 @@ impl Locked<'_> {
 
     pub fn placement_of(&self, label: &str) -> Option<Placement> {
         BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.placement))
+    }
+
+    /// Opens `label`'s settle window until `until`, replacing any open one.
+    pub fn settle(&mut self, label: &str, until: Instant) {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.settle_until = Some(until);
+        }
+    }
+
+    /// Sets `label`'s rescue state, returning the one it replaces.
+    pub fn set_rescued_on(
+        &mut self,
+        label: &str,
+        rescued_on: Option<RescuedOn>,
+    ) -> Option<RescuedOn> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        std::mem::replace(&mut entry.rescued_on, rescued_on)
+    }
+
+    /// A move the step found was the OS's: `label`'s home is `placement` again, written through
+    /// the geometry debounce, its previous home used up and its rescue state untouched. Returns
+    /// whether the caller arms the debounce timer.
+    pub fn revert_home(&mut self, label: &str, placement: Placement) -> bool {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.previous_home = None;
+        }
+        persist::geometry_changed(self, label, placement)
+    }
+
+    /// `label` as the monitor step reads it, with `state` read before the lock. A previous home
+    /// no longer held at `now` is dropped. `None` when the window has no entry.
+    pub fn step_window(
+        &mut self,
+        label: &str,
+        state: WindowState,
+        now: Instant,
+    ) -> Option<StepWindow> {
+        let entry = BTreeMap::get_mut(&mut self.state.entries, label)?;
+        if Option::is_some_and(Option::as_ref(&entry.previous_home), |(_, at)| {
+            !placement::previous_home_held(*at, now)
+        }) {
+            entry.previous_home = None;
+        }
+        Some(StepWindow {
+            label: String::clone(&entry.label),
+            home: Option::clone(&entry.placement),
+            rescued_on: Option::clone(&entry.rescued_on),
+            previous_home: Option::clone(&entry.previous_home),
+            state,
+        })
     }
 
     /// Every window's placement: `main`'s and each satellite's that has one.

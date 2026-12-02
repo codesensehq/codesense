@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use super::label::MAIN_LABEL;
 use super::persist;
-use super::registry::{Locked, WindowRegistry};
+use super::registry::{Locked, WindowHost, WindowRegistry};
 use tauri::{
     LogicalPosition, LogicalSize, PhysicalPosition, PhysicalSize, Position, Runtime, Size,
 };
@@ -169,6 +169,17 @@ pub enum Anchor {
     MainDefault,
 }
 
+/// Why [`place`] rescued a window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RescueReason {
+    /// Its monitor matches by name only: a resolution or arrangement change, or the other of
+    /// two identical monitors. The display is not gone.
+    NameOnly,
+    /// No monitor matches its name, or none is attached.
+    DisplayGone,
+}
+
 /// What [`place`] decided. `position` is logical and relative to `monitor`'s work area; `None`
 /// leaves the position to the OS. `home` is recorded as the window's placement only when
 /// `record` is true.
@@ -178,6 +189,8 @@ pub struct Placed {
     pub size: LogicalSize<f64>,
     pub maximized: bool,
     pub rescued: bool,
+    /// Why it is rescued; `None` when it is not.
+    pub rescue_reason: Option<RescueReason>,
     pub record: bool,
     pub monitor: Option<MonitorInfo>,
     pub home: Option<Placement>,
@@ -272,11 +285,13 @@ pub fn place(
             (None, Anchor::MainDefault) => MAIN_DEFAULT,
             _ => NO_MONITOR_DEFAULT,
         };
+        let rescued = saved.is_some() || anchor != Anchor::MainDefault;
         return Placed {
             position: None,
             size,
             maximized: false,
-            rescued: saved.is_some() || anchor != Anchor::MainDefault,
+            rescued,
+            rescue_reason: rescued.then_some(RescueReason::DisplayGone),
             record: false,
             monitor: None,
             home: None,
@@ -286,17 +301,22 @@ pub fn place(
         return place_new(anchor, monitors);
     };
     let size = LogicalSize::new(saved.width, saved.height);
-    let (monitor, wanted, rescued) = match match_monitor(&saved.monitor_key, monitors) {
-        Some((m, full)) => (m, LogicalPosition::new(saved.x, saved.y), !full),
+    let (monitor, wanted, rescue_reason) = match match_monitor(&saved.monitor_key, monitors) {
+        Some((m, full)) => (
+            m,
+            LogicalPosition::new(saved.x, saved.y),
+            (!full).then_some(RescueReason::NameOnly),
+        ),
         None => {
             // Non-empty, so a primary exists.
             let Some(m) = primary(monitors) else {
                 unreachable!("a non-empty monitor list has a primary")
             };
             let (_, fitted) = fit(m, LogicalPosition::new(0.0, 0.0), size);
-            (m, centred(m, fitted), true)
+            (m, centred(m, fitted), Some(RescueReason::DisplayGone))
         }
     };
+    let rescued = rescue_reason.is_some();
     let (position, fitted) = fit(monitor, wanted, size);
     let unchanged = position == wanted && fitted == size;
     Placed {
@@ -304,6 +324,7 @@ pub fn place(
         size: fitted,
         maximized: saved.maximized,
         rescued,
+        rescue_reason,
         record: unchanged && !rescued,
         monitor: Some(monitor.clone()),
         home: Some(saved.clone()),
@@ -319,6 +340,7 @@ fn place_new(anchor: Anchor, monitors: &[MonitorInfo]) -> Placed {
                 size: MAIN_DEFAULT,
                 maximized: false,
                 rescued: false,
+                rescue_reason: None,
                 record: false,
                 monitor: None,
                 home: None,
@@ -349,6 +371,7 @@ fn place_new(anchor: Anchor, monitors: &[MonitorInfo]) -> Placed {
         size,
         maximized: false,
         rescued: false,
+        rescue_reason: None,
         record: false,
         monitor: Some(monitor.clone()),
         home: None,
@@ -538,13 +561,7 @@ pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) -> Classifie
         persist::person_placed(&mut locked, tauri::Window::label(window), maximized, read)
     };
     if arm {
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                persist::GEOMETRY_DEBOUNCE_MS,
-            ))
-            .await;
-            persist::flush_geometry(&tauri::Manager::state::<WindowRegistry>(&app));
-        });
+        MonitorHost::arm_geometry_flush(&app);
     }
     class
 }
@@ -578,7 +595,7 @@ pub fn window_monitor<R: Runtime>(app: &tauri::AppHandle<R>, label: &str) -> Opt
 
 /// The one way a satellite's window is built (`MoveHost::create_window` on the app): hidden, at
 /// Tauri's default size with no size or position on the builder, then placed by
-/// [`apply_placement`], then shown from the main queue after the last setter, so the hook skips
+/// [`apply_tracked`], then shown from the main queue after the last setter, so the hook skips
 /// its events while it is hidden.
 pub fn create_satellite_window<R: Runtime>(
     app: &tauri::AppHandle<R>,
@@ -590,10 +607,8 @@ pub fn create_satellite_window<R: Runtime>(
     let window =
         tauri::WebviewWindowBuilder::build(tauri::WebviewWindowBuilder::visible(builder, false))
             .map_err(|e| e.to_string())?;
-    if let Some(placement) = apply_placement(&window, placed, CoordSpace::native()) {
-        let registry = tauri::Manager::state::<WindowRegistry>(app);
-        Locked::set_placement(&mut WindowRegistry::locked(&registry), label, placement);
-    }
+    let registry = tauri::Manager::state::<WindowRegistry>(app);
+    apply_tracked(app, &registry, label, placed, Instant::now());
     let shown = window.clone();
     let label = label.to_owned();
     tauri::AppHandle::run_on_main_thread(app, move || {
@@ -620,11 +635,8 @@ pub fn place_main<R: Runtime>(app: &tauri::AppHandle<R>, registry: &WindowRegist
         return;
     };
     let saved = Locked::placement_of(&WindowRegistry::locked(registry), MAIN_LABEL);
-    let space = CoordSpace::native();
-    let placed = main_placed(saved.as_ref(), &read_monitors(app), space);
-    if let Some(placement) = apply_placement(&main, &placed, space) {
-        Locked::set_placement(&mut WindowRegistry::locked(registry), MAIN_LABEL, placement);
-    }
+    let placed = main_placed(saved.as_ref(), &read_monitors(app), CoordSpace::native());
+    apply_tracked(app, registry, tauri::WebviewWindow::label(&main), &placed, Instant::now());
 }
 
 /// Every attached monitor: the one `available_monitors()` call, read through `main`'s window
@@ -783,6 +795,114 @@ pub fn on_monitors_changed(
         }
     }
     changes
+}
+
+/// What the monitor step reads and moves windows through. On the app: [`read_monitors`], the
+/// window's own getters and [`apply_placement`].
+pub trait MonitorHost: WindowHost {
+    fn monitors(&self) -> Vec<MonitorInfo>;
+    /// `label`'s state now; a window that is not there reads as hidden.
+    fn window_state(&self, label: &str) -> WindowState;
+    fn apply(&self, label: &str, placed: &Placed);
+    /// Arms the geometry debounce's timer: [`persist::GEOMETRY_DEBOUNCE_MS`], then
+    /// [`persist::flush_geometry`].
+    fn arm_geometry_flush(&self);
+}
+
+impl<R: Runtime> MonitorHost for tauri::AppHandle<R> {
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        read_monitors(self)
+    }
+
+    fn window_state(&self, label: &str) -> WindowState {
+        let Some(window) = tauri::Manager::get_webview_window(self, label) else {
+            return <WindowState as Default>::default();
+        };
+        WindowState {
+            visible: tauri::WebviewWindow::is_visible(&window).unwrap_or(false),
+            minimized: tauri::WebviewWindow::is_minimized(&window).unwrap_or(true),
+            fullscreen: tauri::WebviewWindow::is_fullscreen(&window).unwrap_or(false),
+        }
+    }
+
+    fn apply(&self, label: &str, placed: &Placed) {
+        match tauri::Manager::get_webview_window(self, label) {
+            Some(window) => {
+                apply_placement(&window, placed, CoordSpace::native());
+            }
+            None => log::warn!(target: "windows", "{label} not placed: no window"),
+        }
+    }
+
+    fn arm_geometry_flush(&self) {
+        let app = tauri::AppHandle::clone(self);
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(persist::GEOMETRY_DEBOUNCE_MS)).await;
+            persist::flush_geometry(&tauri::Manager::state::<WindowRegistry>(&app));
+        });
+    }
+}
+
+/// How long a window's events after an apply are the apply's own.
+pub const SETTLE: Duration = Duration::from_millis(500);
+
+/// Every rescue, return and restore applies through here, over [`apply_placement`]: opens the
+/// window's settle window, applies, records home when `placed.record` says so, and sets the
+/// window's rescue state, so neither a rescue, a return nor its own events become home.
+pub fn apply_tracked(
+    host: &impl MonitorHost,
+    registry: &WindowRegistry,
+    label: &str,
+    placed: &Placed,
+    now: Instant,
+) {
+    Locked::settle(&mut WindowRegistry::locked(registry), label, now + SETTLE);
+    MonitorHost::apply(host, label, placed);
+    let mut locked = WindowRegistry::locked(registry);
+    if let (true, Some(home)) = (placed.record, &placed.home) {
+        Locked::set_placement(&mut locked, label, Placement::clone(home));
+    }
+    // A window with no home is not tracked: the person's first move gives it one.
+    let rescued_on = (placed.rescued && placed.home.is_some())
+        .then(|| Placed::monitor_key(placed).map_or(RescuedOn::NoMonitor, RescuedOn::On));
+    Locked::set_rescued_on(&mut locked, label, rescued_on);
+}
+
+/// The only runner of [`on_monitors_changed`], called by the window-event hook and the macOS
+/// screen observer on the main thread. Reads the monitors and every window's state before
+/// taking the registry lock, then the homes and rescue state under it, and applies the changes
+/// in order after releasing it: each `RevertHome` before its window's `Rescue`.
+pub fn run_monitor_step(host: &impl MonitorHost, registry: &WindowRegistry, now: Instant) {
+    let monitors = MonitorHost::monitors(host);
+    let labels = Locked::window_labels(&WindowRegistry::locked(registry));
+    let states: Vec<(String, WindowState)> = Iterator::collect(
+        <Vec<String> as IntoIterator>::into_iter(labels).map(|label| {
+            let state = MonitorHost::window_state(host, &label);
+            (label, state)
+        }),
+    );
+    let changes = {
+        let mut locked = WindowRegistry::locked(registry);
+        let windows: Vec<StepWindow> = Iterator::collect(
+            <Vec<(String, WindowState)> as IntoIterator>::into_iter(states)
+                .filter_map(|(label, state)| Locked::step_window(&mut locked, &label, state, now)),
+        );
+        on_monitors_changed(&windows, &monitors, now)
+    };
+    log::info!(target: "windows", "monitor step: {} monitors, {} changes", monitors.len(), changes.len());
+    for change in changes {
+        match change {
+            PlacementChange::RevertHome { label, placement } => {
+                let arm = Locked::revert_home(&mut WindowRegistry::locked(registry), &label, placement);
+                if arm {
+                    MonitorHost::arm_geometry_flush(host);
+                }
+            }
+            PlacementChange::Rescue { label, placed } | PlacementChange::Return { label, placed } => {
+                apply_tracked(host, registry, &label, &placed, now);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1222,6 +1342,156 @@ mod place {
             classify(true, false, false, false),
             Classified::Person { maximized: false }
         );
+    }
+}
+
+/// A [`MonitorHost`] over fixture monitor lists and window states. Records every effect in
+/// order, and fails any read or apply made while the registry's lock is held.
+#[cfg(test)]
+pub(crate) mod fake_host {
+    use super::*;
+    use crate::windows::registry::WindowSlice;
+    use std::cell::RefCell;
+    use std::collections::BTreeMap;
+
+    pub const SHOWN: WindowState = WindowState {
+        visible: true,
+        minimized: false,
+        fullscreen: false,
+    };
+
+    #[derive(Debug, Clone, PartialEq)]
+    pub enum Effect {
+        Applied(String, Placed),
+        Slice(String),
+        Armed,
+    }
+
+    pub struct FakeMonitorHost<'r> {
+        registry: &'r WindowRegistry,
+        monitors: RefCell<Vec<MonitorInfo>>,
+        states: RefCell<BTreeMap<String, WindowState>>,
+        pub effects: RefCell<Vec<Effect>>,
+    }
+
+    impl<'r> FakeMonitorHost<'r> {
+        pub fn new(registry: &'r WindowRegistry, monitors: &[MonitorInfo]) -> Self {
+            Self {
+                registry,
+                monitors: RefCell::new(monitors.to_vec()),
+                states: RefCell::default(),
+                effects: RefCell::default(),
+            }
+        }
+
+        pub fn set_monitors(&self, monitors: &[MonitorInfo]) {
+            *self.monitors.borrow_mut() = monitors.to_vec();
+        }
+
+        /// A window with no state set is shown.
+        pub fn set_state(&self, label: &str, state: WindowState) {
+            self.states.borrow_mut().insert(label.to_owned(), state);
+        }
+
+        /// Every apply, in order, and clears the record.
+        pub fn take_applied(&self) -> Vec<(String, Placed)> {
+            let effects = std::mem::take(&mut *self.effects.borrow_mut());
+            effects
+                .into_iter()
+                .filter_map(|e| match e {
+                    Effect::Applied(label, placed) => Some((label, placed)),
+                    _ => None,
+                })
+                .collect()
+        }
+
+        fn unlocked(&self, what: &str) {
+            assert!(!self.registry.is_locked(), "{what} under the registry lock");
+        }
+    }
+
+    impl WindowHost for FakeMonitorHost<'_> {
+        fn send_slice(&self, slice: &WindowSlice) {
+            self.effects
+                .borrow_mut()
+                .push(Effect::Slice(slice.label.clone()));
+        }
+
+        fn focus(&self, _: &str) {}
+    }
+
+    impl MonitorHost for FakeMonitorHost<'_> {
+        fn monitors(&self) -> Vec<MonitorInfo> {
+            self.unlocked("monitors read");
+            self.monitors.borrow().clone()
+        }
+
+        fn window_state(&self, label: &str) -> WindowState {
+            self.unlocked("window state read");
+            self.states.borrow().get(label).copied().unwrap_or(SHOWN)
+        }
+
+        fn apply(&self, label: &str, placed: &Placed) {
+            self.unlocked("apply");
+            self.effects
+                .borrow_mut()
+                .push(Effect::Applied(label.to_owned(), placed.clone()));
+        }
+
+        fn arm_geometry_flush(&self) {
+            self.effects.borrow_mut().push(Effect::Armed);
+        }
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::fake_host::*;
+    use super::fixtures::*;
+    use super::*;
+
+    fn on_b() -> Placement {
+        saved(&b(), 100.0, 50.0, 1000.0, 700.0, false)
+    }
+
+    /// `main` and `sat-1`, both at home on `b`.
+    fn at_home(reg: &WindowRegistry, host: &FakeMonitorHost<'_>) {
+        reg.add_satellite(host, "sat-1").unwrap();
+        let mut locked = reg.locked();
+        for label in [MAIN_LABEL, "sat-1"] {
+            assert!(Locked::set_placement(&mut locked, label, on_b()));
+        }
+    }
+
+    #[test]
+    fn a_disconnect_rescues_main_and_a_satellite_outside_the_lock() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a(), b()]);
+        at_home(&reg, &host);
+        host.take_applied();
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, Instant::now());
+        let applied = host.take_applied();
+        let labels: Vec<&str> = applied.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, [MAIN_LABEL, "sat-1"]);
+        for (_, placed) in &applied {
+            assert_eq!(placed.monitor, Some(a()));
+            assert!(placed.rescued);
+        }
+        assert_eq!(Locked::placement_of(&reg.locked(), "sat-1"), Some(on_b()));
+    }
+
+    #[test]
+    fn a_hidden_window_is_read_and_skipped() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        at_home(&reg, &host);
+        host.take_applied();
+        host.set_state("sat-1", WindowState::default());
+        run_monitor_step(&host, &reg, Instant::now());
+        let applied = host.take_applied();
+        assert_eq!(applied.len(), 1);
+        assert_eq!(applied[0].0, MAIN_LABEL);
     }
 }
 
