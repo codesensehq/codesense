@@ -15,7 +15,10 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use log::warn;
 use serde::{Deserialize, Serialize};
+
+use super::MetadataValidityConfig;
 
 /// How long the scan command called without a channel has.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(10);
@@ -40,6 +43,13 @@ pub struct ScanProgress {
     pub stopped: bool,
 }
 
+/// When a streaming scan sends its first partial.
+pub(super) const FIRST_PARTIAL_MS: u64 = 750;
+/// The least time between partials.
+pub(super) const PARTIAL_INTERVAL_MS: u64 = 2_000;
+/// The most time between partials, however long one takes to build.
+pub(super) const MAX_PARTIAL_INTERVAL_MS: u64 = 10_000;
+
 /// Where a streaming scan sends each partial tree, as JSON. An `Err` means
 /// the receiver is gone.
 pub(super) type Sink = Box<dyn FnMut(String) -> Result<(), String>>;
@@ -57,9 +67,112 @@ pub(super) enum ScanBudget {
     },
 }
 
-/// A streaming scan's sink.
+/// What a partial shows: the dirs listed, the files resolved and the files
+/// the overlay read. A partial that would show the same as the last one isn't
+/// sent.
+pub(super) type PartialKey = (u32, usize, usize);
+
+/// A streaming scan's sink, and when it next sends.
 pub(super) struct Partials {
     sink: Sink,
+    /// The scan's metadata config, which `build` checks each doc against.
+    meta_cfg: Option<MetadataValidityConfig>,
+    cadence: Cadence,
+    last_key: Option<PartialKey>,
+    sent: usize,
+    first_at: Option<Duration>,
+    /// The receiver went away, or the final tree is made: no more partials.
+    closed: bool,
+}
+
+/// When the next partial is due: [`FIRST_PARTIAL_MS`] after the start, then
+/// eight times the last one's cost after it, from [`PARTIAL_INTERVAL_MS`] to
+/// [`MAX_PARTIAL_INTERVAL_MS`]. A big tree is built less often, so building
+/// partials takes at most an eighth of the scan.
+pub(super) struct Cadence {
+    start: Instant,
+    last_sent: Option<Instant>,
+    last_cost: Duration,
+}
+
+impl Cadence {
+    pub(super) fn new(start: Instant) -> Cadence {
+        Cadence {
+            start,
+            last_sent: None,
+            last_cost: Duration::ZERO,
+        }
+    }
+
+    pub(super) fn is_due(&self, now: Instant) -> bool {
+        match self.last_sent {
+            None => now >= self.start + Duration::from_millis(FIRST_PARTIAL_MS),
+            Some(last) => now >= last + partial_interval(self.last_cost),
+        }
+    }
+
+    fn note_sent(&mut self, at: Instant, cost: Duration) {
+        self.last_sent = Some(at);
+        self.last_cost = cost;
+    }
+}
+
+/// The time between partials after one that took `cost` to build and send.
+pub(super) fn partial_interval(cost: Duration) -> Duration {
+    (cost * 8).clamp(
+        Duration::from_millis(PARTIAL_INTERVAL_MS),
+        Duration::from_millis(MAX_PARTIAL_INTERVAL_MS),
+    )
+}
+
+impl Partials {
+    fn new(sink: Sink, now: Instant) -> Partials {
+        Partials {
+            sink,
+            meta_cfg: None,
+            cadence: Cadence::new(now),
+            last_key: None,
+            sent: 0,
+            first_at: None,
+            closed: false,
+        }
+    }
+
+    /// Send the partial `render` makes when one is due and it would show
+    /// something new. `now` is when the scan reached this point.
+    pub(super) fn offer_partial(
+        &mut self,
+        now: Instant,
+        key: PartialKey,
+        render: impl FnOnce(&MetadataValidityConfig) -> Option<String>,
+    ) {
+        if self.closed || !self.partial_due(now) || self.last_key == Some(key) {
+            return;
+        }
+        let Some(json) = self.meta_cfg.as_ref().and_then(render) else {
+            return;
+        };
+        if let Err(error) = (self.sink)(json) {
+            warn!(
+                target: "pipeline_scanner",
+                "scan_pipeline_tree: the partial tree receiver is gone, so the scan sends no more: {error}"
+            );
+            self.closed = true;
+            return;
+        }
+        self.cadence.note_sent(now, now.elapsed());
+        self.last_key = Some(key);
+        self.sent += 1;
+        self.first_at.get_or_insert(now - self.cadence.start);
+    }
+
+    fn partial_due(&self, now: Instant) -> bool {
+        #[cfg(test)]
+        if let Some(due) = super::scan_cache::seams::partial_due() {
+            return due;
+        }
+        self.cadence.is_due(now)
+    }
 }
 
 impl ScanBudget {
@@ -69,9 +182,35 @@ impl ScanBudget {
         match sink {
             Some(sink) => ScanBudget::Stream {
                 stop: now + SCAN_HARD_LIMIT,
-                partials: RefCell::new(Partials { sink }),
+                partials: RefCell::new(Partials::new(sink, now)),
             },
             None => ScanBudget::Deadline(now + COMMAND_DEADLINE),
+        }
+    }
+
+    /// Give a streaming scan's partials the metadata config `build` checks
+    /// each doc against.
+    pub(super) fn arm_partials(&self, meta_cfg: &MetadataValidityConfig) {
+        if let ScanBudget::Stream { partials, .. } = self {
+            partials.borrow_mut().meta_cfg = Some(meta_cfg.clone());
+        }
+    }
+
+    /// The scan has made its final tree: no partial follows it.
+    pub(super) fn close_partials(&self) {
+        if let ScanBudget::Stream { partials, .. } = self {
+            partials.borrow_mut().closed = true;
+        }
+    }
+
+    /// The partials sent, and how long after the start the first went.
+    pub(super) fn partials_sent(&self) -> (usize, Option<Duration>) {
+        match self {
+            ScanBudget::Stream { partials, .. } => {
+                let partials = partials.borrow();
+                (partials.sent, partials.first_at)
+            }
+            ScanBudget::Unbounded | ScanBudget::Deadline(_) => (0, None),
         }
     }
 

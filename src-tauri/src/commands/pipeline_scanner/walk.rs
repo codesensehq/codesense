@@ -98,10 +98,10 @@ fn index(at: usize) -> u32 {
 }
 
 /// List `listing.dirs[listed..]` in order until all are listed or the
-/// deadline passes.
+/// budget runs out. A streaming scan sends partials as it goes.
 pub(super) fn walk(listing: &mut DirListing, stats: &ScanStats) {
     while (listing.listed as usize) < listing.dirs.len() {
-        if stats.expired() || !list_next_dir(listing, stats) {
+        if stats.cut_here(listing, &[]) || !list_next_dir(listing, stats) {
             return;
         }
         listing.listed += 1;
@@ -158,7 +158,7 @@ fn list_next_dir(listing: &mut DirListing, stats: &ScanStats) -> bool {
     let mut supporting_doc_entries: Vec<(String, ListedFile)> = Vec::new();
 
     for entry in entries {
-        if stats.expired() {
+        if stats.cut_here(listing, &[]) {
             stats.add_walk(walk_t);
             return false;
         }
@@ -349,7 +349,7 @@ fn resolve_dir<'c>(
         let mut read_failure = stats.read_failure.borrow_mut();
         read_failure.get_or_insert_with(|| failure.clone());
     }
-    if stats.expired() {
+    if stats.cut_here(listing, slots) {
         return false;
     }
     if let Some(main) = dir.main {
@@ -366,7 +366,7 @@ fn resolve_dir<'c>(
         if file.kind != EntryKind::Story || dir.main == Some(at) {
             continue;
         }
-        if stats.expired() {
+        if stats.cut_here(listing, slots) {
             return false;
         }
         let path = file.path.as_path();

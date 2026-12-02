@@ -8,23 +8,61 @@
 //! than `listing.files`) is a pending row with only its name and path.
 
 use std::path::Path;
+use std::time::Instant;
 
 use super::scan_cache::MainParse;
 use super::walk::{DirListing, EntryKind, Resolved};
 use super::{
     compute_metadata_validity, parse_pipeline_json, route_file_entry, sanitize_optional_string,
-    DerivedPipelineTree, DocRef, MainDoc, MetadataValidityConfig, ScanStats, StoryRef,
+    DerivedPipelineTree, DocRef, MainDoc, MetadataValidityConfig, ScanProgress, ScanStats,
+    StoryRef,
 };
 
 /// The tree rooted at `listing.dirs[0]`; `slots` holds what `resolve` found
-/// for each file, in `listing.files` order.
+/// for each file, in `listing.files` order. `timed` is the scan whose build
+/// phase this is; a partial tree isn't timed.
 pub(super) fn build(
     listing: &DirListing,
     slots: &[Resolved<'_>],
     meta_cfg: &MetadataValidityConfig,
-    stats: &ScanStats,
+    timed: Option<&ScanStats>,
 ) -> DerivedPipelineTree {
-    build_dir(listing, slots, 0, meta_cfg, stats)
+    build_dir(listing, slots, 0, meta_cfg, timed)
+}
+
+/// How far a scan with `listing` and `slots` got: the files listed, the
+/// stories and main docs not read yet, and the dirs not listed yet.
+pub(super) fn progress(
+    listing: &DirListing,
+    slots: &[Resolved<'_>],
+    stopped: bool,
+) -> ScanProgress {
+    let files_pending = listing.dirs[..listing.listed as usize]
+        .iter()
+        .flat_map(|dir| {
+            dir.files.clone().filter(move |&at| {
+                dir.main == Some(at) || listing.files[at as usize].kind == EntryKind::Story
+            })
+        })
+        .filter(|&at| matches!(slots.get(at as usize), None | Some(Resolved::Skipped)))
+        .count();
+    ScanProgress {
+        files_seen: listing.files.len(),
+        files_pending,
+        dirs_pending: listing.dirs.len() - listing.listed as usize,
+        stopped,
+    }
+}
+
+/// The build phase's timer: none when the build isn't timed.
+fn timer(timed: Option<&ScanStats>) -> Option<Instant> {
+    timed?.timer()
+}
+
+fn add_build(timed: Option<&ScanStats>, build_t: Option<Instant>) {
+    if let Some(stats) = timed {
+        stats.add_build(build_t);
+    }
 }
 
 fn build_dir(
@@ -32,7 +70,7 @@ fn build_dir(
     slots: &[Resolved<'_>],
     at: u32,
     meta_cfg: &MetadataValidityConfig,
-    stats: &ScanStats,
+    timed: Option<&ScanStats>,
 ) -> DerivedPipelineTree {
     let dir = &listing.dirs[at as usize];
     let dir_name = dir
@@ -79,7 +117,7 @@ fn build_dir(
             (EntryKind::Story, Some(Resolved::Fresh(cached))) => {
                 // RF-perf-11 (AC-1): the build phase is `route_file_entry`
                 // alone, timed the same on both arms.
-                let build_t = stats.timer();
+                let build_t = timer(timed);
                 route_file_entry(
                     name(),
                     &entry.path,
@@ -92,10 +130,10 @@ fn build_dir(
                     // The disk-truth gate proved the cached mtime current.
                     Some(cached.mtime),
                 );
-                stats.add_build(build_t);
+                add_build(timed, build_t);
             }
             (EntryKind::Story, Some(Resolved::Parse(parse))) => {
-                let build_t = stats.timer();
+                let build_t = timer(timed);
                 route_file_entry(
                     name(),
                     &entry.path,
@@ -107,7 +145,7 @@ fn build_dir(
                     parse.open_tags.clone(),
                     parse.mtime,
                 );
-                stats.add_build(build_t);
+                add_build(timed, build_t);
             }
             // A plain row: a supporting doc, or a story-kind file not read
             // yet, which is routed to `stories` or `docs` once it is.
@@ -143,7 +181,7 @@ fn build_dir(
     let sub_epics: Vec<DerivedPipelineTree> = dir
         .subdirs
         .clone()
-        .map(|child| build_dir(listing, slots, child, meta_cfg, stats))
+        .map(|child| build_dir(listing, slots, child, meta_cfg, timed))
         .collect();
 
     // Only run ordering validation when the JSON has a `version` field: a

@@ -21,6 +21,7 @@ use crate::content_engine::mtime_cache::{lock_recover, shared, FileStamp};
 use crate::install::frontmatter_cache::{FrontmatterCache, SharedFrontmatterCache};
 
 mod persisted;
+mod stream;
 
 fn write(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -513,8 +514,10 @@ fn a_file_that_changes_during_its_read_is_used_but_not_stored() {
 /// callers: one tree, the same counters, and cuts and failures in the
 /// listing's (breadth-first) order.
 mod split {
+    use std::cell::RefCell;
     use std::fs;
     use std::path::{Path, PathBuf};
+    use std::rc::Rc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
@@ -532,11 +535,11 @@ mod split {
     /// as its main doc; every other dir falls back to the README names.
     const MAIN_DOC: &str = "Epic.md";
 
-    /// How both sides scan.
+    /// How a scan runs.
     struct Scan<'a> {
         fc: Option<&'a FrontmatterCache>,
         caller: CallerScope,
-        /// A deadline scan (the command's), or a legacy one with none.
+        /// A deadline scan (the command's), or an unbounded one.
         deadline: bool,
     }
 
@@ -560,10 +563,36 @@ mod split {
         cache: Option<&SharedScanParseCache>,
         deadline: Option<Instant>,
     ) -> (Result<DerivedPipelineTree, String>, Counters) {
+        let budget = deadline.map_or(ScanBudget::Unbounded, ScanBudget::Deadline);
+        run_with(root, scan, cache, budget)
+    }
+
+    /// The partial trees a streaming scan sent.
+    type Sent = Rc<RefCell<Vec<String>>>;
+
+    /// A streaming budget whose partials land in the returned list.
+    fn stream() -> (ScanBudget, Sent) {
+        let sent = Sent::default();
+        let into = Rc::clone(&sent);
+        let sink = Box::new(move |json: String| {
+            into.borrow_mut().push(json);
+            Ok(())
+        });
+        let budget = ScanBudget::for_command(Some(sink), Instant::now());
+        (budget, sent)
+    }
+
+    fn run_with(
+        root: &Path,
+        scan: &Scan,
+        cache: Option<&SharedScanParseCache>,
+        budget: ScanBudget,
+    ) -> (Result<DerivedPipelineTree, String>, Counters) {
+        budget.arm_partials(&MetadataValidityConfig::default());
         let stats = ScanStats {
             view: crate::context_repo::inheritance::view_for_content(root),
             caller: scan.caller.clone(),
-            budget: deadline.map_or(ScanBudget::Unbounded, ScanBudget::Deadline),
+            budget,
             scan: cache.map(|cache| ScanSession::new(Arc::clone(cache), true)),
             ..ScanStats::new()
         };
@@ -630,39 +659,95 @@ mod split {
         run(root, scan, cache, deadline)
     }
 
-    /// Every mode scans `root` to one tree: unbounded and deadline with no
-    /// caches, counting the same; then with both caches cold, warm (reading
-    /// nothing) and after `edit` (as a scan with no scan cache sees it).
+    /// A streaming scan of `root` as `scan` says, sending a partial at every
+    /// tick: its result and counters, and the partials it sent.
+    fn scan_streaming(
+        root: &Path,
+        scan: &Scan,
+        cache: Option<&SharedScanParseCache>,
+    ) -> (Result<DerivedPipelineTree, String>, Counters, Vec<String>) {
+        let (budget, sent) = stream();
+        seams::set_partial_every(Some(1));
+        let (result, counters) = run_with(root, scan, cache, budget);
+        seams::set_partial_every(None);
+        (result, counters, sent.take())
+    }
+
+    /// A deadline scan and a streaming one, each with its own copy of
+    /// `cache`'s state: the same tree or error, the same counters, and no
+    /// `pending` or `progress` key in the final tree. The deadline scan's
+    /// result.
+    fn deadline_and_stream(
+        root: &Path,
+        scan: &Scan,
+        caches: Option<(&SharedScanParseCache, &SharedScanParseCache)>,
+    ) -> Result<DerivedPipelineTree, String> {
+        let deadline = Some(Instant::now() + Duration::from_secs(600));
+        let (timed, timed_counts) = run(root, scan, caches.map(|c| c.0), deadline);
+        let (streamed, streamed_counts, sent) = scan_streaming(root, scan, caches.map(|c| c.1));
+        match (&timed, &streamed) {
+            (Ok(timed), Ok(streamed)) => {
+                let timed = json(timed);
+                assert_same("stream", &timed, &json(streamed));
+                assert!(!timed.contains("\"pending\"") && !timed.contains("\"progress\""));
+            }
+            (timed, streamed) => assert_eq!(
+                timed.as_ref().map(json),
+                streamed.as_ref().map(json),
+                "the same error"
+            ),
+        }
+        assert_eq!(timed_counts, streamed_counts, "the same counters");
+        assert!(
+            sent.iter().all(|partial| partial.contains("\"progress\"")),
+            "every partial says how far the scan got"
+        );
+        timed
+    }
+
+    fn scan_as<'a>(
+        fc: Option<&'a FrontmatterCache>,
+        caller: &CallerScope,
+        deadline: bool,
+    ) -> Scan<'a> {
+        Scan {
+            fc,
+            caller: caller.clone(),
+            deadline,
+        }
+    }
+
+    /// Every mode scans `root` to one tree: unbounded, deadline and stream
+    /// with no caches, counting the same; then deadline and stream with both
+    /// caches cold, warm (reading nothing) and after `edit` (as a scan with
+    /// no scan cache sees it).
     fn one_tree_in_every_mode(
         root: &Path,
         fc: &FrontmatterCache,
         caller: &CallerScope,
         edit: impl FnOnce(),
     ) {
-        let scan = |fc: Option<&FrontmatterCache>, deadline: bool| Scan {
-            fc,
-            caller: caller.clone(),
-            deadline,
-        };
-        let (unbounded, unbounded_counts) = scan_with(root, &scan(None, false), None);
-        let (deadline, deadline_counts) = scan_with(root, &scan(None, true), None);
-        assert_same(
-            "deadline",
-            &json(&unbounded.unwrap()),
-            &json(&deadline.unwrap()),
-        );
+        let (unbounded, unbounded_counts) = scan_with(root, &scan_as(None, caller, false), None);
+        let (deadline, deadline_counts) = scan_with(root, &scan_as(None, caller, true), None);
+        let unbounded = json(&unbounded.unwrap());
+        assert_same("deadline", &unbounded, &json(&deadline.unwrap()));
         assert_eq!(unbounded_counts, deadline_counts, "the same counters");
+        assert!(!unbounded.contains("\"pending\"") && !unbounded.contains("\"progress\""));
+        deadline_and_stream(root, &scan_as(None, caller, true), None).unwrap();
 
-        let indexed = scan(Some(fc), true);
-        let cache = fresh_cache();
-        let (cold, _) = scan_with(root, &indexed, Some(&cache));
-        let (warm, warm_counts) = scan_with(root, &indexed, Some(&cache));
-        assert_same("warm", &json(&cold.unwrap()), &json(&warm.unwrap()));
+        let indexed = scan_as(Some(fc), caller, true);
+        let (timed, streamed) = (fresh_cache(), fresh_cache());
+        let caches = Some((&timed, &streamed));
+        let cold = deadline_and_stream(root, &indexed, caches).unwrap();
+        let (warm, warm_counts) = scan_with(root, &indexed, Some(&timed));
+        assert_same("warm", &json(&cold), &json(&warm.unwrap()));
         assert_eq!(warm_counts.inline, 0, "a warm scan reads nothing");
+        let (_, streamed_warm, _) = scan_streaming(root, &indexed, Some(&streamed));
+        assert_eq!(streamed_warm, warm_counts, "a warm stream reads nothing");
         edit();
-        let (edited, _) = scan_with(root, &indexed, Some(&cache));
+        let edited = deadline_and_stream(root, &indexed, caches).unwrap();
         let (uncached, _) = scan_with(root, &indexed, None);
-        assert_same("edited", &json(&uncached.unwrap()), &json(&edited.unwrap()));
+        assert_same("edited", &json(&uncached.unwrap()), &json(&edited));
     }
 
     /// A frontmatter cache that indexes `stories` under `team`.
@@ -982,8 +1067,8 @@ mod split {
         );
     }
 
-    /// An unreadable sub-dir: a legacy scan lists it as an `order_error` node,
-    /// a deadline scan fails.
+    /// An unreadable sub-dir: an unbounded scan lists it as an `order_error`
+    /// node, a deadline or streaming scan fails.
     #[cfg(unix)]
     #[test]
     fn an_unreadable_dir_is_an_error_node_or_fails_the_scan() {
@@ -1000,18 +1085,19 @@ mod split {
                     caller: caller.clone(),
                     deadline,
                 };
-                let result = scan_with(&hand.content, &scan, None).0;
                 if deadline {
-                    assert!(result.unwrap_err().starts_with("Failed to read directory:"));
+                    let error = deadline_and_stream(&hand.content, &scan, None).unwrap_err();
+                    assert!(error.starts_with("Failed to read directory:"), "{error}");
                 } else {
-                    assert!(json(&result.unwrap()).contains("Failed to read directory"));
+                    let tree = scan_with(&hand.content, &scan, None).0.unwrap();
+                    assert!(json(&tree).contains("Failed to read directory"));
                 }
             }
         }
     }
 
-    /// A dir that lists but whose entries don't stat: a legacy scan skips
-    /// them, a deadline scan fails on the first.
+    /// A dir that lists but whose entries don't stat: an unbounded scan skips
+    /// them, a deadline or streaming scan fails on the first.
     #[cfg(unix)]
     #[test]
     fn an_unsearchable_dir_is_skipped_or_fails_the_scan() {
@@ -1031,13 +1117,12 @@ mod split {
                 caller: CallerScope::Human,
                 deadline,
             };
-            let result = scan_with(&root, &scan, None).0;
             if deadline {
-                let error = result.unwrap_err();
+                let error = deadline_and_stream(&root, &scan, None).unwrap_err();
                 let named = format!("Failed to read directory: {}: ", entry.display());
                 assert!(error.starts_with(&named), "{error}");
             } else {
-                let tree = result.unwrap();
+                let tree = scan_with(&root, &scan, None).0.unwrap();
                 let listed = node(&tree, "u");
                 assert!(listed.stories.is_empty() && listed.docs.is_empty());
                 assert!(listed.order_error.is_none(), "listed, not failed");

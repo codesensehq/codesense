@@ -242,8 +242,8 @@ pub(super) mod last_counts {
 }
 
 /// Test-only seams: a deadline that fires after a number of reads or listed
-/// dirs, a hook between a read and its re-stat, and the counts of the last
-/// scan.
+/// dirs, a hook between a read and its re-stat, a partial-tree clock that
+/// counts ticks, and the counts of the last scan.
 #[cfg(test)]
 pub(super) mod seams {
     use std::cell::{Cell, RefCell};
@@ -258,6 +258,23 @@ pub(super) mod seams {
         /// The budget, and the dirs listed since it was set.
         static LIST_BUDGET: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
         static BEFORE_RESTAT: RefCell<Option<Hook>> = const { RefCell::new(None) };
+        /// Every how many ticks a partial is due, and the ticks since it was set.
+        static PARTIAL_EVERY: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
+    }
+
+    /// Make a partial due at every `n`th tick of a streaming scan, in place
+    /// of the clock; `None` gives the clock back.
+    pub(in crate::commands::pipeline_scanner) fn set_partial_every(n: Option<usize>) {
+        PARTIAL_EVERY.with(|every| every.set(n.map(|n| (n, 0))));
+    }
+
+    /// Whether this tick's partial is due, when the clock is replaced.
+    pub(in crate::commands::pipeline_scanner) fn partial_due() -> Option<bool> {
+        PARTIAL_EVERY.with(|every| {
+            let (n, ticks) = every.get()?;
+            every.set(Some((n, ticks + 1)));
+            Some((ticks + 1) % n == 0)
+        })
     }
 
     /// Make the scan's deadline fire once it has made `reads` reads.

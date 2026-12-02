@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 use std::fs;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use super::*;
 use crate::commands::pipeline_scanner::scan_cache::seams;
@@ -129,7 +130,7 @@ fn pending_shapes_before_anything_is_read() {
     seams::set_list_budget(None);
     assert_eq!(listing.listed, 1, "the root alone is listed");
 
-    let tree = build::build(&listing, &[], &meta_cfg, &stats);
+    let tree = build::build(&listing, &[], &meta_cfg, None);
     let pending: Vec<(&str, bool)> = tree
         .docs
         .iter()
@@ -151,6 +152,68 @@ fn pending_shapes_before_anything_is_read() {
 
     walk::walk(&mut listing, &stats);
     let slots = walk::resolve(&listing, &default_summary_headings(), None, &stats);
-    let json = serde_json::to_string(&build::build(&listing, &slots, &meta_cfg, &stats)).unwrap();
+    let json = serde_json::to_string(&build::build(&listing, &slots, &meta_cfg, None)).unwrap();
     assert!(!json.contains("pending"), "{json}");
+}
+
+#[test]
+fn budget_for_command() {
+    let now = Instant::now();
+    let ScanBudget::Deadline(deadline) = ScanBudget::for_command(None, now) else {
+        panic!("no channel: a deadline");
+    };
+    assert_eq!(deadline, now + Duration::from_secs(10));
+    let sink: Sink = Box::new(|_| Ok(()));
+    let ScanBudget::Stream { stop, .. } = ScanBudget::for_command(Some(sink), now) else {
+        panic!("a channel: a stream");
+    };
+    assert_eq!(stop, now + Duration::from_secs(120));
+}
+
+#[test]
+fn partial_cadence_starts_at_750_ms_then_follows_the_cost() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let mut cadence = Cadence::new(start);
+    assert!(!cadence.is_due(start + ms(749)));
+    assert!(cadence.is_due(start + ms(750)));
+    // The next is 8 × the cost after the last, from 2 s to 10 s.
+    for (cost, interval) in [(100, 2_000), (500, 4_000), (5_000, 10_000)] {
+        let at = start + ms(1_000);
+        cadence.note_sent(at, ms(cost));
+        assert!(!cadence.is_due(at + ms(interval - 1)), "cost {cost} ms");
+        assert!(cadence.is_due(at + ms(interval)), "cost {cost} ms");
+    }
+}
+
+#[test]
+fn partial_cadence_skips_an_unchanged_key_and_ends_with_the_final_tree() {
+    let start = Instant::now();
+    let ms = Duration::from_millis;
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let into = std::rc::Rc::clone(&sent);
+    let sink: Sink = Box::new(move |json| {
+        into.borrow_mut().push(json);
+        Ok(())
+    });
+    let budget = ScanBudget::for_command(Some(sink), start);
+    budget.arm_partials(&MetadataValidityConfig::default());
+    let ScanBudget::Stream { partials, .. } = &budget else {
+        unreachable!()
+    };
+    let offer = |at: u64, key: PartialKey| {
+        let render = |_: &MetadataValidityConfig| Some(format!("{key:?}"));
+        partials
+            .borrow_mut()
+            .offer_partial(start + ms(at), key, render);
+    };
+    offer(500, (1, 0, 0)); // not due yet
+    offer(800, (1, 0, 0)); // the first
+    offer(900, (2, 0, 0)); // not due again yet
+    offer(2_800, (1, 0, 0)); // due, but nothing new
+    offer(2_900, (2, 5, 0)); // due and new
+    budget.close_partials();
+    offer(9_000, (3, 9, 0)); // after the final tree
+    assert_eq!(*sent.borrow(), ["(1, 0, 0)", "(2, 5, 0)"]);
+    assert_eq!(budget.partials_sent(), (2, Some(ms(800))));
 }

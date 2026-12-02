@@ -418,7 +418,7 @@ pub(crate) fn open_tags_map(
 /// the already-loaded org config (no per-file lockfile walk — locked decision
 /// #5). Threaded into the walk; `build_story_ref` / the doc builder validate
 /// each doc's constrained fields against it via the shared predicate.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct MetadataValidityConfig {
     /// The active team's **configured** `owner/repo` slugs (the validity bar).
     /// Empty ⇒ "unknown" ⇒ source_repo membership badging disabled (syntactic
@@ -1135,6 +1135,8 @@ struct ScanStats {
     view: Option<std::sync::Arc<crate::context_repo::inheritance::TeamView>>,
     /// The clock the scan runs against, and whether a read failure fails it.
     budget: ScanBudget,
+    /// A streaming scan ran out of time: what it has is its final tree.
+    stopped: std::cell::Cell<bool>,
     read_failure: std::cell::RefCell<Option<String>>,
     cache_misses: std::cell::Cell<usize>,
     /// SW-FX-9: count of stale cache hits — entries whose backing file is
@@ -1195,6 +1197,7 @@ impl ScanStats {
             view: None,
             caller: Default::default(),
             budget: ScanBudget::Unbounded,
+            stopped: std::cell::Cell::new(false),
             read_failure: std::cell::RefCell::new(None),
             cache_misses: std::cell::Cell::new(0),
             cache_stale: std::cell::Cell::new(0),
@@ -1208,6 +1211,36 @@ impl ScanStats {
             scan: None,
         }
     }
+    /// Whether the scan stops here, with `listing` and `slots` what it has:
+    /// its budget ran out. A streaming scan first sends a partial when one is
+    /// due, and once out of time stays stopped.
+    fn cut_here(&self, listing: &walk::DirListing, slots: &[walk::Resolved<'_>]) -> bool {
+        if self.stopped.get() {
+            return true;
+        }
+        self.send_partial(listing, slots);
+        if !self.expired() {
+            return false;
+        }
+        self.stopped.set(self.budget.stops());
+        true
+    }
+
+    /// Send a streaming scan's partial tree of `listing` and `slots`, when
+    /// one is due. Building it reads nothing.
+    fn send_partial(&self, listing: &walk::DirListing, slots: &[walk::Resolved<'_>]) {
+        let ScanBudget::Stream { partials, .. } = &self.budget else {
+            return;
+        };
+        let now = std::time::Instant::now();
+        let key = (listing.listed, self.hits() + self.inline(), 0);
+        partials.borrow_mut().offer_partial(now, key, |meta_cfg| {
+            let mut tree = build::build(listing, slots, meta_cfg, None);
+            tree.progress = Some(build::progress(listing, slots, false));
+            Result::ok(serde_json::to_string(&tree))
+        });
+    }
+
     fn expired(&self) -> bool {
         #[cfg(test)]
         if scan_cache::seams::read_budget_spent(self.inline())
@@ -1384,7 +1417,17 @@ fn scan_dir(
     let mut listing = walk::DirListing::new(dir_absolute, dir_path_rel, main_doc);
     walk::walk(&mut listing, stats);
     let slots = walk::resolve(&listing, summary_headings, cache, stats);
-    build::build(&listing, &slots, meta_cfg, stats)
+    let mut tree = build::build(&listing, &slots, meta_cfg, Some(stats));
+    if stats.stopped.get() {
+        // A stopped scan is final: the dirs `resolve` didn't reach still
+        // fail it.
+        let mut read_failure = stats.read_failure.borrow_mut();
+        if read_failure.is_none() {
+            *read_failure = listing.dirs.iter().find_map(|dir| dir.walk_failure.clone());
+        }
+        tree.progress = Some(build::progress(&listing, &slots, true));
+    }
+    tree
 }
 
 /// Compute `{teamContentPath}/{pipeline_root}`, returning an error if the
@@ -1669,7 +1712,8 @@ fn scan_outcome(
     tree: DerivedPipelineTree,
     stats: &ScanStats,
 ) -> Result<DerivedPipelineTree, String> {
-    if stats.expired() {
+    // A streaming scan that runs out of time keeps what it has instead.
+    if !stats.budget.stops() && stats.expired() {
         return Err("Reading team context timed out; the incomplete scan was discarded".into());
     }
     if stats.budget.strict() {
@@ -1770,6 +1814,7 @@ fn scan_pipeline_tree_with_deadline_for(
     // Only a walk of the whole root (no pipeline root, no scope) sees every
     // file, so only it records what it sees for the prune.
     let whole_root = target == team_content_path;
+    budget.arm_partials(meta_cfg);
     let stats = ScanStats {
         view,
         caller: caller.clone(),
@@ -1791,6 +1836,7 @@ fn scan_pipeline_tree_with_deadline_for(
     if let Some(overlay) = overlay {
         overlay(&mut tree, &stats)?;
     }
+    stats.budget.close_partials();
 
     let misses = stats.misses();
     if misses > 0 {
@@ -1852,15 +1898,17 @@ fn scan_pipeline_tree_with_deadline_for(
             target: crate::install::frontmatter_perf::SYNC_TIMING_TARGET,
             "scan_pipeline_tree phases: walk={}us read_parse={}us build={}us \
              files={total} cache_hits={hits} inline_parses={inline} stale={} \
-             hit_ratio={hit_ratio:.3}",
+             hit_ratio={hit_ratio:.3} partials={}",
             phase.walk_us, phase.read_parse_us, phase.build_us, stale,
+            stats.budget.partials_sent().0,
         );
     }
-    // Prune only after a complete walk of the whole root: a scoped or partial
-    // walk doesn't see every file, so it would evict live entries.
+    // Prune only after a complete walk of the whole root: a scoped, partial
+    // or stopped walk doesn't see every file, so it would evict live entries.
     let complete = stats.read_failure.borrow().is_none()
         && directory_read_failure(&tree).is_none()
-        && whole_root;
+        && whole_root
+        && !stats.stopped.get();
     let index_gaps = stats.index_gaps.take();
     if let (Some(scan), true) = (stats.scan, complete) {
         scan.prune_unseen();
@@ -2185,8 +2233,7 @@ fn scan_and_heal_index(
         Some(&mut overlay),
     )?;
     drop(snapshot);
-    let past_deadline =
-        || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
+    let past_deadline = || deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline);
     if past_deadline() {
         return Err("Reading team context timed out during inherited resolution".into());
     }
