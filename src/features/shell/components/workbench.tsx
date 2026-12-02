@@ -67,7 +67,6 @@ import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 import { NoTeamTabHost } from "./no-team-tab-host";
 import { PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
 import { RightBarColumn, RightBarOverlaySlot, useBarNavPx, useMainRowWidth } from "./right-bar";
-import { TileHostMount } from "./tile-host-mount";
 import { TeamCrashFallback } from "./root-crash-fallback";
 import { tileZonePriorityCollision } from "./tile-zone-collision";
 
@@ -337,9 +336,6 @@ export function Workbench() {
                   )}
                 </div>
               ))}
-              {!terminalSectionShown && (
-                <TileHostMount teamKey={activeTeamKey} workspaceLeaves={false} />
-              )}
             </div>
 
             {/* SW-FX-8: the split divider is drawn in the pane layout whether the CLI shows or is
