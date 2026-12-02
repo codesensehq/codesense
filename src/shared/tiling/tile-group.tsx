@@ -540,6 +540,15 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
     [layer, row],
   );
   useLayoutEffect(measure);
+  // The strip mounts again when its hidden team is shown, with nothing here re-rendering, so it
+  // is placed as it attaches.
+  const attachStrip = useCallback(
+    (el: HTMLSpanElement | null) => {
+      hitStrip.current = el;
+      placeStrip(separator.current, el, layer, row);
+    },
+    [layer, row],
+  );
   const { subscribeLayout } = options;
   useEffect(() => {
     if (!layer) return;
@@ -609,7 +618,7 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
     layer && !hidden ? (
       <ScopedPortal container={layer}>
         <span
-          ref={hitStrip}
+          ref={attachStrip}
           aria-hidden="true"
           data-divider-hit=""
           data-lit={lit ? "true" : "false"}

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
+import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { reconcileSizes, TILE_DRAGGING_ATTR, TileGroup } from "./tile-group";
 
 // SW-EW-3 Task 2: the reusable tiling primitive. We test MY composition
@@ -659,6 +660,30 @@ describe("the tiles' divider over a body layer", () => {
     fireEvent.pointerUp(window);
     expect(layer.querySelector("[data-divider-readout]")).toBeNull();
     expect(strip()!.className).toMatch(/(^| )z-\[5\]( |$)/);
+  });
+
+  it("places the strip again when its hidden team is shown, the seam moved meanwhile", () => {
+    for (const k of ["tiles:a", "tiles:b"]) warmScopes.forget(k);
+    act(() => warmScopes.activate("tiles:a"));
+    render(
+      <OwningScopeProvider scope="tiles:a">
+        <TileGroup
+          tiles={ab}
+          direction="row"
+          sizes={[50, 50]}
+          onSizesCommit={vi.fn()}
+          renderTile={renderTile}
+          tileDivider={{ hitLayer: layer }}
+        />
+      </OwningScopeProvider>,
+    );
+    expect(strip()!.style.left).toBe("496px");
+    act(() => warmScopes.activate("tiles:b"));
+    expect(strip()).toBeNull();
+    seam = { ...seam, left: 300 };
+    act(() => warmScopes.activate("tiles:a"));
+    expect(strip()!.style).toMatchObject({ left: "296px", width: "9px", height: "600px" });
+    for (const k of ["tiles:a", "tiles:b"]) warmScopes.forget(k);
   });
 
   it("draws no strip while the group is disabled (hidden under a zoom elsewhere)", () => {

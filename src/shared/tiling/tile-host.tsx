@@ -748,7 +748,9 @@ const TileBody = memo(function TileBody({
           ? "absolute z-10 border-l border-border bg-background shadow-xl outline-none"
           : inPane
             ? "absolute bg-background outline-none"
-            : "absolute"
+            : // Its own stacking context, so the body's z-indexed content (a terminal's
+              // scrollbar) stays under the dividers' hit strips.
+              "absolute isolate"
       }
       style={{
         visibility: shown ? "visible" : "hidden",

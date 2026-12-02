@@ -562,7 +562,7 @@ function ActiveTeamHost({
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
   // A divider's release is one layout step: saved once, recorded once for undo. Its
-  // double-click's even-out and its key steps are saved and recorded nowhere here.
+  // double-click's even-out and its key steps are saved too, with no undo step recorded here.
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[], cause: SizesCommitCause) => {
       if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause === "release" });
