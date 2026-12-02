@@ -6954,14 +6954,16 @@ mod tests {
 
         rig.dispatcher
             .dispatch(&rig.root.join(".git").join("index"));
-        let moved: serde_json::Value = serde_json::from_str(
-            &session_rx
+        // The payload as `SessionGitMoved` serializes it, fields in declaration order.
+        assert_eq!(
+            session_rx
                 .recv_timeout(std::time::Duration::from_secs(10))
                 .unwrap(),
-        )
-        .unwrap();
-        assert_eq!(moved["sessionIds"], serde_json::json!([session]));
-        assert_eq!(moved["kinds"], serde_json::json!(["index"]));
+            format!(
+                r#"{{"repoPath":"{}","kinds":["index"],"sessionIds":["{session}"]}}"#,
+                rig.root.display()
+            )
+        );
         assert!(context_rx
             .recv_timeout(std::time::Duration::from_secs(2))
             .is_err());

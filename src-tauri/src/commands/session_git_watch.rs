@@ -82,7 +82,7 @@ struct Worktree {
     root: PathBuf,
     watch: GitWatchId,
     /// Each member and when its latest caption read returned.
-    sessions: BTreeMap<String, Instant>,
+    members: BTreeMap<String, Instant>,
 }
 
 /// Which worktree each local session's cwd is in, keyed on the repo's common git dir and
@@ -90,7 +90,8 @@ struct Worktree {
 #[derive(Debug, Default)]
 pub(crate) struct SessionCheckouts {
     repos: BTreeMap<PathBuf, BTreeMap<PathBuf, Worktree>>,
-    sessions: HashMap<String, (PathBuf, PathBuf)>,
+    /// Each followed session's repo common dir and worktree git dir.
+    followed: HashMap<String, (PathBuf, PathBuf)>,
 }
 
 impl SessionCheckouts {
@@ -114,7 +115,7 @@ impl SessionCheckouts {
             checkout.dirs.common_dir.clone(),
             checkout.dirs.git_dir.clone(),
         );
-        if self.sessions.get(session) != Some(&key) {
+        if self.followed.get(session) != Some(&key) {
             self.release(watch, session);
         }
         if let Some(worktree) = self
@@ -123,7 +124,7 @@ impl SessionCheckouts {
             .and_then(|worktrees| worktrees.get_mut(&key.1))
         {
             watch.rewatch(checkout);
-            worktree.sessions.insert(session.to_string(), at);
+            worktree.members.insert(session.to_string(), at);
         } else {
             let Some(id) = watch.attach(checkout) else {
                 return;
@@ -133,24 +134,24 @@ impl SessionCheckouts {
                 Worktree {
                     root: checkout.root.clone(),
                     watch: id,
-                    sessions: BTreeMap::from([(session.to_string(), at)]),
+                    members: BTreeMap::from([(session.to_string(), at)]),
                 },
             );
         }
-        self.sessions.insert(session.to_string(), key);
+        self.followed.insert(session.to_string(), key);
     }
 
     /// `session` leaves its worktree; the last member out detaches its watch. Idempotent.
     pub(crate) fn release(&mut self, watch: &mut dyn CheckoutWatch, session: &str) {
-        let Some((common, git_dir)) = self.sessions.remove(session) else {
+        let Some((common, git_dir)) = self.followed.remove(session) else {
             return;
         };
         let Some(worktrees) = self.repos.get_mut(&common) else {
             return;
         };
         if let Some(worktree) = worktrees.get_mut(&git_dir) {
-            worktree.sessions.remove(session);
-            if worktree.sessions.is_empty() {
+            worktree.members.remove(session);
+            if worktree.members.is_empty() {
                 let id = worktree.watch;
                 worktrees.remove(&git_dir);
                 watch.detach(id);
@@ -162,7 +163,7 @@ impl SessionCheckouts {
     }
 
     pub(crate) fn contains(&self, session: &str) -> bool {
-        self.sessions.contains_key(session)
+        self.followed.contains_key(session)
     }
 
     /// The members of the worktree at `root` and when the latest of their reads returned.
@@ -172,8 +173,8 @@ impl SessionCheckouts {
             .values()
             .flat_map(BTreeMap::values)
             .find(|worktree| worktree.root.to_string_lossy() == root)?;
-        let last = *worktree.sessions.values().max()?;
-        Some((worktree.sessions.keys().cloned().collect(), last))
+        let last = *worktree.members.values().max()?;
+        Some((worktree.members.keys().cloned().collect(), last))
     }
 
     /// Every watched worktree's root with its members.
@@ -182,7 +183,7 @@ impl SessionCheckouts {
         self.repos
             .values()
             .flat_map(BTreeMap::values)
-            .map(|w| (w.root.clone(), w.sessions.keys().cloned().collect()))
+            .map(|w| (w.root.clone(), w.members.keys().cloned().collect()))
             .collect()
     }
 }
