@@ -1,16 +1,24 @@
 // SPDX-License-Identifier: MIT
 //! `ItemKey`: one key shape for "a thing a window shows".
 //!
-//! A key is `{kind, team, id}`. The only kind defined today is `tab`: a viewer tab in
-//! `main`'s `openTabs`, where `team` is the `openTabs` bucket key and `id` is the tab's
-//! path exactly as the store holds it. Rust never interprets `kind`; it is an opaque
-//! namespace, so an unknown kind round-trips unchanged.
+//! A key is `{kind, team, id}`. A `tab` is a viewer tab in `main`'s `openTabs`, where `team`
+//! is the `openTabs` bucket key and `id` is the tab's path exactly as the store holds it. A
+//! `tile` is a tile's live body, where `id` is the kit's leaf id verbatim and `team` the
+//! tile's team key ([`ItemKey::for_tile`]). Rust never interprets any other `kind`; it is
+//! an opaque namespace, so an unknown kind round-trips unchanged.
 //!
 //! The canonical string is the compact JSON array `["<kind>","<team>","<id>"]`, which
 //! `serde_json` and the renderer's `JSON.stringify` write identically. Both sides read
 //! the shared fixture `fixtures/item-keys.json` (`src/shared/windows/item-key.ts`).
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
+
+/// The kind of a viewer tab's key.
+pub const TAB_ITEM_KIND: &str = "tab";
+/// The kind of a tile body's key.
+pub const TILE_ITEM_KIND: &str = "tile";
 
 /// A thing a window shows. Two keys are the same item exactly when all three strings
 /// are equal: no decoding, no query sorting, no case folding.
@@ -26,6 +34,20 @@ impl ItemKey {
     pub fn canonical(&self) -> String {
         serde_json::to_string(&(&self.kind, &self.team, &self.id))
             .expect("a tuple of strings always serializes")
+    }
+
+    /// The key of a tile's body, as the frontend's `itemKeyForTile` builds it. An agent or doc
+    /// leaf id names its team (`<prefix><org>:<team>/<rest>`, the org never holding `:`); any
+    /// other id (a bare terminal-tab id, a workspace id) takes the team of its row in the
+    /// viewer-state mirror, `teams` (leaf id to team key). `None` when there is none: that body
+    /// stays `main`'s.
+    pub fn for_tile(tile: &str, teams: &HashMap<String, String>) -> Option<Self> {
+        let team = leaf_team(tile).or_else(|| teams.get(tile).cloned())?;
+        Some(Self {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team,
+            id: tile.to_owned(),
+        })
     }
 
     /// This key moved from its team to `new_team` by a rename of the team folder `old_name`
@@ -51,6 +73,17 @@ const TEAM_FOLDERS: [&str; 4] = ["content", "install", "repos", "libraries"];
 
 /// The tile id prefixes whose next segment is the team.
 const TILE_PREFIXES: [&str; 2] = ["agent:", "doc:"];
+
+/// The team key an agent or doc leaf id names, `<org>:<team>`.
+fn leaf_team(tile: &str) -> Option<String> {
+    let rest = TILE_PREFIXES
+        .iter()
+        .find_map(|prefix| tile.strip_prefix(prefix))?;
+    let (org, after) = rest.split_once(':')?;
+    let (team, tail) = after.split_once('/')?;
+    let well_formed = !org.is_empty() && !team.is_empty() && !tail.is_empty();
+    well_formed.then(|| format!("{org}:{team}"))
+}
 
 fn is_sep(c: char) -> bool {
     c == '/' || c == '\\'
@@ -112,9 +145,51 @@ mod tests {
     }
 
     #[derive(Deserialize)]
+    struct TileRow {
+        name: String,
+        tile: String,
+        key: Option<ItemKey>,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
     struct Fixture {
         keys: Vec<Row>,
         distinct: Vec<(String, String)>,
+        tile_teams: HashMap<String, String>,
+        tiles: Vec<TileRow>,
+    }
+
+    #[test]
+    fn every_tile_row_reads_as_the_frontend_reads_it() {
+        let f = fixture();
+        for row in f.tiles {
+            assert_eq!(
+                ItemKey::for_tile(&row.tile, &f.tile_teams),
+                row.key,
+                "row {}",
+                row.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_tile_key_of_the_leaf_id_grammar_has_a_row() {
+        #[derive(Deserialize)]
+        struct LeafRow {
+            key: String,
+        }
+        #[derive(Deserialize)]
+        struct LeafKeys {
+            tiles: Vec<LeafRow>,
+        }
+        let leaf: LeafKeys =
+            serde_json::from_str(include_str!("../../../tests/fixtures/leaf-keys.json"))
+                .expect("leaf-keys parses");
+        let rows: Vec<String> = fixture().tiles.into_iter().map(|r| r.tile).collect();
+        for LeafRow { key } in leaf.tiles {
+            assert!(rows.contains(&key), "no tile row for {key}");
+        }
     }
 
     fn fixture() -> Fixture {
