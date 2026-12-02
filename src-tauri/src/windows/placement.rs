@@ -1491,6 +1491,271 @@ mod live {
         assert_eq!(Locked::placement_of(&reg.locked(), "sat-1"), Some(on_b()));
     }
 
+    /// "LG", left of `a`.
+    fn c() -> MonitorInfo {
+        monitor(
+            Some("LG"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        )
+    }
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    /// `sat-1` alone, at home on `b`; `main` has no home.
+    fn sat_at_home<'r>(reg: &'r WindowRegistry, monitors: &[MonitorInfo]) -> FakeMonitorHost<'r> {
+        let host = FakeMonitorHost::new(reg, monitors);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", on_b()));
+        host.effects.borrow_mut().clear();
+        host
+    }
+
+    fn focused(host: &FakeMonitorHost<'_>, reg: &WindowRegistry, now: Instant) {
+        if monitor_check_trigger(WindowEventKind::Focused(true), None) {
+            run_monitor_step(host, reg, now);
+        }
+    }
+
+    fn home(reg: &WindowRegistry) -> Option<Placement> {
+        Locked::placement_of(&reg.locked(), "sat-1")
+    }
+
+    fn rescued_on(reg: &WindowRegistry) -> Option<RescuedOn> {
+        Locked::rescued_on_of(&reg.locked(), "sat-1")
+    }
+
+    fn on(m: &MonitorInfo) -> Option<RescuedOn> {
+        Some(RescuedOn::On(MonitorInfo::key(m)))
+    }
+
+    /// Every apply's label, monitor and kind (`true` for a rescue).
+    fn applied(host: &FakeMonitorHost<'_>) -> Vec<(String, Option<MonitorInfo>, bool)> {
+        host.take_applied()
+            .into_iter()
+            .map(|(label, placed)| (label, placed.monitor, placed.rescued))
+            .collect()
+    }
+
+    fn sat(m: MonitorInfo, rescued: bool) -> (String, Option<MonitorInfo>, bool) {
+        ("sat-1".to_owned(), Some(m), rescued)
+    }
+
+    // ── AC 2 ──
+
+    #[test]
+    fn disconnect_then_reconnect_goes_home() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a(), b()]);
+        at_home(&reg, &host);
+        host.take_applied();
+        let t0 = Instant::now();
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(host.take_applied().len(), 2);
+        assert_eq!(Locked::rescued_on_of(&reg.locked(), MAIN_LABEL), on(&a()));
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        let back = host.take_applied();
+        let labels: Vec<&str> = back.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, [MAIN_LABEL, "sat-1"]);
+        for (label, placed) in &back {
+            assert!(!placed.rescued);
+            assert_eq!(placed.monitor, Some(b()));
+            assert_eq!(Locked::placement_of(&reg.locked(), label), Some(on_b()));
+            assert_eq!(Locked::rescued_on_of(&reg.locked(), label), None);
+        }
+    }
+
+    #[test]
+    fn a_boot_rescue_goes_home_when_its_monitor_returns() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[a()], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, t0);
+        assert_eq!(rescued_on(&reg), on(&a()));
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(3000));
+        assert_eq!(applied(&host), [sat(a(), true), sat(b(), false)]);
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(rescued_on(&reg), None);
+    }
+
+    #[test]
+    fn a_boot_on_an_empty_list_goes_home_when_monitors_arrive() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[]);
+        let t0 = Instant::now();
+        let restored = place(Some(&on_b()), Anchor::MainDefault, &[], CoordSpace::Points);
+        apply_tracked(&host, &reg, "sat-1", &restored, t0);
+        assert_eq!(rescued_on(&reg), Some(RescuedOn::NoMonitor));
+        host.take_applied();
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(3000));
+        assert_eq!(applied(&host), [sat(b(), false)]);
+        assert_eq!(rescued_on(&reg), None);
+    }
+
+    #[test]
+    fn a_new_resolution_or_the_other_twin_rescues_with_home_kept() {
+        let resized = monitor(
+            Some("DELL"),
+            (1440, 0),
+            (2560, 1440),
+            ((1440, 0), (2560, 1440)),
+            1.0,
+        );
+        let twin = monitor(
+            Some("DELL"),
+            (-1920, 0),
+            (1920, 1080),
+            ((-1920, 0), (1920, 1080)),
+            1.0,
+        );
+        for other in [resized, twin] {
+            let reg = WindowRegistry::new();
+            let host = sat_at_home(&reg, &[a(), MonitorInfo::clone(&other)]);
+            run_monitor_step(&host, &reg, Instant::now());
+            assert_eq!(applied(&host), [sat(MonitorInfo::clone(&other), true)]);
+            assert_eq!(home(&reg), Some(on_b()));
+            assert_eq!(rescued_on(&reg), on(&other));
+        }
+    }
+
+    #[test]
+    fn a_rescued_window_is_not_applied_again_and_is_rescued_again_when_its_monitor_goes() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a(), c()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(applied(&host), [sat(a(), true)]);
+        run_monitor_step(&host, &reg, t0 + ms(1000));
+        assert_eq!(applied(&host), []);
+        host.set_monitors(&[c()]);
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        assert_eq!(applied(&host), [sat(c(), true)]);
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(rescued_on(&reg), on(&c()));
+    }
+
+    #[test]
+    fn a_window_with_no_home_is_skipped() {
+        let reg = WindowRegistry::new();
+        let host = FakeMonitorHost::new(&reg, &[a()]);
+        reg.add_satellite(&host, "sat-1").unwrap();
+        run_monitor_step(&host, &reg, Instant::now());
+        assert_eq!(host.take_applied(), []);
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_home_and_is_rescued_at_its_focus() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let minimized = WindowState {
+            minimized: true,
+            ..SHOWN
+        };
+        host.set_state("sat-1", minimized);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(applied(&host), []);
+        assert_eq!(home(&reg), Some(on_b()));
+        host.set_state("sat-1", SHOWN);
+        focused(&host, &reg, t0 + ms(5000));
+        assert_eq!(applied(&host), [sat(a(), true)]);
+    }
+
+    #[test]
+    fn a_full_screen_window_is_skipped_and_keeps_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let fullscreen = WindowState {
+            fullscreen: true,
+            ..SHOWN
+        };
+        host.set_state("sat-1", fullscreen);
+        run_monitor_step(&host, &reg, Instant::now());
+        assert_eq!(applied(&host), []);
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(rescued_on(&reg), None);
+    }
+
+    #[test]
+    fn a_maximized_window_is_rescued_and_returns_maximized() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let maximized = saved(&b(), 100.0, 50.0, 1000.0, 700.0, true);
+        assert!(Locked::set_placement(&mut reg.locked(), "sat-1", Placement::clone(&maximized)));
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        let both = host.take_applied();
+        assert_eq!(both.len(), 2);
+        assert!(both.iter().all(|(_, placed)| placed.maximized));
+        assert_eq!(home(&reg), Some(maximized));
+    }
+
+    #[test]
+    fn unplug_and_replug_inside_one_settle_window_ends_home() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(100));
+        assert_eq!(applied(&host), [sat(a(), true), sat(b(), false)]);
+        assert_eq!(home(&reg), Some(on_b()));
+        assert_eq!(rescued_on(&reg), None);
+    }
+
+    #[test]
+    fn an_empty_list_mid_change_changes_nothing() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[]);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        assert_eq!(applied(&host), []);
+        host.set_monitors(&[a()]);
+        run_monitor_step(&host, &reg, t0 + ms(100));
+        assert_eq!(applied(&host), [sat(a(), true)]);
+    }
+
+    #[test]
+    fn a_1x_to_2x_rescue_keeps_home_s_logical_size_at_the_target_s_scale() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        run_monitor_step(&host, &reg, Instant::now());
+        let [(_, placed)] = <[_; 1]>::try_from(host.take_applied()).unwrap();
+        assert_eq!(placed.monitor, Some(a()));
+        assert_eq!(placed.size, LogicalSize::new(1000.0, 700.0));
+        let (_, size) = native_bounds(&placed, CoordSpace::Physical);
+        assert_eq!(size, Size::Physical(PhysicalSize::new(2000, 1400)));
+    }
+
+    #[test]
+    fn a_rescue_and_a_return_bump_no_version_and_send_no_slice() {
+        let reg = WindowRegistry::new();
+        let host = sat_at_home(&reg, &[a()]);
+        let version = |reg: &WindowRegistry| Locked::slice_of(&reg.locked(), "sat-1").unwrap().version;
+        let before = version(&reg);
+        let t0 = Instant::now();
+        run_monitor_step(&host, &reg, t0);
+        host.set_monitors(&[a(), b()]);
+        run_monitor_step(&host, &reg, t0 + ms(2000));
+        assert_eq!(version(&reg), before);
+        assert!(!host
+            .effects
+            .borrow()
+            .iter()
+            .any(|e| matches!(e, Effect::Slice(_))));
+    }
+
     #[test]
     fn a_hidden_window_is_read_and_skipped() {
         let reg = WindowRegistry::new();
