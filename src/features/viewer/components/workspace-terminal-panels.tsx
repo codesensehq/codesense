@@ -74,7 +74,6 @@ import { TileNeedsYouSlot } from "./tile-needs-you-slot";
 import { TileRailFace } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
-import { StoryHud } from "./story-hud";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
 import type { ChatStory } from "@/features/inbox/components/story-pin";
 import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
@@ -246,8 +245,9 @@ interface WorkspaceTerminalPanelsProps {
   /** This team's grid is hidden behind the shown team's (a warm team): its terminals are not
    *  visible, yet its panes stay mounted so coming back attaches nothing. */
   teamHidden?: boolean;
-  /** T.6: source repo identity for the workspace's terminal cwd. */
-  repoPath: string;
+  /** T.6: source repo identity for the workspace's terminal cwd. Nothing in the panels reads it
+   *  now that each workspace's chat roots its own story at its own repo. */
+  repoPath?: string;
   /** SW-EW-12 AC-11: double-clicking a split-tile's story-id opens the story doc
    *  (reuses `openFile`). Restores the
    *  behavior the retired flat WorkspaceBar pill carried. */
@@ -267,9 +267,6 @@ interface TileView {
   shown: boolean;
   /** See {@link WorkspaceTerminalPanelsProps.teamHidden}, with the same zoom rule. */
   teamHidden: boolean;
-  /** T.6: synthetic repo key for the active workspace — drives the file-refresh
-   *  live-reload signal the SW-EW-28 expanded HUD shares (SW-SC-4 gate). */
-  repoPath: string;
   /** SW-EW-18 AC-2: ≥2 foreground tiles → window controls (zoom/minimize) +
    *  drag handle are live; at N=1 the identity chrome still renders but those
    *  controls are omitted (nothing to zoom/rearrange against). */
@@ -319,7 +316,6 @@ export function WorkspaceTerminalPanels({
   teamKey,
   shown: shownProp,
   teamHidden = false,
-  repoPath,
   onOpenStoryDoc,
   onStoryStatusChange,
   frameProbe,
@@ -481,7 +477,6 @@ export function WorkspaceTerminalPanels({
       workspace: ws,
       shown: shown && !covered,
       teamHidden: teamHidden && !covered,
-      repoPath,
       split,
       isConsole,
       isFocused: ws.id === focusedWorkspaceId,
@@ -1217,19 +1212,7 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             <WorkspaceKeptModified ws={ws} teamKey={teamKey} />
           </div>
         )}
-        {/* SW-EW-28: per-tile story-context HUD floats over the terminal (z-10,
-            below the z-20 drag bands). Visibility/size are per-workspace (the
-            chrome toggle drives show/hide); the compact card shows the story
-            summary / epic purpose, the expanded view the full doc. */}
-        <StoryHud
-          hostTeamKey={teamKey}
-          workspace={ws}
-          isFocused={isFocused}
-          repoPath={view.repoPath}
-          zoomActive={view.zoomActive}
-        />
-        {/* The per-tab source-diff review overlay — same per-tile mount as
-            StoryHud, but render-gated on `isFocused` AND keyed on the active
+        {/* The per-tab source-diff review overlay — a per-tile mount, render-gated on `isFocused` AND keyed on the active
             tab's sessionId (DESIGN-per-tab-primitives.md §3.2). */}
         <SourceDiffOverlay
           workspace={ws}

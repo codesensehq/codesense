@@ -130,11 +130,6 @@ const SITES: Record<string, { count: number; reason: string }> = {
     reason:
       "focusin and pointerdown only record whether focus was last inside this overlay's own shell ref (no action); its keys and watch use useScopeActive.",
   },
-  "src/features/viewer/components/story-hud.tsx": {
-    count: 2,
-    reason:
-      "Gated: the Escape keydown and the outside pointerdown both install only while ownsKeys (useScopeActive).",
-  },
   "src/shared/tiling/tile-group.tsx": {
     count: 2,
     reason: "drag-end listeners installed only for the duration of the user's own pointer drag.",
@@ -522,7 +517,7 @@ describe("hidden-team boundary", () => {
     ["an ungated keydown listener", 'document.addEventListener("keydown", onKey);'],
     ["a singular querySelector", 'document.querySelector("[data-viewer-content]");'],
     ["a querySelectorAll", 'document.querySelectorAll("[data-viewer-content]");'],
-    ["a getElementById", 'document.getElementById("story-hud-toggle");'],
+    ["a getElementById", 'document.getElementById("some-toggle");'],
     ["a typed window listener", 'window.addEventListener<"pointerdown">("pointerdown", on);'],
   ])("%s", (_name, site) => {
     it("fails in an existing retained file", () => {

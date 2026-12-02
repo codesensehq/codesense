@@ -123,7 +123,7 @@ vi.mock("@/shared/lib/logger", () => ({
   initLogging: vi.fn().mockResolvedValue(undefined),
 }));
 
-// SW-EW-28: the expanded HUD reuses the real markdown viewer; stub it so these
+// The chat's story sheet reuses the real markdown viewer; stub it so these
 // panel tests don't pull in the worker / mermaid / d2 render pipeline.
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
   MarkdownViewer: ({ filePath }: { filePath: string }) => (
@@ -539,67 +539,6 @@ describe("WorkspaceTerminalPanels — focus on body click (SW-EW-27)", () => {
     // inverted `!==` guard that would still skip the call but corrupt state).
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(A);
     spy.mockRestore();
-  });
-});
-
-// SW-EW-28 — the per-tile story HUD: visibility + size are per-workspace, and
-// the show/hide toggle lives in the chrome's view-options kebab (OC-14). The
-// component-level matrix lives in story-hud.test.tsx; this guards the parent's
-// per-tile mount. The kebab-item → store wiring (view→store) is owned by
-// terminal-tile-chrome.test.tsx; store→card (store→view) is guarded below.
-describe("WorkspaceTerminalPanels — per-tile story HUD (SW-EW-28)", () => {
-  function seedStoryTiles() {
-    useViewerStore.setState({
-      storyHudShown: {},
-      storyHudExpanded: {},
-      workspaces: {
-        [TEAM]: [
-          { id: A, kind: "story", cwd: "/a", status: "ready", storyFilePath: "/a/story.md" },
-          { id: B, kind: "story", cwd: "/b", status: "ready", storyFilePath: "/b/story.md" },
-        ],
-      },
-    });
-  }
-
-  it("hides the HUD by default; only the chrome toggle shows", () => {
-    seedStoryTiles();
-    const { container } = renderPanels();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).toBeNull();
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).toBeNull();
-    expect(container.querySelector('[data-testid="mock-markdown-viewer"]')).toBeNull();
-    // The per-tile view-options kebab is present for both tiles — the HUD toggle
-    // now lives inside it (OC-14).
-    expect(container.querySelector(`[data-testid="tile-view-options-${A}"]`)).not.toBeNull();
-    expect(container.querySelector(`[data-testid="tile-view-options-${B}"]`)).not.toBeNull();
-  });
-
-  it("shows the compact card only for the shown tile", () => {
-    seedStoryTiles();
-    act(() => {
-      useViewerStore.setState({ storyHudShown: { [A]: true } });
-    });
-    const { container } = renderPanels();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).not.toBeNull(); // shown
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).toBeNull(); // hidden
-    expect(container.querySelector('[data-testid="mock-markdown-viewer"]')).toBeNull(); // compact
-  });
-
-  it("expands only the shown+expanded tile, over its own terminal", () => {
-    seedStoryTiles();
-    act(() => {
-      useViewerStore.setState({
-        storyHudShown: { [A]: true, [B]: true },
-        storyHudExpanded: { [A]: true },
-      });
-    });
-    const { container } = renderPanels();
-    // A is expanded → its own story renders once; B stays a compact card.
-    const viewers = container.querySelectorAll('[data-testid="mock-markdown-viewer"]');
-    expect(viewers).toHaveLength(1);
-    expect(viewers[0]).toHaveTextContent("/a/story.md");
-    expect(container.querySelector(`[data-testid="story-hud-expanded-${A}"]`)).not.toBeNull();
-    expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).toBeNull(); // not compact
-    expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).not.toBeNull(); // compact
   });
 });
 

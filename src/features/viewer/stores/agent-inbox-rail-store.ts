@@ -319,7 +319,7 @@ const CHAT_PANE = "[data-focus-pane], [data-pane-id], [data-pane-active]";
 function paneOfChat(sessionId: string): Element | null {
   if (typeof document === "undefined") return null;
   const id = CSS.escape(sessionId);
-  const chat = document.querySelector(`[data-testid="chat-overlay"][data-session-id="${id}"]`);
+  const chat = queryShown(`[data-testid="chat-overlay"][data-session-id="${id}"]`);
   if (chat) return chat.closest(CHAT_PANE);
   const split = queryShown(`.ibx-split[data-session-id="${id}"]`);
   return split?.closest(CHAT_PANE) ?? split;

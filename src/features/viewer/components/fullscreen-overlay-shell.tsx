@@ -123,7 +123,7 @@ export function FullscreenOverlayShell({
     }
   }, [isFullscreen]);
 
-  // Esc exits. Mirrors source-diff-overlay.tsx / story-hud.tsx — a document listener
+  // Esc exits. Mirrors source-diff-overlay.tsx — a document listener
   // that ignores typing (input / textarea / contenteditable) and terminals
   // (`.xterm` keeps its own Esc). Mounted only while maximized.
   //
