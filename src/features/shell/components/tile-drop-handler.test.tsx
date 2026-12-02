@@ -820,7 +820,9 @@ describe("a terminal pressed in a workspace's panes", () => {
     it("names a machine no loaded list knows without its id", async () => {
       registerMachineLookup(() => null);
       await dragShell(PLAN_RIGHT);
-      expect(lines().line?.text).toBe(REFUSAL("a remote machine"));
+      expect(lines().line?.text).toBe(
+        "dev runs on a remote machine, so its tab joins only that machine's tiles. Move to New Window opens it in its own window.",
+      );
       drop(...PLAN_RIGHT);
       expect(terminals.open).not.toHaveBeenCalled();
     });
@@ -917,6 +919,20 @@ describe("the pinned edge", () => {
     await frames();
     expect(pin).not.toHaveBeenCalled();
     expect(undo.record).not.toHaveBeenCalled();
+  });
+
+  it("refuses no tab at the edge with no pinned edge in the window: nothing is said", async () => {
+    resetPinEdgeForTests();
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, EDGE);
+    expect(lines().line?.text).not.toBe("Only a tile can be pinned.");
+    expect(
+      status.post.mock.calls.filter(
+        ([post]) => (post as { text: string }).text === "Only a tile can be pinned.",
+      ),
+    ).toHaveLength(0);
+    drop(...EDGE);
+    await frames();
+    expect(pin).not.toHaveBeenCalled();
   });
 
   it("offers no pin with no pinned edge in the window", async () => {

@@ -410,6 +410,14 @@ describe("the surface other tile ops build on", () => {
     expect(undo.record).toHaveLastReturnedWith(false);
   });
 
+  it("a double-click's even-out or a key step saves the split's sizes and records nothing", () => {
+    seed();
+    expect(resizeTileSplit(TEAM, [], [50, 25, 25], { record: false })).toBe(false);
+    expect(tree()).toMatchObject({ kind: "split", sizes: [50, 25, 25] });
+    expect(undo.record).not.toHaveBeenCalled();
+    expect(nextLayoutUndo(KEY)).toBeNull();
+  });
+
   it("commits a layout once and records it under the layout undo key", () => {
     seed();
     expect(layoutUndoKeyOf(TEAM)).toBe(KEY);

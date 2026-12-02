@@ -24,7 +24,7 @@
  * rejects records nothing. Its Undo puts the layout back and the terminal in its home's tray.
  */
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { machineLabelOf } from "@/features/machines/lib/machine-offline";
+import { machineLabelOf, UNKNOWN_MACHINE_LABEL } from "@/features/machines/lib/machine-offline";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { getTileDragView, setTileDragView } from "@/features/viewer/lib/tile-drag-state";
@@ -195,7 +195,9 @@ function remoteRefusalOf(teamKey: string, cell: string, name: string): string | 
   const record = useViewerStore.getState().workspaces[teamKey]?.find((w) => w.id === cell);
   if (!isRemoteWorkspace(record)) return null;
   const machine = machineLabelOf(record.location.machineId);
-  return `${name} runs on ${machine}, so its tab joins only ${machine} tiles. Move to New Window opens it in its own window.`;
+  // A machine no loaded list names is "a remote machine": its tiles are "that machine's".
+  const tilesOf = machine === UNKNOWN_MACHINE_LABEL ? "that machine's" : machine;
+  return `${name} runs on ${machine}, so its tab joins only ${tilesOf} tiles. Move to New Window opens it in its own window.`;
 }
 
 /** Where a point drops: a gap in the source's own bar, a zone, or the pinned edge. */
@@ -246,7 +248,9 @@ export async function startTileDrag(press: TileDragPress): Promise<TileDragHandl
     const edge = pinEdgeZoneAt(point, windowRect(), { drag, tilesOn });
     if (edge === "pin" && pinnable) return { gap: null, zone: null, tiles, pin: "pin" };
     const zone = remoteRefusal ? null : resolveZoneAt(point, tiles, { drag });
-    return { gap: null, zone, tiles, pin: !zone && edge === "refused" ? "refused" : null };
+    // A window with no pinned edge has no edge to refuse a tab at.
+    const refused = !zone && edge === "refused" && pinEdgeSlot() !== null;
+    return { gap: null, zone, tiles, pin: refused ? "refused" : null };
   };
 
   const show = (point: DragPoint) => {

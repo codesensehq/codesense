@@ -215,7 +215,7 @@ describe("MosaicView without index paths", () => {
       group.pointerDown();
       group.changed({ c: 30, d: 70 });
     });
-    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70]);
+    expect(onSizesCommit).toHaveBeenCalledWith([0, 3], [30, 70], "release");
   });
 
   it("zooms a leaf through split keys, and keeps it zoomed after a reorder", () => {

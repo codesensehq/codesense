@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { expect, test, type Page } from "@playwright/test";
-import { mountTileHost } from "./fixtures/tile-host";
-import { T1_TREE } from "./t1-actions";
+import { leaf, mountTileHost, type SavedSplit } from "./fixtures/tile-host";
+import { PIN_KEY, T1_TREE } from "./t1-actions";
 
 /**
  * The tiles' divider over the body layer: its 9 px hit area sits on the seam above the bodies
@@ -17,12 +17,14 @@ async function placeOf(page: Page) {
   return { centre: seam.x + seam.width / 2, y: seam.y + seam.height / 4, hit };
 }
 
-/** What a pointer at (x, y) meets: the hit area, a tile body, or something else. */
+/** What a pointer at (x, y) meets: the hit area, a pane open over the tiles, a tile body, or
+ *  something else. */
 const meets = (page: Page, x: number, y: number) =>
   page.evaluate(
     ([x, y]) => {
       const el = document.elementFromPoint(x, y);
       if (el?.closest("[data-divider-hit]")) return "divider";
+      if (el?.closest('[data-tile-pane="over"]')) return "pane";
       return el?.closest("[data-tile-body]") ? "body" : (el?.tagName ?? "nothing");
     },
     [x, y] as const,
@@ -52,4 +54,36 @@ test("a divider's hit area is the 9 px over its seam and follows it @p1", async 
   await host.call("sizes", [], [30, 70]);
   await host.settle();
   await expectOnSeam();
+});
+
+test("a tile or tab drag leaves the divider's hit area inert @p1", async ({ page }) => {
+  await mountTileHost(page, T1_TREE);
+  const { centre, y } = await placeOf(page);
+  expect(await meets(page, centre, y)).toBe("divider");
+  await page.evaluate(() => document.documentElement.setAttribute("data-tile-dragging", ""));
+  expect(await meets(page, centre, y)).toBe("body");
+  await page.evaluate(() => document.documentElement.removeAttribute("data-tile-dragging"));
+  expect(await meets(page, centre, y)).toBe("divider");
+});
+
+test("a pane open over the tiles takes the pointer at a seam it covers @p1", async ({ page }) => {
+  // The seam sits far right, under where the pane opens.
+  const tree: SavedSplit = {
+    kind: "split",
+    axis: "row",
+    children: [leaf("ws-a"), leaf("ws-b")],
+    sizes: [85, 15],
+  };
+  const host = await mountTileHost(page, tree, [PIN_KEY]);
+  await host.call("over", true);
+  await host.call("pin", PIN_KEY);
+  await host.call("openPin", PIN_KEY);
+  await host.loaded(PIN_KEY);
+  await host.settle();
+  const pane = (await page.locator('[data-tile-pane="over"]').boundingBox())!;
+  const { centre, y } = await placeOf(page);
+  expect(centre).toBeGreaterThan(pane.x + 4);
+  expect(centre).toBeLessThan(pane.x + pane.width - 4);
+  expect(await meets(page, centre, y)).toBe("pane");
+  expect(await meets(page, centre + 3, y)).toBe("pane");
 });

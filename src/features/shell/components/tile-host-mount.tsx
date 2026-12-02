@@ -107,6 +107,7 @@ import { useViewProblem } from "@/features/viewer/lib/view-problem";
 import { registerLandmarkPart, useLandmark } from "@/shared/tiling/landmarks";
 import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
+import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
@@ -560,10 +561,11 @@ function ActiveTeamHost({
   );
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
-  // A divider's release is one layout step: saved once, recorded once for undo.
+  // A divider's release is one layout step: saved once, recorded once for undo. Its
+  // double-click's even-out and its key steps are saved and recorded nowhere here.
   const onSizesCommit = useCallback(
-    (path: number[], sizes: number[]) => {
-      if (teamKey) resizeTileSplit(teamKey, path, sizes);
+    (path: number[], sizes: number[], cause: SizesCommitCause) => {
+      if (teamKey) resizeTileSplit(teamKey, path, sizes, { record: cause === "release" });
     },
     [teamKey],
   );

@@ -13,7 +13,12 @@ import {
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { stabilizeTree, type StableNode, type StableTree } from "./stabilize-tree";
-import { TileGroup, type TileDividerOptions, type TileLike } from "./tile-group";
+import {
+  TileGroup,
+  type SizesCommitCause,
+  type TileDividerOptions,
+  type TileLike,
+} from "./tile-group";
 import { TILE_RAIL_PX } from "./size-class";
 import { arrangementPathKey, NO_ARRANGEMENT, type TileArrangement } from "./width-solver";
 
@@ -39,7 +44,7 @@ export interface MosaicViewProps {
    *  function redraws every leaf. */
   renderLeaf: (id: string) => ReactNode;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to a zoomed leaf, which then fills the whole region. */
   zoomPath?: number[] | null;
   /** A pixel floor per split axis (a row's cells keep a width, a column's a
@@ -70,7 +75,7 @@ interface MosaicContextValue {
   minSizePx?: Record<Axis, number>;
   resizeIdentity?: string;
   tileDivider?: TileDividerOptions;
-  commit: (split: StableNode, sizes: number[]) => void;
+  commit: (split: StableNode, sizes: number[], cause: SizesCommitCause) => void;
   renderProbe?: MosaicRenderProbe;
   /** Set when an arrangement is drawn: the rails, and each split's drawn sizes by stable key. */
   folding?: {
@@ -112,10 +117,10 @@ export function MosaicView({
   useLayoutEffect(() => {
     onSizesCommitRef.current = onSizesCommit;
   }, [onSizesCommit]);
-  const commit = useCallback((split: StableNode, sizes: number[]) => {
+  const commit = useCallback((split: StableNode, sizes: number[], cause: SizesCommitCause) => {
     const root = committedRef.current?.root;
     const path = root ? pathTo(root, split) : null;
-    if (path) onSizesCommitRef.current(path, sizes);
+    if (path) onSizesCommitRef.current(path, sizes, cause);
   }, []);
 
   const onUnfoldRef = useRef(onUnfold);
@@ -315,7 +320,7 @@ function MosaicSplitView({ stable, hidden }: MosaicNodeViewProps) {
       resizeIdentity={resizeIdentity}
       direction={node.axis}
       sizes={node.sizes}
-      onSizesCommit={(sizes) => commit(stable, sizes)}
+      onSizesCommit={(sizes, cause) => commit(stable, sizes, cause)}
       zoomedKey={zoomedChildKey}
       disabled={hidden}
       minSizePx={minSizePx?.[node.axis]}

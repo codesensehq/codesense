@@ -265,12 +265,17 @@ export function recordTileLayoutChange(teamKey: string, before: TileLayout): boo
 }
 
 /** A divider released over `teamKey`'s tiles: the split at `path` ([] = root) takes `sizes`, saved
- *  once and recorded once as one layout undo step. False with nothing recorded (the flag off, no
- *  tile on screen, or the same sizes). */
-export function resizeTileSplit(teamKey: string, path: number[], sizes: number[]): boolean {
+ *  once and, unless `record` is false, recorded once as one layout undo step. False with nothing
+ *  recorded (not asked to, the flag off, no tile on screen, or the same sizes). */
+export function resizeTileSplit(
+  teamKey: string,
+  path: number[],
+  sizes: number[],
+  { record = true }: { record?: boolean } = {},
+): boolean {
   const before = tileLayoutOf(teamKey);
   useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes);
-  return recordTileLayoutChange(teamKey, before);
+  return record && recordTileLayoutChange(teamKey, before);
 }
 
 /**

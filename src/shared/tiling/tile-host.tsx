@@ -38,7 +38,7 @@ import { createPortal } from "react-dom";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
-import type { TileDividerOptions } from "./tile-group";
+import type { SizesCommitCause, TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
@@ -129,7 +129,7 @@ export interface TileHostProps {
    *  the pane rather than in a tile. Keep it stable. */
   wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to an Expanded leaf. */
   zoomPath?: number[] | null;
   minSizePx?: Record<Axis, number>;
@@ -501,13 +501,15 @@ export function TileHost({
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
   const drawn = arrangement.drawn;
-  const [ownLayer, setOwnLayer] = useState<HTMLDivElement | null>(null);
-  const layerEl = bodyLayer ?? ownLayer;
+  // The bodies' own layer, inside the body layer when one is given.
+  const [tileLayer, setTileLayer] = useState<HTMLDivElement | null>(null);
+  const layerEl = bodyLayer ?? tileLayer;
   // The tiles' divider at every split (the host mounts only with the tiles flag on), its hit
-  // area drawn in the body layer, above the bodies that cover the seam's sides.
+  // area drawn among the bodies, above those that cover the seam's sides and under a pane open
+  // over the tiles.
   const tileDivider = useMemo<TileDividerOptions>(
-    () => ({ hitLayer: layerEl, subscribeLayout: store.subscribeMeasured }),
-    [layerEl, store],
+    () => ({ hitLayer: tileLayer, subscribeLayout: store.subscribeMeasured }),
+    [tileLayer, store],
   );
   useLayoutEffect(() => {
     store.registerLayer(bodyLayer);
@@ -516,11 +518,7 @@ export function TileHost({
   useLayoutEffect(() => store.measure(), [store, view, drawn, open, layerEl, paneOver]);
 
   const layer = (
-    <div
-      ref={bodyLayer ? undefined : setOwnLayer}
-      data-tile-layer=""
-      className="pointer-events-none absolute inset-0 z-0"
-    >
+    <div ref={setTileLayer} data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
       {mounted.map((key) => (
         <TileBody
           key={key}

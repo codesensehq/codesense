@@ -51,6 +51,10 @@ export interface TileDividerOptions {
  *  body layer then takes no pointer, so the drag's zones hit-test as drawn. */
 export const TILE_DRAGGING_ATTR = "data-tile-dragging";
 
+/** What moved a split's sizes: a divider's drag let go, its double-click's even-out, or a key on
+ *  it. */
+export type SizesCommitCause = "release" | "even" | "key";
+
 /** The tiles' divider's hit area across the gap, in pixels. */
 export const TILE_DIVIDER_HIT_PX = 9;
 
@@ -87,8 +91,8 @@ interface TileGroupProps<T extends TileLike> {
   /** Persisted percent sizes (parallel to `tiles`); reconciled to the live
    *  tile count (R-3). */
   sizes: number[];
-  /** Commit new sizes (store setter persists, debounced) — AC-9. */
-  onSizesCommit: (sizes: number[]) => void;
+  /** Commit new sizes (store setter persists, debounced) — AC-9. `cause` says what moved them. */
+  onSizesCommit: (sizes: number[], cause: SizesCommitCause) => void;
   renderTile: (tile: T, ctx: TileRenderContext) => ReactNode;
   /** Minimum tile size as a percent of the region. Default 10. */
   minSizePct?: number;
@@ -222,6 +226,8 @@ export function TileGroup<T extends TileLike>({
   const userResizeEndRef = useRef<(() => void) | null>(null);
   // The divider the person is dragging, by index, when they took hold of one.
   const dividerRef = useRef<number | null>(null);
+  // What the next layout the person made comes from.
+  const causeRef = useRef<SizesCommitCause>("release");
   useLayoutEffect(() => {
     userResizingRef.current = false;
     userResizeEndRef.current?.();
@@ -234,6 +240,7 @@ export function TileGroup<T extends TileLike>({
     // A press on a rail unfolds it: the layout it changes is drawn, never the person's.
     if (event.target instanceof Element && event.target.closest("[data-tile-rail]")) return;
     dividerRef.current = dividerIndex(event.currentTarget, event.target);
+    causeRef.current = "release";
     userResizingRef.current = true;
     if (userResizeEndRef.current) return;
     // The group reports the drag's layout on release; the flag drops just after.
@@ -252,6 +259,7 @@ export function TileGroup<T extends TileLike>({
   const onSeparatorKey = (target: EventTarget) => {
     if (!(target instanceof Element) || !target.hasAttribute("data-separator")) return;
     dividerRef.current = target.parentElement ? dividerIndex(target.parentElement, target) : null;
+    causeRef.current = "key";
     userResizingRef.current = true;
     setTimeout(() => {
       if (!userResizeEndRef.current) userResizingRef.current = false;
@@ -268,7 +276,9 @@ export function TileGroup<T extends TileLike>({
     if (Math.abs(ordered.reduce((a, b) => a + b, 0) - 100) > 1) return;
     if (sameLayout(ordered, reconciled)) return;
     if (userResizingRef.current) {
-      onSizesCommit(drawn ? draggedPair(ordered) : ordered);
+      // An even-out commits itself, once, with the layout the group took.
+      if (causeRef.current !== "even")
+        onSizesCommit(drawn ? draggedPair(ordered) : ordered, causeRef.current);
       return;
     }
     if (assertedRef.current && sameLayout(ordered, assertedRef.current)) return;
@@ -307,10 +317,12 @@ export function TileGroup<T extends TileLike>({
     const next = [...current];
     next[index] = half;
     next[index + 1] = half;
+    causeRef.current = "even";
     userResizingRef.current = true;
     const applied = inTileOrder(group.setLayout(layoutFor(next)));
     userResizingRef.current = userResizeEndRef.current !== null;
-    if (applied.length === tiles.length && !sameLayout(applied, reconciled)) onSizesCommit(applied);
+    if (applied.length === tiles.length && !sameLayout(applied, reconciled))
+      onSizesCommit(applied, "even");
   };
 
   if (tiles.length === 0) return null;
@@ -349,6 +361,7 @@ export function TileGroup<T extends TileLike>({
           isLast={i === tiles.length - 1}
           minSize={railKeys?.has(tile.key) ? railPx : (minSizePx ?? `${minSizePct}%`)}
           zoomActive={zoomActive}
+          groupDisabled={disabled}
           isZoomed={tile.key === zoomedKey}
           onEvenPair={() => evenPairAt(i)}
           divider={
@@ -388,6 +401,8 @@ interface PanelWithHandleProps {
   zoomActive: boolean;
   /** SW-EW-4: THIS panel is the zoomed one. */
   isZoomed: boolean;
+  /** The whole group is hidden (a zoom elsewhere): its dividers take nothing. */
+  groupDisabled?: boolean;
   /** Even this panel and the next (the separator after it was double-clicked). */
   onEvenPair: () => void;
   /** The tiles' divider after this panel, in place of today's handle. */
@@ -409,6 +424,7 @@ function PanelWithHandle({
   minSize,
   zoomActive,
   isZoomed,
+  groupDisabled = false,
   onEvenPair,
   divider,
   children,
@@ -446,7 +462,7 @@ function PanelWithHandle({
           separator findable and signals it's draggable. Hidden while zoomed
           (no resizing a single full-region tile). */}
       {!isLast && divider && (
-        <TileDivider {...divider} hidden={zoomActive} onEvenPair={onEvenPair} />
+        <TileDivider {...divider} hidden={zoomActive || groupDisabled} onEvenPair={onEvenPair} />
       )}
       {!isLast && !divider && (
         <ResizableHandle
@@ -576,6 +592,19 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
     );
   };
   const cursor = row ? "cursor-col-resize" : "cursor-row-resize";
+  const readoutText = (className: string) =>
+    readout !== null && (
+      <span
+        aria-hidden="true"
+        data-divider-readout=""
+        className={`absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 rounded bg-popover px-1.5 py-0.5 text-xs whitespace-nowrap text-popover-foreground tabular-nums shadow ${className}`}
+      >
+        {readout}
+      </span>
+    );
+  // In the layer, the strip sits above the bodies and under a pane open over the tiles (z-10);
+  // the readout is drawn in it, centred on the seam, so it paints over the bodies. Held, the
+  // strip stacks over a crossing divider's, which would cover the readout where they meet.
   const strip =
     layer && !hidden
       ? createPortal(
@@ -588,8 +617,10 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
             onPointerLeave={() => setHovered(false)}
             onPointerDown={press}
             onDoubleClick={evenPair}
-            className={`pointer-events-auto absolute z-20 ${cursor} [[data-tile-dragging]_&]:pointer-events-none`}
-          />,
+            className={`pointer-events-auto absolute ${readout !== null ? "z-[6]" : "z-[5]"} ${cursor} [[data-tile-dragging]_&]:pointer-events-none`}
+          >
+            {readoutText("")}
+          </span>,
           layer,
         )
       : null;
@@ -620,15 +651,7 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
             }`}
           />
         )}
-        {readout !== null && (
-          <span
-            aria-hidden="true"
-            data-divider-readout=""
-            className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded bg-popover px-1.5 py-0.5 text-xs whitespace-nowrap text-popover-foreground tabular-nums shadow"
-          >
-            {readout}
-          </span>
-        )}
+        {!layer && readoutText("pointer-events-none z-30")}
       </ResizableHandle>
     </>
   );
