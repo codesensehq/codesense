@@ -1045,7 +1045,7 @@ pub(crate) struct ConversationSummary {
 /// [`InboxMessage`], or the live hub's index record of one, so both answer over a team's
 /// whole history without its text.
 pub(crate) trait Conversed {
-    fn parts(&self) -> ConversationParts<'_>;
+    fn conversation_parts(&self) -> ConversationParts<'_>;
     /// The summaries' preview of it: at most 120 chars.
     fn preview(&self) -> String;
 }
@@ -1064,7 +1064,7 @@ pub(crate) struct ConversationParts<'a> {
 }
 
 impl Conversed for InboxMessage {
-    fn parts(&self) -> ConversationParts<'_> {
+    fn conversation_parts(&self) -> ConversationParts<'_> {
         ConversationParts {
             id: self.id,
             in_reply_to: self.in_reply_to,
@@ -1117,19 +1117,19 @@ pub(crate) fn conversation_key<M: Conversed>(
     message: &M,
     messages: &std::collections::BTreeMap<i64, M>,
 ) -> String {
-    let mut root = Conversed::parts(message);
+    let mut root = Conversed::conversation_parts(message);
     let mut path = Vec::new();
     loop {
         if let Some(start) = path.iter().position(|id| *id == root.id) {
             // All entries into a cycle choose the same representative.
-            root = Conversed::parts(&messages[path[start..].iter().min().unwrap()]);
+            root = Conversed::conversation_parts(&messages[path[start..].iter().min().unwrap()]);
             break;
         }
         path.push(root.id);
         let Some(parent) = root.in_reply_to.and_then(|id| messages.get(&id)) else {
             break;
         };
-        root = Conversed::parts(parent);
+        root = Conversed::conversation_parts(parent);
     }
     if root.from != HUMAN {
         String::from(root.from)
@@ -1149,9 +1149,9 @@ pub(crate) fn conversation_summaries<M: Conversed>(
     let mut summaries = std::collections::BTreeMap::<String, ConversationSummary>::new();
     for message in messages
         .values()
-        .filter(|m| summarized(&Conversed::parts(*m)))
+        .filter(|m| summarized(&Conversed::conversation_parts(*m)))
     {
-        let m = Conversed::parts(message);
+        let m = Conversed::conversation_parts(message);
         let key = conversation_key(message, messages);
         let summary = summaries
             .entry(key.clone())

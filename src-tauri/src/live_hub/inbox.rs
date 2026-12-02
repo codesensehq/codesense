@@ -154,7 +154,7 @@ impl IndexRecord {
             in_reply_to: m.in_reply_to,
             story_id: m.story_id.clone(),
             conversation,
-            preview: summarized(&Conversed::parts(m)).then(|| Conversed::preview(m)),
+            preview: summarized(&Conversed::conversation_parts(m)).then(|| Conversed::preview(m)),
             media: m
                 .attachments
                 .iter()
@@ -195,7 +195,7 @@ impl IndexRecord {
     }
 }
 impl crate::commands::agent_read_model::Conversed for IndexRecord {
-    fn parts(&self) -> crate::commands::agent_read_model::ConversationParts<'_> {
+    fn conversation_parts(&self) -> crate::commands::agent_read_model::ConversationParts<'_> {
         crate::commands::agent_read_model::ConversationParts {
             id: self.id,
             in_reply_to: self.in_reply_to,
