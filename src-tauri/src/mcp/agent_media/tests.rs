@@ -503,7 +503,7 @@ async fn a_caption_only_picture_leaves_room_for_an_image() {
     list.push(cached(501, 600 * 1024));
     let fake = Fake::serving(&list);
     let json = serde_json::json!({"messages": []});
-    let got = blocks(&fake, candidates(&list), Budget::for_caller(true, &json)).await;
+    let got = blocks(&fake, candidates(&list), Budget::for_reader(true, &json)).await;
     assert_eq!(outcomes(&got), vec![(501, format!("image {}", 600 * 1024))]);
     let line = serde_json::to_string(&ok_json_with_images(json, got).unwrap()).unwrap();
     assert!(line.len() < REMOTE_RESPONSE_BYTES, "{}", line.len());
@@ -519,18 +519,18 @@ fn a_chat_picture_is_claimed_by_one_read_and_then_repeats_what_it_got() {
     };
     let showing = |list: &[Candidate]| list.iter().map(|c| c.showing).collect::<Vec<_>>();
     let mut first = vec![image(1), image(2)];
-    shown.claim("ws", "H1", &mut first);
+    shown.claim_pictures("ws", "H1", &mut first);
     assert_eq!(showing(&first), [Showing::Image, Showing::Image]);
     // A read at the same time finds both claimed.
     let mut concurrent = vec![image(1), image(2)];
-    shown.claim("ws", "H1", &mut concurrent);
+    shown.claim_pictures("ws", "H1", &mut concurrent);
     assert_eq!(
         showing(&concurrent),
         [Showing::Earlier(Reason::ShownEarlier); 2]
     );
-    shown.settle("ws", "H1", &[(1, None), (2, Some(Reason::Pending))]);
+    shown.settle_pictures("ws", "H1", &[(1, None), (2, Some(Reason::Pending))]);
     let mut again = vec![image(1), image(2)];
-    shown.claim("ws", "H1", &mut again);
+    shown.claim_pictures("ws", "H1", &mut again);
     assert_eq!(
         showing(&again),
         [
@@ -541,21 +541,21 @@ fn a_chat_picture_is_claimed_by_one_read_and_then_repeats_what_it_got() {
     // A read the watermark says came earlier repeats what that read got too.
     let mut watermark = vec![image(2)];
     watermark[0].showing = Showing::Earlier(Reason::ShownEarlier);
-    shown.claim("ws", "H1", &mut watermark);
+    shown.claim_pictures("ws", "H1", &mut watermark);
     assert_eq!(showing(&watermark), [Showing::Earlier(Reason::Pending)]);
     // Another reader, or the same reader in another workspace, is its own.
     for (workspace, reader) in [("ws", "H2"), ("other", "H1")] {
         let mut theirs = vec![image(1)];
-        shown.claim(workspace, reader, &mut theirs);
+        shown.claim_pictures(workspace, reader, &mut theirs);
         assert_eq!(showing(&theirs), [Showing::Image]);
     }
     // A caption-only picture is never claimed, and the watermark's word stands.
     let mut rest = vec![image(3), image(4)];
     rest[0].showing = Showing::CaptionOnly;
     rest[1].showing = Showing::Earlier(Reason::ShownEarlier);
-    shown.claim("ws", "H1", &mut rest);
+    shown.claim_pictures("ws", "H1", &mut rest);
     let mut later = vec![image(3)];
-    shown.claim("ws", "H1", &mut later);
+    shown.claim_pictures("ws", "H1", &mut later);
     assert_eq!(showing(&later), [Showing::Image]);
 }
 
@@ -596,7 +596,7 @@ async fn a_remote_caller_stays_under_its_line() {
     // Three that fit a local call; base64 makes the third too many for one line.
     let list: Vec<_> = (1..=3).map(|id| cached(id, 300 * 1024)).collect();
     let fake = Fake::serving(&list);
-    let local = blocks(&fake, candidates(&list), Budget::for_caller(false, &json)).await;
+    let local = blocks(&fake, candidates(&list), Budget::for_reader(false, &json)).await;
     assert_eq!(
         outcomes(&local)
             .iter()
@@ -604,7 +604,7 @@ async fn a_remote_caller_stays_under_its_line() {
             .count(),
         3
     );
-    let remote = blocks(&fake, candidates(&list), Budget::for_caller(true, &json)).await;
+    let remote = blocks(&fake, candidates(&list), Budget::for_reader(true, &json)).await;
     let out = outcomes(&remote);
     assert_eq!(out[0], (1, format!("image {}", 300 * 1024)));
     assert_eq!(out[1], (2, format!("image {}", 300 * 1024)));

@@ -158,7 +158,9 @@ pub(crate) fn omit_images(text: &str) -> std::borrow::Cow<'_, str> {
         if body.contains("\"image\"") {
             if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(body) {
                 if omit_image_data(&mut value) {
-                    reserialized = serde_json::to_string(&value).ok();
+                    if let Ok(line) = serde_json::to_string(&value) {
+                        reserialized = Some(line);
+                    }
                 }
             }
         }
@@ -195,7 +197,7 @@ fn omit_image_data(value: &mut serde_json::Value) -> bool {
 /// Put [`IMAGE_OMITTED`] in place of a string `data`; whether it changed.
 fn omit_data(data: Option<&mut serde_json::Value>) -> bool {
     match data {
-        Some(data) if data.as_str().is_some_and(|d| d != IMAGE_OMITTED) => {
+        Some(data) if serde_json::Value::as_str(data).is_some_and(|d| d != IMAGE_OMITTED) => {
             *data = IMAGE_OMITTED.into();
             true
         }

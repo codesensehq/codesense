@@ -447,7 +447,7 @@ pub(crate) async fn read_answer(
         }
     }
     host.chat_shown()
-        .claim(&workspace, reader_handle, &mut candidates);
+        .claim_pictures(&workspace, reader_handle, &mut candidates);
     let value = serde_json::to_value(WorkspaceChatReadResult {
         workspace_id: workspace.clone(),
         messages,
@@ -458,10 +458,10 @@ pub(crate) async fn read_answer(
     .map_err(|e| ErrorData::internal_error(format!("workspace_chat_read: {e}"), None))?;
     // The read is already noted: a picture that can't be shown is a note, never an error.
     let budget =
-        agent_media::Budget::for_caller(super::remote_authority::in_remote_call(), &value);
+        agent_media::Budget::for_reader(super::remote_authority::in_remote_call(), &value);
     let pictures = agent_media::show(&agent_media::Host(host), candidates, budget).await;
     host.chat_shown()
-        .settle(&workspace, reader_handle, &pictures.outcomes);
+        .settle_pictures(&workspace, reader_handle, &pictures.outcomes);
     agent_media::ok_json_with_images(value, pictures.blocks)
 }
 

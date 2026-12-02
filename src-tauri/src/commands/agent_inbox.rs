@@ -3360,8 +3360,11 @@ impl InboxHost for AppInboxHost {
         agent_read(self, &media, team, attachment).await
     }
     fn agent_still_url(&self, attachment: &crate::media::Attachment) -> Option<String> {
+        let Ok(gif) = crate::gif::service(&self.app) else {
+            return None;
+        };
         held_still_url(
-            &crate::gif::service(&self.app).ok()?.analytics,
+            &gif.analytics,
             attachment,
             inbox::now_ms(),
         )
