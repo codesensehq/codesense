@@ -36,7 +36,7 @@ import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
 
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
@@ -46,12 +46,12 @@ import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
 import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace, revealOrToggleTerminal } from "../lib/focus-cascade";
-import { GROUP_KEY_COUNT, leaveGroupFor, switchToGroup } from "../lib/group-menu";
+import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamTree } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
 import { overflowLabel } from "../lib/tile-chrome-fit";
-import { customRailKey, type WorkspaceGroup } from "../lib/workspace-groups";
+import type { WorkspaceGroup } from "../lib/workspace-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
 import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";
@@ -63,8 +63,6 @@ const NUMBERED = SHORTCUT_ACTIONS.filter((a) => /^viewer\.jump-workspace-\d+$/.t
 /** Whether any agent inside is working, whatever the crew's roll-up mark shows. */
 const anyWorking = (counts: MarkCounts | undefined) =>
   (counts?.thinking ?? 0) + (counts?.tool ?? 0) > 0;
-
-const NO_GROUPS: readonly WorkspaceGroup[] = [];
 
 const CHIP_CLASS =
   "flex h-6 min-w-0 max-w-[14rem] items-center gap-1 rounded px-1.5 hover:bg-accent/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent";
@@ -115,7 +113,7 @@ export function OpenWorkStrip({
   const landmarkRef = useLandmark("strip");
   const workspaces = useTeamWorkspaces(teamKey);
   const activeId = useViewerStore((s) => s.activeWorkspace[teamKey]);
-  const groups = useViewerStore((s) => s.customGroupsByTeam[teamKey]) ?? NO_GROUPS;
+  const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
 
   // The numbered items: every open workspace, in open order, each in its slot.
   const openIds = useMemo(() => workspaces.map((ws) => ws.id), [workspaces]);
@@ -303,11 +301,7 @@ const GroupChip = memo(function GroupChip({
   n: number | null;
 }) {
   const key = useGroupKeyText(n);
-  const shown = useViewerStore(
-    (s) =>
-      s.trayMode[teamKey] === "grouped" &&
-      s.selectedEpicDirName[teamKey] === customRailKey(group.id),
-  );
+  const shown = useViewerStore((s) => shownGroupIdIn(s, teamKey) === group.id);
   const name = [group.name, key].filter(Boolean).join(", ");
   return (
     <button

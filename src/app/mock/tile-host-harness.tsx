@@ -18,6 +18,9 @@
  *
  * `openStory` opens a story's workspace through the app's own open (`openStoryWorkspace`), its
  * workspace a leaf the spec names and its tiles laid out in the shown tree.
+ *
+ * `switchGroup` switches named groups through the store's own switch (`switchGroup`), on a team
+ * of its own: the tree that shows is the layout of the view the store then shows.
  */
 import {
   useCallback,
@@ -69,6 +72,11 @@ import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
 import { moveTab } from "@/shared/tiling/tile-tabs";
 import type { TileDropSide } from "@/shared/tiling/zones";
 import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
+import {
+  activeRailKey,
+  defaultForegroundLayout,
+  useViewerStore,
+} from "@/shared/stores/viewer-store";
 
 const PANES_DIR = "/mock-ctx/default/panes";
 const CONTENT = "/mock-ctx/default/content";
@@ -123,6 +131,9 @@ const tree = () => {
   return state.root;
 };
 
+/** The team the harness's group switches run on. */
+const GROUP_TEAM = "harness:groups";
+
 const kept = new Set<string>();
 registerKeepPredicate((key) => kept.has(key));
 
@@ -155,6 +166,33 @@ const api = {
       commit: (_teamKey, next) => set({ root: next }),
     });
     return opened?.laidOut ?? null;
+  },
+  /** Shows named group rail `railKey` (null: the view the first switch left) in one store write,
+   *  `seed` its tiles the first time; the tree that shows becomes that view's. */
+  switchGroup: (railKey: string | null, seed?: unknown) => {
+    const store = useViewerStore.getState();
+    // The tree that shows is the layout of the view that shows, wherever the spec put it.
+    const shown = defaultForegroundLayout({ preset: "custom", root: tree() });
+    const from = activeRailKey(store, GROUP_TEAM);
+    useViewerStore.setState((s) =>
+      from === null
+        ? { foregroundLayout: { ...s.foregroundLayout, [GROUP_TEAM]: shown } }
+        : {
+            foregroundLayoutByRail: {
+              ...s.foregroundLayoutByRail,
+              [GROUP_TEAM]: { ...s.foregroundLayoutByRail[GROUP_TEAM], [from]: shown },
+            },
+          },
+    );
+    const layout = seed
+      ? defaultForegroundLayout({ preset: "custom", root: parseMosaicNode(seed) })
+      : undefined;
+    store.switchGroup(GROUP_TEAM, railKey, layout);
+    const now = useViewerStore.getState();
+    const to = activeRailKey(now, GROUP_TEAM);
+    const next =
+      to === null ? now.foregroundLayout[GROUP_TEAM] : now.foregroundLayoutByRail[GROUP_TEAM]?.[to];
+    set({ root: next?.root ?? null });
   },
   zoom: (path: number[] | null) => set({ zoomPath: path }),
   /** A tab or a tile dropped on a tile's zone, through the drag's own op (`dropAt`). */

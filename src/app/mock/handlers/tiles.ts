@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { GroupEdit, WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
-import { useViewerStore } from "@/shared/stores/viewer-store";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
@@ -146,51 +144,6 @@ export function tilesHandlers(search: string, events: MockEventBus) {
       numbers.set(label, number);
       layouts.set(label, `${ref.org}:${ref.file.id}`);
       return ref;
-    };
-    // A team's named groups, edited as the host's `workspace_group_edit` edits them, from the
-    // groups the window holds.
-    let made = 0;
-    handlers.workspace_group_edit = (args) => {
-      const teamKey = String(args.teamKey);
-      const edit = args.edit as GroupEdit;
-      const state = useViewerStore.getState();
-      let groups = (state.customGroupsByTeam[teamKey] ?? []).map((g) => ({ ...g }));
-      const revision = (state.workspaceGroupVersionsByTeam[teamKey] ?? 0) + 1;
-      const without = (ids: readonly string[]) =>
-        groups.map((g) => ({ ...g, workspaceIds: g.workspaceIds.filter((w) => !ids.includes(w)) }));
-      let group: WorkspaceGroup | undefined;
-      switch (edit.action) {
-        case "create":
-          group = { id: `mock-${++made}`, name: edit.name, workspaceIds: edit.workspaceIds ?? [] };
-          groups = [...without(group.workspaceIds), group];
-          break;
-        case "rename":
-          groups = groups.map((g) => (g.id === edit.groupId ? { ...g, name: edit.name } : g));
-          break;
-        case "set_members":
-          groups = without(edit.workspaceIds).map((g) =>
-            g.id === edit.groupId ? { ...g, workspaceIds: edit.workspaceIds } : g,
-          );
-          break;
-        case "add":
-          groups = without([edit.workspaceId]).map((g) =>
-            g.id === edit.groupId
-              ? { ...g, workspaceIds: [...g.workspaceIds, edit.workspaceId] }
-              : g,
-          );
-          break;
-        case "remove":
-          groups = without([edit.workspaceId]);
-          break;
-        case "delete":
-          group = groups.find((g) => g.id === edit.groupId);
-          groups = groups.filter((g) => g.id !== edit.groupId);
-          break;
-        case "restore":
-          groups = [...groups.slice(0, edit.index), edit.group, ...groups.slice(edit.index)];
-          break;
-      }
-      return { status: "ok", ...(group ? { group } : {}), teamKey, groups, revision };
     };
     Object.assign(window, { __mockGroups: { write, rev, liveIn, showIn } });
   }

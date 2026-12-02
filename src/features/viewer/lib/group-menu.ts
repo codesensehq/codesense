@@ -4,16 +4,19 @@
  *
  * - A group shows its own tiles: its rail of the foreground. Switching shows them in one store
  *   write, so the tile host draws the new tree in one frame and a tile in both trees keeps its
- *   node. The status line says "‹N› tiles", and focus goes back to the tile it was on the last
- *   time that group showed.
+ *   node. The status line says "‹N› tiles". Focus goes into the group: to the tile it was on the
+ *   last time that group showed, else to the member workspace used last, which becomes the
+ *   active workspace.
  * - Keys are positional: the Nth group holds ⌃⌘N, and a group past the ninth has none. A Delete
  *   moves later groups up one key; its Undo puts the group back in its place, so every key too.
  * - Save as group copies the tiles that show into a new group and shows it. A name holds up to
  *   40 characters, and a taken name gets " 2" (Rename the same).
- * - Choosing a workspace outside the group that shows goes back to the view the first switch
- *   left.
+ * - Choosing or focusing a workspace outside the group that shows goes back to the view the first
+ *   switch left, and focus stays where the person put it.
  *
- * Group writes go through the store's edit boundary; a group's tiles are saved to its file.
+ * The groups are the window's own with tiles on (`namedGroupsByTeam`): Save as, Rename and Delete
+ * never write today's groups (`workspace_group_edit`, `save_workspace_groups`). A group's tiles
+ * are saved to its group file through `group_commit`.
  */
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { saveLayout } from "@/shared/stores/layout-store-client";
@@ -22,14 +25,24 @@ import {
   activeRailKey,
   defaultForegroundLayout,
   selectForegroundTileRoot,
+  shownGroupsOf,
   useViewerStore,
   type ForegroundLayout,
+  type ViewerState,
 } from "@/shared/stores/viewer-store";
 import { leafWorkspaceIds } from "@/shared/tiling/mosaic-tree";
 
+import { activateAndFocusTrayWorkspace } from "./focus-cascade";
+import { pickMruResumeTarget } from "./group-workspaces-by-epic";
 import { closeAndKeepInApp } from "./story-workspace-app";
 import { focusedTileOf, focusTileCell } from "./tile-key-actions";
-import { customGroupId, customRailKey, type WorkspaceGroup } from "./workspace-groups";
+import {
+  customGroupId,
+  customRailKey,
+  validateGroupEdit,
+  type GroupEdit,
+  type WorkspaceGroup,
+} from "./workspace-groups";
 
 export const GROUP_NAME_MAX = 40;
 /** How many groups hold a ⌃⌘ key, one per `viewer.switch-group-N`. */
@@ -84,40 +97,59 @@ export function tilesText(n: number): string {
 }
 
 const groupsOf = (teamKey: string): WorkspaceGroup[] =>
-  useViewerStore.getState().customGroupsByTeam[teamKey] ?? [];
+  shownGroupsOf(useViewerStore.getState(), teamKey);
 
-/** The named group `teamKey` shows, or null for a workspace view. */
-export function shownGroupId(teamKey: string): string | null {
-  const rail = activeRailKey(useViewerStore.getState(), teamKey);
+/** The named group a store state shows for `teamKey`, or null for a workspace view. */
+export function shownGroupIdIn(s: ViewerState, teamKey: string): string | null {
+  const rail = activeRailKey(s, teamKey);
   return rail === null ? null : customGroupId(rail);
 }
 
-/** Per team, the view a first switch left (a rail, or null for flat), to go back to. */
-const left = new Map<string, string | null>();
+/** The named group `teamKey` shows, or null for a workspace view. */
+export function shownGroupId(teamKey: string): string | null {
+  return shownGroupIdIn(useViewerStore.getState(), teamKey);
+}
+
 /** Per team and view, the tile focus was on when the view was left. */
 const focusOf = new Map<string, string>();
 const viewKey = (teamKey: string, rail: string | null) => `${teamKey}\u0000${rail ?? ""}`;
 
-/** Shows `rail` (null: the flat foreground) in one write, with `seed` as its layout, keeping the
- *  focused tile of the view it leaves for when that view shows again. */
-function show(teamKey: string, rail: string | null, seed?: ForegroundLayout): void {
-  const store = useViewerStore.getState();
-  const from = activeRailKey(store, teamKey);
+/** Keeps the tile focus is on as the one to go back to in the view that shows. */
+function keepFocus(teamKey: string): void {
   const focused = focusedTileOf(teamKey);
-  if (focused) focusOf.set(viewKey(teamKey, from), focused);
-  if (customGroupId(from ?? "") === null && !left.has(teamKey)) left.set(teamKey, from);
-  store.switchGroup(teamKey, rail, seed);
-  const back = focusOf.get(viewKey(teamKey, rail));
-  const root = selectForegroundTileRoot(useViewerStore.getState(), teamKey);
-  if (back && leafWorkspaceIds(root).includes(back)) focusTileCell(teamKey, back);
+  if (focused)
+    focusOf.set(viewKey(teamKey, activeRailKey(useViewerStore.getState(), teamKey)), focused);
+}
+
+/** Moves focus into group `group`, which now shows: to the tile it was on there last, else the
+ *  member workspace used last. A member it lands on becomes the active workspace. */
+function focusInto(teamKey: string, group: WorkspaceGroup): void {
+  const s = useViewerStore.getState();
+  const leaves = leafWorkspaceIds(selectForegroundTileRoot(s, teamKey));
+  const back = focusOf.get(viewKey(teamKey, customRailKey(group.id)));
+  const members = (s.workspaces[teamKey] ?? []).filter((w) => group.workspaceIds.includes(w.id));
+  const memberBack = back && members.some((w) => w.id === back) ? back : undefined;
+  const target = memberBack ?? pickMruResumeTarget(members, s.mruWorkspaceStack[teamKey] ?? []);
+  if (back && !memberBack && leaves.includes(back)) {
+    // A doc, agent or dashboard tile: the group's workspace is active behind it.
+    if (target) s.activateTrayWorkspace(teamKey, target);
+    focusTileCell(teamKey, back);
+  } else if (target) activateAndFocusTrayWorkspace(teamKey, target);
+}
+
+/** Shows group `group` in one write, with `seed` as its layout, and moves focus into it. */
+function showGroup(teamKey: string, group: WorkspaceGroup, seed?: ForegroundLayout): void {
+  keepFocus(teamKey);
+  useViewerStore.getState().switchGroup(teamKey, customRailKey(group.id), seed);
+  focusInto(teamKey, group);
 }
 
 /** Shows group `groupId` of `teamKey`. False with tiles off, an unknown group, or it showing. */
 export async function switchToGroup(teamKey: string, groupId: string): Promise<boolean> {
   if (!(await tilesEnabled())) return false;
-  if (!groupsOf(teamKey).some((g) => g.id === groupId)) return false;
-  if (shownGroupId(teamKey) === groupId) return false;
-  show(teamKey, customRailKey(groupId));
+  const group = groupsOf(teamKey).find((g) => g.id === groupId);
+  if (!group || shownGroupId(teamKey) === groupId) return false;
+  showGroup(teamKey, group);
   const root = selectForegroundTileRoot(useViewerStore.getState(), teamKey);
   postStatusLine({
     key: GROUP_LINE,
@@ -134,7 +166,8 @@ export function switchToGroupKey(teamKey: string, n: number): Promise<boolean> {
 }
 
 /** Goes back to the view the first switch left, when a group shows and workspace
- *  `workspaceId` is not in it, so a workspace chosen from the strip shows. */
+ *  `workspaceId` is not in it, so a workspace chosen or focused outside it shows. Focus stays
+ *  where the person put it. */
 export function leaveGroupFor(teamKey: string, workspaceId: string): void {
   const id = shownGroupId(teamKey);
   if (id === null) return;
@@ -147,11 +180,24 @@ export function leaveGroupFor(teamKey: string, workspaceId: string): void {
   leaveGroup(teamKey);
 }
 
+/** Goes back to the view the first switch left, keeping the group's focused tile for later. */
 function leaveGroup(teamKey: string): void {
-  const back = left.get(teamKey) ?? null;
-  left.delete(teamKey);
-  show(teamKey, back);
-  left.delete(teamKey);
+  keepFocus(teamKey);
+  useViewerStore.getState().switchGroup(teamKey, null);
+}
+
+/** Writes `teamKey`'s named groups after `edit`, checked as the store checks today's. The
+ *  problem, else null. */
+function writeGroups(teamKey: string, edit: GroupEdit, next: WorkspaceGroup[]): string | null {
+  const s = useViewerStore.getState();
+  const all = [
+    ...(s.workspaces[teamKey] ?? []),
+    ...Object.values(s.softClosedWorkspaces[teamKey] ?? {}).map((v) => v.workspace),
+  ];
+  const problem = validateGroupEdit(groupsOf(teamKey), edit, all);
+  if (problem) return problem;
+  s.setNamedGroups(teamKey, next);
+  return null;
 }
 
 /**
@@ -169,15 +215,18 @@ export async function saveAsGroup(teamKey: string, name: string): Promise<string
   const grouped = new Set(groups.flatMap((g) => g.workspaceIds));
   const open = new Set((store.workspaces[teamKey] ?? []).map((w) => w.id));
   const workspaceIds = leafWorkspaceIds(root).filter((id) => open.has(id) && !grouped.has(id));
-  const result = await store.editWorkspaceGroup(teamKey, {
-    action: "create",
+  const group: WorkspaceGroup = {
+    id: crypto.randomUUID(),
     name: freeGroupName(groups, name),
     workspaceIds,
-  });
-  if (result.status === "validation") return result.message;
-  if (!result.group) return null;
-  const rail = customRailKey(result.group.id);
-  show(teamKey, rail, defaultForegroundLayout({ preset: "custom", root }));
+  };
+  const refused = writeGroups(teamKey, { action: "create", name: group.name, workspaceIds }, [
+    ...groups,
+    group,
+  ]);
+  if (refused) return refused;
+  const rail = customRailKey(group.id);
+  showGroup(teamKey, group, defaultForegroundLayout({ preset: "custom", root }));
   saveLayout({ kind: "foreground", teamKey, railKey: rail }, root, { gesture: "group.saveAs" });
   return null;
 }
@@ -191,12 +240,13 @@ export async function renameGroup(
   const problem = groupNameProblem(name);
   if (problem) return problem;
   if (!(await tilesEnabled())) return null;
-  const result = await useViewerStore.getState().editWorkspaceGroup(teamKey, {
-    action: "rename",
-    groupId,
-    name: freeGroupName(groupsOf(teamKey), name, groupId),
-  });
-  return result.status === "validation" ? result.message : null;
+  const groups = groupsOf(teamKey);
+  const free = freeGroupName(groups, name, groupId);
+  return writeGroups(
+    teamKey,
+    { action: "rename", groupId, name: free },
+    groups.map((g) => (g.id === groupId ? { ...g, name: free } : g)),
+  );
 }
 
 /**
@@ -214,13 +264,15 @@ export async function deleteGroup(teamKey: string, groupId: string): Promise<str
     return ONLY_GROUP;
   }
   const group = groups[index];
-  const rail = customRailKey(groupId);
-  const layout = useViewerStore.getState().foregroundLayoutByRail[teamKey]?.[rail];
+  const layout =
+    useViewerStore.getState().foregroundLayoutByRail[teamKey]?.[customRailKey(groupId)];
   const showed = shownGroupId(teamKey) === groupId;
-  const result = await useViewerStore
-    .getState()
-    .editWorkspaceGroup(teamKey, { action: "delete", groupId });
-  if (result.status === "validation") return result.message;
+  const refused = writeGroups(
+    teamKey,
+    { action: "delete", groupId },
+    groups.filter((g) => g.id !== groupId),
+  );
+  if (refused) return refused;
   if (showed) leaveGroup(teamKey);
   postStatusLine({
     key: GROUP_LINE,
@@ -228,22 +280,19 @@ export async function deleteGroup(teamKey: string, groupId: string): Promise<str
     text: `Deleted ${group.name}`,
     action: {
       label: "Undo",
-      run: async () => {
-        const back = await useViewerStore
-          .getState()
-          .editWorkspaceGroup(teamKey, { action: "restore", group, index });
-        if (back.status === "validation") {
-          postStatusLine({ key: GROUP_LINE, kind: "info", text: back.message });
+      run: () => {
+        const now = groupsOf(teamKey);
+        const back = writeGroups(teamKey, { action: "restore", group, index }, [
+          ...now.slice(0, index),
+          group,
+          ...now.slice(index),
+        ]);
+        if (back) {
+          postStatusLine({ key: GROUP_LINE, kind: "info", text: back });
           return;
         }
-        if (showed) show(teamKey, rail, layout);
-        else if (layout)
-          useViewerStore.setState((s) => ({
-            foregroundLayoutByRail: {
-              ...s.foregroundLayoutByRail,
-              [teamKey]: { ...s.foregroundLayoutByRail[teamKey], [rail]: layout },
-            },
-          }));
+        // The group's tiles stay in its rail; showing it again puts its layout back with it.
+        if (showed) showGroup(teamKey, group, layout);
       },
     },
   });
@@ -259,8 +308,7 @@ export async function closeAndKeepRow(
   await closeAndKeepInApp(teamKey, workspace.id, workspace.storyId);
 }
 
-/** Forgets the views and focus kept, for tests. */
+/** Forgets the focus kept, for tests. */
 export function resetGroupMenuForTests(): void {
-  left.clear();
   focusOf.clear();
 }

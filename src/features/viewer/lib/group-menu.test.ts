@@ -8,6 +8,13 @@ const seam = vi.hoisted(() => ({
   closeAndKeep: vi.fn(async () => ({ closed: true, ended: [] })),
   focused: null as string | null,
   focusTileCell: vi.fn(),
+  edit: vi.fn(),
+  groupEdit: vi.fn(),
+}));
+
+vi.mock("@/tauri/commands", async (actual) => ({
+  ...(await actual<typeof import("@/tauri/commands")>()),
+  workspaceGroupEdit: seam.groupEdit,
 }));
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => seam.tiles }));
@@ -29,7 +36,12 @@ vi.mock("./tile-key-actions", async (actual) => ({
   focusTileCell: seam.focusTileCell,
 }));
 
-import { selectForegroundTileRoot, useViewerStore } from "@/shared/stores/viewer-store";
+import {
+  selectForegroundTileRoot,
+  shownGroupsOf,
+  useViewerStore,
+  type Workspace,
+} from "@/shared/stores/viewer-store";
 import type { MosaicNode } from "@/shared/tiling/mosaic-tree";
 import {
   closeAndKeepRow,
@@ -49,7 +61,7 @@ import {
   switchToGroupKey,
   tilesText,
 } from "./group-menu";
-import { customRailKey, type GroupEdit, type WorkspaceGroup } from "./workspace-groups";
+import { customRailKey, type WorkspaceGroup } from "./workspace-groups";
 
 const TEAM = "acme:delivery";
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -68,34 +80,23 @@ const layout = (root: MosaicNode) => ({
   root,
 });
 
-let groups: WorkspaceGroup[] = [];
-let revision = 0;
-const edits: GroupEdit[] = [];
+/** Today's groups, the ones tiles off shows; a flag-on edit never touches them. */
+const TODAY: WorkspaceGroup[] = [{ id: "today", name: "Release checks", workspaceIds: [] }];
+const TILES_ON = { ...useViewerStore.getState().terminalLayout, tiles: true };
 
-/** The host's group edit, as the store's boundary sees it. */
-async function fakeEdit(teamKey: string, edit: GroupEdit) {
-  edits.push(edit);
-  if (edit.action === "create") {
-    const group = { id: `g${groups.length + 1}`, name: edit.name, workspaceIds: [] };
-    groups = [...groups, group];
-    useViewerStore.getState().applyWorkspaceGroups({ teamKey, groups, revision: ++revision });
-    return { status: "ok" as const, group, teamKey, groups, revision };
-  }
-  if (edit.action === "rename")
-    groups = groups.map((g) => (g.id === edit.groupId ? { ...g, name: edit.name } : g));
-  if (edit.action === "delete") groups = groups.filter((g) => g.id !== edit.groupId);
-  if (edit.action === "restore")
-    groups = [...groups.slice(0, edit.index), edit.group, ...groups.slice(edit.index)];
-  useViewerStore.getState().applyWorkspaceGroups({ teamKey, groups, revision: ++revision });
-  return { status: "ok" as const, teamKey, groups, revision };
-}
+/** The named groups, as the strip and the keys read them. */
+const named = () => shownGroupsOf(useViewerStore.getState(), TEAM);
 
-function seed(named: WorkspaceGroup[]) {
-  groups = named;
+function seed(groups: WorkspaceGroup[], workspaces: Workspace[] = []) {
   useViewerStore.setState({
-    workspaces: { [TEAM]: [] },
+    terminalLayout: TILES_ON,
+    workspaces: { [TEAM]: workspaces },
+    softClosedWorkspaces: {},
+    activeWorkspace: {},
+    mruWorkspaceStack: {},
     trayMode: {},
     selectedEpicDirName: {},
+    groupViewLeftByTeam: {},
     foregroundLayout: { [TEAM]: layout(row(INBOX, USAGE)) },
     foregroundLayoutByRail: {
       [TEAM]: {
@@ -103,12 +104,11 @@ function seed(named: WorkspaceGroup[]) {
         [customRailKey("build")]: layout(row(INBOX, USAGE, "doc:acme:delivery/notes.md")),
       },
     },
-    customGroupsByTeam: { [TEAM]: groups },
-    workspaceGroupVersionsByTeam: { [TEAM]: 0 },
-    editWorkspaceGroup: fakeEdit as never,
+    customGroupsByTeam: { [TEAM]: TODAY },
+    namedGroupsByTeam: { [TEAM]: groups },
+    editWorkspaceGroup: seam.edit as never,
     persistState: () => {},
   });
-  revision = 0;
 }
 
 const TRIAGE = { id: "triage", name: "Morning triage", workspaceIds: [] };
@@ -118,7 +118,6 @@ beforeEach(() => {
   seam.tiles = true;
   seam.posted.length = 0;
   seam.focused = null;
-  edits.length = 0;
   vi.clearAllMocks();
   resetGroupMenuForTests();
   seed([TRIAGE, BUILD]);
@@ -164,9 +163,9 @@ describe("Save as group", () => {
   it("copies the shown tiles into a new group, shows it and lists it on the next key", async () => {
     const before = selectForegroundTileRoot(useViewerStore.getState(), TEAM);
     expect(await saveAsGroup(TEAM, "Review")).toBeNull();
-    const made = groups.at(-1)!;
+    const made = named().at(-1)!;
     expect(made.name).toBe("Review");
-    expect(groupKeyOf(groups, made.id)).toBe(3);
+    expect(groupKeyOf(named(), made.id)).toBe(3);
     expect(shownGroupId(TEAM)).toBe(made.id);
     // Its tiles are the ones that showed, in their places.
     expect(selectForegroundTileRoot(useViewerStore.getState(), TEAM)).toEqual(before);
@@ -180,25 +179,24 @@ describe("Save as group", () => {
 
   it('names a taken name with " 2"', async () => {
     await saveAsGroup(TEAM, "Morning triage");
-    expect(groups.at(-1)!.name).toBe("Morning triage 2");
+    expect(named().at(-1)!.name).toBe("Morning triage 2");
   });
 
   it("refuses a name over 40 characters and writes nothing", async () => {
     expect(await saveAsGroup(TEAM, "x".repeat(41))).toMatch(/40/);
-    expect(edits).toEqual([]);
+    expect(named()).toEqual([TRIAGE, BUILD]);
   });
 });
 
 describe("Rename", () => {
   it("renames through the store, so every surface reads the new name", async () => {
     expect(await renameGroup(TEAM, "build", "Build evening")).toBeNull();
-    expect(useViewerStore.getState().customGroupsByTeam[TEAM]?.[1]?.name).toBe("Build evening");
-    expect(edits).toEqual([{ action: "rename", groupId: "build", name: "Build evening" }]);
+    expect(useViewerStore.getState().namedGroupsByTeam[TEAM]?.[1]?.name).toBe("Build evening");
   });
 
   it("follows Save as group's rules", async () => {
     await renameGroup(TEAM, "build", "Morning triage");
-    expect(groups[1].name).toBe("Morning triage 2");
+    expect(named()[1].name).toBe("Morning triage 2");
     expect(await renameGroup(TEAM, "build", "x".repeat(41))).toMatch(/40/);
   });
 });
@@ -248,14 +246,14 @@ describe("Delete", () => {
   it("deletes, moves later keys up, and its Undo puts every key back", async () => {
     await switchToGroup(TEAM, "triage");
     expect(await deleteGroup(TEAM, "triage")).toBeNull();
-    expect(groupKeyOf(groups, "build")).toBe(1);
+    expect(groupKeyOf(named(), "build")).toBe(1);
     // The view leaves the deleted group.
     expect(shownGroupId(TEAM)).toBeNull();
     const line = seam.posted.find((p) => p.kind === "undo")!;
     expect(line.text).toBe("Deleted Morning triage");
     await line.action!.run();
-    expect(groups.map((g) => g.id)).toEqual(["triage", "build"]);
-    expect(groupKeyOf(groups, "build")).toBe(2);
+    expect(named().map((g) => g.id)).toEqual(["triage", "build"]);
+    expect(groupKeyOf(named(), "build")).toBe(2);
     // Its tiles come back with it, and it shows again.
     expect(
       useViewerStore.getState().foregroundLayoutByRail[TEAM]?.[customRailKey("triage")]?.root,
@@ -267,8 +265,69 @@ describe("Delete", () => {
     seed([TRIAGE]);
     expect(await deleteGroup(TEAM, "triage")).toBe(ONLY_GROUP);
     expect(ONLY_GROUP).toBe("Can't delete the only group");
-    expect(edits).toEqual([]);
+    expect(named()).toEqual([TRIAGE]);
     expect(seam.posted).toEqual([{ key: "group", kind: "info", text: ONLY_GROUP }]);
+  });
+});
+
+describe("focus and the active workspace", () => {
+  const ws = (id: string): Workspace =>
+    ({ id, kind: "story", cwd: `/w/${id}`, status: "ready" }) as Workspace;
+  const STORIES = { id: "stories", name: "Stories", workspaceIds: ["ws-b", "ws-c"] };
+
+  it("a switch into a workspace group makes its member used last the active workspace", async () => {
+    seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b"), ws("ws-c")]);
+    useViewerStore.setState({
+      activeWorkspace: { [TEAM]: "ws-a" },
+      mruWorkspaceStack: { [TEAM]: ["ws-a", "ws-c", "ws-b"] },
+      foregroundLayoutByRail: {
+        [TEAM]: { [customRailKey("stories")]: layout(row("ws-b", "ws-c")) },
+      },
+    });
+    expect(await switchToGroup(TEAM, "stories")).toBe(true);
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-c");
+  });
+
+  it("a switch back to a group goes back to its member it was on", async () => {
+    seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b"), ws("ws-c")]);
+    useViewerStore.setState({ mruWorkspaceStack: { [TEAM]: ["ws-c"] } });
+    await switchToGroup(TEAM, "stories");
+    seam.focused = "ws-b";
+    await switchToGroup(TEAM, "triage");
+    await switchToGroup(TEAM, "stories");
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-b");
+  });
+
+  it("a leave because focus moved out of the group leaves focus where it went", async () => {
+    seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b")]);
+    seam.focused = INBOX;
+    await switchToGroup(TEAM, "triage");
+    seam.focusTileCell.mockClear();
+    seam.focused = "ws-a";
+    leaveGroupFor(TEAM, "ws-a");
+    expect(shownGroupId(TEAM)).toBeNull();
+    expect(seam.focusTileCell).not.toHaveBeenCalled();
+  });
+
+  it("a member getting focus stays in the group", async () => {
+    seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b")]);
+    await switchToGroup(TEAM, "stories");
+    leaveGroupFor(TEAM, "ws-b");
+    expect(shownGroupId(TEAM)).toBe("stories");
+  });
+});
+
+describe("with tiles on, today's groups are never written", () => {
+  it("Save as, Rename, Delete and its Undo leave today's groups and their edit alone", async () => {
+    expect(await saveAsGroup(TEAM, "Review")).toBeNull();
+    const made = named().at(-1)!;
+    expect(await renameGroup(TEAM, made.id, "Review 2")).toBeNull();
+    expect(await deleteGroup(TEAM, made.id)).toBeNull();
+    await seam.posted.find((p) => p.kind === "undo")!.action!.run();
+    expect(named().map((g) => g.name)).toEqual(["Morning triage", "Build afternoon", "Review 2"]);
+    expect(useViewerStore.getState().customGroupsByTeam[TEAM]).toBe(TODAY);
+    expect(seam.edit).not.toHaveBeenCalled();
+    expect(seam.groupEdit).not.toHaveBeenCalled();
   });
 });
 

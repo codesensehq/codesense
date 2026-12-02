@@ -79,8 +79,8 @@ describe("ShortcutsSection", () => {
     // "Switch Context Repo" + "Switch Team", plus the SW-SN-3 "Open Note Switcher"
     // (its label contains "Switch"). Switch Workspace was retired in SW-EW-33
     // (dup of the workspace palette, now ⌘K post-SW-FX-49). SW-OC-28 retired
-    // SW-RM-UI-1's "Switch Machine" with the per-team machine picker. Named groups add the
-    // nine "Switch to Group N".
+    // SW-RM-UI-1's "Switch Machine" with the per-team machine picker.
+    // Named groups add the nine "Switch to Group N".
     expect(count).toHaveTextContent("12 shortcuts shown");
   });
 

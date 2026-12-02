@@ -36,7 +36,7 @@ import {
   STATUS_LINE_HINT_KEY,
 } from "@/shared/stores/status-line-store";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
-import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 
 import { useShortcutText } from "../hooks/use-shortcut-text";
 import {
@@ -48,15 +48,15 @@ import {
   ONLY_GROUP,
   renameGroup,
   saveAsGroup,
+  shownGroupIdIn,
   switchToGroup,
 } from "../lib/group-menu";
-import { customGroupId, type WorkspaceGroup } from "../lib/workspace-groups";
+import type { WorkspaceGroup } from "../lib/workspace-groups";
 import { usePillLabel } from "./workspace-pill";
 
 /** How long ⌃⌘ is held before the key hint shows. */
 export const GROUP_HINT_MS = 600;
 
-const NO_GROUPS: readonly WorkspaceGroup[] = [];
 const FIELD_CLASS =
   "w-64 rounded border border-input bg-background px-2 py-1 text-sm outline-none focus-visible:ring-1 focus-visible:ring-ring";
 
@@ -69,9 +69,8 @@ export function useGroupKeyText(n: number | null): string {
 /** The group `teamKey` shows, read from the store so a rename shows at once. */
 function useShownGroup(teamKey: string): WorkspaceGroup | null {
   return useViewerStore((s) => {
-    const rail = s.trayMode[teamKey] === "grouped" ? s.selectedEpicDirName[teamKey] : undefined;
-    const id = rail ? customGroupId(rail) : null;
-    return (id && s.customGroupsByTeam[teamKey]?.find((g) => g.id === id)) || null;
+    const id = shownGroupIdIn(s, teamKey);
+    return (id && shownGroupsOf(s, teamKey).find((g) => g.id === id)) || null;
   });
 }
 
@@ -202,7 +201,7 @@ function NameField({
 }
 
 export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { teamKey: string }) {
-  const groups = useViewerStore((s) => s.customGroupsByTeam[teamKey]) ?? NO_GROUPS;
+  const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
   const shown = useShownGroup(teamKey);
   const workspace = useActiveWorkspace(teamKey);
   const [open, setOpen] = useState(false);
@@ -228,10 +227,11 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
         <button
           type="button"
           data-group-menu=""
-          aria-label={`Group menu, ${shown ? `Group: ${shown.name}` : "Workspace"}`}
           className="flex h-6 shrink-0 items-center gap-1 rounded px-1.5 hover:bg-accent/40 focus-visible:outline focus-visible:outline-1 focus-visible:outline-accent"
         >
           <Layers size={12} aria-hidden />
+          {/* The name is the visible text after this, so it holds what shows. */}
+          <span className="sr-only">{"Group menu, "}</span>
           <span className="whitespace-nowrap">
             {shown ? (
               `Group: ${shown.name}`

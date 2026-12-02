@@ -3,11 +3,12 @@
  * The workspace header ⋯'s row for the story's agents that have no tile here: "‹N› agents of
  * this story aren't in this workspace · Show". An agent of another team on the story counts the
  * same. Show opens them as background tabs: each joins the tiles, then the tile focus was on
- * shows and takes focus again. With none the row is absent. Read only while ⋯ is open.
+ * shows and takes focus again. With no tile that takes tabs the first shows where its session
+ * is, and with every tile full the status line says so. With none the row is absent. Read only
+ * while ⋯ is open.
  */
-import { useShallow } from "zustand/react/shallow";
-
 import { DropdownMenuItem } from "@/components/ui/dropdown-menu";
+import { goToSession } from "@/features/inbox/actions";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { tabsOf } from "@/shared/tiling/tile-tabs";
 
@@ -19,6 +20,7 @@ import {
   openKeyInTiles,
   tileLayoutOf,
   tryOpenKeyInTiles,
+  type TileOpen,
 } from "../lib/tile-key-actions";
 
 /** The row's text for `n` agents. */
@@ -28,34 +30,42 @@ export function absentAgentsText(n: number): string {
     : `${n} agents of this story aren't in this workspace`;
 }
 
-/** Opens `keys` in `teamKey`'s tiles behind the tab that shows in the focused tile, which shows
- *  and keeps focus. */
-function openInBackground(teamKey: string, keys: readonly string[]): void {
+/** Opens `handles`' agents in `teamKey`'s tiles behind the tab that shows in the focused tile,
+ *  which shows and keeps focus. With no tile that takes tabs, the first is shown where its
+ *  session is; with every tile full, the status line says so. */
+function openInBackground(teamKey: string, handles: ReadonlyMap<string, string>): void {
   const focused = focusedTileOf(teamKey);
   const shown = focused ? tabsOf(tileLayoutOf(teamKey).cells, focused).active : null;
-  for (const key of keys) tryOpenKeyInTiles(teamKey, key);
+  const left = new Map<string, TileOpen>();
+  for (const key of handles.keys()) {
+    const opened = tryOpenKeyInTiles(teamKey, key);
+    if (opened === "off" || opened === "full") left.set(key, opened);
+  }
   if (shown) openKeyInTiles(teamKey, shown);
+  const [first] = left;
+  if (!first) return;
+  const [key, why] = first;
+  // As a tile host open does: the full line from `openKeyInTiles`, else the session itself.
+  if (why === "full") openKeyInTiles(teamKey, key);
+  else void goToSession(handles.get(key)!);
 }
 
 export function AbsentAgentsItem({ teamKey, storyId }: { teamKey: string; storyId: string }) {
-  // The story's running agents' keys, one each.
-  const keys = useInboxSessionsStore(
-    useShallow((s) => [
-      ...new Set(
-        (s.sessions ?? [])
-          .filter((row) => row.story === storyId && !ENDED.has(row.state))
-          .flatMap((row) => agentKeyOfHandle(row.handle) ?? []),
-      ),
-    ]),
-  );
-  const absent = keys.filter((key) => !isKeyInTiles(teamKey, key));
-  if (absent.length === 0) return null;
+  const sessions = useInboxSessionsStore((s) => s.sessions);
+  // The story's running agents with no tile here, each key with its handle.
+  const absent = new Map<string, string>();
+  for (const row of sessions ?? []) {
+    if (row.story !== storyId || ENDED.has(row.state)) continue;
+    const key = agentKeyOfHandle(row.handle);
+    if (key && !absent.has(key) && !isKeyInTiles(teamKey, key)) absent.set(key, row.handle);
+  }
+  if (absent.size === 0) return null;
   return (
     <DropdownMenuItem
       data-testid="workspace-header-absent-agents"
       onSelect={() => openInBackground(teamKey, absent)}
     >
-      {`${absentAgentsText(absent.length)} · Show`}
+      {`${absentAgentsText(absent.size)} · Show`}
     </DropdownMenuItem>
   );
 }

@@ -248,15 +248,15 @@ export const T1_ACTIONS: TileAction[] = [
     },
   },
   {
-    // A named group's switch is one write of the other group's tree: ws-b is in both groups and
-    // keeps its body, and switching back shows the first group's tiles as they were.
+    // A named group's switch, through the store's own switch, is one write of the group's tree:
+    // ws-b is in both views and keeps its body, and going back shows the tiles as they were.
     name: "switch group and back",
     adds: [GROUP_ONLY_KEY],
     run: async (host) => {
-      const first = await host.call("tree");
-      await host.call("seed", split("column", [leaf("ws-b"), leaf(GROUP_ONLY_KEY)]));
+      const group = split("column", [leaf("ws-b"), leaf(GROUP_ONLY_KEY)]);
+      await host.call("switchGroup", " group:t1", group);
       await host.loaded(GROUP_ONLY_KEY);
-      await host.call("seed", first);
+      await host.call("switchGroup", null);
     },
   },
 ];

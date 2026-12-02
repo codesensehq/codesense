@@ -2161,6 +2161,39 @@ export function activeRailKey(state: ForegroundSlotState, teamKey: string): stri
     : null;
 }
 
+/** The view a switch into a named group left (`groupViewLeftByTeam`). */
+export interface GroupViewLeft {
+  mode: "flat" | "grouped";
+  rail: string;
+}
+
+const NO_GROUPS: WorkspaceGroup[] = [];
+
+/** The named groups `teamKey` shows: with tiles on, the window's own (`namedGroupsByTeam`),
+ *  starting from today's until the first edit; with tiles off, today's (`customGroupsByTeam`). */
+export function shownGroupsOf(
+  s: Pick<ViewerState, "terminalLayout" | "namedGroupsByTeam" | "customGroupsByTeam">,
+  teamKey: string,
+): WorkspaceGroup[] {
+  const today = s.customGroupsByTeam[teamKey] ?? NO_GROUPS;
+  return s.terminalLayout.tiles === true ? (s.namedGroupsByTeam[teamKey] ?? today) : today;
+}
+
+/** The tray modes to save: a team showing a named group saves the mode the switch left, so a
+ *  later launch with tiles off opens its tray as it was. */
+function persistedTrayMode(
+  s: Pick<ViewerState, "trayMode" | "selectedEpicDirName" | "groupViewLeftByTeam">,
+): Record<string, "flat" | "grouped"> {
+  let saved = s.trayMode;
+  for (const [teamKey, left] of Object.entries(s.groupViewLeftByTeam))
+    if (
+      s.trayMode[teamKey] === "grouped" &&
+      customGroupId(s.selectedEpicDirName[teamKey] ?? "") !== null
+    )
+      saved = { ...saved, [teamKey]: left.mode };
+  return saved;
+}
+
 /** The mode-aware foreground tile workspaces for a team: flat → all foreground
  *  tiles; grouped → the selected rail's tiles. Shared by the mosaic read-site,
  *  the empty-state gate, the CLI chrome, and the zoom shortcut. */
@@ -2869,6 +2902,12 @@ export interface ViewerState {
    */
   workspaceGroupVersionsByTeam: Record<string, number>;
   customGroupsByTeam: Record<string, WorkspaceGroup[]>;
+  /** With tiles on, the named groups the group menu edits, kept apart from today's groups
+   *  (`customGroupsByTeam`, `save_workspace_groups`), which tiles on never writes. A team with
+   *  none yet starts from today's (`shownGroupsOf`). PERSISTED under its own key. */
+  namedGroupsByTeam: Record<string, WorkspaceGroup[]>;
+  /** Sets `teamKey`'s named groups (tiles on) and the rail index over them. */
+  setNamedGroups: (teamKey: string, groups: WorkspaceGroup[]) => void;
   applyWorkspaceGroups: (snapshot: GroupSnapshot) => void;
   editWorkspaceGroup: (teamKey: string, edit: GroupEdit) => Promise<GroupResult>;
   createWorkspaceGroup: (
@@ -3184,10 +3223,14 @@ export interface ViewerState {
    *  resolved rail key (epic→key resolution lives in the FE, near the tree).
    *  Runtime-only (R3) — does NOT persist. */
   setSelectedEpicGroup: (teamKey: string, railKey: string) => void;
-  /** Shows the rail `railKey` of `teamKey` (a named group's, grouped), or the flat foreground
-   *  for null, in one store write, so the tile host draws the new tree in one frame. `seed` is a
-   *  layout the rail is given in the same write (a new group's copy of the tiles). */
+  /** Shows the rail `railKey` of `teamKey` (a named group's) in one store write, so the tile
+   *  host draws the new tree in one frame; `seed` is a layout the rail is given in the same write
+   *  (a new group's copy of the tiles). Null leaves the group view for the view the first switch
+   *  left (`groupViewLeftByTeam`), else the flat foreground. */
   switchGroup: (teamKey: string, railKey: string | null, seed?: ForegroundLayout) => void;
+  /** Per team, while a named group shows, the view the first switch into it left: its tray mode
+   *  and rail. Runtime-only; persist saves that mode, not the group view (`persistedTrayMode`). */
+  groupViewLeftByTeam: Record<string, GroupViewLeft>;
   /** SW-EW-3 AC-4: set the tiling axis (`row` columns / `column` rows). */
   setForegroundDirection: (teamKey: string, direction: "row" | "column") => void;
   /** Expanded on or off (D68): one setting for every team, always on the focused workspace. */
@@ -4483,6 +4526,8 @@ const TEAM_KEYED_SLICES: ReadonlyArray<keyof ViewerState> = [
   // so a restart keeps the order before the tree syncs).
   "workspaceOrderByTeam",
   "customGroupsByTeam",
+  "namedGroupsByTeam",
+  "groupViewLeftByTeam",
   "workspaceGroupVersionsByTeam",
   "trayBaseOrderByTeam",
   // SW-EW-38: tray lens + selected epic-rail key (the latter runtime-only — here
@@ -6227,9 +6272,9 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     agentsWorkspaceFilter,
     foregroundLayout,
     foregroundLayoutByRail,
-    trayMode,
     workspaceOrderByTeam,
     customGroupsByTeam,
+    namedGroupsByTeam,
     workspaceGroupVersionsByTeam,
     trayBaseOrderByTeam,
     rightPaneOpen,
@@ -6390,12 +6435,15 @@ function serializedViewerPrefs(state: ViewerState): Record<string, unknown> {
     // like selectedEpicDirName).
     foregroundLayoutByRail: savedForegroundLayoutsByRail(foregroundLayoutByRail),
     // SW-EW-38: persist the per-team tray lens (selectedEpicDirName is
-    // runtime-only — R3 — so it is deliberately NOT serialized here).
-    trayMode,
+    // runtime-only — R3 — so it is deliberately NOT serialized here). A named group's view
+    // saves the mode it left.
+    trayMode: persistedTrayMode(state),
     // The person's shared workspace order (pills and pane cards), per team, and the last
     // computed tray order it applies over (so a restart keeps it before the tree syncs).
     // Kept to the workspaces saved beside them: one dropped by any path leaves both.
     customGroupsByTeam: sanitizeWorkspaceGroups(customGroupsByTeam),
+    // With tiles on, the named groups, under their own key: today's groups above never change.
+    namedGroupsByTeam: sanitizeWorkspaceGroups(namedGroupsByTeam),
     workspaceGroupVersionsByTeam,
     workspaceOrderByTeam: sanitizeWorkspaceOrders(
       workspaceOrderByTeam,
@@ -7502,16 +7550,39 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   trayFullOrderByTeam: {},
   workspaceGroupVersionsByTeam: {},
   customGroupsByTeam: {},
+  namedGroupsByTeam: {},
+  setNamedGroups: (teamKey, groups) => {
+    set((s) => {
+      const tree = useTeamSurfaceStore.getState().trees[teamKey] ?? null;
+      const { railKeyIndex, baseOrder } = buildWorkspaceGrouping(
+        s.workspaces[teamKey] ?? [],
+        s.softClosedWorkspaces[teamKey] ?? {},
+        tree,
+        groups,
+      );
+      return {
+        namedGroupsByTeam: updateTeamKeyed(s.namedGroupsByTeam, teamKey, groups),
+        railKeyByWorkspaceId: updateTeamKeyed(s.railKeyByWorkspaceId, teamKey, railKeyIndex),
+        trayBaseOrderByTeam: updateTeamKeyed(s.trayBaseOrderByTeam, teamKey, baseOrder),
+      };
+    });
+    get().persistState();
+  },
   applyWorkspaceGroups: ({ teamKey, groups, revision }) => {
     if (revision <= (get().workspaceGroupVersionsByTeam[teamKey] ?? -1)) return;
     set((s) => {
-      const previous = s.customGroupsByTeam[teamKey] ?? [];
+      // With tiles on, the rails are the named groups', so today's groups change no rail.
+      const named = s.terminalLayout.tiles === true;
+      const previous = named ? [] : (s.customGroupsByTeam[teamKey] ?? []);
+      const shown = named
+        ? shownGroupsOf({ ...s, customGroupsByTeam: { [teamKey]: groups } }, teamKey)
+        : groups;
       const tree = useTeamSurfaceStore.getState().trees[teamKey] ?? null;
       const { railKeyIndex: index, baseOrder } = buildWorkspaceGrouping(
         s.workspaces[teamKey] ?? [],
         s.softClosedWorkspaces[teamKey] ?? {},
         tree,
-        groups,
+        shown,
       );
       const layouts = { ...s.foregroundLayoutByRail[teamKey] };
       for (const group of previous)
@@ -7522,7 +7593,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const deletedSelected =
         selected &&
         customGroupId(selected) !== null &&
-        !groups.some((g) => customRailKey(g.id) === selected);
+        !shown.some((g) => customRailKey(g.id) === selected);
       return {
         customGroupsByTeam: updateTeamKeyed(s.customGroupsByTeam, teamKey, groups),
         workspaceGroupVersionsByTeam: updateTeamKeyed(
@@ -8701,24 +8772,43 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   switchGroup: (teamKey, railKey, seed) => {
-    set((s) => ({
-      trayMode: updateTeamKeyed(s.trayMode, teamKey, railKey === null ? "flat" : "grouped"),
-      ...(railKey === null
-        ? {}
-        : {
-            selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey),
-            ...(seed
-              ? {
-                  foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, {
-                    ...s.foregroundLayoutByRail[teamKey],
-                    [railKey]: seed,
-                  }),
-                }
-              : {}),
-          }),
-    }));
+    set((s) => {
+      const fromRail = activeRailKey(s, teamKey);
+      if (railKey === null) {
+        // Back to the view the first switch left, when a group still shows.
+        const left = customGroupId(fromRail ?? "") !== null ? s.groupViewLeftByTeam[teamKey] : null;
+        const { [teamKey]: _gone, ...rest } = s.groupViewLeftByTeam;
+        return {
+          trayMode: updateTeamKeyed(s.trayMode, teamKey, left?.mode ?? "flat"),
+          ...(left
+            ? { selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, left.rail) }
+            : {}),
+          groupViewLeftByTeam: rest,
+        };
+      }
+      // A switch from a view that is no group's records it afresh, so a view changed another way
+      // since (Cycle Epic Group, a follow) is the one to go back to.
+      const left: GroupViewLeft | null =
+        customGroupId(fromRail ?? "") === null
+          ? { mode: s.trayMode[teamKey] ?? "flat", rail: s.selectedEpicDirName[teamKey] ?? "" }
+          : null;
+      return {
+        trayMode: updateTeamKeyed(s.trayMode, teamKey, "grouped"),
+        selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey),
+        ...(left ? { groupViewLeftByTeam: { ...s.groupViewLeftByTeam, [teamKey]: left } } : {}),
+        ...(seed
+          ? {
+              foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, {
+                ...s.foregroundLayoutByRail[teamKey],
+                [railKey]: seed,
+              }),
+            }
+          : {}),
+      };
+    });
     get().persistState();
   },
+  groupViewLeftByTeam: {},
 
   expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {
     if (teamKey !== getActiveTeamKey()) return;
@@ -11180,7 +11270,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     // store otherwise has no tree — so this is the seam. Covers the open ∪
     // soft-closed union (built before the empty-open early-return below). No-op
     // guard so a tick that doesn't change the mapping doesn't churn subscribers.
-    const groups = get().customGroupsByTeam[teamKey] ?? [];
+    const groups = shownGroupsOf(get(), teamKey);
     const { railKeyIndex: nextRailIndex, baseOrder: nextBaseOrder } = buildWorkspaceGrouping(
       workspaces ?? [],
       teamShadow ?? {},
@@ -12958,6 +13048,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           trayMode: savedTrayMode,
           workspaceOrderByTeam: savedWorkspaceOrderByTeam,
           customGroupsByTeam: savedCustomGroupsByTeam,
+          namedGroupsByTeam: savedNamedGroupsByTeam,
           workspaceGroupVersionsByTeam: savedGroupVersions,
           trayBaseOrderByTeam: savedTrayBaseOrderByTeam,
           // Right-pane open/width: prefer the new keys, fall back to the legacy
@@ -13321,6 +13412,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
           // Additive slices, absent → {}: each team's ids de-duplicated and kept to the
           // workspaces that came back (open or minimized; a remote one is restored as a record).
           customGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedCustomGroupsByTeam)),
+          namedGroupsByTeam: pruneTeamKeyed(sanitizeWorkspaceGroups(savedNamedGroupsByTeam)),
           workspaceGroupVersionsByTeam: pruneTeamKeyed(
             (savedGroupVersions ?? {}) as Record<string, number>,
           ),

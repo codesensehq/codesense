@@ -16,7 +16,10 @@ function state(rail?: string): ViewerState {
     activeWorkspace: { [TEAM]: story.id },
     trayMode: rail === undefined ? {} : { [TEAM]: "grouped" },
     selectedEpicDirName: rail === undefined ? {} : { [TEAM]: rail },
-    customGroupsByTeam: { [TEAM]: [{ id: "g1", name: "Release" }] },
+    terminalLayout: { tiles: true },
+    // With tiles on the named groups are the window's own, not today's.
+    customGroupsByTeam: { [TEAM]: [{ id: "g1", name: "Today's name" }] },
+    namedGroupsByTeam: { [TEAM]: [{ id: "g1", name: "Release" }] },
   } as unknown as ViewerState;
 }
 

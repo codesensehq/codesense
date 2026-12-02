@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { render, screen, waitFor } from "@/test-utils";
+import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
 
 // The strip's world, as its tests mock it: the group menu lives on the strip.
 vi.mock("@/shared/lib/tiles-enabled", async () => {
@@ -63,13 +63,22 @@ vi.mock("../components/workspace-tray", () => ({
   WorkspaceTray: () => <div data-testid="workspace-tray" />,
 }));
 
+// The group keys are macOS only: the window is a Mac's.
+vi.mock("@/shared/lib/shortcuts/keystroke", async (original) => ({
+  ...(await original<typeof import("@/shared/lib/shortcuts/keystroke")>()),
+  isMac: () => true,
+}));
+
 vi.mock("@/shared/stores/layout-store-client", async (original) => ({
   ...(await original<typeof import("@/shared/stores/layout-store-client")>()),
   saveLayout: vi.fn(),
 }));
 
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+
+import { GROUP_HINT_MS } from "../components/group-menu-button";
 
 import { SharedWorkspaceTray } from "../components/shared-workspace-tray";
 import {
@@ -92,7 +101,8 @@ beforeEach(() => {
   resetStrip();
   resetTileKeysForTests();
   edit.mockReset();
-  seedStrip([storyWs("1")], { groups: GROUPS });
+  resetStatusLineForTests();
+  seedStrip([storyWs("1"), storyWs("2")], { groups: GROUPS });
   useViewerStore.setState({ trayMode: {}, editWorkspaceGroup: edit });
 });
 
@@ -125,5 +135,45 @@ describe("the group menu and ⌃⌘ keys with the tiles flag", () => {
     );
     expect(await switchToGroup(TEAM, "build")).toBe(true);
     expect(shownGroupId(TEAM)).toBe("build");
+  });
+});
+
+describe("the group view on the strip", () => {
+  async function renderOn() {
+    render(<SharedWorkspaceTray teamKey={TEAM} />);
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Group menu/ })).toBeInTheDocument(),
+    );
+  }
+
+  it("holding ⌃⌘ for 600 ms shows the group keys, and letting go clears them", async () => {
+    await renderOn();
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(window, { key: "Control", ctrlKey: true, metaKey: true });
+      act(() => void vi.advanceTimersByTime(GROUP_HINT_MS - 1));
+      expect(getStatusLineState().line).toBeNull();
+      act(() => void vi.advanceTimersByTime(1));
+      expect(getStatusLineState().line?.text).toMatch(/1 Morning triage · .*2 Build afternoon/);
+      fireEvent.keyUp(window, { key: "Control", metaKey: true });
+      expect(getStatusLineState().line).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("a workspace outside the group getting focus goes back to the view the switch left", async () => {
+    await renderOn();
+    expect(await switchToGroup(TEAM, "build")).toBe(true);
+    act(() => useViewerStore.getState().switchWorkspace(TEAM, storyWs("2").id));
+    expect(shownGroupId(TEAM)).toBeNull();
+  });
+
+  it("choosing a strip chip outside the group goes back to the view the switch left", async () => {
+    await renderOn();
+    expect(await switchToGroup(TEAM, "build")).toBe(true);
+    fireEvent.click(document.querySelector(`[data-strip-chip="${storyWs("2").id}"]`)!);
+    expect(shownGroupId(TEAM)).toBeNull();
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe(storyWs("2").id);
   });
 });

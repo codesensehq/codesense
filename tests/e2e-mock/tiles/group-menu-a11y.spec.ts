@@ -16,13 +16,16 @@ const TEAM_KEY = "acme/widgets:default";
 const listed = (violations: Array<{ id: string; nodes: Array<{ target: unknown }> }>) =>
   violations.map((v) => `${v.id}: ${v.nodes.map((n) => String(n.target)).join(" | ")}`);
 
-/** Makes a named group through the store's edit boundary. */
+/** Makes a named group through the store's write of the window's named groups. */
 const makeGroup = (page: Page, name: string) =>
   page.evaluate(
-    async ([teamKey, name]) => {
+    ([teamKey, name]) => {
       const store = window.__stores!.useViewerStore.getState();
-      const result = await store.editWorkspaceGroup(teamKey, { action: "create", name });
-      if (result.status !== "ok") throw new Error(`no group ${name}`);
+      const groups = store.namedGroupsByTeam[teamKey] ?? [];
+      store.setNamedGroups(teamKey, [
+        ...groups,
+        { id: crypto.randomUUID(), name, workspaceIds: [] },
+      ]);
     },
     [TEAM_KEY, name] as const,
   );

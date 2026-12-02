@@ -212,3 +212,58 @@ describe("custom group store actions", () => {
     expect(saved.viewer.workspaceGroupVersionsByTeam[TEAM]).toBe(4);
   });
 });
+
+describe("a named group's view stays out of the saved tray", () => {
+  const TILES_ON = { ...useViewerStore.getState().terminalLayout, tiles: true };
+  const saved = async () => {
+    await useViewerStore.getState().flushPersist();
+    return JSON.parse(saveAppStateMock.mock.calls.at(-1)![0]).viewer;
+  };
+
+  it("saves the mode the switch left while a group shows, so tiles off opens as it was", async () => {
+    useViewerStore.setState({
+      terminalLayout: TILES_ON,
+      trayMode: { [TEAM]: "flat" },
+      selectedEpicDirName: {},
+      groupViewLeftByTeam: {},
+    });
+    useViewerStore.getState().switchGroup(TEAM, " group:one");
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("grouped");
+    expect((await saved()).trayMode[TEAM]).toBe("flat");
+    useViewerStore.getState().switchGroup(TEAM, null);
+    expect(useViewerStore.getState().trayMode[TEAM]).toBe("flat");
+  });
+
+  it("goes back to the view the latest switch left, not one changed since", async () => {
+    useViewerStore.setState({
+      terminalLayout: TILES_ON,
+      trayMode: { [TEAM]: "flat" },
+      selectedEpicDirName: {},
+      groupViewLeftByTeam: {},
+    });
+    const store = () => useViewerStore.getState();
+    store().switchGroup(TEAM, " group:one");
+    // The view moves another way (an epic rail chosen), then a group shows again.
+    store().setSelectedEpicGroup(TEAM, "epic-foo");
+    store().switchGroup(TEAM, " group:two");
+    expect((await saved()).trayMode[TEAM]).toBe("grouped");
+    store().switchGroup(TEAM, null);
+    expect(store().trayMode[TEAM]).toBe("grouped");
+    expect(store().selectedEpicDirName[TEAM]).toBe("epic-foo");
+  });
+
+  it("saves named groups under their own key and leaves today's groups as they were", async () => {
+    const today = [{ id: "g", name: "Checks", workspaceIds: [] }];
+    const named = [{ id: "n", name: "Morning", workspaceIds: [] }];
+    useViewerStore.setState({
+      terminalLayout: TILES_ON,
+      customGroupsByTeam: { [TEAM]: today },
+      namedGroupsByTeam: {},
+    });
+    useViewerStore.getState().setNamedGroups(TEAM, named);
+    const viewer = await saved();
+    expect(viewer.namedGroupsByTeam[TEAM]).toEqual(named);
+    expect(viewer.customGroupsByTeam[TEAM]).toEqual(today);
+    expect(commands.workspaceGroupEdit).not.toHaveBeenCalled();
+  });
+});

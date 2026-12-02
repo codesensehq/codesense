@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
 /**
  * The header ⋯'s "not in this workspace" row: the story's running agents with no tile here, from
- * any team, and Show opens them as background tabs, focus staying on the tile it was on.
+ * any team, and Show opens them as background tabs, focus staying on the tile it was on. With
+ * no tile that takes tabs the first shows where its session is; with every tile full the status
+ * line says so.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,22 +12,37 @@ const tiles = vi.hoisted(() => ({
   opened: [] as string[],
   focused: "doc:acme:delivery/notes.md" as string | null,
   reshown: [] as string[],
+  // What opening a key in the tiles does.
+  result: "opened" as "opened" | "held" | "full" | "off",
 }));
-vi.mock("../lib/tile-key-actions", async (original) => ({
-  ...(await original<typeof import("../lib/tile-key-actions")>()),
-  isKeyInTiles: (_team: string, key: string) => tiles.open.has(key),
-  tryOpenKeyInTiles: (_team: string, key: string) => {
-    tiles.opened.push(key);
-    tiles.open.add(key);
-    return "opened";
-  },
-  focusedTileOf: () => tiles.focused,
-  tileLayoutOf: () => ({ tree: null, cells: new Map() }),
-  openKeyInTiles: (_team: string, key: string) => {
-    tiles.reshown.push(key);
+const sessions = vi.hoisted(() => ({ shown: [] as string[] }));
+vi.mock("@/features/inbox/actions", () => ({
+  goToSession: async (handle: string) => {
+    sessions.shown.push(handle);
     return true;
   },
 }));
+vi.mock("../lib/tile-key-actions", async (original) => {
+  const actual = await original<typeof import("../lib/tile-key-actions")>();
+  return {
+    ...actual,
+    isKeyInTiles: (_team: string, key: string) => tiles.open.has(key),
+    tryOpenKeyInTiles: (_team: string, key: string) => {
+      // "off" is the real open's answer here: no tile takes a tab (workspaces only, or none).
+      if (tiles.result === "off") return actual.tryOpenKeyInTiles(_team, key);
+      if (tiles.result !== "opened") return tiles.result;
+      tiles.opened.push(key);
+      tiles.open.add(key);
+      return "opened";
+    },
+    focusedTileOf: () => tiles.focused,
+    tileLayoutOf: () => ({ tree: null, cells: new Map() }),
+    openKeyInTiles: (_team: string, key: string) => {
+      tiles.reshown.push(key);
+      return true;
+    },
+  };
+});
 
 import { DropdownMenu, DropdownMenuContent } from "@/components/ui/dropdown-menu";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
@@ -70,6 +87,8 @@ beforeEach(() => {
   tiles.opened = [];
   tiles.reshown = [];
   tiles.focused = "doc:acme:delivery/notes.md";
+  tiles.result = "opened";
+  sessions.shown = [];
   useInboxSessionsStore.setState({ sessions: [LEAD, DEV, DESIGN, ENDED, OTHER] });
 });
 
@@ -108,5 +127,21 @@ describe("the ⋯ row for agents not in this workspace", () => {
     await userEvent.click(screen.getByRole("menuitem", { name: /· Show$/ }));
     expect(tiles.opened).toEqual(["agent:acme:delivery/dev", "agent:acme:design/critic"]);
     expect(tiles.reshown).toEqual(["doc:acme:delivery/notes.md"]);
+  });
+
+  it("with no tile that takes tabs, shows the first agent where its session is", async () => {
+    tiles.result = "off";
+    renderRow();
+    await userEvent.click(screen.getByRole("menuitem", { name: /· Show$/ }));
+    expect(tiles.opened).toEqual([]);
+    expect(sessions.shown).toEqual(["_worker/acme/delivery/dev"]);
+  });
+
+  it("with every tile full, says so on the status line through the tiles' own open", async () => {
+    tiles.result = "full";
+    renderRow();
+    await userEvent.click(screen.getByRole("menuitem", { name: /· Show$/ }));
+    expect(tiles.reshown).toEqual(["doc:acme:delivery/notes.md", "agent:acme:delivery/dev"]);
+    expect(sessions.shown).toEqual([]);
   });
 });

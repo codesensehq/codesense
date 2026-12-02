@@ -23,16 +23,18 @@ test.use({ userAgent: devices["Desktop Safari"].userAgent });
 const frameSelector = (id: string) => `iframe[src*="/${id}.html"]`;
 const bodyOf = (page: Page, id: string) => page.locator(`[data-tile-body="${dashboardKey(id)}"]`);
 
-/** Makes a named group through the store's edit boundary and gives it `root` as its tiles. */
+/** Makes a named group through the store's write of the window's named groups, and gives it
+ *  `root` as its tiles. */
 const makeGroup = (page: Page, name: string, root: SavedNode) =>
   page.evaluate(
     async ([teamKey, name, root]) => {
       const viewer = await import(/* @vite-ignore */ "/src/shared/stores/viewer-store.ts");
       const tree = await import(/* @vite-ignore */ "/src/shared/tiling/mosaic-tree.ts");
       const store = window.__stores!.useViewerStore;
-      const result = await store.getState().editWorkspaceGroup(teamKey, { action: "create", name });
-      if (result.status !== "ok" || !result.group) throw new Error(`no group ${name}`);
-      const rail = ` group:${result.group.id}`;
+      const id = crypto.randomUUID();
+      const groups = store.getState().namedGroupsByTeam[teamKey] ?? [];
+      store.getState().setNamedGroups(teamKey, [...groups, { id, name, workspaceIds: [] }]);
+      const rail = ` group:${id}`;
       const layout = viewer.defaultForegroundLayout({
         preset: "custom",
         root: tree.parseMosaicNode(root),
@@ -43,7 +45,7 @@ const makeGroup = (page: Page, name: string, root: SavedNode) =>
           [teamKey]: { ...s.foregroundLayoutByRail[teamKey], [rail]: layout },
         },
       }));
-      return result.group.id;
+      return id;
     },
     [TEAM_KEY, name, root] as const,
   );
