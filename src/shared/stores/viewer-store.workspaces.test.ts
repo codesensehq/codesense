@@ -7,6 +7,7 @@ import {
   selectActiveTerminalTab,
   selectMinimizedTerminalTabIndex,
   selectWorkspaceTabs,
+  viewerMirrorFields,
 } from "./viewer-store";
 import type { Workspace } from "./viewer-store";
 import { teamWorkspaceOrder } from "@/features/viewer/lib/workspace-order";
@@ -650,6 +651,13 @@ describe("workspaces — close", () => {
   it("closeWorkspace of a workspace with no terminals leaves no minimized shadow", () => {
     useViewerStore.getState().closeWorkspace(repo, "30-10");
     expect(useViewerStore.getState().softClosedWorkspaces[repo]?.["30-10"]).toBeUndefined();
+  });
+
+  it("a chat's story sheet starts closed on launch and is never saved", () => {
+    expect(useViewerStore.getInitialState().storySheetOpen).toEqual({});
+    useViewerStore.getState().toggleStorySheet("30-10", true);
+    expect(useViewerStore.getState().storySheetOpen).toEqual({ "30-10": true });
+    expect(viewerMirrorFields(useViewerStore.getState())).not.toHaveProperty("storySheetOpen");
   });
 
   it("closeWorkspace cleans up the workspace's per-tile state", () => {

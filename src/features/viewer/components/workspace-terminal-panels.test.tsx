@@ -605,10 +605,35 @@ describe("WorkspaceTerminalPanels — agent chats", () => {
     expect(a).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
   });
 
-  it.each(["generic", "context"] as const)("a %s workspace's chat pins no story", async (kind) => {
-    seedAgents({ a: kind, b: "story" });
+  it("an epic workspace's chat pins its epic", async () => {
+    seedAgents({ a: "epic", b: "story" });
     const { findByTestId } = renderPanels();
-    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
+    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", A);
+  });
+
+  it.each(["generic", "context", "root"] as const)(
+    "a %s workspace's chat pins no story",
+    async (kind) => {
+      seedAgents({ a: kind, b: "story" });
+      const { findByTestId } = renderPanels();
+      expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
+    },
+  );
+
+  it("two agent tabs in one workspace each pin that workspace's story", async () => {
+    seedAgents();
+    seedTerminalTabs(TEAM, A, ["sid-c"]);
+    useAgentStateStore.setState((s) => ({
+      processAgentBySession: { ...s.processAgentBySession, "sid-c": "claude" },
+    }));
+    useAgentInboxRailStore.getState().open("sid-c");
+    const { findByTestId } = renderPanels();
+    for (const sid of ["sid-a", "sid-c"]) {
+      act(() => void seedTerminalTabs(TEAM, A, [], { active: sid }));
+      const chat = await findByTestId(`mock-chat-${sid}`);
+      expect(chat).toHaveAttribute("data-story", A);
+      expect(chat).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
+    }
   });
 });
 
