@@ -159,10 +159,12 @@ fn rehydrate_check(_: &Locked<'_>, key: &ItemKey, _: &KindAsk<'_>) -> Option<Kin
 /// A `tile`'s check. A terminal tile is refused by `terminal_refusal::check` (it runs on
 /// another Machine, or its local server can't forget a viewer), and any terminal tile, a
 /// shell or an agent, is refused into a satellite while `terminal_refusal::satellite_refused`
-/// holds. Any other tile moves.
+/// holds. A tile is a terminal tile by its leaf id's shape, with or without a mirror row: a
+/// shell's id has no `kind:` prefix. Any other tile moves.
 fn can_move_body_rust(_: &Locked<'_>, key: &ItemKey, ask: &KindAsk<'_>) -> Option<KindRefusal> {
     let terminal = ask.facts.terminal.as_ref();
-    if terminal.is_none() && agent_handle(&key.id).is_none() {
+    let shell = !str::contains(&*key.id, ':');
+    if terminal.is_none() && !shell && agent_handle(&key.id).is_none() {
         return None;
     }
     if let Some(Err(refusal)) = terminal.map(terminal_refusal::check) {
@@ -2557,6 +2559,8 @@ mod tile {
     fn a_terminal_tile_is_refused_into_a_satellite_until_the_refusal_is_lifted() {
         for (key, facts) in [
             (tile("shell-1"), terminal(None, true)),
+            // A shell tile with no mirror row is a terminal tile by its id.
+            (tile("shell-1"), facts()),
             (tile(AGENT), facts()),
         ] {
             let reg = WindowRegistry::new();
