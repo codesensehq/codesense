@@ -1566,8 +1566,9 @@ esac
     }
 
     /// A loaded machine can start a fixture later than any probe deadline; a test's probe
-    /// waits for the fixture to answer. The fixture answers only once its deadline has
-    /// passed since it began waiting, so a deadline counted from its spawn always lapses.
+    /// waits for the fixture to answer. The fixture answers 500 ms after its deadline has
+    /// passed since it began waiting, so a deadline counted from its spawn lapses first,
+    /// unless the probing thread itself stalls past it until the fixture has exited.
     #[test]
     fn a_probe_slower_than_its_deadline_is_waited_for_in_tests() {
         use std::os::unix::fs::PermissionsExt;
@@ -1588,11 +1589,12 @@ esac
         )
         .unwrap();
         std::fs::set_permissions(&binary, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let deadline = probe_deadline(adapter(AgentCli::Claude).probe());
         let releaser = std::thread::spawn(move || {
             while !waiting.exists() {
                 std::thread::sleep(Duration::from_millis(10));
             }
-            std::thread::sleep(PROBE_DEADLINE + Duration::from_millis(500));
+            std::thread::sleep(deadline + Duration::from_millis(500));
             std::fs::write(release, []).unwrap();
         });
         prepare(

@@ -11,14 +11,15 @@ use std::time::Duration;
 /// naming itself rather than as a bare timeout.
 const LOSS_BACKSTOP: Duration = Duration::from_secs(120);
 
-/// Waits until `ready`, which reports the fixture step `what`.
+/// Waits until `ready`, which reports the fixture step `what` in `home`.
 #[track_caller]
-fn loss_until(what: &str, mut ready: impl FnMut() -> bool) {
+fn loss_until(home: &std::path::Path, what: &str, mut ready: impl FnMut() -> bool) {
     let backstop = Instant::now() + LOSS_BACKSTOP;
     while !ready() {
         assert!(
             Instant::now() < backstop,
-            "engine-loss fixture: {what} not seen within {LOSS_BACKSTOP:?}"
+            "engine-loss fixture: {what} not seen within {LOSS_BACKSTOP:?}; order so far: {:?}",
+            std::fs::read_to_string(home.join("order")).unwrap_or_default()
         );
         std::thread::sleep(Duration::from_millis(10));
     }
@@ -28,7 +29,7 @@ fn loss_until(what: &str, mut ready: impl FnMut() -> bool) {
 #[track_caller]
 fn wait_cli_ready(home: &std::path::Path, cli: &crate::runner::PtySession) {
     let ready = || home.join("cli-ready").exists();
-    loss_until("cli-ready", || {
+    loss_until(home, "cli-ready", || {
         let ended = !ready() && !cli.is_alive();
         // It may have become ready just before it ended.
         assert!(
@@ -63,7 +64,7 @@ impl crate::domain::TerminalEventSink for LossSink {
                 if snapshot.exit.is_none() {
                     assert!(!snapshot.observed);
                     loss_order(&self.0, "readiness-cleared");
-                    loss_until("replacement-ready", || {
+                    loss_until(&self.0, "replacement-ready", || {
                         self.0.join("replacement-ready").exists()
                     });
                 } else {
@@ -89,7 +90,7 @@ fn loss_sweep(home: &std::path::Path) {
     );
     loss_order(home, "cli-ended");
     if !home.join("delay-publication").exists() {
-        loss_until("allow-sweep", || home.join("allow-sweep").exists());
+        loss_until(home, "allow-sweep", || home.join("allow-sweep").exists());
     }
     crate::agent_cli::adapter(AgentCli::Hermes).teardown_home(home, true);
     loss_order(home, "replacement-swept");
@@ -236,7 +237,7 @@ while True: time.sleep(.05)
         wait_cli_ready(home.path(), &pty);
         assert!(owner.snapshot("loss").unwrap().observed);
         std::fs::write(home.path().join("stop-engine"), []).unwrap();
-        loss_until("cli-ended", || {
+        loss_until(home.path(), "cli-ended", || {
             home.path().join("order").exists()
                 && std::fs::read_to_string(home.path().join("order"))
                     .unwrap()
@@ -262,7 +263,7 @@ while True: time.sleep(.05)
             .unwrap()
             .contains("visible-end-cause"));
         std::fs::write(home.path().join("allow-sweep"), []).unwrap();
-        loss_until("visible-end-cause", || {
+        loss_until(home.path(), "visible-end-cause", || {
             std::fs::read_to_string(home.path().join("order"))
                 .unwrap()
                 .contains("visible-end-cause")
