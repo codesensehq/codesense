@@ -2395,15 +2395,21 @@ function saveForegroundSlots(state: ViewerState, teamKey: string) {
  *  on read, as before) when it holds none. */
 function presetWithTiles(
   s: ViewerState,
+  teamKey: string,
   root: MosaicNode | null,
   preset: ForegroundLayout,
   workspaceIds: string[],
 ): MosaicNode | null {
   const tiles = tileLeavesOf(s, root);
-  if (tiles.length === 0) return null;
+  // With tiles on the tree is kept: it holds which workspaces are drawn.
+  const tiled = s.terminalLayout.tiles === true;
+  if (tiles.length === 0 && !tiled) return null;
   return tiles.reduce<MosaicNode | null>(
     (tree, key) => appendLeaf(tree, key),
-    effectiveMosaicRoot(preset, workspaceIds),
+    effectiveMosaicRoot(
+      preset,
+      tiled ? drawnWorkspaceIds(s, teamKey, root, workspaceIds) : workspaceIds,
+    ),
   );
 }
 
@@ -8776,7 +8782,10 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // Its sizes go too, so a preset always lays out evenly.
       const reset = { ...base, preset, direction, root: null, sizes: [] };
       return {
-        ...slot.write({ ...reset, root: presetWithTiles(s, base.root, reset, slot.tileIds) }),
+        ...slot.write({
+          ...reset,
+          root: presetWithTiles(s, teamKey, base.root, reset, slot.tileIds),
+        }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });

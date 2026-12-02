@@ -92,10 +92,10 @@ describe("a foreground gesture saves the tiles its tree holds", () => {
     expect(storedLeaves()).toEqual(["w1", "w2", DOC, "t"]);
   });
 
-  it("a preset with no tiles is today's: the tree goes and is derived again", () => {
+  it("a preset with no tiles keeps the workspaces the tree draws, in its arrangement", () => {
     seed({ kind: "split", axis: "row", sizes: [50, 50], children: [leaf("w1"), leaf("w2")] });
     s().setForegroundPreset(TEAM, "rows");
-    expect(s().foregroundLayout[TEAM]?.root).toBeNull();
+    expect(storedLeaves()).toEqual(["w1", "w2"]);
     expect(savedLeaves()).toEqual(["w1", "w2"]);
   });
 
@@ -131,9 +131,9 @@ describe("the tree the tile host draws", () => {
     expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1", "w2", DOC, "t"]);
   });
 
-  it("is the preset's arrangement of the workspaces when no tree is stored", () => {
+  it("is the active workspace alone when no tree is stored, never one tile per open workspace", () => {
     seed(null);
-    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1", "w2"]);
+    expect(leafWorkspaceIds(selectForegroundTileRoot(s(), TEAM))).toEqual(["w1"]);
   });
 
   it("keeps its identity while nothing it reads changes", () => {
