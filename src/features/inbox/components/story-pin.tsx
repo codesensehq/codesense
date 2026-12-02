@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { forwardRef, useState } from "react";
+import { forwardRef, useEffect, useState } from "react";
 import { BookOpen, X } from "lucide-react";
 
 import {
@@ -11,6 +11,7 @@ import { AssigneeAvatar } from "@/shared/components/person-avatar";
 import { StageRail } from "@/shared/components/stage-rail";
 import { useSummaryHeadings } from "@/shared/hooks/use-summary-headings";
 import { useStoryDetails } from "@/shared/lib/pipeline-graph/use-story-details";
+import { basename } from "@/shared/lib/path";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { storyDocOf } from "@/shared/lib/story-doc";
 import { useOwnsScope } from "@/shared/lib/warm-scopes";
@@ -36,8 +37,8 @@ const hhmm = (ms: number) => {
 };
 
 /** The doc's live-reload signal, frozen while the team the chat sits in is out of sight: a
- *  hidden warm team's sheet re-reads nothing until its team shows again. `at` is when the shown signal last moved
- *  (the open time until then). */
+ *  hidden warm team's sheet re-reads nothing until its team shows again. `at` is when the file
+ *  last changed (the open time until then). */
 function useStoryRefresh(story: ChatStory, docPath: string | undefined) {
   const shown = useOwnsScope();
   const repo = story.repoPath;
@@ -51,12 +52,17 @@ function useStoryRefresh(story: ChatStory, docPath: string | undefined) {
   if (shown && (held.key !== liveKey || held.changed !== liveChanged))
     setHeld({ key: liveKey, changed: liveChanged });
   const { key, changed } = held;
-  const [seen, setSeen] = useState({ key, at: Date.now() });
-  if (seen.key !== key) setSeen({ key, at: Date.now() });
+  const [at, setAt] = useState(() => Date.now());
+  useEffect(() => {
+    if (!repo) return;
+    return useFileRefreshStore.subscribe((s, prev) => {
+      if (s.contentRefreshKeys[repo] !== prev.contentRefreshKeys[repo]) setAt(Date.now());
+    });
+  }, [repo]);
   return {
     refreshKey: key,
     changedPaths: changed,
-    at: seen.at,
+    at,
     changed: !!docPath && key > 0 && !!changed?.has(docPath),
   };
 }
@@ -142,10 +148,12 @@ export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () =
   const ws = story.workspace;
   const docPath = storyDocOf(ws);
   const ownsKeys = useOwnsScope();
-  const { refreshKey, changedPaths, at, changed } = useStoryRefresh(story, docPath);
+  const { refreshKey, changedPaths, changed } = useStoryRefresh(story, docPath);
+  // When the viewer last put the doc on screen: a re-read lands after its parse, not on the bump.
+  const [refreshedAt, setRefreshedAt] = useState(() => Date.now());
   const key = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-story-hud"));
   const name = `${ws.kind === "epic" ? "Epic" : "Story"} ${ws.storyId ?? ""}`.trim();
-  const file = docPath?.split("/").pop() ?? "";
+  const file = docPath ? basename(docPath) : "";
   return (
     <section
       className="ibx-ov-sheet ibx-ov-story-sheet"
@@ -164,7 +172,7 @@ export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () =
         <span className="ibx-ov-story-file" title={docPath}>
           {file}
         </span>
-        <span className="ibx-ov-story-when">refreshed {hhmm(at)}</span>
+        <span className="ibx-ov-story-when">refreshed {hhmm(refreshedAt)}</span>
         {changed && (
           <span className="ibx-ov-story-why">highlighted: changed since you last opened it</span>
         )}
@@ -187,6 +195,7 @@ export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () =
             changedPaths={changedPaths}
             teamContentPath=""
             hostTeamKey={story.teamKey}
+            onContentCommitted={() => setRefreshedAt(Date.now())}
           />
         ) : (
           <span className="ibx-ov-gone">This {name.split(" ")[0]!.toLowerCase()} has no file.</span>
