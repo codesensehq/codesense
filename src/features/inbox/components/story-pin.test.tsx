@@ -1,17 +1,32 @@
 // SPDX-License-Identifier: MIT
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { useEffect } from "react";
 
 import { act, fireEvent, render, screen } from "@/test-utils";
 import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import type { Workspace } from "@/shared/stores/viewer-store";
 
+// The real viewer calls `onContentCommitted` from an effect keyed on the callback, so the
+// mock does too, and counts its renders.
+const viewerRenders = { n: 0 };
 vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
-  MarkdownViewer: (p: { filePath: string; refreshKey?: number }) => (
-    <div data-testid="story-markdown" data-refresh={p.refreshKey ?? 0}>
-      {p.filePath}
-    </div>
-  ),
+  MarkdownViewer: (p: {
+    filePath: string;
+    refreshKey?: number;
+    onContentCommitted?: () => void;
+  }) => {
+    viewerRenders.n += 1;
+    const { onContentCommitted } = p;
+    useEffect(() => {
+      onContentCommitted?.();
+    }, [p.refreshKey, onContentCommitted]);
+    return (
+      <div data-testid="story-markdown" data-refresh={p.refreshKey ?? 0}>
+        {p.filePath}
+      </div>
+    );
+  },
 }));
 vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: () => ({ data: { title: "Login times out", storyText: null }, loading: false }),
@@ -41,6 +56,7 @@ const bump = (n: number) =>
 
 beforeEach(() => {
   useFileRefreshStore.setState({ contentRefreshKeys: {}, lastChangedContextFile: {} });
+  viewerRenders.n = 0;
 });
 afterEach(() => {
   act(() => {
@@ -104,5 +120,31 @@ describe("StorySheet in a warm team", () => {
     );
     bump(2);
     expect(screen.getByTestId("story-markdown")).toHaveAttribute("data-refresh", "2");
+  });
+});
+
+describe("StorySheet commits", () => {
+  it("settles after the viewer commits: its commit callback is stable across renders", () => {
+    // A render takes time: each read of the clock is a millisecond later (for a hundred
+    // reads, so a loop ends and shows in the count instead of hanging the run).
+    let t = Date.UTC(2026, 0, 1);
+    let reads = 0;
+    const clock = vi.spyOn(Date, "now").mockImplementation(() => (reads++ < 100 ? ++t : t));
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      act(() => warmScopes.activate("o:hud-a"));
+      render(
+        <OwningScopeProvider scope="o:hud-a">
+          <StorySheet story={story("o:hud-a")} onClose={() => {}} />
+        </OwningScopeProvider>,
+      );
+      expect(viewerRenders.n).toBeLessThanOrEqual(3);
+      const settled = viewerRenders.n;
+      bump(1);
+      expect(viewerRenders.n - settled).toBeLessThanOrEqual(3);
+    } finally {
+      clock.mockRestore();
+      errors.mockRestore();
+    }
   });
 });
