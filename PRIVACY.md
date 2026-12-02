@@ -97,7 +97,12 @@ Install & Restart.
   after it expires (as the provider's `Cache-Control` says, at most 24 hours).
   It is downloaded again by itself only when an agent in one of this app's tabs
   sent it, `remote` is `auto` and its host is on the list; otherwise it waits
-  for your click. Other pictures are kept in the app's cache folder
+  for your click. When an agent reads a picture you sent it from the Inbox
+  pane, or posted in its workspace chat, the app may download that GIPHY or
+  KLIPY picture again into memory to show it to the agent; when it is too
+  large, it downloads the picture's small still from GIPHY or KLIPY instead.
+  Neither tells GIPHY or KLIPY the picture was viewed. Other pictures are kept
+  in the app's cache folder
   (`inbox-media`, 256 MiB at most, oldest removed first). On the first start
   after this update, the app deletes GIPHY and KLIPY pictures that earlier
   versions saved in that folder.
@@ -112,7 +117,9 @@ Install & Restart.
   download pictures, or `remote: ask` to download them only when you click.
   The same file can change the list of hosts.
 - **Code:** `src-tauri/src/media/mod.rs` (`fetch`),
-  `src-tauri/src/media/state.rs` (`fetch`, `fetch_or_cached`),
+  `src-tauri/src/media/state.rs` (`fetch`, `fetch_or_cached`, `read_unserved`),
+  `src-tauri/src/media/preview.rs` (`still_bytes`),
+  `src-tauri/src/mcp/agent_media.rs` (`blocks`),
   `src-tauri/src/commands/agent_inbox.rs` (`fetch_media`),
   `src/features/weft/components/inbox-message-content.tsx` (`sanitizeInboxHtml`,
   `MARKDOWN_COMPONENTS`).
@@ -387,3 +394,8 @@ CodeSense starts the agent CLIs, shells and commands you choose. Whatever they
 do on the network is theirs: for example, Claude Code and Codex talk to their
 own services under your accounts. The agent CLI runs CodeSense starts on its
 own, for accounts you add, are in section 10.
+
+A picture you send an agent, from the Inbox pane or in its workspace chat, is
+shown to that agent when it reads its messages. The agent's CLI then sends the
+picture to its model provider (for example Anthropic or OpenAI) along with the
+rest of the conversation, under that provider's terms.
