@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { CONTENT_SCAN_TIMEOUT_MS, requestContentScan } from "./pipeline-graph/content-scan-queue";
+import { BOOTSTRAP_DEADLINE_MS } from "@/shared/hooks/use-loading-deadline";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import type { DerivedPipelineTree } from "@/shared/lib/pipeline-graph/types";
 import { resolveContentSource } from "@/shared/lib/resolve-content-source";
@@ -32,7 +33,7 @@ export async function scanTeamPipelineTree(teamKey: string): Promise<DerivedPipe
       new Promise<never>((_, reject) => {
         timer = setTimeout(
           () => reject(new Error("Loading team preferences timed out")),
-          CONTENT_SCAN_TIMEOUT_MS,
+          BOOTSTRAP_DEADLINE_MS,
         );
       }),
     ]);
@@ -44,11 +45,10 @@ export async function scanTeamPipelineTree(teamKey: string): Promise<DerivedPipe
   const repo = resolveContentSource(navRepoPath);
   if (!repo?.teamContentPath) return null;
   try {
-    return await requestContentScan(
-      [repo.teamContentPath, "", "", repo.mainDoc ?? ""],
-      useFileRefreshStore.getState().fileRefreshKeys[navRepoPath] ?? 0,
-      CONTENT_SCAN_TIMEOUT_MS - (Date.now() - started),
-    );
+    return await requestContentScan([repo.teamContentPath, "", "", repo.mainDoc ?? ""], {
+      revision: useFileRefreshStore.getState().fileRefreshKeys[navRepoPath] ?? 0,
+      timeoutMs: CONTENT_SCAN_TIMEOUT_MS - (Date.now() - started),
+    });
   } catch {
     return null;
   }

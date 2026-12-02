@@ -4,7 +4,7 @@ import { rendererPrincipal } from "@/shared/lib/local-profile-session";
 import { isMainWindow } from "@/shared/lib/current-window";
 // All Tauri invoke() wrappers go here. No raw invoke() calls elsewhere.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import type { WakeHistoryEntry } from "@/shared/lib/wake-events";
 import type { ClosedEntry, OwnerKind, SavedNode } from "@/shared/tiling/group-file.generated";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -3577,6 +3577,11 @@ export const scanPipelineTree = (
   // flagged). No drift for callers that don't pass them.
   configuredSourceRepos?: readonly string[],
   validTeams?: readonly string[],
+  // Given, the scan streams: each partial tree goes here while it runs, and it
+  // stops at its hard limit with what it has. Omitted, the args are the
+  // no-channel ones and the scan has 10 s. Rust drops the channel after the
+  // final tree, so it needs no cleanup.
+  onPartial?: (tree: DerivedPipelineTree) => void,
 ) =>
   invoke<DerivedPipelineTree>("scan_pipeline_tree", {
     teamContentPath,
@@ -3586,6 +3591,7 @@ export const scanPipelineTree = (
     summaryHeadings: summaryHeadings ?? null,
     configuredSourceRepos: configuredSourceRepos ?? null,
     validTeams: validTeams ?? null,
+    ...(onPartial ? { partial: new Channel<DerivedPipelineTree>(onPartial) } : {}),
   });
 
 /**
