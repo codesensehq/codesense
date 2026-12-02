@@ -87,7 +87,10 @@ beforeEach(() => {
     source: "live",
   });
   api.loadThreadInbox.mockImplementation(() => api.loadSessionInbox());
-  vi.mocked(invoke).mockResolvedValue(undefined);
+  // A send as the human resolves as the backend answers one, so the composer's send settles.
+  vi.mocked(invoke).mockImplementation(async (cmd) =>
+    cmd === "send_inbox_as_human" ? { status: "sent", messageId: 1 } : undefined,
+  );
 });
 afterEach(() => vi.unstubAllGlobals());
 
