@@ -750,10 +750,10 @@ mod split {
     }
 
     /// A streaming scan of `root` as `scan` says: its result and counters,
-    /// and the partials it sent. A partial is due at every tick on a small
-    /// tree, and about 64 times a scan on a large one: each partial builds and
-    /// serializes the whole tree so far, so one at every tick of a large tree
-    /// would cost the square of its size.
+    /// and the partials it sent. A partial is due every `max(1, files / 32)`
+    /// ticks, so at every tick only on a tree of under 64 files: each partial
+    /// builds and serializes the whole tree so far, so one at every tick of a
+    /// large tree would cost the square of its size.
     fn scan_streaming(
         root: &Path,
         scan: &Scan,
