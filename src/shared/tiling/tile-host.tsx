@@ -713,7 +713,11 @@ const TileBody = memo(function TileBody({
   );
 
   const skeleton = renderSkeleton?.(tileKey) ?? <PlainSkeleton />;
-  const body = owned ? renderBody(tileKey, context) : null;
+  // A loading flip renders this wrapper, never the body: its element holds while these do.
+  const body = useMemo(
+    () => (owned ? renderBody(tileKey, context) : null),
+    [owned, renderBody, tileKey, context],
+  );
   const greyed = owned && loading && wasReady;
 
   return (

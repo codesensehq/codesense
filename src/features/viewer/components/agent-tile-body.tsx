@@ -19,6 +19,11 @@
  * A headless agent has no terminal: its tile shows the run output, with no composer and no
  * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
  * workspace never launches one; one the session list does not know yet renders nothing.
+ *
+ * While the agent comes back (`resume`: "Reconnecting…" as the app starts, "Resuming" as a
+ * workspace opens) the body says so over what it has and reports loading, so the host shows the
+ * tile's last frame or its skeleton under the label, never a blank tile. An agent the session
+ * list still has no row for a while after it was read says it isn't running.
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -45,6 +50,12 @@ import { useMergedFacts } from "../hooks/use-merged-facts";
 import { useSessionTeamKey } from "../lib/cli-workspace/store/terminal-selectors";
 import { useSessionAiStatus } from "../lib/cli-workspace/store/terminal-tab-selectors";
 import { useAgentListProjectionStore } from "../lib/agent-list-projection";
+import {
+  AgentMissingLine,
+  AgentResumeLabel,
+  useResumeLoading,
+  type AgentResume,
+} from "../lib/agent-resume";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
 import { agentKeyOfRevision } from "../lib/agent-rows";
@@ -142,11 +153,20 @@ export function AgentTileBody({
   tileKey,
   context,
   place,
+  resume,
 }: {
   tileKey: string;
   context: TileBodyContext;
   place: { team: FrameTeam | null };
+  resume?: AgentResume;
 }) {
+  useResumeLoading(context, resume);
+  const label =
+    resume === "missing" ? (
+      <AgentMissingLine tileKey={tileKey} />
+    ) : resume ? (
+      <AgentResumeLabel resume={resume} />
+    ) : null;
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
@@ -196,8 +216,8 @@ export function AgentTileBody({
       <HeadlessAgentTileBody tileKey={tileKey} teamKey={tileTeam} context={context} />
     ) : null;
   }
-  if (!tabId && tileTeam) return <EndedAgentTile tileKey={tileKey} teamKey={tileTeam} />;
-  if (!tabId || !teamKey || teamKey !== tileTeam) return null;
+  if (!tabId && tileTeam && !label) return <EndedAgentTile tileKey={tileKey} teamKey={tileTeam} />;
+  if (!tabId || !teamKey || teamKey !== tileTeam) return label;
   return (
     <div
       data-session-id={tabId}
@@ -221,6 +241,7 @@ export function AgentTileBody({
         </ChatOverlayExtrasContext.Provider>
       </AgentChatStateContext.Provider>
       <AgentCaughtUpPill sessionId={tabId} shown={view === "cli"} />
+      {label}
     </div>
   );
 }

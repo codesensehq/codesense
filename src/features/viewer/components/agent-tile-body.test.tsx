@@ -283,6 +283,74 @@ describe("an agent tile's body", () => {
   });
 });
 
+describe("an agent tile coming back", () => {
+  it("as the app starts: Reconnecting… over the host's skeleton, never nothing", () => {
+    seed(null);
+    useInboxSessionsStore.setState({ sessions: null });
+    const reportLoading = vi.fn();
+    render(
+      <AgentTileBody
+        tileKey={DEV}
+        context={{ visible: true, reportLoading }}
+        place={PLACE}
+        resume="reconnecting"
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
+    expect(reportLoading).toHaveBeenLastCalledWith(true);
+  });
+
+  it("as a workspace opens: Resuming over its pane, then the pane alone, loaded", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const reportLoading = vi.fn();
+    const view = render(
+      <AgentTileBody
+        tileKey={DEV}
+        context={{ visible: true, reportLoading }}
+        place={PLACE}
+        resume="resuming"
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Resuming");
+    expect(screen.getByTestId("terminal")).toBeInTheDocument();
+    view.rerender(
+      <AgentTileBody
+        tileKey={DEV}
+        context={{ visible: true, reportLoading }}
+        place={PLACE}
+        resume={null}
+      />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(reportLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("an agent the session list never listed: a plain line naming it, not loading", () => {
+    seed(null);
+    const reportLoading = vi.fn();
+    render(
+      <AgentTileBody
+        tileKey={DEV}
+        context={{ visible: true, reportLoading }}
+        place={PLACE}
+        resume="missing"
+      />,
+    );
+    expect(screen.getByText("dev isn't running.")).toBeVisible();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(reportLoading).toHaveBeenLastCalledWith(false);
+  });
+
+  it("with no resume prop reports nothing to the host", () => {
+    seed(running, { sessionId: "sid-dev", kind: "interactive" });
+    const reportLoading = vi.fn();
+    render(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    );
+    expect(reportLoading).not.toHaveBeenCalled();
+  });
+});
+
 describe("an agent tile's activity row and composer", () => {
   it("hands its chat one activity row for its own session, live only while the tile is focused", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive", displayName: "Dev" });

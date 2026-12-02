@@ -154,6 +154,9 @@ const terminals = vi.hoisted(() => ({
 }));
 vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
+  // The terminal layout is read and holds each session's terminal: no agent is resuming.
+  useTerminalLayoutHydrated: () => true,
+  useSessionTab: (id: string) => (terminals.teams[id] ? { id } : undefined),
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessionsStore: Object.assign(
