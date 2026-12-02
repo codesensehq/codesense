@@ -218,7 +218,10 @@ fn a_moved_terminal_tile_detaches_its_view_of_one_session() {
     detach_view(&*host, &viewer, &session).unwrap();
 
     assert_eq!(heard.try_recv(), Ok(Sent::View(viewer, session)));
-    assert!(heard.try_recv().is_err(), "nothing else is sent: no viewer or session ends");
+    assert!(
+        heard.try_recv().is_err(),
+        "nothing else is sent: no viewer or session ends"
+    );
 }
 
 #[test]

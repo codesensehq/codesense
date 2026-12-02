@@ -180,9 +180,10 @@ pub fn tile_session<'a>(
         return None;
     }
     match agent_handle(&key.id) {
-        Some(handle) => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| {
-            matches!(handle_of(&row.id), Some(h) if h == handle)
-        }),
+        Some(handle) => Iterator::find(
+            &mut rows.iter(),
+            |row: &&TerminalTabRow| matches!(handle_of(&row.id), Some(h) if h == handle),
+        ),
         None => Iterator::find(&mut rows.iter(), |row: &&TerminalTabRow| row.id == key.id),
     }
 }

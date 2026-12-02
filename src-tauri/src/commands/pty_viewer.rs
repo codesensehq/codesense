@@ -11,7 +11,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 
-use codesense_pty_core::domain::{ClientBootId, PtySessionId, TerminalDomain, ViewerId, ViewportId};
+use codesense_pty_core::domain::{
+    ClientBootId, PtySessionId, TerminalDomain, ViewerId, ViewportId,
+};
 use codesense_pty_core::TerminalHost;
 use tauri::{AppHandle, Manager, Runtime};
 
