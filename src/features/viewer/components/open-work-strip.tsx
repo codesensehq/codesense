@@ -48,7 +48,7 @@ import { isMergedStage } from "../lib/close-and-keep";
 import { activateAndFocusTrayWorkspace, revealOrToggleTerminal } from "../lib/focus-cascade";
 import { GROUP_KEY_COUNT, leaveGroupFor, shownGroupIdIn, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
-import { useTeamTree } from "../lib/team-surface-store";
+import { useTeamSurfaceStore, useTreeStoryStatus } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
 import { overflowLabel } from "../lib/tile-chrome-fit";
 import type { WorkspaceGroup } from "../lib/workspace-groups";
@@ -206,13 +206,15 @@ const StripChip = memo(function StripChip({
 }: StripChipProps) {
   const label = usePillLabel(workspace);
   const key = useSlotKey(slot);
-  // Read again on each new team tree, so a story merging while its chip shows marks it done.
-  const tree = useTeamTree(teamKey);
-  const facts = useStoryFacts(
-    workspace.kind === "story" ? workspace.storyFilePath : undefined,
-    tree,
-  );
-  const done = isMergedStage(facts.stage);
+  // The stage the team's tree lists, so a story merging while its chip shows marks it done and
+  // other stories' changes don't redraw it. A story the tree doesn't list is read from its file,
+  // again on each new tree.
+  const path = workspace.kind === "story" ? workspace.storyFilePath : undefined;
+  const listed = useTreeStoryStatus(teamKey, path);
+  const unlisted = listed === undefined ? path : undefined;
+  const tree = useTeamSurfaceStore((s) => (unlisted ? (s.trees[teamKey] ?? null) : null));
+  const facts = useStoryFacts(unlisted, tree);
+  const done = isMergedStage(listed !== undefined ? listed : facts.stage);
   const name = [label, key, needs && "needs you", busy && "busy", done && "done"]
     .filter(Boolean)
     .join(", ");

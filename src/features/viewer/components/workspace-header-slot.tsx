@@ -24,7 +24,7 @@ import {
 } from "../lib/tile-key-actions";
 
 /** The row's text for `n` agents. */
-export function absentAgentsText(n: number): string {
+function absentAgentsText(n: number): string {
   return n === 1
     ? "1 agent of this story isn't in this workspace"
     : `${n} agents of this story aren't in this workspace`;

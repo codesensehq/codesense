@@ -56,6 +56,7 @@ import { useSlotDebugTrace, type SlotRefreshTrigger } from "./slot-debug";
 import { basename } from "@/shared/lib/path";
 import { useTileHosted } from "@/shared/tiling/hosted-frame";
 import { ViewFailedBody } from "@/features/viewer/components/view-failed-body";
+import type { ViewProblem } from "@/features/viewer/lib/tile-problems";
 import { useTileProblemsFlag } from "@/features/viewer/lib/tile-problems-flag";
 import { useViewProblem } from "@/features/viewer/lib/view-problem";
 
@@ -983,6 +984,13 @@ export function SlotDashboardHost({
     problemBodies && failure && !retained && !showingEntryFallback && !nativeBody
       ? failure.technical
       : null;
+  // The one problem body over the view: its failure, else (flagged tiles only) its stale data.
+  const shownProblem: ViewProblem | null =
+    failedBody !== null
+      ? { kind: "failed", message: failedBody }
+      : problemBodies && !failure && view.problem?.kind === "stale"
+        ? view.problem
+        : null;
   const strip = failure && !showingEntryFallback && failedBody === null && (
     <SlotFallbackStrip
       entry={entry}
@@ -1106,9 +1114,13 @@ export function SlotDashboardHost({
       }}
       onDocLive={onDocLive}
       onDocProblem={onDocProblem}
-      onDocStale={(since) => {
-        if (isCurrentAttempt(attempts)) view.onDocStale(since);
-      }}
+      onDocStale={
+        problemBodies
+          ? (since) => {
+              if (isCurrentAttempt(attempts)) view.onDocStale(since);
+            }
+          : undefined
+      }
       onFrameViewKey={(key) => {
         actualViewKey.current = key;
         setViewKey(key);
@@ -1149,22 +1161,10 @@ export function SlotDashboardHost({
         />
       )}
       {fallbackTarget ? createPortal(fallback, fallbackTarget) : fallback}
-      {failedBody !== null ? (
+      {shownProblem && (
         <div className="absolute inset-0 z-10 bg-background">
-          <ViewFailedBody
-            problem={{ kind: "failed", message: failedBody }}
-            filePath={entry.path}
-            onReload={reload}
-          />
+          <ViewFailedBody problem={shownProblem} filePath={entry.path} onReload={reload} />
         </div>
-      ) : (
-        problemBodies &&
-        !failure &&
-        view.problem?.kind === "stale" && (
-          <div className="absolute inset-0 z-10 bg-background">
-            <ViewFailedBody problem={view.problem} filePath={entry.path} onReload={reload} />
-          </div>
-        )
       )}
       <PaneStartupSurface
         title={entry.title}

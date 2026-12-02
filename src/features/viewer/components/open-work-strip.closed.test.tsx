@@ -93,6 +93,27 @@ describe("done and closed", () => {
     await waitFor(() => expect(chipNames()).toEqual(["1, ⌘1, done"]));
   });
 
+  it("a story the team's tree lists takes its stage from the tree's row, not its file", async () => {
+    strip.needs = [];
+    strip.stories = { "/stories/1.md": storyAt("done") };
+    const tree = (status: string, other: string) =>
+      ({
+        stories: [{ filePath: "/stories/other.md", status: other }],
+        subEpics: [{ stories: [{ filePath: "/stories/1.md", status }], subEpics: [] }],
+      }) as never;
+    act(() => publishTeamTree(TEAM, tree("review", "draft")));
+    seedStrip([storyWs("1")]);
+    render(<OpenWorkStrip teamKey={TEAM} />);
+    await act(async () => {});
+    expect(chipNames()).toEqual(["1, ⌘1"]);
+    // Another story's change leaves the chip as it was.
+    act(() => publishTeamTree(TEAM, tree("review", "review")));
+    await act(async () => {});
+    expect(chipNames()).toEqual(["1, ⌘1"]);
+    act(() => publishTeamTree(TEAM, tree("done", "review")));
+    await waitFor(() => expect(chipNames()).toEqual(["1, ⌘1, done"]));
+  });
+
   it("closing a story's chip closes and keeps its workspace, ending no agent", async () => {
     seedStrip([storyWs("1"), shellWs("s")]);
     render(<OpenWorkStrip teamKey={TEAM} />);

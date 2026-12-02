@@ -298,6 +298,25 @@ describe("focus and the active workspace", () => {
     expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-b");
   });
 
+  it("a switch back never restores focus onto a workspace tile outside the group", async () => {
+    seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b"), ws("ws-c")]);
+    // ws-a's tile shows in the group's tiles, though it isn't a member.
+    const stories = customRailKey("stories");
+    useViewerStore.setState({
+      mruWorkspaceStack: { [TEAM]: ["ws-c", "ws-a"] },
+      railKeyByWorkspaceId: { [TEAM]: { "ws-a": stories, "ws-b": stories, "ws-c": stories } },
+      foregroundLayoutByRail: { [TEAM]: { [stories]: layout(row("ws-a", "ws-b", "ws-c")) } },
+    });
+    await switchToGroup(TEAM, "stories");
+    seam.focused = "ws-a";
+    await switchToGroup(TEAM, "triage");
+    seam.focusTileCell.mockClear();
+    await switchToGroup(TEAM, "stories");
+    expect(seam.focusTileCell).not.toHaveBeenCalledWith(TEAM, "ws-a");
+    expect(useViewerStore.getState().activeWorkspace[TEAM]).toBe("ws-c");
+    expect(shownGroupId(TEAM)).toBe("stories");
+  });
+
   it("a leave because focus moved out of the group leaves focus where it went", async () => {
     seed([TRIAGE, STORIES], [ws("ws-a"), ws("ws-b")]);
     seam.focused = INBOX;

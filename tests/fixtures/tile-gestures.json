@@ -381,7 +381,7 @@
   },
   {
     "id": "notFound.openMatch",
-    "gesture": "Open a moved file's match in its tile",
+    "gesture": "Show a moved file's match, or another worktree's diff, in the gone one's tile",
     "verb": "tile_move",
     "owner": "tile-verbs",
     "pending": true
