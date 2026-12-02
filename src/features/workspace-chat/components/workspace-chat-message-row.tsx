@@ -6,6 +6,7 @@ import type { WorkspaceChatMessage } from "@/tauri/commands";
 import type { ChatIdentity } from "./workspace-chat-body";
 import { chatMediaAttachment, chatMediaLoader } from "../lib/chat-media-loader";
 import { formatMessageTime } from "../lib/format-time";
+import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** How tall a media-only message's image may be; click it for the full size. A message with
  *  text keeps the inbox's 280px box. */
@@ -53,6 +54,8 @@ export function WorkspaceChatMessageRow({
 
   const media = chatMediaAttachment(message);
   const hasText = message.text.trim() !== "";
+  // One to three emoji alone read as a reaction: drawn large (workspace-chat.css).
+  const lone = !media && message.contentType !== "html" && isLoneEmoji(message.text);
   const name =
     identity?.name ?? (isHuman ? message.fromName || "you" : message.fromName || message.from);
 
@@ -94,8 +97,14 @@ export function WorkspaceChatMessageRow({
           </time>
         </div>
         <div className="wc-msg__content">
-          {(hasText || !media) && (
-            <InboxMessageContent text={message.text} contentType={message.contentType} />
+          {lone ? (
+            <div className="wc-msg__lone">
+              <InboxMessageContent text={message.text} contentType={message.contentType} />
+            </div>
+          ) : (
+            (hasText || !media) && (
+              <InboxMessageContent text={message.text} contentType={message.contentType} />
+            )
           )}
           {media && (
             <MessageMedia

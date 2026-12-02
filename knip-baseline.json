@@ -116,7 +116,6 @@
   "exports src/features/inbox/components/primitives.tsx LensSwitch",
   "exports src/features/inbox/components/primitives.tsx OpenFileChip",
   "exports src/features/inbox/components/primitives.tsx goBlockedReason",
-  "exports src/features/inbox/components/threads-lens.tsx Bubble",
   "exports src/features/inbox/components/threads-lens.tsx ThreadsLens",
   "exports src/features/inbox/components/threads-lens.tsx lastFrom",
   "exports src/features/inbox/hooks/use-new-mail.ts ARRIVAL_COALESCE_MS",

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * A story chat's kept draft with a staged GIF: restored on remount, dropped when the room now
- * resolves to another team, and kept with its edited alt when the send fails.
+ * resolves to another team, and kept with its edited description when the send fails.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@/test-utils";
@@ -87,7 +87,7 @@ const drafts = () => inboxDrafts(NS);
 const key = () => [...drafts().drafts.keys()][0];
 const sends = () => invoke.mock.calls.filter(([cmd]) => cmd === "workspace_chat_send");
 const textarea = () => screen.getByLabelText("Compose message") as HTMLTextAreaElement;
-const altInput = () => document.querySelector<HTMLInputElement>(".gs-in");
+const description = () => document.querySelector(".gs-desc");
 const send = () => act(async () => fireEvent.click(screen.getByTestId("workspace-chat-send")));
 
 /** Write a draft through the pane, so it is kept under the pane's own key. */
@@ -113,13 +113,13 @@ describe("a story chat draft with a GIF", () => {
     (await stageThroughPane("look", gif())).unmount();
     pane(A);
     expect(textarea().value).toBe("look");
-    expect(altInput()?.value).toBe("Ship it");
+    expect(description()?.textContent).toBe("Ship it");
   });
 
   it("drops the stage, says why and sends nothing when the room now resolves to another team", async () => {
     (await stageThroughPane("look", gif(A))).unmount();
     pane(B);
-    expect(altInput()).toBeNull();
+    expect(description()).toBeNull();
     expect(textarea().value).toBe("look");
     expect(screen.getByText("This GIF was picked for another team. Pick it again.")).toBeTruthy();
     expect(drafts().get(key())?.media).toBeUndefined();
@@ -143,23 +143,24 @@ describe("a story chat draft with a GIF", () => {
     });
   });
 
-  it("keeps the text and the GIF with its edited alt when the send fails", async () => {
+  it("keeps the text and the GIF with its edited description when the send fails", async () => {
     invoke.mockImplementation(async (cmd: string) => {
       if (cmd === "workspace_chat_send") throw new Error("offline");
       return null;
     });
     await stageThroughPane("look", gif());
-    act(() => {
-      altInput()!.value = "A ship sails";
-      altInput()!.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    fireEvent.click(document.querySelector(".gs-more")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit description" }));
+    const field = document.querySelector<HTMLInputElement>(".gs-in")!;
+    field.value = "A ship sails";
+    fireEvent.keyDown(field, { key: "Enter" });
     await send();
     expect(sends()).toHaveLength(1);
     const error = document.querySelector(".wc-compose__error");
     expect(error).toHaveAttribute("role", "alert");
     expect(error).toHaveTextContent("offline");
     expect(textarea().value).toBe("look");
-    expect(altInput()?.value).toBe("A ship sails");
+    expect(description()?.textContent).toBe("A ship sails");
     expect(drafts().get(key())?.media?.alt).toBe("A ship sails");
   });
 
@@ -178,7 +179,7 @@ describe("a story chat draft with a GIF", () => {
     await act(async () => fail(new Error("offline")));
     await sending;
     expect(textarea().value).toBe("look");
-    expect(altInput()?.value).toBe("Ship it");
+    expect(description()?.textContent).toBe("Ship it");
     expect(drafts().get(key())?.media?.team).toEqual(A);
     expect(screen.queryByText("This GIF was picked for another team. Pick it again.")).toBeNull();
   });
@@ -191,13 +192,13 @@ describe("a story chat draft with a GIF", () => {
     expect(screen.queryByTestId("workspace-chat-compose")).toBeNull();
     expect(screen.queryByTestId("workspace-chat-gif")).toBeNull();
     expect(document.querySelector(".cs-gif.gp")).toBeNull();
-    expect(altInput()).toBeNull();
+    expect(description()).toBeNull();
   });
 
   it("keeps a GIF-only draft", async () => {
     await stageThroughPane("look", gif());
     fireEvent.change(textarea(), { target: { value: "" } });
     expect(drafts().get(key())?.media?.id).toBe("g1");
-    expect(altInput()).not.toBeNull();
+    expect(description()).not.toBeNull();
   });
 });

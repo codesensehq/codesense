@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
- * The composer's GIF button, picker and stage, with the real kit picker and a fake adapter.
+ * The composer's GIF button, picker and stage, with the real kit picker and a fake adapter, and
+ * its emoji button and picker over the kit's emoji data.
  */
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -19,6 +20,10 @@ import {
 } from "./workspace-chat-compose";
 
 const TEAM = { org: "acme", team: "core" };
+const EMOJI = readFileSync(
+  resolve(process.cwd(), "src-tauri/src/http/routes/dashboard_kit/emoji.json"),
+  "utf8",
+);
 const still = "data:image/gif;base64,R0lGODlhAQABAAAAACw=";
 
 function fakeAdapter() {
@@ -108,8 +113,113 @@ async function openAndPick(w: ReturnType<typeof fakeAdapter>) {
   expect(w.act).toHaveBeenCalledWith("gifPicked", { provider: "giphy", id: "g1" });
 }
 
-beforeEach(() => vi.useFakeTimers());
-afterEach(() => vi.useRealTimers());
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(EMOJI)),
+  );
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const emojiButton = () => screen.getByRole("button", { name: "Add emoji" });
+const emojiPicker = () => document.querySelector<HTMLElement>(".cs-emoji.ep")!;
+const emojiSearch = () => emojiPicker().querySelector<HTMLInputElement>('input[type="search"]')!;
+
+/** Open the emoji picker, search, and pick the first result with Enter. */
+async function pickEmoji(query: string) {
+  fireEvent.click(emojiButton());
+  await settle();
+  emojiSearch().value = query;
+  emojiSearch().dispatchEvent(new Event("input", { bubbles: true }));
+  await act(() => vi.advanceTimersByTimeAsync(100));
+  fireEvent.keyDown(emojiSearch(), { key: "Enter" });
+  await settle();
+}
+
+describe("the emoji button and picker", () => {
+  it("sits after the GIF button as Add emoji, and opens the All emoji picker with focus in search", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const button = emojiButton();
+    expect(button).toHaveAttribute("aria-haspopup", "dialog");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    expect(gifButton().nextElementSibling).toBe(button);
+    // Its name shows as a tooltip on keyboard focus too, not only on hover.
+    act(() => button.focus());
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole("tooltip").textContent).toBe("Add emoji");
+    fireEvent.click(button);
+    await settle();
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByRole("dialog", { name: "All emoji" })).toBe(emojiPicker());
+    expect(document.activeElement).toBe(emojiSearch());
+    // Enter in it inserts, not reacts.
+    expect(emojiPicker().querySelector(".ep-foot")!.textContent).toContain("inserts");
+  });
+
+  it("is there without a GIF team", () => {
+    render(<Harness gifTeam={null} />);
+    expect(screen.queryByTestId("workspace-chat-gif")).toBeNull();
+    expect(emojiButton()).toBeInTheDocument();
+  });
+
+  it("inserts a pick at the caret, keeps the rest and goes back to the message after it", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const box = textarea() as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "ship it" } });
+    box.setSelectionRange(4, 4);
+    await pickEmoji("thumbs");
+    expect(emojiPicker().hidden).toBe(true);
+    expect(emojiButton()).toHaveAttribute("aria-expanded", "false");
+    expect(box.value).toBe("ship👍 it");
+    expect(document.activeElement).toBe(box);
+    expect(box.selectionStart).toBe(4 + "👍".length);
+    // The next pick goes where the caret now is, and Recent offers the last one.
+    await pickEmoji("party popper");
+    expect(box.value).toBe("ship👍🎉 it");
+    fireEvent.click(emojiButton());
+    await settle();
+    const recent = emojiPicker().querySelectorAll(
+      '[role="rowgroup"][aria-label="Recent"] [role="gridcell"]',
+    );
+    expect([...recent].map((c) => c.textContent)).toEqual(["🎉", "👍"]);
+  });
+
+  it("replaces a selection", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    const box = textarea() as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "ship it" } });
+    box.setSelectionRange(5, 7);
+    await pickEmoji("rocket");
+    expect(box.value).toBe("ship 🚀");
+  });
+
+  it("closes on its button again, leaving focus there", async () => {
+    render(<Harness gifAdapter={fakeAdapter().factory} />);
+    fireEvent.click(emojiButton());
+    await settle();
+    emojiButton().focus();
+    fireEvent.click(emojiButton());
+    expect(emojiPicker().hidden).toBe(true);
+    expect(document.activeElement).toBe(emojiButton());
+  });
+
+  it("is disabled while sending", () => {
+    render(<Harness sending gifAdapter={fakeAdapter().factory} />);
+    expect(emojiButton()).toBeDisabled();
+  });
+
+  it("closes when the host hides", async () => {
+    const { rerender } = render(<Harness gifAdapter={fakeAdapter().factory} />);
+    fireEvent.click(emojiButton());
+    await settle();
+    rerender(<Harness gifAdapter={fakeAdapter().factory} visible={false} />);
+    expect(emojiPicker().hidden).toBe(true);
+  });
+});
 
 describe("the GIF button and picker", () => {
   it("is the first item in the foot, labelled, and opens the picker with focus in search", async () => {
@@ -230,8 +340,15 @@ describe("the send error", () => {
   });
 });
 
-describe("staging and alt", () => {
-  it("stages a pick between 'posting as' and the textarea, focuses alt and reads Replace GIF", async () => {
+// The stage's ⋯ › Edit description, then the field it opens.
+function editDescription(): HTMLInputElement {
+  fireEvent.click(document.querySelector(".gs-more")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit description" }));
+  return document.querySelector<HTMLInputElement>(".gs-in")!;
+}
+
+describe("staging and the description", () => {
+  it("stages a pick between 'posting as' and the textarea, back in the message, described by its title, and reads Replace GIF", async () => {
     const w = fakeAdapter();
     render(<Harness gifAdapter={w.factory} />);
     await openAndPick(w);
@@ -241,19 +358,31 @@ describe("staging and alt", () => {
     expect(
       stage.compareDocumentPosition(textarea()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(document.activeElement).toBe(stage.querySelector(".gs-in"));
-    expect((document.activeElement as HTMLInputElement).value).toBe("Ship it");
+    expect(document.activeElement).toBe(textarea());
+    expect(stage.querySelector(".gs-in")).toBeNull();
+    expect(stage.querySelector(".gs-desc")).toHaveTextContent("Ship it");
     expect(gifButton()).toHaveAttribute("aria-label", "Replace GIF");
   });
 
-  it("Enter in alt moves to the message and never sends", async () => {
+  it("Enter in Edit description saves it, moves to the message and never sends", async () => {
     const onSend = vi.fn(async () => {});
     render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.focus();
-    fireEvent.keyDown(alt, { key: "Enter" });
+    const field = editDescription();
+    expect(document.activeElement).toBe(field);
+    field.value = "A ship";
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(document.activeElement).toBe(textarea());
+    expect(document.querySelector(".gs-desc")).toHaveTextContent("A ship");
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("Esc in Edit description cancels it and moves to the message", () => {
+    render(<Harness initialMedia={staged()} gifAdapter={fakeAdapter().factory} />);
+    const field = editDescription();
+    field.value = "Something else";
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(document.activeElement).toBe(textarea());
+    expect(document.querySelector(".gs-desc")).toHaveTextContent("Ship it");
   });
 
   it.each([
@@ -269,26 +398,38 @@ describe("staging and alt", () => {
     expect(gifButton()).toHaveAttribute("aria-label", "Add a GIF");
   });
 
-  it("disables Send while alt is blank", () => {
-    render(<Harness initialMedia={staged()} gifAdapter={fakeAdapter().factory} />);
+  it("never disables Send for the description: an emptied one sends the pick's", async () => {
+    const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
+    render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
     const send = screen.getByTestId("workspace-chat-send");
-    expect(send).not.toBeDisabled();
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.value = "  ";
+    const field = editDescription();
+    field.value = "  ";
     act(() => {
-      alt.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(send).toBeDisabled();
+    expect(send).not.toBeDisabled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(send);
+    await settle();
+    expect(onSend).toHaveBeenCalledWith("", expect.objectContaining({ alt: "Ship it" }));
+  });
+
+  it("a staged GIF with no description at all sends GIF", async () => {
+    const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
+    render(
+      <Harness initialMedia={staged("")} onSend={onSend} gifAdapter={fakeAdapter().factory} />,
+    );
+    fireEvent.click(screen.getByTestId("workspace-chat-send"));
+    await settle();
+    expect(onSend).toHaveBeenCalledWith("", expect.objectContaining({ alt: "GIF" }));
   });
 
   it("sends a GIF alone with its media, then clears the stage", async () => {
     const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
     render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.value = "A ship";
-    act(() => {
-      alt.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const field = editDescription();
+    field.value = "A ship";
+    fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.click(screen.getByTestId("workspace-chat-send"));
     await settle();
     expect(onSend).toHaveBeenCalledWith("", {
@@ -356,7 +497,7 @@ describe("Escape stays in the composer", () => {
     s.done();
   });
 
-  it.each([".gs-thumb", ".gs-x", ".gs-in"])(
+  it.each([".gs-thumb", ".gs-x", ".gs-more"])(
     "on the stage's %s: focus to the textarea, the stage stays",
     (selector) => {
       const s = withSpies({ initialMedia: staged() });
@@ -370,6 +511,26 @@ describe("Escape stays in the composer", () => {
       s.done();
     },
   );
+
+  it("in the emoji picker and on its button while open: focus to the textarea, nothing above hears it", async () => {
+    const s = withSpies({});
+    fireEvent.change(textarea(), { target: { value: "half a thought" } });
+    fireEvent.click(emojiButton());
+    await settle();
+    fireEvent.keyDown(emojiSearch(), { key: "Escape" });
+    expect(emojiPicker().hidden).toBe(true);
+    expect(document.activeElement).toBe(textarea());
+    fireEvent.click(emojiButton());
+    await settle();
+    emojiButton().focus();
+    fireEvent.keyDown(emojiButton(), { key: "Escape" });
+    expect(emojiPicker().hidden).toBe(true);
+    expect(document.activeElement).toBe(textarea());
+    expect(textarea()).toHaveValue("half a thought");
+    expect(s.overlayEscape).not.toHaveBeenCalled();
+    expect(s.interrupt).not.toHaveBeenCalled();
+    s.done();
+  });
 
   it("on the closed anchor it is the host's, as before", () => {
     const s = withSpies({});
@@ -513,7 +674,7 @@ describe("tile forms", () => {
     resize(540, 300);
     await openAndPick(w);
     released();
-    expect(document.activeElement).toBe(document.querySelector(".gs-in"));
+    expect(document.activeElement).toBe(textarea());
   });
 
   it("the host hiding releases the chat", async () => {
