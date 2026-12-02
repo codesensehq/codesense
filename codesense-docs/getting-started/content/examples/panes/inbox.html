@@ -4305,12 +4305,15 @@
           return bar;
         }
         function fillStrip(bar) {
-          if (bar.querySelector(".more")) return;
+          if (bar.dataset.filled) return;
+          bar.dataset.filled = "true";
           const first = bar.firstChild.dataset.e;
           for (const entry of quickReactions(7)
             .filter(([emoji]) => emoji !== first)
             .slice(0, 5))
             bar.append(stripButton(entry));
+          // All emoji only where the kit's picker loaded.
+          if (!cs.kit?.chat?.emojiPicker) return;
           const sep = decor("span", "sep");
           const more = button("All emoji", "more", null, "plus");
           more.tabIndex = -1;
@@ -6376,8 +6379,11 @@
                 drawLog();
               },
               anchor: $("emoji"),
+              // A quiet close (a thread switch) leaves focus alone too.
               onClose: (reason) =>
-                reason === "outside" || $("draft").focus({ preventScroll: true }),
+                reason === "outside" ||
+                reason === "quiet" ||
+                $("draft").focus({ preventScroll: true }),
               onPick: (glyph) => {
                 const draft = $("draft");
                 draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
@@ -6387,8 +6393,18 @@
             })
           : null;
         $("emoji").hidden = !draftEmoji;
+        // As many 36px columns as the composer takes, inside its side margins and the picker's
+        // 40px of padding and gutter: eight at most, one in the narrowest pane.
+        function draftEmojiColumns() {
+          const composer = $("composer");
+          const margin =
+            parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
+          return Math.max(1, Math.min(8, Math.floor((composer.clientWidth - 2 * margin - 40) / 36)));
+        }
+        window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
         $("emoji").onclick = () => {
           closeMenus(false);
+          draftEmoji?.setColumns(draftEmojiColumns());
           draftEmoji?.toggle();
         };
         $("emoji").onkeydown = (e) => {
