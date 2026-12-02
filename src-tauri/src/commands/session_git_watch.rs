@@ -341,6 +341,15 @@ pub(crate) fn release_session<R: tauri::Runtime>(app: &tauri::AppHandle<R>, sess
     with_app_watch(app, |sessions, watch| sessions.release(watch, session));
 }
 
+/// Whether the app's registry follows `session`'s checkout.
+#[cfg(test)]
+pub(crate) fn app_follows(session: &str) -> bool {
+    app_sessions()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(session)
+}
+
 #[cfg(test)]
 #[path = "session_git_watch_tests.rs"]
 mod tests;

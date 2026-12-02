@@ -6791,4 +6791,63 @@ mod tests {
         }
         assert!(watcher.watched_paths().unwrap().is_empty());
     }
+
+    /// Machine restore and resume read a session's prompt with the plain [`session_prompt`]:
+    /// a local session in a checkout is not followed, and no watch attaches. The caption's
+    /// read of the same session follows it.
+    #[test]
+    fn a_restore_or_resume_prompt_read_follows_no_checkout() {
+        use crate::commands::session_git_watch::{app_follows, release_session};
+        use crate::content_engine::{WatchSetup, Watcher};
+
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let sidecar = TestServer::start();
+        let local = in_process(&runtime);
+        let app = app_with_hosts(Arc::clone(&local), &sidecar);
+        let state = crate::commands::watch::WatcherState::default();
+        let watcher = Arc::new(
+            Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&state.dispatcher)).unwrap(),
+        );
+        *state.watcher.lock().unwrap() = Some(Arc::clone(&watcher));
+        app.manage(state);
+
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        let ran = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        let session = "plain-prompt-read";
+        register(
+            &runtime,
+            &local,
+            &format!(
+                "printf '\\033]7;file://host{}\\007'; sleep 60",
+                root.display()
+            ),
+            registration(session, None, false),
+        );
+        let reference = crate::commands::machines::RuntimeSessionReference::Legacy(session.into());
+        let handle = app.handle();
+
+        let read_cwd = || session_prompt(handle, &reference).map(|prompt| prompt.cwd);
+        assert!(
+            wait_until(|| read_cwd() == Ok(Some(root.clone()))),
+            "{:?}",
+            read_cwd()
+        );
+        assert!(!app_follows(session));
+        assert!(watcher.watched_paths().unwrap().is_empty());
+
+        caption_session_prompt(handle, &reference).unwrap();
+        assert!(app_follows(session));
+        assert!(!watcher.watched_paths().unwrap().is_empty());
+
+        release_session(handle, session);
+        assert!(!app_follows(session));
+        assert!(watcher.watched_paths().unwrap().is_empty());
+        local.kill(&sid(session)).unwrap();
+    }
 }

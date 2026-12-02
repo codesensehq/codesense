@@ -453,6 +453,56 @@ fn a_session_in_the_context_repo_leaves_the_context_watch_alone() {
     assert!(rig.watched().is_empty());
 }
 
+/// The two events never cross: a move in a checkout only a session follows emits no
+/// `context-git-moved`, and a move in the context repo, which no session is in, emits no
+/// `session-git-moved`.
+#[test]
+fn a_session_checkout_and_the_context_repo_each_emit_only_their_own_event() {
+    let (_context_tmp, context_root) = repo();
+    let (_session_tmp, session_root) = repo();
+    let rig = Rig::new();
+    let context_dirs = GitDirs::resolve(&context_root).unwrap();
+    let session_dirs = GitDirs::resolve(&session_root).unwrap();
+    let (context_tx, context_rx) = mpsc::channel();
+    let context_tx = Mutex::new(context_tx);
+    let context_coalescer = Arc::new(MoveCoalescer::new(
+        QUIET,
+        MAX_GATHER,
+        Arc::new(move |moved: ContextGitMoved| {
+            let _ = context_tx.lock().unwrap().send(moved);
+        }),
+    ));
+    let context = crate::commands::context_git_watch::attach_git_watch(
+        &rig.watches,
+        &rig.watcher,
+        &rig.dispatcher,
+        &context_root.to_string_lossy(),
+        &context_dirs,
+        &context_coalescer,
+    );
+    rig.track("s", &session_root);
+
+    let events = rig.events_for(&[session_dirs.git_dir.join("index")]);
+    assert_eq!(
+        Vec::from_iter(events.keys()),
+        [&session_root.to_string_lossy().into_owned()]
+    );
+    assert!(context_rx
+        .recv_timeout(MAX_GATHER + Duration::from_millis(500))
+        .is_err());
+
+    assert!(rig
+        .events_for(&[context_dirs.git_dir.join("index")])
+        .is_empty());
+    let context_moved = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(context_moved.kinds, vec![GitMoveKind::Index]);
+
+    rig.release("s");
+    rig.watches
+        .detach(Some(&rig.watcher), &rig.dispatcher, context);
+    assert!(rig.watched().is_empty());
+}
+
 /// The kernel wiring: `git add` in a session's checkout, through a live watcher, reaches the
 /// session as one event. `fseventsd` can lag or drop on a loaded machine, so the stage is
 /// repeated with new content until one comes through.
