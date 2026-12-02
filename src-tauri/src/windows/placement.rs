@@ -294,7 +294,8 @@ pub fn place(
             rescue_reason: rescued.then_some(RescueReason::DisplayGone),
             record: false,
             monitor: None,
-            home: None,
+            // Kept, so the window goes home once monitors arrive.
+            home: Option::map(saved, Placement::clone),
         };
     }
     let Some(saved) = saved else {
