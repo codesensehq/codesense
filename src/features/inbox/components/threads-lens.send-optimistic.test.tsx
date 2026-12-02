@@ -97,8 +97,8 @@ let n = 0;
 /** One agent per test: a thread's pending sends outlive its chat, so a shared one would carry them. */
 const sessionRow = (state: string, progress: unknown = null) =>
   ({
-    handle: key,
-    displayName: key,
+    handle: AGENT,
+    displayName: AGENT,
     state,
     role: null,
     launchedBy: null,
@@ -125,7 +125,7 @@ const PINS = {
 };
 const tree = (
   messages: ConversationMessage[],
-  opts: { sessions?: SessionListRow[]; pins?: boolean } = {},
+  opts: { sessions?: SessionListRow[]; pins?: boolean; avatars?: boolean } = {},
 ) => {
   const dir = buildDirectory(opts.sessions ?? [], messages, {});
   const view: InboxView = {
@@ -147,6 +147,7 @@ const tree = (
         request={null}
         defaultTo={key}
         quick
+        avatars={opts.avatars}
         pins={opts.pins ? (PINS as never) : null}
       />
     </InboxViewProvider>
@@ -339,5 +340,23 @@ describe("the agent chat's text send", () => {
     expect(bodyRenders.get("m1")).toBe(1);
     expect(bodyRenders.get("m2")).toBe(1);
     expect(rowsWith("with pins")).toHaveLength(1);
+  });
+
+  it("keeps the agent's state dot current across a send while no row renders again", async () => {
+    const first = msg(1);
+    const second = msg(2);
+    const dot = () => document.querySelector<HTMLElement>(".ibx-av .ibx-dot")!;
+    const { rerender } = render(
+      tree([first, second], { sessions: [sessionRow("idle")], avatars: true }),
+    );
+    const idle = dot().className;
+    expect(bodyRenders.get("m1")).toBe(1);
+    write("wake up");
+    await enter();
+    // The send wakes the agent: the dot follows, and no message row is drawn again for it.
+    rerender(tree([first, second], { sessions: [sessionRow("running")], avatars: true }));
+    expect(dot().className).not.toBe(idle);
+    expect(bodyRenders.get("m1")).toBe(1);
+    expect(bodyRenders.get("m2")).toBe(1);
   });
 });

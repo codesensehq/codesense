@@ -74,6 +74,7 @@ import {
   repliesViaKey,
   hasTypedVia,
   Ico,
+  LiveDirectory,
   MessageBody,
   RepliesVia,
   TypedVia,
@@ -760,37 +761,39 @@ export function Conversation({
           }}
         >
           {thread.messages.length === 0 && empty}
-          <InboxViewProvider value={rowView}>
-            {thread.messages.map((m, i) => {
-              const head = heads[i];
-              const key = msgKey(m);
-              const grouped =
-                quick && !head && key !== newFrom && follows(thread.messages[i - 1], m);
-              const send = m.clientId ? sendOf.get(m.clientId) : undefined;
-              return (
-                <Fragment key={key}>
-                  {head && <div className="ibx-day">{head}</div>}
-                  {key === newFrom && (
-                    <div className="ibx-new" data-testid="ibx-new">
-                      <span>New</span>
-                    </div>
-                  )}
-                  <Bubble
-                    m={m}
-                    plain={quick}
-                    grouped={grouped}
-                    avatar={avatars && quick}
-                    mark={send ? null : (marks?.(m) ?? null)}
-                    pins={send ? null : pins}
-                    roving={quick}
-                    send={send}
-                    onRetry={retry}
-                    onDismiss={dismiss}
-                  />
-                </Fragment>
-              );
-            })}
-          </InboxViewProvider>
+          <LiveDirectory.Provider value={dir}>
+            <InboxViewProvider value={rowView}>
+              {thread.messages.map((m, i) => {
+                const head = heads[i];
+                const key = msgKey(m);
+                const grouped =
+                  quick && !head && key !== newFrom && follows(thread.messages[i - 1], m);
+                const send = m.clientId ? sendOf.get(m.clientId) : undefined;
+                return (
+                  <Fragment key={key}>
+                    {head && <div className="ibx-day">{head}</div>}
+                    {key === newFrom && (
+                      <div className="ibx-new" data-testid="ibx-new">
+                        <span>New</span>
+                      </div>
+                    )}
+                    <Bubble
+                      m={m}
+                      plain={quick}
+                      grouped={grouped}
+                      avatar={avatars && quick}
+                      mark={send ? null : (marks?.(m) ?? null)}
+                      pins={send ? null : pins}
+                      roving={quick}
+                      send={send}
+                      onRetry={retry}
+                      onDismiss={dismiss}
+                    />
+                  </Fragment>
+                );
+              })}
+            </InboxViewProvider>
+          </LiveDirectory.Provider>
         </div>
         <JumpToLatest
           unseen={away ? unseen : 0}
@@ -908,7 +911,7 @@ export const Bubble = memo(function Bubble({
           {m.from === HUMAN ? "You" : labelOf(dir, m.from)} · {formatClock(m.createdAtMs)}
         </span>
       )}
-      {avatar && !out && !grouped && <Avatar k={m.from} dir={dir} team={m.team} sm />}
+      {avatar && !out && !grouped && <Avatar k={m.from} dir={dir} team={m.team} sm liveDot />}
       {meta && (
         <div className="meta">
           {grouped ? null : plain ? (
