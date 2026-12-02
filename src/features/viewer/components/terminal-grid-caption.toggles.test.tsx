@@ -50,8 +50,20 @@ import { useViewerStore } from "@/shared/stores/viewer-store";
 import { resetSessionPrompts } from "@/features/viewer/hooks/use-session-prompt";
 import { takeSourceDiffReturnFocus } from "./source-diff-return-focus";
 
-const story = { id: "ws-story", kind: "story", cwd: "/w/story", status: "ready" } as const;
-const epic = { id: "ws-epic", kind: "epic", cwd: "/w/epic", status: "ready" } as const;
+const story = {
+  id: "ws-story",
+  kind: "story",
+  cwd: "/w/story",
+  status: "ready",
+  storyFilePath: "/r/t1/stories/S-1.md",
+} as const;
+const epic = {
+  id: "ws-epic",
+  kind: "epic",
+  cwd: "/w/epic",
+  status: "ready",
+  epicDocPath: "/r/t1/stories/e/README.md",
+} as const;
 const generic = { id: "ws-gen", kind: "generic", cwd: "/w/gen", status: "ready" } as const;
 
 const tab = {
@@ -94,7 +106,6 @@ beforeEach(() => {
   useViewerStore.setState({
     sourceDiffShownBySession: {},
     worktreeEditorOpenBySession: {},
-    storyHudShown: {},
     sourceDiffSelectedFile: {},
     sourceDiffMode: {},
     sourceDiffBaseMode: {},
@@ -369,23 +380,42 @@ describe("TerminalGridCaption Diff / Editor / HUD toggles (SW-TP CAP-6)", () => 
     cleanup();
   });
 
-  it("HUD click flips storyHudShown for the workspace", () => {
-    const { getByTestId } = mountFor(story);
-    expect(useViewerStore.getState().storyHudShown["ws-story"]).toBeFalsy();
-    fireEvent.click(getByTestId("terminal-grid-caption-hud-tab-a"));
-    expect(useViewerStore.getState().storyHudShown["ws-story"]).toBe(true);
+  it.each([
+    ["story", story, "Open story in viewer", "/r/t1/stories/S-1.md"],
+    ["epic", epic, "Open epic in viewer", "/r/t1/stories/e/README.md"],
+  ] as const)(
+    "a shell tab in a %s workspace opens its doc in the viewer",
+    (_kind, ws, label, doc) => {
+      const openDoc = vi.fn();
+      useViewerStore.setState({ openStoryDocForTeam: openDoc });
+      useAgentStateStore.getState().setProcessAgent("sid-a", null);
+      const { getByTestId } = mountFor(ws);
+      const button = getByTestId("terminal-grid-caption-story-tab-a");
+      expect(button).toHaveAttribute("aria-label", label);
+      // It opens a document: no pressed state to report.
+      expect(button).not.toHaveAttribute("aria-pressed");
+      fireEvent.click(button);
+      expect(openDoc).toHaveBeenCalledWith("t1", doc);
+      cleanup();
+    },
+  );
+
+  it("an agent tab has no story control in its caption: its story is pinned in its chat", () => {
+    mountFor(story);
+    expect(screen.queryByTestId("terminal-grid-caption-story-tab-a")).toBeNull();
+    expect(screen.queryByTestId("terminal-grid-caption-hud-tab-a")).toBeNull();
     cleanup();
   });
 });
 
 describe("TerminalGridCaption capability-gated icon visibility (SW-TP CAP-6)", () => {
-  it("story + git working tree renders HUD + Editor + Diff + Inbox", () => {
+  it("story + git working tree renders Editor + Diff + Inbox, and no story control on an agent tab", () => {
     useTabSourceRepoMock.mockReturnValue({
       folder: { kind: "folder", cwd: "/w/story" },
       repo: { root: "/w/story", isRoot: true },
     });
     mountFor(story);
-    expect(screen.getByTestId("terminal-grid-caption-hud-tab-a")).toBeTruthy();
+    expect(screen.queryByTestId("terminal-grid-caption-story-tab-a")).toBeNull();
     expect(screen.getByTestId("terminal-grid-caption-editor-tab-a")).toBeTruthy();
     expect(screen.getByTestId("terminal-grid-caption-diff-tab-a")).toBeTruthy();
     expect(screen.getByTestId("chat-cli-switch-tab-a")).toBeTruthy();
@@ -397,13 +427,12 @@ describe("TerminalGridCaption capability-gated icon visibility (SW-TP CAP-6)", (
   // inside its own git parent — the context repo — and would show a
   // misleading enclosing-repo diff) keeps the icon off while gaining the
   // editor affordance.
-  it("SW-VE-12: epic tile renders HUD + Editor + Inbox (Diff stays off — not diffCapable)", () => {
+  it("SW-VE-12: epic tile renders Editor + Inbox (Diff stays off — not diffCapable)", () => {
     useTabSourceRepoMock.mockReturnValue({
       folder: { kind: "folder", cwd: "/w/epic" },
       repo: null,
     });
     mountFor(epic);
-    expect(screen.getByTestId("terminal-grid-caption-hud-tab-a")).toBeTruthy();
     expect(screen.getByTestId("terminal-grid-caption-editor-tab-a")).toBeTruthy();
     expect(screen.queryByTestId("terminal-grid-caption-diff-tab-a")).toBeNull();
     expect(screen.getByTestId("chat-cli-switch-tab-a")).toBeTruthy();
@@ -802,14 +831,15 @@ describe("TerminalGridCaption focus-line rule (SW-IB1-D1)", () => {
 
 describe("TerminalGridCaption capability gating (SW-IB1-D1 + SW-VE-12)", () => {
   // Post SW-VE-12: Editor + Diff icons are no longer probe-gated — they mount
-  // on every folder-rooted kind. The HUD icon still gates on `caps.hudToggle`
+  // on every folder-rooted kind. Open story in viewer gates on `caps.storyInViewer`
   // (kind-level; story + epic only).
 
-  it("HUD icon does NOT render when caps.hudToggle is false", () => {
-    // A workspace kind without hudToggle is `generic`.
+  it("Open story in viewer does NOT render when caps.storyInViewer is false", () => {
+    // A workspace kind without storyInViewer is `generic`.
     useTabSourceRepoMock.mockReturnValue({ folder: null, repo: null });
+    useAgentStateStore.getState().setProcessAgent("sid-a", null);
     mountFor(generic);
-    expect(screen.queryByTestId("terminal-grid-caption-hud-tab-a")).toBeNull();
+    expect(screen.queryByTestId("terminal-grid-caption-story-tab-a")).toBeNull();
     cleanup();
   });
 
@@ -841,10 +871,6 @@ describe("TerminalGridCaption two-register tooltips + canonical labels (SW-IB1-D
     });
     mountFor(story);
     // Canonical labels per EXPERIENCE § Voice and Tone § Tooltips.
-    expect(screen.getByTestId("terminal-grid-caption-hud-tab-a")).toHaveAttribute(
-      "aria-label",
-      "Story summary",
-    );
     expect(screen.getByTestId("terminal-grid-caption-editor-tab-a")).toHaveAttribute(
       "aria-label",
       "Code editor",
@@ -858,12 +884,11 @@ describe("TerminalGridCaption two-register tooltips + canonical labels (SW-IB1-D
     cleanup();
   });
 
-  it("epic kind swaps the HUD label to `Epic summary` (same shortcut, same slot)", () => {
-    mountFor(epic);
-    expect(screen.getByTestId("terminal-grid-caption-hud-tab-a")).toHaveAttribute(
-      "aria-label",
-      "Epic summary",
-    );
+  it("a shell tab's Open story in viewer names the shortcut in its tooltip", async () => {
+    useAgentStateStore.getState().setProcessAgent("sid-a", null);
+    mountFor(story);
+    fireEvent.focus(screen.getByTestId("terminal-grid-caption-story-tab-a"));
+    expect((await screen.findAllByText(/Open story in viewer/)).length).toBeGreaterThan(0);
     cleanup();
   });
 
@@ -873,7 +898,7 @@ describe("TerminalGridCaption two-register tooltips + canonical labels (SW-IB1-D
       repo: { root: "/w/story", isRoot: true },
     });
     const { getByTestId } = mountFor(story);
-    for (const kind of ["hud", "editor", "diff"]) {
+    for (const kind of ["editor", "diff"]) {
       const btn = getByTestId(`terminal-grid-caption-${kind}-tab-a`);
       expect(btn.getAttribute("aria-pressed")).toBe("false");
     }

@@ -30,10 +30,10 @@ describe("workspace-kind-capabilities registry", () => {
     expect(c.loadMigration).toBe("drop");
   });
 
-  it("story: status+HUD, worktree, frontmatter reconcile", () => {
+  it("story: status + story in viewer, worktree, frontmatter reconcile", () => {
     const c = getKindCapabilities("story");
     expect(c.statusBadge).toBe(true);
-    expect(c.hudToggle).toBe(true);
+    expect(c.storyInViewer).toBe(true);
     // SW-EW-46: story's tab LIST round-trips (fresh clean shells on reopen), like
     // generic/epic/root — the scrollback disk serialize was retired, so no smudge/extra tabs.
     expect(c.trayGroup).toBe("epic-member");
@@ -43,13 +43,13 @@ describe("workspace-kind-capabilities registry", () => {
     expect(c.worktreeStalenessCheck).toBe(true);
   });
 
-  it("epic (renamed from integration): terminal workspace, HUD + doc title, keep-if-valid, epic dir", () => {
+  it("epic (renamed from integration): terminal workspace, story in viewer + doc title, keep-if-valid, epic dir", () => {
     const c = getKindCapabilities("epic");
     expect(c.closableByUser).toBe(true);
     expect(c.canSoftClose).toBe(true);
     expect(c.foregroundTile).toBe(true);
     expect(c.resolvesDocTitle).toBe(true);
-    expect(c.hudToggle).toBe(true);
+    expect(c.storyInViewer).toBe(true);
     expect(c.statusBadge).toBe(false);
     expect(c.docPathSource).toBe("epicDocPath");
     expect(c.trayGroup).toBe("epic-member");
@@ -69,7 +69,7 @@ describe("workspace-kind-capabilities registry", () => {
     expect(c.trayGroup).toBe("ungrouped");
     // No backing doc / status / HUD / frontmatter chrome.
     expect(c.statusBadge).toBe(false);
-    expect(c.hudToggle).toBe(false);
+    expect(c.storyInViewer).toBe(false);
     expect(c.resolvesDocTitle).toBe(false);
     expect(c.docPathSource).toBeNull();
     expect(c.frontmatterReconcile).toBe(false);
@@ -83,6 +83,13 @@ describe("workspace-kind-capabilities registry", () => {
       expect(getKindCapabilities(k).closableByUser).toBe(true);
       expect(getKindCapabilities(k).foregroundTile).toBe(true);
     }
+  });
+
+  it("storyInViewer: only a story or an epic has a story to open in the viewer", () => {
+    for (const k of ["story", "epic"] as const)
+      expect(getKindCapabilities(k).storyInViewer).toBe(true);
+    for (const k of ["root", "generic", "context"] as const)
+      expect(getKindCapabilities(k).storyInViewer).toBe(false);
   });
 
   it("only story carries the status badge", () => {
