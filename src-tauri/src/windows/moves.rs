@@ -508,7 +508,9 @@ pub fn start_move(
     origin: Origin,
     tiles_on: bool,
 ) -> MoveStart {
-    start_move_into(host, registry, caller, key, facts, to, origin, tiles_on, None)
+    start_move_into(
+        host, registry, caller, key, facts, to, origin, tiles_on, None,
+    )
 }
 
 /// [`start_move`], and for a started move puts in `ended` what tells how it ends, taken under
@@ -804,7 +806,8 @@ fn commit_locked(
 /// Ends move `id` without a commit, under the lock. Returns the windows to destroy once
 /// the lock is released.
 fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &str) -> Vec<String> {
-    let Some(m) = MoveBook::close(Locked::book(locked), id, MoveEnd::Aborted(why.to_owned())) else {
+    let Some(m) = MoveBook::close(Locked::book(locked), id, MoveEnd::Aborted(why.to_owned()))
+    else {
         return Vec::new();
     };
     let mut destroy = Vec::new();
@@ -837,8 +840,11 @@ pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<St
     }) else {
         return vec![];
     };
-    let Some(m) = MoveBook::close(Locked::book(locked), &id, MoveEnd::Aborted(reason::GONE.to_owned()))
-    else {
+    let Some(m) = MoveBook::close(
+        Locked::book(locked),
+        &id,
+        MoveEnd::Aborted(reason::GONE.to_owned()),
+    ) else {
         return vec![];
     };
     if !m.created {
@@ -2765,7 +2771,10 @@ mod bring {
     /// Lets the bring start, checks the registry's lock is free while it waits, then runs `then`.
     async fn while_waiting(reg: &WindowRegistry, then: impl FnOnce()) {
         tokio::task::yield_now().await;
-        assert!(!reg.is_locked(), "the bring waits with the registry's lock free");
+        assert!(
+            !reg.is_locked(),
+            "the bring waits with the registry's lock free"
+        );
         then();
     }
 
@@ -2944,5 +2953,215 @@ mod bring {
             while_waiting(&reg, || {})
         );
         assert_eq!(out[0].reason.as_deref(), Some(reason::NO_ACK));
+    }
+}
+
+/// A tile's move never ends its terminal: the source's `terminal_detach_view` on a live session
+/// leaves the child running, the session in the layout and its whole scrollback in the snapshot a
+/// second viewer's attach reads. The host is a real one, with a real PTY child, behind a recorder
+/// of the calls that end a session or drop it from the layout; the control row ends one through
+/// the recorder, so the rows can fail.
+#[cfg(all(test, unix))]
+mod terminal_survives {
+    use std::sync::{Arc, Mutex};
+
+    use codesense_pty_core::domain::{
+        ClientBootId, PtySessionId, TerminalDomain, ViewerId, ViewportId, WorkspaceKey,
+    };
+    use codesense_pty_core::emulator::TextMode;
+    use codesense_pty_core::layout::{
+        CloseMode, EntryState, OpenTab, Placement, Tags, WorkspaceDescriptor,
+    };
+    use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner, PtySpec};
+    use codesense_pty_core::TerminalHost;
+    use codesense_session_server::testing::{registration, wait_until, RecordingSink};
+    use portable_pty::{CommandBuilder, PtySize};
+
+    use crate::commands::pty_viewer::{detach_view, ViewerHost};
+
+    /// The host, and every call made through it that ends a session or drops it.
+    struct Recorder {
+        host: TerminalHost,
+        ended: Mutex<Vec<&'static str>>,
+        _runtime: tokio::runtime::Runtime,
+    }
+
+    impl Recorder {
+        fn new() -> Self {
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let host = TerminalHost::new(
+                codesense_pty_core::layout::ServerIdentity::ephemeral("survives"),
+                Arc::new(RecordingSink::default()),
+                runtime.handle().clone(),
+            );
+            // The emulator in-process, as the host's own tests run it.
+            host.attach_echo_emulator();
+            Self {
+                host,
+                ended: Mutex::new(Vec::new()),
+                _runtime: runtime,
+            }
+        }
+
+        fn ended(&self) -> Vec<&'static str> {
+            self.ended.lock().unwrap().clone()
+        }
+
+        fn record(&self, call: &'static str) {
+            self.ended.lock().unwrap().push(call);
+        }
+
+        fn close_tab(&self, viewer: &ViewerId, session: &PtySessionId) {
+            self.record("terminal_close_tab");
+            TerminalDomain::close_tab(&self.host, viewer, session, CloseMode::Kill).unwrap();
+        }
+
+        fn close_workspace(&self, workspace: &WorkspaceKey) {
+            self.record("terminal_close_workspace");
+            TerminalDomain::close_workspace(&self.host, workspace).unwrap();
+        }
+
+        fn kill_session(&self, session: &PtySessionId) {
+            self.record("kill_session");
+            TerminalDomain::kill(&self.host, session).unwrap();
+        }
+
+        /// Opens `session` running `cat` in `viewer`'s `workspace`.
+        fn open(&self, viewer: &ViewerId, workspace: &str, session: &str) -> PtySessionId {
+            let id = PtySessionId::new(session);
+            let request = OpenTab {
+                cwd: None,
+                viewer: viewer.clone(),
+                workspace: WorkspaceKey::new(workspace),
+                session: id.clone(),
+                descriptor: Some(WorkspaceDescriptor {
+                    display_name: "ws".into(),
+                    kind: "cli".into(),
+                    ..WorkspaceDescriptor::default()
+                }),
+                name: None,
+                role: None,
+                tags: Tags::new(),
+                placement: Placement::Tab,
+                index: None,
+                activate: true,
+            };
+            let spawn = || {
+                let pty = self
+                    ._runtime
+                    .block_on(LocalPtyRunner.spawn(PtySpec {
+                        command: CommandBuilder::new("cat"),
+                        size: PtySize::default(),
+                    }))
+                    .map_err(String::from)?;
+                self.host.register(pty, registration(session, None, false))
+            };
+            TerminalDomain::open_tab(&self.host, request, Box::new(spawn)).unwrap();
+            id
+        }
+
+        /// Writes `chunk` to `session`'s `cat` and waits for its echo in the emulator.
+        fn chunk(&self, session: &PtySessionId, chunk: &str) {
+            TerminalDomain::write(&self.host, session, format!("{chunk}\n").as_bytes()).unwrap();
+            assert!(
+                wait_until(|| self.text(session).contains(chunk)),
+                "{chunk} never reached the emulator"
+            );
+        }
+
+        fn text(&self, session: &PtySessionId) -> String {
+            TerminalDomain::read_terminal_text(&self.host, session, u32::MAX, TextMode::Normal)
+                .unwrap()
+                .text
+        }
+
+        /// What a viewer attaching now is built from.
+        fn snapshot(&self, session: &PtySessionId) -> String {
+            TerminalDomain::subscribe(&self.host, session, &ViewportId::new("vp-b"))
+                .unwrap()
+                .snapshot
+                .vt
+        }
+
+        /// Whether the layout lists `session` live, as `viewer` sees it.
+        fn listed_live(&self, viewer: &ViewerId, session: &PtySessionId) -> bool {
+            TerminalDomain::layout_snapshot(&self.host, viewer, &ClientBootId::new("boot"))
+                .unwrap()
+                .workspaces
+                .values()
+                .flat_map(|ws| ws.tabs.iter())
+                .any(|t| t.session == *session && t.state == EntryState::Live)
+        }
+
+        fn alive(&self, session: &PtySessionId) -> bool {
+            TerminalDomain::has_session(&self.host, session).unwrap()
+        }
+    }
+
+    impl ViewerHost for Recorder {
+        fn forgets_viewers(&self) -> bool {
+            true
+        }
+
+        fn forget_viewer(&self, viewer: &ViewerId) -> Result<(), String> {
+            ViewerHost::forget_viewer(&self.host, viewer)
+        }
+
+        fn forget_viewers_but(&self, keep: &[ViewerId], prefix: &str) -> Result<(), String> {
+            ViewerHost::forget_viewers_but(&self.host, keep, prefix)
+        }
+
+        fn forget_view(&self, viewer: &ViewerId, session: &PtySessionId) -> Result<(), String> {
+            ViewerHost::forget_view(&self.host, viewer, session)
+        }
+    }
+
+    #[test]
+    fn a_detached_view_leaves_the_session_running_listed_and_whole() {
+        let host = Recorder::new();
+        let (a, b) = (ViewerId::new("satellite-a"), ViewerId::new("main-b"));
+        let session = host.open(&a, "ws", "tab-7");
+        for chunk in ["one", "two", "three"] {
+            host.chunk(&session, chunk);
+        }
+
+        detach_view(&host, &a, &session).unwrap();
+        for chunk in ["four", "five"] {
+            host.chunk(&session, chunk);
+        }
+
+        assert!(host.alive(&session), "the child still runs");
+        assert!(host.listed_live(&b, &session), "the layout still lists it");
+        let replay = host.snapshot(&session);
+        for chunk in ["one", "two", "three", "four", "five"] {
+            assert!(replay.contains(chunk), "{chunk} is missing from the replay");
+        }
+        assert_eq!(host.ended(), Vec::<&str>::new());
+    }
+
+    /// Ends a session through each recorded call in turn.
+    #[test]
+    fn control_each_ending_call_is_recorded_and_ends_its_session() {
+        type End = fn(&Recorder, &ViewerId, &PtySessionId);
+        let ends: [(&str, End); 3] = [
+            ("terminal_close_tab", |h, v, s| h.close_tab(v, s)),
+            ("terminal_close_workspace", |h, _, _| {
+                h.close_workspace(&WorkspaceKey::new("ws-2"))
+            }),
+            ("kill_session", |h, _, s| h.kill_session(s)),
+        ];
+        for (call, end) in ends {
+            let host = Recorder::new();
+            let a = ViewerId::new("satellite-a");
+            let kept = host.open(&a, "ws", "tab-7");
+            let ended = host.open(&a, "ws-2", "tab-8");
+
+            end(&host, &a, &ended);
+
+            assert_eq!(host.ended(), vec![call]);
+            assert!(wait_until(|| !host.alive(&ended)), "{call} ends the child");
+            assert!(!host.listed_live(&a, &ended), "{call}");
+            assert!(host.alive(&kept), "{call} ends only its own");
+        }
     }
 }
