@@ -1586,3 +1586,30 @@ async fn read_unserved_skips_the_serve_hook_and_read_calls_it() {
     state.read(&config, &a).await.unwrap();
     assert_eq!(*served.lock().unwrap(), 1);
 }
+
+#[tokio::test]
+async fn still_bytes_checks_host_address_and_image() {
+    let stills = Stills {
+        bytes: gif(3),
+        ..Default::default()
+    };
+    let url = "https://media1.giphy.com/m/200w_s.gif";
+    assert_eq!(
+        preview::still_bytes(&stills, GIPHY_HOSTS, url).await.unwrap(),
+        gif(3)
+    );
+    for (hosts, url, reason) in [
+        (GIPHY_HOSTS, "https://example.com/still.gif", "host"),
+        (GIPHY_HOSTS, "http://media.giphy.com/still.gif", "host"),
+        (&["127.0.0.1"][..], "https://127.0.0.1/still.gif", "address"),
+    ] {
+        let error = preview::still_bytes(&stills, hosts, url).await.unwrap_err();
+        assert_eq!(error.reason, reason, "{url}");
+    }
+    assert_eq!(stills.calls.lock().unwrap().len(), 1, "a refused URL is never fetched");
+    let junk = Stills {
+        bytes: b"not an image".to_vec(),
+        ..Default::default()
+    };
+    assert!(preview::still_bytes(&junk, GIPHY_HOSTS, url).await.is_err());
+}
