@@ -32,7 +32,10 @@ import { liveHub } from "@/features/dashboard/lib/live-hub";
 import { FOREMAN_AGENT, isForemanAgent } from "@/features/foreman/open-foreman";
 import { FOREMAN_HISTORY } from "@/features/foreman/use-foreman-thread";
 import { useInboxSessionsStore } from "../hooks/use-inbox-sessions";
+import { capLabel, PIN_CAP } from "../lib/person-pins";
 import { msgKey } from "../model";
+import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 
 vi.mock("@tauri-apps/api/core", async (original) => ({
   ...(await original<typeof import("@tauri-apps/api/core")>()),
@@ -91,8 +94,32 @@ vi.mock("../lib/agent-full-view", async (orig) => ({
   openAgentFullView: openFullView,
 }));
 
+// The story sheet renders the real markdown viewer: a marker carries what it was handed.
+vi.mock("@/features/dashboard/components/markdown-viewer", () => ({
+  MarkdownViewer: (p: {
+    filePath: string;
+    refreshKey?: number;
+    changedPaths?: Set<string> | null;
+    hostTeamKey?: string;
+  }) => (
+    <div
+      data-testid="story-markdown"
+      data-refresh={p.refreshKey ?? 0}
+      data-changed={p.changedPaths ? [...p.changedPaths].join(",") : ""}
+      data-host-team={p.hostTeamKey}
+    >
+      {p.filePath}
+    </div>
+  ),
+}));
+// The pin's title comes from the lazy details read.
+vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
+  useStoryDetails: () => ({ data: { title: "Login times out", storyText: null }, loading: false }),
+}));
+
 import { AgentChatStateContext, type AgentChatState } from "./agent-chat-state";
 import { ChatOverlay } from "./chat-overlay";
+import type { ChatStory } from "./story-pin";
 import { clearInboxDrafts } from "./inbox-view-context";
 import { InboxSplit } from "./inbox-split";
 
@@ -2539,6 +2566,24 @@ describe("ChatOverlay for a CLI started by hand", () => {
     expect(vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "agent_pins")).toBe(false);
   });
 
+  it("names the chat by its CLI, never the session id: the head and the composer say Claude", async () => {
+    render(
+      <ChatOverlay
+        tabId="tab-1"
+        sessionId={SESSION}
+        teamKey={TEAM_KEY}
+        composeRequest={0}
+        size={{ width: 420, height: 700 }}
+      />,
+    );
+    await screen.findByTestId("chat-overlay-empty");
+    const chat = screen.getByTestId("chat-overlay");
+    expect(chat.querySelector(".ibx-ov-name")).toHaveTextContent(/^Claude$/);
+    expect(chat).toHaveAccessibleName("Chat with Claude");
+    expect(chat).not.toHaveTextContent(SESSION);
+    expect(composerBox()).toHaveAttribute("placeholder", "Message Claude");
+  });
+
   it("a draft left when the CLI exits stays with that session's thread", async () => {
     render(
       <div data-focus-pane="tab-1" data-pane-active="">
@@ -2716,5 +2761,298 @@ describe("ChatOverlay in an agent tile: the state the tile hands its chat", () =
   it("draws ■ as a plain button with the border Send's row uses, and the line in the needs tone", () => {
     expect(ruleOf(".ibx .ibx-send.quick.stop")).toContain("background: none");
     expect(ruleOf(".ibx-comp-wait")).toContain("var(--cs-status-needs)");
+  });
+});
+
+describe("ChatOverlay in a story workspace: the story pin", () => {
+  const REPO = "/r/acme/widgets/.synthetic/widgets";
+  const STORY_WS: Workspace = {
+    id: "ws-story",
+    kind: "story",
+    cwd: "/w/bug-142",
+    status: "ready",
+    storyId: "BUG-142",
+    storyTitle: "Login times out",
+    storyStatus: "in-progress",
+    storyFilePath: "/r/acme/widgets/stories/BUG-142.md",
+    storyAssignedTo: "octocat",
+  };
+  const EPIC_WS: Workspace = {
+    id: "ws-epic",
+    kind: "epic",
+    cwd: "/w/bug",
+    status: "ready",
+    storyId: "BUG",
+    storyTitle: "Bugs",
+    epicDocPath: "/r/acme/widgets/stories/bug/README.md",
+  };
+  const story = (workspace: Workspace = STORY_WS): ChatStory => ({
+    workspace,
+    teamKey: TEAM_KEY,
+    repoPath: REPO,
+  });
+  const usePins = (pins: AgentPin[]) =>
+    vi
+      .mocked(invoke)
+      .mockImplementation(async (cmd: string) =>
+        cmd === "agent_pins"
+          ? { status: "pins", ...TEAM, agentId: "builtin/claude", storyId: "BUG-142", pins }
+          : undefined,
+      );
+  const overlay = (
+    width: number,
+    height: number,
+    props: Partial<React.ComponentProps<typeof ChatOverlay>> = {},
+  ) => (
+    <ChatOverlay
+      tabId="tab-1"
+      sessionId={SESSION}
+      teamKey={TEAM_KEY}
+      composeRequest={0}
+      size={{ width, height }}
+      story={story()}
+      {...props}
+    />
+  );
+  async function renderStory(
+    width: number,
+    height: number,
+    props: Partial<React.ComponentProps<typeof ChatOverlay>> = {},
+  ) {
+    const utils = render(overlay(width, height, props));
+    await screen.findByText("Review is clean; merge card is next.");
+    return utils;
+  }
+  const storyPin = () => screen.getByTestId("chat-overlay-story-pin");
+  const sheet = () => screen.queryByTestId("chat-overlay-story-sheet");
+
+  beforeEach(() => {
+    useViewerStore.setState({ storySheetOpen: {} });
+    useFileRefreshStore.setState({ contentRefreshKeys: {}, lastChangedContextFile: {} });
+  });
+
+  it.each([
+    ["story", STORY_WS, "Story", "BUG-142", "Login times out"],
+    ["epic", EPIC_WS, "Epic", "BUG", "Bugs"],
+  ] as const)(
+    "a %s workspace's chat pins its story first, ahead of the agent's pins",
+    async (_kind, workspace, kicker, id, title) => {
+      await renderStory(640, 480, { story: story(workspace) });
+      await screen.findByTestId("chat-overlay-pin-3");
+      const row = storyPin().closest(".ibx-ov-pins")!;
+      const items = Array.from(row.querySelectorAll("button.ibx-pk, [data-testid$='story-pin']"));
+      expect(items[0]).toBe(storyPin());
+      expect(storyPin()).toHaveTextContent(kicker);
+      expect(storyPin()).toHaveTextContent(id);
+      expect(storyPin()).toHaveTextContent(title);
+      expect(storyPin()).toHaveAccessibleName(expect.stringContaining(`${kicker} ${id}`));
+      // Never one of the agent's pins: other specs find those by this prefix.
+      expect(storyPin().getAttribute("data-testid")).not.toMatch(/^chat-overlay-pin-/);
+      expect(within(storyPin()).queryByRole("button", { name: /Unpin/ })).toBeNull();
+    },
+  );
+
+  it("the story card shows the stage and the assignee", async () => {
+    await renderStory(640, 480);
+    expect(storyPin()).toHaveAccessibleName(expect.stringContaining("assigned to octocat"));
+    expect(storyPin().querySelector("[data-stage-rail], svg, [role='img']")).not.toBeNull();
+  });
+
+  it("a chat with no story (a root, context or generic workspace) has no story pin", async () => {
+    await renderStory(640, 480, { story: undefined });
+    await screen.findByTestId("chat-overlay-pin-3");
+    expect(screen.queryByTestId("chat-overlay-story-pin")).toBeNull();
+  });
+
+  it("with no agent pins the row still shows the story pin, and the row's count leaves it out", async () => {
+    usePins([]);
+    await renderStory(640, 480);
+    const row = storyPin().closest(".ibx-ov-pins")!;
+    expect(row).toHaveAttribute("role", "group");
+    expect(row.getAttribute("aria-label")).not.toMatch(/\d/);
+    expect(screen.queryByTestId(/^chat-overlay-pin-/)).toBeNull();
+  });
+
+  it("with pins up to the cap the count names only the agent's pins", async () => {
+    const full = Array.from({ length: PIN_CAP }, (_, i) => ({
+      ...PINS[0]!,
+      messageId: 10 + i,
+      position: i,
+      message: pinnedOf(10 + i),
+    }));
+    usePins(full);
+    await renderStory(640, 480);
+    await screen.findByTestId(`chat-overlay-pin-${10 + PIN_CAP - 1}`);
+    const row = storyPin().closest(".ibx-ov-pins")!;
+    expect(row).toHaveAttribute(
+      "aria-label",
+      `Pinned, ${capLabel(PIN_CAP).replace(" pinned", "")}`,
+    );
+    expect(row.querySelectorAll("button.ibx-pk:not([data-testid$='story-pin'])")).toHaveLength(
+      PIN_CAP,
+    );
+  });
+
+  it("a pins read that fails shows its alert beside the story pin", async () => {
+    vi.mocked(invoke).mockImplementation(async (cmd: string) => {
+      if (cmd === "agent_pins") throw new Error("store locked");
+      return undefined;
+    });
+    await renderStory(640, 480);
+    expect(await screen.findByTestId("chat-overlay-pins-failed")).toHaveTextContent(
+      "Couldn't read pins",
+    );
+    expect(storyPin()).toBeInTheDocument();
+  });
+
+  it.each([
+    [640, 480, "tiles"],
+    [300, 700, "rows"],
+    [900, 250, "rail"],
+    [250, 250, "line"],
+  ])("in a %i × %i pane the story pin takes the row's %s shape", async (w, h, shape) => {
+    await renderStory(w, h);
+    expect(screen.getByTestId("chat-overlay")).toHaveAttribute("data-pins", shape);
+    expect(storyPin()).toHaveAttribute("data-shape", shape);
+  });
+
+  it("as a chip on the one-line strip it keeps the kicker and the id", async () => {
+    await renderStory(250, 250);
+    expect(storyPin()).toHaveTextContent("Story");
+    expect(storyPin()).toHaveTextContent("BUG-142");
+    expect(storyPin()).not.toHaveTextContent("Login times out");
+  });
+
+  it("a click opens the story in the thread's place and keeps the composer; a second click closes it", async () => {
+    await renderStory(640, 480);
+    expect(storyPin()).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(storyPin());
+    expect(storyPin()).toHaveAttribute("aria-expanded", "true");
+    const open = sheet()!;
+    expect(open).toHaveAttribute("data-in-place", "true");
+    expect(within(open).getByTestId("story-markdown")).toHaveTextContent(
+      "/r/acme/widgets/stories/BUG-142.md",
+    );
+    expect(within(open).getByTestId("story-markdown")).toHaveAttribute("data-host-team", TEAM_KEY);
+    expect(screen.queryByText("Review is clean; merge card is next.")).toBeNull();
+    expect(composerBox()).not.toBeNull();
+    expect(useViewerStore.getState().storySheetOpen["ws-story"]).toBe(true);
+    fireEvent.click(storyPin());
+    expect(sheet()).toBeNull();
+    expect(useViewerStore.getState().storySheetOpen["ws-story"]).toBe(false);
+  });
+
+  it("an epic's pin opens its README", async () => {
+    await renderStory(640, 480, { story: story(EPIC_WS) });
+    fireEvent.click(storyPin());
+    expect(within(sheet()!).getByTestId("story-markdown")).toHaveTextContent(
+      "/r/acme/widgets/stories/bug/README.md",
+    );
+  });
+
+  it("on a tall pane the sheet still takes the thread's place, under the one-line pins", async () => {
+    await renderStory(300, 900);
+    fireEvent.click(storyPin());
+    expect(sheet()).toHaveAttribute("data-in-place", "true");
+    expect(screen.getByTestId("chat-overlay")).toHaveAttribute("data-pins", "line");
+  });
+
+  it("Esc closes the sheet and puts focus back on the story pin; Close does too", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    fireEvent.keyDown(sheet()!, { key: "Escape" });
+    expect(sheet()).toBeNull();
+    expect(storyPin()).toHaveFocus();
+    fireEvent.click(storyPin());
+    fireEvent.click(within(sheet()!).getByRole("button", { name: /Close the story/ }));
+    expect(sheet()).toBeNull();
+  });
+
+  it("Esc from an empty composer closes the sheet; with a draft it keeps it", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    const box = composerBox();
+    fireEvent.change(box, { target: { value: "half" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(sheet()).not.toBeNull();
+    fireEvent.change(box, { target: { value: "" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    expect(sheet()).toBeNull();
+  });
+
+  it("one sheet at a time: an agent pin closes the story sheet, and the story pin closes the agent pin's", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    fireEvent.click(await screen.findByTestId("chat-overlay-pin-3"));
+    expect(sheet()).toBeNull();
+    expect(screen.getByRole("region", { name: "QA" })).toBeInTheDocument();
+    expect(useViewerStore.getState().storySheetOpen["ws-story"]).toBe(false);
+    fireEvent.click(storyPin());
+    expect(sheet()).not.toBeNull();
+    expect(screen.queryByRole("region", { name: "QA" })).toBeNull();
+  });
+
+  it("two chats in one workspace share the sheet: open in one opens both; an agent pin in either closes both", async () => {
+    render(
+      <>
+        <div data-testid="a">{overlay(640, 480, { tabId: "tab-a" })}</div>
+        <div data-testid="b">{overlay(640, 480, { tabId: "tab-b" })}</div>
+      </>,
+    );
+    await waitFor(() =>
+      expect(screen.getAllByText("Review is clean; merge card is next.")).toHaveLength(2),
+    );
+    const a = within(screen.getByTestId("a"));
+    const b = within(screen.getByTestId("b"));
+    fireEvent.click(a.getByTestId("chat-overlay-story-pin"));
+    expect(b.getByTestId("chat-overlay-story-sheet")).toBeInTheDocument();
+    fireEvent.click(await b.findByTestId("chat-overlay-pin-3"));
+    expect(a.queryByTestId("chat-overlay-story-sheet")).toBeNull();
+    expect(b.queryByTestId("chat-overlay-story-sheet")).toBeNull();
+    // The agent pin's own sheet stays where it was opened.
+    fireEvent.click(await a.findByTestId("chat-overlay-pin-1"));
+    fireEvent.click(b.getByTestId("chat-overlay-story-pin"));
+    expect(a.queryByRole("region", { name: "Tests" })).toBeNull();
+    expect(a.getByTestId("chat-overlay-story-sheet")).toBeInTheDocument();
+  });
+
+  it("the open state is per workspace: another workspace's chat stays closed", async () => {
+    act(() => useViewerStore.getState().toggleStorySheet("ws-other", true));
+    await renderStory(640, 480);
+    expect(sheet()).toBeNull();
+  });
+
+  it("a file change refreshes the sheet, marks what changed, and its head says when and why", async () => {
+    await renderStory(640, 480);
+    fireEvent.click(storyPin());
+    const head = screen.getByTestId("chat-overlay-story-sheet-head");
+    expect(head).toHaveTextContent("BUG-142");
+    expect(head).toHaveTextContent("BUG-142.md");
+    act(() =>
+      useFileRefreshStore.setState({
+        contentRefreshKeys: { [REPO]: 1 },
+        lastChangedContextFile: { [REPO]: new Set(["/r/acme/widgets/stories/BUG-142.md"]) },
+      }),
+    );
+    const viewer = screen.getByTestId("story-markdown");
+    expect(viewer).toHaveAttribute("data-refresh", "1");
+    expect(viewer).toHaveAttribute("data-changed", "/r/acme/widgets/stories/BUG-142.md");
+    expect(head).toHaveTextContent(/refreshed \d{2}:\d{2}/);
+    expect(head).toHaveTextContent("highlighted: changed since you last opened it");
+  });
+
+  it("hidden on the CLI side, an open sheet neither renders the doc nor takes the keyboard", async () => {
+    act(() => useViewerStore.getState().toggleStorySheet("ws-story", true));
+    render(
+      <div>
+        <textarea data-testid="cli" />
+        {overlay(640, 480, { visible: false })}
+      </div>,
+    );
+    const cli = screen.getByTestId("cli");
+    cli.focus();
+    await screen.findByText("Review is clean; merge card is next.");
+    expect(screen.queryByTestId("story-markdown")).toBeNull();
+    expect(cli).toHaveFocus();
   });
 });
