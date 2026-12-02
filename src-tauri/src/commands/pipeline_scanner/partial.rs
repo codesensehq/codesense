@@ -32,9 +32,9 @@ pub(super) const REINDEX_WINDOW: Duration = Duration::from_secs(10);
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanProgress {
-    /// The files listed so far.
+    /// The files listed so far, with the inherited rows the overlay merged.
     pub files_seen: usize,
-    /// Listed files not read yet.
+    /// Listed files not read yet, inherited rows included.
     pub files_pending: usize,
     /// Dirs found but not listed yet.
     pub dirs_pending: usize,
@@ -117,6 +117,15 @@ impl Cadence {
     }
 }
 
+/// The clock partials run on: when one is due, and what it cost.
+pub(super) fn partial_now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = super::scan_cache::seams::partial_clock() {
+        return now;
+    }
+    Instant::now()
+}
+
 /// The time between partials after one that took `cost` to build and send.
 pub(super) fn partial_interval(cost: Duration) -> Duration {
     (cost * 8).clamp(
@@ -160,7 +169,8 @@ impl Partials {
             self.closed = true;
             return;
         }
-        self.cadence.note_sent(now, now.elapsed());
+        self.cadence
+            .note_sent(now, Instant::saturating_duration_since(&partial_now(), now));
         self.last_key = Some(key);
         self.sent += 1;
         self.first_at.get_or_insert(now - self.cadence.start);

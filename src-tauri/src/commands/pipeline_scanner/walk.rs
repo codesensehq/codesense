@@ -315,9 +315,10 @@ pub(super) enum Resolved<'c> {
 }
 
 /// Resolve every listed dir's main doc and stories in the listing's order
-/// (breadth first), until done or the deadline passes. The files resolved are
-/// then a prefix of `listing.files`, so a tree built part way shows the
-/// shallowest files first.
+/// (breadth first), until done or the scan's budget cuts it (`cut_here`, which
+/// also sends a streaming scan's partials). The files resolved are then a
+/// prefix of `listing.files`, so a tree built part way shows the shallowest
+/// files first.
 pub(super) fn resolve<'c>(
     listing: &DirListing,
     headings: &[String],
@@ -335,7 +336,8 @@ pub(super) fn resolve<'c>(
     slots
 }
 
-/// Resolve one dir's main doc and stories. `false` when the deadline passed.
+/// Resolve one dir's main doc and stories. `false` when the budget cut the
+/// scan here.
 fn resolve_dir<'c>(
     listing: &DirListing,
     dir: &ListedDir,

@@ -67,6 +67,18 @@ pub(super) fn pending_rows(tree: &DerivedPipelineTree) -> usize {
     pending
 }
 
+/// The inherited rows `tree` shows, at every depth.
+pub(super) fn inherited_rows(tree: &DerivedPipelineTree) -> usize {
+    let mut rows = 0;
+    for doc in &tree.docs {
+        rows += usize::from(matches!(doc.source_team, Some(_)));
+    }
+    for dir in &tree.sub_epics {
+        rows += inherited_rows(dir);
+    }
+    rows
+}
+
 /// The build phase's timer: none when the build isn't timed.
 fn timer(timed: Option<&ScanStats>) -> Option<Instant> {
     timed?.timer()
@@ -200,15 +212,16 @@ fn build_dir(
     // Only run ordering validation when the JSON has a `version` field: a
     // config-only `pipeline.json` (e.g. `{}`) gives no order_error badge. Read
     // errors and unparseable JSON still surface as order_error.
-    // A dir with files not read yet waits for them: its stories aren't all
-    // known, so the order would name missing ones.
+    // A dir with files not read yet waits for them before it checks the
+    // order: its stories aren't all known, so the order would name missing
+    // ones. A read or parse error is already known, so it shows.
     let (order, order_error) = match &dir.pipeline_json {
         None => (None, None),
-        Some(_) if files_pending => (None, None),
         Some(Err(read_err)) => (None, Some(read_err.clone())),
         Some(Ok(content)) => match serde_json::from_str::<serde_json::Value>(content) {
             Err(e) => (None, Some(format!("Invalid JSON: {}", e))),
             Ok(ref val) if val.get("version").is_none() => (None, None),
+            Ok(_) if files_pending => (None, None),
             Ok(_) => match parse_pipeline_json(content, &stories, &sub_epics) {
                 Ok(spec) => (Some(spec), None),
                 Err(msg) => (None, Some(msg)),

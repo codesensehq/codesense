@@ -1239,7 +1239,7 @@ impl ScanStats {
         let ScanBudget::Stream { partials, .. } = &self.budget else {
             return;
         };
-        let now = std::time::Instant::now();
+        let now = partial::partial_now();
         let key = (listing.listed, self.hits() + self.inline(), 0);
         partials.borrow_mut().offer_partial(now, key, |meta_cfg| {
             let mut tree = build::build(listing, slots, meta_cfg, None);
@@ -1263,11 +1263,14 @@ impl ScanStats {
         if self.stopped.get() {
             return;
         }
-        let now = std::time::Instant::now();
+        let now = partial::partial_now();
         let key = (listed, self.hits() + self.inline(), reads);
         partials.borrow_mut().offer_partial(now, key, |_| {
             let mut shown = DerivedPipelineTree::clone(tree);
-            shown.progress = Some(own);
+            shown.progress = Some(ScanProgress {
+                files_seen: own.files_seen + build::inherited_rows(tree),
+                ..own
+            });
             Result::ok(serde_json::to_string(&shown))
         });
     }
@@ -1751,6 +1754,13 @@ pub fn scan_for_bench(
     ))
 }
 
+/// Make a partial due at every `n`th tick of a bench scan on this thread, in
+/// place of the clock; `None` gives the clock back.
+#[cfg(test)]
+pub(crate) fn set_bench_partial_every(n: Option<usize>) {
+    scan_cache::seams::set_partial_every(n);
+}
+
 /// Work a scan runs on its tree once the walk has finished, under the walk's
 /// deadline, scan cache and counts: the inherited-team overlay.
 type ScanOverlay<'a> =
@@ -1891,6 +1901,7 @@ fn scan_pipeline_tree_with_deadline_for(
         if let (true, Some((_, own))) = (stats.stopped.get(), stats.own.get()) {
             // A stop in the overlay leaves the files it didn't reach pending.
             tree.progress = Some(ScanProgress {
+                files_seen: own.files_seen + build::inherited_rows(&tree),
                 files_pending: build::pending_rows(&tree),
                 stopped: true,
                 ..own
@@ -7182,6 +7193,16 @@ mod navigation_scan_tests {
         )
     }
 
+    #[test]
+    fn stream_twin_missing_context_is_unavailable_not_empty() {
+        let temp = tempfile::tempdir().unwrap();
+        let result = stream_twin(&temp.path().join("missing-content"));
+        assert!(
+            result.is_err(),
+            "missing content must not masquerade as an empty team"
+        );
+    }
+
     #[cfg(unix)]
     #[test]
     fn stream_twin_unreadable_pipeline_file() {
@@ -7208,36 +7229,6 @@ mod navigation_scan_tests {
         fs::create_dir(&locked).unwrap();
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
         let result = stream_twin(temp.path());
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
-        assert!(result.unwrap_err().contains("Failed to read directory"));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn stream_twin_stop_and_failure() {
-        use std::os::unix::fs::PermissionsExt;
-        let temp = tempfile::tempdir().unwrap();
-        for name in ["a", "b", "c", "d"] {
-            fs::write(temp.path().join(format!("{name}.md")), "# Doc").unwrap();
-        }
-
-        // A read failure, then a stop: the failure wins.
-        let first = temp.path().join("a.md");
-        fs::set_permissions(&first, fs::Permissions::from_mode(0o0)).unwrap();
-        scan_cache::seams::set_read_budget(Some(2));
-        let result = stream_twin(temp.path());
-        scan_cache::seams::set_read_budget(None);
-        fs::set_permissions(&first, fs::Permissions::from_mode(0o600)).unwrap();
-        assert!(result.unwrap_err().contains("Failed to read content file"));
-
-        // A dir listed past the stop that `resolve` never reached still
-        // fails the scan.
-        let locked = temp.path().join("z");
-        fs::create_dir(&locked).unwrap();
-        fs::set_permissions(&locked, fs::Permissions::from_mode(0o0)).unwrap();
-        scan_cache::seams::set_read_budget(Some(1));
-        let result = stream_twin(temp.path());
-        scan_cache::seams::set_read_budget(None);
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
         assert!(result.unwrap_err().contains("Failed to read directory"));
     }

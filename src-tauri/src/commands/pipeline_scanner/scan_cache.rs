@@ -259,12 +259,12 @@ pub(super) mod last_counts {
 
 /// Test-only seams: a deadline that fires after a number of reads or listed
 /// dirs, a hook between a read and its re-stat, a partial-tree clock that
-/// counts ticks, and the counts of the last scan.
+/// counts ticks or steps, and the counts of the last scan.
 #[cfg(test)]
 pub(super) mod seams {
     use std::cell::{Cell, RefCell};
     use std::path::Path;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     pub(in crate::commands::pipeline_scanner) use super::last_counts::Counts;
 
@@ -278,6 +278,31 @@ pub(super) mod seams {
         /// Every how many ticks a partial is due, and the ticks since it was set.
         static PARTIAL_EVERY: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
         static REINDEX_WINDOW: Cell<Option<Duration>> = const { Cell::new(None) };
+        /// The partial clock's start, its step, and the readings taken.
+        static PARTIAL_CLOCK: Cell<Option<(Instant, Duration, u32)>> = const { Cell::new(None) };
+    }
+
+    /// Step the clock partials run on by `step` at every reading, from now;
+    /// `None` gives the real clock back.
+    pub(in crate::commands::pipeline_scanner) fn set_partial_clock_step(step: Option<Duration>) {
+        PARTIAL_CLOCK.with(|clock| clock.set(step.map(|step| (Instant::now(), step, 0))));
+    }
+
+    /// The partial clock's next reading, one step on, when it is stepped.
+    pub(in crate::commands::pipeline_scanner) fn partial_clock() -> Option<Instant> {
+        PARTIAL_CLOCK.with(|clock| {
+            let (start, step, readings) = clock.get()?;
+            clock.set(Some((start, step, readings + 1)));
+            Some(start + step * (readings + 1))
+        })
+    }
+
+    /// How far the stepped partial clock has gone, without stepping it.
+    pub(in crate::commands::pipeline_scanner) fn partial_clock_elapsed() -> Option<Duration> {
+        PARTIAL_CLOCK.with(|clock| {
+            let (_, step, readings) = clock.get()?;
+            Some(step * readings)
+        })
     }
 
     /// Give a scan's index refresh `window` from when it starts, in place of
