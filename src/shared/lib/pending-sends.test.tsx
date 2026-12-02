@@ -188,20 +188,19 @@ describe("pending sends", () => {
       shown = beginSend(scope, "shown", noop);
     });
     const seen = seenOf([{ id: 1, clientId: shown.clientId }]);
-    let rows: readonly PendingSend[] = [];
     let began = false;
     function Probe() {
-      rows = usePendingSends(scope, seen);
+      const rows = usePendingSends(scope, seen);
       // A layout effect runs after the render and before the hook's own effect.
       useLayoutEffect(() => {
         if (began) return;
         began = true;
         beginSend(scope, "late", noop);
       });
-      return null;
+      return <output>{rows.map((p) => p.text).join(",")}</output>;
     }
-    render(<Probe />);
+    const { container } = render(<Probe />);
     // The stale snapshot (the shown send alone) must not overwrite the late one.
-    expect(rows.map((p) => p.text)).toEqual(["late"]);
+    expect(container.querySelector("output")?.textContent).toBe("late");
   });
 });
