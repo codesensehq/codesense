@@ -36,9 +36,9 @@ for (const slotId of ["right-pane", "dock"] as const) {
         });
       });
     });
-    test("a page that throws on load falls back at once to the built-in with its view state", async ({
-      mountPane,
-    }) => {
+    test(`a page that throws on load falls back at once ${
+      dock ? "to the strip alone" : "to the built-in with its view state"
+    }`, async ({ mountPane }) => {
       const { page } = await mountPane(
         dock ? AGENT_LIST_PANE : fixture("throws"),
         {

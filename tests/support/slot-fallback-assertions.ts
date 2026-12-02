@@ -23,13 +23,16 @@ export async function expectStandardFallback(
     timeout?: number;
   },
 ) {
+  if (expected.builtIn === null && expected.selection !== undefined)
+    throw new Error("a selection needs a built-in body; pass a builtIn or drop the selection");
   const strip = page.getByTestId("slot-fallback-strip");
   await expect(strip).toBeVisible({ timeout: expected.timeout ?? 32_000 });
   if (expected.builtIn === null) {
-    if (expected.selection !== undefined)
-      throw new Error("a selection needs a built-in body; pass a builtIn or drop the selection");
     await expect(strip).toContainText(`${expected.name} pane didn't load.`);
     await expect(strip).not.toContainText("showing the built-in");
+    // The strip stands alone: Reload is in it and no built-in body renders beneath.
+    await expect(strip.getByRole("button", { name: "Reload", exact: true })).toBeVisible();
+    await expect(page.getByTestId("native-selection")).toHaveCount(0);
   } else {
     await expect(strip).toContainText(
       `${expected.name} pane didn't load — showing the built-in ${expected.builtIn ?? "Inbox"}.`,

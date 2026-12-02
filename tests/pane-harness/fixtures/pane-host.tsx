@@ -44,7 +44,7 @@ function NativeSelection() {
   const slot = useNativeSlot();
   return (
     <output data-testid="native-selection">
-      {String(slot?.state.selected ?? slot?.state.conversation ?? slot?.intent?.conversation ?? "")}
+      {String(slot?.state.conversation ?? slot?.intent?.conversation ?? "")}
     </output>
   );
 }
