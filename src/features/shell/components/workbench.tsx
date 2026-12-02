@@ -197,7 +197,7 @@ export function Workbench() {
   // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
   // bar keeps its parent.
   useMainRowWidth(mainRowRef, edgeShown === true, useBarNavPx(shownTeam, isConsole));
-  const bodyLayerRef = useCallback((el: HTMLDivElement | null) => {
+  const bodyLayerRef = useCallback((el: HTMLElement | null) => {
     useRightBarDock.setState({ layer: el });
   }, []);
   // The one terminal section, registered so surfaces laid out against the split (the full-screen
@@ -386,24 +386,39 @@ export function Workbench() {
                 {cliTeam && <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />}
                 <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
               </div>
+            </ErrorBoundary>
 
-              {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves
+            {edgeShown && (
+              // Every tile body, drawn over the main row (this column is not positioned). A
+              // labelled region read after the tile host, wherever it mounts, and before the tray.
+              // Bodies take pointer input as they did inside the tile host: only a shown tile-ref
+              // body, never a hidden one.
+              <section
+                ref={bodyLayerRef}
+                aria-label="Tiles"
+                data-tile-body-layer=""
+                className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
+              />
+            )}
+
+            {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves
               the screen (under the CLI when it shows, under the viewer when it is collapsed). In
               full screen it portals its top part into the title bar. A direct child of this
-              column: the split divider measures the column above it. */}
+              column: the split divider measures the column above it. Its own boundary, retried
+              with the CLI's, so the body layer above sits outside both. */}
+            <ErrorBoundary
+              key={`cli-tray:${cliResetNonce}`}
+              scope="global-cli-tray"
+              fallback={
+                <TeamCrashFallback
+                  teamKey="global-cli"
+                  onRetry={() => setCliResetNonce((n) => n + 1)}
+                />
+              }
+            >
               {cliTeam && <SharedWorkspaceTray teamKey={cliTeam} />}
             </ErrorBoundary>
           </div>
-
-          {edgeShown && (
-            // Bodies take pointer input as they did inside the tile host: only a shown tile-ref
-            // body, never a hidden one.
-            <div
-              ref={bodyLayerRef}
-              data-tile-body-layer=""
-              className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
-            />
-          )}
 
           <div
             ref={setTeamRecoveryHost}

@@ -194,6 +194,17 @@ test("two tiles in the window pass axe, and the page's landmarks are well formed
     .withTags(["wcag2a", "wcag2aa"])
     .analyze();
   expect(listed(tiles.violations)).toEqual([]);
+  // Every tile body is in a landmark: the body layer is its own region, so none is left outside.
+  const regions = await new AxeBuilder({ page })
+    .include("[data-tile-host-mount]")
+    .include("[data-tile-body-layer]")
+    .withRules(["region"])
+    .analyze();
+  expect(listed(regions.violations)).toEqual([]);
+  await expect(page.getByRole("region", { name: "Tiles" })).toHaveAttribute(
+    "data-tile-body-layer",
+    "",
+  );
   // Over the whole window: one main, top-level banner and main, and each navigation named apart.
   const landmarks = await new AxeBuilder({ page })
     .withRules([
