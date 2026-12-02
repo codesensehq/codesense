@@ -525,7 +525,7 @@ fn start_move_into(
     to: &str,
     origin: Origin,
     tiles_on: bool,
-    mut ended: Option<&mut Option<tokio::sync::oneshot::Receiver<MoveEnd>>>,
+    ended: Option<&mut Option<tokio::sync::oneshot::Receiver<MoveEnd>>>,
 ) -> MoveStart {
     let mut locked = registry.locked();
     if Locked::frozen(&locked).is_some() {
@@ -619,7 +619,7 @@ fn start_move_into(
             .push((HAND_OFF_MS, MoveTimer::HandOff(m.id.clone())));
         m
     };
-    if let Some(slot) = ended.as_deref_mut() {
+    if let Some(slot) = ended {
         *slot = Some(MoveBook::wait(Locked::book(&mut locked), &started.id));
     }
     drop(locked);
@@ -2782,7 +2782,7 @@ mod bring {
     async fn a_dirty_ack_refuses_the_bring_and_the_source_hears_no_abort() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let (agent, f) = (tile(AGENT), facts());
         satellite(&rec, "sat-1", &[tile(AGENT)]);
         rec.clear();
         let (end, ()) = tokio::join!(
@@ -2807,7 +2807,7 @@ mod bring {
     async fn a_silent_source_refuses_the_bring_no_ack() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let (agent, f) = (tile(AGENT), facts());
         satellite(&rec, "sat-1", &[tile(AGENT)]);
         rec.clear();
         let (end, ()) = tokio::join!(
@@ -2831,10 +2831,10 @@ mod bring {
     async fn a_bring_from_a_satellite_moves_the_body_its_owner_shows() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let f = facts();
         // A frame tile: a terminal tile is refused into a satellite.
         let board = tile(BOARD);
-        satellite(&rec, "sat-1", &[board.clone()]);
+        satellite(&rec, "sat-1", std::slice::from_ref(&board));
         satellite(&rec, "sat-2", &[]);
         rec.clear();
         let (end, ()) = tokio::join!(
@@ -2852,7 +2852,7 @@ mod bring {
     async fn a_bring_during_a_move_in_flight_is_refused_moving() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let (agent, f) = (tile(AGENT), facts());
         satellite(&rec, "sat-1", &[tile(AGENT)]);
         satellite(&rec, "sat-2", &[]);
         started(start_move(
@@ -2879,7 +2879,7 @@ mod bring {
     async fn a_bring_already_here_answers_at_once() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let f = facts();
         let end = bring_item(&rec, &reg, MAIN_LABEL, &tile("tab-9"), &f, true).await;
         assert_eq!(end, BringEnd::AlreadyHere);
     }
@@ -2888,7 +2888,7 @@ mod bring {
     async fn a_bring_of_a_tab_held_tile_moves_the_key_and_names_the_tile_on_its_return() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let (doc, f) = (tile(DOC), facts());
         satellite(&rec, "sat-1", &[tab("a.md")]);
         rec.clear();
         let (end, ()) = tokio::join!(
@@ -2912,7 +2912,6 @@ mod bring {
     fn a_push_returned_to_main_names_no_tile() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
         satellite(&rec, "sat-1", &[tab("a.md")]);
         rec.clear();
         let (id, _) = started(start_move(
@@ -2934,7 +2933,6 @@ mod bring {
     fn the_body_owner_is_main_for_a_tile_no_satellite_holds() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
         satellite(&rec, "sat-1", &[tab("a.md")]);
         assert_eq!(body_owner_label(&reg, &tile("tab-9"), &facts()), MAIN_LABEL);
         assert_eq!(body_owner_label(&reg, &tile(DOC), &facts()), "sat-1");
@@ -2944,7 +2942,6 @@ mod bring {
     async fn the_up_front_check_waits_with_the_registry_s_lock_free() {
         let reg = WindowRegistry::new();
         let rec = Rec::new(&reg);
-        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
         let checks = CanMoveChecks::default();
         satellite(&rec, "sat-1", &[tile(AGENT)]);
         let items = vec![(tile(AGENT), facts())];
