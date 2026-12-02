@@ -745,9 +745,7 @@ fn read_row_meta(
     let mut header = Vec::new();
     #[cfg(any(test, feature = "bench-support"))]
     ROW_READS.set(ROW_READS.get() + 1);
-    std::fs::File::open(path)
-        .and_then(|f| f.take(65536).read_to_end(&mut header))
-        .ok()?;
+    Result::ok(std::fs::File::open(path).and_then(|f| f.take(65536).read_to_end(&mut header)))?;
     let text = String::from_utf8_lossy(&header);
     let fields = extract_meta(format, &text);
     let kind = if fields.document_type.as_deref() == Some("epic") {
