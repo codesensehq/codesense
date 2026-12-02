@@ -10,6 +10,7 @@
  */
 import { isMainWindow } from "@/shared/lib/current-window";
 import type { ShortcutAction } from "@/shared/lib/shortcuts/registry";
+import { runsHere } from "@/shared/lib/shortcuts/satellite-runners";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { logger } from "@/shared/lib/logger";
 import { resolveVirtualTabTitle } from "@/shared/lib/virtual-viewer-registry";
@@ -77,10 +78,7 @@ export const MOVE_ITEM_TO_NEW_WINDOW_ACTION: ShortcutAction = {
   // Windows come with tiles: with the flag off the palette offers no move.
   available: () => tileKeysOn() && focusedMoveItem() !== null,
   windowScope: "focused",
-  satellite: () => {
-    moveFocusedToNewWindow();
-    return "done";
-  },
+  satellite: runsHere(moveFocusedToNewWindow),
   run: moveFocusedToNewWindow,
 };
 
@@ -94,10 +92,7 @@ export const MOVE_ITEM_TO_MAIN_ACTION: ShortcutAction = {
   palette: "Windows",
   available: () => !isMainWindow() && focusedMoveItem() !== null,
   windowScope: "focused",
-  satellite: () => {
-    moveFocusedToMain();
-    return "done";
-  },
+  satellite: runsHere(moveFocusedToMain),
   run: moveFocusedToMain,
 };
 
@@ -117,9 +112,6 @@ export const CLOSE_ITEM_ACTION: ShortcutAction = {
   palette: "Windows",
   available: () => !isMainWindow() && focusedMoveItem() !== null,
   windowScope: "focused",
-  satellite: () => {
-    closeFocusedItem();
-    return "done";
-  },
+  satellite: runsHere(closeFocusedItem),
   run: closeFocusedItem,
 };

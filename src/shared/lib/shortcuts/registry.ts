@@ -100,6 +100,7 @@ import { openFocusedTileNewTab } from "@/features/viewer/lib/tile-new-tab-reques
 import { renameFocusedTileTab } from "@/features/viewer/lib/tile-tab-rename";
 import { samePath } from "@/shared/lib/path";
 import { capabilityOn, type CapabilityKey } from "@/shared/lib/capabilities";
+import { forwardFromTabOrEmpty, runsHere } from "./satellite-runners";
 import { SHOW_MAIN_ACTION } from "@/shared/windows/show-main-action";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
 import {
@@ -259,13 +260,6 @@ export interface SatelliteRunContext {
   label: string;
   /** What the satellite shows: `tab` (one tab), `empty`, or a kind a later story adds. */
   kind: string;
-}
-
-/** The runner of a key that needs `main`'s workspace: a `tab` or empty satellite shows none, so
- *  it forwards; any kind it does not name does nothing, so a kind added later never runs the key
- *  on `main`'s workspace until its story writes that branch. */
-function forwardFromTabOrEmpty({ kind }: SatelliteRunContext): "done" | "forward" {
-  return kind === "tab" || kind === "empty" ? "forward" : "done";
 }
 
 /** What the registry knows of a dashboard command beyond its `ShortcutAction` shape. */
@@ -1052,10 +1046,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: tileKeysOn,
     // The regions of the window it is pressed in.
     windowScope: "focused",
-    satellite: () => {
-      focusLandmark(1);
-      return "done";
-    },
+    satellite: runsHere(() => focusLandmark(1)),
     run: () => {
       focusLandmark(1);
     },
@@ -1069,10 +1060,7 @@ const shortcutActions: readonly ShortcutAction[] = [
     available: tileKeysOn,
     // The regions of the window it is pressed in.
     windowScope: "focused",
-    satellite: () => {
-      focusLandmark(-1);
-      return "done";
-    },
+    satellite: runsHere(() => focusLandmark(-1)),
     run: () => {
       focusLandmark(-1);
     },
