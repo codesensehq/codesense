@@ -63,4 +63,5 @@ export const EMOJI_COPY={
  noResults:query=>`No emoji for "${query}"`,noResultsHint:'Try a shorter word, or a feeling like "happy" or "done".',noResultsStatus:query=>`No emoji for ${query}`,
  resultCount:n=>n+(n===1?' result':' results'),
  move:'move',inserts:'inserts',clears:'clears',closes:'closes',clearsSearch:'clears the search',
+ shortcodes:query=>`Emoji matching :${query}`,shortcodesStatus:n=>`${n} emoji, up and down arrows to choose`,choose:'choose',or:'or',dismisses:'dismisses',
 };

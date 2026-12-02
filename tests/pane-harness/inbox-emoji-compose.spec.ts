@@ -6,7 +6,7 @@ import { expect, test } from "./harness";
 import { builder, INBOX_PANE } from "./inbox-message-view-fixtures";
 
 // The Inbox pane composer's emoji button: the kit's All emoji picker above the composer, a pick
-// going in at the caret, and Esc staying in the composer.
+// going in at the caret, and Esc staying in the composer; and its `:` shortcode list.
 const team = { org: "fixture", team: "dev" };
 const fixtures = () => ({
   width: 420,
@@ -122,6 +122,178 @@ test("Esc in the picker, or on its button while open, closes it back to the draf
   // The thread is still open.
   await expect(frame.locator("#composer")).toBeVisible();
 });
+
+test(": and two letters list matches above the composer; ↓ and Enter put one in, and nothing is sent", async ({
+  mountPane,
+}) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await expect(draft).toHaveAttribute("aria-autocomplete", "list");
+  await draft.click();
+  await draft.pressSequentially("Merged and green :part");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :part" });
+  await expect(list).toBeVisible();
+  const options = list.getByRole("option");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await expect(draft).toHaveAttribute(
+    "aria-activedescendant",
+    (await options.first().getAttribute("id"))!,
+  );
+  // Above the composer, at its left, inside the pane.
+  const box = await list.boundingBox();
+  const comp = await frame.locator("#composer").boundingBox();
+  expect(box!.y + box!.height).toBeLessThanOrEqual(comp!.y);
+  expect(box!.y).toBeGreaterThanOrEqual(0);
+  expect(box!.x).toBeLessThan(comp!.x + 24);
+  await pane.page.keyboard.press("ArrowDown");
+  await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+  await pane.page.keyboard.press("Enter");
+  await expect(list).toBeHidden();
+  await expect(draft).toHaveValue("Merged and green 🥳 ");
+  await expect(draft).toBeFocused();
+  await expect(frame.locator("#send")).toBeEnabled();
+  expect((await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb))).toHaveLength(0);
+});
+
+test("Esc closes the : list and goes no further; a time or a link never opens it", async ({
+  mountPane,
+}) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await frame.evaluate(() => {
+    const w = window as unknown as { heard: number };
+    w.heard = 0;
+    window.addEventListener("keydown", (e) => e.key === "Escape" && w.heard++);
+  });
+  await draft.click();
+  await draft.pressSequentially("at 12:30 see http://x");
+  await expect(frame.getByRole("listbox")).toHaveCount(0);
+  await draft.fill("");
+  await draft.pressSequentially("half :rocket");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :rocket" });
+  await expect(list).toBeVisible();
+  await pane.page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(draft).toBeFocused();
+  await expect(draft).toHaveValue("half :rocket");
+  expect(await frame.evaluate(() => (window as unknown as { heard: number }).heard)).toBe(0);
+  await expect(frame.locator("#composer")).toBeVisible();
+});
+
+test("↑ wraps to the last row and Tab puts it in, which Recent then offers; Esc then Enter sends the draft as typed", async ({
+  mountPane,
+}) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially("so :thumbs");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :thumbs" });
+  const options = list.getByRole("option");
+  await expect(options).toHaveCount(2);
+  await pane.page.keyboard.press("ArrowUp");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(draft).toHaveAttribute(
+    "aria-activedescendant",
+    (await options.last().getAttribute("id"))!,
+  );
+  await pane.page.keyboard.press("Tab");
+  await expect(list).toBeHidden();
+  await expect(draft).toHaveValue("so 👎 ");
+  await expect(draft).toBeFocused();
+  expect((await pane.verbs()).filter(({ verb }) => /AsHuman$/.test(verb))).toHaveLength(0);
+  // A shortcode pick counts toward Recent, as a picker pick does.
+  await frame.getByRole("button", { name: "Add emoji" }).click();
+  const picker = frame.getByRole("dialog", { name: "All emoji" });
+  await expect(
+    picker.locator('[role="rowgroup"][aria-label="Recent"] [role="gridcell"]').first(),
+  ).toHaveText("👎");
+  await pane.page.keyboard.press("Escape");
+  await expect(picker).toBeHidden();
+  await draft.pressSequentially(":rocket");
+  await expect(frame.getByRole("listbox", { name: "Emoji matching :rocket" })).toBeVisible();
+  await pane.page.keyboard.press("Escape");
+  await pane.page.keyboard.press("Enter");
+  await expect
+    .poll(async () =>
+      (await pane.verbs())
+        .filter(({ verb }) => /AsHuman$/.test(verb))
+        .map(({ args }) => JSON.stringify(args)),
+    )
+    .toEqual([expect.stringContaining("so 👎 :rocket")]);
+});
+
+test("a click on a row puts it in and keeps focus in the draft", async ({ mountPane }) => {
+  const pane = await mountPane(INBOX_PANE, fixtures());
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially(":party");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :party" });
+  await list.getByRole("option", { name: "partying face" }).click();
+  await expect(list).toBeHidden();
+  await expect(draft).toHaveValue("🥳 ");
+  await expect(draft).toBeFocused();
+});
+
+test("opening another conversation closes the list", async ({ mountPane }) => {
+  const base = fixtures();
+  const pane = await mountPane(INBOX_PANE, {
+    ...base,
+    inbox: [
+      ...base.inbox,
+      inboxFixtureRow(
+        2,
+        "Second thread",
+        { from: "reviewer", fromName: "Reviewer", contentType: "markdown", unread: false },
+        team,
+      ),
+    ],
+  });
+  const frame = pane.frame;
+  await frame.locator(".ib-row").first().click();
+  const draft = frame.locator("#draft");
+  await draft.click();
+  await draft.pressSequentially("half :party");
+  const list = frame.getByRole("listbox", { name: "Emoji matching :party" });
+  await expect(list).toBeVisible();
+  const other = (await frame.locator(".ib-row").count()) > 1;
+  expect(other).toBe(true);
+  // The host opens the other one, with focus still in the draft.
+  await pane.sendIntent({ messageId: 2, ...team });
+  await expect(draft).not.toHaveValue("half :party");
+  await expect(list).toBeHidden();
+  await expect(draft).not.toHaveAttribute("aria-activedescendant");
+});
+
+for (const scheme of ["light", "dark"] as const)
+  test(`the list's text holds 4.5:1 on its ground in ${scheme}`, async ({ mountPane }) => {
+    const pane = await mountPane(INBOX_PANE, { ...fixtures(), theme: { id: "codesense", scheme } });
+    const frame = pane.frame;
+    await frame.locator(".ib-row").first().click();
+    const draft = frame.locator("#draft");
+    await draft.click();
+    await draft.pressSequentially(":celebrat");
+    const list = frame.getByRole("listbox", { name: "Emoji matching :celebrat" });
+    await expect(list.getByRole("option")).toHaveCount(6);
+    const selected = list.locator('[aria-selected="true"]');
+    const foot = list.locator(".sc-foot");
+    for (const [name, text] of [
+      ["selected name", selected.locator(".sc-nm")],
+      ["selected keyword", selected.locator(".sc-kw")],
+      ["name", list.locator('[aria-selected="false"] .sc-nm').first()],
+      ["keyword", list.locator('[aria-selected="false"] .sc-kw').first()],
+      ["key line", foot],
+      ["key", foot.locator("kbd").first()],
+    ] as const)
+      expect(await contrast(text), name).toBeGreaterThanOrEqual(4.5);
+  });
 
 for (const scheme of ["light", "dark"] as const)
   test(`the emoji button and the picker's text reach 4.5:1, and its tab icons 3:1 (${scheme})`, async ({

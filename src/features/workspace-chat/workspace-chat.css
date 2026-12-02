@@ -501,6 +501,16 @@
   max-height: min(calc(100vh - 120px), calc(var(--cs-gif-room, 100vh) - 4px));
   pointer-events: auto;
 }
+/* The `:` shortcode list, in the same box: at the field's left edge, above the composer; a
+   narrow chat gets 24 px rows, 16 px glyphs and no key line. */
+.wc-emoji-anchor .cs-emoji.sc {
+  pointer-events: auto;
+}
+.wc-compose[data-narrow] {
+  --cs-sc-row: 24px;
+  --cs-sc-glyph: 16px;
+  --cs-sc-foot: none;
+}
 .wc .wc-emoji-btn {
   margin-left: 0;
 }
@@ -530,6 +540,13 @@
   max-height: none;
   border-radius: 0;
   container: cs-emoji-sheet / size;
+}
+/* The shortcode list stays a list there: just above the composer (--cs-gif-room is the chat's
+   height above it), from the field's left edge. */
+.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.sc {
+  --cs-sc-inset: 12px;
+  bottom: calc(100% - var(--cs-gif-room, 0px) + 4px);
+  width: min(320px, calc(100% - 24px));
 }
 
 /* ───────── Archive banner ───────── */

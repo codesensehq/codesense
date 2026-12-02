@@ -112,7 +112,12 @@
     inserts: "inserts",
     clears: "clears",
     closes: "closes",
-    clearsSearch: "clears the search"
+    clearsSearch: "clears the search",
+    shortcodes: (query) => `Emoji matching :${query}`,
+    shortcodesStatus: (n) => `${n} emoji, up and down arrows to choose`,
+    choose: "choose",
+    or: "or",
+    dismisses: "dismisses"
   };
 
   // src-tauri/src/http/routes/dashboard_kit/chat/presence.js
@@ -2784,6 +2789,46 @@
     }
     return tiers.flat();
   }
+  var toneMark = (tone) => tone ? String.fromCodePoint(127994 + tone) : "";
+  function withTone(emoji, tones, tone) {
+    if (!tones || !tone) return emoji;
+    if (Array.isArray(tones)) return tones[tone - 1] || emoji;
+    const [first, ...rest] = Array.from(emoji);
+    const tail = rest[0] === "️" ? rest.slice(1) : rest;
+    return first + toneMark(tone) + tail.join("");
+  }
+  var SHORTCODE = /(?:^|\s):(\p{L}\p{M}*\p{L}[\p{L}\p{M}\p{N}_-]*)$/u;
+  var SHORTCODE_CHAR = /[\p{L}\p{M}\p{N}_-]/u;
+  function shortcodeAt(value, caret) {
+    if (typeof value !== "string" || !Number.isInteger(caret) || caret < 0 || caret > value.length) return null;
+    if (SHORTCODE_CHAR.test(value.charAt(caret))) return null;
+    const m = SHORTCODE.exec(value.slice(0, caret));
+    return m ? { start: caret - m[1].length - 1, end: caret, query: m[1] } : null;
+  }
+  function markOf(name, word) {
+    for (const m of name.matchAll(/[\p{L}\p{M}\p{N}+]+/gu)) {
+      if (!fold(m[0]).startsWith(word)) continue;
+      let k = 1;
+      while (fold(m[0].slice(0, k)).length < word.length) k++;
+      return [m.index, m.index + k];
+    }
+    return null;
+  }
+  function shortcodeMatches(data, query, limit = 6) {
+    const words = fold(String(query).replace(/[_-]+/g, " ")).split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const found = searchEmoji(data, words.join(" "));
+    const named = found.filter((item) => words.every((w) => item.names.includes(w))).sort((a, b) => a.name.length - b.name.length);
+    return [...named, ...found.slice(named.length)].slice(0, limit).map((item) => {
+      const loose = words.find((w) => !item.names.some((n) => n.startsWith(w)));
+      return { item, keyword: loose ? item.tags.find((t) => t.startsWith(loose)) ?? null : null, mark: markOf(item.name, words[0]) };
+    });
+  }
+  function insertAt(value, start, end, text) {
+    const at = (n) => Math.max(0, Math.min(value.length, Number(n) || 0));
+    const [a, b] = [at(start), at(end)].sort((x, y) => x - y);
+    return { value: value.slice(0, a) + text + value.slice(b), caret: a + text.length };
+  }
   var PART = "(?![\\p{Emoji_Modifier}\\p{Regional_Indicator}])(?:\\p{Emoji_Presentation}|\\p{Extended_Pictographic}\\uFE0F|\\p{Emoji_Modifier_Base}(?=\\p{Emoji_Modifier}))\\p{Emoji_Modifier}?";
   var JOINED = "\\p{Extended_Pictographic}\\uFE0F?\\p{Emoji_Modifier}?";
   var ONE = `(?:\\p{Regional_Indicator}{2}|\\u{1F3F4}[\\u{E0061}-\\u{E007A}]+\\u{E007F}|[0-9#*]\\uFE0F?\\u20E3|${PART}(?:\\u200D${JOINED})*)`;
@@ -2816,14 +2861,6 @@
       svg.append(shape);
     }
     return svg;
-  }
-  var toneMark = (tone) => tone ? String.fromCodePoint(127994 + tone) : "";
-  function withTone(emoji, tones, tone) {
-    if (!tones || !tone) return emoji;
-    if (Array.isArray(tones)) return tones[tone - 1] || emoji;
-    const [first, ...rest] = Array.from(emoji);
-    const tail = rest[0] === "️" ? rest.slice(1) : rest;
-    return first + toneMark(tone) + tail.join("");
   }
   var CELL_PX = 36;
   var MAX_COLS = 16;
@@ -3277,9 +3314,185 @@
     };
   }
 
+  // src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js
+  var shortcodeIds = 0;
+  var OPENING = /(?:^|\s):\p{L}?$/u;
+  function mountEmojiShortcodes(box, { load, onInsert = () => {
+  }, tone: toneOf = () => 0, host, styles = true } = {}) {
+    const doc = box.ownerDocument || document;
+    if (styles) linkChatStyles(doc);
+    const n = ++shortcodeIds, listId = `cs-shortcodes-${n}`;
+    const kbd = (text) => h("kbd", { text });
+    const root = h("div", { id: listId, class: "cs-emoji sc", role: "listbox", hidden: true });
+    const rows = h("div", { class: "sc-rows" });
+    const foot = h(
+      "div",
+      { class: "sc-foot", "aria-hidden": "true" },
+      h("span", {}, kbd("↑"), kbd("↓"), " " + EMOJI_COPY.choose),
+      h("span", {}, kbd("↵"), " " + EMOJI_COPY.or + " ", kbd("Tab"), " " + EMOJI_COPY.inserts),
+      h("span", {}, kbd("Esc"), " " + EMOJI_COPY.dismisses)
+    );
+    const status = h("span", { class: "cs-emoji sc-live", role: "status" });
+    root.append(rows, foot);
+    (host ?? box.parentElement).append(root, status);
+    box.setAttribute("aria-autocomplete", "list");
+    let data = null, loading = false, failedAt = null, at = null, matches = [], active = 0, dismissed = -1, composing = false, destroyed = false;
+    const tone = () => {
+      const t = Number(toneOf());
+      return Number.isInteger(t) && t >= 0 && t <= 5 ? t : 0;
+    };
+    const glyphOf = (item) => withTone(item.e, item.toneable, tone());
+    function read(start) {
+      if (data || loading || destroyed || start === failedAt) return;
+      loading = true;
+      loadEmoji(load).then((d) => {
+        data = d;
+        loading = false;
+        if (!destroyed && doc.activeElement === box) update();
+      }, () => {
+        loading = false;
+        failedAt = start;
+      });
+    }
+    function close() {
+      if (!at) return;
+      at = null;
+      matches = [];
+      root.hidden = true;
+      rows.replaceChildren();
+      status.textContent = "";
+      box.removeAttribute("aria-controls");
+      box.removeAttribute("aria-activedescendant");
+    }
+    function select(next) {
+      active = (next + matches.length) % matches.length;
+      [...rows.children].forEach((row2, i) => row2.setAttribute("aria-selected", String(i === active)));
+      const row = rows.children[active];
+      box.setAttribute("aria-activedescendant", row.id);
+      row.scrollIntoView?.({ block: "nearest" });
+    }
+    function draw(found, query) {
+      at = found;
+      active = 0;
+      root.setAttribute("aria-label", EMOJI_COPY.shortcodes(query));
+      rows.replaceChildren(...matches.map(({ item, keyword, mark }, i) => {
+        const name = mark ? [item.name.slice(0, mark[0]), h("b", { text: item.name.slice(mark[0], mark[1]) }), item.name.slice(mark[1])] : [item.name];
+        return h(
+          "div",
+          {
+            id: `${listId}-${i}`,
+            class: "sc-row",
+            role: "option",
+            "aria-label": keyword ? `${item.name}, ${keyword}` : item.name,
+            "aria-selected": "false",
+            onpointerdown: (e) => e.preventDefault(),
+            onmousedown: (e) => e.preventDefault(),
+            onclick: () => insert(i)
+          },
+          h("span", { class: "sc-em", "aria-hidden": "true", text: glyphOf(item) }),
+          h("span", { class: "sc-nm" }, ...name),
+          keyword && h("span", { class: "sc-kw", text: keyword })
+        );
+      }));
+      const announce = EMOJI_COPY.shortcodesStatus(matches.length);
+      if (status.textContent !== announce) status.textContent = announce;
+      root.hidden = false;
+      box.setAttribute("aria-controls", listId);
+      select(0);
+    }
+    function update() {
+      const found = box.readOnly || composing || box.selectionStart !== box.selectionEnd ? null : shortcodeAt(box.value, box.selectionStart);
+      if (!found) {
+        dismissed = -1;
+        close();
+        const before = box.value.slice(0, box.selectionStart);
+        if (!data && !box.readOnly && !composing && box.selectionStart === box.selectionEnd && OPENING.test(before)) read(before.lastIndexOf(":"));
+        return;
+      }
+      if (found.start === dismissed) {
+        close();
+        return;
+      }
+      if (at && found.start === at.start && found.end === at.end && found.query === at.query) return;
+      if (!data) {
+        close();
+        read(found.start);
+        return;
+      }
+      matches = shortcodeMatches(data, found.query);
+      if (!matches.length) {
+        close();
+        return;
+      }
+      draw(found, found.query);
+    }
+    function current() {
+      const found = at && shortcodeAt(box.value, box.selectionStart);
+      if (found && found.start === at.start) return found;
+      close();
+      return null;
+    }
+    function insert(i) {
+      const match = matches[i], found = current();
+      if (!found || !match) return;
+      const glyph = glyphOf(match.item), { start, end } = found;
+      const { value, caret } = insertAt(box.value, start, end, end < box.value.length ? glyph : glyph + " ");
+      close();
+      box.value = value;
+      box.setSelectionRange(caret, caret);
+      box.focus();
+      onInsert(value, { e: match.item.e, name: match.item.name, toneable: match.item.toneable });
+    }
+    const stop = (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    function keys(e) {
+      if (!at || imeKey(e)) return;
+      if (e.metaKey || e.ctrlKey || e.altKey || !current()) {
+        close();
+        return;
+      }
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        stop(e);
+        select(active + (e.key === "ArrowDown" ? 1 : -1));
+      } else if ((e.key === "Enter" || e.key === "Tab") && !e.shiftKey) {
+        stop(e);
+        insert(active);
+      } else if (e.key === "Escape") {
+        stop(e);
+        dismissed = at.start;
+        close();
+      }
+    }
+    const compositionStart = () => {
+      composing = true;
+      close();
+    };
+    const compositionEnd = () => {
+      composing = false;
+      update();
+    };
+    const listeners = [["input", update], ["keydown", keys, true], ["keyup", update], ["click", update], ["blur", close], ["compositionstart", compositionStart], ["compositionend", compositionEnd]];
+    for (const [type, fn, capture] of listeners) box.addEventListener(type, fn, !!capture);
+    return {
+      root,
+      isOpen: () => !!at,
+      close,
+      destroy() {
+        close();
+        destroyed = true;
+        for (const [type, fn, capture] of listeners) box.removeEventListener(type, fn, !!capture);
+        box.removeAttribute("aria-autocomplete");
+        root.remove();
+        status.remove();
+      }
+    };
+  }
+
   // src-tauri/src/http/routes/dashboard_kit/chat/index.js
   var cs = window.codesense;
   if (cs && cs.kit && !cs.kit.chat) {
-    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker };
+    cs.kit.chat = { mount, createSendState, targetOf, pinToBottom, core: { cardAnswer, createMarkLatch, deliveryMark, isBusy, parseCard, parseNext, CONSENT_CLASSES, formatCardLine, parseCardLine, PIN_CAP, pinCapLabel, pinCapNote, pinFirstSentence, pinFirstWords, pinLiveText, pinTitleOf, pinWho, pinReplaceLabel, pinChooserHeading, pinPinnedAtLine, pinReplacedText, pinNewRowText, pinListChangeText, pinPinnedMeanwhileText, PIN_REPLACE_FAILED, PIN_ROOM_NOW, PIN_UNDO_FULL, PIN_UNDO_GONE, permissionPeek }, thread: { mergeThread, newestFrom, rowsOf, sideOf }, gifPicker: mountGifPicker, gifStage: mountGifStage, emojiPicker: mountEmojiPicker, emojiShortcodes: mountEmojiShortcodes };
   }
 })();

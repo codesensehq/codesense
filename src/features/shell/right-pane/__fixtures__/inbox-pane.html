@@ -1306,6 +1306,11 @@
         max-width: calc(100% - 2 * var(--cs-space-3));
         max-height: calc(100vh - 120px);
       }
+      /* Its `:` shortcode list (kit.chat.emojiShortcodes): there too, at the box's left edge. */
+      .ib .ib-comp > .cs-emoji.sc {
+        --cs-sc-inset: var(--cs-space-3);
+        max-width: calc(100% - 2 * var(--cs-space-3));
+      }
       .ib-wait {
         font-size: var(--cs-text-xs);
         font-weight: 600;
@@ -2539,8 +2544,9 @@
           // The GIF popover (null without the kit chat bundle) and the staged GIF's handle.
           gifPicker = null,
           gifStaged = null,
-          // The composer's emoji picker (null without the kit chat bundle).
+          // The composer's emoji picker and `:` shortcode list (null without the kit chat bundle).
           draftEmoji = null,
+          draftShortcodes = null,
           drafts = {},
           hiddenSent = [],
           sentArchivedThrough = {};
@@ -4966,6 +4972,7 @@
           if (key !== selected) unstageGif();
           gifPicker?.close();
           draftEmoji?.close("quiet");
+          draftShortcodes?.close();
           clearTimeout(tintTimer);
           clearTimeout(clearTintTimer);
           targetId = options.messageId ?? null;
@@ -6364,8 +6371,9 @@
           gifPicker?.toggle();
         };
         // Emoji: kit.chat.emojiPicker above the composer, with the reactions' data, Recent and skin
-        // tone. A pick goes in at the caret (over a selection); a pick, Esc or the button's own
-        // close goes back to the message, and an outside click leaves focus where it went.
+        // tone. A pick goes in at the caret (over a selection) and counts toward Recent, as the
+        // app's composers' do; a pick, Esc or the button's own close goes back to the message, and
+        // an outside click leaves focus where it went.
         draftEmoji = cs.kit?.chat?.emojiPicker
           ? cs.kit.chat.emojiPicker($("composer"), {
               load: loadEmojiData,
@@ -6383,9 +6391,25 @@
                 reason === "outside" ||
                 reason === "quiet" ||
                 $("draft").focus({ preventScroll: true }),
-              onPick: (glyph) => {
+              onPick: (glyph, item) => {
                 const draft = $("draft");
                 draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberReaction([item.e, item.name, item.toneable]);
+                rememberDraft();
+                drawComposer();
+              },
+            })
+          : null;
+        // `:` and two letters list matching emoji above the composer (kit.chat.emojiShortcodes), with
+        // the same data and skin tone; a pick replaces the shortcode and counts toward Recent, as the
+        // picker's does.
+        draftShortcodes = cs.kit?.chat?.emojiShortcodes
+          ? cs.kit.chat.emojiShortcodes($("draft"), {
+              load: loadEmojiData,
+              host: $("composer"),
+              tone: () => skinTone,
+              onInsert: (value, item) => {
+                rememberReaction([item.e, item.name, item.toneable]);
                 rememberDraft();
                 drawComposer();
               },

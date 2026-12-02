@@ -7,6 +7,10 @@ import {
   type EmojiPicker,
   type EmojiRecent,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-picker.js";
+import {
+  mountEmojiShortcodes,
+  type EmojiShortcodes,
+} from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-shortcodes.js";
 import emojiUrl from "../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json?url";
 // The kit's picker styles, mounted with styles:false; each composer maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
@@ -58,6 +62,8 @@ function sheetCells(root: HTMLElement): number | null {
  * Esc in the picker, or on the button while it is open, closes it there too, and stops, so
  * nothing above the composer hears it. In the chat's sheet (`sheet`, the GIF hook's) the picker
  * is modal, as the GIF sheet is. The host renders the button (`EmojiButton`) with `buttonRef`.
+ * The textarea also gets the kit's `:` shortcode list (`emoji-shortcodes.js`) in the same
+ * host, sharing Recent and tone.
  */
 export function useEmojiCompose({
   textareaRef,
@@ -76,6 +82,7 @@ export function useEmojiCompose({
   const hostRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPicker | null>(null);
+  const shortcodesRef = useRef<EmojiShortcodes | null>(null);
   const onChangeRef = useRef(onChange);
   useEffect(() => {
     onChangeRef.current = onChange;
@@ -137,16 +144,34 @@ export function useEmojiCompose({
     const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitColumns);
     observer?.observe(host);
     observer?.observe(picker.root);
+    const box = textareaRef.current;
+    const shortcodes =
+      box &&
+      mountEmojiShortcodes(box, {
+        load: loadEmojiData,
+        host,
+        styles: false,
+        tone: () => tone,
+        onInsert: (value, item) => {
+          remember(item);
+          onChangeRef.current(value);
+        },
+      });
+    shortcodesRef.current = shortcodes;
     return () => {
       observer?.disconnect();
       picker.close("quiet");
       picker.destroy();
       if (pickerRef.current === picker) pickerRef.current = null;
+      shortcodes?.destroy();
+      if (shortcodesRef.current === shortcodes) shortcodesRef.current = null;
     };
   }, [textareaRef, releaseSheet, fitColumns]);
 
   useEffect(() => {
-    if (!visible) pickerRef.current?.close("quiet");
+    if (visible) return;
+    pickerRef.current?.close("quiet");
+    shortcodesRef.current?.close();
   }, [visible]);
 
   useEffect(() => {

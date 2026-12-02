@@ -822,6 +822,8 @@ declare namespace CodesenseSdk {
     gifStage(element: HTMLElement, options: GifStageOptions): GifStageHandle;
     /** The emoji picker (a dialog, "All emoji"), appended to `element` and closed until `open()`: search, skin tone, categories and Recent over the kit's emoji data. The page says what Recent shows, keeps the skin tone and places it. */
     emojiPicker(element: HTMLElement, options: EmojiPickerOptions): EmojiPickerHandle;
+    /** The `:` shortcode list on a composer's textarea: `:` and two letters, at the start or after a space, list up to six matching emoji in `host` (a listbox the textarea points at with aria-activedescendant). ↑↓ move, Enter or Tab replace the shortcode with the emoji, Esc closes the list for that shortcode; its keys never reach the page while it is open. */
+    emojiShortcodes(textarea: HTMLTextAreaElement, options: EmojiShortcodesOptions): EmojiShortcodesHandle;
   }
 
   type GifProviderId = "giphy" | "klipy";
@@ -921,6 +923,25 @@ declare namespace CodesenseSdk {
     setColumns(cols: number): void;
     /** Draw the skin-tone button and the cells' pressed states again after the page's state changed. */
     refresh(): void;
+    destroy(): void;
+  }
+
+  interface EmojiShortcodesOptions {
+    /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read when a shortcode's `:` is typed and kept. A failed read is tried again on a new shortcode. */
+    load(): Promise<unknown>;
+    /** A pick replaced the shortcode with the emoji (and a space when nothing follows); the textarea's value and caret are already set. */
+    onInsert?(value: string, item: { e: string; name: string; toneable: EmojiToneable }): void;
+    /** The skin tone the rows show and a pick inserts, 0 (default) to 5 (dark). */
+    tone?(): number;
+    /** Where the list and its status line go: a positioned element the list sits above, at `--cs-sc-inset` from its left. The textarea's parent when null or unset. The host may set `--cs-gif-room` (the most height the list may take), and a short composer `--cs-sc-row: 24px`, `--cs-sc-glyph: 16px` and `--cs-sc-foot: none`. */
+    host?: HTMLElement | null;
+    /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
+    styles?: boolean;
+  }
+  interface EmojiShortcodesHandle {
+    readonly root: HTMLElement;
+    isOpen(): boolean;
+    close(): void;
     destroy(): void;
   }
 
