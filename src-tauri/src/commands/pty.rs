@@ -96,7 +96,7 @@ pub(crate) async fn write_session_input(
     remote: bool,
     human: HumanInput,
 ) -> Result<(), String> {
-    let typed = counts_as_human(remote, human, &data);
+    let typed = person_input(&app, reference.session(), remote, human, &data);
     let session = reference.session().to_string();
     let handle = app.clone();
     await_blocking("write_pty", move || {
@@ -114,12 +114,27 @@ pub(crate) async fn write_session_input(
     Ok(())
 }
 
+/// Whether `data` about to reach `session` counts as a person's input; if so, it answers or
+/// moves past the session's held permission ask before it is written, so an agent's answer that
+/// hasn't written yet refuses, and one writing now is never held again.
+fn person_input<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    session: &str,
+    remote: bool,
+    human: HumanInput,
+    data: &str,
+) -> bool {
+    let typed = counts_as_human(remote, human, data);
+    if typed {
+        if let Some(state) = app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
+            state.turns().person_typed(session);
+        }
+    }
+    typed
+}
+
 fn record_human_input<R: tauri::Runtime>(app: &tauri::AppHandle<R>, session: &str, now_ms: u64) {
     if let Some(state) = app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
-        // A person's keystroke answers or moves past a held permission ask.
-        state
-            .turns()
-            .drop_ask(session, crate::agent_state::AskDropped::Input);
         if state.note_human_input(session, now_ms) {
             super::dashboard_launch::emit_session_state_changed(app);
         }
@@ -2068,6 +2083,51 @@ pub fn reconfigure_warm_pool(
 mod tests {
     use super::*;
     use std::path::Path;
+
+    /// A person's keystroke ends the tab's held permission ask before it is written, so the
+    /// person wins over an agent's answer; a report the terminal sends by itself, or input
+    /// from a remote viewer, leaves it held.
+    #[test]
+    fn a_persons_input_ends_the_held_ask_before_it_is_written() {
+        use crate::agent_state::{AskDropped, AskLookup};
+        use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
+        use tauri::Manager;
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        app.manage(super::super::dashboard_launch::DashboardLaunchState::new(2));
+        let state = app.state::<super::super::dashboard_launch::DashboardLaunchState>();
+        let input = serde_json::json!({ "command": "ls" });
+        let ask = || {
+            let hook = PermissionHook {
+                tool_name: Some("Bash"),
+                tool_input: Some(&input),
+                permission_suggestions: None,
+            };
+            permission_ask(hook, 1, |_, _| None)
+        };
+        for (data, remote, human, typed) in [
+            ("\x1b[I", false, HumanInput::Detect, false),
+            ("1", true, HumanInput::Typed, false),
+            ("1", false, HumanInput::Detect, true),
+            ("\x1b", false, HumanInput::Detect, true),
+            ("y", false, HumanInput::Typed, true),
+        ] {
+            state.turns().hold_ask("shell-typed", ask());
+            assert_eq!(
+                person_input(app.handle(), "shell-typed", remote, human, data),
+                typed,
+                "{data:?}"
+            );
+            let lookup = state.turns().ask_lookup("shell-typed");
+            if typed {
+                assert_eq!(lookup, AskLookup::Dropped(AskDropped::Input), "{data:?}");
+            } else {
+                assert!(matches!(lookup, AskLookup::Held(_)), "{data:?}");
+                state.turns().person_typed("shell-typed");
+            }
+        }
+    }
 
     /// The webview's `spawn_pty` names the native launch of every registered CLI, and the
     /// command decodes each into its spawn: renderer and dashboard direct exec go through it.

@@ -279,6 +279,27 @@ describe("the carried permission ask", () => {
     expect(asAgentAnswer({ ...answer, by: 7 })).toBeNull();
   });
 
+  it("is answered by another agent's reject, which no hook follows, only for the ask it names", () => {
+    const answer = {
+      by: "design-2",
+      choiceLabel: "No, tell it what to do",
+      atMs: 1_500,
+      askAtMs: ASK.at_ms,
+    };
+    expect(run(...asked(), { kind: "agent-answered", answer })).toEqual({
+      cleared: {
+        ask: ASK,
+        by: "agent",
+        atMs: 13,
+        agent: { by: "design-2", choice: "No, tell it what to do" },
+      },
+    });
+    const open = run(...asked());
+    const other = { kind: "agent-answered", answer: { ...answer, askAtMs: 999 } } as const;
+    expect(advanceCarriedAsk(open, other, 20), "an answer to another ask").toBe(open);
+    expect(advanceCarriedAsk(undefined, { kind: "agent-answered", answer }, 20)).toBeUndefined();
+  });
+
   it("stays answered when a failed write comes after something else moved it on", () => {
     const next = { ...ASK, at_ms: 2_000 };
     const moved = run(

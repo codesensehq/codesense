@@ -1248,6 +1248,13 @@ pub struct LaunchMeta {
     pub restored_by: Option<String>,
 }
 
+/// One launcher up a [`DashboardLaunchState::launch_chain`]: its handle and its session.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct LaunchHop {
+    pub handle: String,
+    pub session: String,
+}
+
 /// A launcher [`DashboardLaunchState::launch_chain`] can't follow: the handle whose
 /// `launched_by` it is, and the launcher it names, if any.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -3425,13 +3432,14 @@ impl DashboardLaunchState {
         })
     }
 
-    /// The handles up `handle`'s launcher chain, nearest first, ending at a session a person
+    /// The launches up `handle`'s launcher chain, nearest first, ending at a session a person
     /// launched. A launcher that can't be followed is an [`UnresolvedHop`]: one the registry no
-    /// longer holds or whose session is unbound or exited, a routine or raw session id, one that
+    /// longer holds or whose session is unbound or exited, one whose session isn't the tab that
+    /// launched the hop below it (its handle was reused), a routine or raw session id, one that
     /// came back from a prior app run, or a loop.
-    pub(crate) fn launch_chain(&self, handle: &str) -> Result<Vec<String>, UnresolvedHop> {
+    pub(crate) fn launch_chain(&self, handle: &str) -> Result<Vec<LaunchHop>, UnresolvedHop> {
         let inner = self.lock();
-        let mut chain: Vec<(String, String)> = vec![];
+        let mut chain: Vec<LaunchHop> = vec![];
         let mut seen: HashSet<String> = [handle.to_string()].into_iter().collect();
         let mut at = handle.to_string();
         loop {
@@ -3443,36 +3451,42 @@ impl DashboardLaunchState {
                 break;
             };
             let launcher = normalize_launcher(&inner, raw);
+            // The launcher's handle names its launch only while that launch's session is the
+            // tab captured when this hop was launched.
             let up = inner
                 .by_handle
                 .get(&launcher)
                 .filter(|_| !entry.launched_by_restored && seen.insert(launcher.clone()))
-                .and_then(|up| up.session_id.clone());
+                .and_then(|up| up.session_id.clone())
+                .filter(|session| entry.launcher_session.as_ref() == Some(session));
             let Some(session) = up else {
                 return Err(UnresolvedHop {
                     from: at,
                     launcher: Some(launcher),
                 });
             };
-            chain.push((launcher.clone(), session));
+            chain.push(LaunchHop {
+                handle: launcher.clone(),
+                session,
+            });
             at = launcher;
         }
         drop(inner);
-        let mut handles: Vec<String> = vec![];
-        for (launcher, session) in chain {
+        let mut from = handle.to_string();
+        for hop in &chain {
             if self
                 .turns
-                .observation(&session)
+                .observation(&hop.session)
                 .is_some_and(|seen| seen.exit.is_some())
             {
                 return Err(UnresolvedHop {
-                    from: handles.last().cloned().unwrap_or_else(|| handle.to_string()),
-                    launcher: Some(launcher),
+                    from,
+                    launcher: Some(hop.handle.clone()),
                 });
             }
-            handles.push(launcher);
+            from = hop.handle.clone();
         }
-        Ok(handles)
+        Ok(chain)
     }
 
     /// The tab that launched `handle`'s session, captured when its launch was reserved.

@@ -15,6 +15,8 @@ use std::future::Future;
 
 use serde_json::{json, Value};
 
+use codesense_pty_core::agent_cli::permission::{AskChoice, PermissionAsk, PreviewKind};
+
 use crate::agent_state::{AskAnswer, AskDropped, AskLookup, HeldAsk};
 use crate::commands::dashboard_launch::DashboardLaunchState;
 use crate::groups::verb::{Fix, RefusalReason, Reply};
@@ -40,7 +42,11 @@ const ANSWER_OFF: &str = "Tiles are turned off, so a permission ask can't be ans
 pub(crate) struct Answered {
     /// The asker's handle, which the conversation line is logged to.
     pub handle: String,
+    /// The asker's session.
+    pub session: String,
     pub answer: AskAnswer,
+    /// No hook follows this answer (a reject), so the caller resolves the ask's card with it.
+    pub resolves_card: bool,
 }
 
 /// Why an answer wrote nothing, or failed to.
@@ -64,18 +70,18 @@ fn refused_with(reason: RefusalReason, message: String) -> Reply {
     }
 }
 
-/// The asker's session, once the caller may read or answer its ask.
+/// The asker's session and the caller's handle, once the caller may read or answer its ask.
 fn asker_session(
     launch: &DashboardLaunchState,
     caller: Caller<'_>,
     handle: &str,
-) -> Result<String, Reply> {
+) -> Result<(String, String), Reply> {
     let caller_session = match caller {
         Caller::Remote => return Err(refused(RefusalReason::RemoteSession)),
         Caller::Local(session) => session,
     };
-    let caller_handle = caller_session
-        .and_then(|session| launch.handle_for_session(session))
+    let (caller_session, caller_handle) = caller_session
+        .and_then(|session| Some((session, launch.handle_for_session(session)?)))
         .ok_or_else(|| refused(RefusalReason::NoCallerTab))?;
     if launch.remote_shell_by_handle(handle).is_some()
         || launch.remote_shell_by_handle(&caller_handle).is_some()
@@ -86,7 +92,8 @@ fn asker_session(
     let asker = launch.resolve(handle).ok_or_else(|| Reply::Validation {
         message: format!("no live session for handle '{handle}'"),
     })?;
-    if caller_handle == handle {
+    // Sessions, not handles, are compared: a handle may be reused or bound twice.
+    if caller_handle == handle || asker == caller_session {
         return Err(refused(RefusalReason::OwnLaunchChain));
     }
     let chain = |of: &str| {
@@ -103,7 +110,8 @@ fn asker_session(
         })
     };
     let (asker_chain, caller_chain) = (chain(handle)?, chain(&caller_handle)?);
-    if asker_chain.contains(&caller_handle) || caller_chain.iter().any(|h| h == handle) {
+    let caller_in_asker_chain = asker_chain.iter().any(|hop| hop.session == caller_session);
+    if caller_in_asker_chain || caller_chain.iter().any(|hop| hop.session == asker) {
         return Err(refused(RefusalReason::OwnLaunchChain));
     }
     // Both teams recorded at launch, org and team alike; the handles are never parsed.
@@ -111,7 +119,7 @@ fn asker_session(
         launch.launch_team(handle),
         launch.launch_team(&caller_handle),
     ) {
-        (Some(asks), Some(calls)) if asks == calls => Ok(asker),
+        (Some(asks), Some(calls)) if asks == calls => Ok((asker, caller_handle)),
         _ => Err(refused(RefusalReason::OtherTeam)),
     }
 }
@@ -142,10 +150,45 @@ fn answerable(lookup: AskLookup) -> Result<HeldAsk, Reply> {
     let AskLookup::Held(held) = lookup else {
         return Err(no_open_ask(&lookup));
     };
-    if held.replaced || matches!(held.ask.choices.as_slice(), []) {
+    if held.hold.is_some() || matches!(held.ask.choices.as_slice(), []) {
         return Err(refused(RefusalReason::CliOnly));
     }
     Ok(held)
+}
+
+/// Whether an agent may pick `choice` of `ask`, or the refusal: a choice that holds past the
+/// ask, or one whose effect the adapter doesn't know, and an allow of a call the agent can't
+/// see in full (no preview, or one cut to its bound), are left to a person. A reject always
+/// may be picked.
+fn agent_may_pick(ask: &PermissionAsk, choice: &AskChoice) -> Result<(), Reply> {
+    if choice.rejects {
+        return Ok(());
+    }
+    let person = |why: String| {
+        refused_with(
+            RefusalReason::PersonOnly,
+            format!("Only a person can allow this call: {why}; use the card or the CLI."),
+        )
+    };
+    if !ask.menu_known {
+        return Err(person(format!(
+            "what its prompt's options do for {} isn't known here",
+            ask.tool
+        )));
+    }
+    if !choice.once {
+        return Err(refused(RefusalReason::PersonOnly));
+    }
+    if ask.preview.kind == PreviewKind::None {
+        return Err(person("its call has no preview to read".to_owned()));
+    }
+    if ask.preview.cut {
+        return Err(person(format!(
+            "its preview is cut and shows only part of its {} lines",
+            ask.preview.lines
+        )));
+    }
+    Ok(())
 }
 
 /// `permission_ask_read`: the open ask of `handle`'s session as its card shows it, with the id
@@ -160,7 +203,7 @@ pub(crate) fn read_ask(
         return refused_with(RefusalReason::FlagOff, READ_OFF.to_owned());
     }
     let asker = match asker_session(launch, caller, handle) {
-        Ok(asker) => asker,
+        Ok((asker, _)) => asker,
         Err(reply) => return reply,
     };
     match answerable(launch.turns().ask_lookup(&asker)) {
@@ -171,13 +214,17 @@ pub(crate) fn read_ask(
     }
 }
 
-/// What the read returns of a held ask: no keys, which only the verb writes.
+/// What the read returns of a held ask: no keys, which only the verb writes, and `once` only
+/// for a choice an agent may pick.
 fn ask_json(held: &HeldAsk) -> Value {
     let choices: Vec<Value> = held
         .ask
         .choices
         .iter()
-        .map(|c| json!({ "id": c.id, "label": c.label, "once": c.once }))
+        .map(|c| {
+            let once = c.once && agent_may_pick(&held.ask, c).is_ok();
+            json!({ "id": c.id, "label": c.label, "once": once })
+        })
         .collect();
     json!({
         "askId": held.ask_id,
@@ -188,8 +235,9 @@ fn ask_json(held: &HeldAsk) -> Value {
 }
 
 /// `permission_answer`: answer `handle`'s held ask `ask_id` with `choice`, writing its keys once
-/// through `write(session, keys)`. The answer is recorded before the write, so a second answer
-/// refuses; a failed write holds the ask again.
+/// through `write(session, keys)`. The ask is marked as being answered before the write, so a
+/// second answer refuses; the answer replaces it once the write lands, unless a person typed
+/// meanwhile, and a failed write opens it to an answer again.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer<W, F>(
     tiles: bool,
@@ -211,13 +259,8 @@ where
             ANSWER_OFF.to_owned(),
         )));
     }
-    let asker = asker_session(launch, caller, handle).map_err(AnswerError::Refused)?;
-    let by = match caller {
-        Caller::Local(Some(session)) => launch.handle_for_session(session),
-        _ => None,
-    }
-    .ok_or_else(|| AnswerError::Refused(refused(RefusalReason::NoCallerTab)))?;
-    let (held, keys, answer) = launch
+    let (asker, by) = asker_session(launch, caller, handle).map_err(AnswerError::Refused)?;
+    let (keys, rejects, answer) = launch
         .turns()
         .answer_ask(&asker, |lookup| {
             let held = answerable(lookup)?;
@@ -237,9 +280,7 @@ where
                     fix: Some(Fix::Choices { choices }),
                 });
             };
-            if !picked.once {
-                return Err(refused(RefusalReason::PersonOnly));
-            }
+            agent_may_pick(&held.ask, picked)?;
             let answer = AskAnswer {
                 ask_id: held.ask_id.clone(),
                 ask_at_ms: held.ask.at_ms,
@@ -248,17 +289,19 @@ where
                 choice_label: picked.label.to_string(),
                 at_ms,
             };
-            let keys = picked.keys;
-            Ok(((held.clone(), keys, answer.clone()), answer))
+            Ok(((picked.keys, picked.rejects, answer.clone()), answer))
         })
         .map_err(AnswerError::Refused)?;
     if let Err(error) = write(asker.clone(), keys).await {
-        launch.turns().unanswer(&asker, held);
+        launch.turns().unanswer(&asker, &answer.ask_id);
         return Err(AnswerError::Write(error));
     }
+    let kept = launch.turns().commit_answer(&asker, &answer.ask_id, rejects);
     Ok(Answered {
         handle: handle.to_owned(),
+        session: asker,
         answer,
+        resolves_card: kept && rejects,
     })
 }
 

@@ -8081,6 +8081,14 @@ impl CodesenseHandler {
         .await;
         let reply = match outcome {
             Ok(answered) => {
+                // No hook follows a reject, so its card resolves from the answer itself.
+                if answered.resolves_card {
+                    crate::http::routes::terminal::emit_agent_answer(
+                        &self.app_handle,
+                        &answered.session,
+                        &answered.answer,
+                    );
+                }
                 // The asker's conversation records who answered; logging never fails the
                 // answer, which is already typed.
                 self.log_typed_into_terminal(&answered.handle, &answer_line(&answered.answer))

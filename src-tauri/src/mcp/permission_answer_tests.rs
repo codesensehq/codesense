@@ -8,6 +8,7 @@ use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
 use codesense_pty_core::agent_cli::permission::PermissionAsk;
 
 use super::*;
+use crate::agent_state::AskHold;
 use crate::commands::dashboard_launch::{LaunchMeta, LaunchRecord, LaunchTeam};
 
 const PERMISSION_BASH: &str =
@@ -158,6 +159,7 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
     let answered = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
         .await
         .unwrap();
+    assert!(!answered.resolves_card, "the clearing hook resolves an allow's card");
     assert_eq!(
         spy.written(),
         [("s-w1".to_owned(), card_keys.as_bytes().to_vec())]
@@ -174,7 +176,9 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
         answered,
         Answered {
             handle: "w1".into(),
+            session: "s-w1".into(),
             answer: record.clone(),
+            resolves_card: false,
         }
     );
     assert_eq!(answer_line(&record), "w2 answered: Allow once");
@@ -183,12 +187,10 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
         AskLookup::Answered(record.clone())
     );
     // The clearing hook's status event carries it once; a sibling tool call's doesn't.
-    assert_eq!(state.turns().report_answer("s-w1", "PreToolUse"), None);
-    assert_eq!(
-        state.turns().report_answer("s-w1", "PostToolUse"),
-        Some(record)
-    );
-    assert_eq!(state.turns().report_answer("s-w1", "PostToolUse"), None);
+    let hook = |event| state.turns().ask_hook("s-w1", event, None, None);
+    assert_eq!(hook("PreToolUse"), None);
+    assert_eq!(hook("PostToolUse"), Some(record));
+    assert_eq!(hook("PostToolUse"), None);
 
     // A second answer to the same ask names who answered it.
     let spy = Spy::default();
@@ -211,10 +213,22 @@ async fn a_lead_outside_the_chain_denies_with_the_cards_esc() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     let spy = Spy::default();
-    answer_as(&state, caller("s-lead-b"), "w1", &ask_id, "deny", &spy)
+    let answered = answer_as(&state, caller("s-lead-b"), "w1", &ask_id, "deny", &spy)
         .await
         .unwrap();
     assert_eq!(spy.written(), [("s-w1".to_owned(), b"\x1b".to_vec())]);
+    // No hook follows a reject, so the answer resolves its card itself, once: the record is
+    // kept, and no later hook reports it again.
+    assert!(answered.resolves_card);
+    assert_eq!(answered.answer.choice_label, "No, tell it what to do");
+    assert_eq!(
+        state.turns().ask_lookup("s-w1"),
+        AskLookup::Answered(answered.answer)
+    );
+    assert_eq!(
+        state.turns().ask_hook("s-w1", "PostToolUse", None, None),
+        None
+    );
 }
 
 /// A failed write holds the ask again, so it can still be answered.
@@ -463,7 +477,7 @@ async fn the_flag_off_refuses_in_its_own_words() {
 async fn a_persons_keystroke_drops_the_ask() {
     let state = team_tree();
     let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-    state.turns().drop_ask("s-w1", AskDropped::Input);
+    state.turns().person_typed("s-w1");
     let spy = Spy::default();
     let outcome = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy).await;
     let Reply::Refused {
@@ -482,12 +496,12 @@ async fn a_persons_keystroke_drops_the_ask() {
 async fn a_newer_ask_supersedes_the_held_one() {
     let state = team_tree();
     let first = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-    state.turns().record_hook("s-w1", "PreToolUse");
+    state.turns().ask_hook("s-w1", "PreToolUse", None, None);
     assert!(matches!(
         state.turns().ask_lookup("s-w1"),
         AskLookup::Held(_)
     ));
-    state.turns().record_hook("s-w1", "PostToolUse");
+    state.turns().ask_hook("s-w1", "PostToolUse", None, None);
     assert_eq!(
         state.turns().ask_lookup("s-w1"),
         AskLookup::Dropped(AskDropped::Hook)
@@ -509,7 +523,7 @@ fn a_new_turn_a_stop_or_forget_drops_the_ask() {
     let state = team_tree();
     for event in ["UserPromptSubmit", "Stop"] {
         state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
-        state.turns().record_hook("s-w1", event);
+        state.turns().ask_hook("s-w1", event, None, None);
         assert_eq!(
             state.turns().ask_lookup("s-w1"),
             AskLookup::Dropped(AskDropped::Hook),
@@ -519,4 +533,211 @@ fn a_new_turn_a_stop_or_forget_drops_the_ask() {
     state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
     state.turns().forget("s-w1");
     assert_eq!(state.turns().ask_lookup("s-w1"), AskLookup::None);
+}
+
+/// The ask a hook for `tool` with `input` makes.
+fn ask_for(tool: &str, input: Value) -> PermissionAsk {
+    let hook = PermissionHook {
+        tool_name: Some(tool),
+        tool_input: Some(&input),
+        permission_suggestions: None,
+    };
+    permission_ask(hook, 7, |_, _| None)
+}
+
+/// The read's `once` for each choice of `handle`'s held ask, read by the session `by`.
+fn read_once(state: &DashboardLaunchState, by: &str, handle: &str) -> Vec<(String, bool)> {
+    let Reply::Ok { result } = read_ask(true, state, caller(by), handle) else {
+        panic!("not ok");
+    };
+    let choices = result["choices"].as_array().unwrap().clone();
+    choices
+        .into_iter()
+        .map(|c| (c["id"].as_str().unwrap().to_owned(), c["once"] == json!(true)))
+        .collect()
+}
+
+/// An agent never allows a call it can't see in full or whose prompt isn't captured: an MCP
+/// tool's, the plan prompt's (whose first option switches the mode) and a cut preview's
+/// allow-once refuse `personOnly` with the reason, writing nothing; the read shows it as not
+/// once; a reject still may be picked.
+#[tokio::test]
+async fn allow_once_needs_a_captured_menu_and_a_whole_preview() {
+    let long = "echo ok\n".repeat(2_000);
+    for (ask, why) in [
+        (
+            ask_for("mcp__acme__records_delete", json!({ "id": "x" })),
+            "isn't known here",
+        ),
+        (
+            ask_for("ExitPlanMode", json!({ "plan": "1. ship it" })),
+            "isn't known here",
+        ),
+        (ask_for("Bash", json!({ "command": long })), "is cut"),
+        (ask_for("Bash", json!({})), "no preview"),
+    ] {
+        let state = team_tree();
+        let tool = ask.tool.clone();
+        let ask_id = state.turns().hold_ask("s-w1", ask);
+        let once = read_once(&state, "s-w2", "w1");
+        assert_eq!(
+            once,
+            [("allow-once".to_owned(), false), ("deny".to_owned(), true)],
+            "{tool}"
+        );
+        let spy = Spy::default();
+        let allow = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy).await;
+        let Reply::Refused {
+            reason, message, ..
+        } = refusal(allow, &spy)
+        else {
+            unreachable!()
+        };
+        assert_eq!(reason, RefusalReason::PersonOnly, "{tool}");
+        assert!(message.contains(why), "{tool}: {message}");
+        assert!(matches!(
+            state.turns().ask_lookup("s-w1"),
+            AskLookup::Held(_)
+        ));
+        answer_as(&state, caller("s-w2"), "w1", &ask_id, "deny", &spy)
+            .await
+            .unwrap();
+        assert_eq!(spy.written(), [("s-w1".to_owned(), b"\x1b".to_vec())]);
+    }
+}
+
+/// The held ask is bound to the tab's CLI session as its card is: a hook from another CLI
+/// session neither clears nor replaces it, an ask from another session is held for its CLI,
+/// and only a clearing hook from the ask's own session ends it.
+#[tokio::test]
+async fn the_held_ask_is_bound_to_the_tabs_cli_session() {
+    let state = team_tree();
+    let turns = state.turns();
+    let bash = || Some(ask_of(PERMISSION_BASH));
+    turns.ask_hook("s-w1", "UserPromptSubmit", Some("cli-a"), None);
+    turns.ask_hook("s-w1", "PermissionRequest", Some("cli-a"), bash());
+    let AskLookup::Held(real) = turns.ask_lookup("s-w1") else {
+        panic!("not held");
+    };
+    // A clearing hook from another session moves nothing.
+    for event in ["PostToolUse", "Stop", "UserPromptSubmit"] {
+        turns.ask_hook("s-w1", event, Some("cli-b"), None);
+        assert_eq!(
+            turns.ask_lookup("s-w1"),
+            AskLookup::Held(real.clone()),
+            "{event}"
+        );
+    }
+    // An ask from another session over it holds the real one for its CLI.
+    turns.ask_hook("s-w1", "PermissionRequest", Some("cli-b"), bash());
+    let AskLookup::Held(held) = turns.ask_lookup("s-w1") else {
+        panic!("not held");
+    };
+    assert_eq!(held.ask_id, real.ask_id);
+    assert_eq!(held.hold, Some(AskHold::Replaced));
+    assert_eq!(
+        reason_of(&read_ask(true, &state, caller("s-w2"), "w1")),
+        RefusalReason::CliOnly
+    );
+    // Only the person's keystroke ends a replaced ask.
+    turns.ask_hook("s-w1", "PostToolUse", Some("cli-a"), None);
+    assert!(matches!(turns.ask_lookup("s-w1"), AskLookup::Held(_)));
+    turns.person_typed("s-w1");
+
+    // With nothing open, an ask from another session is held for its CLI: answering refuses.
+    turns.ask_hook("s-w1", "PermissionRequest", Some("cli-b"), bash());
+    let AskLookup::Held(other) = turns.ask_lookup("s-w1") else {
+        panic!("not held");
+    };
+    assert_eq!(other.hold, Some(AskHold::OtherSession));
+    let spy = Spy::default();
+    let outcome = answer_as(&state, caller("s-w2"), "w1", &other.ask_id, "allow-once", &spy).await;
+    assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::CliOnly);
+    // The bound session's own ask after a person's keystroke is answerable, and only its own
+    // clearing hook ends it.
+    turns.person_typed("s-w1");
+    turns.ask_hook("s-w1", "PermissionRequest", Some("cli-a"), bash());
+    assert!(matches!(
+        read_ask(true, &state, caller("s-w2"), "w1"),
+        Reply::Ok { .. }
+    ));
+    turns.ask_hook("s-w1", "PostToolUse", Some("cli-b"), None);
+    assert!(matches!(turns.ask_lookup("s-w1"), AskLookup::Held(_)));
+    turns.ask_hook("s-w1", "PostToolUse", Some("cli-a"), None);
+    assert_eq!(
+        turns.ask_lookup("s-w1"),
+        AskLookup::Dropped(AskDropped::Hook)
+    );
+}
+
+/// The ask stays held while an answer's keystroke is written, and a second answer refuses
+/// then. A person's keystroke during the write wins: the answer is not kept even when its
+/// write lands, and a failed write never opens the ask the person answered again.
+#[tokio::test]
+async fn a_person_typing_during_an_answer_wins() {
+    for lands in [false, true] {
+        let state = team_tree();
+        let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+        let during = |_: String, _: &'static str| {
+            let second = state.turns().ask_lookup("s-w1");
+            assert!(matches!(second, AskLookup::Answered(_)), "{second:?}");
+            state.turns().person_typed("s-w1");
+            std::future::ready(if lands { Ok(()) } else { Err("gone".to_owned()) })
+        };
+        let outcome = answer(
+            true,
+            &state,
+            caller("s-w2"),
+            "w1",
+            &ask_id,
+            "deny",
+            99,
+            during,
+        )
+        .await;
+        match outcome {
+            Ok(answered) => assert!(lands && !answered.resolves_card),
+            Err(error) => assert!(!lands && error == AnswerError::Write("gone".into())),
+        }
+        assert_eq!(
+            state.turns().ask_lookup("s-w1"),
+            AskLookup::Dropped(AskDropped::Input),
+            "lands: {lands}"
+        );
+    }
+}
+
+/// A launcher's handle reused by a later session doesn't stand for the launch that held it:
+/// the chain can't be followed past it, so the grand-launcher is refused.
+#[tokio::test]
+async fn a_reused_launcher_handle_refuses() {
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    state.release_for_session("s-lead");
+    launch(&state, "lead", "s-lead-2", None, team("core"));
+    let spy = Spy::default();
+    let outcome = answer_as(&state, caller("s-coord"), "w1", &ask_id, "allow-once", &spy).await;
+    assert_eq!(
+        reason_of(&refusal(outcome, &spy)),
+        RefusalReason::OwnLaunchChain
+    );
+}
+
+/// The self check compares sessions: the asker's session bound under a second handle is
+/// still the asker.
+#[tokio::test]
+async fn the_asker_under_another_handle_is_refused() {
+    let state = team_tree();
+    let ask_id = state.turns().hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    launch(&state, "w1-again", "s-w1", None, team("core"));
+    assert_eq!(
+        state.handle_for_session("s-w1").as_deref(),
+        Some("w1-again")
+    );
+    let spy = Spy::default();
+    let outcome = answer_as(&state, caller("s-w1"), "w1", &ask_id, "allow-once", &spy).await;
+    assert_eq!(
+        reason_of(&refusal(outcome, &spy)),
+        RefusalReason::OwnLaunchChain
+    );
 }

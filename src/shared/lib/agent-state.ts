@@ -797,8 +797,8 @@ export function agentRecordDot(rec: SessionAgentRecord | undefined): TerminalAiS
 // ---------------------------------------------------------------------------
 
 /** What ended a carried ask: the hook that cleared its approval, the person's own input to its
- *  CLI, a card's answer here, or the session's end. */
-type AskClearedBy = ClaudeHookEvent | "input" | "here" | "exit";
+ *  CLI, a card's answer here, another agent's answer no hook follows, or the session's end. */
+type AskClearedBy = ClaudeHookEvent | "input" | "here" | "agent" | "exit";
 
 /** Why an open ask is answered only in its CLI: it came while another was open, with nothing
  *  between that answered it ("replaced"), or it doesn't name the CLI session the tab is bound to
@@ -845,7 +845,8 @@ export interface CarriedAsk {
 /** One input to a session's carried ask: a Claude hook (a `PermissionRequest`'s with its ask,
  *  a clearing one's with another agent's answer to it) and the CLI session it names, the person's
  *  input to its PTY, a card's answer to the ask that
- *  arrived at `askAt` or that answer's failed write, or the session's end. */
+ *  arrived at `askAt` or that answer's failed write, another agent's answer that no hook follows
+ *  (a reject), or the session's end. */
 export type CarriedAskInput =
   | {
       kind: "hook";
@@ -857,6 +858,7 @@ export type CarriedAskInput =
   | { kind: "input" }
   | { kind: "answered"; askAt: number }
   | { kind: "answer-failed"; askAt: number }
+  | { kind: "agent-answered"; answer: AgentAnswer }
   | { kind: "exit" };
 
 /** The hooks after which the CLI waits at its own prompt. */
@@ -881,7 +883,12 @@ export function advanceCarriedAsk(
 ): CarriedAsk | undefined {
   const open = prev?.ask;
   // An agent's answer names the ask it answered, so it marks only that one.
-  const agent = input.kind === "hook" ? input.answeredBy : undefined;
+  const agent =
+    input.kind === "hook"
+      ? input.answeredBy
+      : input.kind === "agent-answered"
+        ? input.answer
+        : undefined;
   const byAgent = agent && open && agent.askAtMs === open.at_ms ? agent : undefined;
   const clear = (by: AskClearedBy): CarriedAsk => ({
     ...prev,
@@ -958,6 +965,9 @@ export function advanceCarriedAsk(
         cleared: undefined,
       });
     }
+    case "agent-answered":
+      if (!byAgent || prev?.held) return prev;
+      return settled(prev, clear("agent"));
     case "exit":
       if (!open) return prev;
       return settled(prev, clear("exit"));

@@ -523,6 +523,7 @@ pub fn permission_ask(
         _ => None,
     }
     .unwrap_or_else(AskPreview::none);
+    let menu_known = MENU_CAPTURED.contains(&tool);
     let choices = if tool.is_empty() {
         Vec::new()
     } else {
@@ -530,12 +531,19 @@ pub fn permission_ask(
             id: "allow-once",
             label: Cow::Borrowed("Allow once"),
             keys: "1",
-            once: true,
+            once: menu_known,
+            rejects: false,
         };
         let mut choices = vec![once];
         choices.extend(suggested_choice(hook.permission_suggestions));
         let deny = Cow::Borrowed("No, tell it what to do");
-        choices.push(AskChoice { id: "deny", label: deny, keys: "\u{1b}", once: true });
+        choices.push(AskChoice {
+            id: "deny",
+            label: deny,
+            keys: "\u{1b}",
+            once: true,
+            rejects: true,
+        });
         choices
     };
     PermissionAsk {
@@ -544,8 +552,13 @@ pub fn permission_ask(
         preview,
         choices,
         at_ms,
+        menu_known,
     }
 }
+
+/// The tools whose prompt `permission-menu.json` captured, so `1` is known to allow this call
+/// alone. Another tool's first option may do more (the plan prompt's switches the mode).
+const MENU_CAPTURED: [&str; 2] = ["Bash", "Edit"];
 
 /// The prompt's second option, named for what its `permission_suggestions` grant, or `None`
 /// when they grant nothing or anything [`suggestion_grant`] can't name faithfully: then the ask
@@ -578,6 +591,7 @@ fn suggested_choice(suggestions: Option<&serde_json::Value>) -> Option<permissio
         label: label.into(),
         keys: "2",
         once: false,
+        rejects: false,
     })
 }
 
@@ -708,6 +722,26 @@ mod tests {
             for choice in &ask.choices {
                 assert_eq!(choice.once, choice.id != "allow-suggested", "{}", choice.id);
             }
+        }
+    }
+
+    /// Only a captured menu's first option is known to allow the call alone: another tool's
+    /// (an MCP tool, or the plan prompt, whose first option switches the mode) is not once, and
+    /// its reject is. Only the reject turns the call down.
+    #[test]
+    fn allow_once_is_once_only_for_a_captured_menu() {
+        for raw in [PERMISSION_BASH, PERMISSION_EDIT] {
+            assert!(ask_of(raw).menu_known);
+        }
+        for tool in ["ExitPlanMode", "mcp__acme__delete", "WebFetch"] {
+            let ask = ask_of_hook(&serde_json::json!({
+                "tool_name": tool,
+                "tool_input": { "plan": "1. do it" },
+            }));
+            assert!(!ask.menu_known, "{tool}");
+            let once: Vec<(&str, bool, bool)> =
+                ask.choices.iter().map(|c| (c.id, c.once, c.rejects)).collect();
+            assert_eq!(once, [("allow-once", false, false), ("deny", true, true)], "{tool}");
         }
     }
 

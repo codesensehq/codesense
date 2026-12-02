@@ -22,6 +22,11 @@ pub struct PermissionAsk {
     pub choices: Vec<AskChoice>,
     /// When the ask arrived, in milliseconds since the Unix epoch.
     pub at_ms: u64,
+    /// The adapter knows what each of the prompt's options does for this tool, from a captured
+    /// menu. When it doesn't, its first option may not allow this call alone (a plan prompt's
+    /// first option switches the mode), so allowing it is left to a person.
+    #[serde(skip)]
+    pub menu_known: bool,
 }
 
 impl PermissionAsk {
@@ -107,8 +112,12 @@ pub struct AskChoice {
     pub label: std::borrow::Cow<'static, str>,
     pub keys: &'static str,
     /// It answers this ask alone: false for a choice that saves a rule or changes a mode for
-    /// later asks, which only a person may pick.
+    /// later asks, or one whose effect the adapter doesn't know, which only a person may pick.
     pub once: bool,
+    /// It turns the call down. The runtime may send no hook after it (Claude Code sends none),
+    /// so an agent's reject resolves the card itself.
+    #[serde(skip)]
+    pub rejects: bool,
 }
 
 /// `text` cut to at most `max` bytes at the last line end that fits; a first line longer

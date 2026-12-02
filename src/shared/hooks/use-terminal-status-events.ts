@@ -40,7 +40,8 @@ interface TerminalStatusPayload {
   ask?: unknown;
   /** With `hook_event`: the CLI's own session id, when its hook names one. */
   cli_session?: unknown;
-  /** With a clearing `hook_event`: another agent's answer to the ask it cleared. */
+  /** With a clearing `hook_event`: another agent's answer to the ask it cleared. Alone, with
+   *  no `hook_event`: an agent's answer no hook follows (a reject), which clears the ask. */
   answered_by?: unknown;
 }
 
@@ -183,6 +184,16 @@ export function useTerminalStatusEvents() {
           if (cancelled) return;
           const { tab_session_id, status, hook_event } = event.payload;
           const hookEvent = asClaudeHookEvent(hook_event);
+          if (hook_event === undefined) {
+            const answer = asAgentAnswer(event.payload.answered_by);
+            if (answer) {
+              useAgentStateStore.getState().recordAsk(tab_session_id, {
+                kind: "agent-answered",
+                answer,
+              });
+              return;
+            }
+          }
           // The ask is the hook route's alone, so it folds even while the host's activity
           // speaks for the record and the update itself is not admitted.
           if (hookEvent) {
