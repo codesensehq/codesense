@@ -133,6 +133,10 @@ describe("the group menu and ⌃⌘ keys with the tiles flag", () => {
     expect(SHORTCUT_ACTIONS.find((a) => a.id === "viewer.switch-group-1")?.available?.()).toBe(
       true,
     );
+    // With no group showing, its name starts with what it shows: the workspace.
+    expect(screen.getByRole("button", { name: /^Group menu/ })).toHaveAccessibleName(
+      "Group menu, Workspace: 1",
+    );
     expect(await switchToGroup(TEAM, "build")).toBe(true);
     expect(shownGroupId(TEAM)).toBe("build");
   });

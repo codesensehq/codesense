@@ -121,8 +121,8 @@ function keepFocus(teamKey: string): void {
     focusOf.set(viewKey(teamKey, activeRailKey(useViewerStore.getState(), teamKey)), focused);
 }
 
-/** Moves focus into group `group`, which now shows: to the tile it was on there last, else the
- *  member workspace used last. A member it lands on becomes the active workspace. */
+/** Moves focus into group `group`, which now shows: to the tile it was on there last (unless
+ *  that is a workspace outside the group), else the member workspace used last. A member it lands on becomes the active workspace. */
 function focusInto(teamKey: string, group: WorkspaceGroup): void {
   const s = useViewerStore.getState();
   const leaves = leafWorkspaceIds(selectForegroundTileRoot(s, teamKey));
@@ -130,7 +130,9 @@ function focusInto(teamKey: string, group: WorkspaceGroup): void {
   const members = (s.workspaces[teamKey] ?? []).filter((w) => group.workspaceIds.includes(w.id));
   const memberBack = back && members.some((w) => w.id === back) ? back : undefined;
   const target = memberBack ?? pickMruResumeTarget(members, s.mruWorkspaceStack[teamKey] ?? []);
-  if (back && !memberBack && leaves.includes(back)) {
+  // Focus on another workspace's tile would make it active and leave the group at once.
+  const backIsWorkspace = (s.workspaces[teamKey] ?? []).some((w) => w.id === back);
+  if (back && !memberBack && !backIsWorkspace && leaves.includes(back)) {
     // A doc, agent or dashboard tile: the group's workspace is active behind it.
     if (target) s.activateTrayWorkspace(teamKey, target);
     focusTileCell(teamKey, back);
