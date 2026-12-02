@@ -245,8 +245,10 @@ fn fit(
 
 /// Whether a saved placement can be placed: a finite position and a positive, finite size.
 fn readable(saved: &Placement) -> bool {
-    <[f64]>::iter(&[saved.x, saved.y]).all(|v| f64::is_finite(*v))
-        && <[f64]>::iter(&[saved.width, saved.height]).all(|v| f64::is_finite(*v) && *v > 0.0)
+    Iterator::all(&mut <[f64]>::iter(&[saved.x, saved.y]), |v| f64::is_finite(*v))
+        && Iterator::all(&mut <[f64]>::iter(&[saved.width, saved.height]), |v| {
+            f64::is_finite(*v) && *v > 0.0
+        })
 }
 
 /// The only code that computes a window's bounds. `saved` is the window's saved placement,
