@@ -28,6 +28,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
+use crate::content_engine::dispatcher::HandlersAbove;
 use crate::content_engine::{DispatchHandler, Dispatcher, WatchDir, Watcher as ContentWatcher};
 
 /// Emitted once per settled burst of git activity in the watched context repo.
@@ -268,6 +269,9 @@ impl MoveCoalescer {
 pub(crate) struct GitSubscriber {
     pub on_path: Arc<dyn Fn(&Path) + Send + Sync>,
     pub on_rescan: Arc<dyn Fn() + Send + Sync>,
+    /// The dir's paths are this subscriber's alone, as the context watch's always were:
+    /// while one is subscribed, the handler above the dir does not get them too.
+    pub keeps_paths: bool,
 }
 
 /// A subscription made through [`GitWatches::attach`].
@@ -309,8 +313,10 @@ fn watch_key(dir: &WatchDir) -> (PathBuf, bool) {
 }
 
 impl GitWatches {
-    /// Subscribe `sub` to changes under `dirs` and make sure they are watched. Every watched
-    /// dir is (re)attached, which the watcher dedupes, so a restarted watcher gets them back.
+    /// Subscribe `sub` to changes under `dirs` and make sure they are watched. `dirs` are
+    /// (re)attached even when another subscription already counts them, which the watcher
+    /// dedupes; an attached subscription gets them back on a restarted watcher through
+    /// [`GitWatches::rewatch`].
     pub(crate) fn attach(
         &self,
         watcher: &ContentWatcher,
@@ -337,7 +343,17 @@ impl GitWatches {
         }
         for dir in dirs.watch_dirs() {
             *inner.watches.entry(watch_key(&dir)).or_insert(0) += 1;
-            if let Err(e) = watcher.watch(dir.clone()) {
+        }
+        Self::rewatch(watcher, dirs);
+        inner.subscriptions.insert(id, dirs.clone());
+        id
+    }
+
+    /// Watch `dirs` on `watcher`, which dedupes what it already watches. The counts are
+    /// unchanged: for a subscription already attached, after the watcher restarted.
+    pub(crate) fn rewatch(watcher: &ContentWatcher, dirs: &GitDirs) {
+        for dir in dirs.watch_dirs() {
+            if let Err(e) = ContentWatcher::watch(watcher, WatchDir::clone(&dir)) {
                 log::warn!(
                     target: "watch",
                     "git watch: watch({}) failed: {e}",
@@ -345,8 +361,6 @@ impl GitWatches {
                 );
             }
         }
-        inner.subscriptions.insert(id, dirs.clone());
-        id
     }
 
     /// Drop the subscription `id`; a handler dir with no subscriber left is unregistered and
@@ -393,6 +407,9 @@ impl GitWatches {
 }
 
 /// The one handler (and rescan handler) at `dir`, calling every subscriber outside the lock.
+/// Unless a subscriber keeps the paths, the handler above `dir` that this one hides gets them
+/// too, as it did before: a linked worktree's git dir sits under a managed clone's
+/// `.git/worktrees` watch, which must still see that worktree removed.
 fn register_fan_out(dispatcher: &Dispatcher, dir: &Path, subscribers: &Subscribers) {
     let snapshot = |subscribers: &Subscribers| -> Vec<Arc<GitSubscriber>> {
         subscribers
@@ -402,19 +419,34 @@ fn register_fan_out(dispatcher: &Dispatcher, dir: &Path, subscribers: &Subscribe
             .cloned()
             .collect()
     };
+    let above = Arc::new(Dispatcher::above(dispatcher, dir));
     let handler: DispatchHandler = {
-        let subscribers = Arc::clone(subscribers);
+        let (subscribers, above) = (Arc::clone(subscribers), Arc::clone(&above));
         Arc::new(move |path: &Path| {
+            let mut kept = false;
             for sub in snapshot(&subscribers) {
                 (sub.on_path)(path);
+                kept |= sub.keeps_paths;
+            }
+            if !kept {
+                if let Some(next) = HandlersAbove::handler(&above) {
+                    next(path);
+                }
             }
         })
     };
     let rescan: DispatchHandler = {
         let subscribers = Arc::clone(subscribers);
-        Arc::new(move |_path: &Path| {
+        Arc::new(move |path: &Path| {
+            let mut kept = false;
             for sub in snapshot(&subscribers) {
                 (sub.on_rescan)();
+                kept |= sub.keeps_paths;
+            }
+            if !kept {
+                if let Some(next) = HandlersAbove::rescan_handler(&above) {
+                    next(path);
+                }
             }
         })
     };
@@ -447,7 +479,11 @@ fn context_subscriber(
         let (coalescer, repo) = (Arc::clone(coalescer), repo_path.to_string());
         Arc::new(move || coalescer.note(&repo, &ALL_KINDS))
     };
-    GitSubscriber { on_path, on_rescan }
+    GitSubscriber {
+        on_path,
+        on_rescan,
+        keeps_paths: true,
+    }
 }
 
 /// Subscribe `repo_path`'s context events to `dirs` and attach their watches.

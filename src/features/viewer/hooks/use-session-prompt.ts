@@ -54,6 +54,8 @@ const listeners = new Map<string, Set<Listener>>();
 const markTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Per session, whether each mounted caption is on screen right now. */
 const visibility = new Map<string, Set<() => boolean>>();
+/** The same, for the captions that follow the session's checkout (all but the opted out). */
+const gitFollowers = new Map<string, Set<() => boolean>>();
 const evictTimers = new Map<string, ReturnType<typeof setTimeout>>();
 /** Bumped by {@link resetSessionPrompts}: a read begun before it writes nothing. */
 let epoch = 0;
@@ -155,7 +157,14 @@ function readWhenOnScreen(sessionId: string): void {
  *  window; this one reads only the captions it has. */
 function onGitMoved(sessionIds: readonly string[] | undefined): void {
   for (const sessionId of sessionIds ?? []) {
-    if (listeners.has(sessionId)) readWhenOnScreen(sessionId);
+    const checks = gitFollowers.get(sessionId);
+    if (!checks?.size) continue;
+    if ([...checks].some((visible) => visible())) {
+      void refreshSessionPrompt(sessionId, { fresh: true });
+    } else {
+      lastRead.delete(sessionId);
+      staleOffScreen.add(sessionId);
+    }
   }
 }
 
@@ -311,6 +320,7 @@ export function resetSessionPrompts(): void {
   evictTimers.clear();
   listeners.clear();
   visibility.clear();
+  gitFollowers.clear();
   resetShared(marks);
   resetShared(gitMoves);
 }
@@ -318,12 +328,16 @@ export function resetSessionPrompts(): void {
 /**
  * The prompt segment for `sessionId`, or `null` until the host has answered.
  * `visibleRef` is the caption element: reads pause while it is not laid
- * out.
+ * out. `followGitMoves: false` is for a reader of the cwd alone, which a git
+ * move never changes: the checkout's moves neither read for it nor count it
+ * as on screen.
  */
 export function useSessionPrompt(
   sessionId: string | undefined,
   visibleRef?: RefObject<HTMLElement | null>,
+  options: { followGitMoves?: boolean } = {},
 ): SessionPrompt | null {
+  const followGitMoves = options.followGitMoves ?? true;
   const subscribeSession = useCallback(
     (cb: Listener) => (sessionId ? subscribe(sessionId, cb) : () => undefined),
     [sessionId],
@@ -337,11 +351,17 @@ export function useSessionPrompt(
   useEffect(() => {
     if (!sessionId) return;
     const unmarks = subscribeShared(marks);
-    const ungitMoves = subscribeShared(gitMoves);
+    const ungitMoves = followGitMoves ? subscribeShared(gitMoves) : () => undefined;
     const isVisible = () => onScreen(visibleRef?.current);
     let checks = visibility.get(sessionId);
     if (!checks) visibility.set(sessionId, (checks = new Set()));
     checks.add(isVisible);
+    let follows: Set<() => boolean> | undefined;
+    if (followGitMoves) {
+      follows = gitFollowers.get(sessionId);
+      if (!follows) gitFollowers.set(sessionId, (follows = new Set()));
+      follows.add(isVisible);
+    }
     void refreshSessionPrompt(sessionId);
     const timer = setInterval(() => {
       if (!isVisible()) return;
@@ -378,8 +398,12 @@ export function useSessionPrompt(
       const set = visibility.get(sessionId);
       set?.delete(isVisible);
       if (set?.size === 0 && visibility.get(sessionId) === set) visibility.delete(sessionId);
+      follows?.delete(isVisible);
+      if (follows?.size === 0 && gitFollowers.get(sessionId) === follows) {
+        gitFollowers.delete(sessionId);
+      }
     };
-  }, [sessionId, visibleRef]);
+  }, [sessionId, visibleRef, followGitMoves]);
 
   return prompt;
 }

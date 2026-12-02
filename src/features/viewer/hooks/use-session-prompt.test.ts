@@ -445,6 +445,23 @@ describe("useSessionPrompt and the checkout's git moves", () => {
     }
   });
 
+  it("a reader of the cwd alone reads nothing on a move, and doesn't count a hidden caption as shown", async () => {
+    vi.useFakeTimers();
+    sessionPromptMock.mockResolvedValue(prompt("/a"));
+    const c = caption();
+    await mounted(() => {
+      renderHook(() => useSessionPrompt("s1", c.ref));
+      renderHook(() => useSessionPrompt("s1", undefined, { followGitMoves: false }));
+      renderHook(() => useSessionPrompt("s2", undefined, { followGitMoves: false }));
+    });
+    c.show(false);
+    await act(async () => {
+      gitHandler!(moved(["s1", "s2"]));
+      await Promise.resolve();
+    });
+    expect(sessionPromptMock).not.toHaveBeenCalled();
+  });
+
   it("a hidden window reads nothing on a move", async () => {
     vi.useFakeTimers();
     sessionPromptMock.mockResolvedValue(prompt("/a"));

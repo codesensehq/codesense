@@ -82,6 +82,7 @@ struct FakeWatch {
     ready: bool,
     next: u64,
     attached: BTreeMap<u64, PathBuf>,
+    rewatched: Vec<PathBuf>,
     detached: Vec<PathBuf>,
 }
 
@@ -106,6 +107,10 @@ impl CheckoutWatch for FakeWatch {
         self.next += 1;
         self.attached.insert(self.next, checkout.root.clone());
         Some(GitWatchId::for_test(self.next))
+    }
+
+    fn rewatch(&mut self, checkout: &Checkout) {
+        self.rewatched.push(checkout.root.clone());
     }
 
     fn detach(&mut self, id: GitWatchId) {
@@ -326,7 +331,7 @@ impl Rig {
             dispatcher: &self.dispatcher,
             coalescer: &self.coalescer,
         };
-        act(&mut *self.registry.lock().unwrap(), &mut watch)
+        act(&mut self.registry.lock().unwrap(), &mut watch)
     }
 
     /// `session` read its caption in `cwd` long enough ago that no cache entry is fresh.
@@ -439,17 +444,98 @@ fn a_session_in_the_context_repo_leaves_the_context_watch_alone() {
 
     let events = rig.events_for(&[dirs.git_dir.join("index")]);
     assert_eq!(events.len(), 1);
+    // The live watcher may add a late kernel event from the fixture's own git writes.
     let context_moved = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert_eq!(context_moved.kinds, vec![GitMoveKind::Index]);
+    assert!(
+        context_moved.kinds.contains(&GitMoveKind::Index),
+        "{context_moved:?}"
+    );
 
     rig.release("s");
     assert_eq!(rig.watched(), context_watched);
     assert!(rig.events_for(&[dirs.git_dir.join("HEAD")]).is_empty());
+    // The live watcher may add a late kernel event from the fixture's own git writes.
     let context_moved = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert_eq!(context_moved.kinds, vec![GitMoveKind::Head]);
+    assert!(
+        context_moved.kinds.contains(&GitMoveKind::Head),
+        "{context_moved:?}"
+    );
 
     rig.watches
         .detach(Some(&rig.watcher), &rig.dispatcher, context);
+    assert!(rig.watched().is_empty());
+}
+
+/// A session in a managed clone's linked worktree registers a handler at that worktree's git
+/// dir, under the clone's `.git/worktrees` watch; the paths it gets are passed on, so
+/// removing the worktree still reaches the clone's watch, as a rescan there does.
+#[test]
+fn removing_a_linked_worktree_a_session_is_in_still_reaches_the_clones_admin_watch() {
+    let repos = linked();
+    let rig = Rig::new();
+    let side_dirs = GitDirs::resolve(&repos.linked).unwrap();
+    let admin = side_dirs.common_dir.join("worktrees");
+    let (admin_tx, admin_rx) = mpsc::channel();
+    let admin_tx = Mutex::new(admin_tx);
+    let admin_handler: crate::content_engine::DispatchHandler = Arc::new(move |path: &Path| {
+        let _ = admin_tx.lock().unwrap().send(path.to_path_buf());
+    });
+    rig.dispatcher
+        .register_handler(&admin, Arc::clone(&admin_handler));
+    rig.dispatcher
+        .register_rescan_handler(&admin, admin_handler);
+    rig.track("on-side", &repos.linked);
+
+    git(
+        &repos.main,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &repos.linked.to_string_lossy(),
+        ],
+    );
+    let removed = [side_dirs.git_dir.clone(), side_dirs.git_dir.join("HEAD")];
+    for path in &removed {
+        rig.dispatcher.dispatch(path);
+    }
+    let mut reached = vec![
+        admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+    ];
+    reached.sort();
+    assert_eq!(reached, removed);
+    rig.dispatcher.dispatch_rescan(&side_dirs.git_dir);
+    assert_eq!(
+        admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        side_dirs.git_dir
+    );
+    rig.release("on-side");
+}
+
+/// The app's watcher is replaced when its window reloads, dropping every kernel watch: a
+/// tracked checkout is watched on the new one at its next read, and its moves still emit.
+#[test]
+fn a_tracked_checkout_is_watched_again_once_the_watcher_restarts() {
+    let (_tmp, root) = repo();
+    let mut rig = Rig::new();
+    rig.track("s", &root);
+    let watched = rig.watched();
+    assert!(!watched.is_empty());
+
+    rig.watcher =
+        ContentWatcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&rig.dispatcher)).unwrap();
+    assert!(rig.watched().is_empty());
+    rig.track("s", &root);
+    assert_eq!(rig.watched(), watched);
+
+    let dirs = GitDirs::resolve(&root).unwrap();
+    let events = rig.events_for(&[dirs.git_dir.join("index")]);
+    assert_eq!(
+        events[&*root.to_string_lossy()].session_ids,
+        vec!["s".to_string()]
+    );
+    rig.release("s");
     assert!(rig.watched().is_empty());
 }
 

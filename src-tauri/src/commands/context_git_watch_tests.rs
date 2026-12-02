@@ -527,6 +527,7 @@ fn recording_subscriber(tx: mpsc::Sender<PathBuf>) -> GitSubscriber {
             let _ = tx.lock().unwrap().send(path.to_path_buf());
         }),
         on_rescan: Arc::new(|| {}),
+        keeps_paths: false,
     }
 }
 

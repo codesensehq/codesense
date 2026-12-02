@@ -72,6 +72,8 @@ impl Checkout {
 pub(crate) trait CheckoutWatch {
     /// Watch `checkout`; `None` while the app's watcher has not started.
     fn attach(&mut self, checkout: &Checkout) -> Option<GitWatchId>;
+    /// Make sure `checkout`, already attached, is watched: a restarted watcher lost it.
+    fn rewatch(&mut self, checkout: &Checkout);
     fn detach(&mut self, id: GitWatchId);
 }
 
@@ -94,8 +96,9 @@ pub(crate) struct SessionCheckouts {
 impl SessionCheckouts {
     /// A caption read of `session` returned at `at` with its cwd in `checkout` (`None`:
     /// outside any). Joins that worktree, leaving another one it was in; outside any, leaves.
-    /// A worktree is watched while it has a member; while nothing can be watched, nothing is
-    /// recorded, so the next read tries again.
+    /// A worktree is watched while it has a member, and each read watches it again (the
+    /// watcher dedupes) so a restarted watcher gets it back; while nothing can be watched,
+    /// nothing is recorded, so the next read tries again.
     pub(crate) fn track(
         &mut self,
         watch: &mut dyn CheckoutWatch,
@@ -119,6 +122,7 @@ impl SessionCheckouts {
             .get_mut(&key.0)
             .and_then(|worktrees| worktrees.get_mut(&key.1))
         {
+            watch.rewatch(checkout);
             worktree.sessions.insert(session.to_string(), at);
         } else {
             let Some(id) = watch.attach(checkout) else {
@@ -232,7 +236,11 @@ fn checkout_subscriber(checkout: &Checkout, coalescer: &Arc<MoveCoalescer>) -> G
         let coalescer = Arc::clone(coalescer);
         Arc::new(move || coalescer.note(&root, &ALL_KINDS))
     };
-    GitSubscriber { on_path, on_rescan }
+    GitSubscriber {
+        on_path,
+        on_rescan,
+        keeps_paths: false,
+    }
 }
 
 /// Worktree watches through the shared git watch layer.
@@ -253,6 +261,12 @@ impl CheckoutWatch for LayerWatch<'_> {
             &checkout.dirs,
             checkout_subscriber(checkout, self.coalescer),
         ))
+    }
+
+    fn rewatch(&mut self, checkout: &Checkout) {
+        if let Some(watcher) = self.watcher {
+            GitWatches::rewatch(watcher, &checkout.dirs);
+        }
     }
 
     fn detach(&mut self, id: GitWatchId) {
@@ -312,7 +326,7 @@ fn with_app_watch<R: tauri::Runtime>(
         coalescer: &coalescer,
     };
     let mut sessions = app_sessions().lock().unwrap_or_else(|e| e.into_inner());
-    act(&mut *sessions, &mut watch);
+    act(&mut sessions, &mut watch);
 }
 
 /// A local session's caption read returned with `cwd`: follow the checkout it is in.
@@ -326,6 +340,17 @@ pub(crate) fn note_caption_read<R: tauri::Runtime>(
     with_app_watch(app, |sessions, watch| {
         sessions.track(watch, session, checkout.as_ref(), at);
     });
+    // A read in flight when its session ended can land after that session's release: let it
+    // go again. The host forgets a session before its release runs, so whichever of the two
+    // comes second sees it gone.
+    if Option::is_some(&checkout)
+        && !matches!(
+            super::pty_backend::has_session(app, session),
+            super::pty_backend::Liveness::Known(true)
+        )
+    {
+        release_session(app, session);
+    }
 }
 
 /// A session ended: it leaves its checkout. Idempotent, and a no-op for a session never
