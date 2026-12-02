@@ -110,7 +110,7 @@ function seedFixture() {
 }
 
 describe("the open-work strip on the 14:02 fixture", () => {
-  it("shows the numbered items in open order, then the groups by name, then the CLI chip", () => {
+  it("shows the numbered items in open order, then the groups by name", () => {
     seedFixture();
     render(<OpenWorkStrip teamKey={TEAM} />);
     expect(stripSequence()).toEqual([
@@ -118,7 +118,6 @@ describe("the open-work strip on the 14:02 fixture", () => {
       "chip:418",
       "chip:notes",
       "group:Morning triage",
-      "cli:CLI",
     ]);
     expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
   });
@@ -145,14 +144,6 @@ describe("the open-work strip on the 14:02 fixture", () => {
     expect(
       screen.getByRole("button", { name: /^A group with a rather long display name, ⌃⌘\d$/ }),
     ).toHaveTextContent("A group with a rather long display name");
-  });
-
-  it("ends with the CLI chip even with no CLI group open, and the chip toggles the CLI", () => {
-    seedStrip([]);
-    render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(stripSequence()).toEqual(["cli:CLI"]);
-    fireEvent.click(screen.getByRole("button", { name: "⌘\\ CLI" }));
-    expect(strip.toggleTerminal).toHaveBeenCalledWith(TEAM);
   });
 
   it("a satellite strip holds its one workspace, selected, with no CLI chip", () => {

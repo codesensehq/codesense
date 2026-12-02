@@ -83,7 +83,7 @@ describe("the strip's slots stay put while the window is open", () => {
     const view = render(<OpenWorkStrip teamKey={TEAM} />);
     setOpen(A, C);
     view.rerender(<OpenWorkStrip teamKey={TEAM} />);
-    expect(stripSequence()).toEqual(["chip:a", "empty:2", "chip:c", "cli:CLI"]);
+    expect(stripSequence()).toEqual(["chip:a", "empty:2", "chip:c"]);
     expect(chipNames()).toEqual(["a, ⌘1", "c, ⌘3"]);
     await waitFor(() => expect(useViewerStore.getState().trayOrderByTeam[TEAM]?.[2]).toBe(C.id));
   });
