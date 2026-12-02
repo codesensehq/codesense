@@ -40,9 +40,12 @@ const STALLED = "Reading team context timed out. Retry when the scan finishes.";
 const liveWaiters = () =>
   vi.mocked(requestContentScan).mock.calls.filter(([, options]) => !options?.signal?.aborted)
     .length;
+const actualQueue =
+  await vi.importActual<typeof import("./content-scan-queue")>("./content-scan-queue");
 beforeEach(() => {
   partials.splice(0);
-  vi.mocked(requestContentScan).mockClear();
+  vi.mocked(requestContentScan).mockReset();
+  vi.mocked(requestContentScan).mockImplementation(actualQueue.requestContentScan);
   vi.useFakeTimers();
   scan.mockReset();
   seedFileRefresh();
@@ -108,7 +111,8 @@ describe("content scan lifecycle", () => {
       });
     }
     expect(scan).toHaveBeenCalledTimes(1);
-    expect(liveWaiters()).toBe(1);
+    // One waiter on the running scan and one on the queued follow-up.
+    expect(liveWaiters()).toBe(2);
     await act(async () => {
       pending.shift()!(buildTree("first"));
       await flush();
@@ -157,6 +161,182 @@ describe("content scan lifecycle", () => {
     expect(result.current.tree?.dirName).toBe("final");
     expect(result.current).toMatchObject({ loading: false, stalled: false, partialTree: null });
     expect(scan).toHaveBeenCalledTimes(1);
+  });
+  it("keeps a watcher bump's running scan streaming until the follow-up starts", async () => {
+    scan.mockImplementation(streamingRead);
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      partials[0](partialTree(1));
+      useFileRefreshStore.getState().bumpFileRefresh("team:acme:A", undefined, true);
+      await flush();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    expect(scan).toHaveBeenCalledTimes(1);
+    for (const filesSeen of [2, 3]) {
+      const shown = partialTree(filesSeen);
+      await act(async () => {
+        partials[0](shown);
+        await flush();
+      });
+      expect(result.current.partialTree).toBe(shown);
+    }
+    // The running scan hit its limit; the follow-up's partials take over once it starts.
+    const stopped = {
+      ...partialTree(3),
+      progress: { filesSeen: 3, filesPending: 1, dirsPending: 0, stopped: true },
+    };
+    await act(async () => {
+      pending.shift()!(stopped);
+      await flush();
+    });
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(result.current.partialTree).toBe(stopped);
+    const next = partialTree(4);
+    await act(async () => {
+      partials[1](next);
+      await flush();
+    });
+    expect(result.current.partialTree).toBe(next);
+    expect(liveWaiters()).toBe(1);
+  });
+  it("commits the running scan's complete tree behind a watcher bump, then the follow-up's", async () => {
+    scan.mockImplementation(streamingRead);
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      useFileRefreshStore.getState().bumpFileRefresh("team:acme:A", undefined, true);
+      await flush();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      pending.shift()!(buildTree("first"));
+      await flush();
+    });
+    expect(result.current.tree?.dirName).toBe("first");
+    // Behind a complete tree the follow-up's partials are ignored.
+    await act(async () => {
+      partials[1](partialTree(1));
+      await flush();
+    });
+    expect(result.current.partialTree).toBeNull();
+    await act(async () => {
+      pending.shift()!(buildTree("second"));
+      await flush();
+    });
+    expect(result.current.tree?.dirName).toBe("second");
+  });
+  it("fires one stall across a watcher bump's move, and leaves no timer once settled", async () => {
+    const stalls: boolean[] = [];
+    vi.mocked(requestContentScan).mockImplementation((args, options) =>
+      actualQueue.requestContentScan(args, {
+        ...options,
+        onStall: (stalled) => {
+          stalls.push(stalled);
+          options?.onStall?.(stalled);
+        },
+      }),
+    );
+    scan.mockImplementation(streamingRead);
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      partials[0](partialTree(1));
+      vi.advanceTimersByTime(5_000);
+      useFileRefreshStore.getState().bumpFileRefresh("team:acme:A", undefined, true);
+      await flush();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    // 15 s after the running scan's last partial, counted once.
+    await act(async () => {
+      vi.advanceTimersByTime(SCAN_STALL_MS - 5_150 - 1);
+      await flush();
+    });
+    expect(result.current.stalled).toBe(false);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await flush();
+    });
+    expect(result.current.stalled).toBe(true);
+    await act(async () => {
+      vi.advanceTimersByTime(SCAN_STALL_MS);
+      await flush();
+    });
+    expect(stalls).toEqual([true]);
+    await act(async () => {
+      pending.shift()!(buildTree("first"));
+      await flush();
+    });
+    expect(result.current.stalled).toBe(false);
+    await act(async () => {
+      pending.shift()!(buildTree("second"));
+      await flush();
+    });
+    expect(result.current.tree?.dirName).toBe("second");
+    expect(vi.getTimerCount()).toBe(0);
+  });
+  it("rejoins the running scan on a Retry while a follow-up is queued, so its stall counts from the Retry", async () => {
+    scan.mockImplementation(streamingRead);
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      partials[0](partialTree(1));
+      useFileRefreshStore.getState().bumpFileRefresh("team:acme:A", undefined, true);
+      await flush();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(SCAN_STALL_MS);
+      await flush();
+    });
+    expect(result.current.stalled).toBe(true);
+    await act(async () => {
+      result.current.refetch();
+      await flush();
+    });
+    expect(result.current.stalled).toBe(false);
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(SCAN_STALL_MS - 1);
+      await flush();
+    });
+    expect(result.current.stalled).toBe(false);
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+      await flush();
+    });
+    expect(result.current.stalled).toBe(true);
+    expect(scan).toHaveBeenCalledTimes(1);
+    // The queued follow-up still runs once the running scan ends.
+    await act(async () => {
+      pending.shift()!(buildTree("first"));
+      await flush();
+    });
+    expect(scan).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ stalled: false, tree: { dirName: "first" } });
   });
   it("shows today's timeout frame on a stall with nothing to show, and a Retry clears it until 15 s after its join", async () => {
     scan.mockImplementation(streamingRead);

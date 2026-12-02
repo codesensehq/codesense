@@ -57,6 +57,8 @@ type ScanState = Pick<UsePipelineTreeResult, "tree" | "loading" | "error"> & {
 
 const STALLED_ERROR = "Reading team context timed out. Retry when the scan finishes.";
 const isStopped = (tree: DerivedPipelineTree | null | undefined) => !!tree?.progress?.stopped;
+/** What a waiter asked the queue for: a Retry rejoins the running scan with the same request. */
+type ScanRequest = { args: Parameters<typeof requestContentScan>[0]; revision: number };
 
 const SCAN_DEBOUNCE_MS = 150;
 
@@ -91,7 +93,9 @@ const treeCache = createWarmCache<string, DerivedPipelineTree>({
  *   running scan rather than starting one. UI components MUST use this rather
  *   than touching fileRefreshKeys.
  * - Every scan streams: while no complete tree is held, the latest partial
- *   shows as `partialTree`. The hook holds one waiter, so one stall fires once.
+ *   shows as `partialTree`. The hook's waiter on the running scan stays live
+ *   until a queued follow-up starts, so a watcher bump never freezes the
+ *   partial; only the live waiter's partials and stall count.
  */
 export function usePipelineTree(
   repoPath: string,
@@ -171,8 +175,11 @@ export function usePipelineTree(
   const completeRef = useRef(seed !== undefined && !isStopped(seed));
   // A partial is held: the final tree commits even when its fingerprint is unchanged.
   const partialHeldRef = useRef(false);
-  // The hook's one waiter: a new request or teardown detaches the previous one.
-  const waiterRef = useRef<AbortController | null>(null);
+  // The hook's waiter on the running scan, and the request it made. Partials and stalls count only
+  // from it; it moves to a queued follow-up when that starts.
+  const liveRef = useRef<{ waiter: AbortController; request: ScanRequest } | null>(null);
+  // A queued follow-up; a newer request replaces it.
+  const pendingRef = useRef<AbortController | null>(null);
   // Fingerprint of the last tree we committed to state. Used to skip
   // state updates (and the downstream Dagre re-layout) when a rescan
   // produces a structurally identical tree — e.g. the user just saved
@@ -199,16 +206,22 @@ export function usePipelineTree(
   // sample seeded) at runtime has it "" until a reload, and requiring it left the
   // nav blank on the empty-team → first-content transition.
   const canScan = hydrated && !!teamContentPath && enabled && visible && !bootstrapExpired;
+  const detachAll = () => {
+    liveRef.current?.waiter.abort();
+    pendingRef.current?.abort();
+    liveRef.current = null;
+    pendingRef.current = null;
+  };
   useEffect(() => {
     if (canScan) return;
     generationRef.current += 1;
-    waiterRef.current?.abort();
+    detachAll();
     waitingForIdleRef.current = false;
   }, [canScan]);
   useEffect(
     () => () => {
       generationRef.current += 1;
-      waiterRef.current?.abort();
+      detachAll();
     },
     [],
   );
@@ -275,38 +288,55 @@ export function usePipelineTree(
       // PTS-2 / R-14: scanner takes teamContentPath directly; the scan-scope
       // arg is hardcoded "" (scope-collapse at the scanner boundary). This ""
       // is flow-2 (the scanner IPC param), NOT the override-glob prefix.
-      waiterRef.current?.abort();
+      // A Retry while a follow-up is queued rejoins the running scan, restarting the stall clock;
+      // the follow-up stays queued.
+      const live = liveRef.current;
+      const rejoin = manualRetry && live !== null && pendingRef.current !== null;
+      const request: ScanRequest = rejoin
+        ? live.request
+        : {
+            args: [
+              teamContentPath,
+              "",
+              scopePath,
+              mainDoc,
+              summaryHeadings,
+              configuredSourceRepos,
+              validTeams,
+            ],
+            revision: refreshKey,
+          };
       const waiter = new AbortController();
-      waiterRef.current = waiter;
-      const current = () => generation === generationRef.current && !waiter.signal.aborted;
-      requestContentScan(
-        [
-          teamContentPath,
-          "",
-          scopePath,
-          mainDoc,
-          summaryHeadings,
-          configuredSourceRepos,
-          validTeams,
-        ],
-        {
-          revision: refreshKey,
-          signal: waiter.signal,
-          // Never fingerprinted or cached, and ignored behind a complete tree
-          // (stale-while-revalidate), so a rescan never shrinks the list.
-          onPartial: (partial) => {
-            if (!current() || completeRef.current) return;
-            partialHeldRef.current = true;
-            setScanState((prev) => ({ ...prev, partialTree: partial, loading: true }));
-          },
-          onStall: (stalled) => {
-            if (!current()) return;
-            setScanState((prev) => (prev.stalled === stalled ? prev : { ...prev, stalled }));
-          },
+      const replaced = rejoin ? null : pendingRef.current;
+      if (!rejoin) pendingRef.current = waiter;
+      const isLive = () => liveRef.current?.waiter === waiter;
+      const current = () => generation === generationRef.current && isLive();
+      requestContentScan(request.args, {
+        revision: request.revision,
+        signal: waiter.signal,
+        // Its job is running: it takes over from the hook's previous live waiter.
+        onStart: () => {
+          if (pendingRef.current === waiter) pendingRef.current = null;
+          if (isLive()) return;
+          liveRef.current?.waiter.abort();
+          liveRef.current = { waiter, request };
         },
-      )
-        .then((final) => {
+        // Never fingerprinted or cached, and ignored behind a complete tree
+        // (stale-while-revalidate), so a rescan never shrinks the list.
+        onPartial: (partial) => {
+          if (!current() || completeRef.current) return;
+          partialHeldRef.current = true;
+          setScanState((prev) => ({ ...prev, partialTree: partial, loading: true }));
+        },
+        onStall: (stalled) => {
           if (!current()) return;
+          setScanState((prev) => (prev.stalled === stalled ? prev : { ...prev, stalled }));
+        },
+      })
+        .then((final) => {
+          // A waiter that settles was live when its job ended; the follow-up's start may already
+          // have moved the hook on, so only the generation gates the final tree.
+          if (generation !== generationRef.current) return;
           failedRef.current = false;
           const stopped = isStopped(final);
           completeRef.current = !stopped;
@@ -333,7 +363,11 @@ export function usePipelineTree(
           setScanState({ tree, loading: false, error: null, partialTree, stalled: false });
         })
         .catch((e: unknown) => {
-          if (!current() || e instanceof ContentScanDetached) return;
+          if (generation !== generationRef.current || e instanceof ContentScanDetached) return;
+          // Replaced by this hook's own newer request (it may reject this as superseded).
+          if (!isLive() && pendingRef.current !== waiter) return;
+          // The running scan failed but a follow-up is queued: that is the retry.
+          if (isLive() && pendingRef.current !== null) return;
           if (e instanceof ContentScanSuperseded) {
             waitingForIdleRef.current = true;
             void e.whenIdle.then(() => {
@@ -350,6 +384,7 @@ export function usePipelineTree(
           // `tree` stays as it was; the last partial stays for the failure line to show.
           setScanState((prev) => ({ ...prev, loading: false, error: message, stalled: false }));
         });
+      replaced?.abort();
     }, wait);
 
     return () => {
