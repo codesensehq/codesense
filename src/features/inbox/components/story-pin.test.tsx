@@ -116,7 +116,9 @@ describe("StoryPin", () => {
   it("says when its own file last changed: its last commit from the first render, then each change to it, never another file's", async () => {
     // Midday, so an hour back is still today whatever the wall clock says (an hour after midnight it read "yesterday").
     vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 0, 2, 12, 0) });
-    onTestFinished(() => vi.useRealTimers());
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
     const file = `updated-${key}.md`;
     const committed = Date.now() - 3_600_000;
     history.committedAt.set(`stories/${file}`, Math.floor(committed / 1000));
