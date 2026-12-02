@@ -343,7 +343,10 @@ where
         .filter(|target| tiles_on && **target != current && on_machine.contains(*target))
         .and_then(|target| workspace_team_key(target).map(|team| (target, team)));
     let reach = match candidate {
-        Some((target, team)) => authorize(team).await.ok().map(|()| target.clone()),
+        Some((target, team)) => match authorize(team).await {
+            Ok(()) => Some(target.clone()),
+            Err(_) => None,
+        },
         None => None,
     };
     RemoteScope { current, reach }
@@ -1210,7 +1213,7 @@ pub async fn terminal_set_active(
     }
     match session {
         Some(session) => {
-            let target = workspace.workspace().clone();
+            let target = super::machines::RuntimeWorkspaceReference::workspace(&workspace).clone();
             in_session_host_toward(
                 app,
                 "terminal_set_active",
