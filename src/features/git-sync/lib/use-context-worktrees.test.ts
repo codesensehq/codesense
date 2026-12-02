@@ -148,3 +148,27 @@ it("a superseded read that answers late never overwrites a newer count", async (
   await stale.answer(3);
   expect(result.current.sources[0]?.count).toBe(7);
 });
+
+it("re-reads the worktree counts every 60 s while the menu is open and the window visible", async () => {
+  useWorktreeRosterStore.setState({ rows: [row("a")] });
+  const { result, rerender } = mount();
+  await flush();
+  await answerAll(1);
+  await act(() => vi.advanceTimersByTimeAsync(59_000));
+  expect(reads).toHaveLength(1);
+  await act(() => vi.advanceTimersByTimeAsync(3_000));
+  expect(reads).toHaveLength(2);
+  await answerAll(4);
+  expect(result.current.sources[0]?.count).toBe(4);
+
+  await setVisible(false);
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+  expect(reads).toHaveLength(2);
+  await setVisible(true);
+  await flush();
+  await answerAll(4);
+  const shown = reads.length;
+  rerender({ open: false });
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
+  expect(reads).toHaveLength(shown);
+});
