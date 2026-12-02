@@ -252,6 +252,56 @@ async function contrast(l: Locator) {
   return contrastRatio(compositeOver(hex(fg) + alpha, hex(bg)), hex(bg));
 }
 
+/** Type a shortcode in `field` and check the list it opens: six rows inside `room`, above
+ *  `composer` and clear of `send`, every text at 4.5:1 or more, the key line only with room, and
+ *  the last row reachable. Esc closes it back to the field. */
+async function shortcodesFit(
+  page: Page,
+  o: {
+    field: Locator;
+    room: Locator;
+    composer: Locator;
+    send: Locator;
+    compact: boolean;
+    shot: string;
+  },
+) {
+  await o.field.click();
+  await o.field.pressSequentially(" :celebrat");
+  const list = page.getByRole("listbox", { name: "Emoji matching :celebrat" });
+  await expect(list.getByRole("option")).toHaveCount(6);
+  const l = await box(list);
+  within(l, await box(o.room));
+  expect(l.y + l.height).toBeLessThanOrEqual((await box(o.composer)).y + 0.5);
+  expect(apart(l, await box(o.send))).toBe(true);
+  const selected = list.locator('[aria-selected="true"]');
+  for (const t of [
+    selected.locator(".sc-nm"),
+    selected.locator(".sc-kw"),
+    list.locator('[aria-selected="false"] .sc-nm').first(),
+    list.locator('[aria-selected="false"] .sc-kw').first(),
+  ])
+    expect(await contrast(t)).toBeGreaterThanOrEqual(4.5);
+  const foot = list.locator(".sc-foot");
+  if (o.compact) {
+    await expect(foot).toBeHidden();
+    expect(Math.round((await box(selected)).height)).toBe(24);
+  } else {
+    await expect(foot).toBeVisible();
+    expect(await contrast(foot)).toBeGreaterThanOrEqual(4.5);
+    expect(await contrast(foot.locator("kbd").first())).toBeGreaterThanOrEqual(4.5);
+  }
+  await shot(page, o.shot);
+  await page.keyboard.press("ArrowUp");
+  const last = list.getByRole("option").last();
+  await expect(last).toHaveAttribute("aria-selected", "true");
+  within(await box(last), l);
+  await page.keyboard.press("Escape");
+  await expect(list).toBeHidden();
+  await expect(o.field).toBeFocused();
+  await expect(o.field).toHaveValue(/ :celebrat$/);
+}
+
 for (const theme of ["light", "dark"] as const) {
   test.describe(`1:1 chat (${theme})`, () => {
     test(`the popover sits above the composer, right-aligned, clear of Send, and a GIF sends with its alt (${theme})`, async ({
@@ -358,6 +408,22 @@ for (const theme of ["light", "dark"] as const) {
         await page.keyboard.press("Escape");
         await expect(page.locator(".cs-emoji.ep")).toBeHidden();
         await expect(page.getByLabel("Message")).toBeFocused();
+      });
+    }
+
+    for (const [w, h] of [INBOX, [250, 250]] as const) {
+      test(`${w} × ${h}: the : shortcode list opens above the box, inside the chat, at 4.5:1 (${theme})`, async ({
+        page,
+      }) => {
+        await openDm(page, { theme, w, h });
+        await shortcodesFit(page, {
+          field: page.getByLabel("Message"),
+          room: page.locator(".ibx-ov"),
+          composer: dmComposer(page),
+          send: dmSend(page),
+          compact: w === 250,
+          shot: `dm-${w}x${h}-shortcodes-${theme}`,
+        });
       });
     }
 
@@ -697,6 +763,22 @@ for (const theme of ["light", "dark"] as const) {
         for (const l of [emoji, page.getByTestId("workspace-chat-send")])
           await expect(l).toBeVisible();
       });
+
+      for (const [w, h] of [[250, 250], POPOVER] as const) {
+        test(`${host} ${w} × ${h}: the : shortcode list opens above the composer, inside the chat, at 4.5:1 (${theme})`, async ({
+          page,
+        }) => {
+          await open(page, { host, w, h, theme });
+          await shortcodesFit(page, {
+            field: page.getByLabel("Compose message"),
+            room: chat(page),
+            composer: page.getByTestId("workspace-chat-compose"),
+            send: page.getByTestId("workspace-chat-send"),
+            compact: w === 250,
+            shot: `${host}-${w}x${h}-shortcodes-${theme}`,
+          });
+        });
+      }
 
       test(`${host} 250 × 250 with an error: no overflow, and the GIF button, error and Send all show (${theme})`, async ({
         page,

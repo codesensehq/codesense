@@ -3271,6 +3271,7 @@ button.ibx-media-open {
    and no key line. */
 [data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.sc {
   left: 10px;
+  width: min(320px, calc(100% - 20px));
 }
 .ibx-comp.compact {
   --cs-sc-row: 24px;
