@@ -21,7 +21,6 @@ import {
   Minimize,
   Minus,
   X,
-  PanelTopOpen,
   ChevronDown,
   FolderKanban,
   FileDiff,
@@ -39,7 +38,6 @@ import type {
 import { cn } from "@/lib/utils";
 import { getViewerState } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import {
-  useStoryHudShown,
   useSourceDiffShown,
   useWorktreeEditorOpen,
   useEditorChoice,
@@ -143,7 +141,7 @@ const CHROME_ICON_BUTTON =
  *  `diffCapable` so no need to OR it in. */
 function hasViewOptions(kind: Workspace["kind"]): boolean {
   const caps = getKindCapabilities(kind);
-  return Boolean(caps.hudToggle || caps.sourceCapable);
+  return caps.sourceCapable;
 }
 
 /** A control folded into the ⋮ menu when the tile is too narrow to show it. */
@@ -917,7 +915,6 @@ function TileViewOptionsMenu({
   // Hooks run unconditionally over the fixed toggle set; the capability flags
   // below decide which descriptors actually render. Actions are read via
   // getState() (stable refs — no per-tile subscription needed).
-  const storyHudShown = useStoryHudShown(ws.id);
   // Per-tab visibility keys on sessionId — fall back to a benign empty string
   // on a tile with no active tab yet (toggle actions below bail on falsy).
   const sourceDiffShown = useSourceDiffShown(activeTabId);
@@ -937,22 +934,11 @@ function TileViewOptionsMenu({
     [sourceDiffShown, preMenuFocus, ws.id, teamKey],
   );
   const codeEditorOpen = useWorktreeEditorOpen(activeTabId);
-  const hudShortcut = useEffectiveShortcut("viewer.toggle-story-hud");
   const sourceDiffShortcut = useEffectiveShortcut("viewer.toggle-source-diff");
   // SLW-DV-3: the code-editor view toggle's rebindable hint.
   const codeEditorShortcut = useEffectiveShortcut("viewer.toggle-code-editor");
 
   const options: TileViewOption[] = [
-    caps.hudToggle && {
-      key: "story-hud",
-      icon: PanelTopOpen,
-      // The HUD renders the epic README on an epic tile, the story doc otherwise.
-      label: ws.kind === "epic" ? "Epic summary" : "Story summary",
-      shown: storyHudShown,
-      shortcut: hudShortcut,
-      onToggle: () => getViewerState().toggleStoryHudShown(ws.id),
-      testId: `story-hud-toggle-${ws.id}`,
-    },
     // SW-VE-12: source-diff tracks `diffCapable` (root/story/generic);
     // code-editor tracks `sourceCapable` (every live kind). The overlay
     // surfaces its own empty-state matrix downstream (no repository /

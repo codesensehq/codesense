@@ -57,8 +57,9 @@ export interface WorkspaceKindCapabilities {
   loadMigration: LoadMigrationPolicy;
   /** Shows the story-status badge/dropdown. Sites: workspace-pill, terminal-tile-chrome. */
   statusBadge: boolean;
-  /** Shows the story/epic-HUD chrome toggle. Site: terminal-tile-chrome. */
-  hudToggle: boolean;
+  /** Has a story or epic doc to open in the viewer: a shell tab's caption offers Open story
+   *  in viewer, and its agent tabs' chats pin the story. Site: terminal-grid-caption. */
+  storyInViewer: boolean;
   /** Per-tab-primitives: this kind is rooted at a USER-POKABLE folder — a dir
    *  the viewer can list and read files from (the per-tab Source icon lights
    *  on `sourceCapable && folderResolved`). TRUE for every folder-rooted kind,
@@ -114,7 +115,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "root",
     loadMigration: "drop", // server-minted on activation; dropped on load
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -133,7 +134,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "epic-member",
     loadMigration: "keep",
     statusBadge: true,
-    hudToggle: true,
+    storyInViewer: true,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -154,7 +155,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "epic-member",
     loadMigration: "keep-if-valid",
     statusBadge: false,
-    hudToggle: true,
+    storyInViewer: true,
     sourceCapable: true,
     diffCapable: false,
     resolvesDocTitle: true,
@@ -173,7 +174,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "ungrouped",
     loadMigration: "keep-if-valid",
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false,
@@ -199,7 +200,7 @@ export const WORKSPACE_KIND_CAPABILITIES: Record<WorkspaceKind, WorkspaceKindCap
     trayGroup: "ungrouped",
     loadMigration: "keep",
     statusBadge: false,
-    hudToggle: false,
+    storyInViewer: false,
     sourceCapable: true,
     diffCapable: true,
     resolvesDocTitle: false, // no backing doc → label = the dir leaf (workspaceDisplayLabel)
