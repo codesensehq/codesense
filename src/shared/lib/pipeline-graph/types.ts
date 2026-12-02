@@ -216,6 +216,11 @@ export type MainDoc = {
    * `MainDoc.subject_id`.
    */
   subjectId?: string;
+  /**
+   * Listed but not read yet: on a partial tree a streaming scan sends, or on
+   * the final tree of one that stopped. Absent when false. Rust `MainDoc.pending`.
+   */
+  pending?: boolean;
 };
 
 /**
@@ -281,6 +286,11 @@ export type DocRef = {
    * Rust `DocRef.subject_id`.
    */
   subjectId?: string;
+  /**
+   * A story-kind file listed but not read yet, shown as a plain row until it
+   * is. Absent when false. Rust `DocRef.pending`.
+   */
+  pending?: boolean;
 };
 
 export type DerivedPipelineTree = {
@@ -308,6 +318,25 @@ export type DerivedPipelineTree = {
   orderError: string | null;
   /** Epic main doc metadata (README.md / index.md / configured). Null if absent. */
   mainDoc: MainDoc | null;
+  /** A dir found but not listed yet. Absent when false. Rust `DerivedPipelineTree.pending`. */
+  pending?: boolean;
+  /**
+   * On the root of a tree a streaming scan sends: how far it got. Absent on a
+   * complete final tree. Rust `ScanProgress`.
+   */
+  progress?: ScanProgress;
+};
+
+/** How far a streaming scan got. Rust `pipeline_scanner::partial::ScanProgress`. */
+export type ScanProgress = {
+  /** Files listed so far, inherited rows included. */
+  filesSeen: number;
+  /** Listed files not read yet. */
+  filesPending: number;
+  /** Dirs found but not listed yet. */
+  dirsPending: number;
+  /** The scan stopped at its hard limit: the tree is final, and what is pending stays so. */
+  stopped: boolean;
 };
 
 // ---------------------------------------------------------------------------
