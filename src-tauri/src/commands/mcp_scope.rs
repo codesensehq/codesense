@@ -3180,7 +3180,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scoped_profile_launch_gets_hooks_only_where_the_folder_lacks_them() {
+    fn a_scoped_profile_launch_runs_its_own_tokened_hook_beside_the_folders() {
         let _home_env = crate::routines::test_support::TempHome::new();
         let dir = tempfile::tempdir().unwrap();
         git_repo(dir.path());
@@ -3210,11 +3210,13 @@ mod tests {
         let settings: Value =
             serde_json::from_slice(&std::fs::read(&args[at + 1]).unwrap()).unwrap();
         assert_eq!(settings["permissions"]["defaultMode"], json!("dontAsk"));
+        let stop = settings["hooks"]["Stop"].to_string();
         assert_eq!(
             notify_hook_count(&settings, "Stop"),
-            0,
-            "the folder runs it already"
+            1,
+            "the folder's tokenless hook is refused for a tab with a token: {stop}"
         );
+        assert!(stop.contains("--tab-token"), "{stop}");
         assert_eq!(notify_hook_count(&settings, "PreToolUse"), 1);
         assert_eq!(
             git_status_all(dir.path()),
