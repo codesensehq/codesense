@@ -1026,6 +1026,21 @@ describe("kit.chat.gifStage", () => {
     expect(bare.stage.media().alt).toBe("GIF");
   });
 
+  it("a pick restored with an edited description shows it, and an emptied one falls back to the title", () => {
+    const s = staged({ pick: { ...pick, alt: "Edited before" } });
+    expect(s.$(".gs-desc")!.textContent).toBe("Edited before");
+    const field = s.startEdit();
+    field.value = "";
+    key(field, "Enter");
+    expect(s.stage.media().alt).toBe("Ship It Dog");
+  });
+
+  it("caps the description so it fits the alt a chat message carries", () => {
+    const field = staged().startEdit();
+    // 340 UTF-16 units of at most 3 UTF-8 bytes each stay inside 1 KiB.
+    expect(field.maxLength).toBe(340);
+  });
+
   it("leaving the field keeps what was typed", () => {
     const s = staged();
     const field = s.startEdit();

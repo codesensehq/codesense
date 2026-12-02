@@ -283,16 +283,20 @@ export function mountGifPicker(el,{act,uiState=null,onStage=()=>{},provider:gues
 
 // mountGifStage(el, {pick, onRemove, onChange, onDone}): the staged GIF inside the composer box, above the text. Its description (the alt text agents read) is
 // never typed to send: it is the pick's (the provider's title, else the search term), shown as one line, and "GIF" when there is none. ⋯ opens a menu: Edit
-// description swaps the line for a field (Enter or leaving it saves, Esc cancels, both call onDone so the page moves to the message; an emptied field falls back
-// to the pick's) and Remove GIF. × or Backspace on the thumbnail removes it too (onRemove); onChange(alt) hears each saved description. The thumbnail is the
+// description swaps the line for a field (Enter saves and Esc cancels, both calling onDone so the page moves to the message; leaving it saves and leaves
+// focus where it went; an emptied field falls back
+// to the provider's title) and Remove GIF. × or Backspace on the thumbnail removes it too (onRemove); onChange(alt) hears each saved description. The thumbnail is the
 // still: the animated rendition is a provider URL the page's CSP does not load, so it plays only once sent, in the thread.
+// The longest description the field takes, in UTF-16 units: at most 3 UTF-8 bytes each, so it stays inside the 1 KiB alt a chat message carries.
+const GIF_ALT_MAX=340;
 export function mountGifStage(el,{pick,onRemove=()=>{},onChange=()=>{},onDone=()=>{},styles=true}){
  const doc=el.ownerDocument||document;
  if(styles)linkChatStyles(doc);
  const n=++gifIds,menuId=`cs-gif-menu-${n}`;
  const words=GIF_PROVIDER_COPY[pick.provider]||GIF_PROVIDER_COPY.giphy,still=gifStill(pick.previewData);
- const fallback=String(pick.alt||'').trim()||GIF_COPY.stage.fallback;
- let alt=fallback,gone=false,field=null;
+ // An emptied description falls back to the provider's title: a pick restored from a draft carries its edited alt, and its title as picked.
+ const fallback=String(pick.title||pick.alt||'').trim()||GIF_COPY.stage.fallback;
+ let alt=String(pick.alt||'').trim()||fallback,gone=false,field=null;
  const desc=h('span',{class:'gs-desc',title:GIF_COPY.stage.descTitle});
  const attr=h('span',{class:'gs-attr',text:words.poweredBy});
  const keys=h('span',{class:'gs-keys'},h('kbd',{text:'↵'}),` ${GIF_COPY.stage.save} · `,h('kbd',{text:'Esc'}),` ${GIF_COPY.stage.cancel}`);
@@ -335,7 +339,7 @@ export function mountGifStage(el,{pick,onRemove=()=>{},onChange=()=>{},onDone=()
  // The field replaces the line until Enter, Esc or leaving it ends the edit.
  function edit(){
   if(field||gone)return;
-  field=h('input',{class:'gs-in',type:'text',autocomplete:'off','aria-label':GIF_COPY.stage.description});
+  field=h('input',{class:'gs-in',type:'text',autocomplete:'off',maxlength:String(GIF_ALT_MAX),'aria-label':GIF_COPY.stage.description});
   field.value=alt;
   meta.replaceChildren(field,h('span',{class:'gs-under'},attr,keys));
   more.hidden=true;

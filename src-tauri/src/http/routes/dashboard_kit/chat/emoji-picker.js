@@ -38,7 +38,7 @@ function withTone(emoji,tones,tone){
  const tail=rest[0]==='\uFE0F'?rest.slice(1):rest;
  return first+toneMark(tone)+tail.join('');
 }
-const CELL_PX=36;
+const CELL_PX=36,MAX_COLS=16;
 let emojiIds=0;
 
 // mountEmojiPicker(el, {onPick, recents, tone, onTone, hint, load, anchor, onClose, styles}): the popover, appended to `el` (closed until open()).
@@ -48,7 +48,7 @@ let emojiIds=0;
 //   cell's aria-pressed, `note` the preview's second line). The default is "inserts".
 // - load(): resolves to the emoji data (emoji.json, parsed), read on the first open and kept; a failed read offers Retry.
 // - anchor: the control that opens it (an element, or a function returning one), so a click on it is not a click outside.
-// - onClose(reason): 'pick', 'escape', 'outside' or 'close'.
+// - onClose(reason): 'pick', 'escape', 'outside', 'close' (× or close()), or the reason the page passed to close().
 export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()=>0,onTone=()=>{},hint=()=>null,load,anchor=null,onClose=()=>{},styles=true}={}){
  const doc=el.ownerDocument||document,win=doc.defaultView||window;
  if(styles)linkChatStyles(doc);
@@ -72,15 +72,18 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
  const search=h('input',{type:'search',placeholder:EMOJI_COPY.search,'aria-label':EMOJI_COPY.search,'aria-controls':gridId,autocomplete:'off'});
  const clear=h('button',{type:'button',class:'ep-clear','aria-label':EMOJI_COPY.clear,hidden:true},icon('x'));
  const toneButton=h('button',{type:'button',class:'ep-tone'});
+ // × closes it ('close'); chat.css hides it, and a page that shows the picker as a sheet over its chat shows it.
+ const closeButton=h('button',{type:'button',class:'ep-close','aria-label':EMOJI_COPY.close,title:EMOJI_COPY.close},icon('x'));
  const tabs=h('div',{class:'ep-tabs',role:'tablist','aria-label':EMOJI_COPY.categories});
  const tones=h('div',{class:'ep-tones',role:'radiogroup','aria-label':EMOJI_COPY.skinTone},h('span',{text:EMOJI_COPY.skinTone}));
  EMOJI_COPY.tones.forEach((name,i)=>tones.append(h('button',{type:'button',role:'radio','aria-label':name,title:name,onclick:()=>chooseTone(i)},'✋'+toneMark(i))));
  const grid=h('div',{id:gridId,class:'ep-grid',role:'grid','aria-label':EMOJI_COPY.grid});
  const foot=h('div',{class:'ep-foot','aria-hidden':'true'});
  const status=h('span',{class:'ep-vh',role:'status'});
- root.append(h('div',{class:'ep-top'},h('label',{class:'ep-search'},icon('search'),search,clear),toneButton),tabs,tones,grid,foot,status);
+ root.append(h('div',{class:'ep-top'},h('label',{class:'ep-search'},icon('search'),search,clear),toneButton,closeButton),tabs,tones,grid,foot,status);
 
  clear.addEventListener('click',()=>{setQuery('');search.focus();});
+ closeButton.addEventListener('click',()=>close('close'));
  toneButton.addEventListener('click',()=>{toneOpen=!toneOpen;drawChrome();(toneOpen?tones.querySelector('[aria-checked="true"]'):toneButton).focus();});
  search.addEventListener('input',()=>{clear.hidden=!search.value;win.clearTimeout(typing);typing=win.setTimeout(()=>setQuery(search.value),60);});
  grid.addEventListener('scroll',followScroll);
@@ -92,8 +95,11 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
  function sectionsNow(){
   if(query.trim())return [{key:'results',label:EMOJI_COPY.results,items:searchEmoji(data,query)}];
   const recent=recents().map(({e,name,toneable})=>({e,name,toneable:toneable||0}));
-  return [{key:'recent',label:EMOJI_COPY.recentlyUsed,aria:EMOJI_COPY.recent,items:recent},...data.groups];
+  // An empty Recent is not drawn, so the first section always has a cell for the keys to reach.
+  return recent.length?[{key:'recent',label:EMOJI_COPY.recentlyUsed,aria:EMOJI_COPY.recent,items:recent},...data.groups]:data.groups;
  }
+ // The query typed in the last 60 ms, applied now, so a key that leaves search lands in its results.
+ function flushQuery(){win.clearTimeout(typing);typing=null;setQuery(search.value);}
  function setQuery(next){
   if(search.value!==next)search.value=next;
   clear.hidden=!next;
@@ -122,15 +128,18 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
    if(section){grid.scrollTop=section.offsetTop;gridEntry(+section.dataset.s,0);}
    selectTab(key);
   }},icon('c-'+key))));
+  const recentTab=tabs.querySelector('[data-key="recent"]');
+  if(recentTab)recentTab.hidden=!!data&&!recents().length;
+  if(recentTab?.hidden&&tab==='recent')tab=data.groups[0]?.key||tab;
   selectTab(query.trim()?null:tab);
  }
  function selectTab(key){
   if(key)tab=key;
-  for(const b of tabs.querySelectorAll('button')){b.setAttribute('aria-selected',String(b.dataset.key===key));b.tabIndex=b.dataset.key===(key||'recent')?0:-1;}
+  for(const b of tabs.querySelectorAll('button')){b.setAttribute('aria-selected',String(b.dataset.key===key));b.tabIndex=b.dataset.key===(key||tab)?0:-1;}
  }
  function followScroll(){
   if(!open||query.trim())return;
-  let key='recent';
+  let key=sections[0]?.key||'recent';
   for(const section of grid.querySelectorAll('section'))if(section.offsetTop<=grid.scrollTop+1)key=section.dataset.key;
   if(key!==tab)selectTab(key);
  }
@@ -253,6 +262,7 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
   if(e.key==='Tab'){
    const first=e.target===search&&e.shiftKey,last=!!cell&&!e.shiftKey;
    if(!first&&!last)return;
+   if(first){flushQuery();if(!data||!cellAt(...focusAt))return;}
    e.preventDefault();
    if(first)focusCell(...focusAt);else search.focus();
    return;
@@ -268,7 +278,7 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
    return;
   }
   if(e.target===search){
-   if(e.key==='ArrowDown'&&data&&sections[0]?.items.length){e.preventDefault();focusCell(0,0);}
+   if(e.key==='ArrowDown'){flushQuery();if(data&&sections[0]?.items.length){e.preventDefault();focusCell(0,0);}}
    else if(e.key==='Enter'){
     // Enter never reaches a form or a composer around the picker.
     e.preventDefault();
@@ -318,9 +328,10 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
   root.hidden=false;
   anchorEl()?.setAttribute('aria-expanded','true');
   doc.addEventListener('pointerdown',outside,true);
+  // The read starts first, so a reopen after a failed one shows loading, not the old error.
+  if(!data)read().catch(()=>{}).finally(()=>{if(open)drawGrid();});
   drawChrome();drawGrid();
   search.focus({preventScroll:true});
-  if(!data)read().catch(()=>{}).finally(()=>{if(open)drawGrid();});
  }
  function close(reason='close'){
   if(!open)return;
@@ -341,13 +352,15 @@ export function mountEmojiPicker(el,{onPick=()=>{},recents=()=>[],tone:toneOf=()
   toggle(){if(open)close('close');else openPicker();},
   isOpen:()=>open,
   cols:()=>cols,
-  // The columns the page's room allows; an open grid is redrawn with its focus and place kept.
+  // The columns the page's room allows (1 to 16; a value that isn't a number is ignored); an open grid is redrawn with its focus and place kept.
   setColumns(next){
-   const c=Math.max(1,Math.floor(Number(next))||1);
+   const n=Math.floor(Number(next));
+   if(!Number.isFinite(n))return;
+   const c=Math.min(MAX_COLS,Math.max(1,n));
    if(c===cols)return;
    if(open&&data)redrawGrid(c);else setCols(c);
   },
-  // Draw again after the page's state changed (a tone or a pressed emoji): the grid in place, the tone button and the foot.
+  // Draw again after the page's state changed (a tone or a pressed emoji): the tone button and the cells' pressed states, in place.
   refresh(){if(!open)return;drawChrome();if(data){for(const cell of grid.querySelectorAll('[data-i]')){const pressed=hintOf(cell.textContent).pressed;if(typeof pressed==='boolean')cell.setAttribute('aria-pressed',String(pressed));}}},
   destroy(){close('close');root.removeEventListener('keydown',keys);root.remove();},
  };

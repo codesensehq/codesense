@@ -252,6 +252,100 @@ describe("kit.chat.emojiPicker", () => {
     expect(s.onClose).toHaveBeenCalledWith("quiet");
   });
 
+  it("with no recents, draws no empty Recent and reaches the grid both ways from search", async () => {
+    const s = setup({ recents: () => [] });
+    s.picker.open();
+    await settle();
+    expect(s.picker.root.querySelector('[role="rowgroup"][aria-label="Recent"]')).toBeNull();
+    expect(s.$<HTMLButtonElement>('[role="tab"][data-key="recent"]')!.hidden).toBe(true);
+    const first = s.cells("Smileys & emotion")[0]!;
+    expect(first.tabIndex).toBe(0);
+    key(s.search(), "ArrowDown");
+    expect(document.activeElement).toBe(first);
+    key(first, "ArrowUp");
+    expect(document.activeElement).toBe(s.search());
+    s.search().dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Tab", shiftKey: true, bubbles: true, cancelable: true }),
+    );
+    expect(document.activeElement).toBe(first);
+    key(first, "Tab");
+    expect(document.activeElement).toBe(s.search());
+  });
+
+  it("ArrowDown straight after typing moves into the new results", async () => {
+    const s = setup();
+    s.picker.open();
+    await settle();
+    s.search().value = "thumbs";
+    s.search().dispatchEvent(new Event("input"));
+    key(s.search(), "ArrowDown");
+    expect(document.activeElement).toBe(s.cells("Results")[0]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(document.activeElement).toBe(s.cells("Results")[0]);
+  });
+
+  it("shows the loading state, not the error, when it reopens after a failed read", async () => {
+    let fail: (e: Error) => void = () => {};
+    const load = vi
+      .fn()
+      .mockImplementationOnce(() => new Promise((_, reject) => (fail = reject)))
+      .mockImplementation(() => new Promise(() => {}));
+    const s = setup({ load });
+    s.picker.open();
+    fail(new Error("HTTP 500"));
+    await settle();
+    expect(s.picker.root.textContent).toContain("Couldn't load emoji.");
+    s.picker.close();
+    s.picker.open();
+    expect(s.picker.root.textContent).not.toContain("Couldn't load emoji.");
+    expect(s.$(".ep-sk")).not.toBeNull();
+  });
+
+  it("keeps its columns in range, and keeps focus when they change while open", async () => {
+    const s = setup();
+    s.picker.setColumns(Infinity);
+    expect(s.picker.cols()).toBe(8);
+    s.picker.setColumns(Number.NaN);
+    expect(s.picker.cols()).toBe(8);
+    s.picker.setColumns(100);
+    expect(s.picker.cols()).toBe(16);
+    s.picker.setColumns(-3);
+    expect(s.picker.cols()).toBe(1);
+    s.picker.setColumns(8);
+    s.picker.open();
+    await settle();
+    key(s.search(), "ArrowDown");
+    key(document.activeElement!, "ArrowRight");
+    s.picker.setColumns(4);
+    expect(document.activeElement).toBe(s.cells("Recent")[1]);
+    expect(s.picker.root.style.getPropertyValue("--ep-cols")).toBe("4");
+  });
+
+  it("moves by row ends and sections with Home, End and the page keys", async () => {
+    const s = setup();
+    s.picker.open();
+    await settle();
+    key(s.search(), "ArrowDown");
+    key(document.activeElement!, "End");
+    expect(document.activeElement).toBe(s.cells("Recent")[1]);
+    key(document.activeElement!, "Home");
+    expect(document.activeElement).toBe(s.cells("Recent")[0]);
+    key(document.activeElement!, "PageDown");
+    expect(document.activeElement).toBe(s.cells("Smileys & emotion")[0]);
+    key(document.activeElement!, "PageUp");
+    expect(document.activeElement).toBe(s.cells("Recent")[0]);
+  });
+
+  it("sends a typed letter in the grid to search", async () => {
+    const s = setup();
+    s.picker.open();
+    await settle();
+    key(s.search(), "ArrowDown");
+    key(document.activeElement!, "h");
+    expect(document.activeElement).toBe(s.search());
+    expect(s.search().value).toBe("h");
+  });
+
   it("leaves no listener behind after destroy", async () => {
     const add = vi.spyOn(document, "addEventListener");
     const remove = vi.spyOn(document, "removeEventListener");

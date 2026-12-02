@@ -46,14 +46,18 @@ const ONE_EXACT=new RegExp(`^${ONE}$`,'u');
 const ONE_AT=new RegExp(`${ONE}|\\s+`,'uy');
 const MAX_LONE=3;
 
+// One grapheme segmenter for every message row, made on first use; null without Intl.Segmenter.
+let graphemeSegmenter;
+const segmenter=()=>graphemeSegmenter??=globalThis.Intl?.Segmenter?new Intl.Segmenter(undefined,{granularity:'grapheme'}):null;
+
 // isLoneEmoji(text): true for one to three emoji with only whitespace between or around them. With Intl.Segmenter each grapheme must be one emoji;
 // without it (some webviews), the emoji are matched one after another from the start.
 export function isLoneEmoji(text){
  if(typeof text!=='string')return false;
- const Segmenter=globalThis.Intl&&Intl.Segmenter;
+ const graphemes=segmenter();
  let count=0;
- if(Segmenter){
-  for(const {segment} of new Segmenter(undefined,{granularity:'grapheme'}).segment(text)){
+ if(graphemes){
+  for(const {segment} of graphemes.segment(text)){
    if(/^\s+$/u.test(segment))continue;
    if(!ONE_EXACT.test(segment)||++count>MAX_LONE)return false;
   }

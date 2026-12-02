@@ -246,6 +246,9 @@
 .cs-emoji .ep-clear .ep-i{width:12px;height:12px}
 .cs-emoji .ep-tone{flex:none;display:grid;place-items:center;width:30px;height:30px;border-radius:var(--cs-radius);box-shadow:inset 0 0 0 1px var(--cs-border);font-size:17px;line-height:1}
 .cs-emoji .ep-tone:hover,.cs-emoji .ep-tone[aria-expanded="true"]{background:var(--cs-hover)}
+/* × shows only where the page shows the picker as a sheet (it sets display). */
+.cs-emoji .ep-close{flex:none;display:none;place-items:center;width:30px;height:30px;border-radius:var(--cs-radius);color:var(--cs-muted-fg)}
+.cs-emoji .ep-close:hover{background:var(--cs-hover);color:var(--cs-fg)}
 /* In a narrow picker the tab and tone rows scroll sideways instead of clipping. */
 .cs-emoji .ep-tabs,.cs-emoji .ep-tones{flex:none;display:flex;align-items:center;height:34px;border-bottom:1px solid var(--cs-border);overflow-x:auto;scrollbar-width:none}
 .cs-emoji .ep-tabs[hidden],.cs-emoji .ep-tones[hidden]{display:none}
@@ -290,3 +293,7 @@
 .cs-emoji .ep-foot .nm{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .cs-emoji .ep-foot .nm b{font-size:var(--cs-text-sm);font-weight:600;color:var(--cs-fg)}
 .cs-emoji .ep-foot .keys{margin-left:auto;white-space:nowrap}
+/* A page that shows the picker as a sheet over its chat makes it a size container named cs-emoji-sheet: × shows and the preview footer goes. A sheet too
+   short for a row under the tabs and a heading keeps the search and one row of emoji that scrolls a row at a time. */
+@container cs-emoji-sheet (min-height:0px){.cs-emoji .ep-close{display:grid}.cs-emoji .ep-foot{display:none}}
+@container cs-emoji-sheet (max-height:140px){.cs-emoji .ep-tabs,.cs-emoji .ep-h{display:none}.cs-emoji .ep-grid{padding-bottom:0;scroll-snap-type:y mandatory}.cs-emoji .ep-cells button{scroll-snap-align:start}}
