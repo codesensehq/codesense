@@ -143,20 +143,9 @@ jobs:
             --project=tiles-webkit --project=tiles-chromium > "$RUNNER_TEMP/tiles-list.json"
           node scripts/tile-tags.mjs "$RUNNER_TEMP/tiles-list.json"
       - name: Run the @p0 tile specs
-        env:
-          PLAYWRIGHT_JSON_OUTPUT_NAME: tiles-p0-report.json
         run: >-
           pnpm exec playwright test -c playwright.mock.config.ts
           --project=tiles-webkit --project=tiles-chromium --grep @p0
-          --reporter=list,json
-      - name: Upload the @p0 report
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tiles-p0-${{ github.run_id }}-${{ github.run_attempt }}
-          path: tiles-p0-report.json
-          retention-days: 7
-          if-no-files-found: ignore
       - name: Upload failure traces
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
