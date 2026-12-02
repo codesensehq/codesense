@@ -6,7 +6,11 @@ import { dashboardRefKey } from "@/features/dashboard/lib/dashboard-ref";
 import { hasLiveFrames } from "@/features/dashboard/lib/frame-lifecycle";
 import { resolveSlot, revealSlot } from "@/features/shell/slots/reveal-slot";
 import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
-import { flipFocusedAgentTile } from "@/features/viewer/lib/agent-tile-keys";
+import {
+  flipFocusedAgentTile,
+  storyKeyOnFocusedAgentTile,
+} from "@/features/viewer/lib/agent-tile-keys";
+import { storyDocOf } from "@/shared/lib/story-doc";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 import { beginContextNavigation } from "@/shared/lib/context-navigation";
 import { create } from "zustand";
@@ -15,6 +19,7 @@ import { terminalChord } from "./terminal-chord";
 import { requestNewWorkspaceTerminal } from "@/features/viewer/lib/new-workspace-terminal";
 import {
   flipAgentView,
+  showAgentChat,
   useAgentInboxRailStore,
 } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { toast } from "sonner";
@@ -678,39 +683,46 @@ const shortcutActions: readonly ShortcutAction[] = [
       if (!jumpToWhatNeedsYou(teamKey)) flashBlockedNavForWorkspace(workspace?.id, "pulse");
     },
   },
+  // The ids keep their first names so saved rebinds carry over.
   {
     id: "viewer.toggle-story-hud",
-    label: "Toggle Story HUD",
-    menuPath: ["View", "Toggle Story HUD"],
+    label: "Toggle Story in Chat",
+    menuPath: ["View", "Toggle Story in Chat"],
     defaultKeystroke: "CmdOrCtrl+Shift+H",
     scope: "workspace",
     run: () => {
-      // SW-EW-28: show/hide the FOCUSED tile's story HUD (same per-workspace
-      // state the chrome toggle drives).
-      const { workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      useViewerStore.getState().toggleStoryHudShown(workspace.id);
+      // The story pinned in the agent's chat: open or closed on a chat, the chat with it open
+      // from the CLI. A shell tab opens it in the viewer.
+      if (storyKeyOnFocusedAgentTile("toggle")) return;
+      const { teamKey, workspace } = getActiveWorkspaceContext();
+      const doc = storyDocOf(workspace);
+      if (!workspace || !doc) return flashBlockedNavForWorkspace(workspace?.id, "pulse");
+      const viewer = useViewerStore.getState();
+      const tab = selectActiveTerminalTab(viewer, teamKey, workspace.id);
+      if (!tab) return flashBlockedNavForWorkspace(workspace.id, "pulse");
+      // Before Ready an agent tab counts as one, as it does for ⌘I.
+      if (!isRunningAgent(useAgentStateStore.getState(), tab))
+        return viewer.openStoryDocForTeam(teamKey, doc);
+      if (useAgentInboxRailStore.getState().bySession[tab]?.shown) {
+        viewer.toggleStorySheet(workspace.id);
+      } else {
+        viewer.toggleStorySheet(workspace.id, true);
+        showAgentChat(tab, "focus");
+      }
     },
   },
   {
     id: "viewer.toggle-story-hud-size",
-    label: "Expand / Collapse Story HUD",
-    menuPath: ["View", "Expand / Collapse Story HUD"],
+    label: "Open Story in Viewer",
+    menuPath: ["View", "Open Story in Viewer"],
     defaultKeystroke: "CmdOrCtrl+Shift+U",
     scope: "workspace",
     run: () => {
-      // SW-EW-28: expand/collapse the FOCUSED tile's HUD (the card's maximize and
-      // the panel's minimize buttons drive the same per-workspace size state). If
-      // the HUD is hidden, open it straight into the expanded view.
-      const { workspace } = getActiveWorkspaceContext();
-      if (!workspace) return;
-      const v = useViewerStore.getState();
-      if (!v.storyHudShown[workspace.id]) {
-        v.toggleStoryHudShown(workspace.id, true);
-        v.toggleStoryHudSize(workspace.id, true);
-      } else {
-        v.toggleStoryHudSize(workspace.id);
-      }
+      if (storyKeyOnFocusedAgentTile("viewer")) return;
+      const { teamKey, workspace } = getActiveWorkspaceContext();
+      const doc = storyDocOf(workspace);
+      if (!workspace || !doc) return flashBlockedNavForWorkspace(workspace?.id, "pulse");
+      useViewerStore.getState().openStoryDocForTeam(teamKey, doc);
     },
   },
   {

@@ -12,6 +12,7 @@ import { StageRail } from "@/shared/components/stage-rail";
 import { useSummaryHeadings } from "@/shared/hooks/use-summary-headings";
 import { useStoryDetails } from "@/shared/lib/pipeline-graph/use-story-details";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
+import { storyDocOf } from "@/shared/lib/story-doc";
 import { useOwnsScope } from "@/shared/lib/warm-scopes";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
@@ -28,10 +29,6 @@ export interface ChatStory {
   teamKey: string;
   repoPath?: string;
 }
-
-/** The doc a story pin opens: an epic's README, else the story's own file. */
-export const storyDocOf = (ws: Workspace): string | undefined =>
-  ws.kind === "epic" ? ws.epicDocPath : ws.storyFilePath;
 
 const hhmm = (ms: number) => {
   const d = new Date(ms);

@@ -197,17 +197,17 @@
       "shortcuts": [
         {
           "id": "viewer.toggle-story-hud",
-          "label": "Toggle Story HUD",
+          "label": "Toggle Story in Chat",
           "mac": "⌘⇧H",
           "winLinux": "Ctrl+Shift+H",
-          "menu": "Tile options (or View options) → Story summary (Epic summary on an epic)"
+          "menu": "Story pin in an agent tab's chat (on a shell tab: Open story in viewer in its caption)"
         },
         {
           "id": "viewer.toggle-story-hud-size",
-          "label": "Expand / Collapse Story HUD",
+          "label": "Open Story in Viewer",
           "mac": "⌘⇧U",
           "winLinux": "Ctrl+Shift+U",
-          "menu": "(not in menu)"
+          "menu": "Open story in viewer in a shell tab's caption"
         },
         {
           "id": "viewer.toggle-source-diff",
