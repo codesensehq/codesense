@@ -75,15 +75,17 @@ describe("buildWorkspaceList", () => {
     expect(build([], {}).noMatch).toBe(false);
   });
 
-  it("credits an agent only on a saved, closed row it made", () => {
+  it("credits an agent on a row it made until someone saves and opens it", () => {
     const by = { agentSession: "s1" };
     const model = build([
       row({ id: "a", createdBy: by }),
       row({ id: "b", createdBy: by, open: true }),
+      row({ id: "d", createdBy: by, open: true, saved: false }),
       row({ id: "c" }),
     ]);
     expect(model.saved.find((r) => r.id === "a")?.madeBy).toBe("s1");
-    expect(model.open[0].madeBy).toBeUndefined();
+    expect(model.open.find((r) => r.id === "b")?.madeBy).toBeUndefined();
+    expect(model.open.find((r) => r.id === "d")?.madeBy).toBe("s1");
     expect(model.saved.find((r) => r.id === "c")?.madeBy).toBeUndefined();
   });
 });

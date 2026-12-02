@@ -35,7 +35,7 @@ export function LeftNavToggle({
         role="radiogroup"
         aria-label="Nav: Agents, Context or Workspaces"
         data-testid="left-nav-toggle"
-        className="grid grid-cols-3 gap-0.5 rounded-md bg-muted/60 p-0.5 text-xs"
+        className="grid w-full grid-cols-3 gap-0.5 rounded-md bg-muted/60 p-0.5 text-[11px]"
         onKeyDown={onKeyDown}
       >
         {LEFT_NAV_VIEWS.map(({ id, label }, i) => {
@@ -54,7 +54,7 @@ export function LeftNavToggle({
               data-nav-view={id}
               aria-label={count ? `${label}, ${count} need you` : label}
               className={cn(
-                "flex h-6 min-w-0 items-center justify-center gap-1 rounded px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "flex h-6 min-w-0 items-center justify-center gap-1 rounded px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 on
                   ? "bg-background font-medium text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground",
@@ -63,7 +63,7 @@ export function LeftNavToggle({
             >
               <span className="truncate">{label}</span>
               {count > 0 && (
-                <Badge tone="needs" aria-hidden="true">
+                <Badge tone="needs" aria-hidden="true" className="h-3.5 min-w-3.5 px-1 text-[10px]">
                   {count}
                 </Badge>
               )}

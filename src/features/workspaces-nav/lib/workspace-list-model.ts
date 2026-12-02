@@ -22,7 +22,7 @@ export interface WorkspaceListRow {
   /** An open story workspace's story file, for its badge's stage. */
   storyFilePath?: string;
   lastOpenedAtMs: number;
-  /** An agent made and saved it, and nobody has opened it since. */
+  /** An agent made it, and it is still unsaved or nobody has opened it since. */
   madeBy?: string;
 }
 
@@ -82,9 +82,7 @@ export function sortSaved(rows: WorkspaceListRow[], sort: WorkspaceSort): Worksp
 }
 
 const madeByOf = (row: NamedWorkspaceRow): string | undefined =>
-  row.createdBy && row.createdBy !== "person" && row.saved && !row.open
-    ? row.createdBy.agentSession
-    : undefined;
+  row.createdBy !== "person" && (!row.saved || !row.open) ? row.createdBy.agentSession : undefined;
 
 export function buildWorkspaceList(input: {
   named: readonly NamedWorkspaceRow[];

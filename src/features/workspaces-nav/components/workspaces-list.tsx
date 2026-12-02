@@ -2,10 +2,10 @@
 /**
  * The left nav's Workspaces view: what's open, saved and unsaved. Open rows come first, then
  * saved ones by last use, each group's members under its header. A green dot means open in the
- * bottom pane, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save
+ * bottom pane, a hollow one saved and closed; "Unsaved" is a word in amber that turns into Save…
  * on hover. A row's arrow shows its running agents, and agents in no workspace get their own row.
  */
-import { BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronRight, Ellipsis, Layers, Plus, Search } from "lucide-react";
 import { memo, useMemo, useState, type KeyboardEvent } from "react";
 
 import {
@@ -74,7 +74,7 @@ function placeAgents(nodes: readonly AgentTreeNode[]): PlacedAgent<AgentSessionR
 }
 
 const ROW =
-  "group/ws flex h-7 min-w-0 items-center gap-1.5 rounded px-1 text-[13px] hover:bg-accent/40";
+  "group/ws flex h-7 min-w-0 items-center gap-1.5 rounded px-1 text-[13px] hover:bg-accent/40 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring has-[:focus-visible]:ring-inset";
 
 export function WorkspacesList({ teamKey }: { teamKey: string }) {
   const named = useNamedWorkspaces();
@@ -413,7 +413,7 @@ const WorkspaceRow = memo(function WorkspaceRow({
           <button
             type="button"
             aria-current={current ? "page" : undefined}
-            className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none focus-visible:underline"
+            className="flex min-w-0 flex-1 items-center gap-1.5 text-left outline-none"
             onClick={() => openRow(teamKey, row)}
             onKeyDown={onKeyDown}
           >
@@ -435,12 +435,23 @@ const WorkspaceRow = memo(function WorkspaceRow({
                 className="hidden rounded px-1 text-amber-600 hover:bg-accent/40 group-hover/ws:inline dark:text-amber-400"
                 onClick={() => save(row.id)}
               >
-                Save
+                Save…
               </button>
             </>
           )}
-          {row.madeBy && !row.open && <MadeBy session={row.madeBy} />}
-          {!row.open && !row.madeBy && row.lastOpenedAtMs > 0 && (
+          {row.madeBy && <MadeBy session={row.madeBy} />}
+          {!row.open && agents.length > 0 && (
+            <button
+              type="button"
+              tabIndex={-1}
+              className="flex items-center gap-0.5 rounded px-0.5 text-muted-foreground hover:text-foreground"
+              onClick={() => setExpanded(!expanded)}
+            >
+              {agents.length} running
+              <ArrowRight size={11} aria-hidden />
+            </button>
+          )}
+          {!row.open && !row.madeBy && agents.length === 0 && row.lastOpenedAtMs > 0 && (
             <span className="text-muted-foreground group-hover/ws:hidden">
               {whenText(row.lastOpenedAtMs)}
             </span>
@@ -519,7 +530,14 @@ function RowMenu({
         {!row.open && (
           <DropdownMenuItem onSelect={() => openRow(teamKey, row)}>Open below</DropdownMenuItem>
         )}
-        {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save</DropdownMenuItem>}
+        {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save…</DropdownMenuItem>}
+        {row.open && unsaved && (
+          <DropdownMenuItem
+            onSelect={() => void closeNamedWorkspace(row.id, { interactive: true })}
+          >
+            Close…
+          </DropdownMenuItem>
+        )}
         {row.open && !unsaved && (
           <DropdownMenuItem
             onSelect={() =>
@@ -541,19 +559,13 @@ function RowMenu({
             <DropdownMenuItem onSelect={() => duplicateNamedWorkspace(row.id)}>
               Duplicate
             </DropdownMenuItem>
-            <DropdownMenuSeparator />
-            {unsaved ? (
-              <DropdownMenuItem
-                variant="destructive"
-                onSelect={() => void closeNamedWorkspace(row.id, { interactive: true })}
-              >
-                Discard…
-                <span className="ml-auto text-xs">asks first</span>
-              </DropdownMenuItem>
-            ) : (
-              <DropdownMenuItem variant="destructive" onSelect={() => onDelete(row)}>
-                Delete workspace…
-              </DropdownMenuItem>
+            {!unsaved && (
+              <>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem variant="destructive" onSelect={() => onDelete(row)}>
+                  Delete workspace…
+                </DropdownMenuItem>
+              </>
             )}
           </>
         )}
