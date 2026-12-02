@@ -714,8 +714,9 @@ pub(crate) fn clear_row_meta(root: &Path) {
 /// `path`'s head: kept in `cache` while the stamp in `meta` holds, else read. Stat, read,
 /// re-stat: a read whose stamp moved meanwhile serves this row but isn't kept, and a failed read
 /// never is (a `chmod` doesn't move the stamp, so a kept failure would stick). Nor is a head
-/// whose mtime is racy (`may_store`): a same-length rewrite within the mtime tick would keep that
-/// stamp, so the stale head would be served. A file with no stamp is read every time.
+/// whose mtime was racy when its read began (`may_store`, read before the read): a same-length
+/// rewrite within the mtime tick would keep that stamp, so the stale head would be served. A file
+/// with no stamp is read every time.
 fn cached_row_meta(
     cache: &RowMetaCache,
     path: &Path,
@@ -730,8 +731,9 @@ fn cached_row_meta(
     if let Some(head) = RowMetaCache::get(cache, path, stamp) {
         return Some(head);
     }
+    let storable = may_store(stamp);
     let head = read_row_meta(path, format)?;
-    if restamp(path) == Some(stamp) && may_store(stamp) {
+    if restamp(path) == Some(stamp) && storable {
         RowMetaCache::insert(cache, path, stamp, head.clone());
     }
     Some(head)

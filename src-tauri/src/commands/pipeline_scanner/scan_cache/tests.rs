@@ -574,6 +574,39 @@ fn a_same_tick_rewrite_is_seen_by_the_next_scan() {
 }
 
 #[test]
+fn a_rewrite_during_the_read_onto_its_tick_is_not_stored() {
+    let tmp = tempfile::tempdir().unwrap();
+    let content = tmp.path();
+    let story = content.join("racy.md");
+    write(&story, RACY);
+    let mtime = fs::metadata(&story).unwrap().modified().unwrap();
+    let _clock = clock::set_now(mtime);
+    // The read starts within the window; before its re-stat the clock passes the window and a
+    // same-length rewrite lands on the same mtime, so the re-stat still matches.
+    let target = story.clone();
+    let mut later = None;
+    seams::set_before_restat(Some(Box::new(move |path: &Path| {
+        if path == target && later.is_none() {
+            later = Some(clock::set_now(mtime + RACY_WINDOW));
+            fs::write(path, RACY.replace("backlog", "blocked")).unwrap();
+            set_mtime(path, mtime);
+        }
+    })));
+    let cache = fresh_cache();
+    let (tree, _) = scan(None, &cache, content);
+    seams::set_before_restat(None);
+
+    assert!(
+        json(&tree).contains("\"status\":\"backlog\""),
+        "the scan used its read"
+    );
+    assert_eq!(cached_files(&cache), 0, "but didn't store it");
+    let (tree, (hits, inline, _)) = scan(None, &cache, content);
+    assert_eq!((hits, inline), (0, 1), "the next scan reads it again");
+    assert!(json(&tree).contains("\"status\":\"blocked\""));
+}
+
+#[test]
 fn an_old_file_is_stored_and_served_warm() {
     let tmp = tempfile::tempdir().unwrap();
     let content = tmp.path();

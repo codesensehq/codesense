@@ -795,6 +795,41 @@ fn a_same_tick_rewrite_is_seen_by_the_next_listing() {
 }
 
 #[test]
+fn a_rewrite_during_the_read_onto_its_tick_is_not_kept() {
+    use crate::commands::pipeline_scanner::scan_cache::seams;
+    use crate::content_engine::mtime_cache::{clock, RACY_WINDOW};
+    let (_tmp, own) = doc_folder();
+    let story = own.join("story.md");
+    let _clock = clock::set_now(doc_mtime());
+    // The read starts within the window; before its re-stat the clock passes the window and a
+    // same-length rewrite lands on the same mtime, so the re-stat still matches.
+    let target = story.clone();
+    let mut later = None;
+    seams::set_before_restat(Some(Box::new(move |path: &Path| {
+        if path == target && later.is_none() {
+            later = Some(clock::set_now(doc_mtime() + RACY_WINDOW));
+            std::fs::write(path, STORY.replace("todo", "done")).unwrap();
+            set_mtime(path, DOC_MTIME_MS);
+        }
+    })));
+    let cache = RowMetaCache::new(ROW_META_CAP);
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    seams::set_before_restat(None);
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("todo")),
+        "served from the read"
+    );
+    assert_eq!(RowMetaCache::len(&cache), 0, "but not kept");
+    let (row, reads) = counting(|| row_with(&cache, &story).unwrap());
+    assert_eq!(
+        (reads, &row["status"]),
+        (1, &json!("done")),
+        "the next listing reads it again"
+    );
+}
+
+#[test]
 fn an_old_file_is_stored_and_served_warm() {
     use crate::content_engine::mtime_cache::{clock, RACY_WINDOW};
     let (_tmp, own) = doc_folder();

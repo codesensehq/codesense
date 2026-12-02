@@ -37,8 +37,9 @@
 //! serve the old value until the file changes again. [`may_store`] refuses an
 //! entry whose mtime is within [`RACY_WINDOW`] of now (or after it), as git does
 //! for its index. The scan cache and the file view's row cache call it before
-//! they store; [`MtimeKeyedCache::insert`] itself doesn't, so its other users
-//! keep their behaviour.
+//! they read a file and store only what it trusted;
+//! [`MtimeKeyedCache::insert`] itself doesn't call it, so its other users keep
+//! their behaviour.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -69,8 +70,10 @@ pub const RACY_WINDOW: Duration = Duration::from_secs(2);
 /// is within [`RACY_WINDOW`] of now or after now: a same-length rewrite could
 /// still land on that mtime, or the clock was wrong when it was written. The
 /// caller still serves what it read; the next read of the file reads it again.
-/// Call it after the re-stat, so a later rewrite's mtime is at least the now
-/// read here.
+/// Call it before the read, with the stamp from before the read, and store only
+/// when the re-stat after the read matches that stamp too. A rewrite during the
+/// read then has an mtime of at least the now read here, so it moves the stamp;
+/// a now read later would trust a rewrite that lands on the stored tick.
 pub fn may_store(stamp: FileStamp) -> bool {
     let Ok(now) = SystemTime::duration_since(&clock::now(), UNIX_EPOCH) else {
         return false;
