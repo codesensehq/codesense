@@ -507,7 +507,7 @@ function NotesPane() {
         toast.error(outcome.message);
         return;
       }
-      if (outcome.kind === "uncertain") {
+      if (outcome.kind === "uncertain" || outcome.kind === "typed") {
         toast.warning(outcome.message);
         return;
       }

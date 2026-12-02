@@ -167,6 +167,16 @@ describe("PTY operations", () => {
     expect(mockInvoke).toHaveBeenCalledWith("write_pty", { sessionId: "sess1", data: "ls\n" });
   });
 
+  it("writePty names an agent's write so an open ask refuses it", async () => {
+    mockInvoke.mockResolvedValue(undefined);
+    await writePty("sess1", "\r", "agent");
+    expect(mockInvoke).toHaveBeenLastCalledWith("write_pty", {
+      sessionId: "sess1",
+      data: "\r",
+      origin: "agent",
+    });
+  });
+
   it("resizePty invokes resize_pty with sessionId, cols, and rows", async () => {
     mockInvoke.mockResolvedValue(undefined);
     await resizePty("sess1", 120, 40);

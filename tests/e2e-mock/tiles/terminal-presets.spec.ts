@@ -2,9 +2,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * With tiles on a workspace tile draws no tab strip, so the terminal layout picker is the way
- * to see a workspace's terminals side by side: it shows for a workspace with several terminals
- * and no grid, and each preset draws every terminal as a pane laid out that way.
+ * With tiles on a workspace tile's tab bar shows one terminal at a time, so the terminal layout
+ * picker is the way to see a workspace's terminals side by side: it shows for a workspace with
+ * several terminals and no grid, and each preset draws every terminal as a pane laid out that way.
  */
 
 /** The active workspace's terminal ids and its host grid's preset and cells. */

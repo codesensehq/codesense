@@ -3458,6 +3458,7 @@ mod tests {
     #[path = "hook_trust_respawn_tests.rs"]
     mod hook_trust_respawn_tests;
     use super::*;
+    use codesense_pty_core::domain::InputOrigin;
     use codesense_pty_core::runner::{LocalPtyRunner, PtyRunner};
     use codesense_session_server::testing::{
         alive, registration, sh, sh_spec, wait_until, RecordingSink, TestServer,
@@ -5234,7 +5235,7 @@ mod tests {
         assert_eq!(has_session(handle, "forged"), Liveness::Known(false));
         let host = resolve_session_backend(handle, "mcp-1").unwrap();
         assert_eq!(
-            host.submit_shell_line(&sid("mcp-1"), "hello", 100, 5000)
+            host.submit_shell_line(&sid("mcp-1"), "hello", 100, 5000, InputOrigin::Agent)
                 .map(|outcome| outcome.submitted),
             Ok(true)
         );
@@ -5570,7 +5571,9 @@ mod tests {
         );
         let attached = subscribe(app.handle(), "echo", &ViewportId::new("webview")).unwrap();
         let stream = heard(&app, format!("pty-output-stream-{}", attached.stream_id.0));
-        local.write(&sid("echo"), b"x\r").unwrap();
+        local
+            .write(&sid("echo"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| stream.lock().unwrap().contains("GOT=x")));
         local.kill(&sid("echo")).unwrap();
     }
@@ -6010,7 +6013,9 @@ mod tests {
         assert_ne!(fresh, reserved);
         let on_fresh = heard(&app, format!("pty-output-stream-{fresh}"));
 
-        client.write(&sid("rs"), b"x\r").unwrap();
+        client
+            .write(&sid("rs"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| on_reserved.lock().unwrap().contains("GOT=x")));
         assert!(wait_until(|| on_fresh.lock().unwrap().contains("GOT=x")));
         assert_eq!(streams.attached_on(host).len(), 2);
@@ -6060,7 +6065,9 @@ mod tests {
         assert!(Arc::ptr_eq(&old_unsubscribe_client, &client));
         assert!(attached.snapshot.vt.contains("BEFORE"));
         let stream = heard(&app, format!("pty-output-stream-{}", attached.stream_id.0));
-        client.write(&sid("re"), b"x\r").unwrap();
+        client
+            .write(&sid("re"), b"x\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| stream.lock().unwrap().contains("AFTER=x")));
 
         // Retain the same viewport under the verified remote namespace. This
@@ -6172,7 +6179,9 @@ mod tests {
                 .contains(&attached.stream_id.0.to_string())),
             "the viewport that missed output is reported lost"
         );
-        again.write(&sid("re"), b"y\r").unwrap();
+        again
+            .write(&sid("re"), b"y\r", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| sidecar.text("re").contains("LAST=y")));
         let sent = stream.lock().unwrap().clone();
         assert_eq!(sent.matches("AFTER=x").count(), 1, "{sent}");

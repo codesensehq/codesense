@@ -262,5 +262,7 @@ export function sendTextToSession(
   // delivery (reject-on-failure), not the SW-GS-30 `{ submitted }` confirmation —
   // discard it to preserve the `Promise<void>` contract. (The guarded auto-inject
   // path consumes `submitted` via the injector's `submit` seam instead.)
-  return submit ? submitPtyLine(sessionId, text).then(() => undefined) : writePty(sessionId, text);
+  return submit
+    ? submitPtyLine(sessionId, text, { origin: "person" }).then(() => undefined)
+    : writePty(sessionId, text);
 }

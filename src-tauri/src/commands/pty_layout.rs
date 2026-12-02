@@ -9,7 +9,7 @@
 
 use codesense_host_proto::agent_cli::NativeLaunch;
 use codesense_pty_core::domain::{
-    ClientBootId, PtySessionId, TerminalDomain, ViewerId, WorkspaceKey,
+    ClientBootId, InputOrigin, PtySessionId, TerminalDomain, ViewerId, WorkspaceKey,
 };
 use codesense_pty_core::layout::{
     CloseMode, CloseOutcome, GridState, LayoutError, LayoutSnapshot, OpenTab, Placement, TabEntry,
@@ -135,11 +135,17 @@ pub async fn terminal_launch_activity_line(
             let command = observed_launch_line(launch, line)?;
             if submit.unwrap_or(false) {
                 domain
-                    .submit_shell_line(&id, command.trim_end_matches('\r'), 200, 4000)
+                    .submit_shell_line(
+                        &id,
+                        command.trim_end_matches('\r'),
+                        200,
+                        4000,
+                        InputOrigin::Person,
+                    )
                     .map_err(|error| error.to_string())
             } else {
                 domain
-                    .write(&id, command.as_bytes())
+                    .write(&id, command.as_bytes(), InputOrigin::Person)
                     .map_err(|error| error.to_string())?;
                 Ok(codesense_pty_core::domain::SubmitOutcome { submitted: true })
             }
@@ -1505,7 +1511,8 @@ mod tests {
             vec![(session.clone(), Placement::Background, EntryState::Live)]
         );
         assert_eq!(host.has_session(&session), Ok(true));
-        host.write(&session, b"AFTER-THE-MOVE\n").unwrap();
+        host.write(&session, b"AFTER-THE-MOVE\n", InputOrigin::Person)
+            .unwrap();
         assert!(
             wait_until(|| events.output(&id).contains("AFTER-THE-MOVE")),
             "{}",

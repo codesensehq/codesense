@@ -48,6 +48,7 @@ import {
   resolveWorkspaceStatusForStory,
   storySessionRole,
   STORY_DEV_ROLE,
+  sessionSendError,
   type HeadlessSessionLaunchers,
 } from "./dashboard-launch-controller";
 import type { DashboardLaunchDeps, BranchLaunchDeps, DirLaunchDeps } from "./dashboard-launch";
@@ -1202,3 +1203,22 @@ it.each(["acme/backend/hermes-open", "builtin/hermes"])(
     else expect(prepare).toThrow(/no agent.*hermes/);
   },
 );
+
+describe("sessionSendError", () => {
+  it("says a session waiting on a permission ask is waiting, not gone", () => {
+    const refusal =
+      "askOpen: it is waiting on a permission ask; ask the person to answer on its card, or answer with permission_answer if you may";
+    for (const cause of [refusal, new Error(refusal)]) {
+      const error = sessionSendError(cause);
+      expect(error.message).toMatch(/^askOpen: waiting on a permission ask/);
+      expect(error.message).not.toMatch(/session not live/);
+    }
+  });
+
+  it("keeps any other failure as a session that isn't live, with its cause", () => {
+    expect(sessionSendError(new Error("pty gone")).message).toBe(
+      "unavailable: session not live (pty gone)",
+    );
+    expect(sessionSendError("").message).toBe("unavailable: session not live");
+  });
+});

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 use codesense_host_proto::agent_cli::NativeLaunch;
-use codesense_pty_core::domain::{PtySessionId, SubmitOutcome, TerminalText};
+use codesense_pty_core::domain::{InputOrigin, PtySessionId, SubmitOutcome, TerminalText};
 use codesense_pty_core::emulator::{TerminalSnapshot, TextMode};
 use codesense_pty_core::spawn::SpawnIntent;
 use codesense_pty_core::{is_warm_safe_cwd, SessionMeta, SessionRegistration};
@@ -96,16 +96,22 @@ pub(crate) async fn write_session_input(
     remote: bool,
     human: HumanInput,
 ) -> Result<(), String> {
-    let typed = person_input(&app, reference.session(), remote, human, &data);
     let session = reference.session().to_string();
     let handle = app.clone();
-    await_blocking("write_pty", move || {
+    // On the blocking pool: a person's keystroke waits there, not on a runtime worker, for an
+    // answer already being written into the session.
+    let typed = await_blocking("write_pty", move || {
+        let typed = person_input(&app, reference.session(), remote, human, &data);
         crate::commands::pty_backend::with_session_reference(
             &app,
             &reference,
             remote,
-            |host, session| host.write(session, data.as_bytes()).map_err(String::from),
-        )
+            |host, session| {
+                host.write(session, data.as_bytes(), InputOrigin::Person)
+                    .map_err(String::from)
+            },
+        )?;
+        Ok(typed)
     })
     .await?;
     if typed {
@@ -244,20 +250,103 @@ pub(crate) async fn write_automatic_input(
     app: tauri::AppHandle,
     session: crate::commands::machines::RuntimeSessionReference,
     bytes: Vec<u8>,
+    origin: InputOrigin,
 ) -> Result<(), String> {
     submit_automatic_input(
         app.clone(),
         session.clone(),
         await_blocking("automatic_input", move || {
-            crate::commands::pty_backend::with_session_reference(
-                &app,
-                &session,
-                false,
-                |host, id| host.write(id, &bytes).map_err(String::from),
-            )
+            let write = || {
+                crate::commands::pty_backend::with_session_reference(
+                    &app,
+                    &session,
+                    false,
+                    |host, id| host.write(id, &bytes, origin).map_err(String::from),
+                )
+            };
+            // Never between an agent's answer's screen check and its keystroke.
+            match app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
+                Some(launch) => launch.turns().agent_writing(session.session(), write),
+                None => write(),
+            }
         }),
     )
     .await
+}
+
+/// The one path an agent's admitted answer to a held ask is written by, as `PermissionAnswer`:
+/// the asker's hold and spend cap first, then `token`'s check and the write together under the
+/// asks lock, so a person who answered meanwhile wins and nothing is written.
+pub(crate) async fn write_permission_answer(
+    app: tauri::AppHandle,
+    token: crate::agent_state::PermissionAnswerWrite,
+    bytes: Vec<u8>,
+) -> Result<(), crate::mcp::permission_answer::WriteError> {
+    use crate::agent_state::AnswerWriteError;
+    use crate::mcp::permission_answer::WriteError;
+    match crate::session_usage::spend_caps::session_input_refusal(&app, token.session()).await {
+        Ok(None) => {}
+        Ok(Some(why)) => return Err(WriteError::Refused(why)),
+        Err(error) => return Err(WriteError::Failed(error)),
+    }
+    let written = await_blocking("permission_answer", move || {
+        let launch = app
+            .try_state::<super::dashboard_launch::DashboardLaunchState>()
+            .ok_or("launch registry not ready")?;
+        let session = |session: &str| {
+            crate::commands::machines::RuntimeSessionReference::Legacy(session.to_owned())
+        };
+        Ok(launch.turns().write_answer(
+            token,
+            |asker| {
+                crate::commands::pty_backend::with_session_reference(
+                    &app,
+                    &session(asker),
+                    false,
+                    |host, id| {
+                        codesense_pty_core::domain::ask_screen(host, id).map_err(String::from)
+                    },
+                )
+            },
+            |asker| {
+                crate::commands::pty_backend::with_session_reference(
+                    &app,
+                    &session(asker),
+                    false,
+                    |host, id| {
+                        host.write(id, &bytes, InputOrigin::PermissionAnswer)
+                            .map_err(String::from)
+                    },
+                )
+            },
+        ))
+    })
+    .await
+    .map_err(WriteError::Failed)?;
+    written.map_err(|error| match error {
+        AnswerWriteError::Stale => WriteError::Stale,
+        AnswerWriteError::Mismatch => WriteError::Mismatch,
+        AnswerWriteError::Failed(error) => WriteError::Failed(error),
+    })
+}
+
+/// Who submits a line through `submit_pty_line`. A page names the person (a
+/// composer) or an agent; an answer to an ask has its own path, never this one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineOrigin {
+    Person,
+    #[default]
+    Agent,
+}
+
+impl From<LineOrigin> for InputOrigin {
+    fn from(origin: LineOrigin) -> Self {
+        match origin {
+            LineOrigin::Person => Self::Person,
+            LineOrigin::Agent => Self::Agent,
+        }
+    }
 }
 
 /// Scoped IPC references never enter the legacy resolver after admission expires.
@@ -271,8 +360,15 @@ pub mod admitted_commands {
         app: tauri::AppHandle,
         session_id: RuntimeSessionReference,
         data: String,
+        origin: Option<super::LineOrigin>,
     ) -> Result<(), String> {
         let remote = super::super::pty_layout::authorize_human_terminal(&app, &session_id).await?;
+        // A page's automatic write (a chat bind's prime and its Enter nudges) is an agent's
+        // input: refused while the session asks, and never the person's keystroke.
+        if origin == Some(super::LineOrigin::Agent) {
+            let bytes = data.into_bytes();
+            return super::write_automatic_input(app, session_id, bytes, InputOrigin::Agent).await;
+        }
         super::write_session_input(app, session_id, data, remote, super::HumanInput::Detect).await
     }
 
@@ -285,14 +381,18 @@ pub mod admitted_commands {
         confirm_ms: u64,
         timeout_ms: u64,
         max_nudges: u32,
+        origin: Option<super::LineOrigin>,
     ) -> Result<SubmitOutcome, String> {
+        let origin = InputOrigin::from(origin.unwrap_or_default());
         submit_automatic_input(
             app.clone(),
             session_id.clone(),
             await_blocking("submit_pty_line", move || {
                 with_session_reference(&app, &session_id, false, |host, session| {
-                    host.submit_line(session, &line, quiet_ms, confirm_ms, timeout_ms, max_nudges)
-                        .map_err(String::from)
+                    host.submit_line(
+                        session, &line, quiet_ms, confirm_ms, timeout_ms, max_nudges, origin,
+                    )
+                    .map_err(String::from)
                 })
             }),
         )
@@ -1250,6 +1350,7 @@ pub async fn submit_pty_line(
         confirm_ms,
         timeout_ms,
         max_nudges,
+        Some(LineOrigin::Agent),
     )
     .await
 }
@@ -1335,10 +1436,15 @@ pub async fn submit_tab_pty_line(
                     SUBMIT_CONFIRM_MS,
                     SUBMIT_TIMEOUT_MS,
                     SUBMIT_MAX_NUDGES,
+                    InputOrigin::Agent,
                 )?,
-                InputRoute::Shell => {
-                    host.submit_shell_line(&session, &line, SUBMIT_QUIET_MS, SUBMIT_TIMEOUT_MS)?
-                }
+                InputRoute::Shell => host.submit_shell_line(
+                    &session,
+                    &line,
+                    SUBMIT_QUIET_MS,
+                    SUBMIT_TIMEOUT_MS,
+                    InputOrigin::Agent,
+                )?,
             };
             Ok((route, outcome))
         }),
@@ -1356,6 +1462,7 @@ pub async fn write_pty_key(
         app,
         crate::commands::machines::RuntimeSessionReference::Legacy(session_id),
         bytes.to_vec(),
+        InputOrigin::Agent,
     )
     .await
 }
@@ -2013,7 +2120,7 @@ pub(crate) async fn attach_warm_from_args(
             spawn_pty_inner(
                 app,
                 session_id,
-                String::new(),
+                std::string::String::new(),
                 // SW-WA-F10: cold-fallback shell has no argv-direct spawn
                 // and no native-launch binding.
                 None,
@@ -2103,6 +2210,7 @@ mod tests {
                 tool_name: Some("Bash"),
                 tool_input: Some(&input),
                 permission_suggestions: None,
+                cwd: None,
             };
             permission_ask(hook, 1, |_, _| None)
         };
@@ -2934,6 +3042,10 @@ mod terminal_report_tests {
         assert!(write_pty.contains(
             "super::write_session_input(app, session_id, data, remote, super::HumanInput::Detect)"
         ));
+        // A page's automatic write goes as an agent's, which an open ask refuses.
+        assert!(write_pty.contains(
+            "super::write_automatic_input(app, session_id, bytes, InputOrigin::Agent)"
+        ));
         assert!(!write_pty.contains("host.write("));
         let resize_pty = body(pty, "pub async fn resize_pty(");
         assert!(resize_pty.contains("super::resize_session_as("));
@@ -3139,16 +3251,128 @@ mod automatic_spend_input_seams {
             .block_on(automatic_input_checked(
                 async { crate::session_usage::spend_caps::refuse_held_session("budget-page") },
                 async {
-                    host.submit_line(&session, "continue", 0, 0, 0, 0)
+                    host.submit_line(&session, "continue", 0, 0, 0, 0, InputOrigin::Agent)
                         .map_err(String::from)
                 },
             ))
             .unwrap_err();
         assert!(denied.contains("cap $1.0000"));
         assert!(!sink.output("budget-page").contains("GOT="));
-        host.write(&session, b"native-human\n").unwrap();
+        host.write(&session, b"native-human\n", InputOrigin::Person)
+            .unwrap();
         assert!(wait_until(|| sink
             .output("budget-page")
             .contains("GOT=native-human")));
+    }
+}
+
+#[cfg(test)]
+mod input_origin_paths {
+    use std::collections::BTreeSet;
+    use std::path::Path;
+
+    /// `text` up to its first inline test module.
+    fn production(text: &str) -> &str {
+        let mut at = 0;
+        while let Some(found) = text[at..].find("\n#[cfg(test)]\n") {
+            let start = at + found;
+            let next = &text[start + "\n#[cfg(test)]\n".len()..];
+            let line = next.lines().next().unwrap_or("");
+            if line.trim_start_matches("pub(crate) ").starts_with("mod ") && line.ends_with('{') {
+                return &text[..start];
+            }
+            at = start + 1;
+        }
+        text
+    }
+
+    fn sources(dir: &Path, found: &mut Vec<std::path::PathBuf>) {
+        for entry in std::fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if name != "tests" {
+                    sources(&path, found);
+                }
+            } else if name.ends_with(".rs")
+                && !name.ends_with("tests.rs")
+                && !name.ends_with("_fixture.rs")
+            {
+                found.push(path);
+            }
+        }
+    }
+
+    /// Outside tests, only the person's own paths name the person's origin, and only the
+    /// answer's write names an admitted answer's: every other write into a session, from an
+    /// MCP verb, a page, a launch's prompt or the deadline exit, is an agent's and is refused
+    /// while the session asks.
+    #[test]
+    fn only_the_persons_paths_and_the_answers_write_name_their_origins() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &mut files);
+        let mut named = BTreeSet::new();
+        for file in files {
+            let text = std::fs::read_to_string(&file).unwrap();
+            let text = production(&text);
+            for origin in [
+                "InputOrigin::Person",
+                "LineOrigin::Person",
+                "InputOrigin::PermissionAnswer",
+            ] {
+                for (at, _) in text.match_indices(origin) {
+                    let before = &text[..at];
+                    let function = before
+                        .rfind("fn ")
+                        .map(|fn_at| {
+                            before[fn_at + 3..]
+                                .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                                .next()
+                                .unwrap_or("")
+                                .to_owned()
+                        })
+                        .unwrap_or_default();
+                    let relative = file
+                        .strip_prefix(&root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/");
+                    named.insert((relative, function, origin));
+                }
+            }
+        }
+        let expected: BTreeSet<(String, String, &str)> = [
+            (
+                "commands/pty.rs",
+                "write_session_input",
+                "InputOrigin::Person",
+            ),
+            (
+                "commands/pty.rs",
+                "write_permission_answer",
+                "InputOrigin::PermissionAnswer",
+            ),
+            ("commands/pty.rs", "from", "LineOrigin::Person"),
+            (
+                "commands/pty_layout.rs",
+                "terminal_launch_activity_line",
+                "InputOrigin::Person",
+            ),
+            (
+                "terminal/session_server.rs",
+                "write_input_typed",
+                "InputOrigin::Person",
+            ),
+            (
+                "terminal/session_server.rs",
+                "admit_on_older_server",
+                "InputOrigin::Person",
+            ),
+        ]
+        .into_iter()
+        .map(|(file, function, origin)| (file.to_owned(), function.to_owned(), origin))
+        .collect();
+        assert_eq!(named, expected);
     }
 }
