@@ -42,7 +42,7 @@ pub fn window_show_self(window: WebviewWindow) -> Result<(), String> {
 }
 
 #[cfg(test)]
-mod shown {
+mod tests {
     use super::super::registry::test_host::Recorder;
     use super::super::registry::WindowRegistry;
     use super::super::MAIN_LABEL;

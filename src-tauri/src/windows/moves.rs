@@ -799,7 +799,7 @@ fn commit_locked(
         return Err(reason::GONE);
     }
     MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
-    ClaimBook::move_ended(Locked::claims(locked), &m.key, None);
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, None);
     if m.target == MAIN_LABEL {
         let mut returned = serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] });
         if let Some(tile) = &m.via_tile {
@@ -822,7 +822,7 @@ fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &s
     else {
         return Vec::new();
     };
-    ClaimBook::move_ended(Locked::claims(locked), &m.key, Some(why));
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, Some(why));
     if !Locked::claims_ref(locked).is_empty() {
         WindowHost::claims_due(host);
     }
@@ -863,7 +863,7 @@ pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<St
     ) else {
         return vec![];
     };
-    ClaimBook::move_ended(Locked::claims(locked), &m.key, Some(reason::GONE));
+    ClaimBook::move_ended(Locked::claim_book(locked), &m.key, Some(reason::GONE));
     if !m.created {
         return vec![];
     }

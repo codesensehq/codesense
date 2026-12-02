@@ -114,10 +114,10 @@ impl ClaimBook {
         self.claims.iter().map(|c| (&c.key, &c.facts))
     }
 
-    fn index(&self, claimer: &str, key: &ItemKey) -> Option<usize> {
-        self.claims
-            .iter()
-            .position(|c| c.claimer == claimer && c.key == *key)
+    fn claim_at(&self, claimer: &str, key: &ItemKey) -> Option<usize> {
+        Iterator::position(&mut self.claims.iter(), |c| {
+            c.claimer == claimer && c.key == *key
+        })
     }
 
     /// `claimer` claims `key` now; a claim of its own pending on the key flies again. False
@@ -128,7 +128,7 @@ impl ClaimBook {
             marked: false,
             withdrawn: false,
         };
-        match self.index(claimer, key) {
+        match self.claim_at(claimer, key) {
             Some(i) if matches!(self.claims[i].phase, Phase::Flight { .. }) => false,
             Some(i) => {
                 self.claims[i].facts = facts.clone();
@@ -151,7 +151,7 @@ impl ClaimBook {
     /// waits is kept pending; any other is dropped. True when it flies again: it ended pending
     /// after an event marked it.
     fn land(&mut self, claimer: &str, key: &ItemKey, end: &ClaimEnd, seen: Seen) -> bool {
-        let Some(i) = self.index(claimer, key) else {
+        let Some(i) = self.claim_at(claimer, key) else {
             return false;
         };
         let Phase::Flight {
@@ -186,8 +186,8 @@ impl ClaimBook {
 
     /// `claimer` stopped showing the tile `key`: a pending claim is dropped; one in flight is
     /// once its move ends.
-    pub fn withdraw(&mut self, claimer: &str, key: &ItemKey) {
-        let Some(i) = self.index(claimer, key) else {
+    pub fn withdraw_claim(&mut self, claimer: &str, key: &ItemKey) {
+        let Some(i) = self.claim_at(claimer, key) else {
             return;
         };
         match &mut self.claims[i].phase {
@@ -200,7 +200,7 @@ impl ClaimBook {
 
     /// `label` closed or reloaded: its claims are dropped. One in flight lands to nothing.
     pub fn drop_claimer(&mut self, label: &str) {
-        self.claims.retain(|c| c.claimer != label);
+        Vec::retain(&mut self.claims, |c| c.claimer != label);
     }
 
     /// A move of the holder `holder` ended, aborted for `why` or committed (`None`). A claim
@@ -214,7 +214,7 @@ impl ClaimBook {
                 kicked,
             } = &mut c.phase
             {
-                if reason.as_str() != reason::MOVING || seen.1 != *holder {
+                if &**reason != reason::MOVING || seen.1 != *holder {
                     continue;
                 }
                 match why.filter(|w| BODY_REASONS.contains(w)) {
@@ -232,7 +232,7 @@ impl ClaimBook {
             match &mut c.phase {
                 Phase::Flight { marked, .. } => *marked = true,
                 Phase::Pending { reason, kicked, .. } => {
-                    if reasons.contains(&reason.as_str()) {
+                    if reasons.contains(&&**reason) {
                         *kicked = true;
                     }
                 }
@@ -253,7 +253,7 @@ fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts)> {
             (seen, moving)
         })
         .collect();
-    let book = Locked::claims(locked);
+    let book = Locked::claim_book(locked);
     let mut taken: BTreeSet<ItemKey> = book
         .claims
         .iter()
@@ -274,7 +274,7 @@ fn take_due(locked: &mut Locked<'_>) -> Vec<(String, ItemKey, BodyFacts)> {
                 kicked,
             } => {
                 let ready = *kicked
-                    || match reason.as_str() {
+                    || match &**reason {
                         reason::MOVING => !moving,
                         reason::VISIBLE | reason::NO_ACK | reason::HELD => *seen != now,
                         _ => false,
@@ -317,7 +317,7 @@ pub async fn claim_item(
             return refused(reason::FROZEN);
         }
         let seen = Locked::seen(&locked, key, facts);
-        if !ClaimBook::fly(Locked::claims(&mut locked), caller, key, facts, seen) {
+        if !ClaimBook::fly(Locked::claim_book(&mut locked), caller, key, facts, seen) {
             return ClaimEnd::Pending {
                 reason: reason::MOVING.to_owned(),
             };
@@ -346,7 +346,7 @@ async fn fly(
         let again = {
             let mut locked = registry.locked();
             let seen = Locked::seen(&locked, key, facts);
-            let again = ClaimBook::land(Locked::claims(&mut locked), caller, key, &end, seen);
+            let again = ClaimBook::land(Locked::claim_book(&mut locked), caller, key, &end, seen);
             Locked::claims_changed(&mut locked, host);
             again
         };
@@ -399,7 +399,7 @@ pub async fn run_due(host: &impl MoveHost, registry: &WindowRegistry, tiles: boo
         return;
     }
     let due = take_due(&mut registry.locked());
-    if due.is_empty() {
+    if Vec::is_empty(&due) {
         return;
     }
     let flights = due
@@ -437,7 +437,7 @@ pub fn body_movable(
         .map(|c| c.key == *key)
         .collect();
     ClaimBook::kick(
-        Locked::claims(&mut locked),
+        Locked::claim_book(&mut locked),
         &picked,
         &[reason::VISIBLE, reason::DIRTY, reason::NO_ACK],
     );
@@ -451,20 +451,20 @@ pub(super) fn window_ready_locked(locked: &mut Locked<'_>, host: &impl WindowHos
     if Locked::claims_ref(locked).is_empty() {
         return;
     }
-    ClaimBook::drop_claimer(Locked::claims(locked), label);
+    ClaimBook::drop_claimer(Locked::claim_book(locked), label);
     let picked: Vec<bool> = Locked::claims_ref(locked)
         .claims
         .iter()
         .map(|c| Locked::seen(locked, &c.key, &c.facts).0 == label)
         .collect();
-    ClaimBook::kick(Locked::claims(locked), &picked, &[reason::NO_ACK]);
+    ClaimBook::kick(Locked::claim_book(locked), &picked, &[reason::NO_ACK]);
     Locked::claims_changed(locked, host);
     WindowHost::claims_due(host);
 }
 
 /// `label`'s window is gone: its claims are dropped. Under the lock, from `moves::window_gone`.
 pub(super) fn window_gone_locked(locked: &mut Locked<'_>, host: &impl WindowHost, label: &str) {
-    ClaimBook::drop_claimer(Locked::claims(locked), label);
+    ClaimBook::drop_claimer(Locked::claim_book(locked), label);
     Locked::claims_changed(locked, host);
 }
 
@@ -496,7 +496,7 @@ pub async fn window_claim_item(
 pub fn window_claim_withdraw(app: tauri::AppHandle, window: tauri::Window, key: ItemKey) {
     let registry = app.state::<WindowRegistry>();
     let mut locked = registry.locked();
-    ClaimBook::withdraw(Locked::claims(&mut locked), tauri::Window::label(&window), &key);
+    ClaimBook::withdraw_claim(Locked::claim_book(&mut locked), tauri::Window::label(&window), &key);
     Locked::claims_changed(&mut locked, &app);
 }
 
@@ -515,7 +515,7 @@ pub async fn window_body_movable(
 }
 
 #[cfg(test)]
-mod claims {
+mod tests {
     use super::super::item_key::TAB_ITEM_KIND;
     use super::super::moves::bench::*;
     use super::super::moves::{hand_off_ack, AckOutcome, HAND_OFF_EVENT};
@@ -883,6 +883,21 @@ mod claims {
             body_movable(rec, reg, caller, &tile(PAGE), &facts())
         }
 
+        /// Today a satellite holds one item, so a claim into one that holds another is refused,
+        /// not kept pending: it is never re-run. Multi-item satellites change this row.
+        #[tokio::test]
+        async fn a_claim_into_an_occupied_satellite_is_refused_and_not_kept() {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[tile("doc:org:team/c.md")]);
+            rec.clear();
+            let end = claim_item(&rec, &reg, "sat-1", &tile(PAGE), &facts(), true).await;
+            assert_eq!(end, refused(reason::OCCUPIED));
+            assert!(rec.events(HAND_OFF_EVENT).is_empty());
+            assert!(Locked::claims_ref(&reg.locked()).is_empty());
+            assert_eq!(owner(&reg), MAIN_LABEL);
+        }
+
         #[tokio::test]
         async fn visible_is_re_run_by_the_owners_movable_report() {
             let reg = WindowRegistry::new();
@@ -1079,7 +1094,7 @@ mod claims {
                 answers(&rec, &reg, VISIBLE).await;
             });
             assert_eq!(slice(&reg, "sat-1").claimed, [PAGE], "pending");
-            ClaimBook::withdraw(Locked::claims(&mut reg.locked()), MAIN_LABEL, &key);
+            ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
             Locked::claims_changed(&mut reg.locked(), &rec);
             assert!(slice(&reg, "sat-1").claimed.is_empty());
         }
@@ -1095,7 +1110,7 @@ mod claims {
                 let key = tile(PAGE);
                 tokio::join!(claim_item(&rec, &reg, MAIN_LABEL, &key, &body, true), async {
                     tokio::task::yield_now().await;
-                    ClaimBook::withdraw(Locked::claims(&mut reg.locked()), MAIN_LABEL, &key);
+                    ClaimBook::withdraw_claim(Locked::claim_book(&mut reg.locked()), MAIN_LABEL, &key);
                     answers(&rec, &reg, answer).await;
                 });
                 assert!(Locked::claims_ref(&reg.locked()).is_empty());

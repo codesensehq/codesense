@@ -1014,7 +1014,7 @@ impl Locked<'_> {
         &mut self.state.moves
     }
 
-    pub fn claims(&mut self) -> &mut ClaimBook {
+    pub fn claim_book(&mut self) -> &mut ClaimBook {
         &mut self.state.claims
     }
 
