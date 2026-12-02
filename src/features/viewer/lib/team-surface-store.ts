@@ -46,3 +46,25 @@ export function renameTeamTree(oldKey: string, newKey: string): void {
 export function useTeamTree(teamKey: string | null): DerivedPipelineTree | null {
   return useTeamSurfaceStore((s) => (teamKey ? (s.trees[teamKey] ?? null) : null));
 }
+
+/** The status `teamKey`'s tree gives the story at `path` (null when its file gives none), or
+ *  undefined while the tree doesn't list it. Redraws when that value changes, not on every tree. */
+export function useTreeStoryStatus(
+  teamKey: string,
+  path: string | undefined,
+): string | null | undefined {
+  return useTeamSurfaceStore((s) => {
+    const tree = path ? s.trees[teamKey] : null;
+    return tree && path ? storyStatusIn(tree, path) : undefined;
+  });
+}
+
+function storyStatusIn(tree: DerivedPipelineTree, path: string): string | null | undefined {
+  const story = tree.stories?.find((s) => s.filePath === path);
+  if (story) return story.status;
+  for (const sub of tree.subEpics ?? []) {
+    const status = storyStatusIn(sub, path);
+    if (status !== undefined) return status;
+  }
+  return undefined;
+}
