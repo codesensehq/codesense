@@ -885,6 +885,27 @@ impl Locked<'_> {
         }
     }
 
+    pub fn rescued_on_of(&self, label: &str) -> Option<RescuedOn> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.rescued_on))
+    }
+
+    /// Whether `now` is inside `label`'s settle window.
+    pub fn settling(&self, label: &str, now: Instant) -> bool {
+        BTreeMap::get(&self.state.entries, label)
+            .and_then(|e| e.settle_until)
+            .is_some_and(|until| now < until)
+    }
+
+    pub fn previous_home_of(&self, label: &str) -> Option<(Placement, Instant)> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.previous_home))
+    }
+
+    pub fn set_previous_home(&mut self, label: &str, previous: Option<(Placement, Instant)>) {
+        if let Some(entry) = BTreeMap::get_mut(&mut self.state.entries, label) {
+            entry.previous_home = previous;
+        }
+    }
+
     /// Sets `label`'s rescue state, returning the one it replaces.
     pub fn set_rescued_on(
         &mut self,

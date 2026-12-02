@@ -465,8 +465,6 @@ pub fn to_placement(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SkipReason {
     /// Inside the settle window of a move made by code: its own events.
-    // Built once `classify` reads the settle deadline.
-    #[allow(dead_code)]
     Settling,
     /// Every move made by code to a window not yet shown applies while hidden.
     Hidden,
@@ -484,18 +482,49 @@ pub enum Classified {
     Person { maximized: bool },
     /// The OS moved the window off a monitor that is gone or matches by name only: nothing is
     /// written, and the monitor step runs.
-    // Built once `classify` reads the tracked monitor.
-    #[allow(dead_code)]
     OsRelocation,
 }
 
-pub fn classify(visible: bool, minimized: bool, fullscreen: bool, maximized: bool) -> Classified {
-    if !visible {
+/// Whether a window's **tracked monitor** has a full-key match on `monitors`: the monitor it
+/// was rescued onto when rescued (a `NoMonitor` rescue has none listed), else its home's. `None`
+/// for a window with neither. Not the monitor the window is on now.
+pub fn tracked_listed(
+    home: Option<&Placement>,
+    rescued_on: Option<&RescuedOn>,
+    monitors: &[MonitorInfo],
+) -> Option<bool> {
+    let listed = |key: &MonitorKey| {
+        Iterator::any(&mut <[MonitorInfo]>::iter(monitors), |m| {
+            &MonitorInfo::key(m) == key
+        })
+    };
+    match (rescued_on, home) {
+        (Some(RescuedOn::On(key)), _) => Some(listed(key)),
+        (Some(RescuedOn::NoMonitor), _) => Some(false),
+        (None, Some(home)) => Some(listed(&home.monitor_key)),
+        (None, None) => None,
+    }
+}
+
+/// Whose a `Moved`, `Resized` or `ScaleFactorChanged` is. `state` and `maximized` are read
+/// before the registry lock; `settling` (inside the last apply's settle window) and
+/// `tracked_listed` ([`tracked_listed`]) under it.
+pub fn classify(
+    state: WindowState,
+    maximized: bool,
+    settling: bool,
+    tracked_listed: Option<bool>,
+) -> Classified {
+    if !state.visible {
         Classified::Skip(SkipReason::Hidden)
-    } else if minimized {
+    } else if state.minimized {
         Classified::Skip(SkipReason::Minimized)
-    } else if fullscreen {
+    } else if state.fullscreen {
         Classified::Skip(SkipReason::FullScreen)
+    } else if settling {
+        Classified::Skip(SkipReason::Settling)
+    } else if tracked_listed == Some(false) {
+        Classified::OsRelocation
     } else {
         Classified::Person { maximized }
     }
@@ -528,38 +557,41 @@ pub fn monitor_check_trigger(kind: WindowEventKind, class: Option<Classified>) -
 }
 
 /// The window-event hook's part for `Moved`, `Resized` and `ScaleFactorChanged`, on the main
-/// thread, where the getters are direct calls: reads the window's state before taking the
-/// registry lock, and records a placement only when the event is the person's. Returns how the
-/// event was classified.
+/// thread, where the getters are direct calls: reads the window's state and the monitors before
+/// taking the registry lock, then classifies and records under it ([`persist::window_moved`]).
+/// Returns how the event was classified.
 pub fn window_geometry_event<R: Runtime>(window: &tauri::Window<R>) -> Classified {
-    let visible = tauri::Window::is_visible(window).unwrap_or(false);
-    let minimized = tauri::Window::is_minimized(window).unwrap_or(true);
-    let fullscreen = tauri::Window::is_fullscreen(window).unwrap_or(false);
-    let maximized = tauri::Window::is_maximized(window).unwrap_or(false);
-    let class = classify(visible, minimized, fullscreen, maximized);
-    let Classified::Person { maximized } = class else {
-        return class;
+    let state = WindowState {
+        visible: tauri::Window::is_visible(window).unwrap_or(false),
+        minimized: tauri::Window::is_minimized(window).unwrap_or(true),
+        fullscreen: tauri::Window::is_fullscreen(window).unwrap_or(false),
     };
+    let maximized = tauri::Window::is_maximized(window).unwrap_or(false);
     let app = tauri::Manager::app_handle(window).clone();
+    let monitors = read_monitors(&app);
     let read = match (
         tauri::Window::outer_position(window),
         tauri::Window::inner_size(window),
         tauri::Window::scale_factor(window),
     ) {
-        (Ok(outer), Ok(inner), Ok(scale)) => to_placement(
-            outer,
-            inner,
-            scale,
-            CoordSpace::native(),
-            &read_monitors(&app),
-        ),
+        (Ok(outer), Ok(inner), Ok(scale)) => {
+            to_placement(outer, inner, scale, CoordSpace::native(), &monitors)
+        }
         _ => None,
     };
     let registry = tauri::Manager::state::<WindowRegistry>(&app);
-    let arm = {
-        let mut locked = WindowRegistry::locked(&registry);
-        persist::person_placed(&mut locked, tauri::Window::label(window), maximized, read)
+    let seen = persist::Seen {
+        state,
+        maximized,
+        monitors: &monitors,
+        read,
     };
+    let (class, arm) = persist::window_moved(
+        &mut WindowRegistry::locked(&registry),
+        tauri::Window::label(window),
+        seen,
+        Instant::now(),
+    );
     if arm {
         MonitorHost::arm_geometry_flush(&app);
     }
@@ -1321,28 +1353,6 @@ mod place {
         };
         assert_eq!(CoordSpace::native(), expected);
     }
-
-    #[test]
-    fn classify_skips_what_is_not_the_persons() {
-        for (visible, minimized, fullscreen) in [
-            (false, false, false),
-            (true, true, false),
-            (true, false, true),
-        ] {
-            assert!(matches!(
-                classify(visible, minimized, fullscreen, false),
-                Classified::Skip(_)
-            ));
-        }
-        assert_eq!(
-            classify(true, false, false, true),
-            Classified::Person { maximized: true }
-        );
-        assert_eq!(
-            classify(true, false, false, false),
-            Classified::Person { maximized: false }
-        );
-    }
 }
 
 /// A [`MonitorHost`] over fixture monitor lists and window states. Records every effect in
@@ -1700,22 +1710,6 @@ mod trigger {
         ] {
             assert!(!monitor_check_trigger(kind, class), "{kind:?} {class:?}");
         }
-    }
-
-    #[test]
-    fn classify_gives_its_skip_reason() {
-        assert_eq!(
-            classify(false, false, false, false),
-            Classified::Skip(SkipReason::Hidden)
-        );
-        assert_eq!(
-            classify(true, true, false, false),
-            Classified::Skip(SkipReason::Minimized)
-        );
-        assert_eq!(
-            classify(true, false, true, false),
-            Classified::Skip(SkipReason::FullScreen)
-        );
     }
 
     /// The hook maps tauri's event in one `match` in `lib.rs`, and classifies only the three

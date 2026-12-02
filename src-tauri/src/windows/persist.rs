@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -52,7 +53,9 @@ use super::label::{is_satellite_label, MAIN_LABEL};
 use super::lifecycle::{self, LifecycleHost};
 use super::moves::{self, MoveHost, MoveTimer};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
-use super::placement::{self, Anchor, CoordSpace, Placement};
+use super::placement::{
+    self, Anchor, Classified, CoordSpace, MonitorInfo, Placement, WindowState,
+};
 use super::registry::{Frozen, Locked, SatelliteRecord, Seed, WindowHost, WindowRegistry};
 use super::returns::{self, ReturnReason};
 
@@ -1549,6 +1552,59 @@ pub fn person_placed(
         return false;
     }
     geometry_changed(locked, label, placement)
+}
+
+/// What the window-event hook read of a window before taking the registry lock: its state, the
+/// monitors, and the placement it reports (`None` when a getter failed or no monitor is known).
+pub struct Seen<'m> {
+    pub state: WindowState,
+    pub maximized: bool,
+    pub monitors: &'m [MonitorInfo],
+    pub read: Option<Placement>,
+}
+
+/// A `Moved`, `Resized` or `ScaleFactorChanged` of `label`, under the held lock: classified on
+/// the window's tracked monitor ([`placement::classify`]), and recorded only when the person's.
+/// A person's move of a window at home holds the home it replaced (the earliest still held), so
+/// the monitor step can revert it when its monitor turns out gone; a person's move of a rescued
+/// window is its home at once. Returns the class and whether the caller arms the debounce timer.
+pub fn window_moved(
+    locked: &mut Locked<'_>,
+    label: &str,
+    seen: Seen<'_>,
+    now: Instant,
+) -> (Classified, bool) {
+    let home = Locked::placement_of(locked, label);
+    let rescued_on = Locked::rescued_on_of(locked, label);
+    let listed = placement::tracked_listed(
+        Option::as_ref(&home),
+        Option::as_ref(&rescued_on),
+        seen.monitors,
+    );
+    let settling = Locked::settling(locked, label, now);
+    let class = placement::classify(seen.state, seen.maximized, settling, listed);
+    let Classified::Person { maximized } = class else {
+        return (class, false);
+    };
+    let arm = person_placed(locked, label, maximized, seen.read);
+    if Locked::placement_of(locked, label) == home {
+        return (class, arm);
+    }
+    match (rescued_on, home) {
+        (Some(_), _) => {
+            Locked::set_rescued_on(locked, label, None);
+            Locked::set_previous_home(locked, label, None);
+        }
+        (None, Some(old)) => {
+            let held = Locked::previous_home_of(locked, label)
+                .is_some_and(|(_, at)| placement::previous_home_held(at, now));
+            if !held {
+                Locked::set_previous_home(locked, label, Some((old, now)));
+            }
+        }
+        (None, None) => {}
+    }
+    (class, arm)
 }
 
 /// Records `label`'s placement and schedules the debounced write, binding the active profile
@@ -4555,15 +4611,20 @@ mod geometry {
 
     #[test]
     fn skipped_events_record_nothing() {
-        use crate::windows::placement::{classify, Classified, SkipReason};
+        use crate::windows::placement::{classify, SkipReason};
         // A `Moved` while minimized, a `Resized` in full screen, any event of a hidden window.
         for (visible, minimized, fullscreen, reason) in [
             (true, true, false, SkipReason::Minimized),
             (true, false, true, SkipReason::FullScreen),
             (false, false, false, SkipReason::Hidden),
         ] {
+            let state = WindowState {
+                visible,
+                minimized,
+                fullscreen,
+            };
             assert_eq!(
-                classify(visible, minimized, fullscreen, false),
+                classify(state, false, false, Some(true)),
                 Classified::Skip(reason)
             );
         }
