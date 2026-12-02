@@ -1377,7 +1377,8 @@ mod tests {
         assert_eq!(held.hold, None);
         post_raw(&app, &ledger, "shell-held", true, &hook("PostToolUse", "another-cli"));
         assert_eq!(lookup("shell-held"), AskLookup::Held(held));
-        let own = hook("PostToolUse", "c1a0de00-0000-4000-a000-000000000303");
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let own = hook("PostToolUse", fixture["session_id"].as_str().unwrap());
         post_raw(&app, &ledger, "shell-held", true, &own);
         assert_eq!(lookup("shell-held"), AskLookup::Dropped(AskDropped::Hook));
 
