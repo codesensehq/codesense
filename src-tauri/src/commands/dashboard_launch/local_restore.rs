@@ -63,11 +63,14 @@ pub(crate) const TAG_LAUNCH_DEADLINE: &str = "launchDeadlineAt";
 /// The work item the session belongs to. A restore keeps it; `PersistedLaunch.work_item`
 /// is the second-best source.
 pub(crate) const TAG_LAUNCH_WORK_ITEM: &str = "launchWorkItem";
+/// The tab's hand-started chat member ([`super::HandChat`]), as JSON: restored so a
+/// reconnect after a restart is not a second join, and a tab its member left stays out.
+pub(crate) const TAG_LAUNCH_CHAT_MEMBER: &str = "launchChatMember";
 /// The tag a remote tab carries; such a tab is restored by the remote path, never here.
 const TAG_REMOTE_HANDLE: &str = "remoteHandle";
 
 /// Every tag only the app writes.
-const LAUNCH_TAGS: [&str; 17] = [
+const LAUNCH_TAGS: [&str; 18] = [
     TAG_LAUNCH_HANDLE,
     TAG_LAUNCH_AGENT_REVISION,
     TAG_LAUNCH_TEAM,
@@ -85,11 +88,19 @@ const LAUNCH_TAGS: [&str; 17] = [
     TAG_LAUNCH_ROUTINE,
     TAG_LAUNCH_DEADLINE,
     TAG_LAUNCH_WORK_ITEM,
+    TAG_LAUNCH_CHAT_MEMBER,
 ];
 
 /// Whether `key` is launch metadata only the app itself writes.
 pub(crate) fn is_launch_tag(key: &str) -> bool {
     LAUNCH_TAGS.contains(&key)
+}
+
+/// Whether a tab's recorded tags name an agent launch (an agent revision, or a dashboard
+/// launch): a seat the launch restore brings back, never a tab a hand-started CLI joins.
+pub(crate) fn tags_record_an_agent_launch(tags: &Tags) -> bool {
+    tags.contains_key(TAG_LAUNCH_AGENT_REVISION)
+        || kind_of(tags.get(TAG_LAUNCH_KIND).map(|kind| &kind[..])) == KIND_DASHBOARD_LAUNCHED
 }
 
 /// The kind a tag names, as the registry spells it; anything else is a registration.
@@ -173,6 +184,10 @@ impl DashboardLaunchState {
             (
                 TAG_LAUNCH_WORK_ITEM.to_string(),
                 entry.work_item.as_ref().map(|id| id.to_string()),
+            ),
+            (
+                TAG_LAUNCH_CHAT_MEMBER.to_string(),
+                entry.hand_chat.tag_value(),
             ),
         ]);
         if let Some(launcher) = &entry.launcher {
@@ -269,6 +284,13 @@ impl DashboardLaunchState {
             crate::work_item::LaunchKind::Restoring(kept.as_ref()),
         );
         entry.chat_workspace_id = launch.chat_workspace_id.clone();
+        entry.hand_chat = launch.hand_chat.clone();
+        // A member whose join made the binding is in its own room, its binding tag or not.
+        if let super::HandChat::Joined(member) = &entry.hand_chat {
+            if member.bound_by_join && entry.chat_workspace_id.is_none() {
+                entry.chat_workspace_id = Some(member.workspace.clone());
+            }
+        }
         if let Some(team_key) = launch.team_key.as_deref() {
             let (org, team) = crate::commands::pty_layout::parse_team_key(team_key);
             if !org.is_empty() {
@@ -319,6 +341,8 @@ pub(crate) struct RestoredLaunch {
     /// The work item the tab recorded, from [`TAG_LAUNCH_WORK_ITEM`]; the restore falls
     /// back to `PersistedLaunch.work_item` without it.
     pub work_item: Option<crate::work_item::WorkItemId>,
+    /// The tab's hand-started chat member, from [`TAG_LAUNCH_CHAT_MEMBER`].
+    pub hand_chat: super::HandChat,
 }
 
 fn tag(tags: &Tags, key: &str) -> Option<String> {
@@ -365,6 +389,9 @@ pub(crate) fn restorable_launches(snapshot: &LayoutSnapshot) -> Vec<RestoredLaun
             deadline_ms: epoch_tag(tags, TAG_LAUNCH_DEADLINE),
             work_item: tag(tags, TAG_LAUNCH_WORK_ITEM)
                 .and_then(|raw| crate::work_item::WorkItemId::parse(&raw)),
+            hand_chat: super::HandChat::from_tag(
+                tags.get(TAG_LAUNCH_CHAT_MEMBER).map(String::as_str),
+            ),
         };
         match by_handle.entry(handle) {
             Entry::Vacant(slot) => {
@@ -547,6 +574,7 @@ pub(crate) fn spawn_local_launch_restore(
         for pass in 1..=MAX_RESTORE_PASSES {
             if restore_local_launches(&host, &snapshot).await {
                 app.state::<DashboardLaunchState>().local_restore.settle();
+                leave_restored_members_of(&app);
                 // SV-7: the restored launches are this app's: claim them.
                 let claim_app = app.clone();
                 let _ = tauri::async_runtime::spawn_blocking(move || {
@@ -571,18 +599,27 @@ pub(crate) fn spawn_local_launch_restore(
                 Ok(None) => {
                     log::warn!(target: "agents", "local launch restore paused: the session server's layout is not live; a later layout read resumes it");
                     app.state::<DashboardLaunchState>().local_restore.release();
+                    leave_restored_members_of(&app);
                     return;
                 }
                 Err(error) => {
                     log::warn!(target: "agents", "local launch restore paused: {error}; a later layout read resumes it");
                     app.state::<DashboardLaunchState>().local_restore.release();
+                    leave_restored_members_of(&app);
                     return;
                 }
             }
         }
         log::warn!(target: "agents", "local launch restore stopped after {MAX_RESTORE_PASSES} passes; a later layout read retries it");
         app.state::<DashboardLaunchState>().local_restore.give_up();
+        leave_restored_members_of(&app);
     });
+}
+
+fn leave_restored_members_of(app: &tauri::AppHandle) {
+    if let Some(host) = super::AppHandChat::host(app) {
+        super::leave_restored_members(&host);
+    }
 }
 
 /// What a restore needs from the app around the registry.
