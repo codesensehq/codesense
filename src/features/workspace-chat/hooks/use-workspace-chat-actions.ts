@@ -1,6 +1,16 @@
 // SPDX-License-Identifier: MIT
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import {
+  beginSend,
+  discardSend,
+  markFailed,
+  markStored,
+  retrySend,
+  seenSends,
+  usePendingSends,
+  type PendingSend,
+} from "@/shared/lib/pending-sends";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { workspaceReposForTeam } from "@/shared/lib/build-synthetic-repo";
 import {
@@ -21,6 +31,43 @@ export function useWorkspaceChatActions(
 ) {
   const [sendError, setSendError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // The person's text sends the log does not show yet: shown at once as pending rows, matched to
+  // the stored message by the client id the send carries.
+  const scope = `workspace-chat:${workspaceId}`;
+  const seen = useMemo(
+    () =>
+      seenSends(
+        chat.messages,
+        (m) => m.messageId,
+        (m) => m.clientId,
+      ),
+    [chat.messages],
+  );
+  const pending = usePendingSends(scope, seen);
+  const deliver = useCallback(
+    async (send: PendingSend) => {
+      try {
+        const result = await workspaceChatSend(workspaceId, send.text, {
+          clientId: send.clientId,
+        });
+        markStored(scope, send.clientId, result.messageId);
+      } catch (err) {
+        markFailed(scope, send.clientId, err instanceof Error ? err.message : String(err));
+      }
+    },
+    [workspaceId, scope],
+  );
+  /** Show `text` as a pending row and send it behind the composer: the box is free for the next
+   *  message at once. A failure stays on its row, with its text and a Retry. */
+  const submit = useCallback(
+    (text: string) => {
+      setSendError(null);
+      beginSend(scope, text, (send) => void deliver(send));
+    },
+    [deliver, scope],
+  );
+  const retry = useCallback((clientId: string) => retrySend(scope, clientId), [scope]);
+  const dismiss = useCallback((clientId: string) => discardSend(scope, clientId), [scope]);
 
   /** Post `text`, with one GIF sent under `team`, the team its search used (the room's team,
    *  never the viewer's active one). */
@@ -30,8 +77,8 @@ export function useWorkspaceChatActions(
       setSending(true);
       try {
         await workspaceChatSend(workspaceId, text, media ? { media, team } : undefined);
-        // The engine's own `codesense:workspace-chat-updated` event will nudge
-        // the hook to re-read and render the message — no optimistic insert.
+        // The engine's own `codesense:workspace-chat-updated` event will nudge the hook to
+        // re-read and render the message. A GIF send has no pending row; its draft stays staged.
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setSendError(message);
@@ -78,5 +125,16 @@ export function useWorkspaceChatActions(
     }
   }, [chat.messages, displayName, teamContentPath, workspaceId]);
 
-  return { sendError, sending, send, unarchive, exportFn, dismissError: () => setSendError(null) };
+  return {
+    sendError,
+    sending,
+    send,
+    pending,
+    submit,
+    retry,
+    dismiss,
+    unarchive,
+    exportFn,
+    dismissError: () => setSendError(null),
+  };
 }

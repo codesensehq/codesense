@@ -144,6 +144,27 @@
   /* InboxMessageContent carries its own layout; keep this cell honest. */
   min-width: 0;
 }
+/* A send the log does not show yet: muted, no spinner over the text. A failed one stays in the
+   warning ink, with its reason and Retry under it. */
+.wc-msg--sending .wc-msg__content {
+  opacity: 0.6;
+}
+.wc-msg__failed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 2px;
+  color: var(--wc-warning);
+  font-size: 11.5px;
+  font-family: var(--wc-mono);
+  overflow-wrap: anywhere;
+}
+.wc .wc-msg__failed button {
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 /* The inbox's media bubble in a chat row. The chat surface is already the card colour, so
    cards sit on the page background; `.wc button` would otherwise clear the Play plate. */
 .wc .ibx-media-card {
