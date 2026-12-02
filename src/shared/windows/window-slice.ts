@@ -45,11 +45,16 @@ export const MOVE_ABORTED_EVENT = "window:move-aborted";
 /** To `main`: items it owns again, to open. */
 export const ITEMS_RETURNED_EVENT = "window:items-returned";
 
+/** Who asked for a move: its owner (`push`), a window pulling a body to itself (`bring`, Bring
+ *  here) or a window about to show it (`claim`). */
+export type MoveOrigin = "push" | "bring" | "claim";
+
 export interface HandOffRequest {
   key: ItemKey;
   moveId: string;
   /** How long the source may take to flush and let go. */
   budgetMs: number;
+  origin: MoveOrigin;
 }
 
 /** Why `window_move_item` refused a move; a kind check may add its own. */
@@ -62,6 +67,7 @@ export type MoveRefusal =
   | "occupied"
   | "tiles_off"
   | "window_failed"
+  | "held"
   | (string & {});
 
 /** Why a move ended without a commit; `abort_all_moves` passes its caller's own. */
@@ -102,7 +108,9 @@ export interface HandOffAck {
 /** The answer to `window_move_item`. */
 export type MoveStart =
   | { status: "started"; moveId: string; target: string }
-  | { status: "refused"; reason: MoveRefusal };
+  | { status: "refused"; reason: MoveRefusal }
+  /** A bring or a claim whose body is already in the target. */
+  | { status: "already_here" };
 
 export type AckOutcome = "committed" | "aborted" | "ignored";
 

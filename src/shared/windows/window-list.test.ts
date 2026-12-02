@@ -9,7 +9,7 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 const rows = (...numbers: [string, number][]) =>
   numbers.map(([label, number]) => ({
     label,
-    kind: label === "main" ? "main" : "satellite",
+    kind: label === "main" ? ("main" as const) : ("satellite" as const),
     title: "Window",
     number,
   }));

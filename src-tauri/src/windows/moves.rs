@@ -32,12 +32,12 @@ use std::sync::LazyLock;
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
-use super::item_key::ItemKey;
+use super::item_key::{ItemKey, TAB_ITEM_KIND, TILE_ITEM_KIND};
 use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist;
 use super::placement::{self, Anchor, CoordSpace, MonitorInfo, MonitorKey, Placed};
-use super::registry::{Incoming, Locked, WindowHost, WindowRegistry};
+use super::registry::{BodyFacts, Incoming, Locked, WindowHost, WindowRegistry};
 
 /// How long the source may take to flush the item's frame writes and let it go.
 pub const FLUSH_ACK_MS: u64 = 1_500;
@@ -81,6 +81,20 @@ pub mod reason {
     pub const PERSIST_FAILED: &str = "persist_failed";
     /// A `virtual://` tab whose view needs `main` to render.
     pub const NOT_REHYDRATABLE: &str = "not_rehydratable";
+    /// A claim found the tile's body held through its content's `tab` key: nothing moved.
+    pub const HELD: &str = "held";
+}
+
+/// Who asked for a move, sent on `window:hand-off`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    /// The owner moves its item away (`window_move_item`).
+    Push,
+    /// A window pulls a body to itself (Bring here).
+    Bring,
+    /// A window claims a body it is about to show.
+    Claim,
 }
 
 /// A per-kind refusal: `Some(reason)` refuses the move before any registry change. It
@@ -150,6 +164,7 @@ pub struct Move {
     /// The target was made for this move, so an abort drops it.
     pub created: bool,
     pub phase: Phase,
+    pub origin: Origin,
 }
 
 /// The moves in flight, by `moveId`. One per key at a time.
@@ -191,6 +206,7 @@ impl MoveBook {
         target: &str,
         created: bool,
         phase: Phase,
+        origin: Origin,
     ) -> Move {
         self.next += 1;
         let m = Move {
@@ -200,6 +216,7 @@ impl MoveBook {
             target: target.to_owned(),
             created,
             phase,
+            origin,
         };
         self.moves.insert(m.id.clone(), m.clone());
         m
@@ -328,6 +345,9 @@ pub enum MoveStart {
     },
     /// Nothing changed.
     Refused { reason: String },
+    /// A bring or a claim whose body is already in the target: nothing to move.
+    #[serde(rename = "already_here")]
+    AlreadyHere,
 }
 
 fn refused(reason: &str) -> MoveStart {
@@ -371,17 +391,66 @@ pub fn move_item(
     to: &str,
     tiles_on: bool,
 ) -> MoveStart {
+    let facts = BodyFacts::default();
+    start_move(
+        host,
+        registry,
+        caller,
+        key,
+        &facts,
+        to,
+        Origin::Push,
+        tiles_on,
+    )
+}
+
+/// The key a move of `key` moves: for a `tile` key, the key that holds its body
+/// (`Locked::body_holder`); any other key is its own holder.
+fn holder_of(locked: &Locked<'_>, key: &ItemKey, facts: &BodyFacts) -> ItemKey {
+    if key.kind != TILE_ITEM_KIND {
+        return key.clone();
+    }
+    Option::unwrap_or_else(Locked::body_holder(locked, &key.id, facts), || key.clone())
+}
+
+/// The one entry into a move. Under the registry's lock it resolves `key` to its holder and
+/// reads the holder's owner as the source, so an owner that changed since the caller looked
+/// is the one that hands off. A `push` must come from that owner (`stale` otherwise); a
+/// `bring` or `claim` whose source is already `to` is `already_here`, and a `claim` whose
+/// body is held through a `tab` key is refused `held`. Then `moving` and the holder kind's
+/// check, before any change.
+#[allow(clippy::too_many_arguments)]
+pub fn start_move(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    to: &str,
+    origin: Origin,
+    tiles_on: bool,
+) -> MoveStart {
     let mut locked = registry.locked();
     if Locked::frozen(&locked).is_some() {
         return refused(reason::FROZEN);
     }
-    if Locked::item_owner(&locked, key) != caller {
-        return refused(reason::STALE);
+    let holder = holder_of(&locked, key, facts);
+    let key = &holder;
+    let source = Locked::item_owner(&locked, key);
+    if origin == Origin::Push {
+        if source != caller {
+            return refused(reason::STALE);
+        }
+    } else if source == to {
+        return MoveStart::AlreadyHere;
+    }
+    if origin == Origin::Claim && key.kind == TAB_ITEM_KIND {
+        return refused(reason::HELD);
     }
     if MoveBook::find_key(Locked::book_ref(&locked), key).is_some() {
         return refused(reason::MOVING);
     }
-    if to == caller {
+    if to == source {
         return refused(reason::SELF);
     }
     let new = to == NEW_WINDOW;
@@ -411,7 +480,7 @@ pub fn move_item(
         let label = label::new_satellite_label();
         let incoming = Incoming {
             key: key.clone(),
-            from_number: Locked::number_of(&locked, caller).unwrap_or(1),
+            from_number: Locked::number_of(&locked, &source).unwrap_or(1),
         };
         if let Err(e) = Locked::add_pending_target(&mut locked, host, &label, incoming) {
             log::warn!(target: "windows", "move target {label} not added: {e}");
@@ -420,10 +489,11 @@ pub fn move_item(
         let m = MoveBook::open(
             Locked::book(&mut locked),
             key,
-            caller,
+            &source,
             &label,
             true,
             Phase::Pending,
+            origin,
         );
         create = Some(label);
         after
@@ -434,10 +504,11 @@ pub fn move_item(
         let m = MoveBook::open(
             Locked::book(&mut locked),
             key,
-            caller,
+            &source,
             to,
             false,
             Phase::HandingOff,
+            origin,
         );
         send_hand_off(host, &m);
         after
@@ -451,7 +522,7 @@ pub fn move_item(
         // Next to the source, as every new window opens.
         let placed = placement::place(
             None,
-            Anchor::Monitor(MoveHost::window_monitor(host, caller)),
+            Anchor::Monitor(MoveHost::window_monitor(host, &source)),
             &MoveHost::monitors(host),
             CoordSpace::native(),
         );
@@ -480,7 +551,12 @@ fn send_hand_off(host: &impl MoveHost, m: &Move) {
         host,
         &m.source,
         HAND_OFF_EVENT,
-        serde_json::json!({ "key": m.key, "moveId": m.id, "budgetMs": FLUSH_ACK_MS }),
+        serde_json::json!({
+            "key": m.key,
+            "moveId": m.id,
+            "budgetMs": FLUSH_ACK_MS,
+            "origin": m.origin,
+        }),
     );
 }
 
@@ -919,6 +995,7 @@ mod bench {
         match outcome {
             MoveStart::Started { move_id, target } => (move_id, target),
             MoveStart::Refused { reason } => panic!("refused: {reason}"),
+            MoveStart::AlreadyHere => panic!("already here"),
         }
     }
 
@@ -926,6 +1003,7 @@ mod bench {
         match outcome {
             MoveStart::Refused { reason } => reason,
             MoveStart::Started { move_id, .. } => panic!("started {move_id}"),
+            MoveStart::AlreadyHere => panic!("already here"),
         }
     }
 
@@ -956,7 +1034,14 @@ mod call {
         rec.monitors = vec![a(), b()];
         rec.on.insert("sat-1".to_owned(), MonitorInfo::key(&b()));
         satellite(&rec, "sat-1", &[tab("a.md")]);
-        let (_, target) = started(move_item(&rec, &reg, "sat-1", &tab("a.md"), NEW_WINDOW, true));
+        let (_, target) = started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            NEW_WINDOW,
+            true,
+        ));
         let placed = rec.placed.borrow().clone();
         let expected = placement::place(
             None,
@@ -1140,7 +1225,7 @@ mod call {
             rec.events(HAND_OFF_EVENT),
             vec![(
                 MAIN_LABEL.to_owned(),
-                serde_json::json!({"key": key, "moveId": move_id, "budgetMs": FLUSH_ACK_MS})
+                serde_json::json!({"key": key, "moveId": move_id, "budgetMs": FLUSH_ACK_MS, "origin": "push"})
             )]
         );
         assert_eq!(rec.timers(), vec![MoveTimer::HandOff(move_id)]);
@@ -1746,5 +1831,161 @@ mod abort {
             rec.window_exists(&new),
             "nothing is destroyed under the lock"
         );
+    }
+}
+
+#[cfg(test)]
+mod tile {
+    use super::bench::*;
+    use super::*;
+
+    fn tile(id: &str) -> ItemKey {
+        ItemKey {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team: "org:team".to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    const AGENT: &str = "agent:org:team/ada";
+    const DOC: &str = "doc:org:team/a.md";
+
+    /// The doc tile `DOC` shows the tab `a.md`.
+    fn facts() -> BodyFacts {
+        BodyFacts {
+            teams: Default::default(),
+            tabs: [(DOC.to_owned(), tab("a.md"))].into(),
+        }
+    }
+
+    fn bring(rec: &Rec<'_>, key: &ItemKey, to: &str, origin: Origin) -> MoveStart {
+        start_move(rec, rec.reg, to, key, &facts(), to, origin, true)
+    }
+
+    fn hand_offs(rec: &Rec<'_>) -> Vec<(String, serde_json::Value)> {
+        rec.events(HAND_OFF_EVENT)
+    }
+
+    #[test]
+    fn a_push_from_a_window_that_does_not_own_the_tile_is_stale() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        let out = start_move(
+            &rec,
+            &reg,
+            MAIN_LABEL,
+            &tile(AGENT),
+            &facts(),
+            "sat-1",
+            Origin::Push,
+            true,
+        );
+        assert_eq!(reason_of(out), reason::STALE);
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_bring_moves_the_holder_from_the_body_s_owner() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let (_, target) = started(bring(&rec, &tile(DOC), "sat-2", Origin::Bring));
+        assert_eq!(target, "sat-2");
+        let sent = hand_offs(&rec);
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "sat-1");
+        assert_eq!(sent[0].1["key"]["kind"], "tab");
+        assert_eq!(sent[0].1["key"]["id"], "a.md");
+        assert_eq!(sent[0].1["origin"], "bring");
+    }
+
+    #[test]
+    fn an_owner_that_changed_since_the_caller_looked_is_the_source() {
+        for origin in [Origin::Bring, Origin::Claim] {
+            let reg = WindowRegistry::new();
+            let rec = Rec::new(&reg);
+            satellite(&rec, "sat-1", &[tile(AGENT)]);
+            satellite(&rec, "sat-2", &[]);
+            // The caller saw sat-1; the tile went to sat-2 before the bring.
+            reg.reassign_item(&rec, &tile(AGENT), "sat-2").unwrap();
+            rec.clear();
+            started(bring(&rec, &tile(AGENT), MAIN_LABEL, origin));
+            let sent = hand_offs(&rec);
+            assert_eq!(sent.len(), 1, "{origin:?}");
+            assert_eq!(sent[0].0, "sat-2", "{origin:?}");
+            assert_eq!(sent[0].1["key"]["kind"], "tile", "{origin:?}");
+        }
+    }
+
+    #[test]
+    fn a_bring_or_claim_of_a_body_already_in_the_target_is_already_here() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        for origin in [Origin::Bring, Origin::Claim] {
+            assert_eq!(
+                bring(&rec, &tile(AGENT), "sat-1", origin),
+                MoveStart::AlreadyHere
+            );
+            // A bare id with no mirror row has no holder: its body is main's.
+            assert_eq!(
+                bring(&rec, &tile("tab-9"), MAIN_LABEL, origin),
+                MoveStart::AlreadyHere
+            );
+        }
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_claim_of_a_body_held_through_its_tab_key_is_held_and_moves_nothing() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        let before = slice(&reg, "sat-1");
+        rec.clear();
+        let out = bring(&rec, &tile(DOC), "sat-2", Origin::Claim);
+        assert_eq!(reason_of(out), reason::HELD);
+        assert!(hand_offs(&rec).is_empty());
+        assert_eq!(slice(&reg, "sat-1"), before);
+    }
+
+    #[test]
+    fn a_locked_holder_is_moving_before_any_window_is_asked() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            MAIN_LABEL,
+            true,
+        ));
+        rec.clear();
+        let out = bring(&rec, &tile(DOC), "sat-2", Origin::Bring);
+        assert_eq!(reason_of(out), reason::MOVING);
+        assert!(hand_offs(&rec).is_empty());
+    }
+
+    #[test]
+    fn a_push_s_hand_off_says_push() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[]);
+        started(move_item(
+            &rec,
+            &reg,
+            MAIN_LABEL,
+            &tab("a.md"),
+            "sat-1",
+            true,
+        ));
+        assert_eq!(hand_offs(&rec)[0].1["origin"], "push");
     }
 }
