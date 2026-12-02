@@ -629,3 +629,9 @@
   font-size: 12px;
   text-wrap: balance;
 }
+
+/* A message of one to three emoji alone reads as a reaction: the emoji large. */
+.wc-msg__lone {
+  font-size: var(--wc-lone-size, 32px);
+  line-height: 1.2;
+}

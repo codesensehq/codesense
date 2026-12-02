@@ -3078,3 +3078,21 @@ button.ibx-media-open {
     box-shadow: 0 0 0 3px var(--ibx-accent-wash);
   }
 }
+
+/* A message of one to three emoji alone reads as a reaction: the emoji large, with no bubble;
+   the meta line and the side it sits on stay. One size, smaller on the overlay's 12 px step. */
+.ibx-m {
+  --ibx-lone-size: 32px;
+}
+.ibx-ov[data-text="12"] .ibx-m {
+  --ibx-lone-size: 28px;
+}
+.ibx-m .bub:has(> .ibx-lone) {
+  padding: 0;
+  background: none;
+  border-color: transparent;
+}
+.ibx-lone {
+  font-size: var(--ibx-lone-size, 32px);
+  line-height: 1.2;
+}
