@@ -411,7 +411,11 @@ impl HandChatHost for FakeHandChat {
         let tags = self.tab_tags.lock().unwrap().get(session).cloned();
         Some((story("story-a"), tags.unwrap_or_default()))
     }
-    async fn handle(&self, session: &str, _descriptor: &WorkspaceDescriptor) -> Option<String> {
+    async fn handle_registering(
+        &self,
+        session: &str,
+        _descriptor: &WorkspaceDescriptor,
+    ) -> Option<String> {
         if self.launch.handle_for_session(session).is_none() {
             hand_tab(&self.launch, session);
         }

@@ -122,6 +122,11 @@ struct TerminalStatusEvent {
     /// The CLI's own session id, when the hook carries one: the app binds a tab's asks to it.
     #[serde(skip_serializing_if = "Option::is_none")]
     cli_session: Option<String>,
+    /// On the hook that clears an ask an agent answered through `permission_answer`: who
+    /// answered, with which choice and when. Only on the host window's event.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<Object>)]
+    answered_by: Option<crate::agent_state::AskAnswer>,
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
@@ -435,6 +440,17 @@ fn emit_hook_status<R: tauri::Runtime>(
         .map(str::to_owned);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
+            // An admitted hook moves the held ask `permission_answer` reads as it moves the
+            // card's, and the one that clears an ask an agent answered carries the answer.
+            use crate::commands::dashboard_launch::DashboardLaunchState;
+            if let Some(launch) = tauri::Manager::try_state::<DashboardLaunchState>(app) {
+                event.answered_by = launch.turns().ask_hook(
+                    tab_session_id,
+                    hook.event,
+                    event.cli_session.as_deref(),
+                    event.ask.clone(),
+                );
+            }
             if let Err(e) = app.emit("terminal-status-update", &event) {
                 log::warn!(target: "http", "Failed to emit terminal-status-update: {}", e);
             }
@@ -443,6 +459,29 @@ fn emit_hook_status<R: tauri::Runtime>(
         "updated"
     } else {
         "suppressed"
+    }
+}
+
+/// The status event an agent's answer that no hook follows (a reject) resolves its card with:
+/// the answer alone, with no status or hook.
+#[derive(Serialize)]
+struct AgentAnswerEvent<'a> {
+    tab_session_id: &'a str,
+    answered_by: &'a crate::agent_state::AskAnswer,
+}
+
+/// Resolve the card of `tab_session_id`'s ask with an agent's `answer`, which no hook reports.
+pub(crate) fn emit_agent_answer<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tab_session_id: &str,
+    answer: &crate::agent_state::AskAnswer,
+) {
+    let event = AgentAnswerEvent {
+        tab_session_id,
+        answered_by: answer,
+    };
+    if let Err(e) = app.emit("terminal-status-update", &event) {
+        log::warn!(target: "http", "Failed to emit terminal-status-update: {}", e);
     }
 }
 
@@ -465,6 +504,7 @@ fn terminal_status_event(
         tool_name: tool_name.map(str::to_string),
         ask: None,
         cli_session: None,
+        answered_by: None,
     }
 }
 
@@ -1217,8 +1257,8 @@ mod tests {
                 "tool": "Bash",
                 "preview": {"kind": "command", "text": "touch created.txt", "cut": false, "lines": 1},
                 "choices": [
-                    {"id": "allow-once", "label": "Allow once", "keys": "1"},
-                    {"id": "deny", "label": "No, tell it what to do", "keys": "\u{1b}"},
+                    {"id": "allow-once", "label": "Allow once", "keys": "1", "once": true},
+                    {"id": "deny", "label": "No, tell it what to do", "keys": "\u{1b}", "once": true},
                 ],
                 "at_ms": 1_000,
             })
@@ -1366,6 +1406,44 @@ mod tests {
         assert_eq!(post_raw(&app, &ledger, "shell-gone", false, raw), "unknown-session");
         assert_eq!(post_raw(&app, &ledger, "__warm_pool_1", true, raw), "unknown-session");
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
+    }
+
+    /// The route holds the ask an admitted `PermissionRequest` carries, bound to the hook's CLI
+    /// session: a clearing hook from another session leaves it, one from its own ends it, and
+    /// a suppressed request holds nothing.
+    #[test]
+    fn the_route_holds_an_admitted_ask_for_its_cli_session() {
+        use crate::agent_state::{AskDropped, AskLookup};
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use crate::mcp::agent_dot::{on_signal_done, DotLedger};
+        use tauri::Manager;
+        let (app, _seen) = app_recording_status();
+        let ledger = DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        let lookup = |sid| app.state::<DashboardLaunchState>().turns().ask_lookup(sid);
+        let hook = |event: &str, cli: &str| {
+            let mut hook: serde_json::Value = serde_json::from_str(raw).unwrap();
+            hook["hook_event_name"] = serde_json::json!(event);
+            hook["session_id"] = serde_json::json!(cli);
+            hook.to_string()
+        };
+
+        assert_eq!(post_raw(&app, &ledger, "shell-held", true, raw), "updated");
+        let AskLookup::Held(held) = lookup("shell-held") else {
+            panic!("not held");
+        };
+        assert_eq!(held.hold, None);
+        post_raw(&app, &ledger, "shell-held", true, &hook("PostToolUse", "another-cli"));
+        assert_eq!(lookup("shell-held"), AskLookup::Held(held));
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let own = hook("PostToolUse", fixture["session_id"].as_str().unwrap());
+        post_raw(&app, &ledger, "shell-held", true, &own);
+        assert_eq!(lookup("shell-held"), AskLookup::Dropped(AskDropped::Hook));
+
+        let live = |_: &tauri::AppHandle<tauri::test::MockRuntime>, _: &str| true;
+        on_signal_done(app.handle(), &ledger, "latched", "failed", live);
+        assert_eq!(post_raw(&app, &ledger, "latched", true, raw), "suppressed");
+        assert_eq!(lookup("latched"), AskLookup::None);
     }
 
     /// An input past 8 KB is cut on a line boundary, marked cut, and still counts its lines.

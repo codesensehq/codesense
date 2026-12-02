@@ -1456,9 +1456,10 @@ fn keys(list: &[&str]) -> Vec<String> {
     list.iter().map(|key| String::from(*key)).collect()
 }
 
-/// `windows.<label>.pins` round-trips, and a fourth pin is refused with nothing changed.
+/// `windows.<label>.pins` round-trips, the 4th to the 64th pin go in, and a 65th is refused with
+/// nothing changed.
 #[test]
-fn window_pins_round_trip_and_a_fourth_is_refused() {
+fn window_pins_round_trip_and_a_65th_is_refused() {
     let home = tempdir().unwrap();
     let s = store(home.path(), true);
     assert_eq!(s.window_pins("main"), Ok(vec![]));
@@ -1473,12 +1474,20 @@ fn window_pins_round_trip_and_a_fourth_is_refused() {
         serde_json::from_slice(&std::fs::read(pins_file(home.path())).unwrap()).unwrap();
     assert_eq!(on_disk["windows"]["main"]["pins"], serde_json::json!(three));
 
+    let mut full = three.clone();
+    for n in 4..=PINS_MAX {
+        full.push(format!("tab_{n}"));
+        assert_eq!(s.set_window_pins("main", full.clone()), Ok(()), "pin {n}");
+    }
+    assert_eq!(PINS_MAX, 64);
+    assert_eq!(s.window_pins("main"), Ok(full.clone()));
+
     let before = std::fs::read(pins_file(home.path())).unwrap();
-    let mut four = three.clone();
-    four.push(String::from("tab_7F3e"));
-    assert_eq!(s.set_window_pins("main", four), Err(StoreError::PinsFull));
+    let mut over = full.clone();
+    over.push(String::from("tab_65"));
+    assert_eq!(s.set_window_pins("main", over), Err(StoreError::PinsFull));
     assert_eq!(std::fs::read(pins_file(home.path())).unwrap(), before);
-    assert_eq!(s.window_pins("main"), Ok(three));
+    assert_eq!(s.window_pins("main"), Ok(full));
 
     // A replace is one write of the whole list, and an empty list is kept as empty.
     let swapped = keys(&["tab_7F3e", "agent:acme:core/dev"]);

@@ -145,14 +145,14 @@ describe("the native menu's names", () => {
     expect(rebuildMenu).toHaveBeenCalledTimes(1);
   });
 
-  it("names Cmd+J Last-Used Pin's Overlay once the flag reads on, rebuilding the menu", async () => {
+  it("names Cmd+J Toggle Right Bar once the flag reads on, rebuilding the menu", async () => {
     tiles.on = true;
     renderHook(() => useRightPaneMenuSync());
     await waitFor(() => expect(rebuildMenu).toHaveBeenCalledTimes(2));
     expect(vi.mocked(rebuildMenu).mock.calls[1][3]).toEqual({
-      "viewer.toggle-right-pane": "Last-Used Pin's Overlay",
+      "viewer.toggle-right-pane": "Toggle Right Bar",
     });
-    expect(buildMenuLabels()).toEqual({ "viewer.toggle-right-pane": "Last-Used Pin's Overlay" });
+    expect(buildMenuLabels()).toEqual({ "viewer.toggle-right-pane": "Toggle Right Bar" });
   });
 
   it("drops the Panels submenu once the flag reads on: the pinned edge takes the pane's place", async () => {

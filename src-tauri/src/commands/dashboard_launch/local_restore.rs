@@ -271,6 +271,7 @@ impl DashboardLaunchState {
         entry.meta.launcher_context = launcher_context;
         entry.meta.display_name = launch.name.clone();
         entry.meta.launched_by = launch.launched_by.clone().or(persisted_launched_by);
+        entry.launched_by_restored = entry.meta.launched_by.is_some();
         entry.meta.role = launch.role.clone();
         entry.meta.avatar = launch.avatar.clone();
         entry.meta.story = launch.story.clone();
@@ -616,7 +617,7 @@ pub(crate) fn spawn_local_launch_restore(
 }
 
 fn leave_restored_members_of(app: &tauri::AppHandle) {
-    if let Some(host) = super::AppHandChat::host(app) {
+    if let Some(host) = super::AppHandChat::of_app(app) {
         super::leave_restored_members(&host);
     }
 }

@@ -6,7 +6,7 @@ import { locateAgentByAgentId } from "@/features/weft/lib/locate-agent";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { useOrgStore } from "@/shared/stores/org-store";
-import { resolveStoryPath, type InboxTeam } from "@/tauri/commands";
+import { resolveStoryPath, type HumanMedia, type InboxTeam } from "@/tauri/commands";
 
 import { sendAsHuman, type ConversationMessage, type RoleSummary } from "./api";
 import { HUMAN, isRoleKey, machineLabel, participant, type Directory } from "./model";
@@ -71,6 +71,8 @@ export async function sendFromInbox(opts: {
   roles: readonly RoleSummary[];
   /** The message being answered; the reply goes to its team. */
   inReplyTo?: ConversationMessage | null;
+  /** A GIF sent with the text, or alone. */
+  media?: HumanMedia | null;
   /** No toast once sent: the surface shows the message landing. What the surface does not show
    *  is still said: a message that waits for an offline machine, an idle agent woken to read it,
    *  and a role queue's note. */
@@ -83,7 +85,8 @@ export async function sendFromInbox(opts: {
   const { to, dir, roles, inReplyTo } = opts;
   // Blank lines around the message go; the first line's own indentation (code, a list) stays.
   const text = opts.text.replace(/^(?:[ \t]*\r?\n)+/, "").trimEnd();
-  if (!text.trim()) return false;
+  const media = opts.media ?? null;
+  if (!text.trim() && !media) return false;
   const team = inReplyTo?.team ?? opts.team ?? teamFor(to, opts.messages, opts.fallbackTeam);
   const fail = (why: string, retryable: boolean, toastText = `Could not send: ${why}`) => {
     if (opts.onFailed) opts.onFailed(why, retryable);
@@ -93,7 +96,7 @@ export async function sendFromInbox(opts: {
   if (!team) return fail("no team to send it in", false, "Open a team to send from the inbox.");
   let result;
   try {
-    result = await sendAsHuman(team, to, text, inReplyTo?.id ?? null);
+    result = await sendAsHuman(team, to, text, inReplyTo?.id ?? null, media);
   } catch (failure) {
     return fail(failure instanceof Error ? failure.message : String(failure), true);
   }

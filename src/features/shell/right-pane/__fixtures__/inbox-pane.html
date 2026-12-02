@@ -1073,8 +1073,7 @@
         outline-offset: -2px;
         border-radius: var(--cs-radius-full);
       }
-      .ib .ib-react button[aria-pressed="true"],
-      .ib .ep-cells button[aria-pressed="true"] {
+      .ib .ib-react button[aria-pressed="true"] {
         background: color-mix(in srgb, var(--cs-accent) 16%, var(--cs-bg));
         box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cs-accent) 60%, transparent);
       }
@@ -1278,9 +1277,6 @@
         .ib .ib-react button.picked {
           animation: rx-pick 200ms cubic-bezier(0.16, 1, 0.3, 1);
         }
-        .ep-sk {
-          animation: ep-shim 1.4s ease-in-out infinite;
-        }
       }
       @keyframes rx-in {
         from {
@@ -1293,321 +1289,22 @@
           transform: scale(1.28);
         }
       }
-      @keyframes ep-shim {
-        50% {
-          opacity: 0.55;
-        }
-      }
-      /* All emoji: an anchored popover over the thread, never inside the scrolling log. */
-      .ep {
+      /* All emoji (kit.chat.emojiPicker, styled by /kit/v1/chat.css): an anchored popover over
+         the thread, never inside the scrolling log. positionPicker sets its top, left and height. */
+      .ib .cs-emoji.ep {
         position: fixed;
-        z-index: 30;
-        width: calc(var(--ep-cols) * 36px + 40px);
-        height: 360px;
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-        border-radius: var(--cs-radius-lg);
-        background: var(--cs-bg);
-        box-shadow:
-          0 0 0 1px var(--cs-border),
-          var(--cs-shadow);
-        font-size: var(--cs-text-sm);
-        color: var(--cs-fg);
+        right: auto;
+        bottom: auto;
+        max-width: none;
+        max-height: none;
       }
-      .ep-top {
-        flex: none;
-        display: flex;
-        gap: 6px;
-        padding: 8px 8px 6px;
-      }
-      .ep-search {
-        flex: 1;
-        min-width: 0;
-        display: flex;
-        align-items: center;
-        gap: 6px;
-        height: 30px;
-        padding: 0 4px 0 8px;
-        border-radius: var(--cs-radius);
-        background: var(--cs-inset);
-        box-shadow: inset 0 0 0 1px var(--cs-border);
-        color: var(--cs-muted-fg);
-      }
-      .ep-search:focus-within {
-        box-shadow:
-          inset 0 0 0 1px var(--cs-focus-ring),
-          0 0 0 2px color-mix(in srgb, var(--cs-focus-ring) 28%, transparent);
-      }
-      .ib .ep-search input {
-        flex: 1;
-        min-width: 0;
-        padding: 0;
-        border: 0;
-        outline: 0;
-        background: none;
-        color: var(--cs-fg);
-        font: inherit;
-        font-size: var(--cs-text-base);
-      }
-      .ep-search input::placeholder {
-        color: var(--cs-muted-fg);
-      }
-      .ep-search input::-webkit-search-cancel-button {
-        display: none;
-      }
-      .ib .ep-clear {
-        display: grid;
-        place-items: center;
-        width: 22px;
-        height: 22px;
-        border-radius: var(--cs-radius-sm);
-        color: var(--cs-muted-fg);
-      }
-      .ib .ep-clear:hover {
-        background: var(--cs-hover);
-        color: var(--cs-fg);
-      }
-      .ib .ep-clear svg.i {
-        width: 12px;
-        height: 12px;
-      }
-      .ib .ep-tone {
-        flex: none;
-        display: grid;
-        place-items: center;
-        width: 30px;
-        height: 30px;
-        border-radius: var(--cs-radius);
-        box-shadow: inset 0 0 0 1px var(--cs-border);
-        font-size: 17px;
-        line-height: 1;
-      }
-      .ib .ep-tone:hover,
-      .ib .ep-tone[aria-expanded="true"] {
-        background: var(--cs-hover);
-      }
-      /* In a narrow picker the tab and tone rows scroll sideways instead of clipping. */
-      .ep-tabs,
-      .ep-tones {
-        flex: none;
-        display: flex;
-        align-items: center;
-        height: 34px;
-        border-bottom: 1px solid var(--cs-border);
-        overflow-x: auto;
-        scrollbar-width: none;
-      }
-      .ep-tabs::-webkit-scrollbar,
-      .ep-tones::-webkit-scrollbar {
-        display: none;
-      }
-      .ep-tabs {
-        padding: 0 4px;
-      }
-      .ib .ep-tabs button {
-        position: relative;
-        flex: 1 0 28px;
-        display: grid;
-        place-items: center;
-        height: 33px;
-        border-radius: var(--cs-radius-sm) var(--cs-radius-sm) 0 0;
-        color: var(--cs-muted-fg);
-      }
-      .ib .ep-tabs button:hover {
-        background: var(--cs-hover);
-        color: var(--cs-fg);
-      }
-      .ib .ep-tabs button[aria-selected="true"] {
-        color: var(--cs-fg);
-      }
-      .ib .ep-tabs button[aria-selected="true"]::after {
-        content: "";
+      /* The composer's (kit.chat.emojiPicker again): just above the composer, from its left. */
+      .ib .ib-comp > .cs-emoji.ep {
         position: absolute;
-        left: 7px;
-        right: 7px;
-        bottom: -1px;
-        height: 2px;
-        border-radius: 2px;
-        background: var(--cs-accent);
-      }
-      .ib .ep-tabs svg.i {
-        width: 16px;
-        height: 16px;
-      }
-      .ep-tones {
-        gap: 2px;
-        padding: 0 6px;
-      }
-      .ep-tones > span {
-        margin-right: auto;
-        padding-left: 4px;
-        font-size: var(--cs-text-xs);
-        color: var(--cs-muted-fg);
-      }
-      .ib .ep-tones button {
-        flex: none;
-        display: grid;
-        place-items: center;
-        width: 32px;
-        height: 28px;
-        border-radius: var(--cs-radius);
-        font-size: 19px;
-        line-height: 1;
-      }
-      .ib .ep-tones button:hover {
-        background: var(--cs-hover);
-      }
-      .ib .ep-tones button[aria-checked="true"] {
-        background: color-mix(in srgb, var(--cs-accent) 16%, var(--cs-bg));
-        box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--cs-accent) 60%, transparent);
-      }
-      .ep-grid {
-        position: relative;
-        flex: 1;
-        min-height: 0;
-        overflow-y: scroll;
-        padding: 0 2px 6px 8px;
-        scrollbar-gutter: stable;
-      }
-      .ep-grid::-webkit-scrollbar {
-        width: 10px;
-      }
-      .ep-grid::-webkit-scrollbar-track {
-        background: transparent;
-      }
-      .ep-grid::-webkit-scrollbar-thumb {
-        min-height: 28px;
-        border: 3px solid transparent;
-        border-radius: var(--cs-radius-full);
-        background: var(--cs-border-control);
-        background-clip: padding-box;
-      }
-      @supports not selector(::-webkit-scrollbar) {
-        .ep-grid {
-          scrollbar-width: thin;
-          scrollbar-color: var(--cs-border-control) transparent;
-        }
-      }
-      .ep-h {
-        position: sticky;
-        top: 0;
-        z-index: 1;
-        display: flex;
-        gap: 6px;
-        padding: 8px 2px 4px;
-        background: var(--cs-bg);
-        font-size: var(--cs-text-xs);
-        font-weight: 600;
-        color: var(--cs-muted-fg);
-      }
-      .ep-h small {
-        font-size: inherit;
-        font-weight: 400;
-      }
-      .ep-cells {
-        display: grid;
-        grid-template-columns: repeat(var(--ep-cols), 36px);
-      }
-      .ep-cells > [role="row"] {
-        display: contents;
-      }
-      /* Sections render their cells when they scroll near, so opening never waits on 1,900. */
-      .ep-cells.lazy {
-        height: var(--ep-rows-h);
-      }
-      .ib .ep-cells button {
-        display: grid;
-        place-items: center;
-        width: 36px;
-        height: 36px;
-        border-radius: var(--cs-radius);
-        font-size: 22px;
-        line-height: 1;
-        font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", var(--cs-font-sans);
-      }
-      .ib .ep-cells button:hover {
-        background: var(--cs-hover);
-      }
-      .ib .ep-cells button:focus-visible {
-        outline-offset: -2px;
-      }
-      .ep-empty {
-        height: 100%;
-        display: flex;
-        flex-direction: column;
-        align-items: center;
-        justify-content: center;
-        gap: 6px;
-        padding: 0 28px 12px;
-        text-align: center;
-        color: var(--cs-muted-fg);
-        font-size: var(--cs-text-sm);
-      }
-      .ep-empty b {
-        font-size: var(--cs-text-base);
-        font-weight: 600;
-        color: var(--cs-fg);
-      }
-      .ep-empty svg.i {
-        width: 22px;
-        height: 22px;
-      }
-      .ib .ep-empty button {
-        color: var(--cs-link);
-      }
-      .ep-sk {
-        display: grid;
-        grid-template-columns: repeat(var(--ep-cols), 36px);
-        padding-top: 30px;
-      }
-      .ep-sk i {
-        width: 24px;
-        height: 24px;
-        margin: 6px;
-        border-radius: 50%;
-        background: var(--cs-inset);
-        box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--cs-border) 60%, transparent);
-      }
-      .ep-foot {
-        flex: none;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        height: 42px;
-        padding: 0 10px;
-        border-top: 1px solid var(--cs-border);
-        font-size: var(--cs-text-xs);
-        color: var(--cs-muted-fg);
-        overflow: hidden;
-      }
-      .ep-foot .hint,
-      .ep-foot .nm b {
-        min-width: 0;
-        overflow: hidden;
-        white-space: nowrap;
-        text-overflow: ellipsis;
-      }
-      .ep-foot .big {
-        width: 28px;
-        font-size: 24px;
-        line-height: 1;
-        text-align: center;
-      }
-      .ep-foot .nm {
-        display: flex;
-        flex-direction: column;
-        min-width: 0;
-        line-height: 1.25;
-      }
-      .ep-foot .nm b {
-        font-size: var(--cs-text-sm);
-        font-weight: 600;
-        color: var(--cs-fg);
-      }
-      .ep-foot .keys {
-        margin-left: auto;
-        white-space: nowrap;
+        left: var(--cs-space-3);
+        bottom: calc(100% + 4px);
+        max-width: calc(100% - 2 * var(--cs-space-3));
+        max-height: calc(100vh - 120px);
       }
       .ib-wait {
         font-size: var(--cs-text-xs);
@@ -1765,6 +1462,13 @@
         font-size: var(--cs-text-xs);
         color: var(--cs-muted-fg);
         min-width: 0;
+      }
+      /* One line beside GIF, emoji and Send, so the composer never grows; its title has it all. */
+      #composer-hint {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .ib-err {
         display: flex;
@@ -2513,50 +2217,6 @@
         <circle cx="11" cy="11" r="6.5" />
         <path d="m20 20-4.2-4.2" />
       </symbol>
-      <symbol id="i-c-recent" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="8.5" />
-        <path d="M12 7.5V12l3 2" />
-      </symbol>
-      <symbol id="i-c-smileys-emotion" viewBox="0 0 24 24">
-        <circle cx="12" cy="12" r="8.5" />
-        <path d="M8.5 14.5s1.3 1.8 3.5 1.8 3.5-1.8 3.5-1.8M9.2 9.8h.01M14.8 9.8h.01" />
-      </symbol>
-      <symbol id="i-c-people-body" viewBox="0 0 24 24">
-        <circle cx="12" cy="8" r="3.5" />
-        <path d="M5 20a7 7 0 0 1 14 0" />
-      </symbol>
-      <symbol id="i-c-animals-nature" viewBox="0 0 24 24">
-        <path d="M5 19C5 11 10.5 5 19 5c0 8.5-6 14-14 14Z" />
-        <path d="m5 19 8-8" />
-      </symbol>
-      <symbol id="i-c-food-drink" viewBox="0 0 24 24">
-        <path d="M5 9h12v4a6 6 0 0 1-12 0Z" />
-        <path d="M17 10h1.5a2.5 2.5 0 0 1 0 5H17M8 3.5v2.5M11 3.5v2.5M14 3.5v2.5" />
-      </symbol>
-      <symbol id="i-c-travel-places" viewBox="0 0 24 24">
-        <path d="M5 16v-4l2.2-5h9.6l2.2 5v4Z" />
-        <path d="M5 12h14" />
-        <circle cx="8" cy="18.5" r="1.5" />
-        <circle cx="16" cy="18.5" r="1.5" />
-      </symbol>
-      <symbol id="i-c-activities" viewBox="0 0 24 24">
-        <path d="M8 4h8v5a4 4 0 0 1-8 0Z" />
-        <path
-          d="M8 6H5.5a2.5 2.5 0 0 0 2.6 3.6M16 6h2.5a2.5 2.5 0 0 1-2.6 3.6M12 13v4M8.5 20.5h7M10 17h4v3.5h-4z"
-        />
-      </symbol>
-      <symbol id="i-c-objects" viewBox="0 0 24 24">
-        <path d="M9 18h6M10 21h4" />
-        <path d="M12 3a6 6 0 0 0-3.8 10.6c.6.6.8 1.4.8 2.4h6c0-1 .2-1.8.8-2.4A6 6 0 0 0 12 3Z" />
-      </symbol>
-      <symbol id="i-c-symbols" viewBox="0 0 24 24">
-        <path
-          d="M12 20s-7.5-4.6-7.5-10.2A4.2 4.2 0 0 1 12 7.4a4.2 4.2 0 0 1 7.5 2.4C19.5 15.4 12 20 12 20Z"
-        />
-      </symbol>
-      <symbol id="i-c-flags" viewBox="0 0 24 24">
-        <path d="M5 21V4M5 4.5h11.5l-2.2 4 2.2 4H5" />
-      </symbol>
       <symbol id="i-open" viewBox="0 0 24 24">
         <path d="M15 3h6v6" />
         <path d="M10 14 21 3" />
@@ -2685,7 +2345,6 @@
           </div>
           <div class="vh" id="older-status" role="status"></div>
           <div class="vh" id="react-status" role="status"></div>
-          <div class="ep" id="emoji-picker" role="dialog" aria-label="All emoji" hidden></div>
           <div class="rx-who" id="rx-who" role="tooltip" hidden></div>
           <form class="ib-comp" id="composer" aria-label="Message composer" hidden>
             <div class="ib-to">
@@ -2732,7 +2391,22 @@
                     <rect x="2" y="5" width="20" height="14" rx="2.5" />
                     <text x="12" y="15" text-anchor="middle">GIF</text>
                   </svg></button
-                ><span id="composer-hint">Enter to send · Shift+Enter for a new line</span
+                ><button
+                  type="button"
+                  class="ib-btn icon ib-emoji"
+                  id="emoji"
+                  aria-label="Add emoji"
+                  title="Add emoji"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  hidden
+                >
+                  <svg class="i" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v1M15 9.5v1" stroke-linecap="round" />
+                  </svg></button
+                ><span id="composer-hint" title="Enter to send · Shift+Enter for a new line"
+                  >Enter to send · Shift+Enter for a new line</span
                 ><span class="sp"></span
                 ><button type="submit" class="ib-btn primary" id="send" disabled>
                   Send <kbd data-keys="CmdOrCtrl+Enter"></kbd>
@@ -2761,7 +2435,6 @@
           ["😂", "face with tears of joy", 0],
           ["🙏", "folded hands", 1],
         ];
-        const TONE_NAMES = ["Default", "Light", "Medium-light", "Medium", "Medium-dark", "Dark"];
         let reactionRecents = [],
           skinTone = 0,
           agentDefinitions = [];
@@ -2866,6 +2539,8 @@
           // The GIF popover (null without the kit chat bundle) and the staged GIF's handle.
           gifPicker = null,
           gifStaged = null,
+          // The composer's emoji picker (null without the kit chat bundle).
+          draftEmoji = null,
           drafts = {},
           hiddenSent = [],
           sentArchivedThrough = {};
@@ -4562,7 +4237,7 @@
           if (
             activeReactions &&
             !activeReactions.closest(".bd").contains(e.target) &&
-            !$("emoji-picker").contains(e.target)
+            !$("emoji-picker")?.contains(e.target)
           )
             closeReactions();
           if (e.pointerType === "mouse" || !e.isPrimary) return;
@@ -4588,7 +4263,7 @@
           else hideWho();
           const bar = e.target.closest?.(".ib-react");
           if (bar) showReactions(bar);
-          else if (!$("emoji-picker").contains(e.target)) closeReactions();
+          else if (!$("emoji-picker")?.contains(e.target)) closeReactions();
         });
         window.addEventListener("blur", () => {
           closeReactions();
@@ -4629,12 +4304,15 @@
           return bar;
         }
         function fillStrip(bar) {
-          if (bar.querySelector(".more")) return;
+          if (bar.dataset.filled) return;
+          bar.dataset.filled = "true";
           const first = bar.firstChild.dataset.e;
           for (const entry of quickReactions(7)
             .filter(([emoji]) => emoji !== first)
             .slice(0, 5))
             bar.append(stripButton(entry));
+          // All emoji only where the kit's picker loaded.
+          if (!cs.kit?.chat?.emojiPicker) return;
           const sep = decor("span", "sep");
           const more = button("All emoji", "more", null, "plus");
           more.tabIndex = -1;
@@ -4724,578 +4402,75 @@
           rove(buttons, next, { preventScroll: true });
         });
 
-        // All emoji: one anchored popover over the thread. The data is a local file the kit
-        // serves, fetched on the first open and kept for the pane's life.
-        let emojiData = null,
-          emojiLoading = null,
-          emojiFailed = false,
-          picker = null;
-        const fold = (text) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-        function loadEmoji() {
-          emojiLoading ??= fetch("/kit/v1/emoji.json")
+        // All emoji: kit.chat.emojiPicker, one anchored popover over the thread for the strip it
+        // opened from. The data is a local file the kit serves, read on the first open and kept for
+        // the pane's life. `picker` is the open picker's strip; a pick lands on `pickedBar`.
+        let picker = null,
+          pickedBar = null;
+        let emojiData = null;
+        const loadEmojiData = () =>
+          (emojiData ??= fetch("/kit/v1/emoji.json")
             .then((response) => {
               if (!response.ok) throw new Error("HTTP " + response.status);
               return response.json();
             })
-            .then((data) => {
-              const list = data.e.map(([group, e, name, tags, toneable]) => ({
-                group,
-                e,
-                name,
-                toneable: toneable === 1 || Array.isArray(toneable) ? toneable : 0,
-                names: fold(name)
-                  .split(/[^\p{L}\p{N}+]+/u)
-                  .filter(Boolean),
-                tags: fold(tags || "")
-                  .split(/\s+/)
-                  .filter(Boolean),
-              }));
-              emojiData = {
-                list,
-                groups: data.groups.map((g, i) => ({
-                  key: g.key,
-                  label: g.label.charAt(0).toUpperCase() + g.label.slice(1),
-                  items: list.filter((x) => x.group === i),
-                })),
-              };
-              emojiFailed = false;
-              return emojiData;
+            .catch((e) => {
+              emojiData = null;
+              throw e;
+            }));
+        const emojiPicker = cs.kit?.chat?.emojiPicker
+          ? cs.kit.chat.emojiPicker($("rx-who").parentElement, {
+              load: loadEmojiData,
+              recents: () =>
+                quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
+              tone: () => skinTone,
+              onTone: (tone) => {
+                skinTone = tone;
+                void savePrefs();
+                drawLog();
+              },
+              hint: (glyph) => {
+                if (glyph === null || !picker) return { key: "reacts" };
+                return myReactions(messageByKey(picker.bar.dataset.key)).has(glyph)
+                  ? { key: "removes", note: "You reacted with this", pressed: true }
+                  : { key: "reacts", pressed: false };
+              },
+              anchor: () => picker?.bar.querySelector(".more"),
+              onClose: (reason) => {
+                const bar = picker?.bar;
+                picker = null;
+                if (!bar) return;
+                syncStrip(bar);
+                if (reason === "pick") pickedBar = bar;
+                else if (reason === "escape" || reason === "close") {
+                  if (activeReactions === bar) bar.querySelector(".more").focus({ preventScroll: true });
+                  else $("log").focus({ preventScroll: true });
+                }
+              },
+              onPick: (glyph, item) => {
+                const m = pickedBar && messageByKey(pickedBar.dataset.key);
+                pickedBar = null;
+                closeReactions();
+                $("log").focus({ preventScroll: true });
+                if (m) void toggleReaction(m, glyph, [item.e, item.name, item.toneable]);
+              },
             })
-            .catch((error) => {
-              emojiLoading = null;
-              emojiFailed = true;
-              throw error;
-            });
-          return emojiLoading;
-        }
-        // Prefix match on the name and keywords, every word. Whole name words rank first,
-        // then name prefixes, then keywords; CLDR order breaks ties.
-        function searchEmoji(query) {
-          const words = fold(query).split(/\s+/).filter(Boolean);
-          const tiers = [[], [], []];
-          for (const x of emojiData.list) {
-            const tier = words.every((w) => x.names.includes(w))
-              ? 0
-              : words.every((w) => x.names.some((n) => n.startsWith(w)))
-                ? 1
-                : words.every((w) => [...x.names, ...x.tags].some((n) => n.startsWith(w)))
-                  ? 2
-                  : -1;
-            if (tier >= 0) tiers[tier].push(x);
-          }
-          return tiers.flat();
-        }
-        function pickerSections() {
-          if (picker.query.trim())
-            return [{ key: "results", label: "Results", items: searchEmoji(picker.query) }];
-          const recent = quickReactions(16).map(([e, name, toneable]) => ({
-            e,
-            name,
-            toneable: toneable || 0,
-          }));
-          return [
-            { key: "recent", label: "Recently used", aria: "Recent", items: recent },
-            ...emojiData.groups,
-          ];
+          : null;
+        if (emojiPicker) {
+          emojiPicker.root.id = "emoji-picker";
+          $("rx-who").before(emojiPicker.root);
         }
         function openPicker(bar) {
+          if (!emojiPicker) return;
           closePicker(false);
-          const el = $("emoji-picker");
-          picker = { bar, query: "", toneOpen: false, focus: [0, 0], sections: [] };
-          setColumns(pickerColumns());
+          picker = { bar };
+          emojiPicker.setColumns(pickerColumns());
           syncStrip(bar);
-          const search = h("input");
-          search.type = "search";
-          search.placeholder = "Search emoji";
-          search.setAttribute("aria-label", "Search emoji");
-          search.setAttribute("aria-controls", "ep-grid");
-          search.autocomplete = "off";
-          const field = h("label", "ep-search");
-          const clear = button(
-            "Clear search",
-            "ep-clear",
-            () => {
-              setQuery("");
-              search.focus();
-            },
-            "x",
-          );
-          clear.hidden = true;
-          field.append(icon("search"), search, clear);
-          const tone = h("button", "ep-tone");
-          tone.type = "button";
-          tone.onclick = () => {
-            picker.toneOpen = !picker.toneOpen;
-            drawPickerChrome();
-            (picker.toneOpen ? el.querySelector('.ep-tones [aria-checked="true"]') : tone).focus();
-          };
-          const top = h("div", "ep-top");
-          top.append(field, tone);
-          const tabs = h("div", "ep-tabs");
-          tabs.setAttribute("role", "tablist");
-          tabs.setAttribute("aria-label", "Categories");
-          const tones = h("div", "ep-tones");
-          tones.setAttribute("role", "radiogroup");
-          tones.setAttribute("aria-label", "Skin tone");
-          tones.append(h("span", "", "Skin tone"));
-          TONE_NAMES.forEach((name, i) => {
-            const radio = h("button", "", "✋" + toneMark(i));
-            radio.type = "button";
-            radio.setAttribute("role", "radio");
-            radio.setAttribute("aria-label", name);
-            radio.title = name;
-            radio.onclick = () => chooseTone(i);
-            tones.append(radio);
-          });
-          const grid = h("div", "ep-grid");
-          grid.id = "ep-grid";
-          grid.setAttribute("role", "grid");
-          grid.setAttribute("aria-label", "Emoji");
-          const foot = decor("div", "ep-foot");
-          const status = h("span", "vh");
-          status.setAttribute("role", "status");
-          el.replaceChildren(top, tabs, tones, grid, foot, status);
-          let typing;
-          search.oninput = () => {
-            clear.hidden = !search.value;
-            clearTimeout(typing);
-            typing = setTimeout(() => setQuery(search.value), 60);
-          };
-          grid.addEventListener("scroll", followScroll);
-          grid.addEventListener("pointerover", (e) => {
-            const cell = e.target.closest?.("[data-i]");
-            if (cell) previewCell(cell);
-          });
-          grid.addEventListener("focusin", (e) => {
-            const cell = e.target.closest?.("[data-i]");
-            if (cell) previewCell(cell);
-          });
-          grid.addEventListener("click", (e) => {
-            const cell = e.target.closest?.("[data-i]");
-            if (cell) pickCell(cell);
-          });
-          el.onkeydown = pickerKeys;
-          el.hidden = false;
-          drawPickerChrome();
-          drawGrid();
+          emojiPicker.open();
           positionPicker();
-          search.focus({ preventScroll: true });
-          if (!emojiData)
-            loadEmoji()
-              .catch(() => {})
-              .finally(() => {
-                if (picker?.bar === bar) drawGrid();
-              });
         }
         function closePicker(focus = true) {
-          if (!picker) return;
-          const { bar } = picker;
-          picker.observer?.disconnect();
-          picker = null;
-          $("emoji-picker").hidden = true;
-          $("emoji-picker").replaceChildren();
-          syncStrip(bar);
-          if (!focus) return;
-          if (activeReactions === bar) bar.querySelector(".more").focus({ preventScroll: true });
-          else $("log").focus({ preventScroll: true });
-        }
-        function setQuery(query) {
-          if (!picker) return;
-          const search = $("emoji-picker").querySelector("input");
-          if (search.value !== query) search.value = query;
-          search.nextElementSibling.hidden = !query;
-          if (picker.query === query) return;
-          picker.query = query;
-          picker.focus = [0, 0];
-          drawPickerChrome();
-          drawGrid();
-        }
-        function chooseTone(tone) {
-          skinTone = tone;
-          picker.toneOpen = false;
-          void savePrefs();
-          drawPickerChrome();
-          drawGrid();
-          drawLog();
-          $("emoji-picker").querySelector(".ep-tone").focus();
-        }
-        function drawPickerChrome() {
-          const el = $("emoji-picker");
-          const tone = el.querySelector(".ep-tone");
-          tone.textContent = "✋" + toneMark(skinTone);
-          tone.setAttribute("aria-label", "Skin tone: " + TONE_NAMES[skinTone]);
-          tone.title = "Skin tone: " + TONE_NAMES[skinTone];
-          tone.setAttribute("aria-expanded", String(picker.toneOpen));
-          const tabs = el.querySelector(".ep-tabs"),
-            tones = el.querySelector(".ep-tones");
-          tabs.hidden = picker.toneOpen;
-          tones.hidden = !picker.toneOpen;
-          [...tones.querySelectorAll("button")].forEach((radio, i) => {
-            radio.setAttribute("aria-checked", String(i === skinTone));
-            radio.tabIndex = i === skinTone ? 0 : -1;
-          });
-          const keys = [
-            ["recent", "Recent"],
-            ...(emojiData?.groups || []).map((g) => [g.key, g.label]),
-          ];
-          if (tabs.children.length !== keys.length)
-            tabs.replaceChildren(
-              ...keys.map(([key, name]) => {
-                const tab = h("button");
-                tab.type = "button";
-                tab.setAttribute("role", "tab");
-                tab.setAttribute("aria-label", name);
-                tab.title = name;
-                tab.dataset.key = key;
-                tab.append(icon("c-" + key));
-                tab.onclick = () => {
-                  setQuery("");
-                  const section = el.querySelector('section[data-key="' + key + '"]');
-                  if (section) {
-                    el.querySelector(".ep-grid").scrollTop = section.offsetTop;
-                    gridEntry(+section.dataset.s, 0);
-                  }
-                  selectTab(key);
-                };
-                return tab;
-              }),
-            );
-          selectTab(picker.query.trim() ? null : picker.tab || "recent");
-        }
-        function selectTab(key) {
-          if (!picker) return;
-          if (key) picker.tab = key;
-          const tabs = [...$("emoji-picker").querySelectorAll(".ep-tabs button")];
-          for (const tab of tabs) {
-            tab.setAttribute("aria-selected", String(tab.dataset.key === key));
-            tab.tabIndex = tab.dataset.key === (key || "recent") ? 0 : -1;
-          }
-        }
-        function followScroll() {
-          if (!picker || picker.query.trim()) return;
-          const grid = $("ep-grid");
-          let key = "recent";
-          for (const section of grid.querySelectorAll("section"))
-            if (section.offsetTop <= grid.scrollTop + 1) key = section.dataset.key;
-          if (key !== picker.tab) selectTab(key);
-        }
-        function drawGrid() {
-          const el = $("emoji-picker"),
-            grid = $("ep-grid"),
-            status = el.querySelector('[role="status"]');
-          picker.observer?.disconnect();
-          if (!emojiData) {
-            if (emojiFailed && !emojiLoading) {
-              const empty = h("div", "ep-empty");
-              empty.append(
-                h("b", "", "Couldn't load emoji."),
-                button("Retry", "", () => {
-                  emojiFailed = false;
-                  el.querySelector("input").focus();
-                  drawGrid();
-                  const bar = picker.bar;
-                  loadEmoji()
-                    .catch(() => {})
-                    .finally(() => picker?.bar === bar && drawGrid());
-                }),
-              );
-              grid.replaceChildren(empty);
-              status.textContent = "Couldn't load emoji";
-            } else {
-              const skeleton = h("div", "ep-sk");
-              skeleton.setAttribute("aria-busy", "true");
-              skeleton.setAttribute("aria-label", "Loading emoji");
-              skeleton.append(...Array.from({ length: 40 }, () => h("i")));
-              grid.replaceChildren(skeleton);
-              status.textContent = "Loading emoji";
-            }
-            drawFoot();
-            return;
-          }
-          drawPickerChrome();
-          picker.sections = pickerSections();
-          const query = picker.query.trim();
-          if (query && !picker.sections[0].items.length) {
-            const empty = h("div", "ep-empty");
-            empty.append(
-              icon("search"),
-              h("b", "", 'No emoji for "' + query + '"'),
-              h("span", "", 'Try a shorter word, or a feeling like "happy" or "done".'),
-            );
-            grid.replaceChildren(empty);
-            status.textContent = "No emoji for " + query;
-            drawFoot();
-            return;
-          }
-          grid.replaceChildren(
-            ...picker.sections.map((section, s) => {
-              const group = h("section");
-              group.setAttribute("role", "rowgroup");
-              group.setAttribute("aria-label", section.aria || section.label);
-              group.dataset.key = section.key;
-              group.dataset.s = s;
-              const head = decor("div", "ep-h", section.label);
-              if (query) head.append(h("small", "", String(section.items.length)));
-              const cells = h("div", "ep-cells lazy");
-              cells.style.setProperty(
-                "--ep-rows-h",
-                Math.ceil(section.items.length / picker.cols) * 36 + "px",
-              );
-              group.append(head, cells);
-              return group;
-            }),
-          );
-          grid.scrollTop = 0;
-          if (query) {
-            const n = picker.sections[0].items.length;
-            status.textContent = n + (n === 1 ? " result" : " results");
-          } else status.textContent = "";
-          // Sections fill as they scroll near, so opening never builds 1,900 buttons.
-          picker.observer = new IntersectionObserver(
-            (entries) => {
-              for (const entry of entries)
-                if (entry.isIntersecting) fillSection(+entry.target.dataset.s);
-            },
-            { root: grid, rootMargin: "300px 0px" },
-          );
-          for (const section of grid.querySelectorAll("section")) picker.observer.observe(section);
-          fillSection(0);
-          drawFoot();
-        }
-        function fillSection(s) {
-          const section = picker?.sections[s];
-          const cells = $("ep-grid")?.querySelector('section[data-s="' + s + '"] .ep-cells');
-          if (!section || !cells?.classList.contains("lazy")) return;
-          const mine = myReactions(messageByKey(picker.bar.dataset.key));
-          const rows = [];
-          for (let i = 0; i < section.items.length; i += picker.cols) {
-            const row = h("div");
-            row.setAttribute("role", "row");
-            section.items.slice(i, i + picker.cols).forEach((item, j) => {
-              const glyph = withTone(item.e, item.toneable);
-              const cell = h("button", "", glyph);
-              cell.type = "button";
-              cell.setAttribute("role", "gridcell");
-              cell.setAttribute("aria-label", item.name);
-              cell.title = item.name;
-              cell.setAttribute("aria-pressed", String(mine.has(glyph)));
-              cell.dataset.s = s;
-              cell.dataset.i = i + j;
-              cell.tabIndex = picker.focus[0] === s && picker.focus[1] === i + j ? 0 : -1;
-              row.append(cell);
-            });
-            rows.push(row);
-          }
-          cells.classList.remove("lazy");
-          cells.replaceChildren(...rows);
-        }
-        function cellAt(s, i) {
-          fillSection(s);
-          return $("ep-grid").querySelector('[data-s="' + s + '"][data-i="' + i + '"]');
-        }
-        // A new column count rebuilds the grid; the focused emoji keeps focus and the cell at
-        // the top of the view stays there. It measures before the columns change.
-        function redrawGrid(cols) {
-          const grid = $("ep-grid");
-          const view = grid.getBoundingClientRect();
-          const at = (cell) => (cell ? [+cell.dataset.s, +cell.dataset.i] : null);
-          const current =
-            grid.contains(document.activeElement) && document.activeElement.closest("[data-i]");
-          const focused = at(current);
-          // Anchor on the focused cell while it is in view, else the first whole cell.
-          const shown = (cell) => {
-            const r = cell.getBoundingClientRect();
-            return r.top >= view.top - 1 && r.bottom <= view.bottom + 1;
-          };
-          const top =
-            current && shown(current)
-              ? current
-              : [...grid.querySelectorAll("[data-i]")].find(
-                  (cell) => cell.getBoundingClientRect().top >= view.top - 1,
-                );
-          const offset = top ? top.getBoundingClientRect().top - view.top : 0;
-          const anchor = at(top);
-          setColumns(cols);
-          drawGrid();
-          if (anchor) {
-            const cell = cellAt(...anchor);
-            grid.scrollTop +=
-              cell.getBoundingClientRect().top - grid.getBoundingClientRect().top - offset;
-          }
-          if (focused) gridEntry(...focused)?.focus({ preventScroll: true });
-        }
-        // The grid's one Tab stop moves to this cell.
-        function gridEntry(s, i) {
-          const cell = cellAt(s, i);
-          if (!cell) return null;
-          $("ep-grid").querySelector('[data-i][tabindex="0"]')?.setAttribute("tabindex", "-1");
-          picker.focus = [s, i];
-          cell.tabIndex = 0;
-          return cell;
-        }
-        function focusCell(s, i) {
-          const cell = gridEntry(s, i);
-          if (!cell) return;
-          cell.focus({ preventScroll: true });
-          cell.scrollIntoView({ block: "nearest" });
-        }
-        function drawFoot(cell) {
-          const foot = $("emoji-picker").querySelector(".ep-foot");
-          const kbd = (text) => h("kbd", "", text);
-          if (!cell) {
-            const hint = h("span", "hint");
-            if (picker.query.trim() && !picker.sections[0]?.items.length)
-              hint.append(kbd("Esc"), " clears the search");
-            else
-              hint.append(
-                kbd("↑"),
-                " ",
-                kbd("↓"),
-                " ",
-                kbd("←"),
-                " ",
-                kbd("→"),
-                " move · ",
-                kbd("Enter"),
-                " reacts · ",
-                kbd("Esc"),
-                picker.query ? " clears" : " closes",
-              );
-            foot.replaceChildren(hint);
-            return;
-          }
-          const item = picker.sections[+cell.dataset.s].items[+cell.dataset.i];
-          const mine = cell.getAttribute("aria-pressed") === "true";
-          const name = h("span", "nm");
-          name.append(
-            h("b", "", item.name),
-            h(
-              "small",
-              "",
-              mine
-                ? "You reacted with this"
-                : item.toneable && skinTone
-                  ? TONE_NAMES[skinTone] + " skin tone"
-                  : " ",
-            ),
-          );
-          const keys = h("span", "keys");
-          keys.append(kbd("Enter"), mine ? " removes" : " reacts");
-          foot.replaceChildren(h("span", "big", cell.textContent), name, keys);
-        }
-        const previewCell = (cell) => drawFoot(cell);
-        function pickCell(cell) {
-          const bar = picker.bar;
-          const m = messageByKey(bar.dataset.key);
-          const item = picker.sections[+cell.dataset.s].items[+cell.dataset.i];
-          closePicker(false);
-          closeReactions();
-          $("log").focus({ preventScroll: true });
-          if (m) void toggleReaction(m, cell.textContent, [item.e, item.name, item.toneable]);
-        }
-        // Grid keys move by the drawn rows across sections; typing goes to search.
-        function pickerKeys(e) {
-          const el = $("emoji-picker");
-          const search = el.querySelector("input");
-          const cell = e.target.closest?.("[data-i]");
-          const tab = e.target.closest?.('[role="tab"]');
-          const radio = e.target.closest?.('[role="radio"]');
-          if (e.key === "Escape") {
-            e.preventDefault();
-            e.stopPropagation();
-            if (e.target === search && search.value) setQuery("");
-            else if (picker.toneOpen) {
-              picker.toneOpen = false;
-              drawPickerChrome();
-              el.querySelector(".ep-tone").focus();
-            } else closePicker();
-            return;
-          }
-          if (e.key === "Tab") {
-            const first = e.target === search && e.shiftKey;
-            const last = !!cell && !e.shiftKey;
-            if (!first && !last) return;
-            e.preventDefault();
-            if (first) focusCell(...picker.focus);
-            else search.focus();
-            return;
-          }
-          if (e.metaKey || e.ctrlKey || e.altKey) return;
-          if (tab || radio) {
-            if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-            e.preventDefault();
-            e.stopPropagation();
-            const items = [...e.target.parentElement.querySelectorAll("button")];
-            const next =
-              items[
-                (items.indexOf(e.target) + (e.key === "ArrowRight" ? 1 : -1) + items.length) %
-                  items.length
-              ];
-            rove(items, next);
-            return;
-          }
-          if (e.target === search) {
-            if (e.key === "ArrowDown" && emojiData && picker.sections[0]?.items.length) {
-              e.preventDefault();
-              focusCell(0, 0);
-            } else if (e.key === "Enter" && search.value.trim()) {
-              e.preventDefault();
-              setQuery(search.value);
-              const first = picker.sections[0]?.items.length && cellAt(0, 0);
-              if (first) pickCell(first);
-            }
-            e.stopPropagation();
-            return;
-          }
-          if (!cell) return;
-          const sections = picker.sections;
-          let [s, i] = [+cell.dataset.s, +cell.dataset.i];
-          const size = (k) => sections[k].items.length;
-          const cols = picker.cols;
-          const col = i % cols;
-          if (e.key.length === 1 && e.key !== " ") {
-            e.preventDefault();
-            e.stopPropagation();
-            search.focus();
-            search.value += e.key;
-            search.dispatchEvent(new Event("input"));
-            return;
-          }
-          if (e.key === "Enter" || e.key === " ") {
-            e.preventDefault();
-            e.stopPropagation();
-            pickCell(cell);
-            return;
-          }
-          if (e.key === "ArrowRight") {
-            if (i + 1 < size(s)) i++;
-            else if (s + 1 < sections.length) [s, i] = [s + 1, 0];
-          } else if (e.key === "ArrowLeft") {
-            if (i > 0) i--;
-            else if (s > 0) [s, i] = [s - 1, size(s - 1) - 1];
-          } else if (e.key === "ArrowDown") {
-            if (i + cols < size(s)) i += cols;
-            else if (Math.floor(i / cols) < Math.floor((size(s) - 1) / cols)) i = size(s) - 1;
-            else if (s + 1 < sections.length) [s, i] = [s + 1, Math.min(col, size(s + 1) - 1)];
-          } else if (e.key === "ArrowUp") {
-            if (i >= cols) i -= cols;
-            else if (s > 0) {
-              const last = Math.floor((size(s - 1) - 1) / cols) * cols;
-              [s, i] = [s - 1, Math.min(last + col, size(s - 1) - 1)];
-            } else {
-              e.preventDefault();
-              e.stopPropagation();
-              search.focus();
-              return;
-            }
-          } else if (e.key === "Home") i -= col;
-          else if (e.key === "End") i = Math.min(i - col + cols - 1, size(s) - 1);
-          else if (e.key === "PageDown" && s + 1 < sections.length) [s, i] = [s + 1, 0];
-          else if (e.key === "PageUp") [s, i] = [Math.max(0, i ? s : s - 1), 0];
-          else return;
-          e.preventDefault();
-          e.stopPropagation();
-          focusCell(s, i);
+          if (picker) emojiPicker.close(focus ? "close" : "quiet");
         }
         // Below the message when 360px fit, else above its strip, else the larger side down to
         // 240px. Tighter than that, the log scrolls once so one side has the room: the target
@@ -5303,14 +4478,10 @@
         // the end of the thread, its head) shows.
         // The picker never covers the target, its chips, its strip or the composer.
         function positionPicker() {
-          const el = $("emoji-picker");
+          const el = emojiPicker.root;
           const msg = picker?.bar.closest(".ib-msg");
           if (!msg?.isConnected) return closePicker(false);
-          const cols = pickerColumns();
-          if (cols !== picker.cols) {
-            if (emojiData) redrawGrid(cols);
-            else setColumns(cols);
-          }
+          emojiPicker.setColumns(pickerColumns());
           const log = $("log").getBoundingClientRect();
           const bubble = msg.querySelector(".bd").getBoundingClientRect();
           const parts = [
@@ -5350,10 +4521,6 @@
         function pickerColumns() {
           const width = $("log").getBoundingClientRect().width;
           return Math.max(1, Math.min(8, Math.floor((width - 16 - 40) / 36)));
-        }
-        function setColumns(cols) {
-          picker.cols = cols;
-          $("emoji-picker").style.setProperty("--ep-cols", cols);
         }
         // A chip that arrives on a change pops in; a poll that redraws the same chips doesn't.
         const drawnChips = new Map();
@@ -5776,7 +4943,7 @@
             sending ||
             !prefsReady ||
             !!s.disabled ||
-            (gifStaged ? !gifStaged.valid() : !$("draft").value.trim());
+            (!gifStaged && !$("draft").value.trim());
           $("fallback").replaceChildren();
           $("fallback").hidden = !s.disabled || !s.role;
           if (s.disabled && s.role)
@@ -5798,6 +4965,7 @@
           rememberDraft();
           if (key !== selected) unstageGif();
           gifPicker?.close();
+          draftEmoji?.close("quiet");
           clearTimeout(tintTimer);
           clearTimeout(clearTintTimer);
           targetId = options.messageId ?? null;
@@ -7158,35 +6326,24 @@
             cs.unsubscribe?.("ui:gif")?.catch?.(() => {});
           }
         }
-        // Enter in the alt field moves to the message and never sends, so the hint row says so
-        // while it has focus.
-        const COMPOSER_HINT = "Enter to send · Shift+Enter for a new line",
-          ALT_HINT = "Enter to go to your message";
-        const hintAlt = (on) => ($("composer-hint").textContent = on ? ALT_HINT : COMPOSER_HINT);
+        // A pick is described by its title; the stage's ⋯ › Edit description changes that, and
+        // Enter or Esc there goes back to the message.
         function stageGif(pick) {
           unstageGif();
           gifStaged = cs.kit?.chat?.gifStage?.($("draft").closest(".ib-box"), {
             pick,
             onRemove: () => {
               gifStaged = null;
-              hintAlt(false);
               drawComposer();
               $("draft").focus({ preventScroll: true });
             },
-            onChange: drawComposer,
-            onEnter: () => $("draft").focus({ preventScroll: true }),
+            onDone: () => $("draft").focus({ preventScroll: true }),
           });
-          const alt = gifStaged?.root.querySelector(".gs-in");
-          alt?.addEventListener("focus", () => hintAlt(true));
-          alt?.addEventListener("blur", () => hintAlt(false));
           drawComposer();
-          gifStaged?.focusAlt();
         }
-        // A field removed while it has focus fires no blur in every engine, so the hint is reset here.
         function unstageGif() {
           gifStaged?.clear();
           gifStaged = null;
-          hintAlt(false);
         }
         gifPicker = cs.kit?.chat?.gifPicker
           ? cs.kit.chat.gifPicker($("composer"), {
@@ -7198,13 +6355,62 @@
                   .act("openGifSettings")
                   .catch((e) => composerError("Settings didn't open: " + e.message)),
               onStage: stageGif,
-              // A pick moves to its alt text; every other close goes back to the message.
-              onClose: (reason) => reason === "pick" || $("draft").focus({ preventScroll: true }),
+              // Every close, a pick too, goes back to the message.
+              onClose: () => $("draft").focus({ preventScroll: true }),
             })
           : null;
         $("gif").onclick = () => {
           closeMenus(false);
           gifPicker?.toggle();
+        };
+        // Emoji: kit.chat.emojiPicker above the composer, with the reactions' data, Recent and skin
+        // tone. A pick goes in at the caret (over a selection); a pick, Esc or the button's own
+        // close goes back to the message, and an outside click leaves focus where it went.
+        draftEmoji = cs.kit?.chat?.emojiPicker
+          ? cs.kit.chat.emojiPicker($("composer"), {
+              load: loadEmojiData,
+              recents: () =>
+                quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
+              tone: () => skinTone,
+              onTone: (tone) => {
+                skinTone = tone;
+                void savePrefs();
+                drawLog();
+              },
+              anchor: $("emoji"),
+              // A quiet close (a thread switch) leaves focus alone too.
+              onClose: (reason) =>
+                reason === "outside" ||
+                reason === "quiet" ||
+                $("draft").focus({ preventScroll: true }),
+              onPick: (glyph) => {
+                const draft = $("draft");
+                draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberDraft();
+                drawComposer();
+              },
+            })
+          : null;
+        $("emoji").hidden = !draftEmoji;
+        // As many 36px columns as the composer takes, inside its side margins and the picker's
+        // 40px of padding and gutter: eight at most, one in the narrowest pane.
+        function draftEmojiColumns() {
+          const composer = $("composer");
+          const margin =
+            parseFloat(getComputedStyle(composer).getPropertyValue("--cs-space-3")) || 12;
+          return Math.max(1, Math.min(8, Math.floor((composer.clientWidth - 2 * margin - 40) / 36)));
+        }
+        window.addEventListener("resize", () => draftEmoji?.setColumns(draftEmojiColumns()));
+        $("emoji").onclick = () => {
+          closeMenus(false);
+          draftEmoji?.setColumns(draftEmojiColumns());
+          draftEmoji?.toggle();
+        };
+        $("emoji").onkeydown = (e) => {
+          if (e.key !== "Escape" || !draftEmoji?.isOpen()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          draftEmoji.close();
         };
         $("recipient").onclick = () => {
           const open = $("picker").hidden;

@@ -58,6 +58,7 @@ import { ErrorBoundary } from "@/shared/components/error-boundary";
 import { buildTeamKey } from "@/shared/lib/team-key";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
+import { useRightBarDock } from "@/features/shell/lib/right-bar-dock";
 
 import { usePanelRegistry } from "../right-pane/panel-registry";
 import { selectRenderableLayout } from "../right-pane/right-pane-layout";
@@ -65,6 +66,7 @@ import { isPanelOverlayShown } from "../right-pane/panel-maximize-boundary";
 
 import { NoTeamTabHost } from "./no-team-tab-host";
 import { PinnedEdge, usePinnedEdgeShown } from "./pinned-edge";
+import { RightBarColumn, RightBarOverlaySlot, useBarNavPx, useMainRowWidth } from "./right-bar";
 import { TileHostMount } from "./tile-host-mount";
 import { TeamCrashFallback } from "./root-crash-fallback";
 import { tileZonePriorityCollision } from "./tile-zone-collision";
@@ -176,7 +178,8 @@ export function Workbench() {
   const rightPaneRatio = useViewerStore((s) => s.rightPaneRatio);
   // With the tiles flag on, the pinned edge takes the right pane's place in the main window: no
   // divider, no column and no team's right pane. Neither draws until the flag is read.
-  const rightPaneKept = usePinnedEdgeShown() === false;
+  const edgeShown = usePinnedEdgeShown();
+  const rightPaneKept = edgeShown === false;
   const rightColumnShown = shownTeam !== null && rightPaneOpen;
   const panels = usePanelRegistry((s) => s.panels);
   const rightColumnDocked = useViewerStore((s) => {
@@ -190,6 +193,13 @@ export function Workbench() {
   // split divider measures and writes TERM_SPLIT_VAR on (the viewer and the terminal read it).
   const mainRowRef = useRef<HTMLDivElement>(null);
   const leftColumnRef = useRef<HTMLDivElement>(null);
+  // With the tiles flag on, the right bar docks in the main row: the row's width decides its
+  // fold, and every tile body is drawn in one layer here, so a body moving between a tile and the
+  // bar keeps its parent.
+  useMainRowWidth(mainRowRef, edgeShown === true, useBarNavPx(shownTeam, isConsole));
+  const bodyLayerRef = useCallback((el: HTMLElement | null) => {
+    useRightBarDock.setState({ layer: el });
+  }, []);
   // The one terminal section, registered so surfaces laid out against the split (the full-screen
   // inbox) find it and follow it.
   const registerSection = useCallback(
@@ -376,11 +386,36 @@ export function Workbench() {
                 {cliTeam && <DockSlotHost teamKey={cliTeam} visible={terminalColumnShown} />}
                 <GlobalCli teamKey={cliTeam} hostTiles={terminalSectionShown} />
               </div>
+            </ErrorBoundary>
 
-              {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves
+            {edgeShown && (
+              // Every tile body, drawn over the main row (this column is not positioned). A
+              // labelled region read after the tile host, wherever it mounts, and before the tray.
+              // Bodies take pointer input as they did inside the tile host: only a shown tile-ref
+              // body, never a hidden one.
+              <section
+                ref={bodyLayerRef}
+                aria-label="Tiles"
+                data-tile-body-layer=""
+                className="pointer-events-none absolute inset-0 z-0 [&_[data-tile-body]:not(:has([data-tile-kind]))]:!pointer-events-none"
+              />
+            )}
+
+            {/* The workspace tray: one, at the bottom of the whole left column, so it never leaves
               the screen (under the CLI when it shows, under the viewer when it is collapsed). In
               full screen it portals its top part into the title bar. A direct child of this
-              column: the split divider measures the column above it. */}
+              column: the split divider measures the column above it. Its own boundary, retried
+              with the CLI's, so the body layer above sits outside both. */}
+            <ErrorBoundary
+              key={`cli-tray:${cliResetNonce}`}
+              scope="global-cli-tray"
+              fallback={
+                <TeamCrashFallback
+                  teamKey="global-cli"
+                  onRetry={() => setCliResetNonce((n) => n + 1)}
+                />
+              }
+            >
               {cliTeam && <SharedWorkspaceTray teamKey={cliTeam} />}
             </ErrorBoundary>
           </div>
@@ -421,7 +456,10 @@ export function Workbench() {
               ))}
             </div>
           )}
-          {/* The window's pins, on its right edge: main window only, with the tiles flag on. */}
+          {/* The right bar, docked beside the tiles or folded over them, and its rail: main window
+            only, with the tiles flag on. */}
+          {edgeShown && <RightBarColumn />}
+          {edgeShown && <RightBarOverlaySlot />}
           <PinnedEdge />
         </div>
         {/* SW-EW-17: a ghost of the dragged workspace, so edge targeting has a clear payload. */}

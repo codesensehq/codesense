@@ -39,6 +39,7 @@ import {
   type Directory,
 } from "../model";
 import { MessageMedia, type MediaLoader } from "./message-media";
+import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** A key that belongs to an IME composition in progress: ↵ there picks a candidate. */
 export function isComposing(e: React.KeyboardEvent): boolean {
@@ -326,7 +327,14 @@ export function MessageBody({
   return (
     <>
       {!media ? (
-        <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+        // One to three emoji alone read as a reaction: large, with no bubble (inbox.css).
+        m.contentType !== "html" && isLoneEmoji(m.text) ? (
+          <div className="ibx-lone">
+            <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+          </div>
+        ) : (
+          <InboxMessageContent text={m.text} contentType={m.contentType} live={live} />
+        )
       ) : (
         m.text.trim() && <InboxMessageContent text={m.text} contentType="markdown" />
       )}

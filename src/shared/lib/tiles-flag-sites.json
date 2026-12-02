@@ -30,6 +30,16 @@
     "what": "runs an agent's tile or group verb on a group file"
   },
   {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "read_ask",
+    "what": "reads another agent's held permission ask for permission_ask_read"
+  },
+  {
+    "file": "src-tauri/src/mcp/permission_answer.rs",
+    "fn": "answer",
+    "what": "types a permission card's answer into another agent's CLI for permission_answer"
+  },
+  {
     "file": "src-tauri/src/context_repo/scratch_space.rs",
     "fn": "exclude_group_files",
     "what": "writes the group exclude lines into the scratch repo"
@@ -61,6 +71,10 @@
     "what": "reads and writes a window's pins through window_pins_read and window_pins_write"
   },
   {
+    "file": "src/features/viewer/lib/group-menu.ts",
+    "what": "switches, saves, renames and deletes named groups and writes a new group's tiles to its file"
+  },
+  {
     "file": "src/features/viewer/lib/tile-key-actions.ts",
     "what": "runs the tile keys on the tile tree and cell tabs, records each change for layout undo and remembers closes for reopen"
   },
@@ -70,7 +84,11 @@
   },
   {
     "file": "src/features/shell/components/pinned-edge.tsx",
-    "what": "draws the window's pinned edge in the right pane's place, a pin's overlay, the fourth-pin chooser and the title-bar Inbox count, and pins and unpins through the window's pins"
+    "what": "draws the right bar's rail in the right pane's place, the folded bar over the tiles and the title-bar Inbox count, and pins and unpins through the window's pins"
+  },
+  {
+    "file": "src/features/shell/components/right-bar.tsx",
+    "what": "measures the main row for the right bar, which decides whether it docks beside the tiles or folds, and draws the docked bar's column and handle and the folded bar's place over the tiles"
   },
   {
     "file": "src/features/shell/components/title-bar.tsx",

@@ -233,6 +233,8 @@ const CONNECTION_ONLY_IDENTITY_TOOLS: &[(&str, &[&str])] = &[
     ("mark_unread", &["messageIds", "org", "team"]),
     ("inbox_post", &["title", "context", "backlink", "need"]),
     ("send_to_session", &["handle", "text"]),
+    ("permission_ask_read", &["handle"]),
+    ("permission_answer", &["handle", "askId", "choice"]),
 ];
 
 fn classify(name: &str) -> Option<Class> {

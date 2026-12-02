@@ -246,10 +246,178 @@ pub(crate) struct LegacyAgentExit {
     pub abnormal: bool,
     pub known: bool,
 }
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct SessionTurnState {
     last: std::sync::Mutex<std::collections::HashMap<String, TurnObservation>>,
     exit_sequence: std::sync::atomic::AtomicU64,
+    /// Each session's permission ask and how its last one ended. In memory only, never
+    /// logged or published.
+    asks: std::sync::Mutex<std::collections::HashMap<String, AskSlot>>,
+    ask_sequence: std::sync::atomic::AtomicU64,
+    /// A nonce of this app run in every ask id, so an id read before a restart, while the
+    /// asker's PTY lived on, names no ask after it.
+    ask_run: String,
+}
+
+impl Default for SessionTurnState {
+    fn default() -> Self {
+        let run = uuid::Uuid::new_v4().simple().to_string();
+        SessionTurnState {
+            last: Default::default(),
+            exit_sequence: Default::default(),
+            asks: Default::default(),
+            ask_sequence: Default::default(),
+            ask_run: run[..16].to_owned(),
+        }
+    }
+}
+
+/// The permission ask a session holds open, with the id Rust gave it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldAsk {
+    pub ask_id: String,
+    pub ask: codesense_pty_core::agent_cli::permission::PermissionAsk,
+    /// Why its card holds it, when it does: then it is answered only in its CLI.
+    pub hold: Option<AskHold>,
+    /// The CLI session its hook named; only a hook naming that session clears it.
+    pub cli: Option<String>,
+}
+
+/// Why a card holds an open ask, as the card's `AskHeld` does. Either can be a forged hook
+/// covering the real prompt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskHold {
+    /// It came while another was open with nothing between that answered it.
+    Replaced,
+    /// It names a CLI session other than the one the tab is bound to.
+    OtherSession,
+}
+
+/// An agent's answer to a held ask, kept until the session's next ask. No preview.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AskAnswer {
+    pub ask_id: String,
+    /// When the ask it answers arrived (ms), which the card binds it to.
+    pub ask_at_ms: u64,
+    /// The answering agent's handle.
+    pub by: String,
+    pub choice_id: String,
+    pub choice_label: String,
+    pub at_ms: u64,
+}
+
+/// What ended a held ask without an agent's answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AskDropped {
+    /// A hook that clears the approval: the CLI moved on.
+    Hook,
+    /// A person's keystroke in its terminal.
+    Input,
+    /// The session ended.
+    Exit,
+}
+
+/// A session's ask as [`SessionTurnState::ask_lookup`] finds it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AskLookup {
+    Held(HeldAsk),
+    /// No ask is open to an answer; an agent answered the last one, or is answering it now.
+    Answered(AskAnswer),
+    /// No ask is open; the last one ended this way.
+    Dropped(AskDropped),
+    /// No ask has been seen.
+    None,
+}
+
+/// The hooks after which the CLI waits at its own prompt (the card's `TURN_ENDS`).
+const TURN_ENDS: [&str; 3] = ["Stop", "StopFailure", "SessionEnd"];
+
+/// A session's permission ask, how its last one ended, and the CLI session its tab is bound to,
+/// folded from its hooks by the card's own rule (`advanceCarriedAsk`).
+#[derive(Debug, Default)]
+struct AskSlot {
+    held: Option<HeldAsk>,
+    /// An agent's answer to the held ask while its keystroke is written: the ask stays held, a
+    /// second answer refuses, and whatever ends the ask meanwhile ends this too.
+    answering: Option<AskAnswer>,
+    answered: Option<AskAnswer>,
+    /// The CLI session the answered ask named: the hook that clears it reports the answer.
+    answered_cli: Option<String>,
+    dropped: Option<AskDropped>,
+    /// The answer rode on a status event already.
+    reported: bool,
+    /// The CLI's own session id, from the first of the tab's hooks to name one.
+    cli_session: Option<String>,
+    /// The bound CLI ended its turn.
+    idle: bool,
+    /// A person typed into the idle CLI since, so the next hook other than an ask that names a
+    /// CLI session binds the tab afresh.
+    relearn: bool,
+}
+
+impl AskSlot {
+    /// Hold `held` in place of any ask before it; the tab's binding stays.
+    fn hold_in(slot: &mut AskSlot, held: HeldAsk) {
+        slot.held = Some(held);
+        slot.answering = None;
+        slot.answered = None;
+        slot.answered_cli = None;
+        slot.dropped = None;
+        slot.reported = false;
+    }
+
+    /// Mark the open ask as held by its card, as an ask over it does.
+    fn replace_held(slot: &mut AskSlot) {
+        if let Some(held) = slot.held.as_mut() {
+            held.hold = Some(AskHold::Replaced);
+            held.cli = None;
+        }
+    }
+
+    /// End the held ask, if any, for `why`. An answer being written when a hook ends it is the
+    /// agent's: its keystroke moved the CLI on, so the answer is kept for that hook to report.
+    fn end_held(slot: &mut AskSlot, why: AskDropped) {
+        let Some(held) = slot.held.take() else {
+            return;
+        };
+        match slot.answering.take() {
+            Some(answer) if why == AskDropped::Hook => AskSlot::keep_answer(slot, answer, held.cli),
+            _ => slot.dropped = Some(why),
+        }
+    }
+
+    fn keep_answer(slot: &mut AskSlot, answer: AskAnswer, cli: Option<String>) {
+        slot.answered = Some(answer);
+        slot.answered_cli = cli;
+        slot.dropped = None;
+        slot.reported = false;
+    }
+
+    /// The agent's answer clearing hook `event` from the CLI session `named` reports, once: the
+    /// hook that clears the answered ask on its card.
+    fn report_in(slot: &mut AskSlot, event: &str, named: Option<&str>) -> Option<AskAnswer> {
+        let clears = event != "PermissionRequest" && hook_clears_permission(event);
+        if !clears || slot.reported || slot.held.is_some() || slot.answered_cli.as_deref() != named {
+            return None;
+        }
+        let answer = slot.answered.clone()?;
+        slot.reported = true;
+        Some(answer)
+    }
+
+    fn lookup(slot: Option<&AskSlot>) -> AskLookup {
+        let Some(slot) = slot else {
+            return AskLookup::None;
+        };
+        match (&slot.held, &slot.answering, &slot.answered, slot.dropped) {
+            (Some(_), Some(answer), _, _) => AskLookup::Answered(answer.clone()),
+            (Some(held), None, _, _) => AskLookup::Held(held.clone()),
+            (None, _, Some(answer), _) => AskLookup::Answered(answer.clone()),
+            (None, _, None, Some(dropped)) => AskLookup::Dropped(dropped),
+            (None, _, None, None) => AskLookup::None,
+        }
+    }
 }
 impl SessionTurnState {
     pub fn record(&self, session_id: &str, state: AgentState) {
@@ -378,6 +546,7 @@ impl SessionTurnState {
                         | AgentState::NeedsPermission
                         | AgentState::Blocked
                 ));
+        self.drop_ask(session, AskDropped::Exit);
         observation.exit = Some(LegacyAgentExit {
             sequence: observation.exit.map_or_else(
                 || {
@@ -411,7 +580,182 @@ impl SessionTurnState {
         if let Ok(mut last) = self.last.lock() {
             last.remove(session_id);
         }
+        self.lock_asks().remove(session_id);
     }
+
+    fn lock_asks(&self) -> std::sync::MutexGuard<'_, std::collections::HashMap<String, AskSlot>> {
+        self.asks.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn next_ask_id(&self) -> String {
+        let n = self.ask_sequence.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        format!("ask-{}-{n}", self.ask_run)
+    }
+
+    /// Fold the admitted Claude hook `event` into the session's held ask by its card's rule:
+    /// `ask` is a `PermissionRequest`'s, `named` the CLI session the hook names. Once the tab is
+    /// bound to a CLI session only that session's hooks move it, and an ask naming another is
+    /// held for its CLI; an open ask clears only on a hook naming the session it came from, and
+    /// one asked over another only on a person's keystroke or the session's end. Returns the
+    /// agent's answer this hook reports, once.
+    pub fn ask_hook(
+        &self,
+        session_id: &str,
+        event: &str,
+        named: Option<&str>,
+        ask: Option<codesense_pty_core::agent_cli::permission::PermissionAsk>,
+    ) -> Option<AskAnswer> {
+        let is_ask = event == "PermissionRequest";
+        let clears = hook_clears_permission(event);
+        let named = named.filter(|id| !str::is_empty(id));
+        let ask = ask.filter(|_| is_ask);
+        let mut asks = self.lock_asks();
+        let slot = asks.entry(session_id.to_owned()).or_default();
+        let bound = slot.cli_session.clone();
+        let open = slot.held.is_some();
+        let learns = named.is_some()
+            && named != bound.as_deref()
+            && (bound.is_none() || (slot.relearn && !open && !is_ask));
+        // Whether this hook names the session the open ask came from, and so may clear it.
+        let owns = slot.held.as_ref().is_some_and(|held| {
+            held.hold != Some(AskHold::Replaced) && held.cli.as_deref() == named
+        });
+        if bound.is_some() && !learns && named != bound.as_deref() {
+            // Not the bound CLI's hook: its ask is held for its CLI, and it clears only an ask its
+            // own session raised. One over an open ask holds that too.
+            match ask {
+                Some(_) if open => AskSlot::replace_held(slot),
+                Some(ask) => {
+                    let held = HeldAsk {
+                        ask_id: self.next_ask_id(),
+                        ask,
+                        hold: Some(AskHold::OtherSession),
+                        cli: named.map(str::to_owned),
+                    };
+                    AskSlot::hold_in(slot, held);
+                }
+                None if owns && clears => AskSlot::end_held(slot, AskDropped::Hook),
+                None => {}
+            }
+            return AskSlot::report_in(slot, event, named);
+        }
+        if learns {
+            slot.cli_session = named.map(str::to_owned);
+        }
+        slot.idle = (learns || bound.is_some()) && TURN_ENDS.contains(&event);
+        slot.relearn = false;
+        if is_ask && open && !owns {
+            // An ask over one this hook may not clear holds the open one.
+            if ask.is_some() {
+                AskSlot::replace_held(slot);
+            }
+            return None;
+        }
+        if is_ask && (open || ask.is_some()) {
+            match ask {
+                Some(ask) => {
+                    let held = HeldAsk {
+                        ask_id: self.next_ask_id(),
+                        ask,
+                        hold: open.then_some(AskHold::Replaced),
+                        cli: if open { None } else { named.map(str::to_owned) },
+                    };
+                    AskSlot::hold_in(slot, held);
+                }
+                None => AskSlot::end_held(slot, AskDropped::Hook),
+            }
+            return None;
+        }
+        if owns && clears {
+            AskSlot::end_held(slot, AskDropped::Hook);
+        }
+        AskSlot::report_in(slot, event, named)
+    }
+
+    /// Hold `ask` as an admitted `PermissionRequest` naming no CLI session does, and return the
+    /// id it is held under.
+    #[cfg(test)]
+    pub fn hold_ask(
+        &self,
+        session_id: &str,
+        ask: codesense_pty_core::agent_cli::permission::PermissionAsk,
+    ) -> String {
+        self.ask_hook(session_id, "PermissionRequest", None, Some(ask));
+        match self.ask_lookup(session_id) {
+            AskLookup::Held(held) => held.ask_id,
+            other => panic!("no held ask: {other:?}"),
+        }
+    }
+
+    /// A person's keystroke in the session's terminal: it answers or moves past the held ask,
+    /// and after it an idle CLI may be a new one (a `/clear` or a resume they typed).
+    pub fn person_typed(&self, session_id: &str) {
+        if let Some(slot) = self.lock_asks().get_mut(session_id) {
+            AskSlot::end_held(slot, AskDropped::Input);
+            slot.relearn = slot.idle || slot.relearn;
+        }
+    }
+
+    /// End `session_id`'s held ask, if any, for `why`. An agent's answer to an earlier ask is
+    /// kept until the next ask.
+    pub fn drop_ask(&self, session_id: &str, why: AskDropped) {
+        if let Some(slot) = self.lock_asks().get_mut(session_id) {
+            AskSlot::end_held(slot, why);
+        }
+    }
+
+    /// `session_id`'s ask and how its last one ended.
+    pub fn ask_lookup(&self, session_id: &str) -> AskLookup {
+        AskSlot::lookup(self.lock_asks().get(session_id))
+    }
+
+    /// Answer `session_id`'s ask under one lock: `decide` sees the ask and either refuses, or
+    /// gives the answer to the held ask. The ask stays held while the answer's keystroke is
+    /// written, and a second answer sees it answered; [`Self::commit_answer`] or
+    /// [`Self::unanswer`] settles it.
+    pub fn answer_ask<T, E>(
+        &self,
+        session_id: &str,
+        decide: impl FnOnce(AskLookup) -> Result<(T, AskAnswer), E>,
+    ) -> Result<T, E> {
+        let mut asks = self.lock_asks();
+        let (value, answer) = decide(AskSlot::lookup(asks.get(session_id)))?;
+        if let Some(slot) = asks.get_mut(session_id) {
+            slot.answering = Some(answer);
+        }
+        Ok(value)
+    }
+
+    /// The keystroke answering `ask_id` reached the CLI: the answer ends the held ask and is
+    /// kept in its place, `reported` when it resolves the card itself (no hook follows it).
+    /// Returns false, keeping nothing, when anything ended the ask while it was written: a
+    /// person's keystroke, which wins, the session's end, or a hook, which kept the answer.
+    pub fn commit_answer(&self, session_id: &str, ask_id: &str, reported: bool) -> bool {
+        let mut asks = self.lock_asks();
+        let Some(slot) = asks.get_mut(session_id) else {
+            return false;
+        };
+        if !slot.answering.as_ref().is_some_and(|answer| answer.ask_id == ask_id) {
+            return false;
+        }
+        let (Some(held), Some(answer)) = (slot.held.take(), slot.answering.take()) else {
+            return false;
+        };
+        AskSlot::keep_answer(slot, answer, held.cli);
+        slot.reported = reported;
+        true
+    }
+
+    /// The keystroke answering `ask_id` never reached the CLI: the ask is open to an answer
+    /// again, unless anything ended it meanwhile.
+    pub fn unanswer(&self, session_id: &str, ask_id: &str) {
+        if let Some(slot) = self.lock_asks().get_mut(session_id) {
+            if slot.answering.as_ref().is_some_and(|answer| answer.ask_id == ask_id) {
+                slot.answering = None;
+            }
+        }
+    }
+
     pub fn last(&self, session_id: &str) -> Option<AgentState> {
         self.observation(session_id).map(|p| p.state)
     }
@@ -446,6 +790,17 @@ mod tests {
 
     fn unquote(s: &str) -> String {
         s.trim().trim_matches('"').to_string()
+    }
+
+    /// The held ask's turn ends are the card's.
+    #[test]
+    fn turn_ends_match_the_cards() {
+        let quoted: Vec<String> = TURN_ENDS.iter().map(|e| format!("{e:?}")).collect();
+        let line = format!(
+            "const TURN_ENDS: readonly ClaudeHookEvent[] = [{}];",
+            quoted.join(", ")
+        );
+        assert!(AGENT_STATE_TS.contains(&line), "{line}");
     }
 
     /// A `[ "a", "b" ] as const` tuple, in order.

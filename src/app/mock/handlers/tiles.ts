@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { layoutFileRef } from "@/shared/stores/layout-store-client";
+import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { applyKitOp, KIT_OP_FAILED } from "@/shared/tiling/apply-kit-op";
 import type { KitOp } from "@/shared/tiling/kit-op";
 import {
@@ -72,6 +73,7 @@ export function tilesHandlers(search: string, events: MockEventBus) {
     window_pins_read: () => pins,
     window_pins_write: (args) => {
       if (!on) return { refused: "flag-off" };
+      if ((args.keys as string[]).length > WINDOW_PINS_MAX) return { refused: "full" };
       pins = (args.keys as string[]).slice();
       return { ok: true };
     },
