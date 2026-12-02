@@ -137,6 +137,24 @@ vi.mock("@/shared/lib/pipeline-graph/use-story-details", () => ({
   useStoryDetails: vi.fn(() => ({ data: { title: null, storyText: "summary" }, loading: false })),
 }));
 
+// The agent chat is the inbox's: a marker says which session's chat is mounted, whether it
+// shows, and the story it pins.
+vi.mock("@/features/inbox/components/chat-overlay", () => ({
+  ChatOverlay: (p: {
+    sessionId: string;
+    visible?: boolean;
+    story?: { workspace: { id: string }; teamKey: string; repoPath?: string };
+  }) => (
+    <div
+      data-testid={`mock-chat-${p.sessionId}`}
+      data-visible={String(p.visible ?? true)}
+      data-story={p.story?.workspace.id ?? ""}
+      data-story-team={p.story?.teamKey ?? ""}
+      data-story-repo={p.story?.repoPath ?? ""}
+    />
+  ),
+}));
+
 import {
   selectExpandedWorkspaceId,
   useViewerStore,
@@ -149,6 +167,8 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useSurfaceSyncStore } from "@/features/shell/stores/surface-sync-store";
 import { useEpicAssemblyStore } from "@/features/shell/stores/epic-assembly-store";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
+import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { WorkspaceTerminalPanels, WorkspaceInitOverlay } from "./workspace-terminal-panels";
 import { TERMINAL_THEMES } from "./terminal-constants";
 import {
@@ -580,6 +600,67 @@ describe("WorkspaceTerminalPanels — per-tile story HUD (SW-EW-28)", () => {
     expect(container.querySelector(`[data-testid="story-hud-expanded-${A}"]`)).not.toBeNull();
     expect(container.querySelector(`[data-testid="story-hud-${A}"]`)).toBeNull(); // not compact
     expect(container.querySelector(`[data-testid="story-hud-${B}"]`)).not.toBeNull(); // compact
+  });
+});
+
+// An agent tab's chat: mounted only while its workspace shows, and in a story or epic
+// workspace it pins that workspace's story, read from the workspace's own repo.
+describe("WorkspaceTerminalPanels — agent chats", () => {
+  function seedAgents(kinds: { a: WorkspaceKind; b: WorkspaceKind } = { a: "story", b: "story" }) {
+    useViewerStore.setState({
+      workspaces: {
+        [TEAM]: [
+          {
+            id: A,
+            kind: kinds.a,
+            cwd: "/a",
+            status: "ready",
+            storyFilePath: "/a/story.md",
+            sourceRepoSlug: "acme/app",
+          },
+          { id: B, kind: kinds.b, cwd: "/b", status: "ready", sourceRepoSlug: "acme/lib" },
+        ],
+      },
+    });
+    useAgentStateStore.setState({
+      bySession: {},
+      activityBySession: {},
+      exitBySession: {},
+      processAgentBySession: { "sid-a": "claude", "sid-b": "claude" },
+    });
+    useAgentInboxRailStore.setState({ bySession: {}, pending: {} });
+    useAgentInboxRailStore.getState().open("sid-a");
+    useAgentInboxRailStore.getState().open("sid-b");
+  }
+  const chat = (container: HTMLElement, sid: string) =>
+    container.querySelector(`[data-testid="mock-chat-${sid}"]`);
+
+  it("mounts the shown workspace's chat only; a switch mounts the other's and keeps the CLI side", async () => {
+    seedAgents();
+    const { container, findByTestId } = renderPanels();
+    await findByTestId("mock-chat-sid-a");
+    expect(chat(container, "sid-b")).toBeNull();
+    act(() => useViewerStore.setState({ activeWorkspace: { [TEAM]: B } }));
+    await findByTestId("mock-chat-sid-b");
+    expect(chat(container, "sid-a")).toBeNull();
+    // Flipped to its CLI, a shown workspace's chat stays mounted out of sight.
+    act(() => useAgentInboxRailStore.getState().close("sid-b"));
+    expect(chat(container, "sid-b")).not.toBeNull();
+  });
+
+  it("a story workspace's chat pins its story, read from that workspace's repo", async () => {
+    seedAgents();
+    const { findByTestId } = renderPanels();
+    const a = await findByTestId("mock-chat-sid-a");
+    expect(a).toHaveAttribute("data-story", A);
+    expect(a).toHaveAttribute("data-story-team", TEAM);
+    expect(a).toHaveAttribute("data-story-repo", "workspace:acme:default:acme/app");
+  });
+
+  it.each(["generic", "context"] as const)("a %s workspace's chat pins no story", async (kind) => {
+    seedAgents({ a: kind, b: "story" });
+    const { findByTestId } = renderPanels();
+    expect(await findByTestId("mock-chat-sid-a")).toHaveAttribute("data-story", "");
   });
 });
 
