@@ -114,9 +114,11 @@ export const StoryPin = forwardRef<
           {title}
         </span>
       )}
-      {!line && machine && <MachineMark identity={machine} />}
-      {!line && assignee && (
-        <AssigneeAvatar login={assignee} size="sm" className="ibx-pk-who shrink-0" />
+      {!line && (machine || assignee) && (
+        <span className="ibx-pk-m">
+          {machine && <MachineMark identity={machine} />}
+          {assignee && <AssigneeAvatar login={assignee} size="sm" className="shrink-0" />}
+        </span>
       )}
       {!line && (stageName || updated) && (
         <span className="ibx-pk-ls">

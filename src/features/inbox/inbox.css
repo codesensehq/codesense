@@ -737,6 +737,93 @@
   overflow-wrap: anywhere;
 }
 
+/* The story pin: first in the row, a book where an agent's pin has its dot, the Story kicker
+   and id before the title, where it runs and who has it at the end, its stage below. */
+.ibx-pk-story {
+  grid-template-columns: 12px auto auto minmax(0, 1fr) auto;
+  grid-template-areas: "d k id t m" ". l l l l";
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+.ibx-pk-story .ibx-pk-g {
+  grid-area: d;
+  color: var(--ibx-accent);
+}
+.ibx-pk-story .ibx-pk-k {
+  grid-area: k;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ibx-mfg);
+}
+.ibx-pk-story .ibx-pk-id {
+  grid-area: id;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ibx-pk-story .ibx-pk-t {
+  font-weight: 500;
+}
+.ibx-pk-m {
+  grid-area: m;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.ibx-pk-stage {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ibx-pk-story:focus-visible {
+  outline: 2px solid var(--ibx-accent);
+  outline-offset: 1px;
+}
+.ibx-pk-story[data-shape="line"] {
+  flex: 0 0 auto;
+}
+.ibx-pk-story[data-shape="line"] .ibx-pk-g {
+  flex: none;
+}
+
+/* The story's sheet: its head names the file, when it refreshed and what the highlight means;
+   the body is the markdown viewer at the sheet's width. */
+.ibx-ov-story-sheet {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.ibx-ov-story-sheet:focus-visible {
+  outline: 2px solid var(--ibx-accent);
+  outline-offset: -2px;
+}
+.ibx-ov-story-sheet > .ibx-ov-sheet-h {
+  flex: none;
+  flex-wrap: wrap;
+  padding: 6px 8px 6px 12px;
+  border-bottom: 1px solid var(--ibx-border);
+}
+.ibx-ov-story-file,
+.ibx-ov-story-when,
+.ibx-ov-story-why {
+  font-size: 11px;
+  color: var(--ibx-mfg);
+  white-space: nowrap;
+}
+.ibx-ov-story-file {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ibx-ov-story-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 /* An opened pin: above the chat (≤ 45%) on a tall pane, else in the chat's place. */
 .ibx-ov-sheet {
   flex: none;
@@ -774,6 +861,10 @@
   flex: 1;
   min-height: 0;
   flex-direction: column;
+}
+/* Under a sheet in the chat's place only the composer shows, at its own height. */
+.ibx-ov-sheet[data-in-place="true"] ~ .ibx-ov-chat {
+  flex: none;
 }
 /* The run-start avatar of the other side's messages, in a column the rest of the run keeps. */
 .ibx-m.in.av {
