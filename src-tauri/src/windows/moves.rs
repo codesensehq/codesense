@@ -210,6 +210,16 @@ pub struct Move {
     pub created: bool,
     pub phase: Phase,
     pub origin: Origin,
+    /// A bring of a tile held through a `tab` key: the tile that asked, named on the key's
+    /// return to `main` so it mounts there through the tile host.
+    pub via_tile: Option<String>,
+}
+
+/// How a move ended, for a caller waiting on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MoveEnd {
+    Committed,
+    Aborted(String),
 }
 
 /// The moves in flight, by `moveId`. One per key at a time.
@@ -217,6 +227,8 @@ pub struct Move {
 pub struct MoveBook {
     next: u64,
     moves: BTreeMap<String, Move>,
+    /// Who waits on a move's end, by `moveId`.
+    ends: BTreeMap<String, tokio::sync::oneshot::Sender<MoveEnd>>,
 }
 
 impl MoveBook {
@@ -244,6 +256,7 @@ impl MoveBook {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn open(
         &mut self,
         key: &ItemKey,
@@ -252,6 +265,7 @@ impl MoveBook {
         created: bool,
         phase: Phase,
         origin: Origin,
+        via_tile: Option<String>,
     ) -> Move {
         self.next += 1;
         let m = Move {
@@ -262,6 +276,7 @@ impl MoveBook {
             created,
             phase,
             origin,
+            via_tile,
         };
         self.moves.insert(m.id.clone(), m.clone());
         m
@@ -277,7 +292,18 @@ impl MoveBook {
         }
     }
 
-    fn close(&mut self, id: &str) -> Option<Move> {
+    /// Tells the caller waiting on move `id`, if any, how it ended.
+    fn wait(&mut self, id: &str) -> tokio::sync::oneshot::Receiver<MoveEnd> {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        self.ends.insert(id.to_owned(), tx);
+        rx
+    }
+
+    /// Ends move `id` as `end`, telling whoever waits on it.
+    fn close(&mut self, id: &str, end: MoveEnd) -> Option<Move> {
+        if let Some(tx) = self.ends.remove(id) {
+            let _ = tx.send(end);
+        }
         self.moves.remove(id)
     }
 
@@ -482,11 +508,29 @@ pub fn start_move(
     origin: Origin,
     tiles_on: bool,
 ) -> MoveStart {
+    start_move_into(host, registry, caller, key, facts, to, origin, tiles_on, None)
+}
+
+/// [`start_move`], and for a started move puts in `ended` what tells how it ends, taken under
+/// the lock that opens it so no end is missed.
+#[allow(clippy::too_many_arguments)]
+fn start_move_into(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    to: &str,
+    origin: Origin,
+    tiles_on: bool,
+    mut ended: Option<&mut Option<tokio::sync::oneshot::Receiver<MoveEnd>>>,
+) -> MoveStart {
     let mut locked = registry.locked();
     if Locked::frozen(&locked).is_some() {
         return refused(reason::FROZEN);
     }
     let holder = holder_of(&locked, key, facts);
+    let via_tile = (origin == Origin::Bring && holder != *key).then(|| key.id.clone());
     let key = &holder;
     let source = Locked::item_owner(&locked, key);
     if origin == Origin::Push {
@@ -549,6 +593,7 @@ pub fn start_move(
             true,
             Phase::Pending,
             origin,
+            via_tile,
         );
         create = Some(label);
         after
@@ -564,6 +609,7 @@ pub fn start_move(
             false,
             Phase::HandingOff,
             origin,
+            via_tile,
         );
         send_hand_off(host, &m);
         after
@@ -571,6 +617,9 @@ pub fn start_move(
             .push((HAND_OFF_MS, MoveTimer::HandOff(m.id.clone())));
         m
     };
+    if let Some(slot) = ended.as_deref_mut() {
+        *slot = Some(MoveBook::wait(Locked::book(&mut locked), &started.id));
+    }
     drop(locked);
 
     if let Some(label) = create {
@@ -586,7 +635,11 @@ pub fn start_move(
             // The caller gets the refusal; the source never heard of this move, so no
             // `window:move-aborted` follows it.
             let mut locked = registry.locked();
-            MoveBook::close(Locked::book(&mut locked), &started.id);
+            MoveBook::close(
+                Locked::book(&mut locked),
+                &started.id,
+                MoveEnd::Aborted(reason::WINDOW_FAILED.to_owned()),
+            );
             if let Err(e) = Locked::remove_empty_satellite(&mut locked, &label) {
                 log::warn!(target: "windows", "move target {label} not removed: {e}");
             }
@@ -732,14 +785,13 @@ fn commit_locked(
         }
         return Err(reason::GONE);
     }
-    MoveBook::close(Locked::book(locked), &m.id);
+    MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
     if m.target == MAIN_LABEL {
-        MoveHost::send_event(
-            host,
-            MAIN_LABEL,
-            ITEMS_RETURNED_EVENT,
-            serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] }),
-        );
+        let mut returned = serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] });
+        if let Some(tile) = &m.via_tile {
+            returned["viaTile"] = serde_json::json!(tile);
+        }
+        MoveHost::send_event(host, MAIN_LABEL, ITEMS_RETURNED_EVENT, returned);
     }
     if m.created {
         if let Err(e) = Locked::clear_target_pending(locked, host, &m.target) {
@@ -752,7 +804,7 @@ fn commit_locked(
 /// Ends move `id` without a commit, under the lock. Returns the windows to destroy once
 /// the lock is released.
 fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &str) -> Vec<String> {
-    let Some(m) = MoveBook::close(Locked::book(locked), id) else {
+    let Some(m) = MoveBook::close(Locked::book(locked), id, MoveEnd::Aborted(why.to_owned())) else {
         return Vec::new();
     };
     let mut destroy = Vec::new();
@@ -763,12 +815,15 @@ fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &s
         Locked::tell_list(locked, host);
         destroy.push(m.target.clone());
     }
-    MoveHost::send_event(
-        host,
-        &m.source,
-        MOVE_ABORTED_EVENT,
-        serde_json::json!({ "key": m.key, "moveId": m.id, "reason": why }),
-    );
+    // A bring or a claim's source only puts the body back, from its own ack's answer.
+    if m.origin == Origin::Push {
+        MoveHost::send_event(
+            host,
+            &m.source,
+            MOVE_ABORTED_EVENT,
+            serde_json::json!({ "key": m.key, "moveId": m.id, "reason": why }),
+        );
+    }
     destroy
 }
 
@@ -782,7 +837,8 @@ pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<St
     }) else {
         return vec![];
     };
-    let Some(m) = MoveBook::close(Locked::book(locked), &id) else {
+    let Some(m) = MoveBook::close(Locked::book(locked), &id, MoveEnd::Aborted(reason::GONE.to_owned()))
+    else {
         return vec![];
     };
     if !m.created {
@@ -1054,6 +1110,102 @@ pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey) -> BodyFacts {
         tabs: Default::default(),
         terminal,
     }
+}
+
+/// How a bring ended: the body is here (`committed`, `already_here`), or it stayed with its
+/// owner and why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum BringEnd {
+    Committed,
+    #[serde(rename = "already_here")]
+    AlreadyHere,
+    Refused {
+        reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+    },
+}
+
+/// `caller` brings `key`'s body to itself, whatever its owner shows: [`start_move`] with
+/// `bring`, then the move's end, awaited with the registry's lock free.
+pub async fn bring_item(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    caller: &str,
+    key: &ItemKey,
+    facts: &BodyFacts,
+    tiles_on: bool,
+) -> BringEnd {
+    let mut ended = None;
+    let start = start_move_into(
+        host,
+        registry,
+        caller,
+        key,
+        facts,
+        caller,
+        Origin::Bring,
+        tiles_on,
+        Some(&mut ended),
+    );
+    match start {
+        MoveStart::Started { .. } => {}
+        MoveStart::AlreadyHere => return BringEnd::AlreadyHere,
+        MoveStart::Refused { reason, text } => return BringEnd::Refused { reason, text },
+    }
+    let Some(end) = ended else {
+        return BringEnd::Refused {
+            reason: reason::GONE.to_owned(),
+            text: None,
+        };
+    };
+    match end.await {
+        Ok(MoveEnd::Committed) => BringEnd::Committed,
+        Ok(MoveEnd::Aborted(reason)) => BringEnd::Refused { reason, text: None },
+        // The book was dropped with the move in it.
+        Err(_) => BringEnd::Refused {
+            reason: reason::GONE.to_owned(),
+            text: None,
+        },
+    }
+}
+
+/// The window holding `key`'s body: the owner of its holder.
+pub fn body_owner_label(registry: &WindowRegistry, key: &ItemKey, facts: &BodyFacts) -> String {
+    let locked = registry.locked();
+    let holder = holder_of(&locked, key, facts);
+    Locked::item_owner(&locked, &holder)
+}
+
+/// Bring here: the calling window takes `key`'s body, and the answer waits for the move's end.
+#[tauri::command]
+pub async fn window_bring_item(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    key: ItemKey,
+) -> BringEnd {
+    let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
+    let facts = body_facts(&app, &key).await;
+    let registry = app.state::<WindowRegistry>();
+    bring_item(
+        &app,
+        &registry,
+        tauri::Window::label(&window),
+        &key,
+        &facts,
+        tiles_on,
+    )
+    .await
+}
+
+/// Go to window: focuses the window holding `key`'s body, `main` for a body no satellite holds.
+#[tauri::command]
+pub async fn window_focus_body_owner(app: tauri::AppHandle, key: ItemKey) -> Result<(), String> {
+    let facts = body_facts(&app, &key).await;
+    let registry = app.state::<WindowRegistry>();
+    let owner = body_owner_label(&registry, &key, &facts);
+    super::focus_cmd::focus_window(&app, &registry, &owner)
 }
 
 /// Moves `key` from the calling window to `to`: `"new"`, `"main"` or a window's label.
@@ -2574,5 +2726,223 @@ mod tile {
             ]
         );
         assert!(asked(&rec).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod bring {
+    use super::bench::*;
+    use super::*;
+
+    fn tile(id: &str) -> ItemKey {
+        ItemKey {
+            kind: TILE_ITEM_KIND.to_owned(),
+            team: "org:team".to_owned(),
+            id: id.to_owned(),
+        }
+    }
+
+    const AGENT: &str = "agent:org:team/ada";
+    const DOC: &str = "doc:org:team/a.md";
+    const BOARD: &str = "dashboard:team:org:team/board";
+
+    /// The doc tile `DOC` shows the tab `a.md`.
+    fn facts() -> BodyFacts {
+        BodyFacts {
+            teams: Default::default(),
+            tabs: [(DOC.to_owned(), tab("a.md"))].into(),
+            terminal: None,
+        }
+    }
+
+    /// The move id of the last hand-off sent.
+    fn handed_off(rec: &Rec<'_>) -> String {
+        let sent = rec.events(HAND_OFF_EVENT);
+        let (_, payload) = sent.last().expect("a hand-off");
+        payload["moveId"].as_str().unwrap().to_owned()
+    }
+
+    /// Lets the bring start, checks the registry's lock is free while it waits, then runs `then`.
+    async fn while_waiting(reg: &WindowRegistry, then: impl FnOnce()) {
+        tokio::task::yield_now().await;
+        assert!(!reg.is_locked(), "the bring waits with the registry's lock free");
+        then();
+    }
+
+    #[tokio::test]
+    async fn a_dirty_ack_refuses_the_bring_and_the_source_hears_no_abort() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &agent, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, false, Some(reason::DIRTY)));
+            })
+        );
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::DIRTY.to_owned(),
+                text: None
+            }
+        );
+        assert!(rec.events(MOVE_ABORTED_EVENT).is_empty());
+        assert_eq!(Locked::item_owner(&reg.locked(), &agent), "sat-1");
+    }
+
+    #[tokio::test]
+    async fn a_silent_source_refuses_the_bring_no_ack() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &agent, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                on_timer(&rec, &reg, &MoveTimer::HandOff(id));
+            })
+        );
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::NO_ACK.to_owned(),
+                text: None
+            }
+        );
+        assert!(rec.events(MOVE_ABORTED_EVENT).is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_bring_from_a_satellite_moves_the_body_its_owner_shows() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        // A frame tile: a terminal tile is refused into a satellite.
+        let board = tile(BOARD);
+        satellite(&rec, "sat-1", &[board.clone()]);
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, "sat-2", &board, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed);
+        assert_eq!(Locked::item_owner(&reg.locked(), &board), "sat-2");
+    }
+
+    #[tokio::test]
+    async fn a_bring_during_a_move_in_flight_is_refused_moving() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        satellite(&rec, "sat-2", &[]);
+        started(start_move(
+            &rec,
+            &reg,
+            "sat-1",
+            &tile(AGENT),
+            &facts(),
+            MAIN_LABEL,
+            Origin::Push,
+            true,
+        ));
+        let end = bring_item(&rec, &reg, "sat-2", &agent, &f, true).await;
+        assert_eq!(
+            end,
+            BringEnd::Refused {
+                reason: reason::MOVING.to_owned(),
+                text: None
+            }
+        );
+    }
+
+    #[tokio::test]
+    async fn a_bring_already_here_answers_at_once() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let end = bring_item(&rec, &reg, MAIN_LABEL, &tile("tab-9"), &f, true).await;
+        assert_eq!(end, BringEnd::AlreadyHere);
+    }
+
+    #[tokio::test]
+    async fn a_bring_of_a_tab_held_tile_moves_the_key_and_names_the_tile_on_its_return() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &doc, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed);
+        let returned = rec.events(ITEMS_RETURNED_EVENT);
+        assert_eq!(returned.len(), 1);
+        assert_eq!(returned[0].1["items"][0]["id"], "a.md");
+        assert_eq!(returned[0].1["viaTile"], DOC);
+        // The satellite stays open, holding nothing.
+        assert!(rec.windows.borrow().contains("sat-1"));
+        assert!(slice(&reg, "sat-1").items.is_empty());
+    }
+
+    #[test]
+    fn a_push_returned_to_main_names_no_tile() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let (id, _) = started(start_move(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            &facts(),
+            MAIN_LABEL,
+            Origin::Push,
+            true,
+        ));
+        hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+        let returned = rec.events(ITEMS_RETURNED_EVENT);
+        assert!(returned[0].1.get("viaTile").is_none());
+    }
+
+    #[test]
+    fn the_body_owner_is_main_for_a_tile_no_satellite_holds() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        assert_eq!(body_owner_label(&reg, &tile("tab-9"), &facts()), MAIN_LABEL);
+        assert_eq!(body_owner_label(&reg, &tile(DOC), &facts()), "sat-1");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_up_front_check_waits_with_the_registry_s_lock_free() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let (agent, doc, f) = (tile(AGENT), tile(DOC), facts());
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tile(AGENT)]);
+        let items = vec![(tile(AGENT), facts())];
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            while_waiting(&reg, || {})
+        );
+        assert_eq!(out[0].reason.as_deref(), Some(reason::NO_ACK));
     }
 }

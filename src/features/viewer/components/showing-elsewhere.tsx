@@ -17,6 +17,7 @@ import { useEffect, useState } from "react";
 
 import { getActiveTeamKey } from "@/shared/lib/team-key";
 import { AppButton } from "@/shared/components/app-button";
+import { bringTileBody, focusTileBodyOwner } from "@/shared/windows/bring-body";
 import { useTileOwner } from "@/shared/windows/tile-body-owner";
 import { windowNumberOf } from "@/shared/windows/window-list";
 
@@ -31,20 +32,21 @@ export interface ShowingElsewhereSeams {
   bringBody(tileKey: string): Promise<BringOutcome>;
   /** `tile_move` with a window target: the tile placed in this window's file. */
   placeHere(tileKey: string): void;
-  /** `tile_focus`: the window `label` comes forward. */
-  goToWindow(label: string): void;
+  /** `tile_focus`: the window holding `tileKey`'s body, `label` when last read, comes forward. */
+  goToWindow(tileKey: string, label: string): void;
   windowNumberOf(label: string): Promise<number | null>;
 }
 
 const SEAMS: ShowingElsewhereSeams = {
-  // No tile body moves between windows yet: a refusal leaves the group file as it is.
-  bringBody: () => Promise.resolve("refused"),
+  bringBody: async (tileKey) => {
+    const end = await bringTileBody(tileKey);
+    return end.status === "already_here" ? "already-here" : end.status;
+  },
   placeHere: (tileKey) => {
     const teamKey = getActiveTeamKey();
     if (teamKey) openKeyInTiles(teamKey, tileKey);
   },
-  // A window comes forward through `tile_focus`, which isn't on main yet.
-  goToWindow: () => undefined,
+  goToWindow: (tileKey) => focusTileBodyOwner(tileKey),
   windowNumberOf,
 };
 
@@ -56,7 +58,7 @@ export async function bringHere(
 ): Promise<BringOutcome> {
   const outcome = await seams.bringBody(tileKey);
   if (outcome === "committed" || outcome === "already-here") seams.placeHere(tileKey);
-  else if (outcome === "refused") seams.goToWindow(owner);
+  else if (outcome === "refused") seams.goToWindow(tileKey, owner);
   return outcome;
 }
 
@@ -107,7 +109,7 @@ export function ShowingElsewhereBody({
           <AppButton size="sm" onClick={() => void bringHere(tileKey, owner, seams)}>
             Bring here
           </AppButton>
-          <AppButton size="sm" variant="outline" onClick={() => seams.goToWindow(owner)}>
+          <AppButton size="sm" variant="outline" onClick={() => seams.goToWindow(tileKey, owner)}>
             Go to window
           </AppButton>
         </div>

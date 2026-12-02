@@ -105,6 +105,12 @@ export interface HandOffAck {
   reason?: AbortReason;
 }
 
+/** How `window_bring_item` ended: the body is here, or it stayed with its owner and why. */
+export type BringEnd =
+  | { status: "committed" }
+  | { status: "already_here" }
+  | { status: "refused"; reason: MoveRefusal | AbortReason; text?: string };
+
 /** The answer to `window_move_item`. */
 export type MoveStart =
   | { status: "started"; moveId: string; target: string }

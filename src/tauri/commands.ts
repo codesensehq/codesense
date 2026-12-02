@@ -11083,6 +11083,14 @@ export const windowCanMoveCheckAck = (
 export const terminalDetachView = (session: string) =>
   invoke<void>("terminal_detach_view", { session });
 
+/** Bring here: moves `key`'s live body into this window and resolves with the move's end. */
+export const windowBringItem = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<import("@/shared/windows/window-slice").BringEnd>("window_bring_item", { key });
+
+/** Go to window: focuses the window holding `key`'s live body. */
+export const windowFocusBodyOwner = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_focus_body_owner", { key });
+
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>
   invoke<import("@/shared/windows/window-slice").AckOutcome>("window_hand_off_ack", { ack });

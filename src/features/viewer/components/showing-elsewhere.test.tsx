@@ -26,7 +26,7 @@ function seams(outcome: BringOutcome) {
     }),
     placeHere: vi.fn<ShowingElsewhereSeams["placeHere"]>((key) => void calls.push(`place ${key}`)),
     goToWindow: vi.fn<ShowingElsewhereSeams["goToWindow"]>(
-      (label) => void calls.push(`goTo ${label}`),
+      (_key, label) => void calls.push(`goTo ${label}`),
     ),
     windowNumberOf: vi.fn<ShowingElsewhereSeams["windowNumberOf"]>(async () => 2),
   };
@@ -76,7 +76,7 @@ describe("ShowingElsewhereBody", () => {
     expect(await screen.findByText("Showing in window 2")).toBeInTheDocument();
     expect(s.windowNumberOf).toHaveBeenCalledWith("sat-1");
     fireEvent.click(screen.getByRole("button", { name: "Go to window" }));
-    expect(s.goToWindow).toHaveBeenCalledWith("sat-1");
+    expect(s.goToWindow).toHaveBeenCalledWith(KEY, "sat-1");
   });
 
   it("names the window by number, or another window when it has no number", async () => {

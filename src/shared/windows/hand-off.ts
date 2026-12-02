@@ -75,6 +75,7 @@ export function isItemDirty(key: ItemKey): boolean {
 
 interface SourceMove {
   key: ItemKey;
+  origin: MoveOrigin;
   side: HandOffSide<unknown>;
   recorded?: unknown;
   released: boolean;
@@ -88,10 +89,20 @@ export function createHandOff<R>(
 ): HandOff {
   // The moves this window is the source of, by moveId, until they commit or abort.
   const moves = new Map<string, SourceMove>();
+  const takeBack = (moveId: string, move: SourceMove) => {
+    if (moves.get(moveId) !== move) return;
+    moves.delete(moveId);
+    if (move.released) move.side.takeBack(move.key, move.recorded);
+  };
   const answer = async (reply: HandOffAck, move?: SourceMove) => {
     if (!reply.ok) moves.delete(reply.moveId);
     try {
-      if ((await ack(reply)) !== "committed") return;
+      const outcome = await ack(reply);
+      // A bring or a claim's source hears no abort: an ack that did not commit ends it here.
+      if (outcome !== "committed") {
+        if (move && move.origin !== "push") takeBack(reply.moveId, move);
+        return;
+      }
       moves.delete(reply.moveId);
       move?.side.committed?.(move.key, move.recorded);
     } catch (e) {
@@ -104,7 +115,8 @@ export function createHandOff<R>(
       const by = (key.kind === TILE_ITEM_KIND && tile ? tile : side) as HandOffSide<unknown>;
       const early = by.before ? by.before(key, origin) : isItemDirty(key) ? "dirty" : null;
       if (early !== null && early !== "now") return answer({ moveId, ok: false, reason: early });
-      const move: SourceMove = { key, side: by, recorded: by.record?.(key), released: false };
+      const recorded = by.record?.(key);
+      const move: SourceMove = { key, origin, side: by, recorded, released: false };
       moves.set(moveId, move);
       if (early === null) {
         await flushFramesWhere(
@@ -121,9 +133,7 @@ export function createHandOff<R>(
     },
     onAborted({ moveId }) {
       const move = moves.get(moveId);
-      if (!move) return;
-      moves.delete(moveId);
-      if (move.released) move.side.takeBack(move.key, move.recorded);
+      if (move) takeBack(moveId, move);
     },
   };
 }
