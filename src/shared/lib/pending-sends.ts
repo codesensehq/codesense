@@ -61,6 +61,12 @@ const subscribe = (notify: () => void) => {
   return () => void listeners.delete(notify);
 };
 
+/** Forget every thread's sends (the state is module-wide, so a test starts clean). */
+export function resetPendingSends() {
+  scopes.clear();
+  for (const listener of [...listeners]) listener();
+}
+
 /** Add a send of `text` to `scope`, sending, and start it: `deliver` reports back through
  *  `markStored` or `markFailed`, and runs again on a retry. */
 export function beginSend(

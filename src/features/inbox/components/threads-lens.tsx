@@ -30,6 +30,7 @@ import {
   heldRoles,
   isRoleKey,
   claimBadge,
+  chatPendingScope,
   labelOf,
   participant,
   messageRowPreview,
@@ -84,10 +85,6 @@ const toYou = (ms: readonly ConversationMessage[]) => ms.filter((m) => m.to === 
 
 /** The conversation the pane shows: a thread, or a party with nothing exchanged yet. */
 export type PaneThread = Pick<Thread, "key" | "messages">;
-
-/** Where the chat's pending sends are kept: the quick composer writes them here, and the chat
- *  with the same thread key reads them. */
-export const chatPendingScope = (threadKey: string) => `inbox-chat:${threadKey}`;
 
 const pendingMessages = new WeakMap<PendingSend, ConversationMessage>();
 

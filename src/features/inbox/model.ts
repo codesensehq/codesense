@@ -49,6 +49,10 @@ export const isSelf = (self: Self, key: string | null | undefined): boolean =>
 export const msgKey = (m: ConversationMessage): string =>
   m.clientId ? `c:${m.clientId}` : `${m.team.org}/${m.team.team}#${m.id}`;
 
+/** Where the chat's pending sends are kept: the quick composer writes them here, and the chat
+ *  with the same thread key reads them. */
+export const chatPendingScope = (threadKey: string) => `inbox-chat:${threadKey}`;
+
 const normalized = new WeakMap<ConversationMessage, ConversationMessage>();
 
 /**

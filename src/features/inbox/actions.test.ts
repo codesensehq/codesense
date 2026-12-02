@@ -49,14 +49,14 @@ describe("sendFromInbox", () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     const answered = { ...first!, team: B, id: 42 };
     expect(await send({ inReplyTo: answered })).toBe(true);
-    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42, null);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, FX.impl, "hi", 42, null, null);
   });
 
   it("files a #role message where that queue's latest message lives", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     expect(teamFor("#reviewer", messages, A)).toEqual(B);
     await send({ to: "#reviewer" });
-    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null, null);
+    expect(sendAsHuman).toHaveBeenCalledWith(B, "#reviewer", "hi", null, null, null);
   });
 
   const GIF = {
@@ -66,25 +66,40 @@ describe("sendFromInbox", () => {
     providerId: "g1",
   };
 
+  it("sends under the client id, and tells the id of the message it stored", async () => {
+    sendAsHuman.mockResolvedValueOnce({ status: "sent", messageId: 77, clientId: "c-1" });
+    const onStored = vi.fn();
+    expect(await send({ clientId: "c-1", onStored })).toBe(true);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, null, "c-1");
+    expect(onStored).toHaveBeenCalledWith(77);
+  });
+
   it("sends a staged GIF with the text, and alone with no text", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     expect(await send({ media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, GIF);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "hi", null, GIF, null);
     expect(await send({ text: "  \n", media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, GIF);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(A, FX.impl, "", null, GIF, null);
   });
 
   it("sends a GIF in a reply with the message it answers", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     const answered = { ...first!, team: B, id: 42 };
     expect(await send({ inReplyTo: answered, media: GIF })).toBe(true);
-    expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF);
+    expect(sendAsHuman).toHaveBeenLastCalledWith(B, FX.impl, "hi", 42, GIF, null);
   });
 
   it("keeps the first line's indentation and drops only blank lines around the message", async () => {
     sendAsHuman.mockResolvedValue({ status: "sent", messageId: 1 });
     await send({ text: "\n\n    indented();\n  - item\n\n" });
-    expect(sendAsHuman).toHaveBeenCalledWith(A, FX.impl, "    indented();\n  - item", null, null);
+    expect(sendAsHuman).toHaveBeenCalledWith(
+      A,
+      FX.impl,
+      "    indented();\n  - item",
+      null,
+      null,
+      null,
+    );
     sendAsHuman.mockClear();
     expect(await send({ text: "  \n \n" })).toBe(false);
     expect(sendAsHuman).not.toHaveBeenCalled();
