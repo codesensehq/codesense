@@ -190,7 +190,7 @@ describe("stalls and deadlines", () => {
     await flush();
     vi.advanceTimersByTime(5_000);
     native.emit(partial(1));
-    vi.advanceTimersByTime(SCAN_STALL_MS - 1);
+    vi.advanceTimersByTime(14_999);
     expect(onStall).not.toHaveBeenCalled();
     vi.advanceTimersByTime(1);
     expect(onStall).toHaveBeenCalledExactlyOnceWith(true);
@@ -336,7 +336,7 @@ describe("stalls and deadlines", () => {
     const followUp = vi.fn(async () => tree);
     const b = queue.request("team", "refresh", followUp);
     const followUpTimeout = expect(b).rejects.toThrow("timed out");
-    vi.advanceTimersByTime(CONTENT_SCAN_TIMEOUT_MS - 1);
+    vi.advanceTimersByTime(9_999);
     await flush();
     vi.advanceTimersByTime(1);
     await timeout;

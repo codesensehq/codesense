@@ -48,3 +48,8 @@ it("optional preference failure keeps default content classification available",
   expect((await scanTeamPipelineTree("acme:planning"))?.dirName).toBe("content");
   expect(api.scan).toHaveBeenCalledWith("/attached/planning/content", "", "", "");
 });
+it("reads under the deadline without a partial sender", async () => {
+  await scanTeamPipelineTree("acme:planning");
+  expect(api.scan).toHaveBeenCalledTimes(1);
+  expect(api.scan.mock.calls[0].some((arg: unknown) => typeof arg === "function")).toBe(false);
+});
