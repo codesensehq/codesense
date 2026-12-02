@@ -290,9 +290,9 @@ export function Composer({
     setText("");
     setPicked((p) => (p && p === sentPick && p.inReplyTo ? { ...p, inReplyTo: null } : p));
     if (boxRef.current) boxRef.current.style.height = "";
-    beginSend(sentScope, sent, (pending) => {
+    beginSend(sentScope, sent, async (pending) => {
       let reported = false;
-      void sendFromInbox({
+      const ok = await sendFromInbox({
         ...opts,
         text: pending.text,
         clientId: pending.clientId,
@@ -301,9 +301,8 @@ export function Composer({
           reported = true;
           markFailed(sentScope, pending.clientId, reason, canRetry !== false);
         },
-      }).then((ok) => {
-        if (!ok && !reported) markFailed(sentScope, pending.clientId, "it did not go out");
       });
+      if (!ok && !reported) markFailed(sentScope, pending.clientId, "it did not go out");
     });
     onSent?.(to);
   };

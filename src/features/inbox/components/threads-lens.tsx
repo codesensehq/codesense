@@ -130,11 +130,22 @@ function useRowView(view: InboxView): InboxView {
     latest.current = view;
   });
   const self = view.self ? [...view.self].sort().join("\u0000") : "";
-  const dir = JSON.stringify([...view.dir]);
+  // Only what a row draws of a participant: who it is, its colour and its roles. Its state and
+  // progress change with every wake and signal, and no row shows them.
+  const dir = JSON.stringify([...view.dir].map(([k, p]) => [k, p.name, p.kind, p.color, p.roles]));
   const held = view.held.join("\u0000");
   return useMemo(
+    // The rest of the view is empty on purpose: a row that reads it gets nothing stale.
     () => ({
-      ...view,
+      me: view.me,
+      self: view.self,
+      dir: view.dir,
+      held: view.held,
+      targets: [],
+      messages: [],
+      roles: [],
+      fallbackTeam: null,
+      source: null,
       replyTo: (key, inReplyTo) => latest.current.replyTo(key, inReplyTo),
       goTo: (key) => latest.current.goTo(key),
     }),

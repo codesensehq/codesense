@@ -23,8 +23,9 @@ export interface PendingSend {
   /** The stored message's id, once the send has returned. */
   messageId: number | null;
   createdAtMs: number;
-  /** Sends it, now and again on a retry: reports back through `markStored` or `markFailed`. */
-  deliver: (send: PendingSend) => void;
+  /** Sends it, now and again on a retry: reports back through `markStored` or `markFailed`, and
+   *  settles once the send has. */
+  deliver: (send: PendingSend) => Promise<void>;
 }
 
 /** What the thread already shows: the client ids and message ids of its messages. */
@@ -36,6 +37,9 @@ export interface SeenSends {
 const newClientId = (): string => globalThis.crypto.randomUUID();
 
 const scopes = new Map<string, readonly PendingSend[]>();
+/** Each thread's deliveries run one after another, so the backend stores them in the order they
+ *  were typed even when one call is slower than the next. */
+const tails = new Map<string, Promise<void>>();
 const listeners = new Set<() => void>();
 const NONE: readonly PendingSend[] = [];
 
@@ -64,15 +68,28 @@ const subscribe = (notify: () => void) => {
 /** Forget every thread's sends (the state is module-wide, so a test starts clean). */
 export function resetPendingSends() {
   scopes.clear();
+  tails.clear();
   for (const listener of [...listeners]) listener();
 }
 
-/** Add a send of `text` to `scope`, sending, and start it: `deliver` reports back through
- *  `markStored` or `markFailed`, and runs again on a retry. */
+/** Run `send`'s delivery once the thread's earlier deliveries have settled. */
+function enqueue(scope: string, send: PendingSend) {
+  const run = (tails.get(scope) ?? Promise.resolve())
+    .then(() => send.deliver(send))
+    // A delivery reports its own failure; one that throws must not stall the thread's queue.
+    .catch(() => {});
+  tails.set(scope, run);
+  void run.then(() => {
+    if (tails.get(scope) === run) tails.delete(scope);
+  });
+}
+
+/** Add a send of `text` to `scope`, sending, and start it (after the thread's earlier sends):
+ *  `deliver` reports back through `markStored` or `markFailed`, and runs again on a retry. */
 export function beginSend(
   scope: string,
   text: string,
-  deliver: (send: PendingSend) => void,
+  deliver: (send: PendingSend) => Promise<void>,
 ): PendingSend {
   const send: PendingSend = {
     clientId: newClientId(),
@@ -85,7 +102,7 @@ export function beginSend(
     deliver,
   };
   write(scope, [...read(scope), send]);
-  send.deliver(send);
+  enqueue(scope, send);
   return send;
 }
 
@@ -99,14 +116,15 @@ export function markFailed(scope: string, clientId: string, error: string, retry
   change(scope, clientId, (p) => ({ ...p, status: "failed", error, retryable }));
 }
 
-/** Send a failed row again under the same client id: the backend replays a send it already
- *  stored, so a retry whose first attempt landed cannot double. */
+/** Send a failed row again under the same client id. Both backends match a send they already
+ *  stored by that id (the inbox by its retry key, the story chat by a lookup in its log), so a
+ *  retry whose first attempt landed, with its reply lost, is that message and not a second one. */
 export function retrySend(scope: string, clientId: string) {
   const row = read(scope).find((p) => p.clientId === clientId);
   if (!row || row.status !== "failed") return;
   const again: PendingSend = { ...row, status: "sending", error: null, retryable: true };
   change(scope, clientId, () => again);
-  again.deliver(again);
+  enqueue(scope, again);
 }
 
 /** Drop a row without sending it (the person dismissed a failure). */
@@ -152,7 +170,10 @@ export function usePendingSends(scope: string, seen: SeenSends): readonly Pendin
     return open.length === all.length ? all : open;
   }, [all, seen]);
   useEffect(() => {
-    if (rows !== all) write(scope, rows);
-  }, [scope, all, rows]);
+    // The store as it is now: a send begun, stored or failed since this render is kept as it is.
+    const live = read(scope);
+    const open = live.filter((p) => !shown(p, seen));
+    if (open.length !== live.length) write(scope, open);
+  }, [scope, seen, all]);
   return rows;
 }

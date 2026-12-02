@@ -32,24 +32,22 @@ vi.mock("@/features/workspace-chat/hooks/use-chat-human-view", () => ({
   useChatHumanView: () => null,
 }));
 vi.mock("../hooks/use-inbox-sessions", () => ({ useInboxSessions: () => [] }));
-// Counts each row's renders and mounts, keyed by its text; the wrapper is memoized, so a row the
-// body hands the same props renders nothing.
-vi.mock("@/features/workspace-chat/components/workspace-chat-message-row", async (original) => {
+// Counts how often each row's body renders and mounts, keyed by its text. The row is the real,
+// production one (memo and all): a row the body hands the same props renders nothing, and a row
+// that is not memoized renders its body again.
+vi.mock("@/features/weft/components/inbox-message-content", async (original) => {
   const actual =
-    await original<
-      typeof import("@/features/workspace-chat/components/workspace-chat-message-row")
-    >();
-  const { memo, useEffect } = await import("react");
-  const Actual = actual.WorkspaceChatMessageRow;
-  const Counted = memo(function Counted(props: React.ComponentProps<typeof Actual>) {
-    const text = props.message.text;
+    await original<typeof import("@/features/weft/components/inbox-message-content")>();
+  const { useEffect } = await import("react");
+  const Counted = (props: React.ComponentProps<typeof actual.InboxMessageContent>) => {
+    const text = props.text;
     rows.renders.set(text, (rows.renders.get(text) ?? 0) + 1);
     useEffect(() => {
       rows.mounts.set(text, (rows.mounts.get(text) ?? 0) + 1);
     }, [text]);
-    return <Actual {...props} />;
-  });
-  return { ...actual, WorkspaceChatMessageRow: Counted };
+    return <actual.InboxMessageContent {...props} />;
+  };
+  return { ...actual, InboxMessageContent: Counted };
 });
 
 import { HUMAN } from "../model";
@@ -195,18 +193,20 @@ describe("a story chat text send", () => {
     await enter();
     write("second");
     await enter();
-    expect(held).toHaveLength(2);
+    // Both are in the log at once; the second goes out only once the first has settled, so the
+    // backend cannot store them the other way round.
+    expect(held).toHaveLength(1);
     const texts = within(log())
       .getAllByTestId("workspace-chat-message")
       .map((el) => el.textContent ?? "");
     expect(texts.findIndex((t) => t.includes("first"))).toBeLessThan(
       texts.findIndex((t) => t.includes("second")),
     );
+    expect(rowsWith("second")[0].getAttribute("data-send")).toBe("sending");
+    await act(async () => held[0].ok(3));
+    expect(held).toHaveLength(2);
     expect(held[0].args.clientId).not.toBe(held[1].args.clientId);
-    await act(async () => {
-      held[1].ok(4);
-      held[0].ok(3);
-    });
+    await act(async () => held[1].ok(4));
     chat.messages = [
       ...chat.messages,
       stored(3, "first", { from: HUMAN, clientId: held[0].args.clientId as string }),

@@ -8,6 +8,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, render, screen, within } from "@/test-utils";
 
+import type { SessionListRow } from "@/tauri/commands";
+
 import type { ConversationMessage } from "../api";
 import { HUMAN, buildDirectory, roleSummaries } from "../model";
 import { InboxViewProvider, clearInboxDrafts, type InboxView } from "./inbox-view-context";
@@ -93,8 +95,39 @@ const mine = (id: number, text: string, clientId?: string) =>
 let key = AGENT;
 let n = 0;
 /** One agent per test: a thread's pending sends outlive its chat, so a shared one would carry them. */
-const tree = (messages: ConversationMessage[]) => {
-  const dir = buildDirectory([], messages, {});
+const sessionRow = (state: string, progress: unknown = null) =>
+  ({
+    handle: key,
+    displayName: key,
+    state,
+    role: null,
+    launchedBy: null,
+    unread: 0,
+    oldestUnreadAt: null,
+    progress,
+  }) as unknown as SessionListRow;
+// Enough of the person's pins for a Pin on each plain message, the same object every render.
+const PINS = {
+  stateOf: () => ({
+    pinnedBy: null,
+    atCap: false,
+    label: "Pin",
+    busy: false,
+    choosing: false,
+    capCount: null,
+  }),
+  toggle: () => {},
+  note: null,
+  chooser: null,
+  focusPin: null,
+  focusDone: () => {},
+  live: "",
+};
+const tree = (
+  messages: ConversationMessage[],
+  opts: { sessions?: SessionListRow[]; pins?: boolean } = {},
+) => {
+  const dir = buildDirectory(opts.sessions ?? [], messages, {});
   const view: InboxView = {
     me: HUMAN,
     targets: [key],
@@ -109,7 +142,13 @@ const tree = (messages: ConversationMessage[]) => {
   };
   return (
     <InboxViewProvider value={view}>
-      <Conversation thread={{ key, messages }} request={null} defaultTo={key} quick />
+      <Conversation
+        thread={{ key, messages }}
+        request={null}
+        defaultTo={key}
+        quick
+        pins={opts.pins ? (PINS as never) : null}
+      />
     </InboxViewProvider>
   );
 };
@@ -188,22 +227,24 @@ describe("the agent chat's text send", () => {
     expect(rowsWith("hello")).toHaveLength(1);
   });
 
-  it("keeps two quick sends apart and in order", async () => {
+  it("keeps two quick sends apart and in order, and delivers them one after the other", async () => {
     const { rerender } = render(tree([msg(1)]));
     write("first");
     await enter();
     write("second");
     await enter();
-    expect(sends()).toHaveLength(2);
-    expect(sends()[0].clientId).not.toBe(sends()[1].clientId);
+    // Both are in the thread at once; the second goes out only once the first has settled, so
+    // the backend cannot store them the other way round.
+    expect(sends().map((s) => s.text)).toEqual(["first"]);
     const order = [...document.querySelectorAll(".ibx-m")].map((el) => el.textContent ?? "");
     expect(order.findIndex((t) => t.includes("first"))).toBeLessThan(
       order.findIndex((t) => t.includes("second")),
     );
-    await act(async () => {
-      sends()[1].ok(8);
-      sends()[0].ok(7);
-    });
+    expect(rowsWith("second")[0].getAttribute("data-send")).toBe("sending");
+    await act(async () => sends()[0].ok(7));
+    expect(sends().map((s) => s.text)).toEqual(["first", "second"]);
+    expect(sends()[0].clientId).not.toBe(sends()[1].clientId);
+    await act(async () => sends()[1].ok(8));
     rerender(
       tree([msg(1), mine(7, "first", sends()[0].clientId), mine(8, "second", sends()[1].clientId)]),
     );
@@ -261,5 +302,42 @@ describe("the agent chat's text send", () => {
     for (const [i, el] of nodes.entries()) expect(rowsWith(`m${i + 1}`)[0]).toBe(el);
     expect(bodyRenders.get("m1")).toBe(1);
     expect(bodyRenders.get("m2")).toBe(1);
+  });
+
+  it("does not re-render a row when an agent's state or progress changes across a send", async () => {
+    const first = msg(1);
+    const second = msg(2);
+    const { rerender } = render(tree([first, second], { sessions: [sessionRow("idle")] }));
+    expect(bodyRenders.get("m1")).toBe(1);
+    write("wake up");
+    await enter();
+    // The send wakes the agent: its state flips, and it reports progress.
+    rerender(
+      tree([first, second], {
+        sessions: [sessionRow("running", { step: 1, total: 3, note: "reading" })],
+      }),
+    );
+    await act(async () => sends()[0].ok(3));
+    rerender(
+      tree([first, second, mine(3, "wake up", sends()[0].clientId)], {
+        sessions: [sessionRow("running", { step: 2, total: 3, note: "editing" })],
+      }),
+    );
+    expect(bodyRenders.get("m1")).toBe(1);
+    expect(bodyRenders.get("m2")).toBe(1);
+  });
+
+  it("does not re-render a row across a send when the person's pins are mounted", async () => {
+    const first = msg(1);
+    const second = msg(2);
+    const { rerender } = render(tree([first, second], { pins: true }));
+    expect(bodyRenders.get("m1")).toBe(1);
+    write("with pins");
+    await enter();
+    await act(async () => sends()[0].ok(3));
+    rerender(tree([first, second, mine(3, "with pins", sends()[0].clientId)], { pins: true }));
+    expect(bodyRenders.get("m1")).toBe(1);
+    expect(bodyRenders.get("m2")).toBe(1);
+    expect(rowsWith("with pins")).toHaveLength(1);
   });
 });

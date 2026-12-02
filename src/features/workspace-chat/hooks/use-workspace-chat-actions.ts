@@ -62,7 +62,7 @@ export function useWorkspaceChatActions(
   const submit = useCallback(
     (text: string) => {
       setSendError(null);
-      beginSend(scope, text, (send) => void deliver(send));
+      beginSend(scope, text, deliver);
     },
     [deliver, scope],
   );

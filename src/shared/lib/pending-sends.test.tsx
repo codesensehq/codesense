@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { act, renderHook } from "@testing-library/react";
+import { act, render, renderHook } from "@testing-library/react";
+import { useLayoutEffect } from "react";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -13,7 +14,7 @@ import {
   type PendingSend,
 } from "./pending-sends";
 
-const noop = () => {};
+const noop = async () => {};
 type Msg = { id: number; clientId?: string };
 const seenOf = (messages: Msg[]) =>
   seenSends(
@@ -81,14 +82,16 @@ describe("pending sends", () => {
     expect(result.current).toEqual([]);
   });
 
-  it("keeps a failed send with its text, retries under the same client id, and dismisses it", () => {
+  it("keeps a failed send with its text, retries under the same client id, and dismisses it", async () => {
     const scope = "t-failed";
     const seen = seenOf([]);
     const { result } = renderHook(() => usePendingSends(scope, seen));
     const delivered: PendingSend[] = [];
     let sent!: ReturnType<typeof beginSend>;
-    act(() => {
-      sent = beginSend(scope, "keep me", (send) => void delivered.push(send));
+    await act(async () => {
+      sent = beginSend(scope, "keep me", async (send) => {
+        delivered.push(send);
+      });
     });
     act(() => markFailed(scope, sent.clientId, "offline"));
     expect(result.current[0]).toMatchObject({
@@ -97,14 +100,14 @@ describe("pending sends", () => {
       error: "offline",
       retryable: true,
     });
-    act(() => retrySend(scope, sent.clientId));
+    await act(async () => retrySend(scope, sent.clientId));
     expect(delivered.map((d) => [d.clientId, d.text])).toEqual([
       [sent.clientId, "keep me"],
       [sent.clientId, "keep me"],
     ]);
     expect(result.current[0]).toMatchObject({ status: "sending", error: null });
     // Only a failed row is retried: a second press while it sends does nothing.
-    act(() => retrySend(scope, sent.clientId));
+    await act(async () => retrySend(scope, sent.clientId));
     expect(delivered).toHaveLength(2);
     act(() => markFailed(scope, sent.clientId, "refused", false));
     expect(result.current[0]).toMatchObject({ retryable: false });
@@ -139,5 +142,66 @@ describe("pending sends", () => {
     expect(b.result.current).toEqual([]);
     const back = renderHook(() => usePendingSends("t-keep-a", seen));
     expect(back.result.current[0]).toMatchObject({ text: "text", status: "failed" });
+  });
+
+  it("delivers a thread's sends one after another, so they are stored in the order typed", async () => {
+    const scope = "t-chain";
+    const started: string[] = [];
+    const settle: Array<() => void> = [];
+    const deliver = (send: PendingSend) =>
+      new Promise<void>((resolve) => {
+        started.push(send.text);
+        settle.push(() => {
+          markStored(scope, send.clientId, started.length);
+          resolve();
+        });
+      });
+    await act(async () => {
+      beginSend(scope, "first", deliver);
+      beginSend(scope, "second", deliver);
+      beginSend("t-chain-other", "elsewhere", deliver);
+    });
+    // The second waits for the first; another thread's send does not.
+    expect(started).toEqual(["first", "elsewhere"]);
+    await act(async () => settle[0]());
+    expect(started).toEqual(["first", "elsewhere", "second"]);
+  });
+
+  it("goes on with a thread's queue after a delivery that throws", async () => {
+    const scope = "t-chain-throw";
+    const started: string[] = [];
+    await act(async () => {
+      beginSend(scope, "one", async () => {
+        started.push("one");
+        throw new Error("boom");
+      });
+      beginSend(scope, "two", async () => void started.push("two"));
+    });
+    expect(started).toEqual(["one", "two"]);
+  });
+
+  it("keeps a send begun between the render and its effect", () => {
+    const scope = "t-between";
+    // A send the thread already shows is in the store when the hook first renders.
+    let shown!: PendingSend;
+    act(() => {
+      shown = beginSend(scope, "shown", noop);
+    });
+    const seen = seenOf([{ id: 1, clientId: shown.clientId }]);
+    let rows: readonly PendingSend[] = [];
+    let began = false;
+    function Probe() {
+      rows = usePendingSends(scope, seen);
+      // A layout effect runs after the render and before the hook's own effect.
+      useLayoutEffect(() => {
+        if (began) return;
+        began = true;
+        beginSend(scope, "late", noop);
+      });
+      return null;
+    }
+    render(<Probe />);
+    // The stale snapshot (the shown send alone) must not overwrite the late one.
+    expect(rows.map((p) => p.text)).toEqual(["late"]);
   });
 });
