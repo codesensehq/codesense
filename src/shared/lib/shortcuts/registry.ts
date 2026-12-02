@@ -9,6 +9,7 @@ import { isRunningAgent } from "@/features/viewer/lib/hand-agents";
 import {
   flipFocusedAgentTile,
   storyKeyOnFocusedAgentTile,
+  toggleStoryInChat,
 } from "@/features/viewer/lib/agent-tile-keys";
 import { storyDocOf } from "@/shared/lib/story-doc";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -704,12 +705,11 @@ const shortcutActions: readonly ShortcutAction[] = [
       // Before Ready an agent tab counts as one, as it does for ⌘I.
       if (!isRunningAgent(useAgentStateStore.getState(), tab))
         return viewer.openStoryDocForTeam(teamKey, doc);
-      if (useAgentInboxRailStore.getState().bySession[tab]?.shown) {
-        viewer.toggleStorySheet(workspace.id);
-      } else {
-        viewer.toggleStorySheet(workspace.id, true);
-        showAgentChat(tab, "focus");
-      }
+      toggleStoryInChat(
+        workspace.id,
+        useAgentInboxRailStore.getState().bySession[tab]?.shown === true,
+        () => showAgentChat(tab, "focus"),
+      );
     },
   },
   {

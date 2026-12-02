@@ -84,6 +84,11 @@ export function setAgentTileViewOverride(tileKey: string, view: AgentTileView | 
   useAgentTileViewStore.setState({ override: { ...override, [tileKey]: view ?? undefined } });
 }
 
+/** The override on `tileKey` now, or null. */
+export function agentTileViewOverride(tileKey: string): AgentTileView | null {
+  return useAgentTileViewStore.getState().override[tileKey] ?? null;
+}
+
 /** Why the tile's switch takes no choice while an override is set. */
 export const OVERRIDDEN_VIEW_REASON =
   "This tile's view is set for now: you can switch once that ends.";

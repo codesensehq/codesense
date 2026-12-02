@@ -223,6 +223,34 @@ describe("⌘⇧H and ⌘⇧U on a focused agent tile: its home's story", () => 
     expect(sheetOpen()).toBe(true);
   });
 
+  it("under a CLI override ⌘⇧H opens nothing: the tile stays on its CLI and gets the cue", () => {
+    seedHome();
+    setAgentTileViewOverride(DEV, "cli");
+    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
+    expect(sheetOpen()).toBe(false);
+    expect(shown("sid-dev")).toBe(false);
+    expect(flash).toHaveBeenCalledWith("home", "pulse");
+  });
+
+  it("under a chat override the tile shows its chat, so ⌘⇧H opens and closes the sheet there", () => {
+    seedHome();
+    setAgentTileViewOverride(DEV, "chat");
+    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
+    expect(sheetOpen()).toBe(true);
+    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
+    expect(sheetOpen()).toBe(false);
+    expect(flash).not.toHaveBeenCalled();
+  });
+
+  it("a tile whose agent is not running opens the story in the viewer, as a shell tab does", () => {
+    seedHome();
+    useAgentStateStore.setState({ processAgentBySession: {} });
+    expect(storyKeyOnFocusedAgentTile("toggle")).toBe(true);
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
+    expect(sheetOpen()).toBe(false);
+    expect(shown("sid-dev")).toBe(false);
+  });
+
   it("⌘⇧U opens the home's story in the viewer", () => {
     seedHome();
     expect(storyKeyOnFocusedAgentTile("viewer")).toBe(true);
