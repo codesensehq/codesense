@@ -503,10 +503,82 @@ pub(crate) fn session_prompt<R: Runtime>(
     app: &AppHandle<R>,
     reference: &super::machines::RuntimeSessionReference,
 ) -> Result<codesense_pty_core::git_prompt::SessionPrompt, String> {
+    read_session_prompt(app, reference).map(|(prompt, _, _)| prompt)
+}
+
+/// The caption's read: [`session_prompt`], and a local session's checkout followed from the
+/// cwd it reports, so a Git change made elsewhere reaches the caption at once
+/// ([`super::session_git_watch`]). Machine restore and resume read with the plain
+/// [`session_prompt`] and register nothing.
+pub(crate) fn caption_session_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    reference: &super::machines::RuntimeSessionReference,
+) -> Result<codesense_pty_core::git_prompt::SessionPrompt, String> {
+    let (prompt, policy, read) = read_session_prompt(app, reference)?;
+    let outcome = match read {
+        PromptRead::Answered => CaptionRead::Answered(&prompt),
+        PromptRead::Failed => CaptionRead::Failed,
+    };
+    if let CaptionWatch::Follow(cwd) = caption_watch(&policy, outcome) {
+        super::session_git_watch::note_caption_read(app, reference.session(), &cwd);
+    }
+    Ok(prompt)
+}
+
+/// Whether the host answered the prompt read, or its read failed and only the cwd came back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PromptRead {
+    Answered,
+    Failed,
+}
+
+/// A caption read's outcome, as [`caption_watch`] sees it.
+#[derive(Debug, Clone, Copy)]
+enum CaptionRead<'a> {
+    Answered(&'a codesense_pty_core::git_prompt::SessionPrompt),
+    Failed,
+}
+
+/// What a caption read does to its session's checkout watch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum CaptionWatch {
+    /// Follow the checkout `cwd` is in (leaving any other; outside any, leave).
+    Follow(std::path::PathBuf),
+    /// Leave the session where it is.
+    Keep,
+}
+
+/// Only a session on This Mac is followed: a remote Machine's filesystem cannot be watched
+/// from here, whichever arm answered. A failed read, or one with no cwd, changes nothing.
+fn caption_watch(policy: &TerminalBackendPolicy, read: CaptionRead<'_>) -> CaptionWatch {
+    match (policy, read) {
+        (TerminalBackendPolicy::RemoteAdmitted, _) | (_, CaptionRead::Failed) => CaptionWatch::Keep,
+        (
+            TerminalBackendPolicy::LocalInProcess | TerminalBackendPolicy::LocalSidecar,
+            CaptionRead::Answered(prompt),
+        ) => prompt
+            .cwd
+            .clone()
+            .map_or(CaptionWatch::Keep, CaptionWatch::Follow),
+    }
+}
+
+fn read_session_prompt<R: Runtime>(
+    app: &AppHandle<R>,
+    reference: &super::machines::RuntimeSessionReference,
+) -> Result<
+    (
+        codesense_pty_core::git_prompt::SessionPrompt,
+        TerminalBackendPolicy,
+        PromptRead,
+    ),
+    String,
+> {
     use codesense_pty_core::git_prompt;
     let backend = resolve_session_reference(app, reference, true)?;
     backend.revalidate(app)?;
     let session = PtySessionId::new(reference.session());
+    let mut read = PromptRead::Answered;
     let prompt = match (&backend.sidecar, &backend.policy) {
         (Some(client), policy) => match client.session_prompt(&session) {
             Ok(Some(prompt)) => prompt,
@@ -521,6 +593,7 @@ pub(crate) fn session_prompt<R: Runtime>(
             // connection fails the cwd read below too.
             Err(error) => {
                 log::debug!(target: "pty_backend", "session prompt unavailable: {}", String::from(error));
+                read = PromptRead::Failed;
                 let cwd = backend.domain.session_cwd(&session).map_err(String::from)?;
                 git_prompt::SessionPrompt {
                     cwd,
@@ -552,7 +625,7 @@ pub(crate) fn session_prompt<R: Runtime>(
         }
     };
     backend.revalidate(app)?;
-    Ok(prompt)
+    Ok((prompt, backend.policy.clone(), read))
 }
 
 /// Off-reader registration capture. Unknown sidecar presence is not absence.
@@ -6648,5 +6721,74 @@ mod tests {
             mock.join().unwrap().as_slice(),
             [Request::LayoutSnapshot { .. }]
         ));
+    }
+
+    /// Only a session on This Mac follows its checkout: a remote Machine's answer names a
+    /// path on that Machine, even when the same path exists here.
+    #[test]
+    fn only_a_local_caption_read_follows_its_checkout() {
+        use crate::commands::context_git_watch::{ContextGitMoved, GitWatches, MoveCoalescer};
+        use crate::commands::session_git_watch::{Checkout, LayerWatch, SessionCheckouts};
+        use crate::content_engine::{Dispatcher, WatchSetup, Watcher};
+
+        let repo = tempfile::tempdir().unwrap();
+        let ran = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(repo.path())
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        let prompt = codesense_pty_core::git_prompt::SessionPrompt {
+            cwd: Some(repo.path().to_path_buf()),
+            home: None,
+            git: None,
+        };
+        let dispatcher = Arc::new(Dispatcher::new(50, 1_000, 60_000, 500));
+        let watcher = Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&dispatcher)).unwrap();
+        let watches = GitWatches::default();
+        let coalescer = Arc::new(MoveCoalescer::new(
+            std::time::Duration::from_millis(10),
+            std::time::Duration::from_millis(10),
+            Arc::new(|_: ContextGitMoved| {}),
+        ));
+        let mut sessions = SessionCheckouts::default();
+        let mut watched_after = |policy: &TerminalBackendPolicy, read: CaptionRead<'_>| {
+            let mut layer = LayerWatch {
+                watches: &watches,
+                watcher: Some(&watcher),
+                dispatcher: &dispatcher,
+                coalescer: &coalescer,
+            };
+            if let CaptionWatch::Follow(cwd) = caption_watch(policy, read) {
+                let checkout = Checkout::of(&cwd);
+                sessions.track(
+                    &mut layer,
+                    "s",
+                    checkout.as_ref(),
+                    std::time::Instant::now(),
+                );
+            }
+            let mut paths = watcher.watched_paths().unwrap();
+            paths.sort();
+            sessions.release(&mut layer, "s");
+            paths
+        };
+
+        let remote = watched_after(
+            &TerminalBackendPolicy::RemoteAdmitted,
+            CaptionRead::Answered(&prompt),
+        );
+        assert!(remote.is_empty(), "a remote read attached {remote:?}");
+        for policy in [
+            TerminalBackendPolicy::LocalSidecar,
+            TerminalBackendPolicy::LocalInProcess,
+        ] {
+            let local = watched_after(&policy, CaptionRead::Answered(&prompt));
+            assert!(!local.is_empty(), "a local read attached nothing");
+            assert!(watched_after(&policy, CaptionRead::Failed).is_empty());
+            let no_cwd = codesense_pty_core::git_prompt::SessionPrompt::default();
+            assert!(watched_after(&policy, CaptionRead::Answered(&no_cwd)).is_empty());
+        }
+        assert!(watcher.watched_paths().unwrap().is_empty());
     }
 }

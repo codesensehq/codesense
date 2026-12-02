@@ -94,12 +94,14 @@ fn probe(root: &Path) -> Probe {
     let dispatcher = Arc::new(Dispatcher::new(50, 1_000, 60_000, 500));
     let (tx, rx) = mpsc::channel();
     let dirs = GitDirs::resolve(root).expect("a git repo");
-    register_git_handlers(
-        &dispatcher,
-        &root.to_string_lossy(),
-        &dirs,
-        &coalescer_into(tx),
-    );
+    let subscriber = context_subscriber(&root.to_string_lossy(), &dirs, &coalescer_into(tx));
+    let subscribers: Subscribers = Arc::new(Mutex::new(BTreeMap::from([(
+        GitWatchId(1),
+        Arc::new(subscriber),
+    )])));
+    for dir in dirs.handler_dirs() {
+        register_fan_out(&dispatcher, &dir, &subscribers);
+    }
     Probe {
         dispatcher,
         rx,
@@ -419,6 +421,7 @@ fn the_live_watch_reports_a_git_write() {
     let (tx, rx) = mpsc::channel();
     let dirs = GitDirs::resolve(root).unwrap();
     attach_git_watch(
+        &GitWatches::default(),
         &watcher,
         &dispatcher,
         &root.to_string_lossy(),
@@ -504,5 +507,99 @@ fn a_lone_change_is_emitted_one_quiet_window_later() {
     assert!(
         latency >= QUIET && latency < QUIET + Duration::from_millis(200),
         "{latency:?}"
+    );
+}
+
+fn live_watcher(dispatcher: &Arc<Dispatcher>) -> ContentWatcher {
+    ContentWatcher::new(WatchSetup { dirs: vec![] }, Arc::clone(dispatcher)).unwrap()
+}
+
+fn sorted_watched(watcher: &ContentWatcher) -> Vec<PathBuf> {
+    let mut paths = watcher.watched_paths().unwrap();
+    paths.sort();
+    paths
+}
+
+fn recording_subscriber(tx: mpsc::Sender<PathBuf>) -> GitSubscriber {
+    let tx = Mutex::new(tx);
+    GitSubscriber {
+        on_path: Arc::new(move |path: &Path| {
+            let _ = tx.lock().unwrap().send(path.to_path_buf());
+        }),
+        on_rescan: Arc::new(|| {}),
+    }
+}
+
+/// Two subscribers on one git dir share its handler and its watches: a change reaches both,
+/// and the first to leave keeps the other's handler and every watch it needs.
+#[test]
+fn subscribers_on_one_git_dir_share_its_handler_and_watches() {
+    let tmp = repo();
+    let root = tmp.path();
+    let dispatcher = Arc::new(Dispatcher::new(50, 1_000, 60_000, 500));
+    let watcher = live_watcher(&dispatcher);
+    let watches = GitWatches::default();
+    let dirs = GitDirs::resolve(root).unwrap();
+    let (context_tx, context_rx) = mpsc::channel();
+    let (session_tx, session_rx) = mpsc::channel();
+    let context = attach_git_watch(
+        &watches,
+        &watcher,
+        &dispatcher,
+        &root.to_string_lossy(),
+        &dirs,
+        &coalescer_into(context_tx),
+    );
+    let watched = sorted_watched(&watcher);
+    let session = watches.attach(
+        &watcher,
+        &dispatcher,
+        &dirs,
+        recording_subscriber(session_tx),
+    );
+    assert_eq!(
+        sorted_watched(&watcher),
+        watched,
+        "the second subscriber adds no watch"
+    );
+
+    let index = dirs.git_dir.join("index");
+    dispatcher.dispatch(&index);
+    assert_eq!(
+        session_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
+        index
+    );
+    let (_, moved) = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(moved.kinds, vec![GitMoveKind::Index]);
+
+    watches.detach(Some(&watcher), &dispatcher, session);
+    assert_eq!(sorted_watched(&watcher), watched, "the context watch stays");
+    let head = dirs.git_dir.join("HEAD");
+    dispatcher.dispatch(&head);
+    let (_, moved) = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
+    assert_eq!(moved.kinds, vec![GitMoveKind::Head]);
+    assert!(session_rx.try_recv().is_err());
+
+    watches.detach(Some(&watcher), &dispatcher, context);
+    assert!(sorted_watched(&watcher).is_empty());
+    // A second detach of the same subscription changes nothing.
+    watches.detach(Some(&watcher), &dispatcher, context);
+    assert!(watches.inner.lock().unwrap().watches.is_empty());
+}
+
+/// Only git's state dirs are watched: never `objects/`, `logs/` or the work tree.
+#[test]
+fn a_git_watch_watches_only_the_state_dirs() {
+    let tmp = repo();
+    let root = std::fs::canonicalize(tmp.path()).unwrap();
+    let dispatcher = Arc::new(Dispatcher::new(50, 1_000, 60_000, 500));
+    let watcher = live_watcher(&dispatcher);
+    let dirs = GitDirs::resolve(&root).unwrap();
+    let (tx, _rx) = mpsc::channel();
+    GitWatches::default().attach(&watcher, &dispatcher, &dirs, recording_subscriber(tx));
+    let git = root.join(".git");
+    assert_eq!(
+        sorted_watched(&watcher),
+        vec![git.clone(), git.join("refs")]
     );
 }
