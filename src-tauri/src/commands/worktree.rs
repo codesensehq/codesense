@@ -6384,6 +6384,73 @@ detached
         assert!(wts[2..].iter().all(|wt| statuses_in(wt) == 1));
     }
 
+    /// A context worktree registered on `branch` at `root`.
+    fn context_record(
+        root: &Path,
+        branch: &str,
+    ) -> crate::install::worktree_index::ContextWorktreeRecord {
+        crate::install::worktree_index::ContextWorktreeRecord {
+            owner: None,
+            schema_version: crate::install::worktree_index::SCHEMA_VERSION,
+            kind: "context".into(),
+            id: format!("cw_{}", root.file_name().unwrap().to_string_lossy()),
+            org: "acme".into(),
+            team: "team".into(),
+            name: "Context".into(),
+            branch: branch.into(),
+            base_sha: "abc".into(),
+            launch_cwd: root.to_path_buf(),
+            root: root.to_path_buf(),
+            created_at: 1,
+            last_used_at: 2,
+            extras: Default::default(),
+            work_item: None,
+        }
+    }
+
+    /// A context row names the branch checked out in its worktree, not the one registered when
+    /// it was made; a detached worktree keeps the registered one. A switch in one worktree reads
+    /// only that worktree again.
+    #[test]
+    fn a_context_row_names_the_branch_checked_out_in_it() {
+        use super::super::worktree_probe::Session;
+        let tmp = TempDir::new().unwrap();
+        let repo = tmp.path().join("repo");
+        fs::create_dir(&repo).unwrap();
+        init_repo_with_commit(&repo);
+        let switched = add_worktree(&repo, "ctx/a", &tmp.path().join("ctx/a"));
+        let still = add_worktree(&repo, "ctx/b", &tmp.path().join("ctx/b"));
+        let list = || {
+            let facts = warm_listing_git_facts(vec![
+                (switched.clone(), Session::Idle),
+                (still.clone(), Session::Idle),
+            ]);
+            [&switched, &still]
+                .map(|wt| context_row(context_record(wt, "ctx/registered"), Vec::new(), &facts))
+                .map(|row| row.branch)
+        };
+        assert_eq!(list(), [Some("ctx/a".into()), Some("ctx/b".into())]);
+
+        let (switched_reads, still_reads) = (statuses_in(&switched), statuses_in(&still));
+        run_git(&["switch", "-c", "ctx/a-switched"], &switched).unwrap();
+        assert_eq!(
+            list(),
+            [Some("ctx/a-switched".into()), Some("ctx/b".into())]
+        );
+        assert_eq!(statuses_in(&switched), switched_reads + 1);
+        assert_eq!(
+            statuses_in(&still),
+            still_reads,
+            "an unchanged worktree was read again"
+        );
+
+        run_git(&["switch", "--detach"], &switched).unwrap();
+        assert_eq!(
+            list(),
+            [Some("ctx/registered".into()), Some("ctx/b".into())]
+        );
+    }
+
     /// AC 5: unknown liveness is idle for the age; the first known listing reads once more what
     /// was read under it, and then only the live worktrees age.
     #[test]
