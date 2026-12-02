@@ -170,7 +170,8 @@ export function WorkspaceChatCompose({
           value={text}
           placeholder={placeholder}
           aria-label="Compose message"
-          disabled={sending}
+          // Not `disabled`: a disabled box drops focus, and the person writes on.
+          readOnly={sending}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
         />

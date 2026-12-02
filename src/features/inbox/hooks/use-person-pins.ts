@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { agentPins, type AgentPin, type InboxTeam } from "@/tauri/commands";
 
@@ -143,7 +143,7 @@ type Open = PinChooserState<AgentPin> & {
  * message, and one choice replaces that pin in its place, with one Undo for both. Undo lasts
  * until the next pin, unpin or Esc; nothing here runs on a timer.
  */
-export function usePersonPins({
+function useRawPersonPins({
   team,
   agentId,
   storyId,
@@ -171,7 +171,7 @@ export function usePersonPins({
   onShowPins: () => void;
   /** The chat shows. Hidden behind its CLI, keys typed there are not the person's next move here. */
   visible?: boolean;
-}): PersonPins | null {
+}): { value: PersonPins; key: string } | null {
   const [note, setNote] = useState<PinNote | null>(null);
   const [live, setLive] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
@@ -352,7 +352,7 @@ export function usePersonPins({
     setNote(null);
     setOpen({ ...pinChooserOpen(pins), mid: msgKey(m), message: m });
   };
-  return {
+  const value: PersonPins = {
     stateOf(m) {
       const pin = pinOf(m);
       const atCap = !pin && full;
@@ -449,6 +449,60 @@ export function usePersonPins({
       setFocusPin(null);
     },
   };
+  // Everything a row reads of `value`: when none of it changed, neither did what the rows draw.
+  const key = JSON.stringify([
+    team,
+    pins,
+    pins.map((pin) => whoPinned(pin.pinnedBy, labelOf)),
+    busy,
+    open?.mid ?? null,
+    note,
+    live,
+    fresh,
+    chooser,
+    focusPin,
+  ]);
+  return { value, key };
+}
+
+/**
+ * [`useRawPersonPins`], as one object that stays the same while what its rows read stays the
+ * same. The raw object is made again on every render; the chat's message rows are memoized on it,
+ * so with it they would all render again for each send, read and reply. The actions go to the
+ * latest render's, whichever render the row was drawn in.
+ */
+export function usePersonPins(args: Parameters<typeof useRawPersonPins>[0]): PersonPins | null {
+  const raw = useRawPersonPins(args);
+  const latest = useRef(raw?.value ?? null);
+  useLayoutEffect(() => {
+    latest.current = raw?.value ?? null;
+  });
+  const key = raw?.key;
+  return useMemo(() => {
+    const now = raw?.value;
+    if (!now) return null;
+    const act =
+      <A extends unknown[]>(run: (pins: PersonPins) => (...a: A) => void) =>
+      (...a: A) => {
+        if (latest.current) run(latest.current)(...a);
+      };
+    const out: PersonPins = {
+      ...now,
+      toggle: act((p) => p.toggle),
+      undo: act((p) => p.undo),
+      retry: act((p) => p.retry),
+      dismiss: act((p) => p.dismiss),
+      showPins: act((p) => p.showPins),
+      chooserMove: act((p) => p.chooserMove),
+      choose: act((p) => p.choose),
+      pinInRoom: act((p) => p.pinInRoom),
+      closeChooser: act((p) => p.closeChooser),
+      focusDone: act((p) => p.focusDone),
+    };
+    return out;
+    // The raw object is left out: `key` says when what it holds changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
 }
 
 /** A message is in the thread's store when it was read from the thread's team. */

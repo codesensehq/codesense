@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { Ico } from "./ico";
 import { InboxRole } from "./inbox-role";
 import {
@@ -146,17 +146,32 @@ export function StaleNotice({
 
 export { Ico };
 
-/** A square initials avatar with a state dot; `#` for a role queue, the viewer's mark for the human. */
+/**
+ * The directory as it is now, for the one part of a message row that shows an agent's state, its
+ * dot. The rows read a view kept while what they draw is unchanged, and the state is not part of
+ * that, so the dot reads it from here: a state change redraws the dots, not the rows.
+ */
+export const LiveDirectory = createContext<Directory | null>(null);
+
+function StateDot({ k, dir }: { k: string; dir: Directory }) {
+  const live = useContext(LiveDirectory);
+  return <span className={`ibx-dot st ${dotClass(participant(live ?? dir, k).state)}`} />;
+}
+
+/** A square initials avatar with a state dot; `#` for a role queue, the viewer's mark for the human.
+ *  `liveDot`: the dot reads the state from [`LiveDirectory`] and not from `dir`. */
 export function Avatar({
   k,
   dir,
   sm,
   team,
+  liveDot = false,
 }: {
   k: string;
   dir: Directory;
   sm?: boolean;
   team?: ConversationMessage["team"] | null;
+  liveDot?: boolean;
 }) {
   const size = sm ? " sm" : "";
   if (isRoleKey(k)) {
@@ -177,7 +192,11 @@ export function Avatar({
   return (
     <span className={`ibx-av${size}`} style={{ background: p.color }} aria-hidden>
       {initials(p.name)}
-      <span className={`ibx-dot st ${dotClass(p.state)}`} />
+      {liveDot ? (
+        <StateDot k={k} dir={dir} />
+      ) : (
+        <span className={`ibx-dot st ${dotClass(p.state)}`} />
+      )}
     </span>
   );
 }

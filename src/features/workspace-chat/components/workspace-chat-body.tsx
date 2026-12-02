@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { Fragment, useLayoutEffect, useMemo, useRef } from "react";
+import { Fragment, useLayoutEffect, useMemo, useRef, useState } from "react";
 
+import type { PendingSend } from "@/shared/lib/pending-sends";
 import type { WorkspaceChatMessage } from "@/tauri/commands";
 
 import type { ChatDensity } from "../lib/chat-density";
@@ -31,24 +32,75 @@ export interface WorkspaceChatBodyProps {
   /** Something else takes the log's place (a pin opened on a short pane). The log stays
    *  mounted, and when it shows again it is back at its newest message if it was following. */
   hidden?: boolean;
+  /** The person's sends the log does not show yet, drawn after its messages, muted; a failed
+   *  one says so, with Retry. They are the person's own, so they take `humanSentinel`. */
+  pending?: readonly PendingSend[];
+  /** The name a pending send shows under. */
+  pendingName?: string;
+  onRetry?: (clientId: string) => void;
+  onDismiss?: (clientId: string) => void;
 }
 
-/** Group runs of consecutive messages by the same `from` so the renderer
- *  can collapse the header on follow-ups. System rows always break a run. */
-export function annotateMessages(
-  messages: readonly WorkspaceChatMessage[],
-): Array<WorkspaceChatMessage & { isLead: boolean }> {
-  const out: Array<WorkspaceChatMessage & { isLead: boolean }> = [];
+const NO_PENDING: readonly PendingSend[] = [];
+
+/** Whether each message starts a run: a new sender, or after a system row. */
+function leadFlags(messages: readonly WorkspaceChatMessage[]): boolean[] {
   let lastFrom: string | null = null;
   let lastKind: WorkspaceChatMessage["kind"] | null = null;
-  for (const msg of messages) {
+  return messages.map((msg) => {
     const isSystem = msg.kind === "system";
-    const sameSender = !isSystem && msg.from === lastFrom && lastKind === "chat";
-    out.push({ ...msg, isLead: !sameSender });
+    const lead = isSystem || msg.from !== lastFrom || lastKind !== "chat";
     lastFrom = isSystem ? null : msg.from;
     lastKind = msg.kind;
-  }
-  return out;
+    return lead;
+  });
+}
+
+/** A row's key: the id a send named it by when it has one, so a pending row and the stored
+ *  message it becomes are one row. */
+const rowKey = (msg: { clientId?: string | null; messageId: number }) =>
+  msg.clientId ? `c:${msg.clientId}` : `m:${msg.messageId}`;
+
+/** What a pending send draws: a chat message of the person's own, not stored yet. */
+function pendingMessage(
+  p: PendingSend,
+  workspaceId: string,
+  from: string,
+  fromName: string,
+): WorkspaceChatMessage {
+  return {
+    messageId: 0,
+    clientId: p.clientId,
+    from,
+    fromName,
+    createdAtMs: p.createdAtMs,
+    text: p.text,
+    workspaceId,
+    kind: "chat",
+  };
+}
+
+/** `identify`, with each sender's identity kept while it stays the same, so a row that did not
+ *  change gets the same `identity` object and does not render again. */
+function useStableIdentify(identify: WorkspaceChatBodyProps["identify"]) {
+  const [kept] = useState(() => new Map<string, ChatIdentity>());
+  return (from: string, fromName: string): ChatIdentity | undefined => {
+    const next = identify?.(from, fromName);
+    if (!next) return undefined;
+    const key = `${from}\u0000${fromName}`;
+    const prev = kept.get(key);
+    if (
+      prev &&
+      prev.name === next.name &&
+      prev.color === next.color &&
+      prev.initials === next.initials &&
+      prev.tag === next.tag &&
+      prev.machine === next.machine
+    )
+      return prev;
+    kept.set(key, next);
+    return next;
+  };
 }
 
 /**
@@ -72,8 +124,30 @@ export function WorkspaceChatBody({
   unreadLabel,
   identify,
   hidden = false,
+  pending = NO_PENDING,
+  pendingName = "you",
+  onRetry,
+  onDismiss,
 }: WorkspaceChatBodyProps): React.JSX.Element {
-  const annotated = useMemo(() => annotateMessages(messages ?? []), [messages]);
+  const identityOf = useStableIdentify(identify);
+  // The rows drawn: the log's messages, then the sends it does not show yet.
+  const shown = useMemo(() => {
+    const room = messages?.at(-1)?.workspaceId ?? "";
+    return [
+      ...(messages ?? []),
+      ...pending.map((p) => pendingMessage(p, room, humanSentinel, pendingName)),
+    ];
+  }, [messages, pending, humanSentinel, pendingName]);
+  const leads = useMemo(() => leadFlags(shown), [shown]);
+  const pendingById = useMemo(() => new Map(pending.map((p) => [p.clientId, p])), [pending]);
+  // The first stored message past `unreadAfter` that is not the excluded sender's.
+  const firstUnreadId = useMemo(() => {
+    if (unreadAfter === undefined) return null;
+    const first = (messages ?? []).find(
+      (m) => m.kind === "chat" && m.from !== unreadExclude && m.messageId > unreadAfter,
+    );
+    return first?.messageId ?? null;
+  }, [messages, unreadAfter, unreadExclude]);
   const bodyRef = useRef<HTMLDivElement>(null);
   // Was the FIRST paint for this message set still pending? The near-bottom
   // threshold below is right for incremental appends but wrong for the first
@@ -98,7 +172,7 @@ export function WorkspaceChatBody({
     if (distanceFromBottom < 120) {
       el.scrollTop = el.scrollHeight;
     }
-  }, [annotated, messages]);
+  }, [shown, messages]);
 
   // Hidden, the log can lose its place: shown again, it goes back to the tail if its reader was
   // following, and does not send one who had scrolled up there. Where the reader is comes from
@@ -135,7 +209,7 @@ export function WorkspaceChatBody({
     );
   }
 
-  if ((!messages || messages.length === 0) && !emptyState) {
+  if ((!messages || messages.length === 0) && pending.length === 0 && !emptyState) {
     return (
       <div className="wc-status" data-testid="workspace-chat-empty-conv" role="status">
         <strong>No messages yet</strong>
@@ -160,7 +234,7 @@ export function WorkspaceChatBody({
         following.current = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
       }}
     >
-      {annotated.map((msg) => {
+      {shown.map((msg, i) => {
         if (msg.kind === "system") {
           return (
             <WorkspaceChatSystemRow
@@ -171,39 +245,32 @@ export function WorkspaceChatBody({
             />
           );
         }
+        const send =
+          msg.messageId === 0 && msg.clientId ? pendingById.get(msg.clientId) : undefined;
         const isHuman = msg.from === humanSentinel;
-        const role = colourForHandle(msg.from);
-        const identity = identify?.(msg.from, msg.fromName);
-        const firstUnread =
-          unreadAfter !== undefined &&
-          msg.from !== unreadExclude &&
-          msg.messageId > unreadAfter &&
-          !annotated.some(
-            (m) =>
-              m.kind === "chat" &&
-              m.from !== unreadExclude &&
-              m.messageId > unreadAfter &&
-              m.messageId < msg.messageId,
-          );
+        const firstUnread = !send && firstUnreadId === msg.messageId;
         return (
-          <Fragment key={msg.messageId}>
+          <Fragment key={rowKey(msg)}>
             {firstUnread && unreadLabel && (
               <div className="ibx-new" role="separator">
                 {unreadLabel}
               </div>
             )}
             <WorkspaceChatMessageRow
-              identity={identity}
+              identity={identityOf(msg.from, msg.fromName)}
               message={msg}
-              isLead={msg.isLead || firstUnread}
+              isLead={leads[i] || firstUnread}
               isHuman={isHuman}
               avatarGlyph={initialForHandle(msg.from, msg.fromName)}
-              roleColour={role}
+              roleColour={colourForHandle(msg.from)}
+              send={send}
+              onRetry={onRetry}
+              onDismiss={onDismiss}
             />
           </Fragment>
         );
       })}
-      {!annotated.some((m) => m.kind === "chat") && emptyState}
+      {!shown.some((m) => m.kind === "chat") && emptyState}
     </div>
   );
 }

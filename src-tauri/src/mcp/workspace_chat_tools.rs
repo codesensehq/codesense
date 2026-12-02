@@ -267,6 +267,7 @@ pub(crate) async fn send_core(
         remote,
     } = poster;
     let post = ChatPost {
+        client_id: None,
         workspace,
         from_name,
         text: params.text,
