@@ -868,13 +868,13 @@ declare namespace CodesenseSdk {
     onRemove?(): void;
     /** Each saved description. */
     onChange?(alt: string): void;
-    /** An edit of the description ended (Enter, Esc or leaving the field): the page moves to the message. It never sends. */
+    /** An edit of the description ended with Enter (saved) or Esc (cancelled): the page moves to the message. Leaving the field saves and leaves focus where it went, without `onDone`. It never sends. */
     onDone?(): void;
     styles?: boolean;
   }
   interface GifStageHandle {
     readonly root: HTMLElement;
-    /** The description agents read as alt text, trimmed; never empty (an emptied edit falls back to the pick's, then `GIF`). */
+    /** The description agents read as alt text, trimmed; never empty (an emptied edit falls back to the pick's `title`, then its `alt`, then `GIF`). The field takes 340 characters, inside a chat message's 1 KiB alt. */
     alt(): string;
     /** Edit the description, as ⋯ › Edit description does: a field with the text selected. */
     edit(): void;
@@ -902,13 +902,14 @@ declare namespace CodesenseSdk {
     /** What Enter does, for the foot: with `null` the general word, with a glyph that emoji's (`pressed` sets its cell's aria-pressed, `note` the preview's second line). Default: `inserts`. */
     hint?(glyph: string | null): { key?: string; note?: string; pressed?: boolean } | null | undefined;
     /** The control that opens the picker, or a read of it: a press on it is not a press outside. */
-    anchor?: HTMLElement | null | (() => HTMLElement | null | undefined);
-    /** Hears each close: `pick`, `escape`, `outside`, `close`, or the reason the page passed to `close()`. */
+    anchor?: Element | null | (() => Element | null | undefined);
+    /** Hears each close: `pick`, `escape`, `outside`, `close` (× or `close()`), or the reason the page passed to `close()`. */
     onClose?(reason: string): void;
     /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
     styles?: boolean;
   }
   interface EmojiPickerHandle {
+    /** The dialog. A page that shows it as a sheet over its chat makes it a size container named `cs-emoji-sheet` (`container: cs-emoji-sheet / size`): × shows, the preview footer goes, and a sheet under 140px keeps the search and one scrolling row. */
     readonly root: HTMLElement;
     open(): void;
     close(reason?: string): void;
@@ -916,9 +917,9 @@ declare namespace CodesenseSdk {
     isOpen(): boolean;
     /** The grid's column count. */
     cols(): number;
-    /** Set the column count the page's room allows; an open grid keeps its focus and place. */
+    /** Set the column count the page's room allows, 1 to 16 (a value that isn't a number is ignored); an open grid keeps its focus and place. */
     setColumns(cols: number): void;
-    /** Draw the tone and pressed states again after the page's state changed. */
+    /** Draw the skin-tone button and the cells' pressed states again after the page's state changed. */
     refresh(): void;
     destroy(): void;
   }
