@@ -27,6 +27,7 @@ use super::agent_inbox::{
 };
 use super::await_blocking;
 use super::dashboard_launch::LaunchTeam;
+use crate::live_hub::inbox::INBOX_WINDOW;
 use crate::live_hub::inbox_events::{InboxChange, InboxEvent};
 use crate::mcp::session_list::SessionListRow;
 use crate::weft::agent_updates::AgentUpdate;
@@ -200,16 +201,16 @@ pub(crate) async fn inbox(
     query: &InboxQuery,
     sessions: &[SessionListRow],
 ) -> Result<InboxView, String> {
-    inbox_matching(host, team, query, sessions, &|_| true).await
+    inbox_matching(host, team, query, sessions, None).await
 }
 
-/// [`inbox`] keeping only the rows `keep` admits, before `limit` and `has_more`.
+/// [`inbox`] keeping only the rows `keep` admits, if given, before `limit` and `has_more`.
 pub(crate) async fn inbox_matching(
     host: &dyn InboxHost,
     team: &LaunchTeam,
     query: &InboxQuery,
     sessions: &[SessionListRow],
-    keep: &(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync),
+    keep: Option<&(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync)>,
 ) -> Result<InboxView, String> {
     let trimmed = |v: &Option<String>| {
         v.as_deref()
@@ -261,19 +262,43 @@ pub(crate) async fn inbox_matching(
             InboxScope::ToHuman
         },
     );
-    let mut view = match addresses.split_first() {
-        Some((first, rest)) => {
-            list_messages_unbounded(host, team, scope, Some(first), rest).await?
-        }
-        None => list_messages_unbounded(host, team, scope, None, &[]).await?,
-    };
+    let limit = usize::min(
+        Option::map_or(Option::filter(query.limit, |l| *l > 0), INBOX_WINDOW, |l| {
+            l as usize
+        }),
+        INBOX_WINDOW,
+    );
     // A filter that names nothing (a bare `role:`, or only `human`) matches nothing, rather than
     // falling through to every message in scope.
-    if query.has_filter() && addresses.is_empty() {
+    let names_nothing = query.has_filter() && addresses.is_empty();
+    // A read of the scope alone keeps the newest rows of the scope: the projection's window
+    // answers it, with `matched` from the whole history's count.
+    let scope_only = !query.has_filter()
+        && keep.is_none()
+        && query.kind.is_none()
+        && story.is_none()
+        && query.conversation.is_none()
+        && query.before.is_none();
+    let newest = if names_nothing {
+        Some(0)
+    } else if scope_only {
+        Some(limit)
+    } else {
+        None
+    };
+    let mut view = match addresses.split_first() {
+        Some((first, rest)) => {
+            list_messages_unbounded(host, team, scope, Some(first), rest, newest).await?
+        }
+        None => list_messages_unbounded(host, team, scope, None, &[], newest).await?,
+    };
+    if names_nothing {
         view.messages.clear();
     }
     view.thread_sessions = thread_sessions;
-    view.messages.retain(|m| keep(m));
+    if let Some(keep) = keep {
+        view.messages.retain(|m| keep(m));
+    }
     if let Some(kind) = query.kind {
         view.messages.retain(|m| m.kind == kind);
     }
@@ -286,9 +311,13 @@ pub(crate) async fn inbox_matching(
     if let Some(before) = query.before {
         view.messages.retain(|m| m.message_id < before);
     }
-    let limit = query.limit.filter(|l| *l > 0).unwrap_or(500).min(500) as usize;
-    view.matched = view.messages.len();
-    view.has_more = view.messages.len() > limit;
+    // A view comes back truncated only when its window answered a read of the scope alone.
+    view.matched = if scope_only && view.truncated {
+        view.in_scope(scope)
+    } else {
+        view.messages.len()
+    };
+    view.has_more = view.matched > limit;
     view.messages.truncate(limit);
     Ok(view)
 }
@@ -1048,45 +1077,118 @@ pub(crate) struct ConversationSummary {
     pub last_preview: String,
 }
 
-pub(crate) fn conversation_key(
-    message: &InboxMessage,
-    messages: &std::collections::BTreeMap<i64, InboxMessage>,
+/// What [`conversation_key`] and [`conversation_summaries`] read of a message: a whole
+/// [`InboxMessage`], or the live hub's index record of one, so both answer over a team's
+/// whole history without its text.
+pub(crate) trait Conversed {
+    fn conversation_parts(&self) -> ConversationParts<'_>;
+    /// The summaries' preview of it: at most 120 chars.
+    fn preview(&self) -> String;
+}
+
+/// The fields of a message a conversation is keyed and summarized by.
+pub(crate) struct ConversationParts<'a> {
+    pub id: i64,
+    pub in_reply_to: Option<i64>,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub role: Option<&'a str>,
+    pub created_at_ms: i64,
+    pub read_at_ms: Option<i64>,
+    pub withdrawn_at_ms: Option<i64>,
+    pub archived_at_ms: Option<i64>,
+}
+
+impl Conversed for InboxMessage {
+    fn conversation_parts(&self) -> ConversationParts<'_> {
+        ConversationParts {
+            id: self.id,
+            in_reply_to: self.in_reply_to,
+            from: &self.from,
+            to: &self.to,
+            role: self.role.as_deref(),
+            created_at_ms: self.created_at_ms,
+            read_at_ms: self.read_at_ms,
+            withdrawn_at_ms: self.withdrawn_at_ms,
+            archived_at_ms: self.archived_at_ms,
+        }
+    }
+    fn preview(&self) -> String {
+        let media_preview = self
+            .attachments
+            .first()
+            .filter(|_| self.text.trim().is_empty())
+            .map(|a| {
+                let kind = if matches!(a.mime.as_deref(), Some("image/png" | "image/jpeg")) {
+                    "Image"
+                } else {
+                    "GIF"
+                };
+                format!("{kind} · {}", a.alt)
+            });
+        self.summary
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(
+                if self.content_type == Some(MessageContentType::Html)
+                    && !self.text.trim().is_empty()
+                {
+                    "HTML message"
+                } else {
+                    media_preview.as_deref().unwrap_or(&self.text)
+                },
+            )
+            .chars()
+            .take(120)
+            .collect()
+    }
+}
+
+/// Whether [`conversation_summaries`] counts a message: not archived, and to or from the human.
+pub(crate) fn summarized(m: &ConversationParts<'_>) -> bool {
+    m.archived_at_ms.is_none() && (m.to == HUMAN || m.from == HUMAN)
+}
+
+pub(crate) fn conversation_key<M: Conversed>(
+    message: &M,
+    messages: &std::collections::BTreeMap<i64, M>,
 ) -> String {
-    let mut root = message;
+    let mut root = Conversed::conversation_parts(message);
     let mut path = Vec::new();
     loop {
         if let Some(start) = path.iter().position(|id| *id == root.id) {
             // All entries into a cycle choose the same representative.
-            root = &messages[path[start..].iter().min().unwrap()];
+            root = Conversed::conversation_parts(&messages[path[start..].iter().min().unwrap()]);
             break;
         }
         path.push(root.id);
         let Some(parent) = root.in_reply_to.and_then(|id| messages.get(&id)) else {
             break;
         };
-        root = parent;
+        root = Conversed::conversation_parts(parent);
     }
     if root.from != HUMAN {
-        root.from.clone()
-    } else if let Some(role) = &root.role {
+        String::from(root.from)
+    } else if let Some(role) = root.role {
         format!("#{role}")
     } else if let Some(role) = root.to.strip_prefix("role:") {
         format!("#{role}")
     } else {
-        root.to.clone()
+        String::from(root.to)
     }
 }
 
-pub(crate) fn conversation_summaries(
+pub(crate) fn conversation_summaries<M: Conversed>(
     team: &LaunchTeam,
-    messages: &std::collections::BTreeMap<i64, InboxMessage>,
+    messages: &std::collections::BTreeMap<i64, M>,
 ) -> Vec<ConversationSummary> {
     let mut summaries = std::collections::BTreeMap::<String, ConversationSummary>::new();
-    for m in messages
+    for message in messages
         .values()
-        .filter(|m| m.archived_at_ms.is_none() && (m.to == HUMAN || m.from == HUMAN))
+        .filter(|m| summarized(&Conversed::conversation_parts(*m)))
     {
-        let key = conversation_key(m, messages);
+        let m = Conversed::conversation_parts(message);
+        let key = conversation_key(message, messages);
         let summary = summaries
             .entry(key.clone())
             .or_insert_with(|| ConversationSummary {
@@ -1106,33 +1208,7 @@ pub(crate) fn conversation_summaries(
         if (m.created_at_ms, m.id) >= (summary.last_at, summary.last_message_id) {
             summary.last_at = m.created_at_ms;
             summary.last_message_id = m.id;
-            let media_preview = m
-                .attachments
-                .first()
-                .filter(|_| m.text.trim().is_empty())
-                .map(|a| {
-                    let kind = if matches!(a.mime.as_deref(), Some("image/png" | "image/jpeg")) {
-                        "Image"
-                    } else {
-                        "GIF"
-                    };
-                    format!("{kind} · {}", a.alt)
-                });
-            summary.last_preview = m
-                .summary
-                .as_deref()
-                .filter(|s| !s.trim().is_empty())
-                .unwrap_or(
-                    if m.content_type == Some(MessageContentType::Html) && !m.text.trim().is_empty()
-                    {
-                        "HTML message"
-                    } else {
-                        media_preview.as_deref().unwrap_or(&m.text)
-                    },
-                )
-                .chars()
-                .take(120)
-                .collect();
+            summary.last_preview = Conversed::preview(message);
         }
     }
     summaries.into_values().collect()
@@ -1572,6 +1648,11 @@ pub(crate) async fn inbox_rollup_for(
         } else {
             None
         };
+        // A window short of the newest messages (one of them was deleted) reads the store,
+        // as a host with no projection does.
+        let projected = Option::filter(projected, |view| {
+            InboxView::holds_newest(view, InboxScope::All, INBOX_WINDOW)
+        });
         let cached = projected.is_some();
         let (rows, mut roles, holders, reactions) = if path.exists() {
             let read = with_store("list_inbox_rollup", path, move |store| {
@@ -1627,11 +1708,11 @@ pub(crate) async fn inbox_rollup_for(
         );
         if let Some(view) = projected {
             // The full cached rows retain keys even when their roots are outside the payload.
-            for row in view.messages.into_iter().take(500) {
+            for row in view.messages.into_iter().take(INBOX_WINDOW) {
                 messages.push(conversation_message_from_row(host, &sessions, &team, row));
             }
         } else {
-            messages.extend(rows.into_iter().take(500).map(|m| {
+            messages.extend(rows.into_iter().take(INBOX_WINDOW).map(|m| {
                 let key = conversation_key(&m, &all);
                 let mut row = attach_reactions(
                     conversation_message(host, &sessions, &holders, &team, m),
@@ -1733,14 +1814,14 @@ pub(crate) async fn app_inbox(
     team: &LaunchTeam,
     query: &InboxQuery,
 ) -> Result<InboxView, String> {
-    app_inbox_matching(app, team, query, &|_| true).await
+    app_inbox_matching(app, team, query, None).await
 }
 
 pub(crate) async fn app_inbox_matching(
     app: &tauri::AppHandle,
     team: &LaunchTeam,
     query: &InboxQuery,
-    keep: &(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync),
+    keep: Option<&(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync)>,
 ) -> Result<InboxView, String> {
     let host = AppInboxHost { app: app.clone() };
     let listed = if query

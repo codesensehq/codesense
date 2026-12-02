@@ -32,6 +32,8 @@ struct FakeHost {
     projected: Mutex<Option<InboxView>>,
     /// How many times a read asked for the projected inbox view.
     projected_reads: std::sync::atomic::AtomicU32,
+    /// How many times a read resolved a team's store: a read of its rows goes through it.
+    store_reads: std::sync::atomic::AtomicU32,
     /// When set, the count the host's projection answers for `needs_you_count`.
     needs_you: Mutex<Option<u32>>,
     role_dirs: Mutex<std::collections::HashMap<String, PathBuf>>,
@@ -49,6 +51,7 @@ impl FakeHost {
             dir: tempfile::tempdir().unwrap(),
             projected: Mutex::default(),
             projected_reads: Default::default(),
+            store_reads: Default::default(),
             needs_you: Mutex::default(),
             role_dirs: Mutex::default(),
             threads: Mutex::default(),
@@ -113,6 +116,8 @@ impl InboxHost for FakeHost {
     }
 
     async fn team_store(&self, team: &LaunchTeam) -> Result<PathBuf, String> {
+        self.store_reads
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if team.org != ORG {
             return Err(format!("unknown team {}:{}", team.org, team.team));
         }
@@ -2258,7 +2263,11 @@ async fn full_history_summary_and_pages_cover_older_unread_mail() {
         batch,
         &[],
     );
-    *host.projected.lock().unwrap() = Some(projection.view_parts(&team("default")).build());
+    // 600 messages to the human: the production window holds the newest 500 of them.
+    let windowed = projection.view_parts(&team("default")).build();
+    assert!(windowed.truncated);
+    assert_eq!(windowed.messages.len(), 500);
+    *host.projected.lock().unwrap() = Some(windowed);
     let view = super::inbox(&*host, &team("default"), &InboxQuery::default(), &[])
         .await
         .unwrap();
@@ -2385,10 +2394,12 @@ async fn projected_rollup_uses_the_same_message_presentation_as_the_store() {
     )
     .await
     .unwrap();
-    let root = insert(&store, HUMAN, "H1", "root", None);
+    // The root and its reply are both to the human, so a window of one row per class holds the
+    // reply and leaves its root out.
+    let root = insert(&store, "H1", HUMAN, "root", None);
     let reply = insert(&store, "H2", HUMAN, "reply from another worker", Some(root));
     let stored = inbox_rollup(&*host).await.unwrap();
-    let mut projection = crate::live_hub::inbox::InboxProjection::default();
+    let mut projection = crate::live_hub::inbox::InboxProjection::with_window(1);
     let batch = crate::live_hub::inbox::read_batch(host.path("default"), true, vec![])
         .await
         .unwrap();
@@ -2399,7 +2410,38 @@ async fn projected_rollup_uses_the_same_message_presentation_as_the_store() {
         batch,
         &[],
     );
-    *host.projected.lock().unwrap() = Some(projection.view_parts(&team("default")).build());
+    let view = projection.view_parts(&team("default")).build();
+    assert!(view.truncated);
+    assert!(view.messages.iter().any(|m| m.message_id == reply));
+    assert!(!view.messages.iter().any(|m| m.message_id == root));
+    assert!(!view.messages.iter().any(|m| m.message_id == direct));
+    // The window's summaries and its rows' keys are the store's, over the whole history.
+    let sorted = |summaries: &mut Vec<ConversationSummary>| {
+        summaries.sort_by_key(|c| (c.with.clone(), c.last_message_id));
+    };
+    let mut team_summaries: Vec<_> = stored
+        .conversations
+        .iter()
+        .filter(|c| c.team == team("default"))
+        .cloned()
+        .collect();
+    let mut summaries = view.conversations.clone();
+    sorted(&mut team_summaries);
+    sorted(&mut summaries);
+    assert_eq!(summaries, team_summaries);
+    for row in &view.messages {
+        let stored_row = stored
+            .messages
+            .iter()
+            .find(|m| m.id == row.message_id)
+            .unwrap();
+        assert_eq!(
+            row.conversation, stored_row.conversation,
+            "{}",
+            row.message_id
+        );
+    }
+    *host.projected.lock().unwrap() = Some(view);
     let projected = inbox_rollup(&*host).await.unwrap();
     assert_eq!(projected, stored);
     let mut renamed = listed();
@@ -3052,4 +3094,378 @@ async fn needs_you_count_only_reads_counts_row() {
     inbox::inbox_mark_archived_many(&design, &[archived]).unwrap();
     assert_eq!(needs_you_count(&*host, &team("design")).await, Ok(2));
     assert_eq!(host.projected_reads.load(Ordering::SeqCst), 0);
+}
+
+/// Team `default` with more mail of each class than its window: old mail the filtered reads
+/// aim at, then a window and a bit more of each class, then a recent reply to old mail. The
+/// views of a projection with the production window and of one holding every row, and the
+/// ids the reads aim at.
+struct DeepHistory {
+    views: [InboxView; 2],
+    old_agent: i64,
+    recent_reply: i64,
+    old_page: i64,
+}
+
+async fn deep_history(host: &Arc<FakeHost>) -> DeepHistory {
+    use crate::live_hub::inbox::{read_batch, InboxProjection, INBOX_WINDOW};
+    let store = host.store("default");
+    inbox::inbox_insert_with_reply_to(
+        &store,
+        "H2",
+        HUMAN,
+        "decide",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(inbox::MessageKind::NeedsYou),
+    )
+    .unwrap();
+    let old_agent = insert(&store, "H2", "H1", "old, to H1", None);
+    insert_story(&store, "H2", HUMAN, "old story", None, Some("DEMO-9"));
+    insert(&store, HUMAN, "reviewer", "old, to the queue", None);
+    let mut to_human = Vec::new();
+    for n in 0..INBOX_WINDOW + 20 {
+        to_human.push(insert(&store, "H2", HUMAN, &format!("to human {n}"), None));
+        insert(&store, HUMAN, "H2", &format!("to H2 {n}"), None);
+    }
+    // From H3 to H2: only its reply to `old_agent` ties it to H1's thread.
+    let recent_reply = insert(&store, "H3", "H2", "recent reply", Some(old_agent));
+    let sessions = host.sessions().await.unwrap();
+    let mut views = Vec::new();
+    for window in [INBOX_WINDOW, usize::MAX] {
+        let mut projection = InboxProjection::with_window(window);
+        let batch = read_batch(host.path("default"), true, vec![])
+            .await
+            .unwrap();
+        projection.apply_batch(&**host, &sessions, &team("default"), batch, &[]);
+        views.push(projection.view_parts(&team("default")).build());
+    }
+    let views: [InboxView; 2] = views.try_into().unwrap();
+    assert!(views[0].truncated && !views[1].truncated);
+    assert_eq!(views[0].messages.len(), 2 * INBOX_WINDOW);
+    DeepHistory {
+        views,
+        old_agent,
+        recent_reply,
+        old_page: to_human[10],
+    }
+}
+
+/// Each view's answer to `read` and how many store reads it took: windowed first.
+async fn on_both<T, F, Fut>(host: &Arc<FakeHost>, views: &[InboxView; 2], read: F) -> [(T, u32); 2]
+where
+    F: Fn() -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let mut out = Vec::new();
+    for view in views {
+        *host.projected.lock().unwrap() = Some(view.clone());
+        let before = host.store_reads.load(std::sync::atomic::Ordering::SeqCst);
+        let answer = read().await;
+        let reads = host.store_reads.load(std::sync::atomic::Ordering::SeqCst) - before;
+        out.push((answer, reads));
+    }
+    let [windowed, whole] = <[(T, u32); 2]>::try_from(out).ok().unwrap();
+    [windowed, whole]
+}
+
+fn shape(view: &InboxView) -> (Vec<i64>, bool, usize) {
+    (ids(view), view.has_more, view.matched)
+}
+
+/// Over history older than both class windows, every reader answers what it answers over the
+/// whole history: a read of the scope alone from the window, with no store read; any other
+/// read through the store.
+#[tokio::test]
+async fn readers_answer_from_the_window_as_from_the_whole_history() {
+    let host = FakeHost::new();
+    let deep = deep_history(&host).await;
+    let scoped = |scope: Option<InboxScope>, limit: Option<u32>| InboxQuery {
+        scope,
+        limit,
+        ..Default::default()
+    };
+    let scope_only = [
+        InboxQuery::default(),
+        scoped(Some(InboxScope::ToHuman), None),
+        scoped(Some(InboxScope::ToAgents), None),
+        scoped(Some(InboxScope::All), None),
+        scoped(Some(InboxScope::All), Some(50)),
+        scoped(Some(InboxScope::ToAgents), Some(600)),
+    ];
+    let filtered = [
+        InboxQuery {
+            agent_id: Some("H1".into()),
+            ..Default::default()
+        },
+        InboxQuery {
+            conversation: Some("H2".into()),
+            before: Some(deep.old_page),
+            limit: Some(5),
+            ..Default::default()
+        },
+        InboxQuery {
+            kind: Some(inbox::MessageKind::NeedsYou),
+            ..Default::default()
+        },
+        story_query("DEMO-9"),
+        InboxQuery {
+            role: Some("reviewer".into()),
+            ..Default::default()
+        },
+    ];
+    for (queries, from_window) in [(&scope_only[..], true), (&filtered[..], false)] {
+        for query in queries {
+            let [(windowed, reads), (whole, whole_reads)] = on_both(&host, &deep.views, || {
+                let (host, query) = (host.clone(), query.clone());
+                async move {
+                    inbox(&*host, &team("default"), &query, &listed())
+                        .await
+                        .unwrap()
+                }
+            })
+            .await;
+            assert_eq!(shape(&windowed), shape(&whole), "{query:?}");
+            assert_eq!(whole_reads, 0, "{query:?}");
+            if from_window {
+                assert_eq!(reads, 0, "{query:?} reads no store rows");
+            } else {
+                assert!(reads > 0, "{query:?} reads the store");
+            }
+        }
+    }
+    // The thread crossing the window: the old message and the recent reply to it, which names
+    // neither H1 nor its session.
+    *host.projected.lock().unwrap() = Some(deep.views[0].clone());
+    let thread = inbox(
+        &*host,
+        &team("default"),
+        &InboxQuery {
+            agent_id: Some("H1".into()),
+            ..Default::default()
+        },
+        &listed(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(ids(&thread), vec![deep.recent_reply, deep.old_agent]);
+    // `list_messages` with no agent, per scope.
+    for scope in [InboxScope::ToHuman, InboxScope::ToAgents, InboxScope::All] {
+        let [(windowed, reads), (whole, _)] = on_both(&host, &deep.views, || {
+            let host = host.clone();
+            async move {
+                crate::commands::agent_inbox::list_messages(
+                    &*host,
+                    &team("default"),
+                    scope,
+                    None,
+                    &[],
+                )
+                .await
+                .unwrap()
+            }
+        })
+        .await;
+        assert_eq!(shape(&windowed), shape(&whole), "{scope:?}");
+        assert!(windowed.has_more, "{scope:?}");
+        assert_eq!(reads, 0, "{scope:?}");
+    }
+    // An agent's `inbox_list`: `total` and `hasMore` through `agent_inbox`.
+    for args in [
+        serde_json::json!({}),
+        serde_json::json!({"limit": 200}),
+        serde_json::json!({"story": "DEMO-9"}),
+    ] {
+        let [(windowed, _), (whole, _)] = on_both(&host, &deep.views, || {
+            let (host, args) = (host.clone(), args.clone());
+            async move { agent_answer(&host, args).await }
+        })
+        .await;
+        for key in ["messages", "total", "hasMore"] {
+            assert_eq!(windowed[key], whole[key], "{args}: {key}");
+        }
+    }
+    // The rollup: the newest 500 rows of the team, oldest first, and every conversation.
+    let [(windowed, _), (whole, _)] = on_both(&host, &deep.views, || {
+        let host = host.clone();
+        async move { inbox_rollup(&*host).await.unwrap() }
+    })
+    .await;
+    assert_eq!(windowed, whole);
+    let mut rows: Vec<i64> = windowed
+        .messages
+        .iter()
+        .filter(|m| m.team.team == "default")
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(rows.len(), 500);
+    rows.sort_unstable();
+    assert_eq!(rows.last(), Some(&deep.recent_reply));
+    let newest: Vec<i64> = deep.views[1].messages[..500]
+        .iter()
+        .map(|m| m.message_id)
+        .rev()
+        .collect();
+    assert_eq!(rows, newest);
+}
+
+/// The story filter's `total` over a projected inbox whose window holds only part of the
+/// history: the twin of the store-only test above.
+#[tokio::test]
+async fn story_filter_counts_total_over_a_windowed_projection() {
+    let host = FakeHost::new();
+    let store = host.store("default");
+    let mut five = Vec::new();
+    for n in 0..600 {
+        let story = if n % 2 == 0 { "DEMO-5" } else { "DEMO-6" };
+        let id = insert_story(&store, "H1", HUMAN, &format!("n{n}"), None, Some(story));
+        if story == "DEMO-5" {
+            five.push(id);
+        }
+    }
+    five.reverse();
+    let mut projection = crate::live_hub::inbox::InboxProjection::default();
+    let batch = crate::live_hub::inbox::read_batch(host.path("default"), true, vec![])
+        .await
+        .unwrap();
+    projection.apply_batch(
+        &*host,
+        &host.sessions().await.unwrap(),
+        &team("default"),
+        batch,
+        &[],
+    );
+    let view = projection.view_parts(&team("default")).build();
+    assert!(view.truncated);
+    *host.projected.lock().unwrap() = Some(view);
+    let page = agent_answer(&host, serde_json::json!({"story": "DEMO-5", "limit": 100})).await;
+    let got: Vec<i64> = page["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| m["messageId"].as_i64().unwrap())
+        .collect();
+    assert_eq!(got, five[..100].to_vec());
+    assert_eq!(page["total"], 300);
+    assert_eq!(page["hasMore"], true);
+}
+
+/// The rollup's wire shape: exactly these keys.
+#[test]
+fn rollup_serializes_exactly_its_four_keys() {
+    let rollup = RollupDto {
+        conversations: Vec::new(),
+        messages: Vec::new(),
+        roles: Vec::new(),
+        human_unread: Some(0),
+    };
+    let value = serde_json::to_value(&rollup).unwrap();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(keys, ["conversations", "humanUnread", "messages", "roles"]);
+}
+
+/// The window's fields stay off the wire: a projected view serializes its usual keys.
+#[test]
+fn a_windowed_inbox_view_serializes_its_usual_keys() {
+    let team = team("default");
+    let mut projection = crate::live_hub::inbox::InboxProjection::with_window(1);
+    for id in 1..=3 {
+        let message = inbox::InboxMessage {
+            id,
+            from: "H1".into(),
+            to: HUMAN.into(),
+            text: "note".into(),
+            created_at_ms: id,
+            read_at_ms: None,
+            in_reply_to: None,
+            in_reply_to_team: None,
+            primary_file: None,
+            attachments: Vec::new(),
+            archived_at_ms: None,
+            withdrawn_at_ms: None,
+            told_at_ms: None,
+            delivery: None,
+            on_click: None,
+            content_type: None,
+            via: None,
+            role: None,
+            reply_to: None,
+            summary: None,
+            kind: None,
+            story_id: None,
+        };
+        projection.put(&team, message, inbox::MessageKind::Update);
+    }
+    let view = projection.view_parts(&team).build();
+    assert!(view.truncated);
+    assert_eq!(view.class_counts.to_human, 3);
+    let value = serde_json::to_value(&view).unwrap();
+    let mut keys: Vec<&str> = value
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
+    keys.sort_unstable();
+    assert_eq!(
+        keys,
+        ["conversations", "hasMore", "humanUnread", "messages"]
+    );
+}
+
+/// `live.inbox` answers over the window as over the whole history: what its read hands
+/// `bounded_rows`, with and without `human`.
+#[cfg(feature = "dashboard-publish")]
+#[tokio::test]
+async fn live_inbox_answers_from_the_window_as_from_the_whole_history() {
+    let host = FakeHost::new();
+    let deep = deep_history(&host).await;
+    let human_only =
+        |row: &crate::commands::agent_inbox::InboxRow| row.from == HUMAN || row.to == HUMAN;
+    for human in [false, true] {
+        let [(windowed, reads), (whole, _)] = on_both(&host, &deep.views, || {
+            let host = host.clone();
+            async move {
+                let keep: Option<
+                    &(dyn Fn(&crate::commands::agent_inbox::InboxRow) -> bool + Sync),
+                > = if human { Some(&human_only) } else { None };
+                let view = inbox_matching(
+                    &*host,
+                    &team("default"),
+                    &InboxQuery::default(),
+                    &listed(),
+                    keep,
+                )
+                .await
+                .unwrap();
+                let rows = view
+                    .messages
+                    .iter()
+                    .map(|m| serde_json::json!({"messageId": m.message_id}));
+                let mut answer = serde_json::json!({"messages": []});
+                crate::dashboard_publish::catalog::bounded_rows(
+                    rows,
+                    view.matched,
+                    crate::dashboard_publish::catalog::MAX_ROWS,
+                    &answer.clone(),
+                )
+                .put_in(&mut answer, "messages");
+                answer
+            }
+        })
+        .await;
+        assert_eq!(windowed, whole, "human: {human}");
+        assert_eq!(reads == 0, !human, "human: {human}");
+    }
 }
