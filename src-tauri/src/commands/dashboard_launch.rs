@@ -5417,20 +5417,13 @@ pub(crate) fn headless_capture_request(
     // strips before it sets, so a variable the launch strips is left out here, as are the ones
     // that are always CodeSense's and `PATH`, which a terminal spawn sets itself. Names compare
     // as the host compares them: on Windows `Path` is `PATH`.
-    let mut env: Vec<(String, String)> = agent_env
+    let env: Vec<(String, String)> = agent_env
         .into_iter()
         .filter(|(name, _)| {
             codesense_pty_core::spawn::headless_env_kept(std::env::consts::OS, name, &env_remove)
         })
         .chain(env)
         .collect();
-    crate::session_usage::telemetry::configure_export(
-        descriptor.telemetry.as_ref(),
-        api_port,
-        session_id,
-        &mut env,
-        &mut args,
-    );
     CaptureRequest {
         program: binary,
         // Prepend the runtime's headless-mode entry tokens (Codex `exec`, not always
