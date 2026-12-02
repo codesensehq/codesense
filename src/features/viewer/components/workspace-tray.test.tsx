@@ -220,6 +220,9 @@ describe("WorkspaceTray (SW-EW-33)", () => {
       expect(dialog).toHaveTextContent("feat/new");
       expect(dialog).not.toHaveTextContent("feat/old");
       expect(commands.listManagedWorktrees).toHaveBeenCalledTimes(1);
+      // A row that leaves the roster keeps the dialog on its last target.
+      act(() => useWorktreeRosterStore.setState({ rows: [] }));
+      expect(screen.getByTestId("remove-worktree-dialog")).toHaveTextContent("feat/new");
     } finally {
       useWorktreeRosterStore.setState({ rows: null });
     }
