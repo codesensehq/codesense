@@ -199,6 +199,8 @@ pub struct ChatAppend {
     pub content_type: Option<MessageContentType>,
     pub on_click: Option<MessageOnClick>,
     pub primary_file: Option<String>,
+    /// The sender's own name for the message, kept on it.
+    pub client_id: Option<String>,
     /// The message's image, prepared and admitted by the send path.
     pub media: Option<ChatAppendMedia>,
 }
@@ -832,6 +834,7 @@ fn message_of(
         None => (Vec::new(), None, None),
     };
     WorkspaceChatMessage {
+        client_id: at.client_id,
         message_id,
         from: at.from,
         from_name: at.from_name,
@@ -1057,6 +1060,7 @@ mod tests {
 
     fn chat_append(workspace: &str, text: &str, from: &str) -> ChatAppend {
         ChatAppend {
+            client_id: None,
             workspace_id: workspace.into(),
             from: from.into(),
             from_name: from.into(),
@@ -1240,6 +1244,7 @@ mod tests {
         let first = store
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -1259,6 +1264,7 @@ mod tests {
         let second = store
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),

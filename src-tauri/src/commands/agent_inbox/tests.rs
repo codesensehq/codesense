@@ -4594,6 +4594,7 @@ async fn workspace_chat_append_to_native_notice_and_late_bind() {
         .chat
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: "story:SV-X".into(),
                 from: "H1".into(),
                 from_name: "Manager".into(),

@@ -18,6 +18,7 @@ fn setup() -> (WorkspaceChatStore, TempDir) {
 
 fn user_post(workspace: &str, text: &str) -> ChatAppend {
     ChatAppend {
+        client_id: None,
         workspace_id: workspace.into(),
         from: HUMAN.into(),
         from_name: "Sam".into(),
@@ -34,6 +35,7 @@ fn user_post(workspace: &str, text: &str) -> ChatAppend {
 fn system_message_can_be_the_first_line_in_the_log() {
     let (store, _tmp) = setup();
     let sys = ChatAppend {
+        client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -130,6 +132,7 @@ fn archive_stamp_blocks_non_system_append_but_allows_system_rows() {
 
     // System row still writes.
     let sys = ChatAppend {
+        client_id: None,
         workspace_id: "story:a".into(),
         from: MessageKind::SYSTEM_FROM.into(),
         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -341,6 +344,7 @@ fn media_post(workspace: &str, text: &str) -> ChatAppend {
     )
     .unwrap();
     ChatAppend {
+        client_id: None,
         media: Some(super::store::ChatAppendMedia {
             team: crate::commands::dashboard_launch::LaunchTeam {
                 org: "acme".into(),
@@ -607,6 +611,7 @@ mod human_send {
 
     fn post(text: &str, media: Option<MediaInput>) -> ChatPost {
         ChatPost {
+            client_id: None,
             workspace: WS.into(),
             from_name: "Sam".into(),
             text: text.into(),
@@ -632,6 +637,7 @@ mod human_send {
             anchor
                 .append_if_first(
                     ChatAppend {
+                        client_id: None,
                         workspace_id: WS.into(),
                         from: MessageKind::SYSTEM_FROM.into(),
                         from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -652,6 +658,30 @@ mod human_send {
         })
         .await;
         (result, fanouts.load(Ordering::SeqCst))
+    }
+
+    #[tokio::test]
+    async fn a_client_id_is_stored_on_the_message_and_read_back() {
+        let fake = FakeHost::new();
+        let host = port(&fake);
+        let store = fake.chat().clone();
+        let named = ChatPost {
+            client_id: Some("c-1".into()),
+            ..post("hi", None)
+        };
+        let sent = send(&host, &store, human(None), named, async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(sent.client_id.as_deref(), Some("c-1"));
+        let unnamed = send(&host, &store, human(None), post("yo", None), async {}, |_| {})
+            .await
+            .unwrap();
+        assert_eq!(unnamed.client_id, None);
+
+        let page = fake.chat().read(WS, None, None).unwrap();
+        let json = serde_json::to_value(&page.messages).unwrap();
+        assert_eq!(json[0]["clientId"], "c-1", "the re-read names it");
+        assert!(json[1].get("clientId").is_none(), "absent when not sent");
     }
 
     /// The chat is untouched: no anchor row, no message, nothing registered.

@@ -58,6 +58,10 @@ pub struct WorkspaceChatMessage {
     /// (`markdown`), matching inbox behaviour exactly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_type: Option<MessageContentType>,
+    /// The id the sender gave the message when it sent it, so the sender's own pending row
+    /// can be matched to it. Set only by the human's compose; absent otherwise.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     /// The message's image, at most one, under the inbox's name and type. The log
     /// line holds it as sent and is never rewritten; a read overlays its later
     /// states (fetched, failed, view ping sent) from the media sidecar.
@@ -142,6 +146,7 @@ mod tests {
     #[test]
     fn chat_message_json_roundtrip_keeps_inbox_field_names() {
         let msg = WorkspaceChatMessage {
+            client_id: None,
             message_id: 7,
             from: HUMAN.to_string(),
             from_name: "Sam".to_string(),

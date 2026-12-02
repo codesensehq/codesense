@@ -23,6 +23,8 @@ pub(crate) struct ChatPost {
     pub on_click: Option<MessageOnClick>,
     pub primary_file: Option<String>,
     pub media: Option<MediaInput>,
+    /// The sender's own name for the post, stored on the message and echoed.
+    pub client_id: Option<String>,
 }
 
 /// Why a send was refused. Nothing was written.
@@ -59,6 +61,7 @@ pub(crate) async fn send(
     };
     let fetch = prepared.as_ref().is_some_and(|p| p.fetch);
     let at = ChatAppend {
+        client_id: post.client_id,
         workspace_id: post.workspace,
         from: sender.from().to_string(),
         from_name: post.from_name,
