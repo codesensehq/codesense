@@ -2934,7 +2934,7 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
       "/r/acme/widgets/stories/BUG-142.md",
     );
     expect(within(open).getByTestId("story-markdown")).toHaveAttribute("data-host-team", TEAM_KEY);
-    expect(screen.queryByText("Review is clean; merge card is next.")).toBeNull();
+    expect(screen.getByText("Review is clean; merge card is next.")).not.toBeVisible();
     expect(composerBox()).not.toBeNull();
     expect(useViewerStore.getState().storySheetOpen["ws-story"]).toBe(true);
     fireEvent.click(storyPin());

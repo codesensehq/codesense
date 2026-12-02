@@ -12,7 +12,7 @@ import { StageRail } from "@/shared/components/stage-rail";
 import { useSummaryHeadings } from "@/shared/hooks/use-summary-headings";
 import { useStoryDetails } from "@/shared/lib/pipeline-graph/use-story-details";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
-import { useScopeActive } from "@/shared/lib/warm-scopes";
+import { useOwnsScope } from "@/shared/lib/warm-scopes";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import { useEffectiveShortcut } from "@/shared/stores/shortcuts-store";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
@@ -38,11 +38,11 @@ const hhmm = (ms: number) => {
   return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
 };
 
-/** The doc's live-reload signal, frozen while its team is out of sight: a hidden warm team's
- *  sheet re-reads nothing until its team shows again. `at` is when the shown signal last moved
+/** The doc's live-reload signal, frozen while the team the chat sits in is out of sight: a
+ *  hidden warm team's sheet re-reads nothing until its team shows again. `at` is when the shown signal last moved
  *  (the open time until then). */
 function useStoryRefresh(story: ChatStory, docPath: string | undefined) {
-  const shown = useScopeActive(story.teamKey);
+  const shown = useOwnsScope();
   const repo = story.repoPath;
   // The viewer's content version, never the scan counter: a counter-only event storm would
   // re-read the doc every second.
@@ -79,7 +79,7 @@ export const StoryPin = forwardRef<
   const kicker = epic ? "Epic" : "Story";
   const docPath = storyDocOf(ws);
   const details = useStoryDetails(docPath, useSummaryHeadings());
-  const title = details.data?.titleMeta || details.data?.title || ws.storyTitle || "";
+  const title = ws.storyTitle || details.data?.titleMeta || details.data?.title || "";
   const machine = useRemoteMachineIdentity(ws);
   const stage = useStatusState(ws.storyStatus);
   const stageName = ws.storyStatus ? (stage?.label ?? ws.storyStatus) : null;
@@ -142,7 +142,7 @@ export const StoryPin = forwardRef<
 export function StorySheet({ story, onClose }: { story: ChatStory; onClose: () => void }) {
   const ws = story.workspace;
   const docPath = storyDocOf(ws);
-  const ownsKeys = useScopeActive(story.teamKey);
+  const ownsKeys = useOwnsScope();
   const { refreshKey, changedPaths, at, changed } = useStoryRefresh(story, docPath);
   const key = formatKeystrokeDisplay(useEffectiveShortcut("viewer.toggle-story-hud"));
   const name = `${ws.kind === "epic" ? "Epic" : "Story"} ${ws.storyId ?? ""}`.trim();

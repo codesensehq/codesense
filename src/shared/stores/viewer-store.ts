@@ -2646,6 +2646,10 @@ export interface ViewerState {
    *  story / epic README), absent/`false` = compact card. Keyed by workspace id.
    *  Runtime-only — NOT persisted (each tile starts compact on launch). */
   storyHudExpanded: Record<string, boolean>;
+  /** Per-workspace story sheet in its agent chats: `true` = the story (or epic README) is
+   *  open in the thread's place. Every chat of the workspace (its tabs and agent tiles with
+   *  it as home) shows the same state. Keyed by workspace id. Runtime-only: closed on launch. */
+  storySheetOpen: Record<string, boolean>;
   /** Per-tab source-diff overlay visibility — `true` = the source-diff review
    *  overlay is open for the terminal session with this id. **Keyed by terminal
    *  `sessionId`**, so different tabs of the same workspace are independent, and
@@ -3437,6 +3441,8 @@ export interface ViewerState {
   /** SW-EW-28: flip a workspace's HUD between compact card and expanded full
    *  story. `expanded` omitted → toggle; provided → set explicitly. */
   toggleStoryHudSize: (workspaceId: string, expanded?: boolean) => void;
+  /** Open or close a workspace's story sheet in its agent chats. `open` omitted → toggle. */
+  toggleStorySheet: (workspaceId: string, open?: boolean) => void;
   /** Show/hide a terminal tab's source-diff overlay. Keyed by `sessionId` — a
    *  tile with multiple tabs tracks each independently. `workspaceId` + `teamKey`
    *  carry context: the sibling-overlay-closer (StoryHud is still per-workspace)
@@ -7458,6 +7464,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   progressTickBySession: {},
   storyHudShown: {},
   storyHudExpanded: {},
+  storySheetOpen: {},
   sourceDiffShownBySession: {},
   sourceDiffSelectedFile: {},
   sourceDiffHistoryMode: {},
@@ -9476,6 +9483,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       return { storyHudExpanded: { ...s.storyHudExpanded, [workspaceId]: next } };
     });
     // Runtime-only — each tile starts compact on launch.
+  },
+
+  toggleStorySheet: (workspaceId, open) => {
+    set((s) => {
+      const next = open ?? !s.storySheetOpen[workspaceId];
+      if ((s.storySheetOpen[workspaceId] ?? false) === next) return s; // change-only
+      return { storySheetOpen: { ...s.storySheetOpen, [workspaceId]: next } };
+    });
   },
 
   toggleSourceDiffShown: ({ sessionId, workspaceId, shown }) => {

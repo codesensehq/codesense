@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, render, screen } from "@/test-utils";
-import { warmScopes } from "@/shared/lib/warm-scopes";
+import { OwningScopeProvider, warmScopes } from "@/shared/lib/warm-scopes";
 import { useFileRefreshStore } from "@/shared/stores/file-refresh-store";
 import type { Workspace } from "@/shared/stores/viewer-store";
 
@@ -77,7 +77,11 @@ describe("StorySheet in a warm team", () => {
       warmScopes.activate("o:hud-a");
       warmScopes.activate("o:hud-b");
     });
-    render(<StorySheet story={story("o:hud-a")} onClose={onClose} />);
+    render(
+      <OwningScopeProvider scope="o:hud-a">
+        <StorySheet story={story("o:hud-a")} onClose={onClose} />
+      </OwningScopeProvider>,
+    );
     const viewer = screen.getByTestId("story-markdown");
     expect(viewer).toHaveAttribute("data-refresh", "0");
     bump(1);
@@ -93,7 +97,11 @@ describe("StorySheet in a warm team", () => {
 
   it("the shown team's sheet refreshes on a file change", () => {
     act(() => warmScopes.activate("o:hud-a"));
-    render(<StorySheet story={story("o:hud-a")} onClose={() => {}} />);
+    render(
+      <OwningScopeProvider scope="o:hud-a">
+        <StorySheet story={story("o:hud-a")} onClose={() => {}} />
+      </OwningScopeProvider>,
+    );
     bump(2);
     expect(screen.getByTestId("story-markdown")).toHaveAttribute("data-refresh", "2");
   });
