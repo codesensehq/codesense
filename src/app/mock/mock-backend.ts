@@ -22,7 +22,12 @@ import { agentLaunchHandlers } from "./handlers/agents-launch";
 import { agentHandlers } from "./handlers/agents";
 import { roleHandlers } from "./handlers/roles";
 import { pushViewerStateHandler } from "./handlers/agent-list-hub";
-import { agentTeamsOrgHandlers, isAgentTeamsWorld } from "./handlers/agents-team";
+import {
+  agentTeamsOrgHandlers,
+  agentTeamStoryFileHandlers,
+  isAgentTeamsWorld,
+  isAgentTeamWorld,
+} from "./handlers/agents-team";
 import { agentContextHandlers, isAgentContextWorld } from "./handlers/agent-context";
 import { isLeftNavDemo, leftNavDemoHandlers } from "./handlers/left-nav-demo";
 import { isPerfWorld, navPerfHandlers } from "./handlers/perf-worlds";
@@ -131,6 +136,8 @@ export function createMockBackend(
   // team with its own avatar pack. Applied last so no later world replaces it; it wraps whatever
   // the other groups answer for every other org and team.
   if (isAgentTeamsWorld(search)) Object.assign(handlers, agentTeamsOrgHandlers({ ...handlers }));
+  if (isAgentTeamWorld(search))
+    Object.assign(handlers, agentTeamStoryFileHandlers({ ...handlers }));
   // Configured fixture teams have content directories even outside terminal demo worlds.
   const terminalPathExists = handlers.check_path_exists;
   handlers.check_path_exists = async (args) => {
