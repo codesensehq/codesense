@@ -472,6 +472,15 @@ pub fn run() {
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
+        if matches!(
+            event,
+            tauri::WindowEvent::Moved(_)
+                | tauri::WindowEvent::Resized(_)
+                | tauri::WindowEvent::ScaleFactorChanged { .. }
+        ) {
+            // The person's move or size is saved; a move made by code applies while hidden.
+            windows::placement::window_geometry_event(window);
+        }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();
             live_hub::drop_window(window.app_handle(), label);
@@ -902,10 +911,16 @@ pub fn run() {
             let profile_home = commands::paths::codesense_home_dir().ok_or("Local profile home unavailable")?;
             app.manage(commands::local_profile::LocalProfileState::load(&profile_home)?);
             commands::local_profile::LocalProfileState::start_import(handle.clone());
-            // Saved satellites: their items return to `main` before it renders (tiles on or off
-            // until windows are restored); `main` asks for them once its state is applied.
+            // Saved satellites: with tiles on they are seeded now and built at `main`'s first
+            // `window_ready`; with tiles off their items return to `main`, which asks for them
+            // once its state is applied. `main` is placed before its webview can show it.
             windows::persist::AppSink::attach_app(&window_sink, handle.clone());
-            windows::persist::boot(&app.state::<windows::registry::WindowRegistry>());
+            {
+                let registry = app.state::<windows::registry::WindowRegistry>();
+                let tiles_on = app.state::<flags::TilesFlag>().is_on();
+                windows::persist::boot(&handle, &registry, tiles_on);
+                windows::placement::place_main(&handle, &registry);
+            }
             app.manage(commands::guest_session::GuestSessionState::load(commands::paths::codesense_home_dir().as_deref()));
             // Inbox media: provider media held in memory only, the sha index over every
             // synced team and the one-time purge of provider files from the disk cache.

@@ -3839,7 +3839,7 @@ impl DashboardLaunchState {
 
     /// Whether `handle` is an agent launch: a named agent or a dashboard launch, or a tab
     /// another session opened. A tab a person opened, with a CLI they started by hand, is not.
-    pub(crate) fn is_agent_launch(&self, handle: &str) -> bool {
+    pub(crate) fn handle_is_agent_launch(&self, handle: &str) -> bool {
         self.lock()
             .by_handle
             .get(handle)

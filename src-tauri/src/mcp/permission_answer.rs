@@ -106,7 +106,7 @@ fn asker_session(
     if caller_handle == handle || asker == caller_session {
         return Err(refused(RefusalReason::OwnLaunchChain));
     }
-    if !launch.is_agent_launch(handle) {
+    if !launch.handle_is_agent_launch(handle) {
         return Err(refused(RefusalReason::NotAgentLaunch));
     }
     let chain = |of: &str| {

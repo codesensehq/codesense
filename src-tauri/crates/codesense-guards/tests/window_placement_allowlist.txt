@@ -1,0 +1,6 @@
+# Files outside windows/placement.rs that may call a name the placement guard watches, because
+# the call is not on a window. Paths are relative to src-tauri/src (or src-tauri for a crate).
+# Format: <path>  <reason>
+license/updates.rs  tar::Header::set_size in the test archives
+context_repo/codesense_docs.rs  tar::Header::set_size in the test archives
+context_repo/sample_source_repo.rs  tar::Header::set_size in the test archives

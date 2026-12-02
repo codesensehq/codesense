@@ -27,6 +27,7 @@ pub mod moves;
 pub mod open_in_main;
 pub mod pending_timeout;
 pub mod persist;
+pub mod placement;
 pub mod registry;
 pub mod returns;
 pub mod router;

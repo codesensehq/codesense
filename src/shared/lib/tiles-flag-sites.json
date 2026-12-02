@@ -127,5 +127,13 @@
   {
     "file": "src/features/viewer/components/permission-card.tsx",
     "what": "mounts an agent cell's permission cards and their stack in the shown agent tab's chat"
+  },
+  {
+    "file": "src/features/viewer/stores/strip-slots-store.ts",
+    "what": "points Cmd+1..9 at the open-work strip's slots in place of the tray's order"
+  },
+  {
+    "file": "src/features/viewer/components/open-work-strip.tsx",
+    "what": "closes an open-work strip chip's tiles, keeping its agents running"
   }
 ]
