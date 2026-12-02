@@ -11074,13 +11074,17 @@ export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey,
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
 
 /** Whether each key may move to `to` now, before anything changes: locks and each kind's
- *  check in Rust, then each owner's answer to `window:can-move-check`. */
+ *  check in Rust, then each owner's answer to `window:can-move-check`. `tabs`, parallel to
+ *  `keys`, gives a tile key the tab item this window shows it through (`canMoveBodies` in
+ *  `bring-body.ts` fills it). */
 export const windowCanMoveBodies = (
   keys: readonly import("@/shared/windows/item-key").ItemKey[],
   to: string,
+  tabs?: readonly (import("@/shared/windows/item-key").ItemKey | null)[],
 ) =>
   invoke<import("@/shared/windows/move-commands").CanMoveResult[]>("window_can_move_bodies", {
     keys,
+    tabs,
     to,
   });
 
@@ -11095,12 +11099,16 @@ export const terminalDetachView = (session: string) =>
   invoke<void>("terminal_detach_view", { session });
 
 /** Bring here: moves `key`'s live body into this window and resolves with the move's end. */
-export const windowBringItem = (key: import("@/shared/windows/item-key").ItemKey) =>
-  invoke<import("@/shared/windows/window-slice").BringEnd>("window_bring_item", { key });
+export const windowBringItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").BringEnd>("window_bring_item", { key, tab });
 
 /** Go to window: focuses the window holding `key`'s live body. */
-export const windowFocusBodyOwner = (key: import("@/shared/windows/item-key").ItemKey) =>
-  invoke<void>("window_focus_body_owner", { key });
+export const windowFocusBodyOwner = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<void>("window_focus_body_owner", { key, tab });
 
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>

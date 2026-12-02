@@ -1074,8 +1074,9 @@ pub async fn can_move_bodies(
 /// The facts a move of `key` reads before the registry lock: the viewer-state mirror's
 /// `terminalTabs` give each bare id its team and a terminal tile its tab, whose Machine (by
 /// its label) and this Mac's server capability are its terminal facts. An agent tile with no
-/// running session has no terminal facts.
-pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey) -> BodyFacts {
+/// running session has no terminal facts. `tab` is the tab item the caller's window shows the
+/// tile through (`tabItemOfTile`), so a tile a satellite holds by that tab finds its holder.
+pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey, tab: Option<ItemKey>) -> BodyFacts {
     let mirror = app.state::<crate::mcp::state::McpViewerState>();
     let viewer = crate::mcp::state::McpViewerState::get(&mirror);
     let rows: Vec<TerminalTabRow> =
@@ -1111,9 +1112,20 @@ pub async fn body_facts(app: &tauri::AppHandle, key: &ItemKey) -> BodyFacts {
             })
         }
     };
+    facts_of(rows, key, tab, terminal)
+}
+
+/// [`body_facts`] from what it read: each row's team, and `tab` as the tab of a tile `key`.
+fn facts_of(
+    rows: Vec<TerminalTabRow>,
+    key: &ItemKey,
+    tab: Option<ItemKey>,
+    terminal: Option<terminal_refusal::TerminalFacts>,
+) -> BodyFacts {
+    let tile = (key.kind == TILE_ITEM_KIND).then_some(&key.id);
     BodyFacts {
         teams: rows.into_iter().map(|row| (row.id, row.team)).collect(),
-        tabs: Default::default(),
+        tabs: Iterator::collect(Option::zip(tile.cloned(), tab).into_iter()),
         terminal,
     }
 }
@@ -1180,8 +1192,10 @@ pub async fn bring_item(
 /// The window holding `key`'s body: the owner of its holder.
 pub fn body_owner_label(registry: &WindowRegistry, key: &ItemKey, facts: &BodyFacts) -> String {
     let locked = registry.locked();
-    let holder = holder_of(&locked, key, facts);
-    Locked::item_owner(&locked, &holder)
+    if key.kind == TILE_ITEM_KIND {
+        return Locked::owner_of_body(&locked, &key.id, facts);
+    }
+    Locked::item_owner(&locked, key)
 }
 
 /// Bring here: the calling window takes `key`'s body, and the answer waits for the move's end.
@@ -1190,9 +1204,10 @@ pub async fn window_bring_item(
     app: tauri::AppHandle,
     window: tauri::Window,
     key: ItemKey,
+    tab: Option<ItemKey>,
 ) -> BringEnd {
     let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
-    let facts = body_facts(&app, &key).await;
+    let facts = body_facts(&app, &key, tab).await;
     let registry = app.state::<WindowRegistry>();
     bring_item(
         &app,
@@ -1207,8 +1222,12 @@ pub async fn window_bring_item(
 
 /// Go to window: focuses the window holding `key`'s body, `main` for a body no satellite holds.
 #[tauri::command]
-pub async fn window_focus_body_owner(app: tauri::AppHandle, key: ItemKey) -> Result<(), String> {
-    let facts = body_facts(&app, &key).await;
+pub async fn window_focus_body_owner(
+    app: tauri::AppHandle,
+    key: ItemKey,
+    tab: Option<ItemKey>,
+) -> Result<(), String> {
+    let facts = body_facts(&app, &key, tab).await;
     let registry = app.state::<WindowRegistry>();
     let owner = body_owner_label(&registry, &key, &facts);
     super::focus_cmd::focus_window(&app, &registry, &owner)
@@ -1223,7 +1242,7 @@ pub async fn window_move_item(
     to: String,
 ) -> MoveStart {
     let tiles_on = crate::flags::tiles_enabled(app.state::<crate::flags::TilesFlag>());
-    let facts = body_facts(&app, &key).await;
+    let facts = body_facts(&app, &key, None).await;
     let registry = app.state::<WindowRegistry>();
     start_move(
         &app,
@@ -1238,16 +1257,19 @@ pub async fn window_move_item(
 }
 
 /// Whether each of `keys` may move to `to` (`"new"`, `"main"` or a window's label) now,
-/// before anything changes: [`can_move_bodies`] over the facts read for each.
+/// before anything changes: [`can_move_bodies`] over the facts read for each. `tabs`, parallel
+/// to `keys`, gives a tile key the tab item its window shows it through.
 #[tauri::command]
 pub async fn window_can_move_bodies(
     app: tauri::AppHandle,
     keys: Vec<ItemKey>,
+    tabs: Option<Vec<Option<ItemKey>>>,
     to: String,
 ) -> Vec<CanMoveResult> {
     let mut items = Vec::with_capacity(keys.len());
+    let mut tabs = Option::unwrap_or_default(tabs).into_iter();
     for key in keys {
-        let facts = body_facts(&app, &key).await;
+        let facts = body_facts(&app, &key, Iterator::next(&mut tabs).flatten()).await;
         items.push((key, facts));
     }
     let registry = app.state::<WindowRegistry>();
@@ -2936,6 +2958,54 @@ mod bring {
         satellite(&rec, "sat-1", &[tab("a.md")]);
         assert_eq!(body_owner_label(&reg, &tile("tab-9"), &facts()), MAIN_LABEL);
         assert_eq!(body_owner_label(&reg, &tile(DOC), &facts()), "sat-1");
+    }
+
+    /// The facts the commands build for the doc tile `DOC` when its window shows it through the
+    /// tab `a.md`, read through `body_facts`'s own path.
+    fn read_facts(tab_sent: bool) -> BodyFacts {
+        facts_of(Vec::new(), &tile(DOC), tab_sent.then(|| tab("a.md")), None)
+    }
+
+    #[tokio::test]
+    async fn the_commands_facts_find_a_doc_tile_a_satellite_holds_by_its_tab() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        let (doc, f) = (tile(DOC), read_facts(true));
+        assert_eq!(body_owner_label(&reg, &doc, &f), "sat-1", "Go to window");
+        assert_eq!(
+            body_owner_label(&reg, &doc, &read_facts(false)),
+            MAIN_LABEL,
+            "without the tab, the holder is not found"
+        );
+        rec.clear();
+        let (end, ()) = tokio::join!(
+            bring_item(&rec, &reg, MAIN_LABEL, &doc, &f, true),
+            while_waiting(&reg, || {
+                let id = handed_off(&rec);
+                hand_off_ack(&rec, &reg, "sat-1", &ack(&id, true, None));
+            })
+        );
+        assert_eq!(end, BringEnd::Committed, "Bring here");
+        assert_eq!(reg.owner(&tab("a.md")), MAIN_LABEL);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_up_front_check_of_a_tab_held_doc_tile_asks_the_satellite() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-2", &[]);
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        rec.clear();
+        let items = vec![(tile(DOC), read_facts(true))];
+        can_move_bodies(&rec, &reg, &checks, &items, "sat-2").await;
+        let asked: Vec<_> = rec
+            .events(CAN_MOVE_CHECK_EVENT)
+            .into_iter()
+            .map(|(label, payload)| (label, payload["keys"][0]["id"].clone()))
+            .collect();
+        assert_eq!(asked, vec![("sat-1".to_owned(), serde_json::json!("a.md"))]);
     }
 
     #[tokio::test(start_paused = true)]

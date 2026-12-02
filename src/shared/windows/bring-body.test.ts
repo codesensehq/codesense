@@ -22,7 +22,7 @@ describe("bringTileBody", () => {
   it("shows nothing for a terminal tile still attaching, which its owner answers dirty", async () => {
     io.bring.mockResolvedValue({ status: "refused", reason: "dirty" });
     expect(await bringTileBody(AGENT)).toEqual({ status: "refused", reason: "dirty" });
-    expect(io.bring).toHaveBeenCalledWith({ kind: "tile", team: "acme:core", id: AGENT });
+    expect(io.bring).toHaveBeenCalledWith({ kind: "tile", team: "acme:core", id: AGENT }, null);
     expect(io.toastError).not.toHaveBeenCalled();
   });
 
