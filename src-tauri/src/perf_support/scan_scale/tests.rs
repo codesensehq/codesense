@@ -94,19 +94,21 @@ fn every_run_records_its_partials() {
     let (mut tree, _) = shaped(&tmp);
     let index = index_of(tree.stories());
     let cache_dir = tmp.path().join("scan-cache");
-    let scenarios =
-        classic_scenarios(&mut tree, &index, 1, false, APP_DEADLINE, &cache_dir).unwrap();
-    for scenario in &scenarios {
+    // A partial at every tick, so every run sends some.
+    pipeline_scanner::set_bench_partial_every(Some(1));
+    let scenarios = classic_scenarios(&mut tree, &index, 1, false, APP_DEADLINE, &cache_dir);
+    pipeline_scanner::set_bench_partial_every(None);
+    for scenario in &scenarios.unwrap() {
         for run in &scenario.runs {
             let ScanCounts {
                 partials,
                 first_partial_us,
                 ..
             } = run.counts;
-            assert_eq!(
-                partials == 0,
-                first_partial_us.is_none(),
-                "{}: a first partial exactly when one was sent",
+            assert!(partials > 0, "{}: a bench scan streams", scenario.scenario);
+            assert!(
+                first_partial_us.is_some(),
+                "{}: a first partial when one was sent",
                 scenario.scenario
             );
             let json = serde_json::to_value(run).unwrap();
