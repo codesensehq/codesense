@@ -67,6 +67,7 @@ vi.mock("../components/workspace-tray", () => ({
 vi.mock("@/shared/lib/shortcuts/keystroke", async (original) => ({
   ...(await original<typeof import("@/shared/lib/shortcuts/keystroke")>()),
   isMac: () => true,
+  ctrlCmdChordsFire: () => true,
 }));
 
 vi.mock("@/shared/stores/layout-store-client", async (original) => ({

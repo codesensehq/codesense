@@ -25,7 +25,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { InlineRename } from "@/shared/components/inline-rename";
-import { formatKeystrokeDisplay, hasCtrlAndCmd, isMac } from "@/shared/lib/shortcuts/keystroke";
+import {
+  ctrlCmdChordsFire,
+  formatKeystrokeDisplay,
+  hasCtrlAndCmd,
+} from "@/shared/lib/shortcuts/keystroke";
 import { resolveBindings } from "@/shared/lib/shortcuts/registry";
 import {
   clearStatusLine,
@@ -64,7 +68,7 @@ const FIELD_CLASS =
 /** ⌃⌘`n`'s key text, following a rebind; "" off macOS, where the group keys don't fire. */
 export function useGroupKeyText(n: number | null): string {
   const text = useShortcutText(`viewer.switch-group-${n ?? 0}`);
-  return n !== null && isMac() ? text : "";
+  return n !== null && ctrlCmdChordsFire() ? text : "";
 }
 
 /** The group `teamKey` shows, read from the store so a rename shows at once. */
@@ -98,7 +102,7 @@ function useGroupKeyHint(teamKey: string, groups: readonly WorkspaceGroup[]) {
       return "";
     }
   };
-  const text = !isMac()
+  const text = !ctrlCmdChordsFire()
     ? ""
     : groups
         .slice(0, GROUP_KEY_COUNT)
