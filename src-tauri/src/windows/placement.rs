@@ -186,7 +186,7 @@ pub struct Placed {
 
 /// The primary monitor: the one at the desktop's origin, else the first listed.
 fn primary(monitors: &[MonitorInfo]) -> Option<&MonitorInfo> {
-    Iterator::find(&mut monitors.iter(), |m| {
+    Iterator::find(&mut <[_]>::iter(monitors), |m| {
         m.position == PhysicalPosition::new(0, 0)
     })
     .or_else(|| <[MonitorInfo]>::first(monitors))
@@ -204,11 +204,12 @@ fn match_monitor<'m>(
     key: &MonitorKey,
     monitors: &'m [MonitorInfo],
 ) -> Option<(&'m MonitorInfo, bool)> {
-    if let Some(full) = Iterator::find(&mut monitors.iter(), |m| &MonitorInfo::key(m) == key) {
+    if let Some(full) = Iterator::find(&mut <[_]>::iter(monitors), |m| &MonitorInfo::key(m) == key)
+    {
         return Some((full, true));
     }
     let name = key.name.as_ref()?;
-    let same_name = monitors.iter().filter(|m| m.name.as_ref() == Some(name));
+    let same_name = <[_]>::iter(monitors).filter(|m| m.name.as_ref() == Some(name));
     let nearest = Iterator::min_by(same_name, |a, b| {
         f64::total_cmp(
             &distance(a.position, key.position),
@@ -319,7 +320,7 @@ fn place_new(anchor: Anchor, monitors: &[MonitorInfo]) -> Placed {
     };
     let found = key
         .as_ref()
-        .and_then(|k| Iterator::find(&mut monitors.iter(), |m| &MonitorInfo::key(m) == k));
+        .and_then(|k| Iterator::find(&mut <[_]>::iter(monitors), |m| &MonitorInfo::key(m) == k));
     let Some(monitor) = found.or_else(|| primary(monitors)) else {
         unreachable!("a non-empty monitor list has a primary")
     };
@@ -381,7 +382,9 @@ fn monitor_of(
         let dy = f64::max(f64::max(y - cy, cy - (y + h)), 0.0);
         dx * dx + dy * dy
     };
-    Iterator::min_by(monitors.iter(), |a, b| f64::total_cmp(&gap(*a), &gap(*b)))
+    Iterator::min_by(<[_]>::iter(monitors), |a, b| {
+        f64::total_cmp(&gap(*a), &gap(*b))
+    })
 }
 
 /// The one reverse conversion: what a window reported (`outer` position, `inner` size, both
@@ -573,7 +576,7 @@ pub fn read_monitors<R: Runtime>(app: &tauri::AppHandle<R>) -> Vec<MonitorInfo> 
         return Vec::new();
     };
     match tauri::WebviewWindow::available_monitors(&main) {
-        Ok(monitors) => Iterator::collect(monitors.iter().map(monitor_info)),
+        Ok(monitors) => Iterator::collect(<[_]>::iter(&monitors).map(monitor_info)),
         Err(e) => {
             log::warn!(target: "windows", "monitors not read: {e}");
             Vec::new()

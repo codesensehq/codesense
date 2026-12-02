@@ -1158,7 +1158,7 @@ fn seed_section(
 ) -> (Vec<String>, bool) {
     let mut seeded = Vec::new();
     let mut seeded_at = <BTreeSet<usize> as Default>::default();
-    for (index, window) in Iterator::enumerate(section.windows.iter()) {
+    for (index, window) in Iterator::enumerate(<[_]>::iter(&section.windows)) {
         let Slot::Read(window) = window else {
             continue;
         };
@@ -1166,7 +1166,7 @@ fn seed_section(
             continue;
         }
         let items: Vec<ItemKey> =
-            Iterator::collect(window.items.iter().filter_map(|k| match k {
+            Iterator::collect(<[_]>::iter(&window.items).filter_map(|k| match k {
                 Slot::Read(k) => Some(k.clone()),
                 Slot::Raw(_) => None,
             }));

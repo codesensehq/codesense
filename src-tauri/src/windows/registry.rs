@@ -545,7 +545,7 @@ impl Locked<'_> {
     /// Queues `labels`, seeded by a restore, to be built at `main`'s next `window_ready`.
     pub fn queue_restore(&mut self, labels: Vec<String>) {
         let restore = &mut self.state.restore;
-        BTreeSet::extend(&mut restore.restoring, labels.iter().cloned());
+        BTreeSet::extend(&mut restore.restoring, <[_]>::iter(&labels).cloned());
         Vec::extend(&mut restore.to_build, labels);
     }
 
@@ -561,7 +561,7 @@ impl Locked<'_> {
 
     /// The seeded windows not yet ready and not failed.
     pub fn restoring_labels(&self) -> Vec<String> {
-        Iterator::collect(self.state.restore.restoring.iter().cloned())
+        Iterator::collect(BTreeSet::iter(&self.state.restore.restoring).cloned())
     }
 
     /// `main` has applied its saved state, just before it shows itself.
