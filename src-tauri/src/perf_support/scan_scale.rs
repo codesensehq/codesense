@@ -191,12 +191,14 @@ pub struct HtmlReport {
     pub dirty: usize,
     pub first_paint: FirstPaint,
     pub folders: Vec<FolderReport>,
+    /// Files whose row metadata the process keeps once every folder is listed.
+    pub row_meta_len: usize,
 }
 
 /// The hub's open path on the root: the first paint, the fill that completes it and one edit.
 #[derive(Debug, Serialize)]
 pub struct FirstPaint {
-    /// The cold first paint: the root's entries, one sample.
+    /// The cold first paint: the root's entries with no row metadata kept, one sample.
     pub paint_ms: f64,
     pub warm_p50_ms: f64,
     pub warm_p95_ms: f64,
@@ -219,9 +221,15 @@ pub struct FolderReport {
     /// Relative to the root; `""` is the root.
     pub folder: String,
     pub rows: usize,
+    /// md/html files whose head the cold listing opens: every one in the folder and, for its
+    /// summaries, in its child folders.
     pub files_read: usize,
+    /// The cold listing, with no row metadata kept: one sample.
+    pub cold_ms: f64,
+    /// The warm listings, after the cold one: p50 and p95, and the heads they open together.
     pub list_p50_ms: f64,
     pub list_p95_ms: f64,
+    pub warm_files_read: usize,
     pub whole: TintCall,
     pub scoped: TintCall,
 }
@@ -566,10 +574,14 @@ fn measure_html(
                 .untinted_rows(Some(folder.as_str()))
                 .map_err(|error| format!("listing {folder:?}: {error}"))
         };
+        file_surface::clear_row_meta(&root);
         file_surface::ROW_READS.take();
+        let start = Instant::now();
         listed()?;
+        let cold_ms = ms(start.elapsed());
         let files_read = file_surface::ROW_READS.take();
         let (rows, list) = time_runs(runs, listed)?;
+        let warm_files_read = file_surface::ROW_READS.take();
         let (whole_tints, whole) = time_runs(runs, || Ok(ContentAccess::git_tints(&access, None)))?;
         let (scoped_tints, scoped) = time_runs(runs, || {
             Ok(ContentAccess::git_tints(&access, Some(&absolute)))
@@ -589,8 +601,10 @@ fn measure_html(
             folder: folder.clone(),
             rows: rows.len(),
             files_read,
+            cold_ms,
             list_p50_ms: percentile(&list, 50),
             list_p95_ms: percentile(&list, 95),
+            warm_files_read,
             whole: tint_call(None, whole_tints.len(), &whole),
             scoped: tint_call(pathspec, scoped_tints.len(), &scoped),
         });
@@ -602,12 +616,14 @@ fn measure_html(
         dirty,
         first_paint,
         folders: reports,
+        row_meta_len: file_surface::row_meta_len(),
     })
 }
 
 /// The hub's open path on the root, timed: a cold paint and its fill, then
 /// `runs` warm paints. `edit_ms` is left for [`edit_ms`].
 fn first_paint(access: &ContentAccess, runs: usize) -> Result<FirstPaint, String> {
+    file_surface::clear_row_meta(&access.own);
     file_surface::ROW_READS.take();
     let start = Instant::now();
     let mut view = bench::paint(access);
@@ -948,7 +964,7 @@ impl Report {
             let paint = &tree.html.first_paint;
             out.push_str(&format!(
                 "file view first paint: cold {:.1} ms, warm p50 {:.1} / p95 {:.1} ms, fill {:.1} \
-                 ms, edit p50 {}, {} rows, {} files read; {} dirty\n",
+                 ms, edit p50 {}, {} rows, {} files read; {} dirty; {} files' row metadata kept\n",
                 paint.paint_ms,
                 paint.warm_p50_ms,
                 paint.warm_p95_ms,
@@ -958,12 +974,14 @@ impl Report {
                     .map_or_else(|| "n/a".to_owned(), |edit| format!("{edit:.1} ms")),
                 paint.rows,
                 paint.files_read,
-                tree.html.dirty
+                tree.html.dirty,
+                tree.html.row_meta_len
             ));
             for folder in &tree.html.folders {
                 out.push_str(&format!(
-                    "  {:<24} {:>7} rows {:>7} reads, list p50 {:>9.1} ms; status whole {} \
-                     paths p50 {:.1} ms, scoped {:?} {} paths p50 {:.1} ms\n",
+                    "  {:<24} {:>7} rows {:>7} reads, list cold {:>9.1} ms, warm p50 {:>9.1} ms \
+                     ({} reads); status whole {} paths p50 {:.1} ms, scoped {:?} {} paths p50 \
+                     {:.1} ms\n",
                     if folder.folder.is_empty() {
                         "(root)"
                     } else {
@@ -971,7 +989,9 @@ impl Report {
                     },
                     folder.rows,
                     folder.files_read,
+                    folder.cold_ms,
                     folder.list_p50_ms,
+                    folder.warm_files_read,
                     folder.whole.paths,
                     folder.whole.p50_ms,
                     folder.scoped.pathspec.as_deref().unwrap_or("(none)"),
