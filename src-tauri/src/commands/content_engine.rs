@@ -3693,6 +3693,61 @@ pub(crate) fn merge_launch_notify_hooks(
     let _ = arm_inbox(settings, cli);
 }
 
+/// Bind a launch's own status and reply hooks in its settings body to the tab's hook `token`:
+/// each entry running either verb, plain or with an earlier launch's token, now carries this
+/// one, and every status event runs it, even where the folder's settings run the plain hook
+/// too (the app refuses that copy in a tab with a token). Whether the hooks carry it: not for a
+/// CLI without project hooks, which posts none. `None` when `hooks` is not the shape the CLI
+/// expects.
+pub(crate) fn bind_launch_hooks_to_tab(
+    settings: &mut serde_json::Value,
+    cli: AgentCli,
+    target: HookTarget,
+    token: &hook::HookToken,
+) -> Option<bool> {
+    let Some(hooks) = project_hooks(cli) else {
+        return Some(false);
+    };
+    let tokened: Vec<(String, String)> = std::iter::once(hooks.status_verb)
+        .chain(hooks.reply_verb)
+        .map(|verb| {
+            (
+                hook::command(verb, target).command,
+                hook::command_for_tab(verb, target, token).command,
+            )
+        })
+        .collect();
+    if let Some(events) = settings.get_mut("hooks") {
+        for groups in events.as_object_mut()?.values_mut() {
+            for group in groups.as_array_mut()? {
+                let Some(entries) = group.get_mut("hooks").and_then(|h| h.as_array_mut()) else {
+                    continue;
+                };
+                for command in entries.iter_mut().filter_map(|e| e.get_mut("command")) {
+                    let serde_json::Value::String(current) = command else {
+                        continue;
+                    };
+                    let bare = hook::without_token(current);
+                    for (plain, bound) in &tokened {
+                        if *plain == bare {
+                            *current = bound.clone();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let events: Vec<&str> = status_hook_events(cli).collect();
+    let status = hook::command_for_tab(hooks.status_verb, target, token);
+    merge_hook_entry(settings, &events, status.entry(), &status.command)?;
+    if let Some(verb) = hooks.reply_verb {
+        let reply = hook::command_for_tab(verb, target, token);
+        merge_hook_entry(settings, &["Stop"], reply.entry(), &reply.command)?;
+    }
+    Some(true)
+}
+
 /// Required Agent startup checks existing folder settings, then projects hooks into
 /// the private per-session body. It never repairs or writes the launch folder. `writer` is
 /// the target of this host, which runs the launch.
@@ -9903,6 +9958,73 @@ mod tests {
         assert!(
             !tmp.path().join(".claude").exists(),
             "the folder is only read"
+        );
+    }
+
+    /// A launch's settings run its status and reply hooks with the tab's token on every event,
+    /// once each, even where the folder runs the plain status hook; nothing else changes, and a
+    /// relaunch's new token replaces the old one.
+    #[test]
+    fn a_launchs_status_and_reply_hooks_carry_the_tabs_token() {
+        let tmp = TempDir::new().unwrap();
+        let mut folder = serde_json::json!({});
+        merge_local_notify_hooks(
+            &mut folder,
+            tmp.path(),
+            AgentCli::Claude,
+            HookTarget::local(),
+        )
+        .unwrap();
+        std::fs::create_dir_all(tmp.path().join(".claude")).unwrap();
+        std::fs::write(
+            tmp.path().join(".claude/settings.local.json"),
+            serde_json::to_vec(&folder).unwrap(),
+        )
+        .unwrap();
+        let mut v = serde_json::json!({ "permissions": { "allow": ["Read"] } });
+        merge_launch_notify_hooks(&mut v, tmp.path(), AgentCli::Claude, HookTarget::local());
+        let untokened = v.clone();
+        let first = hook::HookToken::new("0123456789abcdef0123456789abcdef").unwrap();
+        let second = hook::HookToken::new("fedcba9876543210fedcba9876543210").unwrap();
+        for token in [&first, &second] {
+            assert_eq!(
+                bind_launch_hooks_to_tab(&mut v, AgentCli::Claude, HookTarget::local(), token),
+                Some(true)
+            );
+            let status = hook::command_for_tab(Verb::Notify, HookTarget::local(), token).command;
+            let reply = hook::command_for_tab(Verb::ReplyCheck, HookTarget::local(), token).command;
+            for ev in status_hook_events(AgentCli::Claude) {
+                let commands = hook_commands(&v, ev);
+                assert_eq!(
+                    commands.iter().filter(|c| **c == status).count(),
+                    1,
+                    "event {ev} runs the tokened hook once: {commands:?}"
+                );
+                assert_eq!(notify_count(&v, ev), 1, "and no plain or older one");
+            }
+            let stop = hook_commands(&v, "Stop");
+            assert_eq!(stop.iter().filter(|c| **c == reply).count(), 1, "{stop:?}");
+            assert!(!stop.contains(&hook::command(Verb::ReplyCheck, HookTarget::local()).command));
+            assert_eq!(v["permissions"], untokened["permissions"]);
+            let guard = hook::command(Verb::SecretGuard, HookTarget::local()).command;
+            let guards = |v: &serde_json::Value| {
+                hook_commands(v, "PreToolUse")
+                    .into_iter()
+                    .filter(|c| *c == guard)
+                    .count()
+            };
+            assert_eq!(
+                (guards(&v), guards(&untokened)),
+                (1, 1),
+                "the guard is as it was"
+            );
+            for ev in claude_inbox_events() {
+                assert_eq!(inbox_hook(&v, ev), inbox_hook(&untokened, ev));
+            }
+        }
+        assert!(
+            !v.to_string().contains(first.as_str()),
+            "the old token is gone"
         );
     }
 

@@ -773,8 +773,13 @@ export const terminalShellInfo = () => invoke<TerminalShellInfo>("terminal_shell
 export const setTerminalShellOverride = (shell?: string) =>
   invoke<TerminalShellInfo>("set_terminal_shell_override", { shell: shell?.trim() || null });
 
-export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
-  invoke<void>("write_pty", { sessionId, data });
+/**
+ * Write `data` into a session as typed. A page's automatic write (a chat bind's prime and its
+ * Enter nudges) passes `"agent"`: it is refused `askOpen` while the session waits on a
+ * permission ask, and never counts as the person's keystroke.
+ */
+export const writePty = (sessionId: RuntimeSessionReference, data: string, origin?: "agent") =>
+  invoke<void>("write_pty", { sessionId, data, ...(origin ? { origin } : {}) });
 
 /**
  * SW-GS-23: reliably submit a single line to an agent CLI's PTY. Unlike
@@ -791,6 +796,10 @@ export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
  * "left the box" from "still held"; callers that must know (the guarded auto-inject
  * path) map `submitted:false` to a distinct `send-not-submitted` reason. Callers
  * that don't care (the user chat/conflict send) ignore the result.
+ *
+ * `origin` is who the line comes from: an agent's or a page's (the default) is refused
+ * `askOpen` while the session waits on a permission ask; the person's own composer
+ * passes `"person"`.
  */
 export const submitPtyLine = (
   sessionId: RuntimeSessionReference,
@@ -800,6 +809,7 @@ export const submitPtyLine = (
     confirmMs?: number;
     timeoutMs?: number;
     maxNudges?: number;
+    origin?: "person" | "agent";
   } = {},
 ) =>
   invoke<{ submitted: boolean }>("submit_pty_line", {
@@ -809,6 +819,7 @@ export const submitPtyLine = (
     confirmMs: opts.confirmMs ?? SUBMIT_CONFIRM_MS,
     timeoutMs: opts.timeoutMs ?? SUBMIT_TIMEOUT_MS,
     maxNudges: opts.maxNudges ?? SUBMIT_MAX_NUDGES,
+    origin: opts.origin ?? "agent",
   });
 
 /** What became of a person's prompt (`send_prompt_to_agent`). `unknown` may have

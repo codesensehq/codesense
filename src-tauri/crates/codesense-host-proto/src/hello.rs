@@ -171,6 +171,11 @@ pub enum Capability {
     /// (`RetainViewers`), so a closed window never owns a session's size
     /// again. Gated by this capability alone (no protocol-minor bump).
     ViewerDetachV1,
+    /// Takes who is typing with every automatic write (`WriteInput`, and the
+    /// `origin` of `SubmitLine` and `SubmitShellLine`) and refuses an agent's
+    /// input while the session asks, checked before every keystroke. Gated by
+    /// this capability alone (no protocol-minor bump).
+    InputOriginV1,
     #[serde(other)]
     Unsupported,
 }

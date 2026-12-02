@@ -168,7 +168,11 @@ fn main() -> Result<(), String> {
         match step {
             Step::Sleep(duration) => std::thread::sleep(*duration),
             Step::Bytes(bytes) => domain
-                .write(&session, bytes)
+                .write(
+                    &session,
+                    bytes,
+                    codesense_pty_core::domain::InputOrigin::Person,
+                )
                 .map_err(|e| format!("write: {e:?}"))?,
             Step::Resize(cols, rows) => domain
                 .resize(&viewer, &session, *cols, *rows)

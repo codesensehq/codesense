@@ -3106,7 +3106,11 @@ pub(super) mod container {
             for client in &managed {
                 client
                     .domain_client()
-                    .write(&PtySessionId::new("same-session"), b"live\r")
+                    .write(
+                        &PtySessionId::new("same-session"),
+                        b"live\r",
+                        codesense_pty_core::domain::InputOrigin::Person,
+                    )
                     .unwrap();
             }
             assert!(wait_until(|| routing.output(locals[0]).contains("RM4E_A_LIVE")));
@@ -3152,7 +3156,11 @@ pub(super) mod container {
             assert!(resumed.is_empty(), "the retained stream must migrate cleanly");
             replacement
                 .domain_client()
-                .write(&PtySessionId::new("same-session"), b"go\r")
+                .write(
+                    &PtySessionId::new("same-session"),
+                    b"go\r",
+                    codesense_pty_core::domain::InputOrigin::Person,
+                )
                 .unwrap();
             assert!(wait_until(|| routing
                 .output(locals[0])

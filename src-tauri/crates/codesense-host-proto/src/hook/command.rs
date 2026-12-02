@@ -145,6 +145,85 @@ pub fn command(verb: Verb, target: HookTarget) -> HookCommand {
     }
 }
 
+/// The argument after the verb that carries a tab's hook token.
+pub const TOKEN_ARG: &str = "--tab-token";
+
+/// The header the bridge sends a tab's hook token in.
+pub const TOKEN_HEADER: &str = "X-Codesense-Hook-Token";
+
+/// A tab's hook token: minted for one launch, written only into that launch's own settings, so
+/// the app takes a hook post for the tab only from the hooks its CLI runs. Letters and digits
+/// alone, so it goes into a POSIX or PowerShell command line unquoted.
+#[derive(Clone, PartialEq, Eq)]
+pub struct HookToken(String);
+
+impl HookToken {
+    /// `token`, when it is 16 to 128 ASCII letters and digits.
+    pub fn new(token: &str) -> Option<Self> {
+        let valid =
+            (16..=128).contains(&token.len()) && token.chars().all(|c| c.is_ascii_alphanumeric());
+        valid.then(|| Self(token.to_owned()))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// Whether `presented` is this token, compared in time that doesn't depend on where they
+    /// differ.
+    pub fn is_presented(&self, presented: &str) -> bool {
+        let (a, b) = (presented.as_bytes(), self.0.as_bytes());
+        a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    }
+}
+
+impl std::fmt::Debug for HookToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HookToken(..)")
+    }
+}
+
+/// [`command`], with `token` after the verb, for one launch's own settings. Its marker is the
+/// verb's, so it is the same hook to every check that finds one.
+pub fn command_for_tab(verb: Verb, target: HookTarget, token: &HookToken) -> HookCommand {
+    let plain = command(verb, target);
+    let at = format!("hook {}", verb.as_str());
+    let tokened = format!("{at} {TOKEN_ARG} {}", token.as_str());
+    HookCommand {
+        command: plain.command.replacen(&at, &tokened, 1),
+        ..plain
+    }
+}
+
+/// `command` without the hook token [`command_for_tab`] put in it: the command of the hook it
+/// was made from, so an earlier launch's tokened hook is found and given a new token.
+pub fn without_token(command: &str) -> String {
+    let flag = format!(" {TOKEN_ARG} ");
+    let Some(at) = command.find(&flag) else {
+        return command.to_owned();
+    };
+    let rest = &command[at + flag.len()..];
+    let end = rest
+        .find(|c: char| !c.is_ascii_alphanumeric())
+        .unwrap_or(rest.len());
+    format!("{}{}", &command[..at], &rest[end..])
+}
+
+/// The hook token in a bridge hook's arguments after its verb, if any.
+pub fn token_arg<I, S>(args: I) -> Option<HookToken>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut args = args.into_iter();
+    while let Some(arg) = args.next() {
+        if arg.as_ref() == TOKEN_ARG {
+            return HookToken::new(args.next()?.as_ref());
+        }
+    }
+    None
+}
+
 /// The hook commands an earlier CodeSense wrote, each with the verb that replaces it. A
 /// settings entry whose command is exactly one of these (never a command that only contains
 /// one) is rewritten in place with [`command`].
@@ -170,6 +249,72 @@ pub fn legacy_verb(command: &str) -> Option<Verb> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_tab_token_rides_its_hooks_command_line_after_the_verb() {
+        let token = HookToken::new("0123456789abcdefABCDEF").unwrap();
+        assert_eq!(
+            command_for_tab(Verb::Notify, HookTarget::Posix, &token).command,
+            r#"[ -x "$CODESENSE_ACTIVITY_HOST/codesense-bridge" ] && "$CODESENSE_ACTIVITY_HOST/codesense-bridge" hook notify --tab-token 0123456789abcdefABCDEF || true"#
+        );
+        for target in HookTarget::ALL {
+            for verb in Verb::ALL {
+                let tokened = command_for_tab(verb, target, &token);
+                let plain = command(verb, target);
+                assert!(tokened.command.contains(&plain.marker), "{tokened:?}");
+                assert_eq!(tokened.marker, plain.marker);
+                assert_eq!(
+                    (tokened.shell, tokened.on_failure),
+                    (plain.shell, plain.on_failure)
+                );
+                assert_eq!(
+                    tokened.command.matches(token.as_str()).count(),
+                    1,
+                    "{tokened:?}"
+                );
+            }
+        }
+        assert_eq!(format!("{token:?}"), "HookToken(..)", "never logged");
+    }
+
+    #[test]
+    fn a_tokened_hook_without_its_token_is_the_hook_it_was_made_from() {
+        let token = HookToken::new("0123456789abcdefABCDEF").unwrap();
+        for target in HookTarget::ALL {
+            for verb in Verb::ALL {
+                let plain = command(verb, target).command;
+                let tokened = command_for_tab(verb, target, &token).command;
+                assert_eq!(without_token(&tokened), plain);
+                assert_eq!(without_token(&plain), plain);
+            }
+        }
+    }
+
+    #[test]
+    fn a_hook_token_is_letters_and_digits_only() {
+        for refused in [
+            "",
+            "short",
+            "0123456789abcdef $(id)",
+            "0123456789abcdef;x",
+            &"a".repeat(129),
+        ] {
+            assert_eq!(HookToken::new(refused), None, "{refused:?}");
+        }
+        assert!(HookToken::new(&"a".repeat(16)).is_some());
+    }
+
+    #[test]
+    fn the_token_is_read_from_the_hooks_arguments() {
+        let token = |args: &[&str]| token_arg(args).map(|t| t.as_str().to_owned());
+        assert_eq!(
+            token(&["--tab-token", "tabtokenfortests"]).as_deref(),
+            Some("tabtokenfortests")
+        );
+        assert_eq!(token(&[]), None);
+        assert_eq!(token(&["--tab-token"]), None);
+        assert_eq!(token(&["--tab-token", "not a token"]), None);
+    }
 
     #[test]
     fn each_target_writes_its_own_form() {
