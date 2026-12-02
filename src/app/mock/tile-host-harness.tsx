@@ -39,7 +39,7 @@ import { PinStrip } from "@/features/shell/components/pinned-edge";
 import { setBarOpen, showPin, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { BAR_RAIL_PX } from "@/features/shell/lib/right-bar-dock";
 import { BAR_DEFAULT_RATIO, barWidth } from "@/features/shell/lib/right-bar-width";
-import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
+import { railNameOf, TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
   TileTabFrame,
   TileTabsContext,
@@ -68,7 +68,7 @@ import {
   type TileWidthFloor,
 } from "@/shared/tiling/tile-host";
 import { registerKeepPredicate } from "@/shared/tiling/tile-keep-alive";
-import { moveTab } from "@/shared/tiling/tile-tabs";
+import { moveTab, tabsOf } from "@/shared/tiling/tile-tabs";
 import type { TileDropSide } from "@/shared/tiling/zones";
 import { TileSizeProvider, useTileSizeClass } from "@/shared/tiling/use-tile-size-class";
 import {
@@ -269,7 +269,13 @@ const renderBody = (key: string, context: TileBodyContext) => (
 const renderSkeleton = () => <div data-tile-skeleton="pane" className="h-full w-full bg-muted" />;
 
 const tabOf = (key: string): TileTab => ({ key, kind: "file", name: `docs/plans/${key}.md` });
-const renderRail = (key: string) => <TileRailFace tab={tabOf(key)} />;
+/** A folded cell's rail: its front tab, and how many tabs it holds. */
+const railOf = (cell: string) => {
+  const { keys, active } = tabsOf(state.tabs, cell);
+  return { tab: tabOf(active), count: keys.length };
+};
+const renderRail = (cell: string) => <TileRailFace {...railOf(cell)} />;
+const railName = (cell: string) => railNameOf(railOf(cell).tab);
 
 function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   return (
@@ -294,6 +300,7 @@ function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
               else if (!collapse && state.navFolded) set({ nav: true, navFolded: false });
             },
             renderRail,
+            railName,
           }
         : undefined,
     [s.floor, folded, navGives],

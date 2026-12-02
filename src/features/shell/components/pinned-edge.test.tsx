@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 /**
  * The pinned edge: the window's pins on the right, Inbox and Notes by default, each a 32 px strip
- * with its icon, caption and (the Inbox) its count; a pin past the third goes in at once and a
+ * with its icon, its name as its tooltip and (the Inbox) its count; a pin past the third goes in at once and a
  * full bar says so; and the Move to row's text, read before any click.
  */
 import { act, render, screen, waitFor, within } from "@testing-library/react";
@@ -67,7 +67,7 @@ describe("the default edge", () => {
     expect(screen.queryByRole("complementary", { name: "Pinned" })).toBeNull();
   });
 
-  it("draws each pin as a 32 px strip with its icon and caption, the Inbox with its count", async () => {
+  it("draws each pin as a 32 px strip with its icon and no caption, the Inbox with its count", async () => {
     render(<PinnedEdge />);
     const region = await edge();
     expect(region.className).toMatch(/\bw-8\b/);
@@ -75,11 +75,19 @@ describe("the default edge", () => {
     const notes = within(region).getByRole("button", { name: /^Notes/ });
     for (const pin of [inbox, notes]) {
       expect(pin.querySelector("svg")).not.toBeNull();
-      expect(pin.querySelector("[data-pin-caption]")).not.toBeNull();
+      expect(pin.querySelector("[data-pin-caption]")).toBeNull();
     }
-    expect(inbox.querySelector("[data-pin-caption]")?.textContent).toBe("Inbox");
     await waitFor(() => expect(inbox.querySelector("[data-pin-badge]")?.textContent).toBe("2"));
+    expect(inbox.textContent).toBe("2");
+    expect(notes.textContent).toBe("");
     expect(notes.querySelector("[data-pin-badge]")).toBeNull();
+  });
+
+  it("shows a pin's name as its tooltip on focus", async () => {
+    render(<PinnedEdge />);
+    const notes = await within(await edge()).findByRole("button", { name: /^Notes/ });
+    act(() => notes.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Notes");
   });
 
   it("names the Inbox pin with its count at 14:02, and adds open while it shows", async () => {

@@ -71,7 +71,7 @@ import { MIN_CELL_WIDTH_PX, MIN_CELL_HEIGHT_PX } from "../lib/tab-grid-layout";
 import { TerminalTileChrome } from "./terminal-tile-chrome";
 import type { SelectTabOptions } from "./terminal-tab-bar";
 import { TileNeedsYouSlot } from "./tile-needs-you-slot";
-import { TileRailFace } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, type TileTab } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
@@ -515,17 +515,15 @@ export function WorkspaceTerminalPanels({
     () => new Map(tiles.map((w) => [w.id, w.storyId?.trim() || w.storyTitle?.trim() || w.id])),
     [tiles],
   );
-  const renderRail = useCallback(
-    (id: string) => {
+  const railTab = useCallback(
+    (id: string): TileTab => {
       const name = railNames.get(id);
-      return (
-        <TileRailFace
-          tab={name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name }}
-        />
-      );
+      return name === undefined ? tabFaceOfKey(id) : { key: id, kind: "shell", name };
     },
     [railNames],
   );
+  const renderRail = useCallback((id: string) => <TileRailFace tab={railTab(id)} />, [railTab]);
+  const railName = useCallback((id: string) => railNameOf(railTab(id)), [railTab]);
 
   // PT-13: the whole grid stays a drop target for the empty-area / center
   // fallback; SW-EW-17 adds per-tile edge zones inside each frame.
@@ -564,6 +562,7 @@ export function WorkspaceTerminalPanels({
             renderLeaf={renderLeaf}
             arrangement={floor?.drawn}
             renderRail={renderRail}
+            railName={railName}
             onUnfold={floor?.unfold}
           />
         </div>

@@ -100,6 +100,14 @@ describe("the host's floor", () => {
     expect(tree).toEqual(before);
   });
 
+  it("names the rail Unfold and the tile's name, and shows the name on focus", async () => {
+    mount(row("a", "b", "c"), floor({ railName: (key) => `Tile ${key}` }));
+    fire();
+    expect(rail("a")).toHaveAccessibleName("Unfold Tile a");
+    act(() => rail("a")!.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Tile a");
+  });
+
   it("a folded body renders nothing while it folds", () => {
     mount(row("a", "b", "c"), floor());
     counts.reset();
