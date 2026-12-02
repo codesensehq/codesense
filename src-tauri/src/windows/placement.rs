@@ -1445,7 +1445,7 @@ pub(crate) mod fake_host {
 
     #[derive(Debug, Clone, PartialEq)]
     pub enum Effect {
-        Applied(String, Placed),
+        Applied(String, Box<Placed>),
         Slice(String),
         Armed,
         Rescued(String, RescueReason),
@@ -1483,7 +1483,7 @@ pub(crate) mod fake_host {
             effects
                 .into_iter()
                 .filter_map(|e| match e {
-                    Effect::Applied(label, placed) => Some((label, placed)),
+                    Effect::Applied(label, placed) => Some((label, *placed)),
                     _ => None,
                 })
                 .collect()
@@ -1525,7 +1525,7 @@ pub(crate) mod fake_host {
             self.unlocked("apply");
             self.effects
                 .borrow_mut()
-                .push(Effect::Applied(label.to_owned(), placed.clone()));
+                .push(Effect::Applied(label.to_owned(), Box::new(placed.clone())));
         }
 
         fn arm_geometry_flush(&self) {
@@ -2154,7 +2154,7 @@ mod step {
     #[test]
     fn a_no_monitor_rescue_is_rescued_onto_a_monitor_or_returns() {
         let w = window(Some(on_b()), Some(RescuedOn::NoMonitor));
-        let changes = on_monitors_changed(&[w.clone()], &[a()], Instant::now());
+        let changes = on_monitors_changed(std::slice::from_ref(&w), &[a()], Instant::now());
         assert!(matches!(
             changes.as_slice(),
             [PlacementChange::Rescue { .. }]
