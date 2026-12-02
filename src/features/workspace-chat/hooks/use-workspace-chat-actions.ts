@@ -70,15 +70,21 @@ export function useWorkspaceChatActions(
   const dismiss = useCallback((clientId: string) => discardSend(scope, clientId), [scope]);
 
   /** Post `text`, with one GIF sent under `team`, the team its search used (the room's team,
-   *  never the viewer's active one). */
+   *  never the viewer's active one), or one staged image by its `imageToken`, also under
+   *  `team`. */
   const send = useCallback(
-    async (text: string, media?: HumanMedia, team?: InboxTeam) => {
+    async (text: string, media?: HumanMedia, team?: InboxTeam, imageToken?: string) => {
       setSendError(null);
       setSending(true);
       try {
-        await workspaceChatSend(workspaceId, text, media ? { media, team } : undefined);
+        await workspaceChatSend(
+          workspaceId,
+          text,
+          imageToken ? { imageToken, team } : media ? { media, team } : undefined,
+        );
         // The engine's own `codesense:workspace-chat-updated` event will nudge the hook to
-        // re-read and render the message. A GIF send has no pending row; its draft stays staged.
+        // re-read and render the message. A picture send has no pending row; its draft stays
+        // staged.
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setSendError(message);

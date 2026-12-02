@@ -2,7 +2,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
-import type { HumanMedia, InboxTeam } from "@/tauri/commands";
+import type { HumanMedia, InboxTeam, IngestedImage } from "@/tauri/commands";
+import { useComposerFileDrop } from "@/shared/hooks/use-composer-file-drop";
 import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 import { stopEscape, toHumanMedia, useGifCompose } from "../lib/use-gif-compose";
 import { useEmojiCompose } from "../lib/use-emoji-compose";
@@ -30,8 +31,9 @@ export interface WorkspaceChatComposeProps {
   sending: boolean;
   error: string | null;
   onDismissError: () => void;
-  /** `media` is the staged GIF: its animated URL, description and where it came from. */
-  onSend: (text: string, media?: HumanMedia) => Promise<void>;
+  /** `media` is the staged GIF: its animated URL, description and where it came from.
+   *  `imageToken` is a staged image's (dropped or pasted), never sent with `media`. */
+  onSend: (text: string, media?: HumanMedia, imageToken?: string) => Promise<void>;
   /** The room's team, which every GIF search and send uses. Null: no GIF button. */
   gifTeam?: InboxTeam | null;
   /** The picker's `act` and consent for a team; the native one by default. */
@@ -96,6 +98,31 @@ export function WorkspaceChatCompose({
     onButtonKeyDown: onEmojiButtonKeyDown,
     onHostKeyDown: onEmojiHostKeyDown,
   } = useEmojiCompose({ textareaRef, onChange: setText, visible, sheet });
+  // One picture per message: a staged image (dropped or pasted) and a staged GIF replace
+  // each other.
+  const [image, setImage] = useState<IngestedImage | null>(null);
+  const [stageNote, setStageNote] = useState<string | null>(null);
+  useEffect(() => {
+    if (media) {
+      setImage(null);
+      setStageNote(null);
+    }
+  }, [media]);
+  const dropEnabled = useRef(visible && !sending);
+  useEffect(() => {
+    dropEnabled.current = visible && !sending;
+  });
+  const fileDrop = useComposerFileDrop({
+    targetRef: formRef,
+    enabledRef: dropEnabled,
+    onStaged: (next, note) => {
+      setMedia(null);
+      setImage(next);
+      setStageNote(note);
+      textareaRef.current?.focus();
+    },
+    onError: setStageNote,
+  });
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -106,21 +133,23 @@ export function WorkspaceChatCompose({
   }, [text]);
 
   const trimmed = text.trim();
-  const canSend = !sending && (trimmed.length > 0 || staged);
+  const canSend = !sending && (trimmed.length > 0 || staged || image !== null);
 
   const handleSend = useCallback(async () => {
     if (!canSend) return;
     const toSend = trimmed;
-    const gif: HumanMedia | undefined = media ? toHumanMedia(media) : undefined;
+    const gif: HumanMedia | undefined = media && !image ? toHumanMedia(media) : undefined;
     try {
-      await onSend(toSend, gif);
+      await (image ? onSend(toSend, undefined, image.token) : onSend(toSend, gif));
       setText((current) => (current.trim() === toSend ? "" : current));
       if (gif) setMedia(null);
+      if (image) setImage((current) => (current === image ? null : current));
+      setStageNote(null);
     } catch {
       // Error is already surfaced by the parent via the `error` prop; don't
       // clear the text or the GIF so the user can retry/edit.
     }
-  }, [canSend, media, onSend, trimmed, setText, setMedia]);
+  }, [canSend, media, image, onSend, trimmed, setText, setMedia]);
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -142,6 +171,7 @@ export function WorkspaceChatCompose({
       className="wc-compose"
       data-testid="workspace-chat-compose"
       data-narrow={form.narrow || undefined}
+      data-drop-over={fileDrop.isDragOver || undefined}
       onSubmit={(e) => {
         e.preventDefault();
         void handleSend();
@@ -163,6 +193,32 @@ export function WorkspaceChatCompose({
             textareaRef.current?.focus();
           }}
         />
+        {image && (
+          <div className="wc-gif-stage" data-testid="workspace-chat-image">
+            <div className="cs-gif gs">
+              <div className="gs-media">
+                <div className="gs-thumb" role="img" aria-label={`Image: ${image.alt}`}>
+                  <img alt="" src={image.preview} draggable={false} />
+                  <button
+                    type="button"
+                    className="gs-x"
+                    aria-label="Remove image"
+                    onClick={() => {
+                      setImage(null);
+                      setStageNote(null);
+                      textareaRef.current?.focus();
+                    }}
+                  >
+                    <RemoveIcon />
+                  </button>
+                </div>
+              </div>
+              <div className="gs-f">
+                <span className="gs-help">{image.alt}</span>
+              </div>
+            </div>
+          </div>
+        )}
         <textarea
           ref={textareaRef}
           className="wc-compose__textarea"
@@ -174,7 +230,14 @@ export function WorkspaceChatCompose({
           readOnly={sending}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
+          onPaste={fileDrop.onPaste}
         />
+        {stageNote && (
+          <div className="wc-compose__error" role="status" data-testid="workspace-chat-stage-note">
+            <AlertIcon />
+            <span>{stageNote}</span>
+          </div>
+        )}
         {errorMessage && (
           <div className="wc-compose__error" role="alert">
             <AlertIcon />
@@ -228,6 +291,20 @@ export function WorkspaceChatCompose({
         </div>
       </div>
     </form>
+  );
+}
+
+function RemoveIcon(): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.75"
+      aria-hidden="true"
+    >
+      <path d="m4 4 8 8M12 4l-8 8" strokeLinecap="round" />
+    </svg>
   );
 }
 

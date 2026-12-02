@@ -322,6 +322,11 @@
     border-color 120ms ease-out,
     box-shadow 120ms ease-out;
 }
+/* A Finder image dragged over the composer. */
+.wc-compose[data-drop-over] .wc-compose__field {
+  border-color: var(--wc-accent);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 22%, transparent);
+}
 .wc-compose__field:focus-within {
   border-color: color-mix(in oklab, var(--wc-accent) 55%, var(--wc-border));
   box-shadow: 0 0 0 3px color-mix(in oklab, var(--wc-accent) 14%, transparent);
