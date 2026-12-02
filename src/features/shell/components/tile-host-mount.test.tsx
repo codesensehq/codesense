@@ -189,7 +189,10 @@ const orgs = vi.hoisted(() => ({
   ],
 }));
 vi.mock("@/shared/stores/org-store", () => ({
-  useOrgStore: (select: (s: unknown) => unknown) => select({ orgs: orgs.list }),
+  // The owner gate reads it outside React too, to map a doc tile to its file's tab.
+  useOrgStore: Object.assign((select: (s: unknown) => unknown) => select({ orgs: orgs.list }), {
+    getState: () => ({ orgs: orgs.list }),
+  }),
 }));
 vi.mock(
   "@/components/ui/resizable",

@@ -15,7 +15,7 @@
  * satellite hands its renderer `handed-off`, which retires the frame; an abort renders
  * the item again.
  */
-import { flushFramesWhere } from "@/features/dashboard/lib/frame-lifecycle";
+import { flushFramesWhere, type LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
 import { frameOf } from "@/features/dashboard/lib/frame-of";
 import {
   holdsTileTab,
@@ -32,7 +32,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import type { ClosedEntry } from "@/shared/tiling/tile-keys";
 
-import { canonicalItemKey, type ItemKey } from "./item-key";
+import { canonicalItemKey, TILE_ITEM_KIND, type ItemKey } from "./item-key";
 import { openItemTab, openWhenTeamReady, repoPathForItem } from "./items-returned";
 import { markRefusalShown, takeRefusalShown } from "./shown-refusals";
 import { tileKeyOfItem } from "./tile-tab-item";
@@ -42,6 +42,7 @@ import type {
   HandOffAck,
   HandOffRequest,
   MoveAborted,
+  MoveOrigin,
 } from "./window-slice";
 
 /** How a window lets an item go and takes it back. `R` is what `record` keeps for a
@@ -53,6 +54,13 @@ export interface HandOffSide<R = unknown> {
   letGo(key: ItemKey, recorded: R | undefined): true | AbortReason;
   /** The move aborted after `letGo`: show the item again. */
   takeBack(key: ItemKey, recorded: R | undefined): void;
+  /** Answers before the flush: a reason refuses at once, `now` lets go with nothing to flush.
+   *  Without it an unsaved edit refuses `dirty`. */
+  before?(key: ItemKey, origin: MoveOrigin): AbortReason | "now" | null;
+  /** The frames the item hosts; without it, the frames showing the item's path. */
+  framesOf?(key: ItemKey): (frame: LiveFrame) => boolean;
+  /** The move committed after `letGo`. */
+  committed?(key: ItemKey, recorded: R | undefined): void;
 }
 
 export interface HandOff {
@@ -65,39 +73,57 @@ export function isItemDirty(key: ItemKey): boolean {
   return readTeamKeyed(useViewerStore.getState().editingDirtyPaths, key.team, []).includes(key.id);
 }
 
+interface SourceMove {
+  key: ItemKey;
+  side: HandOffSide<unknown>;
+  recorded?: unknown;
+  released: boolean;
+}
+
+/** `side` lets go of the window's tabs; `tile`, when given, of its tile bodies. */
 export function createHandOff<R>(
   side: HandOffSide<R>,
   ack: (ack: HandOffAck) => Promise<AckOutcome>,
+  tile?: HandOffSide<unknown>,
 ): HandOff {
   // The moves this window is the source of, by moveId, until they commit or abort.
-  const moves = new Map<string, { key: ItemKey; recorded?: R; released: boolean }>();
-  const answer = async (reply: HandOffAck) => {
+  const moves = new Map<string, SourceMove>();
+  const answer = async (reply: HandOffAck, move?: SourceMove) => {
     if (!reply.ok) moves.delete(reply.moveId);
     try {
-      if ((await ack(reply)) === "committed") moves.delete(reply.moveId);
+      if ((await ack(reply)) !== "committed") return;
+      moves.delete(reply.moveId);
+      move?.side.committed?.(move.key, move.recorded);
     } catch (e) {
       logger.warn("windows", `hand-off ack for ${reply.moveId} not sent: ${String(e)}`);
     }
   };
   return {
-    async onHandOff({ key, moveId, budgetMs }) {
+    async onHandOff({ key, moveId, budgetMs, origin }) {
       takeRefusalShown(key);
-      if (isItemDirty(key)) return answer({ moveId, ok: false, reason: "dirty" });
-      const move = { key, recorded: side.record?.(key), released: false };
+      const by = (key.kind === TILE_ITEM_KIND && tile ? tile : side) as HandOffSide<unknown>;
+      const early = by.before ? by.before(key, origin) : isItemDirty(key) ? "dirty" : null;
+      if (early !== null && early !== "now") return answer({ moveId, ok: false, reason: early });
+      const move: SourceMove = { key, side: by, recorded: by.record?.(key), released: false };
       moves.set(moveId, move);
-      await flushFramesWhere((f) => frameOf(f, key.team, key.id), budgetMs);
+      if (early === null) {
+        await flushFramesWhere(
+          by.framesOf?.(key) ?? ((f) => frameOf(f, key.team, key.id)),
+          budgetMs,
+        );
+      }
       // An abort during the flush ends the move: the item stays.
       if (moves.get(moveId) !== move) return;
-      const gone = side.letGo(key, move.recorded);
+      const gone = by.letGo(key, move.recorded);
       if (gone !== true) return answer({ moveId, ok: false, reason: gone });
       move.released = true;
-      return answer({ moveId, ok: true });
+      return answer({ moveId, ok: true }, move);
     },
     onAborted({ moveId }) {
       const move = moves.get(moveId);
       if (!move) return;
       moves.delete(moveId);
-      if (move.released) side.takeBack(move.key, move.recorded);
+      if (move.released) move.side.takeBack(move.key, move.recorded);
     },
   };
 }

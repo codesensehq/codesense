@@ -109,7 +109,7 @@ import { PANE_FLOOR_PX } from "@/shared/tiling/size-class";
 import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-window";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
-import { TILE_OWNER_GATE } from "@/shared/windows/tile-body-owner";
+import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -511,6 +511,7 @@ function ActiveTeamHost({
   // The window's pins mount for the right bar only, and none until the org root is known, so a
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
+  const tileHostRef = useTileHostRef();
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
   const docked = useBarDocked();
@@ -600,6 +601,7 @@ function ActiveTeamHost({
                 bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
+                handleRef={tileHostRef}
                 renderSurface={renderShowingElsewhere}
               />
             </TileTabsContext.Provider>
