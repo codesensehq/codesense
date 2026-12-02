@@ -49,6 +49,12 @@ export function useViewerChrome(): ViewerChrome {
   };
 }
 
+/** Whether `el` is in a tile that is not the focused one (its frame draws no focus edge). */
+function inUnfocusedTile(el: HTMLElement): boolean {
+  const frame = el.closest("[data-tile-frame]");
+  return !!frame && !frame.hasAttribute("data-tile-focused");
+}
+
 /**
  * Keyboard scroll shortcuts for the active file viewer, bound to its scroll
  * container. Skips when focus is in an input/terminal/scratch-note, and only
@@ -75,6 +81,8 @@ export function useViewerScrollKeys(
       if (inInput) return;
       if (getActivePaneType() !== "file") return;
       if (scrollRef.current && isInHiddenTeam(scrollRef.current)) return;
+      // A viewer in a tile takes the keys only while its tile is the focused one.
+      if (scrollRef.current && inUnfocusedTile(scrollRef.current)) return;
 
       const cmd = hasMod(e);
 

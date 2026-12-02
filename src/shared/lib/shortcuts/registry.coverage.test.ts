@@ -82,10 +82,11 @@ describe("SHORTCUT_ACTIONS", () => {
     // New tab in a tile: + 1 (viewer.new-tile-tab — ⌥⇧⌘N, the focused tile's + New tab menu).
     // The tab menu's moves in the palette: + 3 (viewer.split-tile-tab-right/down and
     // viewer.move-tile-tab-to — unbound, the acting tile's shown tab).
+    // Open to the side: + 1 (viewer.open-to-the-side — ⌥⌘\, the nav's selected file).
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(91);
+    expect(SHORTCUT_ACTIONS).toHaveLength(92);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {
@@ -371,6 +372,19 @@ describe("SHORTCUT_ACTIONS", () => {
     expect(gotoHeading?.menuPath).toEqual(["Go", "Go to Heading"]);
     expect(isReservedKeystroke("CmdOrCtrl+Shift+O")).toBeNull();
     expect(findConflict("CmdOrCtrl+Shift+O", {}, "nav.goto-heading")).toBeNull();
+  });
+
+  it("⌘T keeps its one action, chord, scope and menu row, tiles on or off", () => {
+    // With tiles on its run opens a shell tab in a focused agent tile (registry.tile-menus.test.ts);
+    // no second action takes ⌘T for it, so Settings and the menu show the one row.
+    const ids = SHORTCUT_ACTIONS.filter((a) => a.defaultKeystroke === "CmdOrCtrl+T").map(
+      (a) => a.id,
+    );
+    expect(ids).toEqual(["viewer.new-terminal-tab"]);
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.new-terminal-tab");
+    expect(action?.scope).toBe("workspace");
+    expect(action?.menuPath).toEqual(["File", "New Terminal Tab"]);
+    expect(action?.available).toBeUndefined();
   });
 
   it("includes the terminal tab verbs at their default keys and scopes, conflict-free", () => {

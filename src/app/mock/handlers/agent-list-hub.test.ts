@@ -117,7 +117,7 @@ describe("the mock Status view", () => {
   );
   const rows = agentListStatusRows(all, sessions);
 
-  it("ranks Needs answer, then Working, then Ready", () => {
+  it("ranks Input needed, then Working, then Ready", () => {
     expect(rows.map((r) => [r.sessionRef, r.statusGroup])).toEqual([
       ["sess-ask", 0],
       ["sess-work", 1],

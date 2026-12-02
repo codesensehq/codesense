@@ -215,7 +215,7 @@ describe("in-tile question banner — seam", () => {
     expect(useManagedSessionStore.getState().states["sid-a"]).toBe("awaiting-answer");
   });
 
-  it("a pending question marks the tab Needs answer, like its agents-list row", () => {
+  it("a pending question marks the tab Input needed, like its agents-list row", () => {
     renderApp();
     act(() => {
       projectSessionStatus("sid-a", "thinking");
@@ -226,7 +226,7 @@ describe("in-tile question banner — seam", () => {
     // a pending `ask_user` projects to the specific `question` mark —
     // the `?` glyph — not the generic `permission` lock.
     expect(tabDot("sid-a")?.className).toContain("cs-mark-question");
-    expect(tabDot("sid-a")?.getAttribute("aria-label")).toMatch(/^Needs answer/);
+    expect(tabDot("sid-a")?.getAttribute("aria-label")).toMatch(/^Input needed/);
   });
 
   it("typing into the terminal while a question arrives never answers it or moves focus", async () => {

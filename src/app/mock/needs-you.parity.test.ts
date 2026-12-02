@@ -15,17 +15,27 @@
 // rows it counts, so the parity is on the items and not only their number. A surface on
 // the Rust side gets its row in `needs_you_tests.rs` instead.
 //
+// An agent tile's tab and activity row read the set by session: each running agent's tab wears
+// the needs mark when the set holds an item about its session, and its activity row tells a
+// question (with its text) or a permission ask. Their rows render each surface for the place's
+// running agents over the topic's rows.
+//
 // The Inbox count (the Inbox pin's badge and the title-bar count) counts Inbox cards only: an
 // agent's own item counts on its tab, not here. It shows no ids, so its rows render each surface
 // in a window holding the place's teams and compare the number it shows with the set's cards
 // there.
 import { act, render, screen, waitFor } from "@testing-library/react";
+import type { SessionListRow } from "@/tauri/commands";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { createMockBackend } from "./mock-backend";
 import { resolveScenario } from "./scenario";
 import { SAMPLE_DAY } from "./sample-day";
-import type { HubSnapshot } from "@/features/dashboard/lib/live-hub";
+import { liveHub, type HubSnapshot } from "@/features/dashboard/lib/live-hub";
+import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
+import { AgentActivityRow } from "@/features/viewer/components/agent-activity-row";
+import { AgentTabIcon } from "@/features/viewer/components/agent-tab-face";
+import { resetNeedsYouSetForTests } from "@/features/weft/hooks/use-needs-you-set";
 import { cardKind } from "./handlers/needs-you";
 import mergeCardCases from "../../../tests/fixtures/merge-card-cases.json";
 import { readInboxWaiting } from "@/features/shell/lib/inbox-waiting";
@@ -39,6 +49,7 @@ import {
   type NeedsYouRow,
 } from "@/features/viewer/lib/workspace-header-model";
 import type { Org } from "@/shared/types/domain";
+import { waitingBySession, waitingLine } from "@/features/viewer/lib/agent-waiting";
 
 /** Each count read the app has had answered. */
 const counted = vi.hoisted(() => ({ reads: 0 }));
@@ -109,8 +120,27 @@ function expected(place: Place): string[] {
     .sort();
 }
 
+/** The agent tiles' Waiting: the topic as an agent tile reads it (every team's set, by session),
+ *  shown on the place's items whose session's tile reads as waiting. */
+async function tileWaitingIds(place: Place): Promise<string[]> {
+  const all = (await invoke("live_hub_subscribe", {
+    topic: "needsYou",
+    viewKey: "all",
+  })) as HubSnapshot;
+  const waiting = waitingBySession(all.snapshot);
+  const view = (await invoke("live_hub_subscribe", {
+    topic: "needsYou",
+    viewKey: place,
+  })) as HubSnapshot;
+  return view.snapshot
+    .filter((row) => waiting.has(String(row.session)))
+    .map((row) => row.id)
+    .sort();
+}
+
 const SURFACES: { name: string; read: (place: Place) => Promise<string[]> }[] = [
   { name: "the needsYou topic", read: topicIds },
+  { name: "the agent tiles' Waiting", read: tileWaitingIds },
 ];
 
 /** The teams a window at `place` holds: every team, or the place's own. */
@@ -191,6 +221,23 @@ describe("needs-you parity on the 14:02 sample day", () => {
         expect(await surface.read(place)).toEqual(expected(place));
       });
 
+  it("the agent tiles' Waiting lines read the set, the question in its own words", async () => {
+    const all = (await invoke("live_hub_subscribe", {
+      topic: "needsYou",
+      viewKey: "all",
+    })) as HubSnapshot;
+    const lines = [...waitingBySession(all.snapshot)].map(([session, w]) => [
+      session,
+      waitingLine(w),
+    ]);
+    expect(lines.sort()).toEqual([
+      ["tab-architect", "Waiting for you · paused at its spend cap"],
+      ["tab-design", "Waiting for you · it asks for permission"],
+      ["tab-story-418", "Waiting for you · a PR to merge or send back"],
+      ["tab-story-431", "Waiting for you · pins per window or per group?"],
+    ]);
+  });
+
   for (const surface of COUNT_SURFACES)
     for (const place of PLACES)
       it(`${surface.name} counts the set's Inbox cards in ${place}`, async () => {
@@ -257,4 +304,95 @@ describe("needs-you parity on the 14:02 sample day", () => {
     for (const { name, summary, text, kind } of mergeCardCases.cases)
       expect(cardKind({ summary, text }), name).toBe(kind);
   });
+
+  for (const place of PLACES)
+    it(`the agent tabs' needs marks are the set's sessions in ${place}`, async () => {
+      const marked = await agentTiles(place, (key) =>
+        createElement(AgentTabIcon, { tileKey: key }),
+      );
+      const sessions = [...new Set(expected(place).map(sessionOf))].sort();
+      await waitFor(() =>
+        expect(
+          marked()
+            .filter(([, el]) => el.querySelector("[data-tile-tab-needs]"))
+            .map(([sid]) => sid)
+            .sort(),
+        ).toEqual(sessions),
+      );
+    });
+
+  it("the activity row tells the set's question, with its text, and its permission ask", async () => {
+    const rows = await agentTiles("team:acme/delivery", (key, session) =>
+      createElement(AgentActivityRow, { tileKey: key, sessionId: session, live: false }),
+    );
+    const stateOf = (sid: string) =>
+      rows()
+        .find(([s]) => s === sid)?.[1]
+        .querySelector<HTMLElement>("[data-state]")?.dataset.state;
+    await waitFor(() => expect(stateOf("tab-story-431")).toBe("waiting"));
+    const question = rows().find(([s]) => s === "tab-story-431")![1];
+    expect(question.textContent).toContain("Waiting for you · pins per window or per group?");
+    expect(stateOf("tab-design")).toBe("input-needed");
+    // Every other running agent's row tells its work, not a wait.
+    expect(
+      rows()
+        .filter(([sid]) => sid !== "tab-story-431" && sid !== "tab-design")
+        .map(([sid]) => stateOf(sid))
+        .every((state) => state === "working"),
+    ).toBe(true);
+  });
 });
+
+/** The session an item of the set is about, from the fixture. */
+const sessionOf = (id: string) =>
+  SAMPLE_DAY.expect.needsYou.find((item) => item.id === id)!.session;
+
+/** Renders `surface` for each running agent of a team in `place`, as an agent tile names it, with
+ *  the host's needs-you set from the topic's rows; returns a reader of each one's element by
+ *  session. */
+async function agentTiles(
+  place: Place,
+  surface: (tileKey: string, session: string) => ReturnType<typeof createElement>,
+): Promise<() => [string, HTMLElement][]> {
+  resetNeedsYouSetForTests();
+  vi.spyOn(liveHub, "watch").mockImplementation((topic, viewKey, callback) => {
+    if (topic === "needsYou")
+      void (invoke("live_hub_subscribe", { topic, viewKey }) as Promise<HubSnapshot>).then(
+        (snapshot) => callback(snapshot),
+      );
+    return () => {};
+  });
+  const agents = SAMPLE_DAY.agents.filter(
+    (a) =>
+      a.team && a.state !== "ended" && (place === "all" || place === `team:${a.org}/${a.team}`),
+  );
+  useInboxSessionsStore.setState({
+    sessions: agents.map(
+      (a) =>
+        ({
+          handle: `_worker/${a.org}/${a.team}/${a.handle}`,
+          sessionId: a.session,
+          state: "running",
+        }) as SessionListRow,
+    ),
+  });
+  const view = render(
+    createElement(
+      "div",
+      null,
+      agents.map((a) =>
+        createElement(
+          "span",
+          { key: a.session, "data-probe": a.session },
+          surface(`agent:${a.org}:${a.team}/${a.handle}`, a.session),
+        ),
+      ),
+    ),
+  );
+  await act(async () => {});
+  return () =>
+    [...view.container.querySelectorAll<HTMLElement>("[data-probe]")].map((el) => [
+      el.dataset.probe!,
+      el,
+    ]);
+}

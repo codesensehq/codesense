@@ -65,15 +65,22 @@ export function matchKeyOf(ref: string, match: string): string | null {
 export function openMatch(ref: string, match: string): boolean {
   const teamKey = getActiveTeamKey();
   const to = matchKeyOf(ref, match);
-  if (!teamKey || !to) return false;
+  return !!teamKey && !!to && showInGonePlace(teamKey, ref, to);
+}
+
+/** Shows `to` in the place of the gone `from` in `teamKey`'s tiles, as one layout undo step: a
+ *  moved file's match, or another worktree's diff where a gone worktree's was. A `to` already open
+ *  elsewhere is shown where it is. False when the tiles don't hold `from`. */
+export function showInGonePlace(teamKey: string, from: string, to: string): boolean {
+  if (from === to) return false;
   const layout = tileLayoutOf(teamKey);
   if (cellHolding(layout, to)) return openKeyInTiles(teamKey, to);
-  const cell = cellHolding(layout, ref);
-  const next = cell && replaceKey(layout, cell, ref, to);
+  const cell = cellHolding(layout, from);
+  const next = cell && replaceKey(layout, cell, from, to);
   if (!next) return false;
   const gesture: KitOp | undefined =
-    cell === ref && tabsOf(layout.cells, cell).keys.length === 1
-      ? { op: "replace", from: ref, to }
+    cell === from && tabsOf(layout.cells, cell).keys.length === 1
+      ? { op: "replace", from, to }
       : undefined;
   return commitTileLayout(teamKey, next, { gesture: "notFound.openMatch" }, gesture);
 }

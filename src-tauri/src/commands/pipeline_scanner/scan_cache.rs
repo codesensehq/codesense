@@ -25,29 +25,34 @@
 //! - The lock is held for one lookup or insert, never across the walk, so two
 //!   scans of one root stay correct: at worst both parse the same file. Values
 //!   are `Arc`s, so a lookup under the lock is a reference-count bump.
-//! - In memory for the session. A root's cache lives until the app quits and
-//!   is bounded by that root's file count: a complete walk prunes the paths it
-//!   no longer sees.
+//! - Bounded by the root's file count: a complete walk prunes the paths it no
+//!   longer sees.
+//! - Kept across launches ([`persist`]). The app's scan loads a root's file on
+//!   its first scan of that root and writes it back behind its scans, so a
+//!   relaunch reads only the files that changed. [`scan_cache_for`] itself is
+//!   memory only.
 
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::UNIX_EPOCH;
+
+use serde::{Deserialize, Serialize};
 
 use crate::commands::pipeline_format::FrontmatterFields;
 use crate::content_engine::mtime_cache::{
     lock_recover, shared, FileStamp, MtimeKeyedCache, SharedMtimeCache,
 };
 
+pub(super) mod persist;
 #[cfg(test)]
 pub(super) mod tests;
 
 /// The parse of a md/html file the frontmatter cache didn't serve fresh: a doc,
 /// a file with no frontmatter, an `.html` with or without `cs:*` tags, an
 /// orphan or stale story, or an inherited file.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct EntryParse {
     pub(super) fields: FrontmatterFields,
     pub(super) parse_error: Option<String>,
@@ -59,7 +64,7 @@ pub(super) struct EntryParse {
 
 /// The parse of a directory's main doc. `purpose_text` depends on the summary
 /// headings, so it is valid only for the headings `headings_key` names.
-#[derive(Debug)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(super) struct MainParse {
     pub(super) headings_key: u64,
     pub(super) fields: FrontmatterFields,
@@ -118,11 +123,19 @@ pub(super) fn stamp_mtime(stamp: FileStamp) -> u64 {
 }
 
 /// Identifies a summary-headings list, so a main doc's cached parse is used
-/// only under the headings it was parsed with.
+/// only under the headings it was parsed with. Blake3 over each heading's
+/// length and bytes: stable across toolchains, so a persisted parse keeps its
+/// key.
 pub(super) fn headings_key(headings: &[String]) -> u64 {
-    let mut hasher = std::hash::DefaultHasher::new();
-    Hash::hash(headings, &mut hasher);
-    hasher.finish()
+    let mut hasher = blake3::Hasher::new();
+    for heading in headings {
+        hasher.update(&u64::to_le_bytes(heading.len() as u64));
+        hasher.update(heading.as_bytes());
+    }
+    let hash = hasher.finalize();
+    let mut key = [0u8; 8];
+    key.copy_from_slice(&hash.as_bytes()[..8]);
+    u64::from_le_bytes(key)
 }
 
 /// One scan's use of its root's cache. A scan that walks the whole root

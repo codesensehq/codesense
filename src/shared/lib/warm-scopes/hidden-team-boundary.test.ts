@@ -167,9 +167,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
       "the list id embeds the normalized teamKey, which is not guaranteed unique across orgs; the only mount is the single dock, so the lookup finds one list.",
   },
   "src/features/viewer/lib/attention-alerts-controller.ts": {
-    count: 3,
+    count: 2,
     reason:
-      "singleton controller: window pointer and key capture for dismissing alerts, and a page-wide 'is a dialog open' scan; none is per team.",
+      "singleton controller: window pointer capture for telling a notification click from a click into the app, and a page-wide 'is a dialog open' scan; none is per team.",
   },
   "src/features/viewer/lib/focus-indicator.ts": {
     count: 4,
@@ -184,6 +184,11 @@ const SITES: Record<string, { count: number; reason: string }> = {
     count: 1,
     reason:
       "Gated: the focusin listener returns when its target is in a hidden team (isInHiddenTeam); it only records which tile of the team on screen has focus.",
+  },
+  "src/features/viewer/lib/tile-file-focus.ts": {
+    count: 1,
+    reason:
+      "Gated: the window message listener answers only its own frame's window (event.source) and returns when that frame is in a hidden team (isInHiddenTeam).",
   },
   "src/features/viewer/lib/tile-question-focus.ts": {
     count: 3,

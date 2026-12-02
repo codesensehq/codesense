@@ -86,6 +86,8 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.focus-landmark-prev",
   // ⌥⇧⌘N opens the focused tile's + New tab menu (tiles on only, as above).
   "viewer.new-tile-tab",
+  // ⌥⌘\ opens the nav's selected file to the side (tiles on only, as above).
+  "viewer.open-to-the-side",
 ];
 
 export function useWorkspaceCycleIntercept(repoPath: string | null): void {

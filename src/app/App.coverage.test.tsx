@@ -124,6 +124,13 @@ vi.mock("@tauri-apps/api/window", () => ({
   }),
 }));
 vi.mock("@/tauri/commands", () => ({
+  // The needs-you mail notifier reads the inbox on mount: an empty one.
+  agentReadInbox: vi.fn().mockResolvedValue({
+    conversations: [],
+    hasMore: false,
+    messages: [],
+    humanUnread: 0,
+  }),
   // The window registry: main pulls its slice on mount, then reports ready.
   windowGetSlice: vi.fn().mockResolvedValue({
     label: "main",

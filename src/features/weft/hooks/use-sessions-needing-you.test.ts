@@ -7,7 +7,8 @@ import { useManagedSessionStore } from "@/shared/stores/use-managed-session-stor
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { USER_HIDDEN_TAG } from "@/shared/lib/terminal-layout-projection";
 import { installTerminalLayoutHarness, seedTerminalTabs } from "@/test/terminal-layout-harness";
-import { useSessionsNeedingYou, waitingReason } from "./use-sessions-needing-you";
+import { useSessionsNeedingYou, waitingReason, workspaceLabel } from "./use-sessions-needing-you";
+import type { Workspace } from "@/shared/stores/viewer-store";
 
 installTerminalLayoutHarness();
 
@@ -67,5 +68,41 @@ describe("Weft's needs-you list reads the one definition", () => {
 
     act(() => useManagedSessionStore.setState({ pendingAsks: {} }));
     expect(result.current.map((s) => s.sessionId).sort()).toEqual(["blocked", "claude"]);
+  });
+});
+
+describe("workspaceLabel never shows a raw workspace id", () => {
+  const RAW = /cw_[0-9a-f]/;
+  const ID = "cw_3f2a9c1e-0b1d-4c2e-9f00-1234567890ab";
+  const context = (over: Partial<Workspace> = {}): Workspace => ({
+    id: ID,
+    kind: "context",
+    cwd: "/home/me/code",
+    status: "ready",
+    ...over,
+  });
+  const story = (over: Partial<Workspace> = {}): Workspace => ({
+    id: ID,
+    kind: "story",
+    cwd: "/home/me/code",
+    status: "ready",
+    ...over,
+  });
+
+  it.each<[string, Workspace | undefined, string]>([
+    ["a named context workspace: its name", context({ contextWorktreeName: "notes" }), "notes"],
+    ["an unnamed context workspace: Workspace", context(), "Workspace"],
+    [
+      "a context workspace named by its id: Workspace",
+      context({ contextWorktreeName: ID }),
+      "Workspace",
+    ],
+    ["a workspace no longer open: Workspace", undefined, "Workspace"],
+    ["a story workspace: its story id", story({ storyId: "DEMO-63" }), "DEMO-63"],
+    ["a story workspace with only a title: its title", story({ storyTitle: "Fix it" }), "Fix it"],
+    ["a story workspace with a cw_ id and no story name: Workspace", story(), "Workspace"],
+  ])("%s", (_label, ws, expected) => {
+    expect(workspaceLabel(ws)).toBe(expected);
+    expect(workspaceLabel(ws)).not.toMatch(RAW);
   });
 });

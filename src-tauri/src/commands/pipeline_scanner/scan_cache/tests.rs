@@ -20,6 +20,8 @@ use super::{
 use crate::content_engine::mtime_cache::{lock_recover, shared, FileStamp};
 use crate::install::frontmatter_cache::{FrontmatterCache, SharedFrontmatterCache};
 
+mod persisted;
+
 fn write(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();

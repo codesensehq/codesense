@@ -8,7 +8,7 @@ import type { InboxSource, SessionInboxDto } from "../api";
 import { fixtureSessions } from "../fixtures";
 import { agentTeam, between, teamOfKey } from "../lib/agent-chat";
 import { buildDirectory, normalizeMessage, roleSummaries, sameTeam } from "../model";
-import { useInboxSessions } from "./use-inbox-sessions";
+import { useInboxSessionList } from "./use-inbox-sessions";
 
 /**
  * An agent's conversation with you, read from its session inbox: the one model its quick chat
@@ -36,7 +36,8 @@ export function useAgentConversation({
   /** Names the chat shown: the fixed team is kept for as long as it stays the same. */
   chatKey: string;
 }) {
-  const sessions = useInboxSessions();
+  // Names and states only: the directory reads no inbox counts, so none redraws the chat.
+  const sessions = useInboxSessionList();
   const user = useCurrentUser();
   const home = useMemo(() => teamOfKey(teamKey), [teamKey]);
   const messages = useMemo(() => (data?.messages ?? []).map(normalizeMessage), [data]);

@@ -33,6 +33,7 @@ vi.mock("@/features/inbox/hooks/use-session-inbox", () => ({
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
   useInboxSessions: () => h.sessions,
+  useInboxSessionList: () => h.sessions,
 }));
 vi.mock("@/shared/lib/get-current-user", () => ({ useCurrentUser: () => null }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({

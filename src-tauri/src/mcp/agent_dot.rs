@@ -266,6 +266,13 @@ impl DotLedger {
     /// `PreToolUse`: it cannot clear `needs-permission` on display (a sibling
     /// tool call, `agent_state::hook_clears_permission`), so the ask's
     /// `needs-permission` still stands and its resolution must restore.
+    /// Whether a Claude hook `event` for `session_id` would be admitted now, changing nothing:
+    /// a caller can skip work for a hook the ledger would suppress. The admit itself still
+    /// decides.
+    pub fn admits_hook(&self, session_id: &str, event: &str) -> bool {
+        self.lock().get(session_id).is_none_or(|entry| entry.admits(event))
+    }
+
     fn admit_hook(&self, session_id: &str, event: &str, emit: impl FnOnce()) -> bool {
         let mut map = self.lock();
         let decision = match map.get_mut(session_id) {

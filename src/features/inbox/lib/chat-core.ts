@@ -31,6 +31,7 @@ export {
   PIN_ROOM_NOW,
   PIN_UNDO_FULL,
   PIN_UNDO_GONE,
+  permissionPeek,
   pinChooserArrive,
   pinChooserChoose,
   pinChooserOpen,

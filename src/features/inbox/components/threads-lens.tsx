@@ -38,6 +38,7 @@ import { GroupRow, GroupChatPane, groupKey, type GroupRoom } from "./group-chat"
 /** The latest message `key` sent, which a Reply to them answers. */
 export const lastFrom = (messages: readonly ConversationMessage[], key: string) =>
   [...messages].reverse().find((m) => m.from === key) ?? null;
+import { useAgentChatState } from "./agent-chat-state";
 import { Composer } from "./composer";
 import { ArrivalsNote, JumpToLatest } from "./jump-to-latest";
 import { selfOf, useInboxView, type ReplyRequest } from "./inbox-view-context";
@@ -526,7 +527,7 @@ function ThreadPane({
  * compact form: no Reply-to chips under each message, and the quick composer.
  */
 export function Conversation({
-  thread,
+  thread: fullThread,
   request,
   defaultTo,
   quick = false,
@@ -537,6 +538,8 @@ export function Conversation({
   avatars = false,
   threadHidden = false,
   compact = false,
+  aboveComposer = null,
+  composerClosed = null,
 }: {
   thread: PaneThread;
   request: ReplyRequest | null;
@@ -558,9 +561,22 @@ export function Conversation({
   threadHidden?: boolean;
   /** The quick composer's one-row form, for a small or short pane. */
   compact?: boolean;
+  /** A row above the composer (an agent tile's activity row). */
+  aboveComposer?: React.ReactNode;
+  /** Stands in the composer's place while the agent cannot take messages. */
+  composerClosed?: React.ReactNode;
 }) {
   const view = useInboxView();
   const { dir } = view;
+  // A short agent tile keeps its newest messages only.
+  const keepLast = useAgentChatState()?.lastMessages ?? null;
+  const thread = useMemo(
+    () =>
+      keepLast === null || fullThread.messages.length <= keepLast
+        ? fullThread
+        : { ...fullThread, messages: fullThread.messages.slice(-keepLast) },
+    [fullThread, keepLast],
+  );
   const scroller = useRef<HTMLDivElement>(null);
   const last = thread.messages.at(-1);
   // The count and the newest key: at the 500 cap a message arrives as the oldest leaves.
@@ -659,13 +675,16 @@ export function Conversation({
       </div>
       {pins && <PinLive pins={pins} />}
       <ArrivalsNote note={arrivals} />
-      <Composer
-        defaultTo={defaultTo}
-        scope={thread.key}
-        request={request}
-        quick={quick}
-        compact={compact}
-      />
+      {aboveComposer}
+      {composerClosed ?? (
+        <Composer
+          defaultTo={defaultTo}
+          scope={thread.key}
+          request={request}
+          quick={quick}
+          compact={compact}
+        />
+      )}
     </>
   );
 }

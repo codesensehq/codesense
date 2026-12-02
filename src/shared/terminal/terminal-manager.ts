@@ -76,6 +76,7 @@ import { rememberTerminalSize } from "@/shared/lib/terminal-open";
 import { referenceBuffer, type ReferenceBuffer } from "./buffer-dump";
 import { onPrivateAuthorityRetired } from "@/shared/lib/private-terminal-authority";
 import { isLiveStreamCurrent, openLiveStream, type LiveItem, type LiveStream } from "./live-stream";
+import { notePersonInput } from "./person-input";
 import {
   createPtyOutputRing,
   createPtyWriteBuffer,
@@ -1112,6 +1113,7 @@ export function createTerminalManager(deps: TerminalManagerDeps = {}): TerminalM
 
   function deliverInput(entry: SessionEntry, data: string): void {
     if (!currentTerminalDisplay(entry.reference)) return;
+    notePersonInput(entry.sessionId, data);
     if (entry.route && typeof entry.reference === "string") entry.route(data);
     else writePty(terminalSessionReference(entry.reference), data).catch(() => {});
   }

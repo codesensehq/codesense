@@ -3,8 +3,7 @@
  * Shortcut labels per platform, on the surfaces that show them. Off macOS a
  * surface shows no macOS glyph and names `Ctrl+…` for each chord a registry,
  * Mod or Control handler serves; a key only Cmd serves shows no hint. On macOS
- * each surface matches a committed snapshot of the formatter's output. The
- * attention pill is covered by `attention-alerts-controller.test.tsx`.
+ * each surface matches a committed snapshot of the formatter's output.
  */
 import { act, cleanup, fireEvent, render, screen } from "@/test-utils";
 import type { ReactElement } from "react";

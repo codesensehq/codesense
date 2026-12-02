@@ -42,6 +42,7 @@ vi.mock("@/features/viewer/lib/tile-menu-moves", async (actual) => ({
   moveWholeTile: moves.moveTile,
 }));
 
+import { resetNotFoundForTests, setNotFound } from "@/shared/stores/not-found-store";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
@@ -192,6 +193,16 @@ describe("the tab menu's Move to New Window", () => {
   afterEach(() => {
     useOrgStore.setState({ orgs: [] });
     useViewerStore.setState({ editingDirtyPaths: {} });
+    resetNotFoundForTests();
+  });
+
+  it("shows disabled, with why, for a tab whose file is gone, and moves nothing", () => {
+    setNotFound("group-1", [{ ref: PLAN, path: "acme:default/plan.md" }]);
+    menu(<TabMoveItems teamKey={TEAM} cell={PLAN} tabKey={PLAN} />);
+    expect(newWindow().getAttribute("aria-disabled")).toBe("true");
+    expect(newWindow()).toHaveAccessibleDescription("Its file is gone: nothing to move");
+    fireEvent.click(newWindow());
+    expect(windows.move).not.toHaveBeenCalled();
   });
 
   it("ends a file tab's moves, and moves its file's item to a new window", () => {

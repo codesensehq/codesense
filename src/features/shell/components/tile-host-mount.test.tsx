@@ -7,10 +7,10 @@
  * A terminal moved into a tile mounts its one pane; a workspace leaf mounts its body only when the
  * host draws workspace leaves, and never reads as a terminal tab.
  */
-import { act, render } from "@/test-utils";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { readFileSync } from "fs";
 import { resolve } from "path";
-import { StrictMode } from "react";
+import { StrictMode, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { registerTileGrid } from "@/features/viewer/lib/tile-arrangement";
@@ -38,9 +38,25 @@ const viewers = vi.hoisted(() => ({
   mounts: [] as string[],
   renders: {} as Record<string, number>,
   badges: {} as Record<string, (badge: { count: number; severity: string } | null) => void>,
+  problems: {} as Record<string, (problem: { kind: string; message: string }) => void>,
+  /** Each viewer's handler for a key pressed inside its frame, by file. */
+  shortcuts: {} as Record<
+    string,
+    (key: { key: string; code: string; metaKey?: boolean }) => boolean
+  >,
 }));
 vi.mock("@/features/dashboard/components/story-aware-markdown", () => ({
   StoryAwareMarkdown: ({ filePath }: { filePath: string }) => <div data-markdown-of={filePath} />,
+}));
+// A file tile's editor is its own file's to test; here it is a marker of the tile it edits.
+vi.mock("@/features/viewer/components/file-tile-editor", () => ({
+  FileTileEditor: ({ tileKey }: { tileKey: string }) => <div data-editor-of={tileKey} />,
+}));
+// A file tile's panels are their own file's to test; here they mark the tile they wrap.
+vi.mock("@/features/viewer/components/file-tile-panels", () => ({
+  FileTilePanels: ({ tileKey, children }: { tileKey: string; children: ReactNode }) => (
+    <div data-panels-of={tileKey}>{children}</div>
+  ),
 }));
 vi.mock("@/features/dashboard/components/html-viewer", async () => {
   const { useEffect } = await import("react");
@@ -49,15 +65,28 @@ vi.mock("@/features/dashboard/components/html-viewer", async () => {
       filePath,
       visible,
       onBadge,
+      onDocProblem,
+      onFrameElement,
+      onFrameShortcut,
     }: {
       filePath: string;
       visible: boolean;
       onBadge(badge: { count: number; severity: string } | null): void;
+      onDocProblem?(problem: { kind: string; message: string }): void;
+      onFrameElement?(element: HTMLIFrameElement | null): void;
+      onFrameShortcut?(key: { key: string; code: string; metaKey?: boolean }): boolean;
     }) => {
       viewers.renders[filePath] = (viewers.renders[filePath] ?? 0) + 1;
       viewers.badges[filePath] = onBadge;
+      if (onDocProblem) viewers.problems[filePath] = onDocProblem;
+      if (onFrameShortcut) viewers.shortcuts[filePath] = onFrameShortcut;
       useEffect(() => void viewers.mounts.push(filePath), [filePath]);
-      return <iframe title={filePath} data-visible={String(visible)} />;
+      // happy-dom gives an unloaded frame no window of its own: each frame here gets one.
+      const frameRef = (el: HTMLIFrameElement | null) => {
+        if (el && !el.contentWindow) Object.defineProperty(el, "contentWindow", { value: {} });
+        onFrameElement?.(el);
+      };
+      return <iframe ref={frameRef} title={filePath} data-visible={String(visible)} />;
     },
   };
 });
@@ -109,6 +138,14 @@ vi.mock("@/features/viewer/components/agent-tile-parts", () => ({
   AgentTileMenu: () => null,
   AgentTileStopHost: () => null,
 }));
+// The agent tab's face reads stores this test mocks; `agent-tab-face.test.tsx` covers it.
+vi.mock("@/features/viewer/components/agent-tab-face", () => ({ AgentTabIcon: () => null }));
+// The agent tile's activity row reads them too; `agent-activity-row.test.tsx` covers it.
+vi.mock("@/features/viewer/components/agent-activity-row", () => ({
+  AgentActivityRow: () => null,
+  CrashedComposer: () => null,
+  useAgentCrashed: () => false,
+}));
 /** Each running session's team, and the session list. */
 const terminals = vi.hoisted(() => ({
   teams: {} as Record<string, string>,
@@ -119,7 +156,10 @@ vi.mock("@/features/viewer/lib/cli-workspace/store/terminal-selectors", () => ({
   useSessionTeamKey: (id: string) => terminals.teams[id],
 }));
 vi.mock("@/features/inbox/hooks/use-inbox-sessions", () => ({
-  useInboxSessionsStore: (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+  useInboxSessionsStore: Object.assign(
+    (select: (s: unknown) => unknown) => select({ sessions: terminals.rows }),
+    { getState: () => ({ sessions: terminals.rows }) },
+  ),
 }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => void (terminals.reconciles += 1),
@@ -161,6 +201,14 @@ import {
   openPinOverlay,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
+import { resetTileProblemsFlagForTests } from "@/features/viewer/lib/tile-problems-flag";
+import { isTileFileEditing, setTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
+import {
+  resetTileFilePanelsForTests,
+  useTileFilePanel,
+} from "@/features/viewer/lib/tile-file-panels";
+import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { renderHook } from "@testing-library/react";
 import { TileHostMount } from "./tile-host-mount";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
@@ -190,6 +238,9 @@ beforeEach(() => {
   viewers.mounts = [];
   viewers.renders = {};
   viewers.badges = {};
+  viewers.problems = {};
+  resetTileProblemsFlagForTests();
+  viewers.shortcuts = {};
   store.roots = { "acme:core": TREE };
   store.state = {
     workspaces: { "acme:core": [{ id: "ws-1" }] },
@@ -217,6 +268,21 @@ describe("the tile host mount", () => {
     const { container } = await mount();
     expect(container.innerHTML).toBe("");
     expect(viewers.mounts).toEqual([]);
+  });
+
+  it("shows a view's failure over its kept frame, and Reload mounts the frame again", async () => {
+    flag.on = true;
+    const { container } = await mount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    act(() => viewers.problems[BOARD]({ kind: "load", message: "The file couldn't be read." }));
+    const body = container.querySelector('[data-tile-body="doc:acme:core/board.html"]')!;
+    expect(body.querySelector('[data-tile-problem="view-failed"]')).toBeTruthy();
+    expect(body.querySelector("iframe")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+    expect(body.querySelector("[data-tile-problem]")).toBeNull();
+    expect(viewers.mounts).toEqual([BOARD, BOARD]);
   });
 
   it("with the flag on, mounts one viewer for the doc leaf and the workspace's own body", async () => {
@@ -582,6 +648,79 @@ describe("the tile host mount", () => {
     expect(
       body?.querySelectorAll('[data-markdown-of="/orgs/acme/core/content/notes/plan.md"]'),
     ).toHaveLength(1);
+  });
+
+  it("draws a markdown doc's and an HTML doc's body inside its tile's panels", async () => {
+    flag.on = true;
+    const md = "doc:acme:core/notes/plan.md";
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf(md), leaf(html)],
+      sizes: [50, 50],
+    };
+    const { container } = await mount();
+    const mdPanels = container.querySelector(`[data-tile-body="${md}"] [data-panels-of="${md}"]`);
+    expect(mdPanels?.querySelector("[data-markdown-of]")).toBeTruthy();
+    const htmlPanels = container.querySelector(
+      `[data-tile-body="${html}"] [data-panels-of="${html}"]`,
+    );
+    expect(htmlPanels?.querySelector("iframe")).toBeTruthy();
+  });
+
+  it("a click inside an HTML doc's frame focuses its tile through the host", async () => {
+    flag.on = true;
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = treeOf("doc:acme:core/notes/plan.md", html);
+    useTileFocus.setState({ byTeam: {} });
+    const { container } = await mount();
+    const frame = container.querySelector<HTMLIFrameElement>(`iframe[title="${BOARD}"]`);
+    const event = new Event("message");
+    Object.defineProperties(event, {
+      data: { value: { type: "codesense:frame-focus" } },
+      source: { value: frame?.contentWindow },
+    });
+    act(() => void window.dispatchEvent(event));
+    expect(focusOfTeam(useTileFocus.getState().byTeam, "acme:core").focused).toBe(html);
+  });
+
+  it("⌘F inside an HTML doc's frame docks find in its tile; other keys go on to the registry", async () => {
+    flag.on = true;
+    resetTileFilePanelsForTests();
+    const html = "doc:acme:core/board.html";
+    store.roots["acme:core"] = treeOf(html);
+    await mount();
+    const press = viewers.shortcuts[BOARD];
+    expect(press({ key: "g", code: "KeyG", metaKey: true })).toBe(false);
+    expect(renderHook(() => useTileFilePanel(html, "find")).result.current).toBe(false);
+    let taken = false;
+    act(() => void (taken = press({ key: "f", code: "KeyF", metaKey: true })));
+    expect(taken).toBe(true);
+    expect(renderHook(() => useTileFilePanel(html, "find")).result.current).toBe(true);
+  });
+
+  it("swaps a markdown doc's viewer for its editor while the tile edits, in the same body", async () => {
+    flag.on = true;
+    const key = "doc:acme:core/notes/plan.md";
+    store.roots["acme:core"] = {
+      kind: "split",
+      axis: "row",
+      children: [leaf("ws-1"), leaf(key)],
+      sizes: [50, 50],
+    };
+    const { container, unmount } = await mount();
+    const body = container.querySelector(`[data-tile-body="${key}"]`);
+    act(() => setTileFileEditing(key, true));
+    expect(body?.querySelector(`[data-editor-of="${key}"]`)).toBeTruthy();
+    expect(body?.querySelector("[data-markdown-of]")).toBeNull();
+    act(() => setTileFileEditing(key, false));
+    expect(body?.querySelector("[data-editor-of]")).toBeNull();
+    expect(body?.querySelector("[data-markdown-of]")).toBeTruthy();
+    // A body that leaves takes its edit mode with it: a reopened file shows read-only.
+    act(() => setTileFileEditing(key, true));
+    unmount();
+    expect(isTileFileEditing(key)).toBe(false);
   });
 
   it("draws an HTML doc's source in its bar, its team's chip off its team, and its badge", async () => {

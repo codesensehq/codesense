@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { openManagementTab } from "@/shared/lib/open-management-tab";
 import { registerVirtualTab } from "@/shared/lib/virtual-viewer-registry";
+import { clearMachinePick, pickMachine } from "@/shared/stores/machine-pick";
 import { useUiStore } from "@/shared/stores/ui-store";
 
 import { MachinesTab } from "./components/machines-tab";
@@ -27,9 +28,12 @@ export function registerMachinesTab(): void {
 
 /**
  * Open (or focus) the Machines surface as a tab. Singleton: re-opening focuses
- * the existing tab. Works with or without an active team.
+ * the existing tab. Works with or without an active team. `machineId` picks
+ * that machine's row.
  */
-export function openMachines(): void {
+export function openMachines(machineId?: string): void {
+  if (machineId) pickMachine(machineId);
+  else clearMachinePick();
   registerMachinesTab();
   useUiStore.getState().closeSettings();
   openManagementTab(MACHINES_VIRTUAL_PATH);

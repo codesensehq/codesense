@@ -2,11 +2,19 @@
 import { useEffect, useMemo } from "react";
 import { create } from "zustand";
 import { liveHub } from "@/features/dashboard/lib/live-hub";
-import { useInboxProjection } from "./use-inbox-projection";
-import { joinInboxSessions } from "../projection";
+import { useEqualSelector } from "@/shared/hooks/use-equal-selector";
+import { structurallyEqual } from "@/shared/lib/structural-equal";
+import {
+  useInboxProjection,
+  useInboxProjectionStore,
+  useWatchInboxProjection,
+} from "./use-inbox-projection";
+import { inboxCountsRowFor, joinInboxSessions } from "../projection";
 import { loadInboxSessions } from "../api";
 import { logger } from "@/shared/lib/logger";
 import type { SessionListRow } from "@/tauri/commands";
+
+export type { SessionListRow } from "@/tauri/commands";
 
 interface SessionsState {
   sessions: SessionListRow[] | null;
@@ -49,4 +57,33 @@ export function useInboxSessions(): SessionListRow[] | null {
   const sessions = useInboxSessionsStore((s) => s.sessions);
   const counts = useInboxProjection();
   return useMemo(() => (sessions ? joinInboxSessions(sessions, counts) : null), [sessions, counts]);
+}
+/** The session list alone, with no inbox counts: who is there, not what they have unread. */
+export function useInboxSessionList(): SessionListRow[] | null {
+  useWatchInboxSessions();
+  return useInboxSessionsStore((s) => s.sessions);
+}
+/**
+ * One handle's row of {@link useInboxSessions}, its inbox counts joined: another session's
+ * change, in the list or its counts, redraws no caller.
+ */
+export function useInboxSessionOf(handle: string | null | undefined): SessionListRow | null {
+  useWatchInboxSessions();
+  useWatchInboxProjection();
+  const session = useInboxSessionsStore(
+    useEqualSelector(
+      (s) => (handle ? (s.sessions?.find((r) => r.handle === handle) ?? null) : null),
+      structurallyEqual,
+    ),
+  );
+  const counts = useInboxProjectionStore(
+    useEqualSelector(
+      (s) => (session ? inboxCountsRowFor(s.counts, session.team, session.handle) : undefined),
+      structurallyEqual,
+    ),
+  );
+  return useMemo(
+    () => (session && counts ? { ...session, ...counts } : session),
+    [session, counts],
+  );
 }

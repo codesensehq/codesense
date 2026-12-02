@@ -6,6 +6,7 @@ use std::sync::LazyLock;
 use serde::Deserialize;
 
 use super::hooks::{self, HookInput};
+use super::permission::{self, PermissionAsk};
 use super::*;
 
 pub(super) struct Claude;
@@ -454,10 +455,384 @@ impl AgentCliAdapter for Claude {
     }
 }
 
+/// What Claude Code's `PermissionRequest` hook carries that its ask is made from. The route
+/// reads these off the main agent's hook; a subagent's own hook never reaches it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct PermissionHook<'a> {
+    pub tool_name: Option<&'a str>,
+    pub tool_input: Option<&'a serde_json::Value>,
+    pub permission_suggestions: Option<&'a serde_json::Value>,
+}
+
+/// Claude Code's permission ask from its `PermissionRequest` hook: the tool, a bounded preview
+/// (the command of a shell call, the path and diff lines of a file change) and its prompt's
+/// choices. `matches_in` counts a `replace_all` edit's matches in its file, `None` when the file
+/// can't be read.
+///
+/// The choices mirror the prompt captured in `permission-menu.json`: a digit picks its option
+/// at once, so `1` allows this call; `2` is the option the hook's `permission_suggestions` add,
+/// offered only when [`suggested_choice`] can name what it grants; a reject is Esc, the prompt's
+/// own cancel, since its digit moves when the account adds an option before it. With no tool
+/// named, the menu can't be derived and there are no choices.
+pub fn permission_ask(
+    hook: PermissionHook<'_>,
+    at_ms: u64,
+    matches_in: impl FnOnce(&str, &str) -> Option<usize>,
+) -> PermissionAsk {
+    use permission::{line_diff, AskChoice, AskPreview, PreviewKind};
+    use serde_json::Value;
+    use std::borrow::Cow;
+    let tool = hook.tool_name.unwrap_or_default();
+    let input = hook.tool_input;
+    let text = |key: &str| input.and_then(|i| i.get(key)).and_then(Value::as_str);
+    let preview = match tool {
+        "Bash" => text("command").map(|c| AskPreview::bounded(PreviewKind::Command, c, None)),
+        "Edit" => text("file_path").map(|path| {
+            let old = text("old_string").unwrap_or("");
+            let diff = line_diff(old, text("new_string").unwrap_or(""));
+            let mut preview = AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()));
+            if input.and_then(|i| i.get("replace_all")).and_then(Value::as_bool) == Some(true) {
+                preview.replace_all = true;
+                preview.matches = if old.is_empty() { None } else { matches_in(path, old) };
+            }
+            preview
+        }),
+        "MultiEdit" => text("file_path").map(|path| {
+            let edits = input.and_then(|i| i.get("edits")).and_then(Value::as_array);
+            let edits = edits.map_or(&[][..], Vec::as_slice);
+            let diff = edits
+                .iter()
+                .map(|e| {
+                    let s = |k: &str| e.get(k).and_then(Value::as_str).unwrap_or("");
+                    line_diff(s("old_string"), s("new_string"))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let mut preview = AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()));
+            preview.replace_all = edits
+                .iter()
+                .any(|e| e.get("replace_all").and_then(Value::as_bool) == Some(true));
+            preview
+        }),
+        "Write" => text("file_path").map(|path| {
+            let diff = line_diff("", text("content").unwrap_or(""));
+            let mut preview = AskPreview::bounded(PreviewKind::Diff, &diff, Some(path.to_owned()));
+            preview.whole_file = true;
+            preview
+        }),
+        _ => None,
+    }
+    .unwrap_or_else(AskPreview::none);
+    let choices = if tool.is_empty() {
+        Vec::new()
+    } else {
+        let once = AskChoice { id: "allow-once", label: Cow::Borrowed("Allow once"), keys: "1" };
+        let mut choices = vec![once];
+        choices.extend(suggested_choice(hook.permission_suggestions));
+        let deny = Cow::Borrowed("No, tell it what to do");
+        choices.push(AskChoice { id: "deny", label: deny, keys: "\u{1b}" });
+        choices
+    };
+    PermissionAsk {
+        runtime: AgentCli::Claude.to_string(),
+        tool: tool.to_owned(),
+        preview,
+        choices,
+        at_ms,
+    }
+}
+
+/// The prompt's second option, named for what its `permission_suggestions` grant, or `None`
+/// when they grant nothing or anything [`suggestion_grant`] can't name faithfully: then the ask
+/// is answered with that option only in its CLI.
+fn suggested_choice(suggestions: Option<&serde_json::Value>) -> Option<permission::AskChoice> {
+    let mut granted: Vec<String> = Vec::new();
+    let mut accept_edits = false;
+    for suggestion in suggestions?.as_array()? {
+        match suggestion_grant(suggestion)? {
+            Grant::Project(parts) => {
+                for part in parts {
+                    if !granted.contains(&part) {
+                        granted.push(part);
+                    }
+                }
+            }
+            Grant::AcceptEdits => accept_edits = true,
+        }
+    }
+    let label = match (accept_edits, granted.is_empty()) {
+        (true, true) => String::from("Allow edits for this session (accept edits)"),
+        (false, false) => format!("Always allow {} in this project", granted.join(", ")),
+        _ => return None,
+    };
+    if label.len() > SUGGESTED_LABEL_MAX {
+        return None;
+    }
+    Some(permission::AskChoice { id: "allow-suggested", label: label.into(), keys: "2" })
+}
+
+/// The longest second option the card names; a longer one is left to the CLI.
+const SUGGESTED_LABEL_MAX: usize = 200;
+
+/// What one suggestion grants: rules or directories that hold in this project from now on, or
+/// accept-edits mode for this session.
+enum Grant {
+    Project(Vec<String>),
+    AcceptEdits,
+}
+
+/// What one suggestion grants, in words that say how far and how long, or `None` for one the
+/// words would misstate. Allow rules and directories saved to the project's settings (shared or
+/// local) hold in this project, each named as it is saved; accept-edits mode holds for this
+/// session. A grant to the session alone of rules or directories is not named: the captured
+/// prompt shows such an option as one for the project (`permission-menu.json`).
+fn suggestion_grant(suggestion: &serde_json::Value) -> Option<Grant> {
+    use serde_json::Value;
+    let field = |key: &str| suggestion.get(key).and_then(Value::as_str);
+    let list = |key: &str| suggestion.get(key).and_then(Value::as_array).filter(|l| !l.is_empty());
+    match (field("type")?, field("destination")?) {
+        ("addRules", "projectSettings" | "localSettings") if field("behavior") == Some("allow") => {
+            let rules = list("rules")?.iter().map(rule_name);
+            rules.collect::<Option<Vec<_>>>().map(Grant::Project)
+        }
+        ("addDirectories", "projectSettings" | "localSettings") => {
+            let dirs = list("directories")?.iter();
+            let dirs = dirs.map(|d| shown(d.as_str()?).map(|d| format!("access to {d}")));
+            dirs.collect::<Option<Vec<_>>>().map(Grant::Project)
+        }
+        ("setMode", "session") if field("mode") == Some("acceptEdits") => Some(Grant::AcceptEdits),
+        _ => None,
+    }
+}
+
+/// A rule as Claude Code saves it: its tool, and in parentheses what of the tool it allows; a
+/// rule with no content allows every call of its tool.
+fn rule_name(rule: &serde_json::Value) -> Option<String> {
+    let tool = shown(rule.get("toolName")?.as_str()?)?;
+    match rule.get("ruleContent").and_then(serde_json::Value::as_str) {
+        Some(content) => Some(format!("{tool}({})", shown(content)?)),
+        None => Some(format!("any {tool} call")),
+    }
+}
+
+/// `text` when a button can show it as it is: non-empty printable ASCII, so no character in it
+/// can read as another or hide.
+fn shown(text: &str) -> Option<&str> {
+    let printable = text.bytes().all(|b| b.is_ascii_graphic() || b == b' ');
+    (printable && !text.is_empty()).then_some(text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::activity::Scope;
+
+    const PERMISSION_BASH: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/PermissionRequest.json");
+    const PERMISSION_EDIT: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/PermissionRequest-Edit.json");
+    const PERMISSION_RULES: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/PermissionRequest-Rules.json");
+    const PERMISSION_MENU: &str =
+        include_str!("../../../../src/http/routes/fixtures/claude-hooks/permission-menu.json");
+
+    /// The ask a hook makes, read as the route reads it; a `replace_all` file holds 3 matches.
+    fn ask_of_hook(hook: &serde_json::Value) -> PermissionAsk {
+        let hook = PermissionHook {
+            tool_name: hook.get("tool_name").and_then(serde_json::Value::as_str),
+            tool_input: hook.get("tool_input"),
+            permission_suggestions: hook.get("permission_suggestions"),
+        };
+        permission_ask(hook, 7, |_, _| Some(3))
+    }
+
+    fn ask_of(raw: &str) -> PermissionAsk {
+        ask_of_hook(&serde_json::from_str(raw).unwrap())
+    }
+
+    fn choices_of(ask: &PermissionAsk) -> Vec<(&str, &str, &str)> {
+        ask.choices.iter().map(|c| (c.id, c.label.as_ref(), c.keys)).collect()
+    }
+
+    /// The captured Bash ask suggests a directory and accept-edits mode for the session, but its
+    /// prompt's second option reads "always allow access to … from this project": the words
+    /// can't name it faithfully, so it is left to the CLI.
+    #[test]
+    fn a_bash_ask_carries_its_command_and_names_no_option_it_cant() {
+        let ask = ask_of(PERMISSION_BASH);
+        assert_eq!((ask.runtime.as_str(), ask.tool.as_str(), ask.at_ms), ("claude", "Bash", 7));
+        assert_eq!(ask.preview.kind, permission::PreviewKind::Command);
+        assert_eq!(ask.preview.text, "touch created.txt");
+        assert_eq!(ask.preview.path, None);
+        assert_eq!(
+            choices_of(&ask),
+            [("allow-once", "Allow once", "1"), ("deny", "No, tell it what to do", "\u{1b}")]
+        );
+    }
+
+    /// The captured Edit ask's second option switches the session to accept edits.
+    #[test]
+    fn an_edit_ask_names_its_accept_edits_option() {
+        let ask = ask_of(PERMISSION_EDIT);
+        assert_eq!(ask.preview.kind, permission::PreviewKind::Diff);
+        assert_eq!(ask.preview.path.as_deref(), Some("/tmp/claude-hook-capture/notes.txt"));
+        assert_eq!(ask.preview.text, "-hello\n+goodbye");
+        assert_eq!(ask.preview.lines, 2);
+        assert!(!ask.preview.replace_all && ask.preview.matches.is_none());
+        assert_eq!(
+            choices_of(&ask),
+            [
+                ("allow-once", "Allow once", "1"),
+                ("allow-suggested", "Allow edits for this session (accept edits)", "2"),
+                ("deny", "No, tell it what to do", "\u{1b}"),
+            ]
+        );
+    }
+
+    /// An allow rule saved to the project's local settings holds in this project from now on,
+    /// and the choice names the rule.
+    #[test]
+    fn a_rule_for_local_settings_is_always_allow_in_this_project() {
+        let ask = ask_of(PERMISSION_RULES);
+        assert_eq!(ask.preview.text, "npm test");
+        let named = ("allow-suggested", "Always allow Bash(npm test:*) in this project", "2");
+        assert_eq!(choices_of(&ask)[1], named);
+    }
+
+    /// Each suggestion named or not, with the rules and directories it saves; a mix of a
+    /// project grant and a session mode is not named.
+    #[test]
+    fn the_second_option_is_named_only_when_every_suggestion_is() {
+        let label = |suggestions: serde_json::Value| {
+            let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_BASH).unwrap();
+            hook["permission_suggestions"] = suggestions;
+            let ask = ask_of_hook(&hook);
+            ask.choices.iter().find(|c| c.keys == "2").map(|c| c.label.to_string())
+        };
+        let named = |text: &str| Some(text.to_owned());
+        let rules = |behavior: &str, destination: &str, rules: serde_json::Value| {
+            serde_json::json!({"type": "addRules", "behavior": behavior, "destination": destination,
+                "rules": rules})
+        };
+        let ls = serde_json::json!([{"toolName": "Bash", "ruleContent": "ls:*"}]);
+        let rule = |behavior: &str, destination: &str| rules(behavior, destination, ls.clone());
+        let ls_here = named("Always allow Bash(ls:*) in this project");
+        assert_eq!(label(serde_json::json!([rule("allow", "projectSettings")])), ls_here);
+        assert_eq!(label(serde_json::json!([rule("allow", "localSettings")])), ls_here);
+        assert_eq!(label(serde_json::json!([rule("allow", "userSettings")])), None, "every project");
+        assert_eq!(label(serde_json::json!([rule("allow", "session")])), None, "session rules");
+        assert_eq!(label(serde_json::json!([rule("deny", "localSettings")])), None, "not an allow");
+        let local = |list: serde_json::Value| {
+            label(serde_json::json!([rules("allow", "localSettings", list)]))
+        };
+        assert_eq!(
+            local(serde_json::json!([{"toolName": "Bash"}])),
+            named("Always allow any Bash call in this project"),
+            "a whole tool reads apart from a narrow rule"
+        );
+        assert_eq!(
+            local(serde_json::json!([{"toolName": "Bash", "ruleContent": "ls:*"},
+                {"toolName": "Read", "ruleContent": "//w/**"}])),
+            named("Always allow Bash(ls:*), Read(//w/**) in this project")
+        );
+        assert_eq!(local(serde_json::json!([])), None, "no rules");
+        assert_eq!(local(serde_json::json!([{"ruleContent": "ls:*"}])), None, "no tool");
+        let content = |content: &str| {
+            local(serde_json::json!([{"toolName": "Bash", "ruleContent": content}]))
+        };
+        assert_eq!(content(""), None, "empty content");
+        assert_eq!(content("rm \u{202e}x"), None, "a character a button could misread");
+        assert_eq!(content("caf\u{e9}"), None, "not ASCII");
+        assert_eq!(content(&"x".repeat(SUGGESTED_LABEL_MAX)), None, "too long to show");
+        let dirs = serde_json::json!({"type": "addDirectories", "destination": "localSettings",
+            "directories": ["/w"]});
+        let w_here = named("Always allow access to /w in this project");
+        assert_eq!(label(serde_json::json!([dirs.clone()])), w_here);
+        let accept = serde_json::json!({"type": "setMode", "destination": "session",
+            "mode": "acceptEdits"});
+        assert_eq!(
+            label(serde_json::json!([accept.clone()])),
+            named("Allow edits for this session (accept edits)")
+        );
+        let bypass = serde_json::json!({"type": "setMode", "destination": "session",
+            "mode": "bypassPermissions"});
+        assert_eq!(label(serde_json::json!([bypass])), None, "another mode");
+        let both = [dirs.clone(), rule("allow", "projectSettings"), dirs.clone()];
+        let both_here = named("Always allow access to /w, Bash(ls:*) in this project");
+        assert_eq!(label(serde_json::json!(both)), both_here, "each grant named once");
+        assert_eq!(label(serde_json::json!([dirs, accept])), None, "two grants in one option");
+        assert_eq!(label(serde_json::json!([])), None, "nothing suggested");
+        assert_eq!(label(serde_json::Value::Null), None, "no suggestions");
+    }
+
+    /// Each choice's keys are the captured prompt's answer for it.
+    #[test]
+    fn every_choice_types_the_captured_prompts_key() {
+        let menu: serde_json::Value = serde_json::from_str(PERMISSION_MENU).unwrap();
+        let answers = menu["answers"].as_array().unwrap();
+        for raw in [PERMISSION_BASH, PERMISSION_EDIT, PERMISSION_RULES] {
+            for choice in ask_of(raw).choices {
+                let captured = answers.iter().find(|a| a["id"] == choice.id).expect(choice.id);
+                assert_eq!(captured["keys"], choice.keys, "{}", choice.id);
+            }
+        }
+    }
+
+    #[test]
+    fn an_ask_without_a_payload_has_no_preview_and_no_choices() {
+        let ask = permission_ask(PermissionHook::default(), 0, |_, _| None);
+        assert_eq!(ask.preview, permission::AskPreview::none());
+        assert!(ask.choices.is_empty());
+        let other = ask_of_hook(&serde_json::json!({"tool_name": "WebFetch",
+            "tool_input": {"url": "https://example.com"}}));
+        assert_eq!(other.preview.kind, permission::PreviewKind::None);
+    }
+
+    /// A Write is marked as writing the whole file, since its diff of `+` lines can replace a
+    /// file that exists.
+    #[test]
+    fn a_write_or_multi_edit_ask_is_a_diff() {
+        let write = ask_of_hook(&serde_json::json!({"tool_name": "Write",
+            "tool_input": {"file_path": "/w/a.txt", "content": "one\ntwo"}}));
+        assert_eq!(write.preview.text, "+one\n+two");
+        assert!(write.preview.whole_file);
+        let multi = ask_of_hook(&serde_json::json!({"tool_name": "MultiEdit",
+            "tool_input": {"file_path": "/w/a.txt", "edits": [
+                {"old_string": "a", "new_string": "b"},
+                {"old_string": "c", "new_string": "d", "replace_all": true}]}}));
+        assert_eq!(multi.preview.text, "-a\n+b\n-c\n+d");
+        assert!(!multi.preview.whole_file && multi.preview.replace_all);
+        assert_eq!(multi.preview.matches, None, "matches are counted for one edit only");
+    }
+
+    /// A `replace_all` edit says so, with how many matches its file holds; one whose file
+    /// can't be read says so without a count.
+    #[test]
+    fn a_replace_all_edit_carries_its_match_count() {
+        let mut hook: serde_json::Value = serde_json::from_str(PERMISSION_EDIT).unwrap();
+        hook["tool_input"]["replace_all"] = serde_json::json!(true);
+        let ask = ask_of_hook(&hook);
+        assert!(ask.preview.replace_all);
+        assert_eq!(ask.preview.matches, Some(3));
+        let mut asked = None;
+        let unread = permission_ask(
+            PermissionHook {
+                tool_name: Some("Edit"),
+                tool_input: hook.get("tool_input"),
+                permission_suggestions: None,
+            },
+            0,
+            |path, old| {
+                asked = Some((path.to_owned(), old.to_owned()));
+                None
+            },
+        );
+        assert!(unread.preview.replace_all && unread.preview.matches.is_none());
+        assert_eq!(
+            asked,
+            Some(("/tmp/claude-hook-capture/notes.txt".to_owned(), "hello".to_owned()))
+        );
+    }
 
     #[test]
     fn the_observer_listens_on_every_folded_hook() {

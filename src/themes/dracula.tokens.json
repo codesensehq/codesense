@@ -1697,6 +1697,24 @@
         },
         "$description": "Review and PR status hue; keeps in-review work apart from done, which shares the code-function green."
       }
+    },
+    "chat": {
+      "party": {
+        "bg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.39215686274509803, 0.2901960784313726, 0.788235294117647]
+          }
+        },
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [1.0, 1.0, 1.0]
+          }
+        }
+      }
     }
   },
   "dark": {
@@ -3394,6 +3412,24 @@
           "components": [0.7411764705882353, 0.5764705882352941, 0.9764705882352941]
         },
         "$description": "Review and PR status hue; keeps in-review work apart from done, which shares the code-function green."
+      }
+    },
+    "chat": {
+      "party": {
+        "bg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.7411764705882353, 0.5764705882352941, 0.9764705882352941]
+          }
+        },
+        "fg": {
+          "$type": "color",
+          "$value": {
+            "colorSpace": "srgb",
+            "components": [0.09803921568627451, 0.10196078431372549, 0.12941176470588237]
+          }
+        }
       }
     }
   }

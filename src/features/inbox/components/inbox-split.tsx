@@ -1,8 +1,18 @@
 // SPDX-License-Identifier: MIT
 import { useRunningAgent } from "@/features/viewer/lib/hand-agents";
-import { lazy, Suspense, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
+
+import { ChatOverlayExtrasContext } from "./chat-overlay-extras";
 
 // The chat (markdown renderer, thread) loads only once some tab opens it.
 const ChatOverlay = lazy(() => import("./chat-overlay").then((m) => ({ default: m.ChatOverlay })));
@@ -37,6 +47,7 @@ export function InboxSplit({
   children: ReactNode;
 }) {
   const runningAgent = useRunningAgent(tab.sessionId);
+  const extras = useContext(ChatOverlayExtrasContext);
   const target = useAgentInboxRailStore((s) => s.bySession[tab.sessionId]);
   const shown = shownView ?? target?.shown === true;
   const hasChat = !!target || shownView !== undefined;
@@ -92,6 +103,10 @@ export function InboxSplit({
               visible={runningAgent && shown}
               style={style}
               slot={chatSlot}
+              // An agent tile's chat (it alone sets `shown`) has the Dev | Party rooms.
+              rooms={shownView !== undefined}
+              activity={extras?.activity}
+              composerClosed={extras?.composerClosed}
             />
           </Suspense>
         </div>

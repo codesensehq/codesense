@@ -3,7 +3,7 @@ import { useRoleConfigs, useRoleConfigsStore } from "@/shared/hooks/use-role-con
 import { InboxRole } from "./inbox-role";
 import { selectedIndexById } from "@/shared/lib/picker-selection";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { ArrowUp, ChevronDown, Loader2, Send } from "lucide-react";
+import { ArrowUp, ChevronDown, Loader2, Send, Square } from "lucide-react";
 
 import { sendFromInbox, teamFor } from "../actions";
 import {
@@ -28,6 +28,7 @@ import {
   type ReplyRequest,
 } from "./inbox-view-context";
 import type { ConversationMessage } from "../api";
+import { useAgentChatState } from "./agent-chat-state";
 import { formatKeystrokeDisplay, hasMod } from "@/shared/lib/shortcuts/keystroke";
 
 /** A session's line in the mention list: its state, then where it runs when that is known. */
@@ -74,6 +75,8 @@ export function Composer({
 }) {
   const view = useInboxView();
   const { dir, roles } = view;
+  // An agent tile's chat: Interrupt while a turn runs, and the Waiting line.
+  const agentState = useAgentChatState();
   const selection = scope === undefined ? defaultTo : scope;
   // Each thread (`scope`) keeps its own draft, with the recipient it was written for (an
   // explicit pick or Reply, and the message it answers); an unscoped composer keeps one box. A
@@ -189,6 +192,8 @@ export function Composer({
   const hint = routingHint(to, dir, roles);
   const check = sendCheck(to, dir, view.messages, view.roleScope);
   const ended = check.kind === "ended" ? check : null;
+  // ■ takes Send's place while a turn runs; Enter still sends what is written.
+  const interrupt = quick && !ended ? (agentState?.interrupt ?? null) : null;
   const target = to ? (isRoleKey(to) ? to : `@${labelOf(dir, to)}`) : null;
 
   const send = async () => {
@@ -379,6 +384,11 @@ export function Composer({
           )}
         </div>
       )}
+      {quick && agentState?.waiting && (
+        <div className="ibx-comp-wait" role="status" data-testid="agent-chat-waiting">
+          {agentState.waiting}
+        </div>
+      )}
       <div className="ibx-box">
         <textarea
           ref={boxRef}
@@ -413,6 +423,11 @@ export function Composer({
             } else if (e.key === "Enter" && (hasMod(e) || (quick && !e.shiftKey))) {
               e.preventDefault();
               void send();
+            } else if (e.key === "Escape" && interrupt) {
+              // While a turn runs in an agent tile, Esc interrupts it, as the CLI's own key does.
+              e.preventDefault();
+              e.stopPropagation();
+              interrupt();
             } else if (e.key === "Escape") {
               // Leave the box, keep the draft: focus returns to what the composer answers.
               e.preventDefault();
@@ -420,7 +435,19 @@ export function Composer({
             }
           }}
         />
-        {quick ? (
+        {quick && interrupt ? (
+          <button
+            type="button"
+            className="ibx-send quick stop"
+            aria-label="Interrupt, Esc"
+            aria-keyshortcuts="Escape"
+            title="Interrupt (Esc)"
+            data-testid="ibx-interrupt"
+            onClick={interrupt}
+          >
+            <Square size={9} fill="currentColor" aria-hidden />
+          </button>
+        ) : quick ? (
           <button
             type="button"
             className="ibx-send quick"
