@@ -11,6 +11,7 @@ import {
   Minus,
   Quote,
 } from "lucide-react";
+import { ScopedPortal } from "@/shared/lib/warm-scopes";
 
 import type { SlashMenuState } from "../lib/slash-commands";
 
@@ -81,51 +82,56 @@ export function SlashMenu({
   const rect = state.clientRect();
   if (!rect || items.length === 0) return null;
 
+  // Drawn from the body: a tile body is its own stacking context, so a float left
+  // inside it would paint under the next tile where it runs past the edge. Focus
+  // stays in the editor, which forwards the keys here.
   return (
-    <div
-      ref={listRef}
-      role="listbox"
-      aria-label="Insert a block"
-      aria-activedescendant={`nt-slash-${index}`}
-      className="nt-pop"
-      style={{
-        position: "fixed",
-        left: rect.left,
-        top: rect.bottom + 6,
-        width: 240,
-        maxHeight: 300,
-        overflowY: "auto",
-      }}
-    >
-      <div className="nt-pop-label">Insert</div>
-      {items.map((item, i) => {
-        const Icon = ICONS[item.id] ?? List;
-        const active = i === index;
-        return (
-          <button
-            key={item.id}
-            id={`nt-slash-${i}`}
-            type="button"
-            role="option"
-            aria-selected={active}
-            data-active={active}
-            className="nt-row"
-            onMouseDown={(e) => e.preventDefault()}
-            onMouseEnter={() => setIndex(i)}
-            onClick={() => state.select(item)}
-          >
-            <span className="nt-row-icon">
-              <Icon size={14} />
-            </span>
-            <span className="nt-row-label">{item.label}</span>
-            <span className="nt-row-sub">
-              <kbd className="nt-kbd" style={{ fontFamily: "var(--nt-font-mono)" }}>
-                {item.hint}
-              </kbd>
-            </span>
-          </button>
-        );
-      })}
-    </div>
+    <ScopedPortal container={document.body}>
+      <div
+        ref={listRef}
+        role="listbox"
+        aria-label="Insert a block"
+        aria-activedescendant={`nt-slash-${index}`}
+        className="nt-pop"
+        style={{
+          position: "fixed",
+          left: rect.left,
+          top: rect.bottom + 6,
+          width: 240,
+          maxHeight: 300,
+          overflowY: "auto",
+        }}
+      >
+        <div className="nt-pop-label">Insert</div>
+        {items.map((item, i) => {
+          const Icon = ICONS[item.id] ?? List;
+          const active = i === index;
+          return (
+            <button
+              key={item.id}
+              id={`nt-slash-${i}`}
+              type="button"
+              role="option"
+              aria-selected={active}
+              data-active={active}
+              className="nt-row"
+              onMouseDown={(e) => e.preventDefault()}
+              onMouseEnter={() => setIndex(i)}
+              onClick={() => state.select(item)}
+            >
+              <span className="nt-row-icon">
+                <Icon size={14} />
+              </span>
+              <span className="nt-row-label">{item.label}</span>
+              <span className="nt-row-sub">
+                <kbd className="nt-kbd" style={{ fontFamily: "var(--nt-font-mono)" }}>
+                  {item.hint}
+                </kbd>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </ScopedPortal>
   );
 }

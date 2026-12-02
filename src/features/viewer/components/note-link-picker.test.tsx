@@ -34,6 +34,19 @@ describe("NoteLinkPicker (SW-SN-9 Task 2 / AC-1, AC-7)", () => {
     expect(opts[1]).toHaveAttribute("aria-selected", "false");
   });
 
+  it("draws over the page from the body, not inside the tile that opened it", () => {
+    render(
+      <div data-tile-body="t" className="isolate">
+        <NoteLinkPicker state={makeState()} registerKeyHandler={() => {}} />
+      </div>,
+    );
+    const list = screen.getByRole("listbox");
+    expect(list.parentElement).toBe(document.body);
+    expect(list.closest("[data-tile-body]")).toBeNull();
+    // Rows never take focus, so the editor keeps its selection and caret.
+    expect(fireEvent.mouseDown(screen.getAllByRole("option")[0])).toBe(false);
+  });
+
   it("ArrowDown + Enter selects the highlighted item via the forwarded keydown", () => {
     const state = makeState();
     let keydown: ((e: KeyboardEvent) => boolean) | null = null;
