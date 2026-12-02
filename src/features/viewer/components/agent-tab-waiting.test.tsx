@@ -7,7 +7,8 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import type { CellTabsMap } from "@/shared/tiling/tile-tabs";
 import type { SessionListRow } from "@/tauri/commands";
 
-vi.mock("@/features/dashboard/lib/live-hub", () => ({
+vi.mock("@/features/dashboard/lib/live-hub", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/features/dashboard/lib/live-hub")>()),
   liveHub: { watch: () => () => {} },
 }));
 vi.mock("@/tauri/commands", async (importOriginal) => ({

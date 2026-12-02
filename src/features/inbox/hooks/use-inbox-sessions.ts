@@ -14,6 +14,8 @@ import { loadInboxSessions } from "../api";
 import { logger } from "@/shared/lib/logger";
 import type { SessionListRow } from "@/tauri/commands";
 
+export type { SessionListRow } from "@/tauri/commands";
+
 interface SessionsState {
   sessions: SessionListRow[] | null;
   load: () => Promise<void>;
