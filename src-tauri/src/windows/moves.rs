@@ -33,9 +33,10 @@ use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
 use super::item_key::ItemKey;
-use super::label::MAIN_LABEL;
+use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist;
+use super::placement::{self, Anchor, CoordSpace, MonitorInfo, MonitorKey, Placed};
 use super::registry::{Incoming, Locked, WindowHost, WindowRegistry};
 
 /// How long the source may take to flush the item's frame writes and let it go.
@@ -247,6 +248,9 @@ pub enum MoveTimer {
     Pending(String),
     /// The source has not acked within [`HAND_OFF_MS`].
     HandOff(String),
+    /// A restored window, keyed by its label, has not booted within [`PENDING_TIMEOUT_MS`]
+    /// (`persist::restore_timed_out`).
+    Restore(String),
 }
 
 /// What a move does outside the registry: events to one window, windows made and
@@ -254,7 +258,16 @@ pub enum MoveTimer {
 pub trait MoveHost: WindowHost {
     fn send_event(&self, label: &str, event: &str, payload: serde_json::Value);
     fn window_exists(&self, label: &str) -> bool;
-    fn create_window(&self, label: &str) -> Result<(), String>;
+    /// Every attached monitor (`placement::read_monitors`); none by default.
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        Vec::new()
+    }
+    /// The monitor `label`'s window is on, the anchor of a window opened from it.
+    fn window_monitor(&self, _label: &str) -> Option<MonitorKey> {
+        None
+    }
+    /// Builds `label`'s window at `placed` (`placement::create_satellite_window`).
+    fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String>;
     fn destroy_window(&self, label: &str);
     fn schedule(&self, ms: u64, timer: MoveTimer);
 }
@@ -270,13 +283,16 @@ impl<R: Runtime> MoveHost for tauri::AppHandle<R> {
         self.get_webview_window(label).is_some()
     }
 
-    fn create_window(&self, label: &str) -> Result<(), String> {
-        // The builder's default size until the window is placed.
-        let url = tauri::WebviewUrl::App(format!("index.html?window={label}").into());
-        tauri::WebviewWindowBuilder::new(self, label, url)
-            .build()
-            .map(|_| ())
-            .map_err(|e| e.to_string())
+    fn monitors(&self) -> Vec<MonitorInfo> {
+        placement::read_monitors(self)
+    }
+
+    fn window_monitor(&self, label: &str) -> Option<MonitorKey> {
+        placement::window_monitor(self, label)
+    }
+
+    fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
+        placement::create_satellite_window(self, label, placed)
     }
 
     fn destroy_window(&self, label: &str) {
@@ -292,7 +308,10 @@ impl<R: Runtime> MoveHost for tauri::AppHandle<R> {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
             let registry = app.state::<WindowRegistry>();
-            on_timer(&app, &registry, &timer);
+            match &timer {
+                MoveTimer::Restore(label) => persist::restore_timed_out(&app, &registry, label),
+                _ => on_timer(&app, &registry, &timer),
+            }
         });
     }
 }
@@ -389,7 +408,7 @@ pub fn move_item(
     let mut after = After::default();
     let mut create = None;
     let started = if new {
-        let label = format!("pane-{}", uuid::Uuid::new_v4());
+        let label = label::new_satellite_label();
         let incoming = Incoming {
             key: key.clone(),
             from_number: Locked::number_of(&locked, caller).unwrap_or(1),
@@ -429,7 +448,14 @@ pub fn move_item(
     drop(locked);
 
     if let Some(label) = create {
-        if let Err(e) = MoveHost::create_window(host, &label) {
+        // Next to the source, as every new window opens.
+        let placed = placement::place(
+            None,
+            Anchor::Monitor(MoveHost::window_monitor(host, caller)),
+            &MoveHost::monitors(host),
+            CoordSpace::native(),
+        );
+        if let Err(e) = MoveHost::create_window(host, &label, &placed) {
             log::warn!(target: "windows", "move window {label} not built: {e}");
             // The caller gets the refusal; the source never heard of this move, so no
             // `window:move-aborted` follows it.
@@ -641,6 +667,8 @@ pub fn on_timer(host: &impl MoveHost, registry: &WindowRegistry, timer: &MoveTim
     let (id, phase, why) = match timer {
         MoveTimer::Pending(id) => (id, Phase::Pending, reason::TIMEOUT),
         MoveTimer::HandOff(id) => (id, Phase::HandingOff, reason::NO_ACK),
+        // A restore's timer names a window, not a move (`persist::restore_timed_out`).
+        MoveTimer::Restore(_) => return,
     };
     let mut locked = registry.locked();
     let current =
@@ -755,6 +783,11 @@ mod bench {
         pub fx: RefCell<Vec<Fx>>,
         pub windows: RefCell<BTreeSet<String>>,
         pub fail_create: bool,
+        /// The monitors the host reports, and the monitor each window is on.
+        pub monitors: Vec<MonitorInfo>,
+        pub on: BTreeMap<String, MonitorKey>,
+        /// Each window built, with the `Placed` it was built at.
+        pub placed: RefCell<Vec<(String, Placed)>>,
     }
 
     impl<'a> Rec<'a> {
@@ -764,6 +797,9 @@ mod bench {
                 fx: RefCell::default(),
                 windows: RefCell::new(BTreeSet::from([MAIN_LABEL.to_owned()])),
                 fail_create: false,
+                monitors: Vec::new(),
+                on: BTreeMap::new(),
+                placed: RefCell::default(),
             }
         }
 
@@ -825,12 +861,23 @@ mod bench {
             self.windows.borrow().contains(label)
         }
 
-        fn create_window(&self, label: &str) -> Result<(), String> {
+        fn monitors(&self) -> Vec<MonitorInfo> {
+            self.monitors.clone()
+        }
+
+        fn window_monitor(&self, label: &str) -> Option<MonitorKey> {
+            self.on.get(label).cloned()
+        }
+
+        fn create_window(&self, label: &str, placed: &Placed) -> Result<(), String> {
             if self.fail_create {
                 return Err("no display".to_owned());
             }
             self.windows.borrow_mut().insert(label.to_owned());
             self.fx.borrow_mut().push(Fx::Created(label.to_owned()));
+            self.placed
+                .borrow_mut()
+                .push((label.to_owned(), placed.clone()));
             Ok(())
         }
 
@@ -898,6 +945,32 @@ mod bench {
 mod call {
     use super::bench::*;
     use super::*;
+
+    #[test]
+    fn to_new_goes_through_place() {
+        use crate::windows::placement::fixtures::{a, b};
+        let reg = WindowRegistry::new();
+        let mut rec = Rec::new(&reg);
+        rec.monitors = vec![a(), b()];
+        rec.on.insert("sat-1".to_owned(), MonitorInfo::key(&b()));
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        let (_, target) = started(move_item(&rec, &reg, "sat-1", &tab("a.md"), NEW_WINDOW, true));
+        let placed = rec.placed.borrow().clone();
+        let expected = placement::place(
+            None,
+            Anchor::Monitor(Some(MonitorInfo::key(&b()))),
+            &[a(), b()],
+            CoordSpace::native(),
+        );
+        assert_eq!(placed, vec![(target, expected.clone())]);
+        // The new window next to its source on `B`: 60% of its work area, centred.
+        assert_eq!(
+            expected.position,
+            Some(tauri::LogicalPosition::new(384.0, 202.0))
+        );
+        assert_eq!(expected.size, tauri::LogicalSize::new(1152.0, 648.0));
+        assert!(!expected.record);
+    }
 
     #[test]
     fn a_caller_that_does_not_own_the_key_is_refused_as_stale() {

@@ -485,7 +485,7 @@
   margin-bottom: 2px;
 }
 /* The emoji picker's box, as the GIF popover's: it opens just above the composer, from the
-   field's left edge. */
+   field's left edge, its columns sized to this width. */
 .wc-emoji-anchor {
   position: absolute;
   top: 0;
@@ -497,11 +497,9 @@
 .wc-emoji-anchor .cs-emoji.ep {
   left: 0;
   right: auto;
-  pointer-events: auto;
-}
-.wc-emoji-anchor .cs-emoji.ep {
   /* No taller than the chat above the composer (the GIF hook measures it). */
   max-height: min(calc(100vh - 120px), calc(var(--cs-gif-room, 100vh) - 4px));
+  pointer-events: auto;
 }
 /* The `:` shortcode list, in the same box: at the field's left edge, above the composer; a
    narrow chat gets 24 px rows, 16 px glyphs and no key line. */
@@ -516,8 +514,10 @@
 .wc .wc-emoji-btn {
   margin-left: 0;
 }
-/* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
-   data-gif-sheet) shows the picker, GIF or emoji, over the whole chat, so no host clips it. */
+/* The sheet: a chat too short or narrow for the popover (the composer measures it, sets
+   data-gif-sheet and --cs-gif-room, the height above the composer). The GIF picker covers the
+   whole chat; the emoji picker covers the chat above the composer, so the draft, the pressed
+   button and Send stay in view. */
 .wc[data-gif-sheet] {
   position: relative;
 }
@@ -526,13 +526,20 @@
 .wc[data-gif-sheet] .wc-emoji-anchor {
   position: static;
 }
-.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp,
-.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.ep {
+.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp {
   inset: 0;
   width: auto;
   height: auto;
   max-height: none;
   border-radius: 0;
+}
+.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.ep {
+  inset: 0 0 auto;
+  width: auto;
+  height: var(--cs-gif-room);
+  max-height: none;
+  border-radius: 0;
+  container: cs-emoji-sheet / size;
 }
 /* The shortcode list stays a list there: just above the composer (--cs-gif-room is the chat's
    height above it), from the field's left edge. */
@@ -673,6 +680,6 @@
 
 /* A message of one to three emoji alone reads as a reaction: the emoji large. */
 .wc-msg__lone {
-  font-size: var(--wc-lone-size, 32px);
+  font-size: 32px;
   line-height: 1.2;
 }

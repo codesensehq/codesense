@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 // @ts-expect-error -- plain Node ESM build script, no type declarations.
 import { buildManifest as buildSchemas } from "../../../../scripts/generate-yaml-schemas.mjs";
+import { namesCtrl } from "./keystroke";
 import { NAV_MENU_ITEMS, SHORTCUT_ACTIONS } from "./registry";
 
 type Entry = { id: string; label: string; mac: string; winLinux?: string; menu: string };
@@ -93,9 +94,10 @@ describe("shortcuts manifest", () => {
     for (const e of entries) {
       expect(sortedGlyphs(e.mac), e.id).toBe(sortedGlyphs(mac.get(e.id)?.shown ?? ""));
       const cap = SHORTCUT_ACTIONS.find((a) => a.id === e.id)?.capability;
-      expect(e.winLinux, e.id).toBe(
-        cap && OFF_ON_WIN_LINUX.has(cap) ? undefined : otherChord(other.get(e.id)?.raw ?? ""),
-      );
+      const raw = other.get(e.id)?.raw ?? "";
+      // A ⌃⌘ chord is macOS only.
+      const macOnly = (cap && OFF_ON_WIN_LINUX.has(cap)) || namesCtrl(raw);
+      expect(e.winLinux, e.id).toBe(macOnly ? undefined : otherChord(raw));
     }
   });
 

@@ -11,6 +11,7 @@ use tauri::State;
 use crate::domain::Principal;
 
 use super::item_key::ItemKey;
+use super::label::is_main;
 use super::lifecycle::{self, Lifecycle, MainClose, ReturnRefusal, ReturnedAll};
 use super::moves;
 use super::persist::{self, MainStateApplied};
@@ -27,14 +28,22 @@ pub fn window_get_slice(
 }
 
 /// The calling window's listeners have mounted and it holds its slice. For a move's
-/// target this starts the hand-off.
+/// target this starts the hand-off; `main`'s starts building the windows a restore seeded,
+/// off the main thread.
 #[tauri::command]
 pub fn window_ready(
     app: tauri::AppHandle,
     window: tauri::Window,
     registry: State<'_, WindowRegistry>,
 ) -> Result<(), String> {
-    moves::window_ready(&app, &registry, window.label())
+    moves::window_ready(&app, &registry, window.label())?;
+    if is_main(tauri::Window::label(&window)) {
+        tauri::async_runtime::spawn(async move {
+            let registry = tauri::Manager::state::<WindowRegistry>(&app);
+            persist::build_restored(&app, &registry);
+        });
+    }
+    Ok(())
 }
 
 /// Sets `label`'s Layout, or focuses the window that already holds it.

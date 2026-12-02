@@ -146,8 +146,11 @@ describe("the emoji button and picker", () => {
     const button = emojiButton();
     expect(button).toHaveAttribute("aria-haspopup", "dialog");
     expect(button).toHaveAttribute("aria-expanded", "false");
-    expect(button).toHaveAttribute("title", "Add emoji");
     expect(gifButton().nextElementSibling).toBe(button);
+    // Its name shows as a tooltip on keyboard focus too, not only on hover.
+    act(() => button.focus());
+    await act(() => vi.advanceTimersByTimeAsync(10));
+    expect(screen.getByRole("tooltip").textContent).toBe("Add emoji");
     fireEvent.click(button);
     await settle();
     expect(button).toHaveAttribute("aria-expanded", "true");

@@ -202,12 +202,49 @@ fn refusal_table_matches_enum_one_to_one() {
 }
 
 #[test]
-fn refusal_table_holds_four_reasons() {
+fn refusal_table_holds_the_tile_and_permission_reasons() {
     let keys: Vec<&str> = RefusalReason::ALL.iter().map(|r| r.table_key()).collect();
     assert_eq!(
         keys,
-        ["noSuchWindow", "windowsUnavailable", "flagOff", "shownIn"]
+        [
+            "noSuchWindow",
+            "windowsUnavailable",
+            "flagOff",
+            "shownIn",
+            "noOpenAsk",
+            "staleAsk",
+            "unknownChoice",
+            "personOnly",
+            "cliOnly",
+            "remoteSession",
+            "ownLaunchChain",
+            "otherTeam",
+            "noCallerTab",
+            "notAgentLaunch",
+            "sessionHeld",
+        ]
     );
+}
+
+#[test]
+fn an_unknown_choice_lists_the_choices() {
+    let reply = Reply::refused(
+        RefusalReason::UnknownChoice,
+        Some(Fix::Choices {
+            choices: vec!["allow-once".into(), "deny".into()],
+        }),
+    );
+    let shown = serde_json::to_value(&reply).unwrap();
+    assert_eq!(
+        shown,
+        json!({
+            "status": "refused",
+            "reason": "unknownChoice",
+            "message": RefusalReason::UnknownChoice.refusal_text(),
+            "fix": { "choices": ["allow-once", "deny"] }
+        })
+    );
+    assert_eq!(serde_json::from_value::<Reply>(shown).unwrap(), reply);
 }
 
 // ---- AC 3: one shared target.

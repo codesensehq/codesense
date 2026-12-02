@@ -178,16 +178,19 @@ async function dmStage(page: Page) {
   await expect(page.locator(".ibx-gif-stage .gs")).toBeVisible();
 }
 
-/** The staged GIF's ⋯ menu opens upward over the thread: inside the overlay, clear of the box
- *  and Send, and nothing covers it. */
-async function menuFits(page: Page) {
-  await page.locator(".ibx-gif-stage .gs-more").click();
-  const menu = page.locator(".ibx-gif-stage .gs-menu");
+/** The staged GIF's ⋯ menu inside `room`, clear of `avoid` (the 1:1's box and Send: there it
+ *  opens upward over the thread), and nothing covers it. */
+async function menuFits(
+  page: Page,
+  room: Locator = page.locator(".ibx-ov"),
+  avoid: Locator[] = [page.locator(".ibx-box"), dmSend(page)],
+) {
+  await page.locator(".gs-more").click();
+  const menu = page.locator(".gs-menu");
   await expect(menu).toBeVisible();
   const m = await box(menu);
-  within(m, await box(page.locator(".ibx-ov")));
-  for (const l of [page.locator(".ibx-box"), dmSend(page)])
-    expect(apart(m, await box(l))).toBe(true);
+  within(m, await box(room));
+  for (const l of avoid) expect(apart(m, await box(l))).toBe(true);
   expect(
     await menu.evaluate((el) =>
       [...el.querySelectorAll("button")].every((b) => {
@@ -218,7 +221,64 @@ async function emojiFits(page: Page, button: Locator, room: Locator, send: Locat
       }),
     ),
   ).toBe(true);
+  await columnsFit(ep);
   return e;
+}
+
+/** The grid's columns fit its width: no sideways scroll, a full first row of whole cells, and
+ *  no room left for another. */
+async function columnsFit(ep: Locator) {
+  const fit = await ep.evaluate((el) => {
+    const grid = el.querySelector<HTMLElement>(".ep-grid")!;
+    const right = grid.getBoundingClientRect().left + grid.clientWidth;
+    const row = [...grid.querySelector('[role="row"]')!.children];
+    const cols = Number(getComputedStyle(el).getPropertyValue("--ep-cols"));
+    return {
+      scrolls: grid.scrollWidth > grid.clientWidth,
+      clipped: row.filter((c) => c.getBoundingClientRect().right > right + 0.5).length,
+      spare: right - row[row.length - 1]!.getBoundingClientRect().right,
+      cell: row[0]!.getBoundingClientRect().width,
+      cols,
+      drawn: row.length,
+    };
+  });
+  expect(fit.scrolls).toBe(false);
+  expect(fit.clipped).toBe(0);
+  expect(fit.drawn).toBe(fit.cols);
+  if (fit.cols < 8) expect(fit.spare).toBeLessThan(fit.cell + 4);
+}
+
+/** The emoji sheet is modal: what it hides is inert, it has aria-modal, and Tab and Shift+Tab
+ *  stay in it. */
+async function emojiSheetModal(page: Page, hidden: Locator) {
+  const ep = page.locator(".cs-emoji.ep");
+  await expect(ep).toHaveAttribute("aria-modal", "true");
+  await expect(hidden).toHaveAttribute("inert", "");
+  for (const key of ["Tab", "Shift+Tab"]) {
+    const seen = new Set<number>();
+    for (let i = 0; i < 10; i++) {
+      await page.keyboard.press(key);
+      const at = await ep.evaluate((el) =>
+        [...el.querySelectorAll("*")].indexOf(document.activeElement!),
+      );
+      expect(at, `${key} ${i}`).toBeGreaterThanOrEqual(0);
+      seen.add(at);
+    }
+    expect(seen.size, key).toBeGreaterThanOrEqual(3);
+  }
+}
+
+/** The staged GIF's line, attribution and ⋯, and the menu's items, reach 4.5:1. */
+async function stageContrast(page: Page) {
+  for (const sel of [".gs-desc", ".gs-attr", ".gs-more"])
+    expect(await contrast(page.locator(sel)), sel).toBeGreaterThanOrEqual(4.5);
+  await page.locator(".gs-more").click();
+  const items = page.locator(".gs-menu [role=menuitem]");
+  await expect(items.first()).toBeVisible();
+  for (let i = 0; i < (await items.count()); i++)
+    expect(await contrast(items.nth(i)), `menu item ${i}`).toBeGreaterThanOrEqual(4.5);
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".gs-menu")).toBeHidden();
 }
 
 /** Two boxes share no area. */
@@ -407,6 +467,14 @@ for (const theme of ["light", "dark"] as const) {
         expect(e.y + e.height).toBeLessThanOrEqual((await box(dmComposer(page))).y + 0.5);
         expect(await contrast(page.locator(".cs-emoji.ep input"))).toBeGreaterThanOrEqual(4.5);
         await shot(page, `dm-${w}x${h}-emoji-${theme}`);
+        if (h === 250) {
+          // The sheet: ×, no preview footer, and modal over the thread.
+          await expect(page.locator(".cs-emoji .ep-close")).toBeVisible();
+          within(await box(page.locator(".cs-emoji .ep-close")), e);
+          await expect(page.locator(".cs-emoji .ep-foot")).toBeHidden();
+          await emojiSheetModal(page, page.locator(".ibx-body > :not(.ibx-comp)").first());
+          await page.locator(".cs-emoji .ep-search input").focus();
+        }
         await page.keyboard.press("Escape");
         await expect(page.locator(".cs-emoji.ep")).toBeHidden();
         await expect(page.getByLabel("Message")).toBeFocused();
@@ -441,6 +509,8 @@ for (const theme of ["light", "dark"] as const) {
         await expect(l).toBeVisible();
         expect(await contrast(l)).toBeGreaterThanOrEqual(4.5);
       }
+      await dmStage(page);
+      await stageContrast(page);
     });
   });
 
@@ -744,26 +814,57 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     for (const host of ["inbox", "tile"] as const) {
-      test(`${host} 250 × 250: the emoji picker is a sheet over the whole chat, as the GIF picker is (${theme})`, async ({
+      test(`${host} 250 × 250: the emoji picker is a modal sheet over the chat that stops at the composer (${theme})`, async ({
         page,
       }) => {
         await open(page, { host, w: 250, h: 250, theme });
         const emoji = page.getByRole("button", { name: "Add emoji" });
+        const send = page.getByTestId("workspace-chat-send");
         expect(await contrast(emoji)).toBeGreaterThanOrEqual(4.5);
         await emoji.click();
         const ep = page.locator(".cs-emoji.ep");
         await expect(ep.locator("[data-i]").first()).toBeVisible();
+        await expect(chat(page)).toHaveAttribute("data-gif-sheet", "");
         const sheet = await box(ep);
         const wc = await box(chat(page));
-        for (const k of ["x", "y", "width", "height"] as const)
-          expect(sheet[k], k).toBeCloseTo(wc[k], 0);
+        const compose = await box(page.getByTestId("workspace-chat-compose"));
+        for (const k of ["x", "y", "width"] as const) expect(sheet[k], k).toBeCloseTo(wc[k], 0);
+        expect(sheet.y + sheet.height).toBeCloseTo(compose.y, 0);
+        for (const l of [emoji, send]) {
+          await expect(l).toBeVisible();
+          expect(apart(sheet, await box(l))).toBe(true);
+        }
+        // Too short for the tabs and a heading: the search and one row of emoji, scrolling.
+        await expect(ep.locator(".ep-close")).toBeVisible();
+        within(await box(ep.locator(".ep-close")), sheet);
+        await expect(ep.locator(".ep-foot")).toBeHidden();
+        const first = await box(ep.locator("[data-i]").first());
+        within(first, await box(ep.locator(".ep-grid")));
+        await columnsFit(ep);
         await expect(ep.locator("input")).toBeFocused();
         await shot(page, `${host}-250x250-emoji-${theme}`);
+        await emojiSheetModal(page, page.locator(".wc > :not(.wc-compose)").first());
         await page.keyboard.press("Escape");
         await expect(ep).toBeHidden();
         await expect(page.getByLabel("Compose message")).toBeFocused();
-        for (const l of [emoji, page.getByTestId("workspace-chat-send")])
-          await expect(l).toBeVisible();
+        await expect(page.locator(".wc [inert]")).toHaveCount(0);
+        // × closes it too, back to the message.
+        await emoji.click();
+        await ep.locator(".ep-close").click();
+        await expect(ep).toBeHidden();
+        await expect(page.getByLabel("Compose message")).toBeFocused();
+      });
+
+      test(`${host} 250 × 250 with a GIF staged: its menu fits the chat, and the stage reaches 4.5:1 (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: 250, h: 250, theme });
+        await stage(page);
+        await expect(page.locator(".wc-gif-stage .gs")).toBeVisible();
+        await shot(page, `${host}-250x250-staged-${theme}`);
+        await stageContrast(page);
+        await menuFits(page, chat(page), []);
+        await shot(page, `${host}-250x250-staged-menu-${theme}`);
       });
 
       for (const [w, h] of [[250, 250], POPOVER] as const) {

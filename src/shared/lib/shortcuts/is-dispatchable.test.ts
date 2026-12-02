@@ -59,6 +59,7 @@ const TEAM_ALLOWED_ON_SETTINGS = [
   "viewer.focus-tile-question",
   "viewer.toggle-inbox-rollup",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-workspace-${i + 1}`),
+  ...Array.from({ length: 9 }, (_, i) => `viewer.switch-group-${i + 1}`),
   "viewer.flip-last-workspace",
   "viewer.reopen-closed-tab",
   "viewer.focus-landmark-next",

@@ -170,7 +170,8 @@ function MoveToNewWindowItem({ teamKey, tabKey }: { teamKey: string; tabKey: str
 }
 
 /** The Pinned edge row: its name is its first line, its second line (the slot's text, read
- *  before any click) its description. With the edge full the click opens the slot's chooser. */
+ *  before any click) its description. With the bar full, at its most pins, the row says so and
+ *  pins nothing. */
 function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
   const id = useId();
   const slot = pinEdgeSlot();
@@ -181,11 +182,11 @@ function PinnedEdgeItem({ teamKey, cell }: MoveMenuProps) {
     <DropdownMenuItem
       aria-labelledby={`${id}-name`}
       aria-describedby={`${id}-text`}
-      aria-haspopup={full ? "dialog" : undefined}
+      disabled={full}
       className="flex-col items-start gap-0.5"
       onSelect={() => void pinTileToEdge(teamKey, cell)}
     >
-      <span id={`${id}-name`}>{full ? "Pinned edge…" : "Pinned edge"}</span>
+      <span id={`${id}-name`}>Pinned edge</span>
       <span
         id={`${id}-text`}
         className={`line-clamp-2 max-w-64 text-xs ${full ? "text-foreground" : "text-muted-foreground"}`}

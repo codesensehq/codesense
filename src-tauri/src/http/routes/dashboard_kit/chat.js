@@ -90,6 +90,7 @@
     dialog: "All emoji",
     search: "Search emoji",
     clear: "Clear search",
+    close: "Close",
     categories: "Categories",
     grid: "Emoji",
     skinTone: "Skin tone",
@@ -2625,6 +2626,7 @@
       }
     };
   }
+  var GIF_ALT_MAX = 340;
   function mountGifStage(el, { pick, onRemove = () => {
   }, onChange = () => {
   }, onDone = () => {
@@ -2633,8 +2635,8 @@
     if (styles) linkChatStyles(doc);
     const n = ++gifIds, menuId = `cs-gif-menu-${n}`;
     const words = GIF_PROVIDER_COPY[pick.provider] || GIF_PROVIDER_COPY.giphy, still = gifStill(pick.previewData);
-    const fallback = String(pick.alt || "").trim() || GIF_COPY.stage.fallback;
-    let alt = fallback, gone = false, field = null;
+    const fallback = String(pick.title || pick.alt || "").trim() || GIF_COPY.stage.fallback;
+    let alt = String(pick.alt || "").trim() || fallback, gone = false, field = null;
     const desc = h("span", { class: "gs-desc", title: GIF_COPY.stage.descTitle });
     const attr = h("span", { class: "gs-attr", text: words.poweredBy });
     const keys = h("span", { class: "gs-keys" }, h("kbd", { text: "↵" }), ` ${GIF_COPY.stage.save} · `, h("kbd", { text: "Esc" }), ` ${GIF_COPY.stage.cancel}`);
@@ -2697,7 +2699,7 @@
     });
     function edit() {
       if (field || gone) return;
-      field = h("input", { class: "gs-in", type: "text", autocomplete: "off", "aria-label": GIF_COPY.stage.description });
+      field = h("input", { class: "gs-in", type: "text", autocomplete: "off", maxlength: String(GIF_ALT_MAX), "aria-label": GIF_COPY.stage.description });
       field.value = alt;
       meta.replaceChildren(field, h("span", { class: "gs-under" }, attr, keys));
       more.hidden = true;
@@ -2861,6 +2863,7 @@
     return svg;
   }
   var CELL_PX = 36;
+  var MAX_COLS = 16;
   var emojiIds = 0;
   function mountEmojiPicker(el, { onPick = () => {
   }, recents = () => [], tone: toneOf = () => 0, onTone = () => {
@@ -2896,17 +2899,19 @@
     const search = h("input", { type: "search", placeholder: EMOJI_COPY.search, "aria-label": EMOJI_COPY.search, "aria-controls": gridId, autocomplete: "off" });
     const clear = h("button", { type: "button", class: "ep-clear", "aria-label": EMOJI_COPY.clear, hidden: true }, icon("x"));
     const toneButton = h("button", { type: "button", class: "ep-tone" });
+    const closeButton = h("button", { type: "button", class: "ep-close", "aria-label": EMOJI_COPY.close, title: EMOJI_COPY.close }, icon("x"));
     const tabs = h("div", { class: "ep-tabs", role: "tablist", "aria-label": EMOJI_COPY.categories });
     const tones = h("div", { class: "ep-tones", role: "radiogroup", "aria-label": EMOJI_COPY.skinTone }, h("span", { text: EMOJI_COPY.skinTone }));
     EMOJI_COPY.tones.forEach((name, i) => tones.append(h("button", { type: "button", role: "radio", "aria-label": name, title: name, onclick: () => chooseTone(i) }, "✋" + toneMark(i))));
     const grid = h("div", { id: gridId, class: "ep-grid", role: "grid", "aria-label": EMOJI_COPY.grid });
     const foot = h("div", { class: "ep-foot", "aria-hidden": "true" });
     const status = h("span", { class: "ep-vh", role: "status" });
-    root.append(h("div", { class: "ep-top" }, h("label", { class: "ep-search" }, icon("search"), search, clear), toneButton), tabs, tones, grid, foot, status);
+    root.append(h("div", { class: "ep-top" }, h("label", { class: "ep-search" }, icon("search"), search, clear), toneButton, closeButton), tabs, tones, grid, foot, status);
     clear.addEventListener("click", () => {
       setQuery("");
       search.focus();
     });
+    closeButton.addEventListener("click", () => close("close"));
     toneButton.addEventListener("click", () => {
       toneOpen = !toneOpen;
       drawChrome();
@@ -2934,7 +2939,12 @@
     function sectionsNow() {
       if (query.trim()) return [{ key: "results", label: EMOJI_COPY.results, items: searchEmoji(data, query) }];
       const recent = recents().map(({ e, name, toneable }) => ({ e, name, toneable: toneable || 0 }));
-      return [{ key: "recent", label: EMOJI_COPY.recentlyUsed, aria: EMOJI_COPY.recent, items: recent }, ...data.groups];
+      return recent.length ? [{ key: "recent", label: EMOJI_COPY.recentlyUsed, aria: EMOJI_COPY.recent, items: recent }, ...data.groups] : data.groups;
+    }
+    function flushQuery() {
+      win.clearTimeout(typing);
+      typing = null;
+      setQuery(search.value);
     }
     function setQuery(next) {
       if (search.value !== next) search.value = next;
@@ -2974,18 +2984,21 @@
         }
         selectTab(key);
       } }, icon("c-" + key))));
+      const recentTab = tabs.querySelector('[data-key="recent"]');
+      if (recentTab) recentTab.hidden = !!data && !recents().length;
+      if (recentTab?.hidden && tab === "recent") tab = data.groups[0]?.key || tab;
       selectTab(query.trim() ? null : tab);
     }
     function selectTab(key) {
       if (key) tab = key;
       for (const b of tabs.querySelectorAll("button")) {
         b.setAttribute("aria-selected", String(b.dataset.key === key));
-        b.tabIndex = b.dataset.key === (key || "recent") ? 0 : -1;
+        b.tabIndex = b.dataset.key === (key || tab) ? 0 : -1;
       }
     }
     function followScroll() {
       if (!open || query.trim()) return;
-      let key = "recent";
+      let key = sections[0]?.key || "recent";
       for (const section of grid.querySelectorAll("section")) if (section.offsetTop <= grid.scrollTop + 1) key = section.dataset.key;
       if (key !== tab) selectTab(key);
     }
@@ -3135,6 +3148,10 @@
       if (e.key === "Tab") {
         const first = e.target === search && e.shiftKey, last = !!cell && !e.shiftKey;
         if (!first && !last) return;
+        if (first) {
+          flushQuery();
+          if (!data || !cellAt(...focusAt)) return;
+        }
         e.preventDefault();
         if (first) focusCell(...focusAt);
         else search.focus();
@@ -3152,9 +3169,12 @@
         return;
       }
       if (e.target === search) {
-        if (e.key === "ArrowDown" && data && sections[0]?.items.length) {
-          e.preventDefault();
-          focusCell(0, 0);
+        if (e.key === "ArrowDown") {
+          flushQuery();
+          if (data && sections[0]?.items.length) {
+            e.preventDefault();
+            focusCell(0, 0);
+          }
         } else if (e.key === "Enter") {
           e.preventDefault();
           if (search.value.trim()) {
@@ -3233,13 +3253,13 @@
       root.hidden = false;
       anchorEl()?.setAttribute("aria-expanded", "true");
       doc.addEventListener("pointerdown", outside, true);
-      drawChrome();
-      drawGrid();
-      search.focus({ preventScroll: true });
       if (!data) read().catch(() => {
       }).finally(() => {
         if (open) drawGrid();
       });
+      drawChrome();
+      drawGrid();
+      search.focus({ preventScroll: true });
     }
     function close(reason = "close") {
       if (!open) return;
@@ -3266,14 +3286,16 @@
       },
       isOpen: () => open,
       cols: () => cols,
-      // The columns the page's room allows; an open grid is redrawn with its focus and place kept.
+      // The columns the page's room allows (1 to 16; a value that isn't a number is ignored); an open grid is redrawn with its focus and place kept.
       setColumns(next) {
-        const c = Math.max(1, Math.floor(Number(next)) || 1);
+        const n2 = Math.floor(Number(next));
+        if (!Number.isFinite(n2)) return;
+        const c = Math.min(MAX_COLS, Math.max(1, n2));
         if (c === cols) return;
         if (open && data) redrawGrid(c);
         else setCols(c);
       },
-      // Draw again after the page's state changed (a tone or a pressed emoji): the grid in place, the tone button and the foot.
+      // Draw again after the page's state changed (a tone or a pressed emoji): the tone button and the cells' pressed states, in place.
       refresh() {
         if (!open) return;
         drawChrome();

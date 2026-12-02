@@ -55,7 +55,7 @@ export interface GifStageOptions {
   onRemove?: () => void;
   /** Each saved description. */
   onChange?: (alt: string) => void;
-  /** An edit ended (saved or cancelled): the page moves to the message. */
+  /** An edit ended with Enter (saved) or Esc (cancelled): the page moves to the message. Leaving the field saves without it. */
   onDone?: () => void;
   styles?: boolean;
 }

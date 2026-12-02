@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { TILE_XS_BELOW_PX } from "@/shared/tiling/size-class";
 import type { DraftGif } from "@/features/inbox/components/inbox-view-context";
-import type { InboxTeam } from "@/tauri/commands";
+import type { HumanMedia, InboxTeam } from "@/tauri/commands";
 import {
   mountGifPicker,
   mountGifStage,
@@ -26,7 +26,50 @@ const focusables = (root: Element) =>
     ...root.querySelectorAll<HTMLElement>(
       'button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])',
     ),
-  ].filter((el) => !el.matches(":disabled") && !el.closest("[hidden]"));
+  ].filter(
+    (el) => !el.matches(":disabled") && !el.closest("[hidden]") && el.getClientRects().length > 0,
+  );
+
+/** In a modal sheet, Tab wraps inside `dialog`. A key the picker already handled is left alone. */
+function wrapTab(e: React.KeyboardEvent, dialog: Element | null | undefined) {
+  if (e.key !== "Tab" || e.defaultPrevented || !dialog) return;
+  const items = focusables(dialog);
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
+/** A chat's sheet, shared by its pickers: whether pickers open as one, and a hold that makes
+ *  everything the sheet hides inert and `dialog` modal, until the release it returns runs. */
+export interface ChatSheet {
+  on: boolean;
+  hold(dialog: Element | null): (() => void) | null;
+  /** Tab wraps inside `dialog` while a hold is on. */
+  wrapTab(e: React.KeyboardEvent, dialog: Element | null | undefined): void;
+}
+
+/** Said when a staged GIF is dropped because the room's team changed: a GIF goes out only
+ *  under the team its search used. */
+export const GIF_OTHER_TEAM = "This GIF was picked for another team. Pick it again.";
+
+/** The same GIF, whatever its description now says. */
+export const sameGif = (a: DraftGif | null | undefined, b: DraftGif | null | undefined) =>
+  a && b ? a.provider === b.provider && a.id === b.id && a.url === b.url : !a && !b;
+
+/** The staged GIF as a send carries it: an emptied description goes as "GIF". */
+export const toHumanMedia = (media: DraftGif): HumanMedia => ({
+  url: media.url,
+  alt: media.alt.trim() || "GIF",
+  provider: media.provider,
+  providerId: media.id,
+});
 
 export const stopEscape = (e: React.KeyboardEvent) => {
   e.preventDefault();
@@ -119,32 +162,38 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
 
   // An open sheet covers the chat: what it hides is inert (the thread, the field and the foot
   // note), and it is modal, so Tab stays in it. Set and cleared at once, not after a render, so
-  // a close's focus return reaches the textarea. What was marked is held, so the clear needs no
-  // ref: on unmount the form's is already gone.
-  const sheetModal = useRef<{ inert: Element[]; dialog: Element | null } | null>(null);
-  const setSheetModal = useCallback(
-    (on: boolean) => {
-      const held = sheetModal.current;
-      if (!on) {
-        if (!held) return;
-        sheetModal.current = null;
-        for (const el of held.inert) el.removeAttribute("inert");
-        held.dialog?.removeAttribute("aria-modal");
-        return;
-      }
+  // a close's focus return reaches the textarea. What was marked is held, so the release needs
+  // no ref: on unmount the form's is already gone.
+  const hold = useCallback(
+    (dialog: Element | null) => {
       const formEl = formRef.current;
       const wc = formEl && room(formEl);
-      if (held || !formEl || !wc) return;
+      if (!formEl || !wc) return null;
       const inert = [
         ...[...wc.children].filter((el) => el !== formEl),
         ...formEl.querySelectorAll(field),
       ];
       for (const el of inert) el.setAttribute("inert", "");
-      const dialog = anchorRef.current?.querySelector(".cs-gif.gp") ?? null;
       dialog?.setAttribute("aria-modal", "true");
-      sheetModal.current = { inert, dialog };
+      return () => {
+        for (const el of inert) el.removeAttribute("inert");
+        dialog?.removeAttribute("aria-modal");
+      };
     },
     [room, field],
+  );
+  const sheet = useMemo<ChatSheet>(() => ({ on: form.sheet, hold, wrapTab }), [form.sheet, hold]);
+  const release = useRef<(() => void) | null>(null);
+  const setSheetModal = useCallback(
+    (on: boolean) => {
+      if (!on) {
+        release.current?.();
+        release.current = null;
+      } else if (!release.current) {
+        release.current = hold(anchorRef.current?.querySelector(".cs-gif.gp") ?? null);
+      }
+    },
+    [hold],
   );
   useEffect(() => setSheetModal(form.sheet && pickerOpen), [form.sheet, pickerOpen, setSheetModal]);
   useEffect(() => () => setSheetModal(false), [setSheetModal]);
@@ -217,19 +266,7 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
 
   /** In the sheet, Tab wraps inside the picker. */
   const onAnchorKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key !== "Tab" || !sheetModal.current) return;
-    const dialog = anchorRef.current?.querySelector(".cs-gif.gp");
-    const items = dialog ? focusables(dialog) : [];
-    if (!items.length) return;
-    const first = items[0];
-    const last = items[items.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+    if (release.current) wrapTab(e, anchorRef.current?.querySelector(".cs-gif.gp"));
   };
   const toggle = () => {
     const picker = pickerRef.current;
@@ -251,6 +288,7 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
     stageHostRef,
     pickerOpen,
     form,
+    sheet,
     staged,
     onAnchorKeyDown,
     toggle,

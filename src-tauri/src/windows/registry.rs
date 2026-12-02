@@ -35,7 +35,8 @@ use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
 use super::moves::{self, MoveBook, MoveHost};
-use super::persist::PersistSink;
+use super::persist::{PendingGeometry, PersistSink, Placements};
+use super::placement::Placement;
 use super::returns::{self, ReturnReason};
 
 /// The event a window's new slice is sent on, to that window only.
@@ -68,6 +69,8 @@ pub struct WindowEntry {
     pending: bool,
     incoming: Option<Incoming>,
     version: u64,
+    /// Where the window is saved to come back: in no slice, so a change re-renders nothing.
+    placement: Option<Placement>,
 }
 
 impl WindowEntry {
@@ -81,6 +84,7 @@ impl WindowEntry {
             pending,
             incoming: None,
             version: 1,
+            placement: None,
         }
     }
 }
@@ -174,6 +178,25 @@ pub struct SatelliteRecord {
     pub items: Vec<ItemKey>,
 }
 
+/// What a restored satellite starts with: its saved items, Layout and home placement.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Seed {
+    pub items: Vec<ItemKey>,
+    pub layout_ref: Option<String>,
+    pub placement: Option<Placement>,
+}
+
+/// The windows a restore seeded: those still to build, at `main`'s next `window_ready`, and
+/// those not yet ready, whose viewers a sweep keeps (`RestoredLabels`).
+#[derive(Debug, Default)]
+struct Restore {
+    to_build: Vec<String>,
+    restoring: BTreeSet<String>,
+    /// `main` has applied its state and shown itself once: until then a failed restore never
+    /// backgrounds the app (`persist::fail_restore`).
+    main_shown: bool,
+}
+
 /// The registry's [`PersistSink`], held so `State` stays `Debug`.
 struct Sink(Arc<dyn PersistSink>);
 
@@ -191,6 +214,9 @@ struct State {
     frozen: Option<Frozen>,
     /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
     notices: Vec<String>,
+    /// The geometry write waiting for its debounce (`persist::geometry_changed`).
+    geometry: Option<PendingGeometry>,
+    restore: Restore,
     /// Fails the next `reassign_item`, for the move commit's restore row.
     #[cfg(test)]
     fail_next_reassign: bool,
@@ -259,20 +285,37 @@ impl State {
             .expect("u32 numbers outlast open windows")
     }
 
+    /// The one way an entry is made: pending, with `seed`'s items, Layout and placement when
+    /// a restore gives one (a key another window holds already stays there). With items, `main`'s
+    /// owner map is pushed too.
     fn add_satellite(
         &mut self,
         host: &impl WindowHost,
         label: &str,
         incoming: Option<Incoming>,
+        seed: Option<Seed>,
     ) -> Result<WindowSlice, String> {
         if self.entries.contains_key(label) {
             return Err(format!("window {label:?} already exists"));
         }
         let mut entry = WindowEntry::new(label, WindowKind::Satellite, self.free_number(), true);
         entry.incoming = incoming;
+        if let Some(seed) = seed {
+            for key in seed.items {
+                if State::owner(self, &key) == MAIN_LABEL {
+                    BTreeSet::insert(&mut entry.items, key);
+                }
+            }
+            entry.layout_ref = seed.layout_ref;
+            entry.placement = seed.placement;
+        }
+        let holds = !BTreeSet::is_empty(&entry.items);
         self.entries.insert(label.to_owned(), entry);
         let slice = self.slice(label)?;
         host.send_slice(&slice);
+        if holds {
+            State::bump_slice(self, host, MAIN_LABEL);
+        }
         Ok(slice)
     }
 
@@ -362,6 +405,9 @@ impl State {
             return Err(format!("window {label:?} is not an empty satellite"));
         }
         self.entries.remove(label);
+        // A seeded satellite removed before it was built is not built, nor waited on.
+        BTreeSet::remove(&mut self.restore.restoring, label);
+        Vec::retain(&mut self.restore.to_build, |l| l != label);
         Ok(())
     }
 }
@@ -471,11 +517,72 @@ impl Locked<'_> {
         label: &str,
         incoming: Incoming,
     ) -> Result<WindowSlice, String> {
-        State::add_satellite(&mut self.state, host, label, Some(incoming))
+        State::add_satellite(&mut self.state, host, label, Some(incoming), None)
+    }
+
+    /// A restored satellite, pending, with its saved items, Layout and home placement. A
+    /// membership freeze does not refuse it: the freeze is for moves and window requests.
+    pub fn add_seeded_satellite(
+        &mut self,
+        host: &impl WindowHost,
+        label: &str,
+        seed: Seed,
+    ) -> Result<WindowSlice, String> {
+        State::add_satellite(&mut self.state, host, label, None, Some(seed))
+    }
+
+    /// Takes a seeded satellite back out after its section was not written: its items return
+    /// to `main` in the registry only, and `main`'s owner map is pushed.
+    pub fn unseed(&mut self, host: &impl WindowHost, label: &str) {
+        let removed = BTreeMap::remove(&mut self.state.entries, label);
+        BTreeSet::remove(&mut self.state.restore.restoring, label);
+        Vec::retain(&mut self.state.restore.to_build, |l| l != label);
+        if Option::is_some_and(removed, |e| !BTreeSet::is_empty(&e.items)) {
+            State::bump_slice(&mut self.state, host, MAIN_LABEL);
+        }
+    }
+
+    /// Queues `labels`, seeded by a restore, to be built at `main`'s next `window_ready`.
+    pub fn queue_restore(&mut self, labels: Vec<String>) {
+        let restore = &mut self.state.restore;
+        BTreeSet::extend(&mut restore.restoring, <[_]>::iter(&labels).cloned());
+        Vec::extend(&mut restore.to_build, labels);
+    }
+
+    /// The seeded windows still to build, emptied.
+    pub fn take_restore_builds(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.state.restore.to_build)
+    }
+
+    /// Whether `label` was seeded by a restore and has not yet sent `window_ready`.
+    pub fn is_restoring(&self, label: &str) -> bool {
+        BTreeSet::contains(&self.state.restore.restoring, label)
+    }
+
+    /// The seeded windows not yet ready and not failed.
+    pub fn restoring_labels(&self) -> Vec<String> {
+        Iterator::collect(BTreeSet::iter(&self.state.restore.restoring).cloned())
+    }
+
+    /// `main` has applied its saved state, just before it shows itself.
+    pub fn mark_main_shown(&mut self) {
+        self.state.restore.main_shown = true;
+    }
+
+    /// Whether `main` has shown itself once (`Locked::mark_main_shown`).
+    pub fn main_shown(&self) -> bool {
+        self.state.restore.main_shown
+    }
+
+    /// `label` is restored, or failed: it leaves the restoring set.
+    pub fn restored(&mut self, label: &str) {
+        BTreeSet::remove(&mut self.state.restore.restoring, label);
     }
 
     pub fn mark_window_ready(&mut self, host: &impl WindowHost, label: &str) -> Result<(), String> {
-        State::ready(&mut self.state, host, label)
+        State::ready(&mut self.state, host, label)?;
+        BTreeSet::remove(&mut self.state.restore.restoring, label);
+        Ok(())
     }
 
     pub fn clear_target_pending(
@@ -744,6 +851,48 @@ impl Locked<'_> {
         std::mem::take(&mut self.state.notices)
     }
 
+    /// Sets `label`'s placement. Bumps no slice: placement is in no window's slice. Returns
+    /// whether the window has an entry.
+    pub fn set_placement(&mut self, label: &str, placement: Placement) -> bool {
+        match BTreeMap::get_mut(&mut self.state.entries, label) {
+            Some(entry) => {
+                entry.placement = Some(placement);
+                true
+            }
+            None => false,
+        }
+    }
+
+    pub fn placement_of(&self, label: &str) -> Option<Placement> {
+        BTreeMap::get(&self.state.entries, label).and_then(|e| Option::clone(&e.placement))
+    }
+
+    /// Every window's placement: `main`'s and each satellite's that has one.
+    pub fn placements(&self) -> Placements {
+        let mut placements = <Placements as Default>::default();
+        for entry in self.state.entries.values() {
+            let Some(placement) = &entry.placement else {
+                continue;
+            };
+            match entry.kind {
+                WindowKind::Main => placements.main = Some(placement.clone()),
+                WindowKind::Satellite => {
+                    BTreeMap::insert(
+                        &mut placements.windows,
+                        entry.label.clone(),
+                        placement.clone(),
+                    );
+                }
+            }
+        }
+        placements
+    }
+
+    /// The geometry write waiting for its debounce.
+    pub fn geometry(&mut self) -> &mut Option<PendingGeometry> {
+        &mut self.state.geometry
+    }
+
     /// Every satellite with its Layout and items, by label.
     pub fn satellite_records(&self) -> Vec<SatelliteRecord> {
         self.state
@@ -789,6 +938,8 @@ impl WindowRegistry {
                 sink: Sink(sink),
                 frozen: None,
                 notices: Vec::new(),
+                geometry: None,
+                restore: <Restore as Default>::default(),
                 #[cfg(test)]
                 fail_next_reassign: false,
             }),
@@ -879,7 +1030,7 @@ impl WindowRegistry {
         host: &impl WindowHost,
         label: &str,
     ) -> Result<WindowSlice, String> {
-        State::add_satellite(&mut self.lock(), host, label, None)
+        State::add_satellite(&mut self.lock(), host, label, None, None)
     }
 
     /// Sets `label`'s `pending` flag. Bumps only that window.
@@ -1091,7 +1242,11 @@ pub(crate) mod test_host {
             true
         }
 
-        fn create_window(&self, _: &str) -> Result<(), String> {
+        fn create_window(
+            &self,
+            _: &str,
+            _: &crate::windows::placement::Placed,
+        ) -> Result<(), String> {
             Ok(())
         }
 
