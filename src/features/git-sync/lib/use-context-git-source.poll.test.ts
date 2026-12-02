@@ -134,3 +134,18 @@ it("while a sync is under way, the 30 s poll runs as before", async () => {
   await wait(2 * 30_000 + 2_000);
   expect(reads()).toBe(3);
 });
+
+it("a selected worktree whose branch changes stays selected and keeps its status", async () => {
+  useViewerStore.getState().setNavLens(TEAM, { source: { kind: "worktree", id: "cw_a" } });
+  renderHook(() => useContextGitSource(TEAM, NAV, true));
+  await wait(0);
+  expect(reads("cw_a")).toBe(1);
+
+  act(() =>
+    useWorktreeRosterStore.setState({ rows: [{ ...row("cw_a"), branch: "ctx/switched" }] }),
+  );
+  await wait(2_000);
+  expect(useViewerStore.getState().navLens[TEAM]?.source).toEqual({ kind: "worktree", id: "cw_a" });
+  expect(reads("cw_a")).toBe(1);
+  expect(cmd.listManagedWorktrees).not.toHaveBeenCalled();
+});
