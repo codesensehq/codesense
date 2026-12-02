@@ -529,7 +529,17 @@ describe("openTerminalInTile", () => {
   it("a move refused after its tile is placed puts the layout back, preset and all", () => {
     seed({ w1: ["a", "b"], w2: ["c"] });
     // A preset's arrangement, expanded: placing a tile makes it custom and leaves expanded.
-    const layout = { preset: "rows", direction: "column", sizes: [], root: null };
+    // Both workspaces drawn, so the tile can go beside the second.
+    const root = {
+      kind: "split",
+      axis: "column",
+      sizes: [50, 50],
+      children: [
+        { kind: "leaf", id: "w1" },
+        { kind: "leaf", id: "w2" },
+      ],
+    };
+    const layout = { preset: "rows", direction: "column", sizes: [], root };
     useViewerStore.setState({
       foregroundLayout: { [TEAM]: layout } as never,
       cliExpanded: true,

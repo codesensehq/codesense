@@ -36,7 +36,7 @@ import {
   workspaceTabGridPreset,
   expandedWorkspaceId,
   selectExpandedWorkspaceId,
-  expandedGridWorkspaceId,
+  tabGridTargetId,
   findTabLocationBySessionId,
   selectWorkspaceKey,
   teamTileOrder,
@@ -286,16 +286,16 @@ export function useTabGridLayout(teamKey: string, workspaceId: string) {
   return useViewerStore((s) => s.tabGridLayout[selectWorkspaceKey(s, teamKey, workspaceId)]);
 }
 
-/** The team's workspace showing its terminals as a tab grid right now, or null. */
+/** The team's workspace whose terminals the layout picker arranges, or null. */
 export function useTabGridWorkspaceId(teamKey: string): string | null {
-  return useViewerStore((s) => expandedGridWorkspaceId(s, teamKey));
+  return useViewerStore((s) => tabGridTargetId(s, teamKey));
 }
 
-/** The preset the team's tab grid is laid out with, or null when no workspace
- *  shows all its tabs at once. */
+/** The preset the picker's workspace lays its terminals out with, or null when the
+ *  picker arranges no workspace's terminals. */
 export function useTabGridPresetOf(teamKey: string): LayoutPreset | null {
   return useViewerStore((s) => {
-    const workspaceId = expandedGridWorkspaceId(s, teamKey);
+    const workspaceId = tabGridTargetId(s, teamKey);
     return workspaceId ? workspaceTabGridPreset(s, teamKey, workspaceId) : null;
   });
 }

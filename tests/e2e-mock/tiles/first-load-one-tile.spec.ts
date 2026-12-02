@@ -130,7 +130,7 @@ const workspaces = (page: Page) =>
     };
   });
 
-test("one open workspace: the foreground is one tile, the active workspace, and no stale leaf", async ({
+test("one open workspace: the foreground is one tile, the active workspace, and no stale leaf @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
@@ -139,19 +139,17 @@ test("one open workspace: the foreground is one tile, the active workspace, and 
   await expect.poll(() => frameKeys(page)).toEqual([active]);
 });
 
-test("several open workspaces: one tile each, and no stale leaf", async ({ page }) => {
+test("several open workspaces: one tile, the active one, and no stale leaf @p0", async ({
+  page,
+}) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
-  const { open } = await workspaces(page);
+  const { open, active } = await workspaces(page);
   expect(open.length).toBeGreaterThan(1);
-  await expect
-    .poll(async () => (await frameKeys(page)).filter((key) => !key.includes(":")).sort())
-    .toEqual(open.filter((id) => !id.includes(":")).sort());
-  const keys = await frameKeys(page);
-  for (const id of open) expect(keys).toContain(id);
-  expect(keys.filter((key) => key.startsWith("ws-stale-"))).toEqual([]);
+  // The other open workspaces stay in the strip, never a tile each.
+  await expect.poll(() => frameKeys(page)).toEqual([active]);
 });
 
-test("42 open terminals the host grids: one tile holds them all as tabs, the active one shown", async ({
+test("42 open terminals the host grids: one tile holds them all as tabs, the active one shown @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: true });
@@ -200,7 +198,7 @@ const within = (
   inner.right <= outer.right + 1 &&
   inner.bottom <= outer.bottom + 1;
 
-test("every body draws within its tile's frame, at full width and with tiles under the floor", async ({
+test("every body draws within its tile's frame, at full width and narrower @p0", async ({
   page,
 }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
@@ -211,16 +209,16 @@ test("every body draws within its tile's frame, at full width and with tiles und
   for (const { key, body, frame } of await bodiesAndFrames(page))
     expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
 
-  // Too narrow for every tile at the floor: some fold, and those draw nothing.
+  // Narrower: every body still draws within its frame.
   await page.setViewportSize({ width: 900, height: 700 });
   await expect
-    .poll(async () => (await bodiesAndFrames(page)).length)
-    .toBeLessThan((await workspaces(page)).open.length);
+    .poll(async () => (await bodiesAndFrames(page)).some((b) => b.key === active))
+    .toBe(true);
   for (const { key, body, frame } of await bodiesAndFrames(page))
     expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
 });
 
-test("a terminal shown as a tab is reached with the tab-cycle key", async ({ page }) => {
+test("a terminal shown as a tab is reached with the tab-cycle key @p0", async ({ page }) => {
   await boot(page, "/?agents=team&tiles=on", { onlyActive: true, crowded: false });
   const { active } = await workspaces(page);
   const tile = page.locator(`[data-tile-frame="${active}"]`);

@@ -44,6 +44,7 @@ import { visibleTeams } from "@/shared/lib/user-teams";
 import {
   useViewerStore,
   expandedGridWorkspaceId,
+  tabGridTargetId,
   selectActiveTerminalTab,
   workspacePanedTabIds,
 } from "@/shared/stores/viewer-store";
@@ -657,7 +658,7 @@ const shortcutActions: readonly ShortcutAction[] = [
       const { teamKey } = getActiveWorkspaceContext();
       if (teamKey === NO_TEAM_SENTINEL) return;
       const store = useViewerStore.getState();
-      const gridWs = expandedGridWorkspaceId(store, teamKey);
+      const gridWs = tabGridTargetId(store, teamKey);
       if (gridWs) {
         store.cycleTabGridPreset(teamKey, gridWs);
       } else {
