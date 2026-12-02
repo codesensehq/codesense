@@ -70,6 +70,7 @@ import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
@@ -308,6 +309,12 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
+/** A workspace leaf's tab bar: a tab per terminal of the workspace. */
+function WorkspaceLeafTabBar({ workspaceId }: { workspaceId: string }) {
+  const { teamKey } = useContext(LeavesContext);
+  return teamKey ? <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} /> : null;
+}
+
 /** The workspace leaves of the window, and whether the host draws them. */
 interface Leaves {
   teamKey: string | null;
@@ -329,8 +336,8 @@ function bodyKindOf(key: string, leaves: Leaves) {
 /** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
-/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
- *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
+/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf hosted here has its
+ *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's worktrees, for its body and its bar's
  *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
 function TabFrame({
   tileKey,
@@ -343,8 +350,15 @@ function TabFrame({
 }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
-  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
-  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
+  // A workspace tile's frame draws the focus edge and its terminals' tab bar.
+  if (kind === WORKSPACE_KIND)
+    return (
+      <TileSizeProvider tileKey={tileKey}>
+        <TileFocusFrame tileKey={tileKey} bar={<WorkspaceLeafTabBar workspaceId={tileKey} />}>
+          {children}
+        </TileFocusFrame>
+      </TileSizeProvider>
+    );
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
