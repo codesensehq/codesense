@@ -39,6 +39,7 @@ use super::label::{self, MAIN_LABEL};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
 use super::persist;
 use super::placement::{self, Anchor, CoordSpace, MonitorInfo, MonitorKey, Placed};
+use super::claims::ClaimBook;
 use super::registry::{BodyFacts, Incoming, Locked, WindowHost, WindowRegistry};
 use super::terminal_refusal;
 
@@ -86,6 +87,10 @@ pub mod reason {
     pub const NOT_REHYDRATABLE: &str = "not_rehydratable";
     /// A claim found the tile's body held through its content's `tab` key: nothing moved.
     pub const HELD: &str = "held";
+    /// A claim's source shows the body: the person is looking at it, so it stays.
+    pub const VISIBLE: &str = "visible";
+    /// A claim of a key that is not a tile's: a claim moves tile bodies only.
+    pub const NOT_TILE: &str = "not_tile";
 }
 
 /// Who asked for a move, sent on `window:hand-off`.
@@ -239,7 +244,7 @@ impl MoveBook {
         self.moves.values().any(|m| m.target == label)
     }
 
-    fn find_key(&self, key: &ItemKey) -> Option<&Move> {
+    pub(super) fn find_key(&self, key: &ItemKey) -> Option<&Move> {
         Iterator::find(&mut self.moves.values(), |m| m.key == *key)
     }
 
@@ -518,7 +523,7 @@ pub fn start_move(
 /// [`start_move`], and for a started move puts in `ended` what tells how it ends, taken under
 /// the lock that opens it so no end is missed.
 #[allow(clippy::too_many_arguments)]
-fn start_move_into(
+pub(super) fn start_move_into(
     host: &impl MoveHost,
     registry: &WindowRegistry,
     caller: &str,
@@ -681,6 +686,7 @@ pub fn window_ready(
 ) -> Result<(), String> {
     let mut locked = registry.locked();
     Locked::mark_window_ready(&mut locked, host, label)?;
+    super::claims::window_ready_locked(&mut locked, host, label);
     let Some(id) = MoveBook::pending_for(Locked::book_ref(&locked), label) else {
         return Ok(());
     };
@@ -747,7 +753,10 @@ pub fn hand_off_ack(
     };
     let outcome = match abort_why {
         None => {
-            after.focus = Some(m.target.clone());
+            // A claim is silent: it fires for a window the person may not be using.
+            if m.origin != Origin::Claim {
+                after.focus = Some(m.target.clone());
+            }
             AckOutcome::Committed
         }
         Some(why) => {
@@ -790,6 +799,7 @@ fn commit_locked(
         return Err(reason::GONE);
     }
     MoveBook::close(Locked::book(locked), &m.id, MoveEnd::Committed);
+    ClaimBook::move_ended(Locked::claims(locked), &m.key, None);
     if m.target == MAIN_LABEL {
         let mut returned = serde_json::json!({ "items": [m.key], "reason": "move", "seqs": [seq] });
         if let Some(tile) = &m.via_tile {
@@ -812,6 +822,10 @@ fn abort_locked(locked: &mut Locked<'_>, host: &impl MoveHost, id: &str, why: &s
     else {
         return Vec::new();
     };
+    ClaimBook::move_ended(Locked::claims(locked), &m.key, Some(why));
+    if !Locked::claims_ref(locked).is_empty() {
+        WindowHost::claims_due(host);
+    }
     let mut destroy = Vec::new();
     if m.created {
         if let Err(e) = Locked::remove_empty_satellite(locked, &m.target) {
@@ -849,6 +863,7 @@ pub(super) fn drop_move_locked(locked: &mut Locked<'_>, key: &ItemKey) -> Vec<St
     ) else {
         return vec![];
     };
+    ClaimBook::move_ended(Locked::claims(locked), &m.key, Some(reason::GONE));
     if !m.created {
         return vec![];
     }
@@ -881,6 +896,7 @@ pub fn on_timer(host: &impl MoveHost, registry: &WindowRegistry, timer: &MoveTim
 /// `label`'s window is gone: every move it is the source or target of aborts as `gone`.
 pub fn window_gone(host: &impl MoveHost, registry: &WindowRegistry, label: &str) {
     let mut locked = registry.locked();
+    super::claims::window_gone_locked(&mut locked, host, label);
     let mut destroy = Vec::new();
     for id in MoveBook::touching(Locked::book_ref(&locked), label) {
         Vec::extend(
@@ -1303,7 +1319,7 @@ pub async fn window_hand_off_ack(
 }
 
 #[cfg(test)]
-mod bench {
+pub(super) mod bench {
     use super::*;
     use crate::windows::registry::WindowSlice;
     use std::cell::RefCell;
@@ -1327,6 +1343,8 @@ mod bench {
             under_lock: bool,
         },
         Scheduled(u64, MoveTimer),
+        /// `WindowHost::claims_due`: a claim may be due a re-run.
+        ClaimsDue,
     }
 
     /// Records every effect in order, and which windows exist.
@@ -1397,6 +1415,10 @@ mod bench {
                 label: label.to_owned(),
                 under_lock,
             });
+        }
+
+        fn claims_due(&self) {
+            self.fx.borrow_mut().push(Fx::ClaimsDue);
         }
     }
 
