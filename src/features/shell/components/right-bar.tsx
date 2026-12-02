@@ -125,11 +125,11 @@ export function RightBarColumn() {
   if (!docked || row <= 0) return null;
 
   const drawn = barWidth(dragRatio ?? ratio, row);
-  // The solver may draw the bar narrower than stored, down to its floor; never wider.
+  // The solver may draw the bar narrower than stored, down to its floor; never wider. A drag
+  // moves the drawn width by its own delta from there, while it commits against the stored one.
+  const delta = dragRatio === null ? 0 : drawn.px - barWidth(ratio, row).px;
   const px =
-    dragRatio === null && solvedPx !== null
-      ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx))
-      : drawn.px;
+    solvedPx !== null ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx + delta)) : drawn.px;
   const size: PaneSize = {
     // The stored width as drawn, so at the floor one grow press or a small drag moves the bar,
     // and with the solver narrowing it a press starts from, and commits against, the stored one.

@@ -43,7 +43,10 @@ beforeEach(() => {
   });
   useRightBarDock.setState({ mainRow: mainRowFor(1030), navPx: NAV });
 });
-afterEach(() => useRightBarDock.setState(useRightBarDock.getInitialState(), true));
+afterEach(() => {
+  useRightBarDock.setState(useRightBarDock.getInitialState(), true);
+  vi.restoreAllMocks();
+});
 
 const edge = () => screen.findByRole("complementary", { name: "Pinned" });
 
@@ -139,6 +142,31 @@ describe("the docked column", () => {
     fireEvent.pointerMove(handle, { pointerId: 1, clientX: 490 });
     fireEvent.pointerUp(handle, { pointerId: 1, clientX: 490 });
     expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33 + 10 / 1030);
+    expect(screen.getByTestId("right-bar").style.flex).toBe("0 0 250px");
+  });
+
+  it("narrowed by the solver, a drag draws from the solved width and follows the pointer", () => {
+    dock();
+    act(() => useRightBarDock.setState({ solvedPx: 250 }));
+    const handle = screen.getByRole("separator", { name: "Resize the right bar" });
+    const drawnPx = () => parseFloat(screen.getByTestId("right-bar").style.flex.split(" ")[2]);
+    // Run each move's frame here, so the width drawn mid-drag can be read.
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => frames.push(cb));
+    const moveTo = (clientX: number) => {
+      fireEvent.pointerMove(handle, { pointerId: 1, clientX });
+      act(() => frames.splice(0).forEach((cb) => cb(0)));
+      return drawnPx();
+    };
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
+    // The first move draws 10 px wider than solved, not the stored width.
+    expect(moveTo(490)).toBeCloseTo(260, 0);
+    // A shrink drag never draws the bar wider than solved, and stops at the floor.
+    expect(moveTo(520)).toBeCloseTo(230, 0);
+    expect(moveTo(700)).toBe(220);
+    moveTo(520);
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 520 });
+    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33 - 20 / 1030);
     expect(screen.getByTestId("right-bar").style.flex).toBe("0 0 250px");
   });
 
