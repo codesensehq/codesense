@@ -6,6 +6,8 @@ _With the tiles preview on, the main window keeps up to three tiles on a thin st
 
 Each pin is a 32 px strip with its kind's icon and its name running down the strip. The Inbox pin carries a badge with how many Inbox items wait on you. A screen reader reads a pin by name, count and state, such as "Inbox, 2 wait on you, pinned", with ", open" while its overlay shows.
 
+You can also pin a tile by dragging it to the window's right edge (see [Dragging tabs and tiles](tile-drag.md)).
+
 Pins belong to the window, not to a team, workspace or group: switching any of them keeps the same pins. A window holds three at most.
 
 ## Opening a pin
