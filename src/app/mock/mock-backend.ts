@@ -158,6 +158,14 @@ export function createMockBackend(
     return "all";
   };
   handlers.push_viewer_state = pushViewerStateHandler(events);
+  // A spec rewrites the saved state a launch reads, as an older build left it, with
+  // `window.__mockAppState = (state) => state`. Every read goes through here, the prefs hub's too.
+  const loadState = handlers.load_app_state;
+  handlers.load_app_state = (args) => {
+    const state = loadState(args);
+    const rewrite = (globalThis as { __mockAppState?: (state: string) => string }).__mockAppState;
+    return rewrite && typeof state === "string" ? rewrite(state) : state;
+  };
   const saveState = handlers.save_app_state;
   handlers.save_app_state = async (args) => {
     await saveState(args);

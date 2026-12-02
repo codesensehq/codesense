@@ -17,12 +17,14 @@ type GroupsWindow = Window & {
   };
 };
 
-/** Makes the window hold `teamKey`'s layout, so it watches the team's layout file. */
+/** Makes the window hold `teamKey`'s layout, so it watches the team's layout file, and shows the
+ *  terminal section, where the tile host draws. */
 export async function holdLayout(page: Page, teamKey: string) {
-  await page.evaluate(
-    (teamKey) => window.__stores!.useViewerStore.getState().setForegroundPreset(teamKey, "columns"),
-    teamKey,
-  );
+  await page.evaluate((teamKey) => {
+    const viewer = window.__stores!.useViewerStore.getState();
+    viewer.setForegroundPreset(teamKey, "columns");
+    viewer.setTerminalVisible(true);
+  }, teamKey);
   // Every layout save from the window has landed, so none lands on top of a later write.
   await page.evaluate(async () => {
     const client = "/src/shared/stores/layout-store-client.ts";
