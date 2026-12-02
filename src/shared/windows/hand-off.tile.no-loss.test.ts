@@ -83,7 +83,7 @@ describe("a terminal tile's move at the transport", () => {
 
   it("mutation: a let-go that closes the tab is seen ending it", async () => {
     const side = tileHandOffSide();
-    const closing: HandOffSide<unknown> = {
+    const closing: HandOffSide<void> = {
       ...side,
       letGo(key, recorded) {
         void terminalCloseTab(key.id, "kill");
