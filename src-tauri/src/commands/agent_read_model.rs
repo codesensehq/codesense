@@ -21,8 +21,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::agent_inbox::{
-    address_name, human_media_refusal, list_messages_unbounded, send_message_stored, team_inbox,
-    with_store, AppInboxHost, InboxHost, InboxScope, InboxTeam, InboxView, KnownSession,
+    address_name, human_media_refusal, read_inbox, send_message_stored, team_inbox, with_store,
+    AppInboxHost, InboxFilter, InboxHost, InboxScope, InboxTeam, InboxView, KnownSession,
     KnownSessions, MediaOwner, SendResult,
 };
 use super::await_blocking;
@@ -201,16 +201,17 @@ pub(crate) async fn inbox(
     query: &InboxQuery,
     sessions: &[SessionListRow],
 ) -> Result<InboxView, String> {
-    inbox_matching(host, team, query, sessions, None).await
+    inbox_matching(host, team, query, sessions, false).await
 }
 
-/// [`inbox`] keeping only the rows `keep` admits, if given, before `limit` and `has_more`.
+/// [`inbox`], with `human_only` keeping only mail from or to the human, before `limit` and
+/// `has_more`.
 pub(crate) async fn inbox_matching(
     host: &dyn InboxHost,
     team: &LaunchTeam,
     query: &InboxQuery,
     sessions: &[SessionListRow],
-    keep: Option<&(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync)>,
+    human_only: bool,
 ) -> Result<InboxView, String> {
     let trimmed = |v: &Option<String>| {
         v.as_deref()
@@ -268,57 +269,20 @@ pub(crate) async fn inbox_matching(
         }),
         INBOX_WINDOW,
     );
-    // A filter that names nothing (a bare `role:`, or only `human`) matches nothing, rather than
-    // falling through to every message in scope.
-    let names_nothing = query.has_filter() && addresses.is_empty();
-    // A read of the scope alone keeps the newest rows of the scope: the projection's window
-    // answers it, with `matched` from the whole history's count.
-    let scope_only = !query.has_filter()
-        && keep.is_none()
-        && query.kind.is_none()
-        && story.is_none()
-        && query.conversation.is_none()
-        && query.before.is_none();
-    let newest = if names_nothing {
-        Some(0)
-    } else if scope_only {
-        Some(limit)
-    } else {
-        None
+    let filter = InboxFilter {
+        scope,
+        // A filter that names nothing (a bare `role:`, or only `human`) matches nothing, rather
+        // than falling through to every message in scope.
+        addresses: query.has_filter().then_some(addresses),
+        kind: query.kind,
+        story,
+        conversation: query.conversation.clone(),
+        before: query.before,
+        human_only,
+        media: None,
     };
-    let mut view = match addresses.split_first() {
-        Some((first, rest)) => {
-            list_messages_unbounded(host, team, scope, Some(first), rest, newest).await?
-        }
-        None => list_messages_unbounded(host, team, scope, None, &[], newest).await?,
-    };
-    if names_nothing {
-        view.messages.clear();
-    }
+    let mut view = read_inbox(host, team, &filter, limit).await?;
     view.thread_sessions = thread_sessions;
-    if let Some(keep) = keep {
-        view.messages.retain(|m| keep(m));
-    }
-    if let Some(kind) = query.kind {
-        view.messages.retain(|m| m.kind == kind);
-    }
-    if let Some(story) = &story {
-        Vec::retain(&mut view.messages, |m| m.story_id.as_ref() == Some(story));
-    }
-    if let Some(conversation) = &query.conversation {
-        view.messages.retain(|m| &m.conversation == conversation);
-    }
-    if let Some(before) = query.before {
-        view.messages.retain(|m| m.message_id < before);
-    }
-    // A view comes back truncated only when its window answered a read of the scope alone.
-    view.matched = if scope_only && view.truncated {
-        view.in_scope(scope)
-    } else {
-        view.messages.len()
-    };
-    view.has_more = view.matched > limit;
-    view.messages.truncate(limit);
     Ok(view)
 }
 
@@ -1648,18 +1612,39 @@ pub(crate) async fn inbox_rollup_for(
         } else {
             None
         };
-        // A window short of the newest messages (one of them was deleted) reads the store,
-        // as a host with no projection does.
-        let projected = Option::filter(projected, |view| {
-            InboxView::holds_newest(view, InboxScope::All, INBOX_WINDOW)
-        });
+        // A window short of the newest messages (one of them was deleted) reads the ones it
+        // lacks by id. The team's store read below counts it once; only a failure counts here.
+        let projected = match projected {
+            Some(view) if !InboxView::holds_newest(&view, InboxScope::All, INBOX_WINDOW) => {
+                drop(view);
+                let filter = InboxFilter::scope(InboxScope::All);
+                match read_inbox(host, &team, &filter, INBOX_WINDOW).await {
+                    Ok(view) => Some(view),
+                    Err(error) => {
+                        reads.take::<()>(Ok(Err(error)));
+                        log::warn!(target: "inbox", "rollup of team {}:{} failed: {}", team.org, team.team, reads.last_error);
+                        continue;
+                    }
+                }
+            }
+            // The view lets go of the projection's index: it outlives the store reads below.
+            Some(mut view) => {
+                view.index = Default::default();
+                Some(view)
+            }
+            None => None,
+        };
         let cached = projected.is_some();
         let (rows, mut roles, holders, reactions) = if path.exists() {
+            #[cfg(test)]
+            let counted = path.clone();
             let read = with_store("list_inbox_rollup", path, move |store| {
                 let mut rows = Vec::new();
                 if !cached {
                     let mut before = None;
                     loop {
+                        #[cfg(test)]
+                        crate::live_hub::inbox::count_store_read(&counted, 0, 1);
                         let page = crate::weft::inbox::inbox_page(store, before, 200)?;
                         let done = page.len() < 200;
                         before = page.last().map(|m| m.id);
@@ -1814,14 +1799,14 @@ pub(crate) async fn app_inbox(
     team: &LaunchTeam,
     query: &InboxQuery,
 ) -> Result<InboxView, String> {
-    app_inbox_matching(app, team, query, None).await
+    app_inbox_matching(app, team, query, false).await
 }
 
 pub(crate) async fn app_inbox_matching(
     app: &tauri::AppHandle,
     team: &LaunchTeam,
     query: &InboxQuery,
-    keep: Option<&(dyn Fn(&super::agent_inbox::InboxRow) -> bool + Sync)>,
+    human_only: bool,
 ) -> Result<InboxView, String> {
     let host = AppInboxHost { app: app.clone() };
     let listed = if query
@@ -1833,7 +1818,7 @@ pub(crate) async fn app_inbox_matching(
     } else {
         Vec::new()
     };
-    inbox_matching(&host, team, query, &listed, keep).await
+    inbox_matching(&host, team, query, &listed, human_only).await
 }
 
 /// A saved Agent as `agent_get` returns it, with its running instances filled in.

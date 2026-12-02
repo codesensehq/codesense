@@ -129,6 +129,9 @@ pub(crate) struct IndexRecord {
     pub conversation: String,
     /// The summaries' preview, kept only on a record they count.
     pub preview: Option<String>,
+    /// The hashes of the images it carries as cached attachments: the media route serves one
+    /// only for a message that carries it.
+    pub media: Vec<String>,
 }
 impl IndexRecord {
     fn of(m: &InboxMessage, resolved: MessageKind, conversation: String) -> Self {
@@ -152,6 +155,12 @@ impl IndexRecord {
             story_id: m.story_id.clone(),
             conversation,
             preview: summarized(&Conversed::conversation_parts(m)).then(|| Conversed::preview(m)),
+            media: m
+                .attachments
+                .iter()
+                .filter(|a| a.state == "cached")
+                .filter_map(|a| a.sha256.clone())
+                .collect(),
         }
     }
     /// [`crate::commands::agent_inbox::message_kind`] of the message it records.
@@ -210,7 +219,7 @@ struct PinnedCard {
     text: String,
 }
 #[derive(Default, Clone)]
-struct TeamInbox {
+pub(crate) struct TeamInbox {
     /// Full messages, only those in their class's window: per class, the newest run of it.
     windows: [BTreeMap<i64, (InboxMessage, MessageKind)>; CLASSES],
     /// Per class, the newest id its window left out. A message newer than it joins the window;
@@ -351,9 +360,26 @@ impl Default for InboxProjection {
 /// A team's message rows. Rows are shared, so a reader takes handles under the hub lock and
 /// builds its view after releasing it.
 pub(crate) type TeamRows = Arc<BTreeMap<i64, Arc<crate::commands::agent_inbox::InboxRow>>>;
+/// A team's projected state, shared with the view built from it: a read the window cannot
+/// answer selects from its index and serves the rows its windows hold. A view compares and
+/// prints without it.
+#[derive(Clone, Default)]
+pub(crate) struct InboxIndex(Option<Arc<TeamInbox>>);
+impl std::fmt::Debug for InboxIndex {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InboxIndex")
+    }
+}
+impl PartialEq for InboxIndex {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+impl Eq for InboxIndex {}
 /// What a view needs from the projection: shared handles, cheap to take under the hub lock.
 pub(crate) struct ViewParts {
     rows: Option<TeamRows>,
+    index: InboxIndex,
     human_unread: u32,
     conversations: Arc<Vec<crate::commands::agent_read_model::ConversationSummary>>,
     truncated: bool,
@@ -381,6 +407,7 @@ impl ViewParts {
             thread_sessions: None,
             truncated: self.truncated,
             class_counts: self.class_counts,
+            index: self.index,
         }
     }
 }
@@ -408,6 +435,7 @@ impl InboxProjection {
         let totals = state.map_or([0; CLASSES], |s| s.totals);
         ViewParts {
             rows: self.bridge_rows.get(&key).cloned(),
+            index: InboxIndex(state.cloned()),
             human_unread,
             conversations: state.map(|s| s.conversations.clone()).unwrap_or_default(),
             truncated: state.is_some_and(|s| {
@@ -840,9 +868,7 @@ impl InboxProjection {
         reactions: Option<&[&crate::weft::reactions::Reaction]>,
     ) -> (Option<String>, Value) {
         let kind = crate::commands::agent_inbox::message_kind(&message, holders, sessions);
-        let mut bridge =
-            crate::commands::agent_inbox::inbox_row(host, sessions, holders, message.clone());
-        host.present_media(team, &mut bridge.attachments);
+        let mut bridge = message_row(host, sessions, holders, team, message.clone());
         let mut conversation = crate::commands::agent_read_model::conversation_message(
             host,
             sessions,
@@ -970,11 +996,17 @@ pub(crate) async fn read_batch(
     initial: bool,
     ids: Vec<i64>,
 ) -> Result<InboxBatch, String> {
+    #[cfg(test)]
+    let counted = path.clone();
     crate::commands::agent_inbox::with_store("live_hub.inbox", path, move |store| {
+        #[cfg(test)]
+        count_store_read(&counted, if initial { 0 } else { ids.len() }, 0);
         let messages = if initial {
             let mut out = Vec::new();
             let mut before = None;
             loop {
+                #[cfg(test)]
+                count_store_read(&counted, 0, 1);
                 let page = crate::weft::inbox::inbox_page(store, before, 200)?;
                 let len = page.len();
                 before = page.last().map(|m| m.id);
@@ -1001,6 +1033,46 @@ pub(crate) async fn read_batch(
     })
     .await?
 }
+
+/// The row a reader shows for `message`, with its media presented: what the projection holds
+/// for a message its window keeps, and what a read builds for one it reads from the store.
+/// Its conversation key and reactions are the caller's to set.
+pub(crate) fn message_row(
+    host: &dyn crate::commands::agent_inbox::InboxHost,
+    sessions: &crate::commands::agent_inbox::KnownSessions,
+    holders: &crate::weft::inbox::RoleHolders,
+    team: &LaunchTeam,
+    message: InboxMessage,
+) -> crate::commands::agent_inbox::InboxRow {
+    let mut row = crate::commands::agent_inbox::inbox_row(host, sessions, holders, message);
+    host.present_media(team, &mut row.attachments);
+    row
+}
+
+/// The store rows a test's reads took, per store: rows read by id, and pages of the whole
+/// inbox.
+#[cfg(test)]
+pub(crate) static STORE_READS: std::sync::Mutex<BTreeMap<std::path::PathBuf, (usize, usize)>> =
+    std::sync::Mutex::new(BTreeMap::new());
+#[cfg(test)]
+pub(crate) fn count_store_read(path: &std::path::Path, rows: usize, pages: usize) {
+    let mut reads = STORE_READS.lock().unwrap();
+    let entry = reads.entry(path.to_path_buf()).or_default();
+    entry.0 += rows;
+    entry.1 += pages;
+}
+#[cfg(test)]
+pub(crate) fn store_reads(path: &std::path::Path) -> (usize, usize) {
+    STORE_READS
+        .lock()
+        .unwrap()
+        .get(path)
+        .copied()
+        .unwrap_or_default()
+}
+
+#[path = "inbox_select.rs"]
+pub(crate) mod select;
 
 #[cfg(test)]
 #[path = "inbox_window_tests.rs"]
