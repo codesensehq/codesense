@@ -96,6 +96,9 @@ export interface ItemsReturned {
   reason: ReturnReason;
   /** Each item's journal seq, parallel to `items`; `null` for an item with no entry. */
   seqs: (number | null)[];
+  /** Set on a Bring here of a tile's live body that a `tab` key held: the tile that asked.
+   *  `main` mounts the body through its tile host and opens no file tab. */
+  viaTile?: string;
 }
 
 export interface HandOffAck {

@@ -1155,7 +1155,7 @@ function disposeTerminalDisplay(sessionId: string, verb: string): void {
  *  (`endRemote`): every other teardown detaches it — its display goes, its
  *  session keeps running there and comes back with its workspace. */
 function killTerminalTabs(
-  tabs: readonly TerminalTab[],
+  tabs: readonly Pick<TerminalTab, "sessionId" | "origin">[],
   verb: string,
   opts: { endRemote?: boolean } = {},
 ): void {
@@ -1168,6 +1168,21 @@ function killTerminalTabs(
       .then(() => disposeTerminalDisplay(tab.sessionId, verb))
       .catch(logLayoutVerb(verb));
   }
+}
+
+/** Ends `sessionIds` through the path `closeTeam` takes for its tiles' terminals: a remote
+ *  tab's display goes and its PTY stays, as there. A session no tab here lists is ended too. */
+export function endTerminalSessions(sessionIds: readonly string[], verb: string): void {
+  const tabs = new Map(
+    Object.values(useViewerStore.getState().terminalLayout.byKey)
+      .flatMap((layout) => [...layout.tabs, ...layout.hiddenTabs])
+      .map((tab) => [tab.sessionId, tab]),
+  );
+  killTerminalTabs(
+    sessionIds.map((sessionId) => tabs.get(sessionId) ?? { sessionId }),
+    verb,
+  );
+  pruneAgentSessions(sessionIds);
 }
 
 /** What another client needs to render a workspace it did not open. */

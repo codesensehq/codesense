@@ -11,11 +11,8 @@
  * body this window never mounted acks at once with nothing to flush. A claim finds a body on
  * screen here `visible` and lets nothing go.
  */
-import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { runningSessionOfAgentKey } from "@/features/viewer/lib/session-of-agent-key";
 import { logger } from "@/shared/lib/logger";
 import { terminalManager } from "@/shared/terminal/terminal-manager";
-import { tileKindOf } from "@/shared/tiling/tile-kinds";
 import { terminalDetachView } from "@/tauri/commands";
 
 import { isItemDirty, type HandOffSide } from "./hand-off";
@@ -26,20 +23,8 @@ import {
   tileBodyVisible,
   tileFrames,
 } from "./tile-body-owner";
+import { terminalSessionOfTile } from "./tile-session";
 import { tabItemOfTile } from "./tile-tab-item";
-
-/** The live session a terminal tile shows: a shell tile's key is its session, an agent tile's
- *  is its agent's running one. Null for any other tile, or an agent with none. */
-export function terminalSessionOfTile(tile: string): string | null {
-  switch (tileKindOf(tile)) {
-    case "shell":
-      return tile;
-    case "agent":
-      return runningSessionOfAgentKey(tile, useInboxSessionsStore.getState().sessions);
-    default:
-      return null;
-  }
-}
 
 /** The body cannot go yet: a file tile's unsaved edit, or a terminal still attaching. */
 function tileBusy(tile: string): boolean {
