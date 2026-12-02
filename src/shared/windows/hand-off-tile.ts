@@ -27,7 +27,7 @@ import { terminalSessionOfTile } from "./tile-session";
 import { tabItemOfTile } from "./tile-tab-item";
 
 /** The body cannot go yet: a file tile's unsaved edit, or a terminal still attaching. */
-function tileBusy(tile: string): boolean {
+export function tileBusy(tile: string): boolean {
   const tab = tabItemOfTile(tile);
   if (tab !== null && isItemDirty(tab)) return true;
   const session = terminalSessionOfTile(tile);

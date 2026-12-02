@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { useOrgStore } from "@/shared/stores/org-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 
 import {
@@ -47,6 +48,19 @@ describe("the owner's answer to the up-front move check", () => {
       { key: tab("b.md"), ok: true },
       { key: tile("shell-1"), ok: true },
     ]);
+  });
+
+  it("refuses a doc tile whose file has an unsaved edit", async () => {
+    useOrgStore.setState({
+      orgs: [{ slug: "acme", org_root: "/home/me/work/acme", teams: [{ name: "docs" }] }] as never,
+    });
+    const plan: ItemKey = { kind: "tile", team: "acme:docs", id: "doc:acme:docs/pages/plan.md" };
+    useViewerStore.setState({
+      editingDirtyPaths: { "acme:docs": ["/home/me/work/acme/docs/content/pages/plan.md"] },
+    });
+    const ack = vi.fn().mockResolvedValue(true);
+    await answerCanMoveCheck({ checkId: "ck-4", keys: [plan] }, ack);
+    expect(ack).toHaveBeenCalledWith("ck-4", [{ key: plan, ok: false, reason: "dirty" }]);
   });
 
   it("answers clean for a one-item satellite's item, with fake timers never advanced", async () => {

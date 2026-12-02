@@ -13,7 +13,8 @@ import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { windowCanMoveCheckAck } from "@/tauri/commands";
 
 import { isItemDirty } from "./hand-off";
-import type { ItemKey } from "./item-key";
+import { tileBusy } from "./hand-off-tile";
+import { TILE_ITEM_KIND, type ItemKey } from "./item-key";
 import { listenScoped } from "./listen-scoped";
 import type { CanMoveResult } from "./move-commands";
 
@@ -26,10 +27,13 @@ export interface CanMoveCheck {
   keys: ItemKey[];
 }
 
-/** Whether each key may leave this window now: a key with an unsaved edit is `dirty`. */
+/** Whether each key may leave this window now: a key with an unsaved edit is `dirty`, and so is
+ *  a tile key whose body cannot go yet (its tab's unsaved edit, or its terminal attaching). */
 export function canMoveAnswers(keys: readonly ItemKey[]): CanMoveResult[] {
   return keys.map((key) =>
-    isItemDirty(key) ? { key, ok: false, reason: "dirty" } : { key, ok: true },
+    (key.kind === TILE_ITEM_KIND ? tileBusy(key.id) : isItemDirty(key))
+      ? { key, ok: false, reason: "dirty" }
+      : { key, ok: true },
   );
 }
 
