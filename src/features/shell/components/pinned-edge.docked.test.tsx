@@ -125,6 +125,23 @@ describe("the docked column", () => {
     expect(column.style.flex).toBe("0 0 220px");
   });
 
+  it("narrowed by the solver, a press or drag starts from the stored width and never lowers it", () => {
+    dock();
+    act(() => useRightBarDock.setState({ solvedPx: 250 }));
+    const handle = screen.getByRole("separator", { name: "Resize the right bar" });
+    expect(handle.getAttribute("aria-valuetext")).toBe("340 px, 33%");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.35);
+    fireEvent.keyDown(handle, { key: "ArrowRight" });
+    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33);
+    // A short grow drag commits a little over the stored width, not over the solved one.
+    fireEvent.pointerDown(handle, { pointerId: 1, clientX: 500 });
+    fireEvent.pointerMove(handle, { pointerId: 1, clientX: 490 });
+    fireEvent.pointerUp(handle, { pointerId: 1, clientX: 490 });
+    expect(useViewerStore.getState().rightPaneRatio).toBeCloseTo(0.33 + 10 / 1030);
+    expect(screen.getByTestId("right-bar").style.flex).toBe("0 0 250px");
+  });
+
   it("names the drag pill's width, and the floor as min", () => {
     expect(barDragPill(220, true, false)).toBe("220 px · min");
     expect(barDragPill(300.4, false, false)).toBe("300 px");

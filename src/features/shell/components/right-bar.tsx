@@ -130,12 +130,12 @@ export function RightBarColumn() {
     dragRatio === null && solvedPx !== null
       ? Math.max(PANE_FLOOR_PX, Math.min(drawn.px, solvedPx))
       : drawn.px;
-  const shown = barWidth(px / row, row);
   const size: PaneSize = {
-    // The drawn width, so at the floor one grow press or a small drag moves the bar.
-    now: shown.ratio * 100,
-    min: shown.min * 100,
-    max: shown.max * 100,
+    // The stored width as drawn, so at the floor one grow press or a small drag moves the bar,
+    // and with the solver narrowing it a press starts from, and commits against, the stored one.
+    now: drawn.ratio * 100,
+    min: drawn.min * 100,
+    max: drawn.max * 100,
     step: 2,
     largeStep: 10,
     format: (pct) => {
@@ -147,7 +147,7 @@ export function RightBarColumn() {
   };
   const resize: Omit<DragResizeOptions, "onTap"> = {
     getContainerSize: () => row,
-    getStartRatio: () => shown.ratio,
+    getStartRatio: () => drawn.ratio,
     getPos: (e) => e.clientX,
     computeRatio: ({ startRatio, startPos, currentPos, containerSize }) =>
       dragBarRatio(startRatio, startPos, currentPos, containerSize),
