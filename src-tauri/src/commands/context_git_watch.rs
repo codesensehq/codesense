@@ -407,9 +407,10 @@ impl GitWatches {
 }
 
 /// The one handler (and rescan handler) at `dir`, calling every subscriber outside the lock.
-/// Unless a subscriber keeps the paths, the handler above `dir` that this one hides gets them
-/// too, as it did before: a linked worktree's git dir sits under a managed clone's
-/// `.git/worktrees` watch, which must still see that worktree removed.
+/// Unless a subscriber keeps the paths, the handler above `dir` that this one hides still gets
+/// `dir` itself, and a rescan of it: a linked worktree's git dir sits under a managed clone's
+/// `.git/worktrees` watch, which must still see that worktree removed. The paths under `dir`
+/// (a status, a stage, a commit) stay here, since that watch refreshes the clone on any path.
 fn register_fan_out(dispatcher: &Dispatcher, dir: &Path, subscribers: &Subscribers) {
     let snapshot = |subscribers: &Subscribers| -> Vec<Arc<GitSubscriber>> {
         subscribers
@@ -420,15 +421,20 @@ fn register_fan_out(dispatcher: &Dispatcher, dir: &Path, subscribers: &Subscribe
             .collect()
     };
     let above = Arc::new(Dispatcher::above(dispatcher, dir));
+    let own = Arc::new(crate::content_engine::dispatcher::stable_key(dir));
     let handler: DispatchHandler = {
-        let (subscribers, above) = (Arc::clone(subscribers), Arc::clone(&above));
+        let (subscribers, above, own) = (
+            Arc::clone(subscribers),
+            Arc::clone(&above),
+            Arc::clone(&own),
+        );
         Arc::new(move |path: &Path| {
             let mut kept = false;
             for sub in snapshot(&subscribers) {
                 (sub.on_path)(path);
                 kept |= sub.keeps_paths;
             }
-            if !kept {
+            if !kept && crate::content_engine::dispatcher::stable_key(path) == *own {
                 if let Some(next) = HandlersAbove::handler(&above) {
                     next(path);
                 }
@@ -443,7 +449,7 @@ fn register_fan_out(dispatcher: &Dispatcher, dir: &Path, subscribers: &Subscribe
                 (sub.on_rescan)();
                 kept |= sub.keeps_paths;
             }
-            if !kept {
+            if !kept && crate::content_engine::dispatcher::stable_key(path) == *own {
                 if let Some(next) = HandlersAbove::rescan_handler(&above) {
                     next(path);
                 }

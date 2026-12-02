@@ -340,13 +340,13 @@ pub(crate) fn note_caption_read<R: tauri::Runtime>(
     with_app_watch(app, |sessions, watch| {
         sessions.track(watch, session, checkout.as_ref(), at);
     });
-    // A read in flight when its session ended can land after that session's release: let it
-    // go again. The host forgets a session before its release runs, so whichever of the two
-    // comes second sees it gone.
+    // A read in flight when its session was removed can land after that session's release:
+    // let it go again. The host forgets a session before its release runs, so whichever of the
+    // two comes second sees it gone. A host that can't be asked keeps the watch.
     if Option::is_some(&checkout)
-        && !matches!(
+        && matches!(
             super::pty_backend::has_session(app, session),
-            super::pty_backend::Liveness::Known(true)
+            super::pty_backend::Liveness::Known(false)
         )
     {
         release_session(app, session);

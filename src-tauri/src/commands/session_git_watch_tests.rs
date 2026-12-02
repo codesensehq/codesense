@@ -368,6 +368,20 @@ impl Rig {
         paths.sort();
         paths
     }
+
+    /// Waits out what the live watcher reports of the fixture's own git writes.
+    fn settle(&self) {
+        settle(&self.rx);
+    }
+}
+
+/// Drains `rx` until it has been quiet for longer than one gathered burst takes, so a late
+/// kernel event from the fixture's own git writes lands before the test dispatches.
+fn settle<T>(rx: &mpsc::Receiver<T>) {
+    while rx
+        .recv_timeout(MAX_GATHER + Duration::from_millis(500))
+        .is_ok()
+    {}
 }
 
 #[test]
@@ -441,25 +455,19 @@ fn a_session_in_the_context_repo_leaves_the_context_watch_alone() {
     let context_watched = rig.watched();
     rig.track("s", &root);
     assert_eq!(rig.watched(), context_watched);
+    rig.settle();
+    settle(&context_rx);
 
     let events = rig.events_for(&[dirs.git_dir.join("index")]);
     assert_eq!(events.len(), 1);
-    // The live watcher may add a late kernel event from the fixture's own git writes.
     let context_moved = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert!(
-        context_moved.kinds.contains(&GitMoveKind::Index),
-        "{context_moved:?}"
-    );
+    assert_eq!(context_moved.kinds, vec![GitMoveKind::Index]);
 
     rig.release("s");
     assert_eq!(rig.watched(), context_watched);
     assert!(rig.events_for(&[dirs.git_dir.join("HEAD")]).is_empty());
-    // The live watcher may add a late kernel event from the fixture's own git writes.
     let context_moved = context_rx.recv_timeout(Duration::from_secs(3)).unwrap();
-    assert!(
-        context_moved.kinds.contains(&GitMoveKind::Head),
-        "{context_moved:?}"
-    );
+    assert_eq!(context_moved.kinds, vec![GitMoveKind::Head]);
 
     rig.watches
         .detach(Some(&rig.watcher), &rig.dispatcher, context);
@@ -467,8 +475,9 @@ fn a_session_in_the_context_repo_leaves_the_context_watch_alone() {
 }
 
 /// A session in a managed clone's linked worktree registers a handler at that worktree's git
-/// dir, under the clone's `.git/worktrees` watch; the paths it gets are passed on, so
-/// removing the worktree still reaches the clone's watch, as a rescan there does.
+/// dir, under the clone's `.git/worktrees` watch. The git dir itself, and a rescan of it, are
+/// passed on, so removing the worktree still reaches the clone's watch; a status, stage or
+/// commit inside it is not, so the clone isn't refreshed on every one.
 #[test]
 fn removing_a_linked_worktree_a_session_is_in_still_reaches_the_clones_admin_watch() {
     let repos = linked();
@@ -485,6 +494,12 @@ fn removing_a_linked_worktree_a_session_is_in_still_reaches_the_clones_admin_wat
     rig.dispatcher
         .register_rescan_handler(&admin, admin_handler);
     rig.track("on-side", &repos.linked);
+    settle(&admin_rx);
+
+    for leaf in ["HEAD", "index", "index.lock"] {
+        rig.dispatcher.dispatch(&side_dirs.git_dir.join(leaf));
+    }
+    assert!(admin_rx.recv_timeout(Duration::from_secs(1)).is_err());
 
     git(
         &repos.main,
@@ -495,21 +510,18 @@ fn removing_a_linked_worktree_a_session_is_in_still_reaches_the_clones_admin_wat
             &repos.linked.to_string_lossy(),
         ],
     );
-    let removed = [side_dirs.git_dir.clone(), side_dirs.git_dir.join("HEAD")];
-    for path in &removed {
-        rig.dispatcher.dispatch(path);
-    }
-    let mut reached = vec![
+    settle(&admin_rx);
+    rig.dispatcher.dispatch(&side_dirs.git_dir);
+    assert_eq!(
         admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
-        admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
-    ];
-    reached.sort();
-    assert_eq!(reached, removed);
+        side_dirs.git_dir
+    );
     rig.dispatcher.dispatch_rescan(&side_dirs.git_dir);
     assert_eq!(
         admin_rx.recv_timeout(Duration::from_secs(3)).unwrap(),
         side_dirs.git_dir
     );
+    assert!(admin_rx.recv_timeout(Duration::from_secs(1)).is_err());
     rig.release("on-side");
 }
 
@@ -567,6 +579,8 @@ fn a_session_checkout_and_the_context_repo_each_emit_only_their_own_event() {
         &context_coalescer,
     );
     rig.track("s", &session_root);
+    rig.settle();
+    settle(&context_rx);
 
     let events = rig.events_for(&[session_dirs.git_dir.join("index")]);
     assert_eq!(

@@ -6871,16 +6871,54 @@ mod tests {
         rig.local.kill(&sid(session)).unwrap();
     }
 
-    /// A caption read still in flight when its session ended lands after that session's
-    /// release: it follows nothing, so no watch outlives the session.
+    /// A caption read still in flight when its session was removed lands after that session's
+    /// release: the host answers it is gone, so it follows nothing and no watch outlives it.
     #[test]
     fn a_caption_read_landing_after_its_session_ended_follows_nothing() {
         use crate::commands::session_git_watch::{app_follows, note_caption_read};
 
         let rig = CaptionApp::new();
+        assert_eq!(
+            has_session(rig.app.handle(), "ended-before-its-read"),
+            Liveness::Known(false)
+        );
         note_caption_read(rig.app.handle(), "ended-before-its-read", &rig.root);
         assert!(!app_follows("ended-before-its-read"));
         assert!(rig.watched().is_empty());
+    }
+
+    /// A read whose session no host can answer for (here, no hosts at all) is not taken as
+    /// removed: it keeps following its checkout until the session's release.
+    #[test]
+    fn a_caption_read_no_host_can_answer_for_keeps_its_follow() {
+        use crate::commands::session_git_watch::{app_follows, note_caption_read, release_session};
+        use crate::content_engine::{WatchSetup, Watcher};
+
+        let app = tauri::test::mock_builder()
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .expect("mock app");
+        let state = crate::commands::watch::WatcherState::default();
+        let watcher = Arc::new(
+            Watcher::new(WatchSetup { dirs: vec![] }, Arc::clone(&state.dispatcher)).unwrap(),
+        );
+        *state.watcher.lock().unwrap() = Some(Arc::clone(&watcher));
+        app.manage(state);
+        let repo = tempfile::tempdir().unwrap();
+        let root = repo.path().canonicalize().unwrap();
+        let ran = std::process::Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&root)
+            .status()
+            .unwrap();
+        assert!(ran.success());
+        assert_eq!(has_session(app.handle(), "unanswered"), Liveness::Unknown);
+
+        note_caption_read(app.handle(), "unanswered", &root);
+        assert!(app_follows("unanswered"));
+        assert!(!watcher.watched_paths().unwrap().is_empty());
+        release_session(app.handle(), "unanswered");
+        assert!(!app_follows("unanswered"));
+        assert!(watcher.watched_paths().unwrap().is_empty());
     }
 
     /// The app's own wiring: a caption read follows the checkout, and a move in it is a
@@ -6906,6 +6944,13 @@ mod tests {
         let reference = rig.session_in_repo(session);
         let handle = rig.app.handle();
         caption_session_prompt(handle, &reference).unwrap();
+        // Wait out what the live watcher reports of the fixture's own git writes: a burst, then
+        // the read's cache entry the emit waits for.
+        let settle = crate::commands::context_git_watch::MAX_GATHER
+            + codesense_pty_core::git_prompt::CACHE_TTL
+            + std::time::Duration::from_millis(500);
+        while session_rx.recv_timeout(settle).is_ok() {}
+        while context_rx.try_recv().is_ok() {}
 
         rig.dispatcher
             .dispatch(&rig.root.join(".git").join("index"));
