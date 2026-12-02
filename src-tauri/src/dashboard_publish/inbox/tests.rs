@@ -588,6 +588,7 @@ pub(crate) fn image(sha: &str, state: &str) -> crate::media::Attachment {
         provider: None,
         provider_id: None,
         onload_sent: false,
+        inbox_pane: false,
     }
 }
 

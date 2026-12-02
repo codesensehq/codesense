@@ -656,6 +656,12 @@ pub(crate) async fn as_remote_context<F: std::future::Future>(
         .await
 }
 
+/// Whether this call came from an agent on another machine, so its answer goes back over
+/// one reverse MCP line.
+pub(crate) fn in_remote_call() -> bool {
+    REMOTE_CALLER.try_with(|_| ()).is_ok()
+}
+
 pub(crate) fn caller_team(address: &str) -> Option<crate::commands::dashboard_launch::LaunchTeam> {
     REMOTE_CALLER
         .try_with(|context| {

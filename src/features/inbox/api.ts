@@ -111,7 +111,8 @@ export function wireRecipient(to: string): string {
 }
 
 /** Send as the human to a session, a role queue or yourself, optionally replying to a message
- *  and with one GIF. */
+ *  and with one GIF. This is the app's own inbox composer, so the agent that reads the GIF
+ *  sees it. */
 export function sendAsHuman(
   team: InboxTeam,
   to: string,
@@ -131,6 +132,8 @@ export function sendAsHuman(
     null,
     inReplyTo,
     media,
+    null,
+    true,
     clientId,
   );
 }
