@@ -230,8 +230,15 @@ describe("the send error", () => {
   });
 });
 
-describe("staging and alt", () => {
-  it("stages a pick between 'posting as' and the textarea, focuses alt and reads Replace GIF", async () => {
+// The stage's ⋯ › Edit description, then the field it opens.
+function editDescription(): HTMLInputElement {
+  fireEvent.click(document.querySelector(".gs-more")!);
+  fireEvent.click(screen.getByRole("menuitem", { name: "Edit description" }));
+  return document.querySelector<HTMLInputElement>(".gs-in")!;
+}
+
+describe("staging and the description", () => {
+  it("stages a pick between 'posting as' and the textarea, back in the message, described by its title, and reads Replace GIF", async () => {
     const w = fakeAdapter();
     render(<Harness gifAdapter={w.factory} />);
     await openAndPick(w);
@@ -241,19 +248,31 @@ describe("staging and alt", () => {
     expect(
       stage.compareDocumentPosition(textarea()) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(document.activeElement).toBe(stage.querySelector(".gs-in"));
-    expect((document.activeElement as HTMLInputElement).value).toBe("Ship it");
+    expect(document.activeElement).toBe(textarea());
+    expect(stage.querySelector(".gs-in")).toBeNull();
+    expect(stage.querySelector(".gs-desc")).toHaveTextContent("Ship it");
     expect(gifButton()).toHaveAttribute("aria-label", "Replace GIF");
   });
 
-  it("Enter in alt moves to the message and never sends", async () => {
+  it("Enter in Edit description saves it, moves to the message and never sends", async () => {
     const onSend = vi.fn(async () => {});
     render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.focus();
-    fireEvent.keyDown(alt, { key: "Enter" });
+    const field = editDescription();
+    expect(document.activeElement).toBe(field);
+    field.value = "A ship";
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(document.activeElement).toBe(textarea());
+    expect(document.querySelector(".gs-desc")).toHaveTextContent("A ship");
     expect(onSend).not.toHaveBeenCalled();
+  });
+
+  it("Esc in Edit description cancels it and moves to the message", () => {
+    render(<Harness initialMedia={staged()} gifAdapter={fakeAdapter().factory} />);
+    const field = editDescription();
+    field.value = "Something else";
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(document.activeElement).toBe(textarea());
+    expect(document.querySelector(".gs-desc")).toHaveTextContent("Ship it");
   });
 
   it.each([
@@ -269,26 +288,38 @@ describe("staging and alt", () => {
     expect(gifButton()).toHaveAttribute("aria-label", "Add a GIF");
   });
 
-  it("disables Send while alt is blank", () => {
-    render(<Harness initialMedia={staged()} gifAdapter={fakeAdapter().factory} />);
+  it("never disables Send for the description: an emptied one sends the pick's", async () => {
+    const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
+    render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
     const send = screen.getByTestId("workspace-chat-send");
-    expect(send).not.toBeDisabled();
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.value = "  ";
+    const field = editDescription();
+    field.value = "  ";
     act(() => {
-      alt.dispatchEvent(new Event("input", { bubbles: true }));
+      field.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    expect(send).toBeDisabled();
+    expect(send).not.toBeDisabled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    fireEvent.click(send);
+    await settle();
+    expect(onSend).toHaveBeenCalledWith("", expect.objectContaining({ alt: "Ship it" }));
+  });
+
+  it("a staged GIF with no description at all sends GIF", async () => {
+    const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
+    render(
+      <Harness initialMedia={staged("")} onSend={onSend} gifAdapter={fakeAdapter().factory} />,
+    );
+    fireEvent.click(screen.getByTestId("workspace-chat-send"));
+    await settle();
+    expect(onSend).toHaveBeenCalledWith("", expect.objectContaining({ alt: "GIF" }));
   });
 
   it("sends a GIF alone with its media, then clears the stage", async () => {
     const onSend = vi.fn<(text: string, media?: HumanMedia) => Promise<void>>(async () => {});
     render(<Harness initialMedia={staged()} onSend={onSend} gifAdapter={fakeAdapter().factory} />);
-    const alt = document.querySelector<HTMLInputElement>(".gs-in")!;
-    alt.value = "A ship";
-    act(() => {
-      alt.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    const field = editDescription();
+    field.value = "A ship";
+    fireEvent.keyDown(field, { key: "Enter" });
     fireEvent.click(screen.getByTestId("workspace-chat-send"));
     await settle();
     expect(onSend).toHaveBeenCalledWith("", {
@@ -356,7 +387,7 @@ describe("Escape stays in the composer", () => {
     s.done();
   });
 
-  it.each([".gs-thumb", ".gs-x", ".gs-in"])(
+  it.each([".gs-thumb", ".gs-x", ".gs-more"])(
     "on the stage's %s: focus to the textarea, the stage stays",
     (selector) => {
       const s = withSpies({ initialMedia: staged() });
@@ -513,7 +544,7 @@ describe("tile forms", () => {
     resize(540, 300);
     await openAndPick(w);
     released();
-    expect(document.activeElement).toBe(document.querySelector(".gs-in"));
+    expect(document.activeElement).toBe(textarea());
   });
 
   it("the host hiding releases the chat", async () => {

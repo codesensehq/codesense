@@ -42,9 +42,10 @@ export interface GifStageMedia {
 }
 export interface GifStage {
   root: HTMLElement;
+  /** The description agents read as alt text; never empty. */
   alt(): string;
-  valid(): boolean;
-  focusAlt(): void;
+  /** Edit the description, as ⋯ › Edit description does. */
+  edit(): void;
   media(): GifStageMedia;
   remove(): void;
   clear(): void;
@@ -52,8 +53,10 @@ export interface GifStage {
 export interface GifStageOptions {
   pick: GifPick;
   onRemove?: () => void;
-  onChange?: (valid: boolean) => void;
-  onEnter?: () => void;
+  /** Each saved description. */
+  onChange?: (alt: string) => void;
+  /** An edit ended (saved or cancelled): the page moves to the message. */
+  onDone?: () => void;
   styles?: boolean;
 }
 export function mountGifStage(el: HTMLElement, options: GifStageOptions): GifStage;

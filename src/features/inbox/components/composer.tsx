@@ -247,7 +247,7 @@ export function Composer({
       return;
     }
     // A ref, not the `sending` state: two ⌘↵ before a re-render must not both send.
-    if (!to || ended || (!text.trim() && !media) || !gif.altOk || sendingRef.current) return;
+    if (!to || ended || (!text.trim() && !media) || sendingRef.current) return;
     sendingRef.current = true;
     const sentScope = draftKey;
     setSendingFor({ scope: sentScope });
@@ -260,7 +260,12 @@ export function Composer({
     const sentPick = current;
     const sentMedia = media;
     const sentGif: HumanMedia | null = media
-      ? { url: media.url, alt: media.alt.trim(), provider: media.provider, providerId: media.id }
+      ? {
+          url: media.url,
+          alt: media.alt.trim() || "GIF",
+          provider: media.provider,
+          providerId: media.id,
+        }
       : null;
     // Out of the kept drafts while it is on its way: a surface closed and reopened meanwhile
     // must not offer it again. The box keeps it until the send lands.

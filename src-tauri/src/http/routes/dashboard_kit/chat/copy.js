@@ -52,7 +52,7 @@ export const GIF_COPY={
  },
  noResults:{big:query=>`No GIFs for “${query}”`,body:'Try fewer or different words.'},
  wait:seconds=>seconds>=90?`${Math.ceil(seconds/60)} min`:`${Math.max(1,Math.ceil(seconds))} s`,
- stage:{remove:'Remove GIF',thumb:alt=>`GIF: ${alt||'no alt text'}. Backspace removes it.`,alt:'Alt text',required:'required',placeholder:'Describe the GIF for agents',help:name=>`From ${name}'s title. Agents read this instead of the GIF.`,missing:'Add alt text to send. Agents only see this text.'},
+ stage:{remove:'Remove GIF',thumb:alt=>`GIF: ${alt}. Backspace removes it.`,group:alt=>`GIF to send: ${alt}`,more:'More for this GIF',edit:'Edit description',description:'Description',descTitle:'Description: agents read it instead of the GIF',save:'save',cancel:'cancel',fallback:'GIF'},
 };
 // The emoji picker's words. Its skin tones, Default to Dark, name tone 0..5.
 export const EMOJI_COPY={

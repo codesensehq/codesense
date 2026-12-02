@@ -61,7 +61,7 @@ const storyChat = (root: HTMLElement) => root.closest<HTMLElement>(".wc");
 /**
  * The GIF picker and staged GIF a chat composer shares (`gif-picker.js`, the Inbox pane's): the
  * picker as a popover above the composer, or as a sheet over the whole chat when the chat is too
- * short or narrow for it, and the pick staged with its alt text until it is sent or removed.
+ * short or narrow for it, and the pick staged with its description until it is sent or removed.
  */
 export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
   media,
@@ -82,13 +82,11 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
   // A close the person didn't make in the picker (the button's toggle, the host hiding):
   // focus stays where it is.
   const quietClose = useRef(false);
-  const focusAltNext = useRef(false);
   const latest = useRef({ media, setMedia });
   useEffect(() => {
     latest.current = { media, setMedia };
   });
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [altFocused, setAltFocused] = useState(false);
   const [form, setForm] = useState({ narrow: false, sheet: false });
 
   // The chat's own size, not a tile's size class: the overlay sizes itself, and a body outside
@@ -166,7 +164,6 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
       anchor,
       styles: false,
       onStage: (pick) => {
-        focusAltNext.current = true;
         latest.current.setMedia({ ...pick, team });
       },
       onClose: (reason) => {
@@ -174,8 +171,8 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
         setPickerOpen(false);
         const quiet = quietClose.current;
         quietClose.current = false;
-        // A pick moves focus to the alt field, and an outside click leaves it where it went.
-        if (quiet || reason === "pick" || reason === "outside") return;
+        // A pick goes back to the message, and an outside click leaves focus where it went.
+        if (quiet || reason === "outside") return;
         textareaRef.current?.focus();
       },
     });
@@ -206,23 +203,17 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
         latest.current.setMedia(null);
         textareaRef.current?.focus();
       },
-      onChange: () => {
+      onChange: (alt) => {
         const current = latest.current.media;
-        if (current) latest.current.setMedia({ ...current, alt: stage.alt() });
+        if (current) latest.current.setMedia({ ...current, alt });
       },
-      onEnter: () => textareaRef.current?.focus(),
+      onDone: () => textareaRef.current?.focus(),
     });
-    if (focusAltNext.current) {
-      focusAltNext.current = false;
-      stage.focusAlt();
-    }
     return () => stage.clear();
   }, [stageKey, textareaRef]);
 
   const staged = media !== null;
   useEffect(() => onLockChange?.(pickerOpen || staged), [onLockChange, pickerOpen, staged]);
-
-  const altOk = !media || media.alt.trim().length > 0;
 
   /** In the sheet, Tab wraps inside the picker. */
   const onAnchorKeyDown = (e: React.KeyboardEvent) => {
@@ -259,11 +250,8 @@ export function useGifCompose<Root extends HTMLElement = HTMLFormElement>({
     anchorRef,
     stageHostRef,
     pickerOpen,
-    altFocused,
-    setAltFocused,
     form,
     staged,
-    altOk,
     onAnchorKeyDown,
     toggle,
     onButtonKeyDown,

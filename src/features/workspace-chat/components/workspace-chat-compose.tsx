@@ -28,7 +28,7 @@ export interface WorkspaceChatComposeProps {
   sending: boolean;
   error: string | null;
   onDismissError: () => void;
-  /** `media` is the staged GIF: its animated URL, alt text and where it came from. */
+  /** `media` is the staged GIF: its animated URL, description and where it came from. */
   onSend: (text: string, media?: HumanMedia) => Promise<void>;
   /** The room's team, which every GIF search and send uses. Null: no GIF button. */
   gifTeam?: InboxTeam | null;
@@ -47,8 +47,8 @@ export interface WorkspaceChatComposeProps {
  *   every other v1 compose box in the app.
  * - The GIF button opens the kit's GIF picker (`gif-picker.js`, the Inbox pane's) as a popover
  *   above the box, or as a sheet over the whole chat when the chat is too short or narrow for
- *   it. A pick is staged between "posting as" and the text with its required alt text, and is
- *   sent with the text or alone.
+ *   it. A pick is staged between "posting as" and the text, described by its title (⋯ › Edit
+ *   description changes that), and is sent with the text or alone.
  * - A send that returns `"workspace archived"` triggers the archive banner
  *   via the parent — this component surfaces the
  *   generic error; the pane itself swaps compose → banner when the archive
@@ -79,11 +79,8 @@ export function WorkspaceChatCompose({
     anchorRef,
     stageHostRef,
     pickerOpen,
-    altFocused,
-    setAltFocused,
     form,
     staged,
-    altOk,
     onAnchorKeyDown,
     toggle,
     onButtonKeyDown,
@@ -98,13 +95,18 @@ export function WorkspaceChatCompose({
   }, [text]);
 
   const trimmed = text.trim();
-  const canSend = !sending && altOk && (trimmed.length > 0 || staged);
+  const canSend = !sending && (trimmed.length > 0 || staged);
 
   const handleSend = useCallback(async () => {
     if (!canSend) return;
     const toSend = trimmed;
     const gif: HumanMedia | undefined = media
-      ? { url: media.url, alt: media.alt.trim(), provider: media.provider, providerId: media.id }
+      ? {
+          url: media.url,
+          alt: media.alt.trim() || "GIF",
+          provider: media.provider,
+          providerId: media.id,
+        }
       : undefined;
     try {
       await onSend(toSend, gif);
@@ -155,8 +157,6 @@ export function WorkspaceChatCompose({
             stopEscape(e);
             textareaRef.current?.focus();
           }}
-          onFocus={(e) => setAltFocused(e.target instanceof HTMLInputElement)}
-          onBlur={() => setAltFocused(false)}
         />
         <textarea
           ref={textareaRef}
@@ -194,20 +194,12 @@ export function WorkspaceChatCompose({
             </button>
           )}
           <span className="wc-compose__hint">
-            {altFocused ? (
-              <span>
-                <kbd>{formatKeystrokeDisplay("Enter")}</kbd> go to your message
-              </span>
-            ) : (
-              <>
-                <span>
-                  <kbd>{formatKeystrokeDisplay("Enter")}</kbd> send
-                </span>
-                <span>
-                  <kbd>{formatKeystrokeDisplay("Shift+Enter")}</kbd> newline
-                </span>
-              </>
-            )}
+            <span>
+              <kbd>{formatKeystrokeDisplay("Enter")}</kbd> send
+            </span>
+            <span>
+              <kbd>{formatKeystrokeDisplay("Shift+Enter")}</kbd> newline
+            </span>
           </span>
           <button
             type="submit"
