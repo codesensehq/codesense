@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 /**
  * `chat/emoji-core.js`, the pure emoji helpers the kit's picker and the app's composers and rows share: which text is a
- * lone emoji (with and without `Intl.Segmenter`), inserting at the caret, and reading and searching the kit's emoji data.
+ * lone emoji (with and without `Intl.Segmenter`), inserting at the caret, reading and searching the kit's emoji data, the `:` shortcode
+ * at a caret and what it matches, and the skin tone on a glyph.
  */
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -13,6 +14,9 @@ import {
   isLoneEmoji,
   loadEmoji,
   searchEmoji,
+  shortcodeAt,
+  shortcodeMatches,
+  withTone,
 } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 const KIT = join(process.cwd(), "src-tauri/src/http/routes/dashboard_kit");
@@ -114,5 +118,98 @@ describe("loadEmoji and searchEmoji", () => {
     expect(searchEmoji(data, "zzzz-no-such")).toEqual([]);
     // Accents fold: "pinata" finds "piñata".
     expect(searchEmoji(data, "pinata").map((x) => x.name)).toContain("piñata");
+  });
+});
+
+describe("shortcodeAt", () => {
+  const at = (text: string) => {
+    const caret = text.indexOf("|");
+    return shortcodeAt(text.replace("|", ""), caret);
+  };
+  it("finds `:` and two or more letters before the caret, at the start or after whitespace", () => {
+    expect(at(":pa|")).toEqual({ start: 0, end: 3, query: "pa" });
+    expect(at("Merged and green :party|")).toEqual({ start: 17, end: 23, query: "party" });
+    expect(at("one\n:thumbs|")).toEqual({ start: 4, end: 11, query: "thumbs" });
+    expect(at("so\t:tada| now")).toEqual({ start: 3, end: 8, query: "tada" });
+  });
+  it("takes accents, digits after the letters, and _ or - between words", () => {
+    expect(at(":piñ|")?.query).toBe("piñ");
+    expect(at(":thumbs_up|")?.query).toBe("thumbs_up");
+    expect(at(":keycap-1|")?.query).toBe("keycap-1");
+  });
+  it.each([
+    ["12:30|", "a time"],
+    ["http://x|", "a URL"],
+    ["see http:ab|", "a scheme"],
+    [":a|", "one letter"],
+    ["a:bc|", "after a word character"],
+    [":|", "a bare colon"],
+    [":12|", "digits"],
+    [":_ab|", "not a letter first"],
+    ["::ab|", "after another colon"],
+    [":party:|", "a closed shortcode"],
+    [":party |", "a space after it"],
+  ])("does not trigger for %j (%s)", (text) => {
+    expect(at(text)).toBeNull();
+  });
+  it("does not trigger with the caret inside a word", () => {
+    expect(at(":par|ty")).toBeNull();
+    expect(at(":pa|rty now")).toBeNull();
+    // A word after a space, or punctuation, ends it.
+    expect(at(":party| now")).toEqual({ start: 0, end: 6, query: "party" });
+    expect(at(":party|, now")).toEqual({ start: 0, end: 6, query: "party" });
+  });
+  it("is null for a caret outside the value", () => {
+    expect(shortcodeAt(":party", -1)).toBeNull();
+    expect(shortcodeAt(":party", 99)).toBeNull();
+    expect(shortcodeAt(":party", Number.NaN)).toBeNull();
+  });
+});
+
+describe("shortcodeMatches", () => {
+  it("lists up to six, names first, then keywords, with the keyword when it caused the match", async () => {
+    const data = await loadEmoji(async () => RAW);
+    expect(shortcodeMatches(data, "party").map((m) => [m.item.e, m.keyword])).toEqual([
+      ["🎉", null],
+      ["🥳", null],
+    ]);
+    const celebrate = shortcodeMatches(data, "celebrat");
+    expect(celebrate).toHaveLength(6);
+    expect(celebrate[0]).toMatchObject({ item: { name: "raising hands" }, keyword: "celebration" });
+    expect(celebrate.every((m) => m.keyword?.startsWith("celebrat"))).toBe(true);
+    // ":thumbs" finds 👍 first.
+    expect(shortcodeMatches(data, "thumbs")[0]!.item.e).toBe("👍");
+    expect(shortcodeMatches(data, "celebrat", 3)).toHaveLength(3);
+  });
+  it("puts a name that is the whole query first", async () => {
+    const data = await loadEmoji(async () => RAW);
+    expect(searchEmoji(data, "fire")[0]!.name).toBe("heart on fire");
+    expect(shortcodeMatches(data, "fire")[0]!.item.e).toBe("🔥");
+  });
+  it("marks the typed part of the name", async () => {
+    const data = await loadEmoji(async () => RAW);
+    const [popper, partying] = shortcodeMatches(data, "party");
+    expect(popper!.mark).toEqual([0, 5]);
+    expect(partying!.mark).toEqual([0, 5]);
+    const [face] = shortcodeMatches(data, "grinning_fa");
+    expect(face!.item.name).toBe("grinning face");
+    expect(face!.mark).toEqual([0, 8]);
+    const pinata = shortcodeMatches(data, "pinat").find((m) => m.item.name === "piñata");
+    expect(pinata!.mark).toEqual([0, 5]);
+  });
+  it("reads _ and - as spaces, and finds nothing for nonsense", async () => {
+    const data = await loadEmoji(async () => RAW);
+    expect(shortcodeMatches(data, "thumbs_down")[0]!.item.e).toBe("👎");
+    expect(shortcodeMatches(data, "zzqx")).toEqual([]);
+  });
+});
+
+describe("withTone", () => {
+  it("adds a skin tone to a toneable emoji, and leaves the rest", () => {
+    expect(withTone("👍", 1, 3)).toBe("👍🏽");
+    expect(withTone("✌️", 1, 5)).toBe("✌🏿");
+    expect(withTone("👍", 1, 0)).toBe("👍");
+    expect(withTone("🎉", 0, 3)).toBe("🎉");
+    expect(withTone("🧑‍🤝‍🧑", ["a", "b", "c", "d", "e"], 2)).toBe("b");
   });
 });

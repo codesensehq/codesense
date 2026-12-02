@@ -4,7 +4,7 @@
 import {h,imeKey} from './dom.js';
 import {EMOJI_COPY} from './copy.js';
 import {linkChatStyles} from './mount-ids.js';
-import {loadEmoji,searchEmoji} from './emoji-core.js';
+import {loadEmoji,searchEmoji,toneMark,withTone} from './emoji-core.js';
 
 const EMOJI_ICONS={
  x:[['path',{d:'m6 6 12 12M18 6 6 18'}]],
@@ -26,17 +26,6 @@ function emojiIcon(doc,name){
  svg.setAttribute('viewBox','0 0 24 24');svg.setAttribute('class','ep-i');svg.setAttribute('aria-hidden','true');
  for(const [tag,attrs] of EMOJI_ICONS[name]||[]){const shape=doc.createElementNS(NS,tag);for(const [key,value] of Object.entries(attrs))shape.setAttribute(key,value);svg.append(shape);}
  return svg;
-}
-// The skin-tone modifier for tone 1..5 (light..dark); 0 is the default yellow.
-const toneMark=tone=>tone?String.fromCodePoint(0x1f3fa+tone):'';
-// `tones` is 0 (no tones), 1 (derive: the modifier follows the first code point, which drops its U+FE0F) or the five explicit variants, light to dark,
-// for multi-person emoji.
-function withTone(emoji,tones,tone){
- if(!tones||!tone)return emoji;
- if(Array.isArray(tones))return tones[tone-1]||emoji;
- const [first,...rest]=Array.from(emoji);
- const tail=rest[0]==='\uFE0F'?rest.slice(1):rest;
- return first+toneMark(tone)+tail.join('');
 }
 const CELL_PX=36;
 let emojiIds=0;
