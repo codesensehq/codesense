@@ -270,6 +270,7 @@ describe("kit.chat", () => {
       "core",
       "createSendState",
       "emojiPicker",
+      "emojiShortcodes",
       "gifPicker",
       "gifStage",
       "mount",

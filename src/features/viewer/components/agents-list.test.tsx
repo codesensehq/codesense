@@ -2941,6 +2941,7 @@ describe("AgentsList", () => {
             null,
             null,
             null,
+            null,
           ),
         );
         await waitFor(() => expect(box).toHaveValue(""));
