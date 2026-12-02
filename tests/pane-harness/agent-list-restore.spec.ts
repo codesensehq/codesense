@@ -43,7 +43,7 @@ test("saved dock choices restore on reload before any agent frame paints", async
   await expect
     .poll(
       async () =>
-        (await savedState())?.liveHubUi?.[JSON.stringify(["ui:dock", "all"])]?.data.hiddenTeams,
+        (await savedState()).liveHubUi?.[JSON.stringify(["ui:dock", "all"])]?.data.hiddenTeams,
     )
     .toEqual(["fixture:ops"]);
   const saved = await savedState();
