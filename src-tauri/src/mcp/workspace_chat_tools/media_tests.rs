@@ -1138,7 +1138,7 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
             ..Config::default()
         },
     );
-    let off = states(read_view(&*host, WS, stored.clone()).await);
+    let off = states(read_view(&*host, WS, stored.clone(), false).await);
     assert_eq!(
         off,
         ["blocked", "blocked", "blocked", "cached"].map(serde_json::Value::from),
@@ -1151,9 +1151,65 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
     );
 
     fake.set_media_config("default", Config::default());
-    let on = states(read_view(&*host, WS, stored.clone()).await);
+    let on = states(read_view(&*host, WS, stored.clone(), false).await);
     assert_eq!(
         on,
         ["cached", "pending", "tapToLoad", "cached"].map(serde_json::Value::from)
     );
+}
+
+/// A reader on this Mac is told where the person's cached image is, with its mime, while
+/// the file is on disk; a reader on another machine is not.
+#[tokio::test]
+async fn chat_media_read_names_the_cached_file_for_a_local_reader_only() {
+    let fake = FakeHost::new();
+    let media = fake.use_media(Arc::new(FakeFetch::default()));
+    let store = fake.chat().clone();
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend_from_slice(&[0, 0, 0, 2, 0, 0, 0, 3, 8, 6, 0, 0, 0]);
+    let tokens = crate::media::ingest::IngestTokens::default();
+    let now = std::time::Instant::now();
+    let image = crate::media::ingest::ingest_paste(&media, &tokens, png, now).unwrap();
+    let attachment = tokens.take(&image.token, now).unwrap();
+    let path = media.dir().join(attachment.sha256.as_deref().unwrap());
+    store
+        .append(
+            ChatAppend {
+                workspace_id: WS.into(),
+                from: HUMAN.into(),
+                from_name: "Sam".into(),
+                text: String::new(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: Some(ChatAppendMedia {
+                    team: team(),
+                    attachment,
+                    state: ChatMediaState::Cached,
+                }),
+            },
+            1,
+        )
+        .unwrap();
+    let stored = store.read(WS, None, None).unwrap().messages;
+    let host = port(&fake);
+    let view = |local: bool| {
+        let (host, stored) = (host.clone(), stored.clone());
+        async move {
+            let view = read_view(&*host, WS, stored, local).await;
+            let media = view.into_iter().find_map(|m| m.media).unwrap();
+            (media.path, media.mime)
+        }
+    };
+    assert_eq!(view(false).await, (None, None));
+    assert_eq!(
+        view(true).await,
+        (
+            Some(path.display().to_string()),
+            Some("image/png".to_string())
+        )
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(view(true).await, (None, None), "the file is gone");
 }

@@ -131,6 +131,11 @@ pub(crate) trait InboxHost: Send + Sync {
     async fn own_media_sender(&self, _sender: &str) -> bool {
         false
     }
+    /// The absolute path of `attachment`'s cached image on this Mac, while it is on disk
+    /// (see [`crate::media::cached_file`]).
+    fn media_file(&self, _attachment: &crate::media::Attachment) -> Option<std::path::PathBuf> {
+        None
+    }
     /// Read authority of the authenticated sender, independent of the inbox store team.
     async fn caller_scope(&self, _sender: &str) -> crate::context_repo::caller_scope::CallerScope {
         crate::context_repo::caller_scope::CallerScope::Unknown
@@ -2414,6 +2419,8 @@ pub(crate) async fn read_messages<'a>(
     // the host's resolver is async; the lookup itself is a cheap index read, so
     // sequential-await adds no meaningful latency. An attachment with no linked
     // owner stays `None` without any error.
+    // Only a session on this Mac is told where a cached image's file is.
+    let local = !taken.is_empty() && host.own_media_sender(&reader).await;
     let mut results: Vec<ReadMessage> = Vec::with_capacity(taken.len());
     for m in taken {
         let attachment_hint = if let Some(logical_path) = m.primary_file.as_ref() {
@@ -2429,11 +2436,12 @@ pub(crate) async fn read_messages<'a>(
         };
         let mut attachments = m.attachments;
         host.present_media(&team, &mut attachments);
+        let file = |a: &crate::media::Attachment| local.then(|| host.media_file(a)).flatten();
         results.push(ReadMessage {
             message_id: m.id,
             from_name: address_name(host, &sessions, &m.from),
             from: m.from,
-            text: text_with_media(m.text, &attachments),
+            text: text_with_media(m.text, &attachments, file),
             in_reply_to: m.in_reply_to,
             in_reply_to_team: m.in_reply_to_team,
             reply_to: m.reply_to,
@@ -2450,9 +2458,15 @@ pub(crate) async fn read_messages<'a>(
 /// `text` as `read_messages` hands it to an agent: one suffix per picture, in order,
 /// `[GIF: <alt>]` for provider media or an `image/gif`, else `[Image: <alt>]`, so an agent
 /// that reads only `text` still knows what was sent. The alt is cleaned like a GIF title,
-/// its square brackets turned to parentheses so it can't close the suffix. The stored text
-/// is unchanged.
-pub(crate) fn text_with_media(text: String, attachments: &[crate::media::Attachment]) -> String {
+/// its square brackets turned to parentheses so it can't close the suffix. When `file`
+/// names the picture's cached file (a reader on this Mac, the file on disk), the suffix
+/// adds it and the mime, `[Image: <alt> · file: <path> · <mime>]`, so an agent that can't
+/// take images can open it. The stored text is unchanged.
+pub(crate) fn text_with_media(
+    text: String,
+    attachments: &[crate::media::Attachment],
+    file: impl Fn(&crate::media::Attachment) -> Option<std::path::PathBuf>,
+) -> String {
     use crate::media::MediaProvider;
     let named = |p: Option<MediaProvider>| p.is_some_and(|p| p != MediaProvider::None);
     let suffixes: Vec<String> = attachments
@@ -2464,7 +2478,13 @@ pub(crate) fn text_with_media(text: String, attachments: &[crate::media::Attachm
             let alt = crate::gif::clean_title(&a.alt)
                 .replace('[', "(")
                 .replace(']', ")");
-            format!("[{}: {alt}]", if gif { "GIF" } else { "Image" })
+            let kind = if gif { "GIF" } else { "Image" };
+            match (file(a), a.mime.as_deref()) {
+                (Some(path), Some(mime)) => {
+                    format!("[{kind}: {alt} · file: {} · {mime}]", path.display())
+                }
+                _ => format!("[{kind}: {alt}]"),
+            }
         })
         .collect();
     if suffixes.is_empty() {
@@ -3506,6 +3526,9 @@ impl InboxHost for AppInboxHost {
         if let Ok(registration) = crate::gif::register::registration(&self.app) {
             crate::gif::register::fetched(&registration, team, message_id, MEDIA_SLOT, attachment);
         }
+    }
+    fn media_file(&self, attachment: &crate::media::Attachment) -> Option<std::path::PathBuf> {
+        crate::media::cached_file(&crate::media::app_state(&self.app)?, attachment)
     }
     async fn own_media_sender(&self, sender: &str) -> bool {
         let tabs = crate::mcp::terminal_tabs::LiveTabs::read(&self.app).await;

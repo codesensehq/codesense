@@ -357,6 +357,10 @@ impl InboxHost for FakeHost {
             .map(|b| b.to_vec())
     }
 
+    fn media_file(&self, attachment: &crate::media::Attachment) -> Option<std::path::PathBuf> {
+        crate::media::cached_file(&self.media_state()?, attachment)
+    }
+
     fn present_media(&self, team: &LaunchTeam, attachments: &mut [crate::media::Attachment]) {
         let config = self.media_config(team);
         match self.media_state() {
@@ -7410,12 +7414,50 @@ async fn read_messages_text_ends_with_gif_alt() {
     );
     // Blank text with a picture (the person's send allows it) reads as the suffix alone.
     assert_eq!(
-        crate::commands::agent_inbox::text_with_media(String::new(), &[still]),
+        crate::commands::agent_inbox::text_with_media(String::new(), &[still], |_| None),
         "[Image: a chart]"
     );
     assert_eq!(text(plain), "no pictures");
     let row = fake.rows().into_iter().find(|m| m.id == pictures).unwrap();
     assert_eq!(row.text, "look", "the stored text is unchanged");
+}
+
+/// A local reader is told where the person's cached image is, while it is on disk; a
+/// session on another machine is not.
+#[tokio::test]
+async fn read_messages_names_the_cached_file_for_a_reader_on_this_mac_only() {
+    let fake = FakeHost::new();
+    let media = fake.use_media(Arc::new(crate::media::FakeFetch::default()));
+    let host = port(&fake);
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend_from_slice(&[0, 0, 0, 2, 0, 0, 0, 3, 8, 6, 0, 0, 0]);
+    let tokens = crate::media::ingest::IngestTokens::default();
+    let now = std::time::Instant::now();
+    let image = crate::media::ingest::ingest_paste(&media, &tokens, png, now).unwrap();
+    let image = tokens.take(&image.token, now).unwrap();
+    let path = media.dir().join(image.sha256.as_deref().unwrap());
+    let store = WeftStore::open(fake.team_store("default")).unwrap();
+    let read_one = || {
+        let (host, store, image) = (host.clone(), &store, image.clone());
+        async move {
+            let id = sent_id(
+                send_message(&host, None, "H2", "look", None, None, None, None, None)
+                    .await
+                    .unwrap(),
+            );
+            inbox::inbox_set_attachments(store, id, &[image]).unwrap();
+            let read = read_messages(&*host, Some("S2")).await.unwrap();
+            read.into_iter().find(|m| m.message_id == id).unwrap().text
+        }
+    };
+    assert_eq!(read_one().await, "look\n\n[Image: Pasted image]", "remote reader");
+    fake.own_sender("H2");
+    assert_eq!(
+        read_one().await,
+        format!("look\n\n[Image: Pasted image · file: {} · image/png]", path.display())
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert_eq!(read_one().await, "look\n\n[Image: Pasted image]", "file gone");
 }
 
 // ---------- story ids ----------

@@ -592,6 +592,16 @@ pub(crate) fn cached_attachment<'a>(
         .iter()
         .find(|a| a.state == "cached" && a.sha256.as_deref() == Some(sha))
 }
+/// The absolute path of `a`'s image in the disk cache, while it is there: a cached image
+/// that is not provider media nor held memory-only. What a local agent may open.
+pub(crate) fn cached_file(state: &MediaState, a: &Attachment) -> Option<PathBuf> {
+    let sha = a.sha256.as_deref().filter(|sha| valid_sha(sha))?;
+    if a.state != "cached" || state.is_memory_only(sha, Some(a)) {
+        return None;
+    }
+    let path = state.dir().join(sha);
+    path.is_file().then_some(path)
+}
 pub fn read_cached(dir: &Path, sha: &str) -> Result<Vec<u8>, String> {
     if !valid_sha(sha) {
         return Err("invalid media hash".into());

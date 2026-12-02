@@ -105,6 +105,13 @@ pub struct WorkspaceChatMediaView {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<crate::media::MediaProvider>,
     pub state: ChatMediaViewState,
+    /// The cached image's absolute path on this Mac, for a reader on this Mac while the
+    /// file is on disk, so an agent that can't take images can open it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The cached image's mime, with `path`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime: Option<String>,
 }
 
 /// Where a chat message's image stands, as a reader on this Mac sees it: the stored
@@ -145,20 +152,39 @@ impl From<WorkspaceChatMessage> for WorkspaceChatReadMessage {
             } else {
                 state.unwrap_or_else(|| ChatMediaState::of(a)).into()
             },
+            path: None,
+            mime: None,
         });
         Self { message, media }
     }
 }
 
 /// `messages` as `workspace_chat_read` returns them, each image presented against this
-/// Mac's team config first, so one from a URL reads `blocked` while media is off.
+/// Mac's team config first, so one from a URL reads `blocked` while media is off. A
+/// `local` reader (a session on this Mac) is also told where a cached image's file is.
 pub(crate) async fn read_view(
     host: &dyn InboxHost,
     workspace: &str,
     mut messages: Vec<WorkspaceChatMessage>,
+    local: bool,
 ) -> Vec<WorkspaceChatReadMessage> {
     crate::commands::workspace_chat::media::present(host, workspace, &mut messages).await;
-    messages.into_iter().map(Into::into).collect()
+    messages
+        .into_iter()
+        .map(|message| {
+            let file = message
+                .attachments
+                .first()
+                .filter(|_| local)
+                .and_then(|a| Some((host.media_file(a)?, a.mime.clone()?)));
+            let mut view = WorkspaceChatReadMessage::from(message);
+            if let (Some(media), Some((path, mime))) = (view.media.as_mut(), file) {
+                media.path = Some(path.display().to_string());
+                media.mime = Some(mime);
+            }
+            view
+        })
+        .collect()
 }
 
 fn resolve_bound_workspace(
@@ -399,7 +425,8 @@ pub async fn workspace_chat_read(
 
     let _ = app.emit("codesense:workspace-chat-updated", ());
     let host = crate::commands::agent_inbox::AppInboxHost::port(app.clone());
-    let messages = read_view(&*host, &out.page.workspace_id, out.page.messages).await;
+    let local = host.own_media_sender(&handle).await;
+    let messages = read_view(&*host, &out.page.workspace_id, out.page.messages, local).await;
     Ok(WorkspaceChatReadResult {
         workspace_id: out.page.workspace_id,
         messages,
