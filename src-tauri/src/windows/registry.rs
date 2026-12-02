@@ -323,9 +323,10 @@ impl State {
     fn body_holder(&self, tile: &str, facts: &BodyFacts) -> Option<ItemKey> {
         let own = ItemKey::for_tile(tile, &facts.teams);
         let held = |key: &&ItemKey| self.owner(key) != MAIN_LABEL;
-        Option::or_else(Option::cloned(own.as_ref().filter(held)), || {
-            Option::cloned(facts.tabs.get(tile).filter(held))
-        })
+        Option::or_else(
+            Option::<&ItemKey>::cloned(own.as_ref().filter(held)),
+            || Option::<&ItemKey>::cloned(facts.tabs.get(tile).filter(held)),
+        )
         .or(own)
     }
 
@@ -2011,19 +2012,22 @@ mod owners {
     }
 
     #[test]
-    fn reassign_from_main_bumps_main_first_then_the_satellite() {
+    fn reassign_from_main_bumps_main_first_then_every_satellite() {
         let host = Recorder::default();
         let reg = reg(&host, &["sat-1", "sat-2"]);
         assert!(reg.reassign_item(&host, &key("a.md"), "sat-1").unwrap());
         assert_eq!(
             host.sent_to(),
-            vec![(MAIN_LABEL.into(), 2), ("sat-1".into(), 3)]
+            vec![
+                (MAIN_LABEL.into(), 2),
+                ("sat-1".into(), 3),
+                ("sat-2".into(), 3)
+            ]
         );
-        assert_eq!(version(&reg, "sat-2"), 2);
     }
 
     #[test]
-    fn reassign_between_satellites_changes_only_main_s_map_in_main() {
+    fn reassign_between_satellites_changes_only_the_map_in_main_and_bumps_every_window() {
         let host = Recorder::default();
         let reg = reg(&host, &["sat-1", "sat-2", "sat-3"]);
         reg.reassign_item(&host, &key("a.md"), "sat-1").unwrap();
@@ -2038,13 +2042,12 @@ mod owners {
         );
         assert_eq!(after.owners[&key("a.md").canonical()], "sat-2");
         let sent: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
-        assert_eq!(sent, vec![MAIN_LABEL, "sat-1", "sat-2"]);
+        assert_eq!(sent, vec![MAIN_LABEL, "sat-1", "sat-2", "sat-3"]);
         assert!(reg.get_slice("sat-1", "sat-1").unwrap().items.is_empty());
         assert_eq!(
             reg.get_slice("sat-2", "sat-2").unwrap().items,
             vec![key("a.md")]
         );
-        assert_eq!(version(&reg, "sat-3"), 2);
     }
 
     #[test]
@@ -2057,7 +2060,7 @@ mod owners {
         assert_eq!(reg.owner(&key("a.md")), MAIN_LABEL);
         assert!(owners(&reg).is_empty());
         let sent: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
-        assert_eq!(sent, vec![MAIN_LABEL, "sat-1"]);
+        assert_eq!(sent, vec![MAIN_LABEL, "sat-1", "sat-2"]);
     }
 
     #[test]
@@ -2081,7 +2084,7 @@ mod owners {
         assert!(reg.return_to_main(&host, &key("a.md")).unwrap());
         assert_eq!(reg.owner(&key("a.md")), MAIN_LABEL);
         let sent: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
-        assert_eq!(sent, vec![MAIN_LABEL, "sat-1"]);
+        assert_eq!(sent, vec![MAIN_LABEL, "sat-1", "sat-2"]);
         assert!(!reg.return_to_main(&host, &key("a.md")).unwrap());
     }
 
@@ -2767,7 +2770,7 @@ mod rekey {
         assert_eq!(saved, expected);
         assert_eq!(held(&file, "A")["pane-2"], vec![other]);
         let labels: Vec<String> = host.sent_to().into_iter().map(|(l, _)| l).collect();
-        assert_eq!(labels, vec![MAIN_LABEL.to_owned(), "pane-1".to_owned()]);
+        assert_eq!(labels, vec![MAIN_LABEL, "pane-1", "pane-2"]);
     }
 
     #[test]
@@ -2782,7 +2785,7 @@ mod rekey {
         };
         assert_eq!(first.label, MAIN_LABEL);
         assert_eq!(*first, reply);
-        let owners = reply.owners.expect("main's slice has the map");
+        let owners = reply.owners;
         assert_eq!(
             owners.get(&new_tab().canonical()).map(String::as_str),
             Some("pane-1")
