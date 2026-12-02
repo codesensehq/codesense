@@ -204,17 +204,17 @@ fn history() -> BTreeMap<i64, InboxMessage> {
     out
 }
 
-/// One team's store: its mail and reactions.
+/// One team's store: its mail, reactions and the role holders it records.
 struct Store {
     team: LaunchTeam,
     mail: BTreeMap<i64, InboxMessage>,
     reactions: Vec<Reaction>,
+    holders: RoleHolders,
 }
 
-/// The stores, the role holders they record and the session list.
+/// The stores and the session list.
 struct Mail {
     stores: Vec<Store>,
-    holders: RoleHolders,
     rows: Vec<SessionListRow>,
 }
 impl Mail {
@@ -244,7 +244,7 @@ impl Mail {
         InboxBatch {
             messages,
             reactions,
-            holders: self.holders.clone(),
+            holders: store.holders.clone(),
             announced: BTreeMap::new(),
         }
     }
@@ -324,6 +324,7 @@ impl World {
                         created_at_ms: 5_000,
                     })
                     .collect(),
+                holders: RoleHolders::default(),
             });
         }
         let side = |window| Side {
@@ -334,7 +335,6 @@ impl World {
         let mut world = World {
             mail: Mail {
                 stores,
-                holders: RoleHolders::default(),
                 rows: session_rows(&[("worker-a", "s-a", "Ada"), ("worker-b", "s-b", "Bo")]),
             },
             windowed: side(W),
@@ -602,14 +602,14 @@ fn updates_outside_the_window_stay_exact_without_re_retaining() {
     outside(&world, TO_SESSION);
     // `lead` takes `reviewer`: the old kind-less ask turns into an update, then back.
     let recent = world.newest("web");
-    world.mail.holders = reviewer_held_by("lead");
+    world.mail.store("web").holders = reviewer_held_by("lead");
     world.step(&[(acme("web"), vec![recent])], None);
     assert_eq!(
         world.state("web").records[&ROLE_ASK].resolved,
         MessageKind::Update
     );
     assert!(!world.state("web").pinned.contains_key(&ROLE_ASK));
-    world.mail.holders = RoleHolders::default();
+    world.mail.store("web").holders = RoleHolders::default();
     world.step(&[(acme("web"), vec![recent])], None);
     assert_eq!(
         world.state("web").records[&ROLE_ASK].resolved,
@@ -618,7 +618,7 @@ fn updates_outside_the_window_stay_exact_without_re_retaining() {
     assert!(world.state("web").pinned.contains_key(&ROLE_ASK));
     outside(&world, ROLE_ASK);
     // A session change re-kinds it: `lead`'s tab session holds `reviewer`.
-    world.mail.holders = reviewer_held_by("s-lead");
+    world.mail.store("web").holders = reviewer_held_by("s-lead");
     world.step(&[(acme("web"), vec![recent])], None);
     assert_eq!(
         world.state("web").records[&ROLE_ASK].resolved,
@@ -687,8 +687,8 @@ fn one_team(messages: impl IntoIterator<Item = InboxMessage>) -> Mail {
             team: acme("web"),
             mail: messages.into_iter().map(|m| (m.id, m)).collect(),
             reactions: Vec::new(),
+            holders: RoleHolders::default(),
         }],
-        holders: RoleHolders::default(),
         rows: Vec::new(),
     }
 }
