@@ -351,7 +351,7 @@ ones you trust; see
   (`InboxMessageDashboard`), `src/shared/lib/markdown-worker/parse.worker.ts`
   (`processor`), `src/features/dashboard/components/markdown-viewer.tsx`
   (`MarkdownViewer`), `src/features/inbox/components/story-pin.tsx`
-  (`StorySheet`), `src/features/git-sync/components/redline-prose.tsx`
+  (`StoryPin`, `StorySheet`), `src/features/git-sync/components/redline-prose.tsx`
   (`RedlineProse`), `src/features/viewer/components/markdown-preview-pane.tsx`
   (`MarkdownPreviewBody`), `src/shared/components/person-avatar.tsx`
   (`PersonAvatar`), `src/features/dashboard/components/excalidraw-canvas.tsx`
