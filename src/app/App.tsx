@@ -6,13 +6,7 @@ import { useConfigStore } from "@/shared/stores/config-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import { useWorkspaceArchiveStore } from "@/shared/stores/workspace-archive-store";
 import { useOrgStore } from "@/shared/stores/org-store";
-import {
-  buildTeamKey,
-  firstRootIdForTeam,
-  getActiveTeamKey,
-  ROOT_NO_REPOS_SENTINEL,
-  teamKeyHasTeam,
-} from "@/shared/lib/team-key";
+import { buildTeamKey } from "@/shared/lib/team-key";
 import { useLocalProfileStore } from "@/shared/stores/local-profile-store";
 import { AccountSection } from "@/features/settings/components/account-section";
 import { useUiStore } from "@/shared/stores/ui-store";
@@ -25,16 +19,8 @@ import { listenScoped } from "@/shared/windows/listen-scoped";
 import { safeUnlisten } from "@/shared/lib/tauri-listeners";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { logger } from "@/shared/lib/logger";
-import {
-  exitTopmostOverlay,
-  isCmdW,
-  isRowPopupFocused,
-  isTerminalFocused,
-} from "@/shared/lib/focus-utils";
-import { closeAgentResult } from "@/features/viewer/components/agent-result-panel";
-import { isRunOutputFocused } from "@/features/viewer/components/agent-run-output-host";
-import { closeActiveTerminalTab } from "@/features/viewer/lib/terminal-close";
-import { closeFocusedTab } from "@/features/viewer/lib/tile-key-actions";
+import { isCmdW } from "@/shared/lib/focus-utils";
+import { closeForCmdW, mainCmdWCases } from "@/app/close-for-cmd-w";
 import { useMcpActions } from "@/shared/hooks/use-mcp-actions";
 import { useRightPaneMenuSync } from "@/features/shell/right-pane/panel-menu";
 import { useDashboardCommandsSync } from "@/features/dashboard/lib/dashboard-commands";
@@ -87,7 +73,6 @@ import { useEpicAssemblyListener } from "@/features/shell/hooks/use-epic-assembl
 import { useWindowTitle } from "@/app/hooks/use-window-title";
 import { useSourceRepoAttachment } from "@/features/attachment/hooks/use-source-repo-attachment";
 import { useActiveWorkspaceContext } from "@/shared/hooks/use-active-workspace-context";
-import { closeActiveFileTab } from "@/shared/lib/close-active-file-tab";
 import { createKeyedDebounce } from "@/shared/lib/keyed-debounce";
 import { bumpFileRefreshForSourceRepo } from "@/shared/lib/refresh-for-source-repo";
 import { bumpKeyForContextFileChange } from "@/shared/lib/build-synthetic-repo";
@@ -650,88 +635,10 @@ function App() {
       // Cmd+W: close active tab or window
       // F-15: Skip during auth overlay — main app is hidden
 
-      // A row popup of the Agents pane (the quick view, the inbox chat) closes itself on the same
-      // ⌘W chord (`isCmdW`): nothing behind it closes.
-      if (isCmdW(e)) {
-        if (isRowPopupFocused()) return;
-        // SW-UX (app-flow redesign): Settings is a virtual TAB now, so ⌘W closes it
-        // through the normal file-tab path below (branch b) — no special-case.
-        // T.6 AC-4.4: locked Cmd+W decision tree.
-        // (a) terminal tab focused → close that terminal tab
-        // (b) elif file tab open → close active file tab
-        // (c) elif workspace exists in active team's bar → focus the
-        //     team's first root (jumpToRootWorkspace)
-        // (d) else → Tauri-default-close-window
-        // The worktree code editor closes its own tabs on ⌘W (with its unsaved-
-        // changes guard); its handler runs after this capture-phase one.
-        if ((document.activeElement as HTMLElement | null)?.closest?.("[data-worktree-editor]")) {
-          return;
-        }
-        // A maximized surface in front closes first: the tab behind it is not the one in view.
-        if (exitTopmostOverlay()) {
-          e.preventDefault();
-          return;
-        }
-        const state = useViewerStore.getState();
-        const teamKey = getActiveTeamKey();
-
-        // SW-FU-B7: with no team, the management tabs live in the no-team tab
-        // host — ⌘W closes its active tab like any other tab.
-        if (!teamKeyHasTeam(teamKey)) {
-          const ui = useUiStore.getState();
-          if (ui.noTeamActiveTab) {
-            e.preventDefault();
-            ui.closeNoTeamTab(ui.noTeamActiveTab);
-            return;
-          }
-        }
-
-        // A run output laid over the terminals closes itself before anything underneath.
-        if (isRunOutputFocused()) {
-          e.preventDefault();
-          closeAgentResult();
-          return;
-        }
-
-        // With tiles on, a tile with keyboard focus closes its shown tab.
-        if (closeFocusedTab()) {
-          e.preventDefault();
-          return;
-        }
-
-        // (a) Terminal tab focused?
-        if (isTerminalFocused()) {
-          e.preventDefault();
-          // The default close: Hide when running, End when idle.
-          void closeActiveTerminalTab(teamKey);
-          return;
-        }
-
-        // (b) File tab open?
-        // SW-FX-38: gate the close on `activeTab` alone — `repoPath` is never
-        // a precondition (it's best-effort for the post-close reveal). The
-        // "close the active file tab" contract lives in `closeActiveFileTab`,
-        // the single source of truth all close affordances route through.
-        const activeTab = state.activeTab[teamKey];
-        if (activeTab) {
-          e.preventDefault();
-          closeActiveFileTab(activeTab);
-          return;
-        }
-
-        // (c) Workspace exists in active team's bar → focus first root.
-        const teamWorkspaces = state.workspaces[teamKey] ?? [];
-        if (teamWorkspaces.length > 0) {
-          const activeWsId = state.activeWorkspace[teamKey];
-          const firstRootId = firstRootIdForTeam(teamKey, state.workspaces);
-          if (firstRootId !== ROOT_NO_REPOS_SENTINEL && firstRootId !== activeWsId) {
-            e.preventDefault();
-            state.switchWorkspace(teamKey, firstRootId);
-            return;
-          }
-        }
-
-        // (d) Nothing to close — let Tauri close the window.
+      // ⌘W runs `main`'s close cases (`close-for-cmd-w.ts`); with nothing to close, Tauri closes
+      // the window.
+      if (isCmdW(e) && closeForCmdW({ window: "main", cases: mainCmdWCases() }) === "handled") {
+        e.preventDefault();
       }
     };
     document.addEventListener("keydown", handler, { capture: true });

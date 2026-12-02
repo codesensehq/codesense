@@ -59,7 +59,11 @@ import { switchContext } from "@/features/viewer/lib/context-switch";
 import { openFileInTeam } from "@/shared/lib/open-file-in-team";
 import { isMainWindow } from "@/shared/lib/current-window";
 import { dispatchSatelliteMenuAction } from "@/shared/windows/menu-listener";
-import { satelliteClaims, satelliteGate } from "@/shared/windows/satellite-shortcuts";
+import {
+  closeSatelliteForCmdW,
+  satelliteClaims,
+  satelliteGate,
+} from "@/shared/windows/satellite-shortcuts";
 import { openInMain } from "@/shared/windows/move-commands";
 import { useOrgStore } from "@/shared/stores/org-store";
 import {
@@ -1787,7 +1791,10 @@ export function HtmlViewer({
         // A maximized surface in front closes first, as ⌘W does from its chrome.
         if (exitTopmostOverlay(focusElement)) return;
         // A pane or a message is not a tab: ⌘W inside it must not close the centre tab.
-        if (!embedded) closeActiveFileTab(filePath);
+        if (embedded) return;
+        // A satellite closes its item, or itself when empty, as its own ⌘W does.
+        if (isMainWindow()) closeActiveFileTab(filePath);
+        else closeSatelliteForCmdW();
         return;
       }
 

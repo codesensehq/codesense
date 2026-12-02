@@ -59,7 +59,8 @@ function moveFocusedToMain(): void {
   if (key) void moveItemToMain(key);
 }
 
-function closeFocusedItem(): void {
+/** Drops this satellite's item; `main` has none to drop. */
+export function closeFocusedItem(): void {
   const key = isMainWindow() ? null : focusedMoveItem();
   if (key) closeItem(key);
 }

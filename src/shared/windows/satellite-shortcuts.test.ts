@@ -17,6 +17,8 @@ const mocks = vi.hoisted(() => {
     endWorkspace: vi.fn(async () => {}),
     hideWorkspace: vi.fn(),
     focusLandmark: vi.fn(),
+    windowCloseItem: vi.fn(async () => true),
+    windowCloseSelf: vi.fn(async () => {}),
   };
 });
 
@@ -27,6 +29,8 @@ vi.mock("@tauri-apps/api/event", async (importActual) => ({
 vi.mock("@/tauri/commands", async (importActual) => ({
   ...(await importActual<typeof import("@/tauri/commands")>()),
   windowShowMain: mocks.windowShowMain,
+  windowCloseItem: mocks.windowCloseItem,
+  windowCloseSelf: mocks.windowCloseSelf,
 }));
 vi.mock("@/shared/lib/current-window", async (importActual) => ({
   ...(await importActual<typeof import("@/shared/lib/current-window")>()),
@@ -131,6 +135,22 @@ describe("a satellite's keyboard", () => {
     expect(!fireEvent.keyDown(document.body, { key: "F6", code: "F6" })).toBe(true);
     expect(mocks.focusLandmark).toHaveBeenCalledExactlyOnceWith(1);
     expect(mocks.windowShowMain).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+
+  it("closes a tab satellite's item on ⌘W and forwards nothing", () => {
+    expect(press("w", "KeyW")).toBe(true);
+    expect(mocks.windowCloseItem).toHaveBeenCalledExactlyOnceWith(TAB.items[0]);
+    expect(mocks.windowCloseSelf).not.toHaveBeenCalled();
+    expect(mocks.windowShowMain).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
+  });
+
+  it("closes an empty satellite's window on ⌘W and forwards nothing", async () => {
+    slice = EMPTY;
+    expect(press("w", "KeyW")).toBe(true);
+    await vi.waitFor(() => expect(mocks.windowCloseSelf).toHaveBeenCalledOnce());
+    expect(mocks.windowCloseItem).not.toHaveBeenCalled();
     expect(mocks.emitTo).not.toHaveBeenCalled();
   });
 
