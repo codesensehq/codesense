@@ -310,6 +310,19 @@ pub(crate) fn set_app_visible<R: tauri::Runtime>(app: &tauri::AppHandle<R>, visi
     }
 }
 
+/// The one map from tauri's window event to the kind placement reads (its `ScaleFactorChanged`
+/// and `CloseRequested` cannot be built in a test, so placement's rows use the kind).
+fn window_event_kind(event: &tauri::WindowEvent) -> windows::placement::WindowEventKind {
+    use windows::placement::WindowEventKind;
+    match event {
+        tauri::WindowEvent::Moved(_) => WindowEventKind::Moved,
+        tauri::WindowEvent::Resized(_) => WindowEventKind::Resized,
+        tauri::WindowEvent::ScaleFactorChanged { .. } => WindowEventKind::ScaleFactorChanged,
+        tauri::WindowEvent::Focused(focused) => WindowEventKind::Focused(*focused),
+        _ => WindowEventKind::Other,
+    }
+}
+
 /// The window focus handler (`WindowEvent::Focused`). SW-XS-4: a focus change
 /// starts no sync work — the focus-regain reverse sweeps and the adaptive reverse
 /// cadence they fed are gone (X1: no unattended writers). Kept as the named
@@ -472,14 +485,19 @@ pub fn run() {
 
     // SW-XS-4: focus changes start no sync work (see `on_window_focus_changed`).
     let builder = builder.on_window_event(|window, event| {
-        if matches!(
-            event,
-            tauri::WindowEvent::Moved(_)
-                | tauri::WindowEvent::Resized(_)
-                | tauri::WindowEvent::ScaleFactorChanged { .. }
-        ) {
-            // The person's move or size is saved; a move made by code applies while hidden.
-            windows::placement::window_geometry_event(window);
+        let kind = window_event_kind(event);
+        let class = match kind {
+            // The person's move or size is saved; a move made by code is not.
+            windows::placement::WindowEventKind::Moved
+            | windows::placement::WindowEventKind::Resized
+            | windows::placement::WindowEventKind::ScaleFactorChanged => {
+                Some(windows::placement::window_geometry_event(window))
+            }
+            _ => None,
+        };
+        // A monitor may have come or gone: the step runs with the registry lock released.
+        if windows::placement::monitor_check_trigger(kind, class) {
+            log::debug!(target: "windows", "monitor check after {kind:?} on {}", window.label());
         }
         if matches!(event, tauri::WindowEvent::Destroyed) {
             let label = window.label();

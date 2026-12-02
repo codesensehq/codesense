@@ -4555,12 +4555,17 @@ mod geometry {
 
     #[test]
     fn skipped_events_record_nothing() {
-        use crate::windows::placement::{classify, Classified};
+        use crate::windows::placement::{classify, Classified, SkipReason};
         // A `Moved` while minimized, a `Resized` in full screen, any event of a hidden window.
-        for (visible, minimized, fullscreen) in
-            [(true, true, false), (true, false, true), (false, false, false)]
-        {
-            assert_eq!(classify(visible, minimized, fullscreen, false), Classified::Skip);
+        for (visible, minimized, fullscreen, reason) in [
+            (true, true, false, SkipReason::Minimized),
+            (true, false, true, SkipReason::FullScreen),
+            (false, false, false, SkipReason::Hidden),
+        ] {
+            assert_eq!(
+                classify(visible, minimized, fullscreen, false),
+                Classified::Skip(reason)
+            );
         }
         let sink = Fake::new("A");
         let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);
