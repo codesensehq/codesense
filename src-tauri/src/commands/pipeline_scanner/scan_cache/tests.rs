@@ -20,8 +20,9 @@ use super::{
     scan_cache_for, stamp_of, EntryParse, MainParse, ScanParse, ScanParseCache,
     SharedScanParseCache,
 };
-use crate::content_engine::mtime_cache::{lock_recover, shared, FileStamp};
+use crate::content_engine::mtime_cache::{clock, lock_recover, shared, FileStamp, RACY_WINDOW};
 use crate::install::frontmatter_cache::{FrontmatterCache, SharedFrontmatterCache};
+use crate::perf_support::shaped_tree::settle;
 
 mod persisted;
 mod stream;
@@ -53,6 +54,7 @@ fn nodes(tree: &DerivedPipelineTree) -> Vec<&DerivedPipelineTree> {
 fn write(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, body).unwrap();
+    settle(path).unwrap();
 }
 
 fn set_mtime(path: &Path, time: SystemTime) {
@@ -68,6 +70,7 @@ fn append(path: &Path, text: &str) {
     let mut body = fs::read_to_string(path).unwrap();
     body.push_str(text);
     fs::write(path, body).unwrap();
+    settle(path).unwrap();
 }
 
 fn stamp(path: &Path) -> FileStamp {
@@ -295,7 +298,6 @@ fn an_edited_indexed_story_takes_the_stale_path_then_is_a_hit() {
         story,
         &format!("{STORY}story_id: A-1\n---\n# A-1, edited\n"),
     );
-    set_mtime(story, SystemTime::now() + Duration::from_secs(5));
     let (_, (_, inline, stale)) = scan(Some(&fc), &cache, &m.own);
     assert_eq!((inline, stale), (1, 1));
 
@@ -462,7 +464,6 @@ fn a_story_whose_index_entry_has_another_id_heals_from_a_cached_parse() {
     // The index read the file before its story_id landed.
     FrontmatterCache::refresh_under_lock(&fc, &story, "general");
     write(&story, &format!("{STORY}story_id: H-2\n---\n# H-2\n"));
-    set_mtime(&story, SystemTime::now() + Duration::from_secs(5));
     let cache = fresh_cache();
     scan(None, &cache, &content);
 
@@ -536,6 +537,57 @@ fn a_file_that_changes_during_its_read_is_used_but_not_stored() {
     assert!(is_cached(&cache, &still, stamp(&still)));
     let (_, (hits, inline, _)) = scan(None, &cache, content);
     assert_eq!((hits, inline), (1, 1));
+}
+
+// ----- The racy-clean guard: a read too close to its mtime isn't stored ---
+
+const RACY: &str = "---\ntype: story\nstatus: backlog\n---\n# Racy\n";
+
+#[test]
+fn a_same_tick_rewrite_is_seen_by_the_next_scan() {
+    let tmp = tempfile::tempdir().unwrap();
+    let content = tmp.path();
+    let story = content.join("racy.md");
+    write(&story, RACY);
+    let before = stamp(&story);
+    let mtime = fs::metadata(&story).unwrap().modified().unwrap();
+    let _clock = clock::set_now(mtime);
+    let cache = fresh_cache();
+
+    let (tree, (hits, inline, _)) = scan(None, &cache, content);
+    assert_eq!((hits, inline), (0, 1));
+    assert!(json(&tree).contains("\"status\":\"backlog\""));
+    assert_eq!(cached_files(&cache), 0, "served, not stored");
+
+    // A same-length rewrite in the same tick keeps the stamp.
+    fs::write(&story, RACY.replace("backlog", "blocked")).unwrap();
+    set_mtime(&story, mtime);
+    assert_eq!(stamp(&story), before);
+    let (tree, (hits, inline, _)) = scan(None, &cache, content);
+    assert_eq!((hits, inline), (0, 1), "the next scan reads it again");
+    assert!(json(&tree).contains("\"status\":\"blocked\""));
+    assert_eq!(
+        json(&tree),
+        json(&scan_full(None, None, content, "", &default_summary_headings()).unwrap())
+    );
+    assert_eq!(cached_files(&cache), 0);
+}
+
+#[test]
+fn an_old_file_is_stored_and_served_warm() {
+    let tmp = tempfile::tempdir().unwrap();
+    let content = tmp.path();
+    let story = content.join("old.md");
+    write(&story, RACY);
+    let mtime = fs::metadata(&story).unwrap().modified().unwrap();
+    let _clock = clock::set_now(mtime + RACY_WINDOW + Duration::from_nanos(1));
+    let cache = fresh_cache();
+
+    let (_, (_, inline, _)) = scan(None, &cache, content);
+    assert_eq!(inline, 1);
+    assert!(is_cached(&cache, &story, stamp(&story)));
+    let (_, (hits, inline, _)) = scan(None, &cache, content);
+    assert_eq!((hits, inline), (1, 0), "the second scan reads nothing");
 }
 
 // ----- The walk, resolve and build passes: one tree in every mode ----------

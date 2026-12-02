@@ -16,7 +16,9 @@
 //!   scan the deadline cuts short keeps it and the next scan reads only what
 //!   is left.
 //! - **Stat, read, re-stat.** A parse whose stamp moved during the read serves
-//!   its scan but is not stored.
+//!   its scan but is not stored, and so does one whose mtime is within the
+//!   racy-clean window of now ([`may_store`]): a same-length rewrite in the
+//!   same tick would keep its stamp.
 //! - **Read failures are never stored.** An unchanged stamp is trusted, as the
 //!   frontmatter cache trusts it: a doc made unreadable without a write keeps
 //!   showing its cached row until its mtime or size changes.
@@ -42,7 +44,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::commands::pipeline_format::FrontmatterFields;
 use crate::content_engine::mtime_cache::{
-    lock_recover, shared, FileStamp, MtimeKeyedCache, SharedMtimeCache,
+    lock_recover, may_store, shared, FileStamp, MtimeKeyedCache, SharedMtimeCache,
 };
 
 pub(super) mod persist;
@@ -190,8 +192,9 @@ impl ScanSession {
     }
 
     /// Store a parse read after the walk stamped the file `before`, if the
-    /// re-stat `after` the read still matches. A file that changed while it
-    /// was read is parsed again next scan.
+    /// re-stat `after` the read still matches and the racy-clean guard
+    /// ([`may_store`]) trusts the stamp. A file that changed while it was
+    /// read, or too recently, is parsed again next scan.
     pub(super) fn store_parse(
         &self,
         path: &Path,
@@ -200,7 +203,7 @@ impl ScanSession {
         parse: ScanParse,
     ) {
         if let (Some(before), Some(after)) = (before, after) {
-            if before == after {
+            if before == after && may_store(after) {
                 lock_recover(&self.cache).insert(path.to_path_buf(), before, parse);
             }
         }
