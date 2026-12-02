@@ -44,17 +44,59 @@ export type Self = string | ReadonlySet<string>;
 export const isSelf = (self: Self, key: string | null | undefined): boolean =>
   !!key && (typeof self === "string" ? key === self : self.has(key));
 
-/** A message's identity: ids are unique only within one team's inbox. */
-export const msgKey = (m: ConversationMessage): string => `${m.team.org}/${m.team.team}#${m.id}`;
+/** A message's identity: ids are unique only within one team's inbox. A message the person sent
+ *  keeps the id it was sent under, so its pending row and the stored message are one row. */
+export const msgKey = (m: ConversationMessage): string =>
+  m.clientId ? `c:${m.clientId}` : `${m.team.org}/${m.team.team}#${m.id}`;
+
+const normalized = new WeakMap<ConversationMessage, ConversationMessage>();
 
 /**
  * A withdrawn role message comes back addressed to the bare role name; put it back on its
- * queue so it renders as the role message it was (with a "withdrawn" claim state).
+ * queue so it renders as the role message it was (with a "withdrawn" claim state). One message
+ * normalizes to one object, so a row that did not change keeps its props.
  */
 export function normalizeMessage(m: ConversationMessage): ConversationMessage {
-  if (!m.toRole && m.to && m.delivery?.state === "withdrawn")
-    return { ...m, toRole: m.to, to: null, toName: null };
-  return m;
+  if (m.toRole || !m.to || m.delivery?.state !== "withdrawn") return m;
+  let out = normalized.get(m);
+  if (!out) {
+    out = { ...m, toRole: m.to, to: null, toName: null };
+    normalized.set(m, out);
+  }
+  return out;
+}
+
+const messageJson = new WeakMap<ConversationMessage, string>();
+const jsonOf = (m: ConversationMessage) => {
+  let json = messageJson.get(m);
+  if (json === undefined) {
+    json = JSON.stringify(m);
+    messageJson.set(m, json);
+  }
+  return json;
+};
+
+/**
+ * `next`, with each message that reads the same as `prev`'s message of the same identity kept as
+ * that object. A read gives every message a fresh object; without this every row would render
+ * again on every read, though only the new one changed.
+ */
+export function reuseMessages<T extends { messages: ConversationMessage[] }>(
+  prev: T | null,
+  next: T,
+): T {
+  if (!prev || !Array.isArray(next.messages)) return next;
+  const before = new Map(prev.messages.map((m) => [msgKey(m), m]));
+  let changed = false;
+  const messages = next.messages.map((m) => {
+    const old = before.get(msgKey(m));
+    if (old && old !== m && jsonOf(old) === jsonOf(m)) {
+      changed = true;
+      return old;
+    }
+    return m;
+  });
+  return changed ? { ...next, messages } : next;
 }
 
 /** The recipient key of a message: its role queue, else its session (or the human). */
