@@ -3032,7 +3032,8 @@ mod bring {
 /// second viewer's attach reads. The host is a real one, with a real PTY child, behind a recorder
 /// of the calls that end a session or drop it from the layout; the control row ends one through
 /// the recorder, so the rows can fail.
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod terminal_survives {
     use std::sync::{Arc, Mutex};
 
