@@ -15,6 +15,8 @@
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 /// How long the scan command called without a channel has.
 pub(super) const COMMAND_DEADLINE: Duration = Duration::from_secs(10);
 /// When a streaming scan stops and returns what it has.
@@ -22,6 +24,21 @@ pub(super) const SCAN_HARD_LIMIT: Duration = Duration::from_secs(120);
 /// How long a streaming scan's index refresh has, from when it starts: the
 /// stop may already have passed, and the gaps it found still heal.
 pub(super) const REINDEX_WINDOW: Duration = Duration::from_secs(10);
+
+/// How far a streaming scan got, on the root of each tree it sends.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanProgress {
+    /// Files listed so far.
+    pub files_seen: usize,
+    /// Listed files not read yet.
+    pub files_pending: usize,
+    /// Dirs found but not listed yet.
+    pub dirs_pending: usize,
+    /// Whether the scan stopped at [`SCAN_HARD_LIMIT`]: the tree is final,
+    /// and what is pending stays so.
+    pub stopped: bool,
+}
 
 /// Where a streaming scan sends each partial tree, as JSON. An `Err` means
 /// the receiver is gone.
@@ -92,3 +109,6 @@ impl ScanBudget {
 pub(super) fn reindex_until(deadline: Option<Instant>, now: Instant) -> Instant {
     deadline.unwrap_or(now + REINDEX_WINDOW)
 }
+
+#[cfg(test)]
+mod tests;

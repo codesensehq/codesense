@@ -49,6 +49,8 @@ fn build_dir(
             order: None,
             order_error: Some(error.clone()),
             main_doc: None,
+            pending: false,
+            progress: None,
         };
     }
 
@@ -108,6 +110,7 @@ fn build_dir(
                 subject_id: None,
                 source_team: None,
                 overrides_team: None,
+                pending: false,
             }),
             // The main doc, the other candidates, and stories never resolved.
             _ => {}
@@ -155,6 +158,8 @@ fn build_dir(
         order,
         order_error,
         main_doc,
+        pending: false,
+        progress: None,
     }
 }
 
@@ -178,5 +183,6 @@ fn main_doc_from(path: &Path, parse: &MainParse, meta_cfg: &MetadataValidityConf
         supporting_docs: fm.supporting_docs.clone(),
         purpose_text: parse.purpose_text.clone(),
         subject_id: sanitize_optional_string(fm.subject_id.clone()),
+        pending: false,
     }
 }

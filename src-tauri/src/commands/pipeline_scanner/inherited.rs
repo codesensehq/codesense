@@ -118,6 +118,8 @@ fn empty_tree(root: &Path, dir: &str) -> DerivedPipelineTree {
         order: None,
         order_error: None,
         main_doc: None,
+        pending: false,
+        progress: None,
     }
 }
 struct Carried<'a> {
@@ -217,6 +219,8 @@ fn adopt_folder(
         order: None,
         order_error: None,
         main_doc: None,
+        pending: false,
+        progress: None,
     })
 }
 
@@ -237,6 +241,7 @@ fn inherited_docs(folder: &DerivedPipelineTree, team: &str, carried: &Carried) -
         subject_id: None,
         source_team: Some(team.to_string()),
         overrides_team: None,
+        pending: false,
     });
     let main = folder.main_doc.iter().filter_map(|m| {
         Some(DocRef {
@@ -247,6 +252,7 @@ fn inherited_docs(folder: &DerivedPipelineTree, team: &str, carried: &Carried) -
             subject_id: None,
             source_team: Some(team.to_string()),
             overrides_team: None,
+            pending: m.pending,
         })
     });
     docs.chain(stories)

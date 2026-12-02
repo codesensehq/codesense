@@ -39,6 +39,7 @@ mod walk;
 mod walk_oracle;
 
 use partial::ScanBudget;
+pub use partial::ScanProgress;
 use scan_cache::{EntryParse, MainParse, ScanParse};
 
 // ----- Normalization ---------------------------------------------------------
@@ -218,6 +219,10 @@ pub struct MainDoc {
     /// subject; its directory is still an `epic`-kind subject independently.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subject_id: Option<String>,
+    /// Listed but not read yet: a tree sent while a streaming scan runs, or
+    /// the final tree of one that stopped. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 /// PTS-2 follow-up: companion to `StoryRef` for markdown/HTML files that
@@ -263,6 +268,10 @@ pub struct DocRef {
     /// it brings that parent's version back into view.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overrides_team: Option<String>,
+    /// Listed but not read yet: a tree sent while a streaming scan runs, or
+    /// the final tree of one that stopped. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -282,6 +291,12 @@ pub struct DerivedPipelineTree {
     pub order: Option<EpicPipelineSpec>,
     pub order_error: Option<String>,
     pub main_doc: Option<MainDoc>,
+    /// Found but not listed yet, so empty. Off the wire when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+    /// On the root of a streaming scan's trees only: how far it got.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<ScanProgress>,
 }
 
 // Natural sort comparator lives in `codesense_fs_core::natural_sort` so the file
@@ -854,6 +869,7 @@ fn route_file_entry(
             subject_id: fields.subject_id.clone(),
             source_team: None,
             overrides_team: None,
+            pending: false,
         });
     }
 }
@@ -1725,6 +1741,8 @@ fn scan_pipeline_tree_with_deadline_for(
                 order: None,
                 order_error: None,
                 main_doc: None,
+                pending: false,
+                progress: None,
             },
             Vec::new(),
         ));
@@ -2121,6 +2139,7 @@ fn scan_and_heal_index(
                     subject_id: None,
                     source_team: None,
                     overrides_team: None,
+                    pending: false,
                 });
             }
             let stamp = fs::metadata(path)
@@ -2150,6 +2169,7 @@ fn scan_and_heal_index(
                 subject_id: fields.subject_id.clone(),
                 source_team: None,
                 overrides_team: None,
+                pending: false,
             })
         })
     };

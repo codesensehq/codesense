@@ -35,6 +35,7 @@ fn oracle_build_main_doc(
         supporting_docs: fm.supporting_docs.clone(),
         purpose_text: parse.purpose_text.clone(),
         subject_id: sanitize_optional_string(fm.subject_id.clone()),
+        pending: false,
     }
 }
 
@@ -148,6 +149,8 @@ pub(super) fn oracle_walk_dir(
                 order: None,
                 order_error: Some(format!("Failed to read directory: {}", e)),
                 main_doc: None,
+                pending: false,
+                progress: None,
             };
         }
     };
@@ -437,6 +440,7 @@ pub(super) fn oracle_walk_dir(
             subject_id: None,
             source_team: None,
             overrides_team: None,
+            pending: false,
         });
     }
 
@@ -493,5 +497,7 @@ pub(super) fn oracle_walk_dir(
         order,
         order_error,
         main_doc: main_doc_result,
+        pending: false,
+        progress: None,
     }
 }
