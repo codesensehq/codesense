@@ -499,19 +499,25 @@
   right: auto;
   pointer-events: auto;
 }
+.wc-emoji-anchor .cs-emoji.ep {
+  /* No taller than the chat above the composer (the GIF hook measures it). */
+  max-height: min(calc(100vh - 120px), calc(var(--cs-gif-room, 100vh) - 4px));
+}
 .wc .wc-emoji-btn {
   margin-left: 0;
 }
 /* The sheet: a chat too short or narrow for the popover (the composer measures it and sets
-   data-gif-sheet) shows the picker over the whole chat, so no host clips it. */
+   data-gif-sheet) shows the picker, GIF or emoji, over the whole chat, so no host clips it. */
 .wc[data-gif-sheet] {
   position: relative;
 }
 .wc[data-gif-sheet] .wc-compose,
-.wc[data-gif-sheet] .wc-gif-anchor {
+.wc[data-gif-sheet] .wc-gif-anchor,
+.wc[data-gif-sheet] .wc-emoji-anchor {
   position: static;
 }
-.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp {
+.wc[data-gif-sheet] .wc-gif-anchor .cs-gif.gp,
+.wc[data-gif-sheet] .wc-emoji-anchor .cs-emoji.ep {
   inset: 0;
   width: auto;
   height: auto;

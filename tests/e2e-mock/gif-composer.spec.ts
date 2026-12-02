@@ -198,6 +198,29 @@ async function menuFits(page: Page) {
   ).toBe(true);
 }
 
+/** The emoji picker, opened from `button`, lies inside `room`, clear of Send, with nothing over
+ *  its search box or its first emoji. */
+async function emojiFits(page: Page, button: Locator, room: Locator, send: Locator) {
+  await button.click();
+  const ep = page.locator(".cs-emoji.ep");
+  await expect(ep).toBeVisible();
+  await expect(ep.locator("[data-i]").first()).toBeVisible();
+  const e = await box(ep);
+  within(e, await box(room));
+  expect(apart(e, await box(send))).toBe(true);
+  await expect(send).toBeVisible();
+  expect(
+    await ep.evaluate((el) =>
+      [el.querySelector("input"), el.querySelector("[data-i]")].every((c) => {
+        if (!c) return false;
+        const r = c.getBoundingClientRect();
+        return c.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      }),
+    ),
+  ).toBe(true);
+  return e;
+}
+
 /** Two boxes share no area. */
 const apart = (a: Awaited<ReturnType<typeof box>>, b: typeof a) =>
   a.x + a.width <= b.x + 0.5 ||
@@ -319,10 +342,30 @@ for (const theme of ["light", "dark"] as const) {
       await shot(page, `dm-250x250-staged-menu-${theme}`);
     });
 
+    for (const [w, h] of [INBOX, [250, 250]] as const) {
+      test(`${w} × ${h}: the emoji picker fits above the composer, clear of Send (${theme})`, async ({
+        page,
+      }) => {
+        await openDm(page, { theme, w, h });
+        const emoji = page.getByRole("button", { name: "Add emoji" });
+        // GIF, then emoji, then Send.
+        expect((await box(dmGif(page))).x).toBeLessThan((await box(emoji)).x);
+        expect((await box(emoji)).x).toBeLessThan((await box(dmSend(page))).x);
+        const e = await emojiFits(page, emoji, page.locator(".ibx-ov"), dmSend(page));
+        expect(e.y + e.height).toBeLessThanOrEqual((await box(dmComposer(page))).y + 0.5);
+        expect(await contrast(page.locator(".cs-emoji.ep input"))).toBeGreaterThanOrEqual(4.5);
+        await shot(page, `dm-${w}x${h}-emoji-${theme}`);
+        await page.keyboard.press("Escape");
+        await expect(page.locator(".cs-emoji.ep")).toBeHidden();
+        await expect(page.getByLabel("Message")).toBeFocused();
+      });
+    }
+
     test(`the GIF button and the hints reach 4.5:1 (${theme})`, async ({ page }) => {
       await openDm(page, { theme });
       for (const l of [
         dmGif(page),
+        page.getByRole("button", { name: "Add emoji" }),
         page.locator(".ibx-comp-keys"),
         page.locator(".ibx-comp-keys kbd").first(),
         page.getByTestId("ibx-route-hint"),
@@ -633,6 +676,28 @@ for (const theme of ["light", "dark"] as const) {
     });
 
     for (const host of ["inbox", "tile"] as const) {
+      test(`${host} 250 × 250: the emoji picker is a sheet over the whole chat, as the GIF picker is (${theme})`, async ({
+        page,
+      }) => {
+        await open(page, { host, w: 250, h: 250, theme });
+        const emoji = page.getByRole("button", { name: "Add emoji" });
+        expect(await contrast(emoji)).toBeGreaterThanOrEqual(4.5);
+        await emoji.click();
+        const ep = page.locator(".cs-emoji.ep");
+        await expect(ep.locator("[data-i]").first()).toBeVisible();
+        const sheet = await box(ep);
+        const wc = await box(chat(page));
+        for (const k of ["x", "y", "width", "height"] as const)
+          expect(sheet[k], k).toBeCloseTo(wc[k], 0);
+        await expect(ep.locator("input")).toBeFocused();
+        await shot(page, `${host}-250x250-emoji-${theme}`);
+        await page.keyboard.press("Escape");
+        await expect(ep).toBeHidden();
+        await expect(page.getByLabel("Compose message")).toBeFocused();
+        for (const l of [emoji, page.getByTestId("workspace-chat-send")])
+          await expect(l).toBeVisible();
+      });
+
       test(`${host} 250 × 250 with an error: no overflow, and the GIF button, error and Send all show (${theme})`, async ({
         page,
       }) => {

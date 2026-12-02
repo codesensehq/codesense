@@ -3257,3 +3257,21 @@ button.ibx-media-open {
   max-height: none;
   border-radius: 0;
 }
+/* The emoji picker, as the GIF's: no taller than the thread, and a sheet over it when short. */
+.ibx-comp .ibx-emoji-anchor .cs-emoji.ep {
+  max-height: min(calc(100vh - 120px), calc(var(--cs-gif-room, 100vh) - 4px));
+}
+[data-gif-sheet] > .ibx-comp .ibx-emoji-anchor {
+  top: -1px;
+  left: 0;
+  right: 0;
+}
+[data-gif-sheet] > .ibx-comp .ibx-emoji-anchor .cs-emoji.ep {
+  left: 0;
+  right: 0;
+  bottom: 100%;
+  width: auto;
+  height: var(--cs-gif-room);
+  max-height: none;
+  border-radius: 0;
+}
