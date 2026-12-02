@@ -64,7 +64,7 @@ vi.mock("./workspace-tray", () => ({
 }));
 
 import { SharedWorkspaceTray } from "./shared-workspace-tray";
-import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./open-work-strip.test-util";
+import { TEAM, resetStrip, seedStrip, storyWs, strip } from "./test-utils/open-work-strip";
 
 beforeEach(resetStrip);
 
