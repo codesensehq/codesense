@@ -289,7 +289,10 @@ describe("a main chord sent from a frame in a satellite", () => {
     await mountFrame();
     frameHalf(CMD_BACKSLASH);
     await waitFor(() => expect(satellite.emitTo).toHaveBeenCalledTimes(1));
-    expect(satellite.emitTo).toHaveBeenCalledWith("main", "menu:action", TOGGLE);
+    expect(satellite.emitTo).toHaveBeenCalledWith("main", "menu:action", {
+      id: TOGGLE,
+      source: "frame",
+    });
     expect(satellite.windowShowMain).toHaveBeenCalledTimes(1);
     expect(cliShown()).toBe(false);
   });

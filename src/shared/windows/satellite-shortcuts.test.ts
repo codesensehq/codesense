@@ -8,8 +8,8 @@ const mocks = vi.hoisted(() => {
   const order: string[] = [];
   return {
     order,
-    emitTo: vi.fn(async (_target: string, _event: string, id: string) => {
-      order.push(`emitTo ${id}`);
+    emitTo: vi.fn(async (_target: string, _event: string, payload: { id: string }) => {
+      order.push(`emitTo ${payload.id}`);
     }),
     windowShowMain: vi.fn(async () => {
       order.push("window_show_main");
@@ -125,7 +125,10 @@ describe("a satellite's keyboard", () => {
     async (_n, key, code, id) => {
       press(key, code, { shiftKey: true });
       await settle();
-      expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith("main", "menu:action", id);
+      expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith("main", "menu:action", {
+        id,
+        source: "menu",
+      });
       expect(mocks.endWorkspace).not.toHaveBeenCalled();
       expect(mocks.hideWorkspace).not.toHaveBeenCalled();
     },

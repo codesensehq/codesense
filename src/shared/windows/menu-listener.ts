@@ -36,13 +36,14 @@ import { sliceSource, type SliceView } from "./slice";
 export const MENU_ACTION_EVENT = "menu:action";
 
 /** Whether a satellite ran `action` itself (`done`) or hands it to `main` (`forward`): a
- *  `focused` action's runner decides, and a `main` action, or a `focused` one with no runner,
- *  forwards. */
+ *  `focused` action's runner decides, unless the action says it is not available here, and
+ *  then nothing runs; a `main` action, or a `focused` one with no runner, forwards. */
 export function satelliteVerdict(
   action: ShortcutAction,
   ctx: SatelliteRunContext,
 ): "done" | "forward" {
   if (action.windowScope !== "focused" || !action.satellite) return "forward";
+  if (action.available && !action.available()) return "done";
   return action.satellite(ctx);
 }
 
@@ -59,12 +60,23 @@ export function satelliteKind(slice: SliceView | null): string {
  *  the satellite's own keydown matched (which the menu never also sees). */
 export type SatelliteDispatchSource = "menu" | "frame" | "key";
 
+/** What a satellite sends `main` on `menu:action`, beside the native menu's bare id: the id and
+ *  the path it came by. A frame's copy keeps `frame`, so once `main` has focus it pairs with
+ *  the native menu copy of the same keystroke, which the menu now sends `main`. */
+interface ForwardedMenuAction {
+  id: string;
+  source: "menu" | "frame";
+}
+
 /** Shows `main`, then hands it the action; a failed show still forwards. */
-async function showMainAndForward(id: string): Promise<void> {
+async function showMainAndForward(id: string, source: SatelliteDispatchSource): Promise<void> {
   await windowShowMain().catch((err: unknown) => {
     logger.warn("menu", `showing main for ${id} failed — ${String(err)}`);
   });
-  await emitTo(MAIN_WINDOW_LABEL, MENU_ACTION_EVENT, id).catch((err: unknown) => {
+  // A satellite's own key was prevented, so no menu copy follows it: it forwards as a menu
+  // arrival, which pairs with nothing.
+  const payload: ForwardedMenuAction = { id, source: source === "frame" ? "frame" : "menu" };
+  await emitTo(MAIN_WINDOW_LABEL, MENU_ACTION_EVENT, payload).catch((err: unknown) => {
     logger.warn("menu", `forwarding ${id} to main failed — ${String(err)}`);
   });
 }
@@ -79,12 +91,18 @@ export function dispatchSatelliteMenuAction(
   const action = id.startsWith("panel:") ? undefined : findShortcutAction(id);
   const ctx = { label: currentWindowLabel(), kind: satelliteKind(sliceSource().current()) };
   if (action && satelliteVerdict(action, ctx) === "done") return Promise.resolve();
-  return showMainAndForward(id);
+  return showMainAndForward(id, source);
 }
 
-function onMenuAction(id: string): void {
-  if (isMainWindow()) dispatchMenuAction(id);
-  else void dispatchSatelliteMenuAction(id);
+function onMenuAction(payload: string | ForwardedMenuAction): void {
+  if (typeof payload !== "string") {
+    // Only `main` is forwarded to; it runs the copy by the path it came, so a frame's copy and
+    // the menu's pair up and act once, in either order.
+    if (isMainWindow()) dispatchMenuAction(payload.id, payload.source);
+    return;
+  }
+  if (isMainWindow()) dispatchMenuAction(payload);
+  else void dispatchSatelliteMenuAction(payload);
 }
 
 /** Listens for `menu:action` on this window's webview handle while mounted. */
@@ -96,7 +114,9 @@ export function useMenuActionListener(): void {
     let unlisten: (() => void) | null = null;
     Promise.resolve()
       .then(() =>
-        currentWebviewWindow().listen<string>(MENU_ACTION_EVENT, (e) => onMenuAction(e.payload)),
+        currentWebviewWindow().listen<string | ForwardedMenuAction>(MENU_ACTION_EVENT, (e) =>
+          onMenuAction(e.payload),
+        ),
       )
       .then((fn) => {
         if (cancelled) safeUnlisten(fn);

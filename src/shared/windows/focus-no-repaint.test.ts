@@ -188,11 +188,10 @@ describe("bringing a window forward repaints nothing", () => {
     recorded.stop();
 
     expect(mockWindowShowMain).toHaveBeenCalledTimes(1);
-    expect(mockEmitTo).toHaveBeenCalledExactlyOnceWith(
-      "main",
-      "menu:action",
-      "nav.open-command-palette",
-    );
+    expect(mockEmitTo).toHaveBeenCalledExactlyOnceWith("main", "menu:action", {
+      id: "nav.open-command-palette",
+      source: "menu",
+    });
     expect(satellite.renders.count).toBe(satelliteBefore);
     expect(recorded.writes).toEqual([]);
     expect(mockWindowList).not.toHaveBeenCalled();
@@ -205,7 +204,8 @@ describe("bringing a window forward repaints nothing", () => {
     const hostBefore = host.renders.count;
     const paletteBefore = palette.renders.count;
     recorded = recordWrites();
-    act(() => dispatchMenuAction(mockEmitTo.mock.calls[0]![2] as string));
+    const forwarded = mockEmitTo.mock.calls[0]![2] as { id: string; source: "menu" | "frame" };
+    act(() => dispatchMenuAction(forwarded.id, forwarded.source));
     recorded.stop();
 
     expect(host.renders.count).toBe(hostBefore);

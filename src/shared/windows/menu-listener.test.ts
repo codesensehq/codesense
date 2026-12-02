@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   label: "main",
-  handlers: [] as ((event: { payload: string }) => void)[],
+  handlers: [] as ((event: { payload: string | { id: string; source: string } }) => void)[],
   unlistened: 0,
 }));
 
@@ -16,8 +16,8 @@ const mocks = vi.hoisted(() => {
   return {
     order,
     handleListen: vi.fn(),
-    emitTo: vi.fn(async (_target: string, _event: string, id: string) => {
-      order.push(`emitTo ${id}`);
+    emitTo: vi.fn(async (_target: string, _event: string, payload: { id: string }) => {
+      order.push(`emitTo ${payload.id}`);
     }),
     windowShowMain: vi.fn(async () => {
       order.push("window_show_main");
@@ -48,7 +48,10 @@ vi.mock("@/shared/lib/current-window", () => ({
   currentWindowLabel: () => state.label,
   isMainWindow: () => state.label === "main",
   currentWebviewWindow: () => ({
-    listen: async (event: string, handler: (event: { payload: string }) => void) => {
+    listen: async (
+      event: string,
+      handler: (event: { payload: string | { id: string; source: string } }) => void,
+    ) => {
       mocks.handleListen(event);
       state.handlers.push(handler);
       return () => {
@@ -70,6 +73,16 @@ vi.mock("@/shared/lib/shortcuts/registry", async (importActual) => {
     "test.focused": { windowScope: "focused", satellite: mocks.runDone },
     "test.focused-forward": { windowScope: "focused", satellite: mocks.runForward },
     "test.focused-bare": { windowScope: "focused" },
+    "test.focused-unavailable-menu": {
+      windowScope: "focused",
+      satellite: mocks.runDone,
+      available: () => false,
+    },
+    "test.focused-unavailable-frame": {
+      windowScope: "focused",
+      satellite: mocks.runDone,
+      available: () => false,
+    },
     "viewer.toggle-terminal": { windowScope: "main" },
     "test.main": { windowScope: "main" },
   };
@@ -101,9 +114,12 @@ const tabSlice: SliceView = {
   items: [{ kind: TAB_ITEM_KIND, team: "acme", id: "/notes/plan.md" }],
 };
 
-function click(id: string) {
-  for (const handler of state.handlers) handler({ payload: id });
+function click(payload: string | { id: string; source: string }) {
+  for (const handler of state.handlers) handler({ payload });
 }
+
+/** What a satellite sends `main` for `id`. */
+const fwd = (id: string, source: "menu" | "frame" = "menu") => ({ id, source });
 
 beforeEach(() => {
   state.label = "main";
@@ -155,23 +171,44 @@ describe("useMenuActionListener", () => {
     await vi.waitFor(() => expect(state.handlers).toHaveLength(1));
     act(() => click("viewer.toggle-terminal"));
     await vi.waitFor(() => expect(mocks.emitTo).toHaveBeenCalledTimes(1));
-    expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", "viewer.toggle-terminal");
+    expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", fwd("viewer.toggle-terminal"));
     expect(mocks.dispatchMenuAction).not.toHaveBeenCalled();
   });
 
   it("a forwarded action delivered to main runs once and is not forwarded again", async () => {
     state.label = "pane-1";
     await dispatchSatelliteMenuAction("viewer.toggle-terminal");
-    const [[target, event, id]] = mocks.emitTo.mock.calls as unknown as [[string, string, string]];
+    const [[target, event, payload]] = mocks.emitTo.mock.calls as unknown as [
+      [string, string, { id: string; source: string }],
+    ];
     expect([target, event]).toEqual(["main", "menu:action"]);
 
     state.label = "main";
     renderHook(() => useMenuActionListener());
     await vi.waitFor(() => expect(state.handlers).toHaveLength(1));
-    act(() => click(id));
+    act(() => click(payload));
     expect(mocks.dispatchMenuAction).toHaveBeenCalledTimes(1);
-    expect(mocks.dispatchMenuAction).toHaveBeenCalledWith("viewer.toggle-terminal");
+    expect(mocks.dispatchMenuAction).toHaveBeenCalledWith("viewer.toggle-terminal", "menu");
     expect(mocks.emitTo).toHaveBeenCalledTimes(1);
+  });
+
+  it("in main, runs a frame's forwarded copy as a frame arrival, so it pairs with the menu's", async () => {
+    renderHook(() => useMenuActionListener());
+    await vi.waitFor(() => expect(state.handlers).toHaveLength(1));
+    act(() => click(fwd("viewer.toggle-terminal", "frame")));
+    expect(mocks.dispatchMenuAction).toHaveBeenCalledExactlyOnceWith(
+      "viewer.toggle-terminal",
+      "frame",
+    );
+  });
+
+  it("in a satellite, ignores a forwarded copy, which only main is sent", async () => {
+    state.label = "pane-1";
+    renderHook(() => useMenuActionListener());
+    await vi.waitFor(() => expect(state.handlers).toHaveLength(1));
+    act(() => click(fwd("viewer.toggle-terminal", "frame")));
+    expect(mocks.dispatchMenuAction).not.toHaveBeenCalled();
+    expect(mocks.emitTo).not.toHaveBeenCalled();
   });
 });
 
@@ -188,8 +225,27 @@ describe("dispatchSatelliteMenuAction", () => {
   it("still forwards when showing main fails", async () => {
     mocks.windowShowMain.mockRejectedValueOnce(new Error("gone"));
     await dispatchSatelliteMenuAction("test.main");
-    expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith("main", "menu:action", "test.main");
+    expect(mocks.emitTo).toHaveBeenCalledExactlyOnceWith("main", "menu:action", fwd("test.main"));
   });
+
+  it("forwards a frame's copy as a frame arrival and a satellite key as a menu one", async () => {
+    await dispatchSatelliteMenuAction("test.focused-bare", "frame");
+    await dispatchSatelliteMenuAction("viewer.toggle-terminal", "key");
+    expect(mocks.emitTo.mock.calls).toEqual([
+      ["main", "menu:action", fwd("test.focused-bare", "frame")],
+      ["main", "menu:action", fwd("viewer.toggle-terminal")],
+    ]);
+  });
+
+  it.each(["menu", "frame"] as const)(
+    "runs nothing for a %s arrival of a focused action that is not available",
+    async (source) => {
+      await dispatchSatelliteMenuAction(`test.focused-unavailable-${source}`, source);
+      expect(mocks.runDone).not.toHaveBeenCalled();
+      expect(mocks.windowShowMain).not.toHaveBeenCalled();
+      expect(mocks.emitTo).not.toHaveBeenCalled();
+    },
+  );
 
   it("runs a focused action's runner in the satellite and does not forward it", async () => {
     await dispatchSatelliteMenuAction("test.focused");
@@ -217,14 +273,14 @@ describe("dispatchSatelliteMenuAction", () => {
     async (id) => {
       await dispatchSatelliteMenuAction(id);
       expect(mocks.emitTo).toHaveBeenCalledTimes(1);
-      expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", id);
+      expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", fwd(id));
       expect(mocks.dispatchMenuAction).not.toHaveBeenCalled();
     },
   );
 
   it("forwards a panel id even when an action shares its name", async () => {
     await dispatchSatelliteMenuAction("panel:test.focused");
-    expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", "panel:test.focused");
+    expect(mocks.emitTo).toHaveBeenCalledWith("main", "menu:action", fwd("panel:test.focused"));
     expect(mocks.runDone).not.toHaveBeenCalled();
   });
 });
