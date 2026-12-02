@@ -19,7 +19,6 @@ use crate::http::AppState;
 /// and one `.merge()` call here.
 pub fn api_router(state: AppState) -> Router {
     let router = Router::new()
-        .merge(agent_dashboard::router())
         .merge(dashboard_kit::router())
         .merge(health::router())
         .merge(media::router())
@@ -76,4 +75,3 @@ pub fn api_router(state: AppState) -> Router {
     };
     crate::http::frame_boundary::with_boundary(router, boundary).with_state(state)
 }
-pub mod agent_dashboard;
