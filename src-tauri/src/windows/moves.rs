@@ -852,6 +852,163 @@ pub fn abort_all_moves(host: &impl MoveHost, registry: &WindowRegistry, why: &st
     destroy_after(host, destroy);
 }
 
+/// To each owner of a body a move would take: answer `window_can_move_check_ack` with
+/// whether each key may leave it now (`dirty` when a file in it has an unsaved edit).
+pub const CAN_MOVE_CHECK_EVENT: &str = "window:can-move-check";
+
+/// One item's answer from `window_can_move_bodies`. `text` is set when the refusing check
+/// wrote its own, as the terminal check does.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+pub struct CanMoveResult {
+    pub key: ItemKey,
+    pub ok: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+impl CanMoveResult {
+    fn ok(key: &ItemKey) -> Self {
+        Self {
+            key: key.clone(),
+            ok: true,
+            reason: None,
+            text: None,
+        }
+    }
+
+    fn refused(key: &ItemKey, reason: &str, text: Option<String>) -> Self {
+        Self {
+            key: key.clone(),
+            ok: false,
+            reason: Some(reason.to_owned()),
+            text,
+        }
+    }
+}
+
+/// The owner checks in flight, by `checkId`: the window asked and where its answer goes.
+#[derive(Default)]
+pub struct CanMoveChecks {
+    inner: std::sync::Mutex<CheckBook>,
+}
+
+#[derive(Default)]
+struct CheckBook {
+    next: u64,
+    waiting: BTreeMap<String, (String, tokio::sync::oneshot::Sender<Vec<CanMoveResult>>)>,
+}
+
+impl CanMoveChecks {
+    fn open(&self, owner: &str) -> (String, tokio::sync::oneshot::Receiver<Vec<CanMoveResult>>) {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        book.next += 1;
+        let id = format!("ck-{}", book.next);
+        book.waiting.insert(id.clone(), (owner.to_owned(), tx));
+        (id, rx)
+    }
+
+    fn drop_check(&self, id: &str) {
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        book.waiting.remove(id);
+    }
+
+    /// `caller`'s answer to the check `check_id`. Only the window asked counts; a late or
+    /// unknown answer finds nothing and is dropped.
+    pub fn ack(&self, caller: &str, check_id: &str, results: Vec<CanMoveResult>) -> bool {
+        let mut book = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let asked = book
+            .waiting
+            .get(check_id)
+            .is_some_and(|(owner, _)| owner == caller);
+        if !asked {
+            return false;
+        }
+        let Some((_, tx)) = book.waiting.remove(check_id) else {
+            return false;
+        };
+        tx.send(results).is_ok()
+    }
+}
+
+/// Whether each of `items` (a key and the facts read for it) may move to `to`, before any
+/// change. Under the registry's lock each key resolves to its holder, which is refused
+/// `moving` when it is in a move, then by its kind's check. The rest are asked of their
+/// owners outside the lock, each owner once and all of them in parallel under one
+/// [`HAND_OFF_MS`] deadline; an owner that does not answer in time refuses its keys `no_ack`.
+/// Answers come back in the order of `items`.
+pub async fn can_move_bodies(
+    host: &impl MoveHost,
+    registry: &WindowRegistry,
+    checks: &CanMoveChecks,
+    items: &[(ItemKey, BodyFacts)],
+    to: &str,
+) -> Vec<CanMoveResult> {
+    let mut answers: Vec<Option<CanMoveResult>> = vec![None; items.len()];
+    let mut asks: BTreeMap<String, Vec<(usize, ItemKey)>> = BTreeMap::new();
+    {
+        let locked = registry.locked();
+        for (i, (key, facts)) in items.iter().enumerate() {
+            let holder = holder_of(&locked, key, facts);
+            if MoveBook::find_key(Locked::book_ref(&locked), &holder).is_some() {
+                answers[i] = Some(CanMoveResult::refused(key, reason::MOVING, None));
+            } else if let Some(why) = kind_check(&locked, &holder, &KindAsk { to, facts }) {
+                answers[i] = Some(CanMoveResult::refused(key, why.reason, why.text));
+            } else {
+                let owner = Locked::item_owner(&locked, &holder);
+                asks.entry(owner).or_default().push((i, holder));
+            }
+        }
+    }
+    let mut asked = Vec::new();
+    for (owner, keys) in asks {
+        let (check_id, rx) = CanMoveChecks::open(checks, &owner);
+        let holders: Vec<&ItemKey> = keys.iter().map(|(_, holder)| holder).collect();
+        MoveHost::send_event(
+            host,
+            &owner,
+            CAN_MOVE_CHECK_EVENT,
+            serde_json::json!({ "checkId": check_id, "keys": holders }),
+        );
+        asked.push((check_id, keys, rx));
+    }
+    let deadline = std::time::Duration::from_millis(HAND_OFF_MS);
+    let heard = futures_util::future::join_all(
+        asked
+            .iter_mut()
+            .map(|(_, _, rx)| tokio::time::timeout(deadline, rx)),
+    )
+    .await;
+    for ((check_id, keys, _), heard) in asked.iter().zip(heard) {
+        let results = match heard {
+            Ok(Ok(results)) => Some(results),
+            _ => {
+                CanMoveChecks::drop_check(checks, check_id);
+                None
+            }
+        };
+        for (i, holder) in keys {
+            let key = &items[*i].0;
+            let answer = results
+                .as_ref()
+                .and_then(|results| Iterator::find(&mut results.iter(), |r| r.key == *holder));
+            answers[*i] = Some(match answer {
+                Some(r) if r.ok => CanMoveResult::ok(key),
+                Some(r) => CanMoveResult::refused(
+                    key,
+                    r.reason.as_deref().unwrap_or(reason::DIRTY),
+                    r.text.clone(),
+                ),
+                None => CanMoveResult::refused(key, reason::NO_ACK, None),
+            });
+        }
+    }
+    // Every item was answered under the lock or by its owner.
+    answers.into_iter().flatten().collect()
+}
+
 /// The facts a move of `key` reads before the registry lock: the viewer-state mirror's
 /// `terminalTabs` give each bare id its team and a terminal tile its tab, whose Machine (by
 /// its label) and this Mac's server capability are its terminal facts. An agent tile with no
@@ -919,6 +1076,36 @@ pub async fn window_move_item(
         Origin::Push,
         tiles_on,
     )
+}
+
+/// Whether each of `keys` may move to `to` (`"new"`, `"main"` or a window's label) now,
+/// before anything changes: [`can_move_bodies`] over the facts read for each.
+#[tauri::command]
+pub async fn window_can_move_bodies(
+    app: tauri::AppHandle,
+    keys: Vec<ItemKey>,
+    to: String,
+) -> Vec<CanMoveResult> {
+    let mut items = Vec::with_capacity(keys.len());
+    for key in keys {
+        let facts = body_facts(&app, &key).await;
+        items.push((key, facts));
+    }
+    let registry = app.state::<WindowRegistry>();
+    let checks = app.state::<CanMoveChecks>();
+    can_move_bodies(&app, &registry, &checks, &items, &to).await
+}
+
+/// An owner's answer to `window:can-move-check`; `false` when it was not asked or is late.
+#[tauri::command]
+pub async fn window_can_move_check_ack(
+    app: tauri::AppHandle,
+    window: tauri::Window,
+    check_id: String,
+    results: Vec<CanMoveResult>,
+) -> bool {
+    let checks = app.state::<CanMoveChecks>();
+    CanMoveChecks::ack(&checks, tauri::Window::label(&window), &check_id, results)
 }
 
 /// The source's answer to `window:hand-off`.
@@ -2217,5 +2404,174 @@ mod tile {
         let rec = Rec::new(&reg);
         satellite(&rec, "sat-1", &[]);
         started(push(&rec, &tile(DOC), &facts(), MAIN_LABEL, "sat-1"));
+    }
+
+    fn asked(rec: &Rec<'_>) -> Vec<(String, String, Vec<ItemKey>)> {
+        rec.events(CAN_MOVE_CHECK_EVENT)
+            .into_iter()
+            .map(|(label, payload)| {
+                let id = payload["checkId"].as_str().unwrap().to_owned();
+                let keys = serde_json::from_value(payload["keys"].clone()).unwrap();
+                (label, id, keys)
+            })
+            .collect()
+    }
+
+    /// Answers every check `rec` sent with `answer(label, key)`, except `silent`'s.
+    async fn answer_all(
+        rec: &Rec<'_>,
+        checks: &CanMoveChecks,
+        silent: &str,
+        answer: impl Fn(&str, &ItemKey) -> CanMoveResult,
+    ) {
+        tokio::task::yield_now().await;
+        for (label, id, keys) in asked(rec) {
+            if label != silent {
+                let results = keys.iter().map(|key| answer(&label, key)).collect();
+                assert!(checks.ack(&label, &id, results));
+            }
+        }
+    }
+
+    fn clean(_: &str, key: &ItemKey) -> CanMoveResult {
+        CanMoveResult::ok(key)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_check_asks_each_owner_once_and_returns_a_dirty_owner_s_answer() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[tile(AGENT)]);
+        rec.clear();
+        let items = vec![
+            (tile(DOC), facts()),
+            (tile(AGENT), facts()),
+            (tab("b.md"), facts()),
+            (tab("c.md"), facts()),
+        ];
+        let dirty_a = |_: &str, key: &ItemKey| {
+            if key.id == "a.md" {
+                CanMoveResult::refused(key, reason::DIRTY, None)
+            } else {
+                CanMoveResult::ok(key)
+            }
+        };
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            answer_all(&rec, &checks, "", dirty_a)
+        );
+        let mut owners: Vec<_> = asked(&rec).into_iter().map(|(l, _, k)| (l, k)).collect();
+        owners.sort();
+        assert_eq!(
+            owners,
+            vec![
+                (MAIN_LABEL.to_owned(), vec![tab("b.md"), tab("c.md")]),
+                ("sat-1".to_owned(), vec![tab("a.md")]),
+                ("sat-2".to_owned(), vec![tile(AGENT)]),
+            ]
+        );
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::refused(&tile(DOC), reason::DIRTY, None),
+                CanMoveResult::ok(&tile(AGENT)),
+                CanMoveResult::ok(&tab("b.md")),
+                CanMoveResult::ok(&tab("c.md")),
+            ]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_owner_that_never_answers_is_no_ack_under_one_deadline_and_its_late_ack_is_dropped()
+    {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[tab("b.md")]);
+        rec.clear();
+        let items = vec![(tab("a.md"), facts()), (tab("b.md"), facts())];
+        let start = tokio::time::Instant::now();
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            answer_all(&rec, &checks, "sat-2", clean)
+        );
+        assert_eq!(
+            start.elapsed(),
+            std::time::Duration::from_millis(HAND_OFF_MS)
+        );
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::ok(&tab("a.md")),
+                CanMoveResult::refused(&tab("b.md"), reason::NO_ACK, None),
+            ]
+        );
+        let (_, late, _) = asked(&rec)
+            .into_iter()
+            .find(|(l, _, _)| l == "sat-2")
+            .unwrap();
+        assert!(!checks.ack("sat-2", &late, vec![CanMoveResult::ok(&tab("b.md"))]));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_answer_from_a_window_not_asked_is_ignored() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        satellite(&rec, "sat-2", &[]);
+        rec.clear();
+        let items = vec![(tab("a.md"), facts())];
+        let imposter = async {
+            tokio::task::yield_now().await;
+            let (_, id, keys) = asked(&rec).remove(0);
+            let results = vec![CanMoveResult::ok(&keys[0])];
+            assert!(!checks.ack("sat-2", &id, results));
+        };
+        let (out, ()) = tokio::join!(
+            can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL),
+            imposter
+        );
+        assert_eq!(
+            out,
+            vec![CanMoveResult::refused(&tab("a.md"), reason::NO_ACK, None)]
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_moving_holder_and_a_kind_refusal_are_answered_before_any_window_is_asked() {
+        let reg = WindowRegistry::new();
+        let rec = Rec::new(&reg);
+        let checks = CanMoveChecks::default();
+        satellite(&rec, "sat-1", &[tab("a.md")]);
+        started(move_item(
+            &rec,
+            &reg,
+            "sat-1",
+            &tab("a.md"),
+            MAIN_LABEL,
+            true,
+        ));
+        rec.clear();
+        let items = vec![
+            (tile(DOC), facts()),
+            (tile("shell-1"), terminal(Some("Studio"), false)),
+        ];
+        let out = can_move_bodies(&rec, &reg, &checks, &items, MAIN_LABEL).await;
+        assert_eq!(
+            out,
+            vec![
+                CanMoveResult::refused(&tile(DOC), reason::MOVING, None),
+                CanMoveResult::refused(
+                    &tile("shell-1"),
+                    terminal_refusal::reason::OTHER_MACHINE,
+                    Some(terminal_refusal::other_machine_text("Studio")),
+                ),
+            ]
+        );
+        assert!(asked(&rec).is_empty());
     }
 }

@@ -692,6 +692,8 @@ pub fn run() {
         .manage(<renderer_watchdog::RendererPressure as Default>::default())
         .manage(mcp::state::AskUserRegistry::new())
         .manage(commands::team_resolution_cache::TeamResolutionCache::default())
+        // The up-front move checks waiting on their owners' answers.
+        .manage(windows::moves::CanMoveChecks::default())
         // Every window and the items satellites hold; created with `main`'s entry.
         .manage(windows::registry::WindowRegistry::with_persist_sink(
             std::sync::Arc::clone(&window_sink) as std::sync::Arc<dyn windows::persist::PersistSink>,
@@ -1997,6 +1999,8 @@ pub fn run() {
             windows::commands::window_team_removed,
             windows::moves::window_move_item,
             windows::moves::window_hand_off_ack,
+            windows::moves::window_can_move_bodies,
+            windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
             windows::open_in_main::window_team_content_root,
             // The two-window e2e driver's commands, in webdriver builds only.

@@ -11062,6 +11062,23 @@ export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
 
+/** Whether each key may move to `to` now, before anything changes: locks and each kind's
+ *  check in Rust, then each owner's answer to `window:can-move-check`. */
+export const windowCanMoveBodies = (
+  keys: readonly import("@/shared/windows/item-key").ItemKey[],
+  to: string,
+) =>
+  invoke<import("@/shared/windows/move-commands").CanMoveResult[]>("window_can_move_bodies", {
+    keys,
+    to,
+  });
+
+/** This window's answer to `window:can-move-check`; false when it was not asked or is late. */
+export const windowCanMoveCheckAck = (
+  checkId: string,
+  results: readonly import("@/shared/windows/move-commands").CanMoveResult[],
+) => invoke<boolean>("window_can_move_check_ack", { checkId, results });
+
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>
   invoke<import("@/shared/windows/window-slice").AckOutcome>("window_hand_off_ack", { ack });

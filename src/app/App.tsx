@@ -118,6 +118,7 @@ import { useMenuActionListener } from "@/shared/windows/menu-listener";
 import { useQuitFlushListener } from "@/shared/windows/quit-flush";
 import { useRescueNoticeListener } from "@/shared/windows/rescue-notice";
 import { useWindowListListener } from "@/shared/windows/window-list";
+import { useCanMoveCheckListener } from "@/shared/windows/can-move-check";
 
 registerVirtualTabs();
 
@@ -241,6 +242,7 @@ function App() {
 
   // The window list, whose numbers name the window a tile is live in.
   useWindowListListener();
+  useCanMoveCheckListener();
 
   // The window registry: `main`'s slice keeps its map of satellite-owned items, and
   // `main`'s side of a move hands its tabs off and opens the items that come back.
