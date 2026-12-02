@@ -415,6 +415,22 @@ fn the_parse_fixture_matches_the_golden_for_this_scan_cache_version() {
                 .as_bytes(),
         );
     }
+    // The file around them, at fixed stamps and a fixed app and root.
+    let entries: persist::Snapshot = fixtures()
+        .into_iter()
+        .zip(1u64..)
+        .map(|((name, parse), n)| {
+            let stamp = FileStamp::new(u128::from(n) * 1_000_000_007, n * 10);
+            (
+                PathBuf::from(format!("/fixed/root/{name}.md")),
+                stamp,
+                parse,
+            )
+        })
+        .collect();
+    let (file, count) = persist::file_json("0.0.0-golden", "/fixed/root", &entries).unwrap();
+    assert_eq!(count, entries.len());
+    hasher.update(file.as_bytes());
     let digest = hasher.finalize().to_hex().to_string();
     let goldens = persist::SCAN_CACHE_GOLDENS;
     for i in 1..goldens.len() {
@@ -982,6 +998,7 @@ fn command_scan(
         "",
         &default_summary_headings(),
         &MetadataValidityConfig::default(),
+        ScanBudget::for_command(None, Instant::now()),
     )
 }
 

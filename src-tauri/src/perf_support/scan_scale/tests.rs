@@ -89,6 +89,41 @@ fn classic_scenarios_report_true_counts() {
 }
 
 #[test]
+fn every_run_records_its_partials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut tree, _) = shaped(&tmp);
+    let index = index_of(tree.stories());
+    let cache_dir = tmp.path().join("scan-cache");
+    // A partial every 512 ticks, so every run sends some: a scan of the
+    // 2,000 files ticks at least once a file, and a partial at every tick
+    // would rebuild the whole tree thousands of times a scan.
+    pipeline_scanner::set_bench_partial_every(Some(512));
+    let scenarios = classic_scenarios(&mut tree, &index, 1, false, APP_DEADLINE, &cache_dir);
+    pipeline_scanner::set_bench_partial_every(None);
+    for scenario in &scenarios.unwrap() {
+        for run in &scenario.runs {
+            let ScanCounts {
+                partials,
+                first_partial_us,
+                ..
+            } = run.counts;
+            assert!(partials > 0, "{}: a bench scan streams", scenario.scenario);
+            assert!(
+                first_partial_us.is_some(),
+                "{}: a first partial when one was sent",
+                scenario.scenario
+            );
+            let json = serde_json::to_value(run).unwrap();
+            assert_eq!(json["partials"], partials);
+            assert_eq!(
+                json["first_partial_us"],
+                serde_json::json!(first_partial_us)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_scan_past_the_deadline_still_reports_its_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut tree, _) = shaped(&tmp);
@@ -397,18 +432,28 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     );
     assert_eq!(
         keys(&tree["classic"][0]["runs"][0]),
-        ["hits", "inline", "ms", "over_10s", "stale"]
+        [
+            "first_partial_us",
+            "hits",
+            "inline",
+            "ms",
+            "over_10s",
+            "partials",
+            "stale"
+        ]
     );
     assert_eq!(tree["classic"][2]["scenario"], "relaunch");
     assert_eq!(
         keys(&tree["classic"][2]["runs"][0]),
         [
             "file_bytes",
+            "first_partial_us",
             "hits",
             "inline",
             "load_ms",
             "ms",
             "over_10s",
+            "partials",
             "snapshot_ms",
             "stale",
             "write_ms"
