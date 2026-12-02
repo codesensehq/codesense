@@ -33,7 +33,7 @@ use tauri::Manager;
 mod build;
 mod inherited;
 mod partial;
-mod scan_cache;
+pub(crate) mod scan_cache;
 mod walk;
 
 use partial::ScanBudget;

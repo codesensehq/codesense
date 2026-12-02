@@ -143,6 +143,20 @@ export interface ContextGitMovedPayload {
   kinds: ContextGitMoveKind[];
 }
 
+/** A local terminal session's checkout's git state moved (a stage, commit, switch, pull or
+ *  rebase by anyone), once per settled burst. Rust `SESSION_GIT_MOVED_EVENT`; never sent
+ *  for a remote Machine's sessions. */
+export const SESSION_GIT_MOVED_EVENT = "session-git-moved" as const;
+
+/** Payload for {@link SESSION_GIT_MOVED_EVENT} (Rust `SessionGitMoved`). */
+export interface SessionGitMovedPayload {
+  /** The worktree's canonical root. */
+  repoPath: string;
+  kinds: ContextGitMoveKind[];
+  /** The local sessions whose cwd is in that worktree. */
+  sessionIds: string[];
+}
+
 /**
  * SW-AU-34 (AC-5): emitted the first time a window close is handled as
  * background-on-close (the app hides instead of quitting). Payloadless — the FE
