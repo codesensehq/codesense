@@ -193,6 +193,17 @@ describe("a frame tile moving out", () => {
     },
   );
 
+  it("mounts the body again when the ack cannot be sent", async () => {
+    mounted = host([DASHBOARD]);
+    const ack = vi.fn().mockRejectedValue(new Error("gone"));
+    const source = createHandOff({ letGo: () => true, takeBack: () => {} }, ack, tileHandOffSide());
+
+    await source.onHandOff(request(DASHBOARD));
+
+    expect(ack).toHaveBeenCalledWith({ moveId: "m1", ok: true });
+    expect(TILE_OWNER_GATE.owns(DASHBOARD)).toBe(true);
+  });
+
   it("acks ok at once with no flush for a body this window never mounted", async () => {
     mounted = host([]);
     const { acks, handOff: source } = handOff();

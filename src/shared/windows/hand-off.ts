@@ -107,6 +107,8 @@ export function createHandOff<R>(
       move?.side.committed?.(move.key, move.recorded);
     } catch (e) {
       logger.warn("windows", `hand-off ack for ${reply.moveId} not sent: ${String(e)}`);
+      // The registry never heard the let-go, so the item stays here.
+      if (move) takeBack(reply.moveId, move);
     }
   };
   return {
