@@ -290,3 +290,17 @@
 .cs-emoji .ep-foot .nm{display:flex;flex-direction:column;min-width:0;line-height:1.25}
 .cs-emoji .ep-foot .nm b{font-size:var(--cs-text-sm);font-weight:600;color:var(--cs-fg)}
 .cs-emoji .ep-foot .keys{margin-left:auto;white-space:nowrap}
+/* The `:` shortcode list (chat/emoji-shortcodes.js), .cs-emoji.sc: on its element's top edge, at its left, no taller than --cs-gif-room (the room above a
+   composer, where the page sets it). A page short of room sets --cs-sc-row (24px) and --cs-sc-foot (none). */
+.cs-emoji.sc{position:absolute;z-index:30;left:var(--cs-sc-inset,0);bottom:calc(100% + 4px);width:min(320px,100%);max-height:calc(var(--cs-gif-room,100vh) - 8px);display:flex;flex-direction:column;padding:4px;overflow:hidden;border-radius:var(--cs-radius-lg);background:var(--cs-bg);box-shadow:0 0 0 1px var(--cs-border),var(--cs-shadow);font-size:var(--cs-text-sm);color:var(--cs-fg);text-align:left}
+.cs-emoji.sc[hidden]{display:none}
+.cs-emoji .sc-rows{min-height:0;overflow-y:auto}
+.cs-emoji .sc-row{display:flex;align-items:center;gap:8px;height:var(--cs-sc-row,28px);padding:0 8px;border-radius:var(--cs-radius);white-space:nowrap;cursor:pointer}
+.cs-emoji .sc-row:hover{background:var(--cs-hover)}
+.cs-emoji .sc-row[aria-selected="true"]{background:color-mix(in srgb,var(--cs-accent) 14%,var(--cs-bg));box-shadow:inset 2px 0 0 var(--cs-accent)}
+.cs-emoji .sc-em{flex:none;width:20px;font-size:18px;line-height:1;text-align:center;font-family:"Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",var(--cs-font-sans)}
+.cs-emoji .sc-nm{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.cs-emoji .sc-nm b{font-weight:700}
+.cs-emoji .sc-kw{flex:none;margin-left:auto;padding-left:8px;font-size:var(--cs-text-xs);color:var(--cs-muted-fg)}
+.cs-emoji .sc-row[aria-selected="true"] .sc-kw{color:var(--cs-fg)}
+.cs-emoji .sc-foot{flex:none;display:var(--cs-sc-foot,flex);gap:8px;margin-top:2px;padding:6px 8px 2px;border-top:1px solid var(--cs-border);font-size:var(--cs-text-xs);color:var(--cs-muted-fg);white-space:nowrap;overflow:hidden}

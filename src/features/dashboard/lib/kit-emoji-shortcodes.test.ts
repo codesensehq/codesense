@@ -1,0 +1,272 @@
+// SPDX-License-Identifier: MIT
+/**
+ * `kit.chat.emojiShortcodes` (/kit/v1/chat.js): the `:` shortcode list the app's composers and the Inbox pane share, on a
+ * plain textarea. Typing opens it, its keys act only while it is open and never reach the page, and a pick replaces the
+ * shortcode in the text.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const KIT = join(process.cwd(), "src-tauri/src/http/routes/dashboard_kit");
+const CHAT_JS = readFileSync(join(KIT, "chat.js"), "utf8");
+const RAW = JSON.parse(readFileSync(join(KIT, "emoji.json"), "utf8"));
+
+type Row = Record<string, any>;
+interface Shortcodes {
+  root: HTMLElement;
+  isOpen(): boolean;
+  close(): void;
+  destroy(): void;
+}
+const chat = () =>
+  (
+    window as unknown as {
+      codesense: {
+        kit: { chat: { emojiShortcodes(box: HTMLTextAreaElement, o: Row): Shortcodes } };
+      };
+    }
+  ).codesense.kit.chat;
+
+function setup(options: Row = {}) {
+  const host = document.createElement("div");
+  const box = document.createElement("textarea");
+  host.append(box);
+  document.body.append(host);
+  box.focus();
+  const load = vi.fn(async () => RAW);
+  const onInsert = vi.fn();
+  // What the page hears: its own Enter-sends and Esc handlers, on an ancestor.
+  const page = vi.fn();
+  document.body.addEventListener("keydown", page);
+  const list = chat().emojiShortcodes(box, { load, onInsert, host, ...options });
+  const options_ = () => [...list.root.querySelectorAll<HTMLElement>('[role="option"]')];
+  const selected = () => options_().find((o) => o.getAttribute("aria-selected") === "true");
+  return { host, box, load, onInsert, page, list, options: options_, selected };
+}
+const settle = () => vi.advanceTimersByTimeAsync(0);
+async function type(box: HTMLTextAreaElement, value: string, caret = value.length) {
+  box.value = value;
+  box.setSelectionRange(caret, caret);
+  box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+  await settle();
+}
+const key = (target: Element, name: string, init: KeyboardEventInit = {}) =>
+  target.dispatchEvent(
+    new KeyboardEvent("keydown", { key: name, bubbles: true, cancelable: true, ...init }),
+  );
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  (window as unknown as { codesense: unknown }).codesense = { kit: {} };
+  new Function(CHAT_JS)();
+});
+afterEach(() => {
+  vi.useRealTimers();
+  document.body.replaceChildren();
+  document.head.querySelector("link[data-codesense-chat]")?.remove();
+});
+
+describe("kit.chat.emojiShortcodes", () => {
+  it("opens a listbox of matches above the text, the first selected, with the textarea pointing at it", async () => {
+    const s = setup();
+    expect(s.box.getAttribute("aria-autocomplete")).toBe("list");
+    expect(s.list.root.hidden).toBe(true);
+    await type(s.box, "Merged and green :party");
+    expect(s.list.isOpen()).toBe(true);
+    expect(s.list.root.getAttribute("role")).toBe("listbox");
+    expect(s.list.root.getAttribute("aria-label")).toBe("Emoji matching :party");
+    expect(s.host.contains(s.list.root)).toBe(true);
+    expect(s.options().map((o) => o.getAttribute("aria-label"))).toEqual([
+      "party popper",
+      "partying face",
+    ]);
+    expect(s.selected()).toBe(s.options()[0]);
+    expect(s.box.getAttribute("aria-controls")).toBe(s.list.root.id);
+    expect(s.box.getAttribute("aria-activedescendant")).toBe(s.options()[0]!.id);
+    // The typed part of the name is bold; no keyword caused these.
+    expect(s.options()[1]!.querySelector("b")!.textContent).toBe("party");
+    expect(s.list.root.querySelector(".sc-kw")).toBeNull();
+    expect(s.list.root.querySelector(".sc-foot")!.textContent).toContain("inserts");
+    expect(s.load).toHaveBeenCalledTimes(1);
+    // Focus never leaves the textarea.
+    expect(document.activeElement).toBe(s.box);
+  });
+
+  it("shows the keyword on the right when it caused the match, at most six rows", async () => {
+    const s = setup();
+    await type(s.box, ":celebrat");
+    expect(s.options()).toHaveLength(6);
+    expect(s.options()[0]!.querySelector(".sc-kw")!.textContent).toBe("celebration");
+  });
+
+  it("↑ and ↓ move the selection round the list, and no key reaches the page", async () => {
+    const s = setup();
+    await type(s.box, ":party");
+    key(s.box, "ArrowDown");
+    expect(s.selected()!.getAttribute("aria-label")).toBe("partying face");
+    expect(s.box.getAttribute("aria-activedescendant")).toBe(s.selected()!.id);
+    key(s.box, "ArrowDown");
+    expect(s.selected()!.getAttribute("aria-label")).toBe("party popper");
+    key(s.box, "ArrowUp");
+    expect(s.selected()!.getAttribute("aria-label")).toBe("partying face");
+    expect(s.page).not.toHaveBeenCalled();
+  });
+
+  it("Enter puts the emoji and a space in place of the shortcode, and closes", async () => {
+    const s = setup();
+    await type(s.box, "Merged and green :party");
+    expect(key(s.box, "Enter")).toBe(false);
+    expect(s.box.value).toBe("Merged and green 🎉 ");
+    expect(s.box.selectionStart).toBe(s.box.value.length);
+    expect(s.onInsert).toHaveBeenCalledWith("Merged and green 🎉 ", {
+      e: "🎉",
+      name: "party popper",
+      toneable: 0,
+    });
+    expect(s.list.isOpen()).toBe(false);
+    expect(s.list.root.hidden).toBe(true);
+    expect(s.box.hasAttribute("aria-activedescendant")).toBe(false);
+    expect(s.page).not.toHaveBeenCalled();
+  });
+
+  it("Tab inserts the selected one in the middle of the text, with no space before what follows", async () => {
+    const s = setup();
+    await type(s.box, "so :thumbs, then", 10);
+    key(s.box, "ArrowDown");
+    expect(key(s.box, "Tab")).toBe(false);
+    expect(s.box.value).toBe("so 👎, then");
+    expect(s.box.selectionStart).toBe(3 + "👎".length);
+    expect(s.page).not.toHaveBeenCalled();
+  });
+
+  it("Esc closes it and stops there; Enter then reaches the page, and the shortcode stays closed as typing goes on", async () => {
+    const s = setup();
+    await type(s.box, ":party");
+    expect(key(s.box, "Escape")).toBe(false);
+    expect(s.list.isOpen()).toBe(false);
+    expect(s.page).not.toHaveBeenCalled();
+    expect(s.box.value).toBe(":party");
+    key(s.box, "Enter");
+    expect(s.page).toHaveBeenCalledTimes(1);
+    expect(s.onInsert).not.toHaveBeenCalled();
+    await type(s.box, ":partyi");
+    expect(s.list.isOpen()).toBe(false);
+    // A new shortcode opens it again.
+    await type(s.box, ":partyi :celebr");
+    expect(s.list.isOpen()).toBe(true);
+  });
+
+  it("leaves keys alone while closed, and Shift+Enter or a modified Enter while open", async () => {
+    const s = setup();
+    await type(s.box, "hello");
+    key(s.box, "ArrowDown");
+    key(s.box, "Enter");
+    key(s.box, "Escape");
+    expect(s.page).toHaveBeenCalledTimes(3);
+    s.page.mockClear();
+    await type(s.box, ":party");
+    key(s.box, "Enter", { shiftKey: true });
+    key(s.box, "Enter", { metaKey: true });
+    expect(s.page).toHaveBeenCalledTimes(2);
+    expect(s.onInsert).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["12:30", "a time"],
+    ["http://x", "a URL"],
+    [":a", "one letter"],
+    ["a:bc", "after a word character"],
+    [":zzqx", "no match"],
+  ])("stays closed for %j (%s)", async (text) => {
+    const s = setup();
+    await type(s.box, text);
+    expect(s.list.isOpen()).toBe(false);
+    expect(s.box.hasAttribute("aria-activedescendant")).toBe(false);
+  });
+
+  it("waits for an IME to finish composing, and an IME's Enter never inserts", async () => {
+    const s = setup();
+    s.box.value = ":party";
+    s.box.setSelectionRange(6, 6);
+    s.box.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+    s.box.dispatchEvent(new InputEvent("input", { bubbles: true, isComposing: true }));
+    await settle();
+    expect(s.list.isOpen()).toBe(false);
+    s.box.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    await settle();
+    expect(s.list.isOpen()).toBe(true);
+    key(s.box, "Enter", { isComposing: true });
+    key(s.box, "Enter", { keyCode: 229 });
+    expect(s.onInsert).not.toHaveBeenCalled();
+    expect(s.list.isOpen()).toBe(true);
+  });
+
+  it("closes when the caret leaves the shortcode, or the textarea loses focus", async () => {
+    const s = setup();
+    await type(s.box, ":party now");
+    expect(s.list.isOpen()).toBe(false);
+    await type(s.box, ":party now", 6);
+    expect(s.list.isOpen()).toBe(true);
+    s.box.setSelectionRange(10, 10);
+    s.box.dispatchEvent(new KeyboardEvent("keyup", { key: "End", bubbles: true }));
+    expect(s.list.isOpen()).toBe(false);
+    await type(s.box, ":party");
+    s.box.dispatchEvent(new FocusEvent("blur"));
+    expect(s.list.isOpen()).toBe(false);
+  });
+
+  it("inserts a clicked row, keeping focus in the textarea", async () => {
+    const s = setup();
+    await type(s.box, ":party");
+    const row = s.options()[1]!;
+    const down = new Event("pointerdown", { bubbles: true, cancelable: true });
+    row.dispatchEvent(down);
+    expect(down.defaultPrevented).toBe(true);
+    row.click();
+    expect(s.box.value).toBe("🥳 ");
+    expect(document.activeElement).toBe(s.box);
+  });
+
+  it("draws and inserts in the page's skin tone", async () => {
+    const s = setup({ tone: () => 3 });
+    await type(s.box, ":thumbs");
+    expect(s.options()[0]!.querySelector(".sc-em")!.textContent).toBe("👍🏽");
+    key(s.box, "Enter");
+    expect(s.box.value).toBe("👍🏽 ");
+    expect(s.onInsert).toHaveBeenCalledWith("👍🏽 ", expect.objectContaining({ e: "👍" }));
+  });
+
+  it("does nothing in a read-only textarea", async () => {
+    const s = setup();
+    s.box.readOnly = true;
+    await type(s.box, ":party");
+    expect(s.list.isOpen()).toBe(false);
+  });
+
+  it("tries a failed read again on the next shortcode", async () => {
+    const load = vi.fn().mockRejectedValueOnce(new Error("HTTP 500")).mockResolvedValue(RAW);
+    const s = setup({ load });
+    await type(s.box, ":party");
+    expect(s.list.isOpen()).toBe(false);
+    await type(s.box, ":party ");
+    await type(s.box, ":party :party");
+    expect(s.list.isOpen()).toBe(true);
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("leaves no listener, list or attribute behind after destroy", async () => {
+    const s = setup();
+    await type(s.box, ":party");
+    s.list.destroy();
+    expect(s.host.contains(s.list.root)).toBe(false);
+    expect(s.box.hasAttribute("aria-autocomplete")).toBe(false);
+    expect(s.box.hasAttribute("aria-controls")).toBe(false);
+    expect(s.box.hasAttribute("aria-activedescendant")).toBe(false);
+    await type(s.box, ":celebr");
+    key(s.box, "Enter");
+    expect(s.page).toHaveBeenCalledTimes(1);
+    expect(s.onInsert).not.toHaveBeenCalled();
+  });
+});
