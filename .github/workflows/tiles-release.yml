@@ -48,7 +48,7 @@ jobs:
       # The browser download from Playwright's CDN can stall mid-file, so each try gets a deadline.
       - name: Install Chromium and WebKit
         if: steps.playwright-cache.outputs.cache-hit != 'true'
-        timeout-minutes: 8
+        timeout-minutes: 16
         run: |
           for try in 1 2 3; do
             timeout 300 pnpm exec playwright install chromium webkit && exit 0
