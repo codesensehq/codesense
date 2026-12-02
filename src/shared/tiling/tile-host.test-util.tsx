@@ -73,7 +73,20 @@ export const resizableMock = {
   ResizablePanel: ({ children, id }: { children: ReactNode; id: string }) => (
     <div data-testid={`panel-${id}`}>{children}</div>
   ),
-  ResizableHandle: () => <div data-testid="handle" />,
+  ResizableHandle: ({
+    children,
+    withHandle: _withHandle,
+    className: _className,
+    ...rest
+  }: {
+    children?: ReactNode;
+    withHandle?: boolean;
+    className?: string;
+  }) => (
+    <div data-testid="handle" {...rest}>
+      {children}
+    </div>
+  ),
 };
 
 export const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });

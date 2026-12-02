@@ -9,16 +9,22 @@ import { reconcileSizes, TileGroup } from "./tile-group";
 // available under happy-dom and aren't ours to test.
 const resizeProbe = vi.hoisted(() => ({
   changed: null as ((layout: Record<string, number>) => void) | null,
+  live: null as ((layout: Record<string, number>) => void) | null,
+  targetMin: null as { fine: number; coarse: number } | null,
 }));
 vi.mock("@/components/ui/resizable", () => ({
   ResizablePanelGroup: ({
     children,
     orientation,
     onLayoutChanged,
+    onLayoutChange,
+    resizeTargetMinimumSize,
     defaultLayout,
     onPointerDownCapture,
   }: any) => {
     resizeProbe.changed = onLayoutChanged;
+    resizeProbe.live = onLayoutChange ?? null;
+    resizeProbe.targetMin = resizeTargetMinimumSize ?? null;
     return (
       <div
         onPointerDownCapture={onPointerDownCapture}
@@ -39,8 +45,18 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: ({ className }: any) => (
-    <div data-testid="handle" data-separator="" className={className} />
+  // Forward what a handle is given (its own attributes, handlers and children), as the real
+  // separator does; `withHandle` only picks the grip.
+  ResizableHandle: ({ className, withHandle, children, ...rest }: any) => (
+    <div
+      data-testid="handle"
+      data-separator=""
+      data-with-handle={withHandle ? "" : undefined}
+      className={className}
+      {...rest}
+    >
+      {children}
+    </div>
   ),
 }));
 
@@ -367,5 +383,153 @@ describe("a rail and a floor-clamped tile", () => {
     const [sizes] = commit.mock.calls[0] as [number[]];
     expect(sizes[0]).toBe(30);
     expect(sizes[1] + sizes[2]).toBeCloseTo(70);
+  });
+});
+
+describe("the tiles' divider (opt-in)", () => {
+  const ab = [{ key: "a" }, { key: "b" }];
+  const renderTile = (tile: { key: string }) => (
+    <span data-testid={`live-${tile.key}`}>{tile.key}</span>
+  );
+
+  it("without the prop, today's handle: no hit area, no readout, the library's hit target", () => {
+    render(
+      <TileGroup tiles={ab} direction="row" sizes={[50, 50]} onSizesCommit={vi.fn()} renderTile={renderTile} />,
+    );
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-with-handle")).toBe(true);
+    expect(handle.hasAttribute("data-tile-divider")).toBe(false);
+    expect(handle.querySelector("[data-divider-hit]")).toBeNull();
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    expect(resizeProbe.live).toBeNull();
+    expect(resizeProbe.targetMin).toBeNull();
+  });
+
+  it("draws a 9 px hit area over the gap with the resize pointer, lit on hover", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    expect(handle.hasAttribute("data-tile-divider")).toBe(true);
+    const hit = handle.querySelector<HTMLElement>("[data-divider-hit]")!;
+    expect(hit.className).toContain("w-[9px]");
+    expect(hit.className).toContain("cursor-col-resize");
+    // The library hit-tests the same 9 px for a mouse.
+    expect(resizeProbe.targetMin?.fine).toBe(9);
+    expect(handle.getAttribute("data-lit")).toBe("false");
+    fireEvent.pointerEnter(handle);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    fireEvent.pointerLeave(handle);
+    expect(handle.getAttribute("data-lit")).toBe("false");
+  });
+
+  it("a column's divider is 9 px tall with the row-resize pointer", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="column"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const hit = screen.getByTestId("handle").querySelector<HTMLElement>("[data-divider-hit]")!;
+    expect(hit.className).toContain("h-[9px]");
+    expect(hit.className).toContain("cursor-row-resize");
+  });
+
+  it("reads the split as percentages while held, commits once at the pointer's end, remounts no tile", () => {
+    const commit = vi.fn();
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={commit}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const a = screen.getByTestId("live-a");
+    const handle = screen.getByTestId("handle");
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    fireEvent.pointerDown(handle);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    act(() => resizeProbe.live?.({ a: 55, b: 45 }));
+    act(() => resizeProbe.live?.({ a: 62, b: 38 }));
+    expect(handle.querySelector("[data-divider-readout]")?.textContent).toBe("62 / 38");
+    // Moving commits nothing: the readout is the handle's own.
+    expect(commit).not.toHaveBeenCalled();
+    act(() => resizeProbe.changed?.({ a: 62, b: 38 }));
+    fireEvent.pointerUp(window);
+    expect(commit).toHaveBeenCalledTimes(1);
+    expect(commit).toHaveBeenCalledWith([62, 38]);
+    expect(handle.querySelector("[data-divider-readout]")).toBeNull();
+    expect(handle.getAttribute("data-lit")).toBe("false");
+    expect(screen.getByTestId("live-a")).toBe(a);
+  });
+
+  it("reads only the held divider's pair, as its own share", () => {
+    render(
+      <TileGroup
+        tiles={[{ key: "a" }, { key: "b" }, { key: "c" }]}
+        direction="row"
+        sizes={[20, 30, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{}}
+      />,
+    );
+    const [first, second] = screen.getAllByTestId("handle");
+    fireEvent.pointerDown(second);
+    act(() => resizeProbe.live?.({ a: 20, b: 40, c: 40 }));
+    expect(second.querySelector("[data-divider-readout]")?.textContent).toBe("50 / 50");
+    expect(first.querySelector("[data-divider-readout]")).toBeNull();
+    fireEvent.pointerCancel(window);
+    expect(second.querySelector("[data-divider-readout]")).toBeNull();
+  });
+
+  it("keeps the double-click even-out and hands keys and the double-click to its props", () => {
+    const commit = vi.fn();
+    const onKeyDown = vi.fn();
+    const onDoubleClick = vi.fn();
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[70, 30]}
+        onSizesCommit={commit}
+        renderTile={renderTile}
+        tileDivider={{ onKeyDown, onDoubleClick }}
+      />,
+    );
+    const handle = screen.getByTestId("handle");
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    expect(onKeyDown).toHaveBeenCalledWith(0, expect.objectContaining({ key: "ArrowLeft" }));
+    fireEvent.doubleClick(handle);
+    expect(onDoubleClick).toHaveBeenCalledWith(0);
+  });
+
+  it("is hidden while a tile is zoomed", () => {
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        zoomedKey="a"
+        tileDivider={{}}
+      />,
+    );
+    expect(screen.getByTestId("handle").className).toContain("hidden");
   });
 });

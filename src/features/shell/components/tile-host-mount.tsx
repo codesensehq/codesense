@@ -99,7 +99,7 @@ import {
 } from "@/shared/stores/viewer-store";
 import { hasMod } from "@/shared/lib/shortcuts/keystroke";
 import { readTileFlag } from "@/shared/tiling/hosted-frame";
-import { readTileKeysFlag } from "@/features/viewer/lib/tile-key-actions";
+import { readTileKeysFlag, resizeTileSplit } from "@/features/viewer/lib/tile-key-actions";
 import { feedTileFocus } from "@/features/viewer/lib/tile-focus-feed";
 import { inertUnderSheets } from "@/features/viewer/lib/tile-sheet-inert";
 import { tilesLandmarkLabel } from "@/features/viewer/lib/tiles-landmark-label";
@@ -559,12 +559,12 @@ function ActiveTeamHost({
   );
   // A drag over one team's tiles ends when another team shows.
   useEffect(() => cancelTileDrag, [teamKey]);
-  const setNodeSizes = useViewerStore((s) => s.setForegroundNodeSizes);
+  // A divider's release is one layout step: saved once, recorded once for undo.
   const onSizesCommit = useCallback(
     (path: number[], sizes: number[]) => {
-      if (teamKey) setNodeSizes(teamKey, path, sizes);
+      if (teamKey) resizeTileSplit(teamKey, path, sizes);
     },
-    [teamKey, setNodeSizes],
+    [teamKey],
   );
   return (
     // Over the content area; only a shown tile-ref body and a rail the host draws take pointer

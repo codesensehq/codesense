@@ -38,6 +38,7 @@ import { createPortal } from "react-dom";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
+import type { TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
@@ -165,6 +166,8 @@ export const TILE_LOADING_WORD_MS = 400;
 const OWN_EVERY_TILE: TileOwnerGate = { owns: () => true, subscribe: () => () => {} };
 const ALWAYS_SHOWN: WindowShownSource = { get: () => true, subscribe: () => () => {} };
 const NO_PINS: ReadonlySet<string> = new Set();
+/** The tiles' divider at every split: the host mounts only with the tiles flag on. */
+const TILES_DIVIDER: TileDividerOptions = {};
 const NO_TABS: ReadonlyMap<string, CellTabs> = new Map();
 
 const sameRect = (a: TileRect | undefined, b: TileRect) =>
@@ -536,6 +539,7 @@ export function TileHost({
             renderRail={widthFloor?.renderRail}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
+            tileDivider={TILES_DIVIDER}
           />
           {bodyLayer ? createPortal(layer, bodyLayer) : layer}
         </div>

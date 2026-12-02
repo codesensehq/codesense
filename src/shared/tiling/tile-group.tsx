@@ -1,5 +1,12 @@
 // SPDX-License-Identifier: MIT
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useGroupRef, type Layout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 
@@ -19,6 +26,41 @@ export interface TileLike {
   /** Stable identity — the workspace id in SW-EW-3 (workspace-level split).
    *  Also the react-resizable-panels Panel `id` (Layout is keyed by it). */
   key: string;
+}
+
+/** The tiles' own divider, set only by the tile host (with tiles on): a 9 px hit area over the
+ *  gap that lights on hover and while held, the resize pointer, and the split as percentages
+ *  while it moves. Unset, a group draws today's handle. */
+export interface TileDividerOptions {
+  /** A key pressed on divider `index` (the divider's arrow steps ride here). */
+  onKeyDown?: (index: number, event: KeyboardEvent<HTMLElement>) => void;
+  /** Divider `index` was double-clicked, after its pair evened. */
+  onDoubleClick?: (index: number) => void;
+}
+
+/** The tiles' divider's hit area across the gap, in pixels. */
+export const TILE_DIVIDER_HIT_PX = 9;
+
+/** A mouse's resize target is the hit area; a finger's stays the library's own. */
+const TILE_DIVIDER_TARGET = { fine: TILE_DIVIDER_HIT_PX, coarse: 20 };
+
+/** The live layout while a divider moves, in tile order, to the one divider held. */
+interface LiveSplit {
+  listen: (listener: (sizes: number[]) => void) => () => void;
+  emit: (sizes: number[]) => void;
+}
+
+function liveSplitChannel(): LiveSplit {
+  const listeners = new Set<(sizes: number[]) => void>();
+  return {
+    listen: (listener) => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    emit: (sizes) => {
+      for (const listener of listeners) listener(sizes);
+    },
+  };
 }
 
 export interface TileRenderContext {
@@ -63,6 +105,8 @@ interface TileGroupProps<T extends TileLike> {
   railPx?: number;
   /** A rail was dragged back out. */
   onUnfold?: (key: string) => void;
+  /** The tiles' divider in place of today's handle (see `TileDividerOptions`). */
+  tileDivider?: TileDividerOptions;
 }
 
 /**
@@ -107,8 +151,12 @@ export function TileGroup<T extends TileLike>({
   railKeys,
   railPx = 30,
   onUnfold,
+  tileDivider,
 }: TileGroupProps<T>) {
   const groupRef = useGroupRef();
+  // The layout as it moves goes to the held divider only: nothing else renders, nothing is
+  // stored, until the release commits once.
+  const [liveSplit] = useState(liveSplitChannel);
   const stored = reconcileSizes(sizes, tiles.length);
   const drawn =
     drawnSizes && drawnSizes.length === tiles.length
@@ -269,6 +317,14 @@ export function TileGroup<T extends TileLike>({
       disabled={disabled || zoomActive}
       defaultLayout={layoutFor(reconciled)}
       onLayoutChanged={handleLayoutChanged}
+      onLayoutChange={
+        tileDivider
+          ? (layout: Layout) => {
+              liveSplit.emit(inTileOrder(layout));
+            }
+          : undefined
+      }
+      resizeTargetMinimumSize={tileDivider ? TILE_DIVIDER_TARGET : undefined}
       onPointerDownCapture={beginUserResize}
       onKeyDownCapture={(e) => onSeparatorKey(e.target)}
       className="h-full w-full"
@@ -282,6 +338,16 @@ export function TileGroup<T extends TileLike>({
           zoomActive={zoomActive}
           isZoomed={tile.key === zoomedKey}
           onEvenPair={() => evenPairAt(i)}
+          divider={
+            tileDivider
+              ? {
+                  index: i,
+                  direction,
+                  live: liveSplit,
+                  options: tileDivider,
+                }
+              : undefined
+          }
         >
           {renderTile(tile, { index: i })}
         </PanelWithHandle>
@@ -311,6 +377,13 @@ interface PanelWithHandleProps {
   isZoomed: boolean;
   /** Even this panel and the next (the separator after it was double-clicked). */
   onEvenPair: () => void;
+  /** The tiles' divider after this panel, in place of today's handle. */
+  divider?: {
+    index: number;
+    direction: "row" | "column";
+    live: LiveSplit;
+    options: TileDividerOptions;
+  };
   children: ReactNode;
 }
 
@@ -324,6 +397,7 @@ function PanelWithHandle({
   zoomActive,
   isZoomed,
   onEvenPair,
+  divider,
   children,
 }: PanelWithHandleProps) {
   // react-resizable-panels v4.8 treats a BARE NUMBER as pixels and a "%"-string
@@ -358,7 +432,10 @@ function PanelWithHandle({
       {/* withHandle = a visible grip; the hover tint makes the otherwise 1px
           separator findable and signals it's draggable. Hidden while zoomed
           (no resizing a single full-region tile). */}
-      {!isLast && (
+      {!isLast && divider && (
+        <TileDivider {...divider} hidden={zoomActive} onEvenPair={onEvenPair} />
+      )}
+      {!isLast && !divider && (
         <ResizableHandle
           withHandle
           onDoubleClick={onEvenPair}
@@ -368,5 +445,89 @@ function PanelWithHandle({
         />
       )}
     </>
+  );
+}
+
+interface TileDividerProps {
+  index: number;
+  direction: "row" | "column";
+  live: LiveSplit;
+  options: TileDividerOptions;
+  hidden: boolean;
+  onEvenPair: () => void;
+}
+
+/** One split's share either side of a divider, as whole percentages of the pair: "62 / 38". */
+function pairReadout(sizes: readonly number[], index: number): string | null {
+  const before = sizes[index];
+  const after = sizes[index + 1];
+  if (before == null || after == null || before + after <= 0) return null;
+  const share = Math.round((before / (before + after)) * 100);
+  return `${share} / ${100 - share}`;
+}
+
+/** The tiles' divider over the separator: lit on hover and while held, the resize pointer over
+ *  its 9 px hit area, and while held the split as percentages, kept here so a drag writes
+ *  nothing per frame. Its keys and double-click go to `options` (the double-click after the
+ *  pair evens). */
+function TileDivider({ index, direction, live, options, hidden, onEvenPair }: TileDividerProps) {
+  const [hovered, setHovered] = useState(false);
+  const [held, setHeld] = useState(false);
+  const [readout, setReadout] = useState<string | null>(null);
+  useEffect(() => {
+    if (!held) return;
+    const stopListening = live.listen((sizes) => {
+      const next = pairReadout(sizes, index);
+      if (next !== null) setReadout(next);
+    });
+    const release = () => {
+      setHeld(false);
+      setReadout(null);
+    };
+    window.addEventListener("pointerup", release);
+    window.addEventListener("pointercancel", release);
+    return () => {
+      stopListening();
+      window.removeEventListener("pointerup", release);
+      window.removeEventListener("pointercancel", release);
+    };
+  }, [held, index, live]);
+  const lit = hovered || held;
+  const row = direction === "row";
+  return (
+    <ResizableHandle
+      data-tile-divider=""
+      data-lit={lit ? "true" : "false"}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onPointerDown={() => setHeld(true)}
+      onKeyDown={(event) => options.onKeyDown?.(index, event)}
+      onDoubleClick={() => {
+        onEvenPair();
+        options.onDoubleClick?.(index);
+      }}
+      className={`transition-colors ${
+        lit ? "bg-[var(--cs-accent,#388bfd)]" : "bg-[var(--cs-sidebar-border,#30363d)]"
+      } ${hidden ? "hidden" : ""}`}
+    >
+      <span
+        aria-hidden="true"
+        data-divider-hit=""
+        className={`absolute z-20 ${
+          row
+            ? "inset-y-0 left-1/2 w-[9px] -translate-x-1/2 cursor-col-resize"
+            : "inset-x-0 top-1/2 h-[9px] -translate-y-1/2 cursor-row-resize"
+        }`}
+      />
+      {readout !== null && (
+        <span
+          aria-hidden="true"
+          data-divider-readout=""
+          className="pointer-events-none absolute top-1/2 left-1/2 z-30 -translate-x-1/2 -translate-y-1/2 rounded bg-popover px-1.5 py-0.5 text-xs whitespace-nowrap text-popover-foreground tabular-nums shadow"
+        >
+          {readout}
+        </span>
+      )}
+    </ResizableHandle>
   );
 }
