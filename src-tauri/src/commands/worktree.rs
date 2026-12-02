@@ -6384,6 +6384,39 @@ detached
         assert!(wts[2..].iter().all(|wt| statuses_in(wt) == 1));
     }
 
+    /// A branch switched in one of 60 idle worktrees: the next listing reads only that worktree
+    /// again, keeps every row, and names the new branch. The listing's gate and deadline stay
+    /// as they are.
+    #[test]
+    fn a_branch_switch_in_one_of_sixty_worktrees_reads_only_that_one_again() {
+        use super::super::worktree_probe::test_hooks::spawned_under;
+        use super::super::worktree_probe::{LISTING_GIT_SLOTS, PROBE_TIMEOUT};
+        let tmp = TempDir::new().unwrap();
+        let (home, ctx, slug, wts) = recorded_worktrees(&tmp, 60);
+        let paths = |listing: &ManagedWorktreeListing| {
+            let mut paths: Vec<String> = listing.rows.iter().map(|r| r.path.clone()).collect();
+            paths.sort();
+            paths
+        };
+        let first = list_once(&home, &ctx, &slug, &nobody_live());
+        assert_eq!(first.rows.len(), 60);
+        let before: Vec<usize> = wts.iter().map(|wt| spawned_under(wt).len()).collect();
+
+        run_git(&["switch", "-c", "feat/w7-switched"], &wts[7]).unwrap();
+        let after = list_once(&home, &ctx, &slug, &nobody_live());
+
+        assert_eq!(paths(&after), paths(&first), "membership changed");
+        let switched = wts[7].to_string_lossy();
+        let row = after.rows.iter().find(|r| r.path == switched).unwrap();
+        assert_eq!(row.branch.as_deref(), Some("feat/w7-switched"));
+        assert!(spawned_under(&wts[7]).len() > before[7]);
+        for (i, wt) in wts.iter().enumerate().filter(|(i, _)| *i != 7) {
+            assert_eq!(spawned_under(wt).len(), before[i], "w{i} was read again");
+        }
+        assert_eq!(LISTING_GIT_SLOTS, 4);
+        assert_eq!(PROBE_TIMEOUT, Duration::from_secs(3));
+    }
+
     /// A context worktree registered on `branch` at `root`.
     fn context_record(
         root: &Path,
