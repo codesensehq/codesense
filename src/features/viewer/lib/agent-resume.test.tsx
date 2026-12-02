@@ -73,7 +73,9 @@ describe("the resume state of an agent tile", () => {
     try {
       useInboxSessionsStore.setState({ sessions: null });
       useViewerStore.setState((s) => ({ terminalLayout: { ...s.terminalLayout, hydrated: true } }));
-      const { result } = renderHook(() => useAgentResume(LEAD_KEY));
+      const { result } = renderHook(() =>
+        useAgentResume(LEAD_KEY, { headless: false, running: "" }),
+      );
       expect(result.current).toBe("reconnecting");
       act(() => useInboxSessionsStore.setState({ sessions: [] }));
       expect(result.current).toBe("resuming");

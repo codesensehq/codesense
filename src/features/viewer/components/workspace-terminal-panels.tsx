@@ -2049,7 +2049,10 @@ export const WorkspaceLeafBody = memo(function WorkspaceLeafBody({
   const themeConfig = useTerminalThemeConfig();
   const isFocused = useFocusedWorkspaceId(teamKey) === workspaceId;
   const storyId = ws?.kind === "story" ? ws.storyId : undefined;
-  const noLead = useInboxSessionsStore((s) => !!storyId && storyLead(storyId, s.sessions) === null);
+  // An unread session list is not "no lead": the cell waits for it rather than flash.
+  const noLead = useInboxSessionsStore(
+    (s) => !!storyId && s.sessions !== null && storyLead(storyId, s.sessions) === null,
+  );
   const noTabs = useWorkspaceTabs(teamKey, workspaceId).tabs.length === 0;
   if (!ws) return null;
   // A story with no lead and no terminal keeps the CLI empty state's actions in its cell.

@@ -242,3 +242,24 @@ fn reveal_names_only_the_file_a_valid_id_names() {
     let off = store(home.path(), false);
     assert!(reveal_target(false, &off, "main").is_err());
 }
+
+#[cfg(unix)]
+#[test]
+fn reveal_refuses_a_folder_or_a_symlink_at_the_groups_file() {
+    let home = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let s = store(home.path(), true);
+    commit(&s, "main", &main_file(), 0, &[place("ws-a")]).unwrap();
+    let dir = reveal_target(true, &s, "main")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    std::fs::create_dir(dir.join("boxed.json")).unwrap();
+    assert!(reveal_target(true, &s, "boxed").is_err());
+    let theirs = outside.path().join("theirs.json");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    std::os::unix::fs::symlink(&theirs, dir.join("linked.json")).unwrap();
+    assert!(reveal_target(true, &s, "linked").is_err());
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+}

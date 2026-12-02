@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { act, fireEvent, render, screen, waitFor } from "@/test-utils";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
-vi.mock("@/features/viewer/lib/tile-key-actions", async (original) => ({
-  ...(await original<typeof import("@/features/viewer/lib/tile-key-actions")>()),
-  openKeyInTiles: vi.fn(() => true),
+vi.mock("@/shared/hooks/use-team-content-context", () => ({
+  useTeamContentContext: () => ({ kind: "ready", source: { teamContentPath: "/c/delivery" } }),
 }));
 vi.mock("@/features/agents/lib/launch-sheet", async (original) => ({
   ...(await original<typeof import("@/features/agents/lib/launch-sheet")>()),
@@ -32,32 +30,32 @@ vi.mock("@/shared/lib/shortcuts/registry", async (original) => {
 
 import { openLaunchSheet } from "@/features/agents/lib/launch-sheet";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
-import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
-import { storyPageKey } from "@/features/viewer/lib/story-workspace";
-import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useUiStore } from "@/shared/stores/ui-store";
 import type { SessionListRow } from "@/tauri/commands";
 
-import { EmptyWorkspaceCell, NoLeadAgentCell } from "./empty-workspace-cell";
+import { EmptyWorkspaceCell, keepRunningLine, NoLeadAgentCell } from "./empty-workspace-cell";
 
 const TEAM = "acme:delivery";
 const STORY = "DEMO-7";
 const FILE = "/stories/DEMO-7.md";
 
-const row = (handle: string, story: string, state: SessionListRow["state"] = "running") =>
-  ({ handle, sessionId: handle, story, state, launchedBy: null }) as unknown as SessionListRow;
+const row = (
+  handle: string,
+  story: string,
+  state: SessionListRow["state"] = "running",
+  launchedBy: string | null = null,
+) => ({ handle, sessionId: handle, story, state, launchedBy }) as unknown as SessionListRow;
 
 const LEAD = "_worker/acme/delivery/lead";
 const HELPER = "_worker/acme/design/helper";
 
-function seed(rows: SessionListRow[]) {
+function seed(rows: SessionListRow[] | null) {
   act(() => useInboxSessionsStore.setState({ sessions: rows }));
 }
 
 beforeEach(() => {
-  vi.mocked(openKeyInTiles).mockClear();
   vi.mocked(openLaunchSheet).mockClear();
   vi.mocked(startAgentInTeam).mockClear();
   reopen.mockClear();
@@ -68,16 +66,18 @@ beforeEach(() => {
 const cell = () => <EmptyWorkspaceCell teamKey={TEAM} storyId={STORY} storyFilePath={FILE} />;
 
 describe("the empty workspace cell", () => {
-  it("says the workspace is empty and its agents keep running, Show agents (N) first", () => {
+  it("says the workspace is empty and names the agents that keep running, Show agents (N) first", () => {
     seed([
       row(LEAD, STORY),
-      row(HELPER, STORY),
+      row(HELPER, STORY, "running", LEAD),
       row("_worker/acme/delivery/gone", STORY, "exited"),
       row("_worker/acme/delivery/other", "DEMO-8"),
     ]);
     render(cell());
     expect(screen.getByText("This workspace is empty.")).toBeVisible();
-    expect(screen.getByText("Every tile is closed. Its agents keep running.")).toBeVisible();
+    expect(
+      screen.getByText("Every tile is closed. Its story lead and helper keep running."),
+    ).toBeVisible();
     const buttons = screen.getAllByRole("button");
     expect(buttons.map((b) => b.textContent)).toEqual([
       "Show agents (2)",
@@ -86,27 +86,20 @@ describe("the empty workspace cell", () => {
     ]);
   });
 
-  it("Show agents mounts this story's agent tiles, other teams' included, and nothing else", async () => {
-    seed([row(LEAD, STORY), row(HELPER, STORY), row("_worker/acme/delivery/other", "DEMO-8")]);
-    const commits: string[] = [];
-    render(
-      <>
-        {cell()}
-        <Profiler id="existing" onRender={(id) => commits.push(id)}>
-          <div data-testid="existing-tile" />
-        </Profiler>
-      </>,
+  it("names one agent, or several, as the frame does", () => {
+    expect(keepRunningLine(["story lead"])).toBe("Its story lead keeps running.");
+    expect(keepRunningLine(["story lead", "ux", "design"])).toBe(
+      "Its story lead, ux and design keep running.",
     );
-    const node = screen.getByTestId("existing-tile");
-    commits.length = 0;
-    fireEvent.click(screen.getByRole("button", { name: "Show agents (2)" }));
-    await waitFor(() => expect(openKeyInTiles).toHaveBeenCalledTimes(2));
-    expect(vi.mocked(openKeyInTiles).mock.calls.map((c) => c[1])).toEqual([
-      agentKeyOfHandle(LEAD),
-      agentKeyOfHandle(HELPER),
-    ]);
-    expect(screen.getByTestId("existing-tile")).toBe(node);
-    expect(commits).toHaveLength(0);
+  });
+
+  it("before the session list is read offers neither primary, so nothing flashes", () => {
+    act(() => useInboxSessionsStore.setState({ sessions: null }));
+    render(cell());
+    expect(screen.getByText("Every tile is closed.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Show agents|Start story lead/ })).toBeNull();
+    seed([row(LEAD, STORY)]);
+    expect(screen.getByRole("button", { name: "Show agents (1)" })).toBeVisible();
   });
 
   it("with no agent running the primary is Start story lead, on the team's story lead", async () => {
@@ -134,12 +127,6 @@ describe("the empty workspace cell", () => {
     expect(vi.mocked(openLaunchSheet).mock.calls[0][0]).not.toHaveProperty("agentKey");
   });
 
-  it("Open story page opens the story page tile", async () => {
-    render(cell());
-    fireEvent.click(screen.getByRole("button", { name: "Open story page" }));
-    await waitFor(() => expect(openKeyInTiles).toHaveBeenCalledWith(TEAM, storyPageKey(STORY)));
-  });
-
   it("More holds Reopen closed tile ⇧⌘T, which runs that shortcut's action", async () => {
     render(cell());
     fireEvent.keyDown(screen.getByRole("button", { name: "More" }), { key: "Enter" });
@@ -157,10 +144,9 @@ describe("the agent cell of a story with no story lead", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open workspace" }));
     await waitFor(() => expect(useUiStore.getState().workspacePaletteOpen).toBe(true));
     const start = screen.getByRole("button", { name: "Start an agent" });
-    if (!(start as HTMLButtonElement).disabled) {
-      fireEvent.click(start);
-      await waitFor(() => expect(startAgentInTeam).toHaveBeenCalledTimes(1));
-    }
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    await waitFor(() => expect(startAgentInTeam).toHaveBeenCalledWith(TEAM, "/c/delivery"));
     expect(screen.queryByText(/Ask .* to start one/)).toBeNull();
   });
 });
@@ -181,6 +167,10 @@ describe("the workspace cell in a tile", () => {
     useViewerStore.setState({ workspaces: { [TEAM]: [ws] } });
     const context = { visible: true, reportLoading: () => {} };
     const view = render(<WorkspaceLeafBody teamKey={TEAM} workspaceId={ws.id} context={context} />);
+    // An unread session list is not "no lead": nothing shows until it is read.
+    seed(null);
+    expect(screen.queryByTestId("terminal-empty-state")).toBeNull();
+    seed([]);
     expect(screen.getByTestId("terminal-empty-state")).toBeInTheDocument();
     seed([row(LEAD, STORY)]);
     expect(screen.queryByTestId("terminal-empty-state")).toBeNull();

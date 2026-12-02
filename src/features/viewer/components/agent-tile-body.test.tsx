@@ -87,6 +87,18 @@ vi.mock("@/tauri/commands", async (orig) => ({
   storyTotals: async () => ({ stories: { "431": { totals: {}, prs: [{ number: 553 }] } } }),
 }));
 vi.mock("../hooks/use-cli-repo-path", () => ({ useCliRepoPath: () => "/repo" }));
+// The resume state as a test sets it; the facts the body hands it are recorded.
+const resume = vi.hoisted(() => ({
+  value: null as import("../lib/agent-resume").AgentResume,
+  facts: [] as { headless: boolean; running: string }[],
+}));
+vi.mock("../lib/agent-resume", async (orig) => ({
+  ...(await orig<typeof import("../lib/agent-resume")>()),
+  useAgentResume: (_key: string, facts: { headless: boolean; running: string }) => {
+    resume.facts.push(facts);
+    return resume.value;
+  },
+}));
 vi.mock("../lib/cli-workspace/store/terminal-selectors", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/cli-workspace/store/terminal-selectors")>()),
   useSessionTeamKey: (tabId: string) => (tabId ? "acme:default" : null),
@@ -133,6 +145,7 @@ const body = (place: typeof PLACE = PLACE) =>
   render(<AgentTileBody tileKey={DEV} context={CONTEXT} place={place} />);
 
 beforeEach(() => {
+  resume.value = null;
   seen.terminal.mockClear();
   seen.run.mockClear();
   seen.interrupted.mockClear();
@@ -284,42 +297,31 @@ describe("an agent tile's body", () => {
 });
 
 describe("an agent tile coming back", () => {
+  const mountBody = (reportLoading = vi.fn()) => ({
+    reportLoading,
+    view: render(
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
+    ),
+  });
+
   it("as the app starts: Reconnecting… over the host's skeleton, never nothing", () => {
     seed(null);
     useInboxSessionsStore.setState({ sessions: null });
-    const reportLoading = vi.fn();
-    render(
-      <AgentTileBody
-        tileKey={DEV}
-        context={{ visible: true, reportLoading }}
-        place={PLACE}
-        resume="reconnecting"
-      />,
-    );
+    resume.value = "reconnecting";
+    const { reportLoading } = mountBody();
     expect(screen.getByRole("status")).toHaveTextContent("Reconnecting…");
     expect(reportLoading).toHaveBeenLastCalledWith(true);
   });
 
   it("as a workspace opens: Resuming over its pane, then the pane alone, loaded", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive" });
-    const reportLoading = vi.fn();
-    const view = render(
-      <AgentTileBody
-        tileKey={DEV}
-        context={{ visible: true, reportLoading }}
-        place={PLACE}
-        resume="resuming"
-      />,
-    );
+    resume.value = "resuming";
+    const { reportLoading, view } = mountBody();
     expect(screen.getByRole("status")).toHaveTextContent("Resuming");
     expect(screen.getByTestId("terminal")).toBeInTheDocument();
+    resume.value = null;
     view.rerender(
-      <AgentTileBody
-        tileKey={DEV}
-        context={{ visible: true, reportLoading }}
-        place={PLACE}
-        resume={null}
-      />,
+      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
     );
     expect(screen.queryByRole("status")).toBeNull();
     expect(reportLoading).toHaveBeenLastCalledWith(false);
@@ -327,27 +329,20 @@ describe("an agent tile coming back", () => {
 
   it("an agent the session list never listed: a plain line naming it, not loading", () => {
     seed(null);
-    const reportLoading = vi.fn();
-    render(
-      <AgentTileBody
-        tileKey={DEV}
-        context={{ visible: true, reportLoading }}
-        place={PLACE}
-        resume="missing"
-      />,
-    );
+    resume.value = "missing";
+    const { reportLoading } = mountBody();
     expect(screen.getByText("dev isn't running.")).toBeVisible();
     expect(screen.queryByRole("status")).toBeNull();
     expect(reportLoading).toHaveBeenLastCalledWith(false);
   });
 
-  it("with no resume prop reports nothing to the host", () => {
+  it("hands the resume state the headless and running facts it reads itself", () => {
     seed(running, { sessionId: "sid-dev", kind: "interactive" });
-    const reportLoading = vi.fn();
-    render(
-      <AgentTileBody tileKey={DEV} context={{ visible: true, reportLoading }} place={PLACE} />,
-    );
-    expect(reportLoading).not.toHaveBeenCalled();
+    resume.facts.length = 0;
+    mountBody();
+    expect(resume.facts.at(-1)).toEqual({ headless: false, running: "sid-dev" });
+    act(() => seed(running, { sessionId: "sid-dev", kind: "headless" }));
+    expect(resume.facts.at(-1)).toEqual({ headless: true, running: "sid-dev" });
   });
 });
 

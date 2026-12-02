@@ -15,9 +15,7 @@ import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions
 import type { TileBodyContext } from "@/shared/tiling/tile-host";
 
 import { useSessionTab, useTerminalLayoutHydrated } from "./cli-workspace/store/terminal-selectors";
-import { useAgentListProjectionStore } from "./agent-list-projection";
-import { isHeadlessSession } from "./agent-row-presentation";
-import { handleOfAgentKey, runningSessionOfAgentKey } from "./session-of-agent-key";
+import { handleOfAgentKey } from "./session-of-agent-key";
 
 export type AgentResume = "reconnecting" | "resuming" | "missing" | null;
 
@@ -50,14 +48,14 @@ export function agentResumeOf(facts: AgentResumeFacts): AgentResume {
   return null;
 }
 
-/** The resume state of the agent tile `tileKey`. */
-export function useAgentResume(tileKey: string): AgentResume {
+/** The resume state of the agent tile `tileKey`, given what its body already reads: whether the
+ *  agent runs headless, and its running session ("" for none). */
+export function useAgentResume(
+  tileKey: string,
+  { headless, running }: { headless: boolean; running: string },
+): AgentResume {
   const listed = useInboxSessionsStore((s) => s.sessions !== null);
   const handle = handleOfAgentKey(tileKey);
-  const headless = useAgentListProjectionStore((s) => {
-    const row = s.sessions?.find((r) => r.handle === handle);
-    return row !== undefined && isHeadlessSession(row);
-  });
   const known = useInboxSessionsStore((s) => !!s.sessions?.some((row) => row.handle === handle));
   const [expired, setExpired] = useState(false);
   const unknown = listed && !known;
@@ -69,7 +67,6 @@ export function useAgentResume(tileKey: string): AgentResume {
       setExpired(false);
     };
   }, [unknown]);
-  const running = useInboxSessionsStore((s) => runningSessionOfAgentKey(tileKey, s.sessions) ?? "");
   const hydrated = useTerminalLayoutHydrated();
   const tab = useSessionTab(running);
   return agentResumeOf({
@@ -84,17 +81,25 @@ export function useAgentResume(tileKey: string): AgentResume {
 }
 
 /** Reports `resume` to the tile host before paint: loading while set, else ready, so a later
- *  resume shows over the tile's last frame. Ready is said once, not on every render; with no
- *  `resume` given, nothing is said. */
-export function useResumeLoading(context: TileBodyContext, resume: AgentResume | undefined) {
+ *  resume shows over the tile's last frame. Ready is said once, not on every render, and again
+ *  as the body unmounts while loading, so a body that swaps it out (a crash, an offline machine)
+ *  is never left under the skeleton. */
+export function useResumeLoading(context: TileBodyContext, resume: AgentResume) {
   const { reportLoading } = context;
   const reported = useRef<boolean | null>(null);
-  const loading = resume === undefined ? null : resume === "reconnecting" || resume === "resuming";
+  const loading = resume === "reconnecting" || resume === "resuming";
   useLayoutEffect(() => {
-    if (loading === null || reported.current === loading) return;
+    if (reported.current === loading) return;
     reported.current = loading;
     reportLoading(loading);
   }, [loading, reportLoading]);
+  useLayoutEffect(
+    () => () => {
+      if (reported.current) reportLoading(false);
+      reported.current = null;
+    },
+    [reportLoading],
+  );
 }
 
 /** An agent tile's line once its agent is missing: its name, from its key. */

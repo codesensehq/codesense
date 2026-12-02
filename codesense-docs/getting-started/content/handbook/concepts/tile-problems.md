@@ -38,7 +38,7 @@ Choosing that group, from the menu or with its ⌃⌘ number, doesn't switch: th
 
 ## A workspace with every tile closed
 
-When you close every tile of a story's workspace, the workspace says "This workspace is empty." Closing tiles never stops agents, so while the story's agents are still running it adds "Its agents keep running." and offers:
+When you close every tile of a story's workspace, the workspace says "This workspace is empty." Closing tiles never stops agents, so while the story's agents are still running it names them, as in "Its story lead, ux and design keep running.", and offers:
 
 - **Show agents (N):** opens a tile for each agent running on the story, other teams' agents included.
 - **Start story lead**, in its place when no agent is running: opens the launch sheet, with the team's story lead picked when it has one.
@@ -54,6 +54,8 @@ A workspace that isn't a story's keeps its usual "No workspace open" state.
 When the app starts or a workspace opens, the left nav paints as usual, and each tile shows the last thing it showed, greyed, or a skeleton of its own shape until its content arrives. You never get a blank window or one spinner over everything. A tile still loading after a moment says "Loading".
 
 An agent's tile says **Reconnecting…** while the app starts and finds its agents again, and **Resuming** while a workspace opens and reattaches its terminal. Its agent keeps running the whole time; the label goes once the terminal is back.
+
+An agent the app has no session for says **Resuming** for a few seconds after the app has its sessions, as a just-launched agent may not be listed yet. If it still isn't listed, the tile says "‹name› isn't running." and goes back to the agent as soon as it shows up.
 
 ## With tiles off
 

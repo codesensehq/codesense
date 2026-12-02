@@ -3,10 +3,11 @@
  * The two cells a story workspace shows in place of a blank, tiles on only.
  *
  * - The empty workspace cell, when every tile of the story workspace has closed: it says so, and
- *   that the story's agents keep running. Show agents (N) opens the agent tile of each agent
+ *   names the story's agents that keep running. Show agents (N) opens the agent tile of each agent
  *   running on the story, other teams' included; with none running, Start story lead opens the
  *   launch sheet on the team's story lead. Open story page opens the story page tile, and More
- *   holds Reopen closed tile, the ⇧⌘T action.
+ *   holds Reopen closed tile, the ⇧⌘T action. Until the session list is read it offers neither
+ *   primary, so it never flashes Start story lead over agents that run.
  * - The agent cell of a story with no story lead: the CLI empty state's own actions, Start an
  *   agent and Open workspace, inside the workspace's cell.
  *
@@ -28,7 +29,7 @@ import { storyLaunchPrompt } from "@/features/story-launch/story-agent-launch";
 import { useStoryAgentLaunch } from "@/features/story-launch/use-story-agent-launch";
 import { TerminalEmptyState } from "@/features/viewer/components/terminal-empty-state";
 import { agentKeyOfHandle } from "@/features/viewer/lib/session-of-agent-key";
-import { ENDED, storyPageKey } from "@/features/viewer/lib/story-workspace";
+import { ENDED, storyLead, storyPageKey } from "@/features/viewer/lib/story-workspace";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { startAgentInTeam } from "@/features/weft/lib/open-fresh-agent";
 import { AppButton } from "@/shared/components/app-button";
@@ -43,17 +44,46 @@ const REOPEN = "viewer.reopen-closed-tab";
 /** An agent a team names its story lead. */
 const STORY_LEAD = /story[-_ ]?lead/i;
 
-/** The agent tile keys of the agents running on `storyId`, any team, joined by newlines so an
- *  update about another story's agent re-renders nothing. */
-function useStoryAgentKeys(storyId: string): string[] {
-  const joined = useInboxSessionsStore((s) =>
-    (s.sessions ?? [])
+interface StoryAgent {
+  key: string;
+  /** "story lead" for the story's lead, else the agent's name. */
+  name: string;
+}
+
+/** The agents running on `storyId`, any team, or null until the session list is read. Joined
+ *  into one string so an update about another story's agent re-renders nothing. */
+function useStoryAgents(storyId: string): StoryAgent[] | null {
+  const joined = useInboxSessionsStore((s) => {
+    if (s.sessions === null) return null;
+    const lead = storyLead(storyId, s.sessions);
+    return s.sessions
       .filter((row) => row.story === storyId && !ENDED.has(row.state))
-      .map((row) => agentKeyOfHandle(row.handle))
-      .filter((key): key is string => key !== null)
-      .join("\n"),
+      .flatMap((row) => {
+        const key = agentKeyOfHandle(row.handle);
+        if (!key) return [];
+        const name = row === lead ? "story lead" : key.slice(key.lastIndexOf("/") + 1);
+        return [`${key}\t${name}`];
+      })
+      .join("\n");
+  });
+  return useMemo(
+    () =>
+      joined === null
+        ? null
+        : joined
+          ? joined.split("\n").map((entry) => {
+              const [key, name] = entry.split("\t");
+              return { key, name };
+            })
+          : [],
+    [joined],
   );
-  return useMemo(() => (joined ? joined.split("\n") : []), [joined]);
+}
+
+/** "Its story lead, ux and design keep running." */
+export function keepRunningLine(names: readonly string[]): string {
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0];
+  return `Its ${list} ${names.length > 1 ? "keep" : "keeps"} running.`;
 }
 
 /** Runs `act` once the tiles flag says on. */
@@ -70,12 +100,13 @@ export const EmptyWorkspaceCell = memo(function EmptyWorkspaceCell({
   storyId: string;
   storyFilePath: string;
 }) {
-  const agentKeys = useStoryAgentKeys(storyId);
+  const agents = useStoryAgents(storyId);
+  const agentKeys = agents?.map((agent) => agent.key) ?? [];
   const launch = useStoryAgentLaunch(teamKey);
   const reopenKey = formatKeystrokeDisplay(useEffectiveShortcut(REOPEN));
 
   const showAgents = whenTiles(() => {
-    for (const key of agentKeys) openKeyInTiles(teamKey, key);
+    for (const key of agentKeys) openKeyInTiles(teamKey, key, { empty: true });
   });
   const startLead = whenTiles(() => {
     const lead = launch?.agents.find((a) => STORY_LEAD.test(a.name) || STORY_LEAD.test(a.agentKey));
@@ -86,7 +117,9 @@ export const EmptyWorkspaceCell = memo(function EmptyWorkspaceCell({
       task: storyLaunchPrompt(storyFilePath),
     });
   });
-  const openStoryPage = whenTiles(() => openKeyInTiles(teamKey, storyPageKey(storyId)));
+  const openStoryPage = whenTiles(() =>
+    openKeyInTiles(teamKey, storyPageKey(storyId), { empty: true }),
+  );
   const reopenClosed = whenTiles(() => void findShortcutAction(REOPEN)?.run());
 
   return (
@@ -97,15 +130,15 @@ export const EmptyWorkspaceCell = memo(function EmptyWorkspaceCell({
       <div className="max-w-sm">
         <p className="text-sm text-foreground">This workspace is empty.</p>
         <p className="mt-1 text-xs text-muted-foreground">
-          {agentKeys.length > 0
-            ? "Every tile is closed. Its agents keep running."
+          {agents && agents.length > 0
+            ? `Every tile is closed. ${keepRunningLine(agents.map((agent) => agent.name))}`
             : "Every tile is closed."}
         </p>
       </div>
       <div className="flex items-center gap-2">
-        {agentKeys.length > 0 ? (
+        {agents === null ? null : agents.length > 0 ? (
           <AppButton size="sm" onClick={showAgents}>
-            {`Show agents (${agentKeys.length})`}
+            {`Show agents (${agents.length})`}
           </AppButton>
         ) : (
           <AppButton size="sm" onClick={startLead}>

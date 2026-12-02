@@ -20,7 +20,7 @@
  * switch. An agent that exited shows the ended placeholder (Resume, Remove), since opening a
  * workspace never launches one; one the session list does not know yet renders nothing.
  *
- * While the agent comes back (`resume`: "Reconnecting…" as the app starts, "Resuming" as a
+ * While the agent comes back (`useAgentResume`: "Reconnecting…" as the app starts, "Resuming" as a
  * workspace opens) the body says so over what it has and reports loading, so the host shows the
  * tile's last frame or its skeleton under the label, never a blank tile. An agent the session
  * list still has no row for a while after it was read says it isn't running.
@@ -53,8 +53,8 @@ import { useAgentListProjectionStore } from "../lib/agent-list-projection";
 import {
   AgentMissingLine,
   AgentResumeLabel,
+  useAgentResume,
   useResumeLoading,
-  type AgentResume,
 } from "../lib/agent-resume";
 import { closeKeyInTiles } from "../lib/tile-key-actions";
 import { isHeadlessSession } from "../lib/agent-row-presentation";
@@ -153,13 +153,14 @@ export function AgentTileBody({
   tileKey,
   context,
   place,
-  resume,
 }: {
   tileKey: string;
   context: TileBodyContext;
   place: { team: FrameTeam | null };
-  resume?: AgentResume;
 }) {
+  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
+  const running = useRunningSessionOfAgentKey(tileKey);
+  const resume = useAgentResume(tileKey, { headless, running });
   useResumeLoading(context, resume);
   const label =
     resume === "missing" ? (
@@ -170,8 +171,6 @@ export function AgentTileBody({
   // The team whose tree the tile was in when it first mounted: a key in one team's tile never
   // shows another team's agent.
   const tileTeam = place.team ? buildTeamKey(place.team.org, place.team.team) : null;
-  const headless = useAgentRowFields(tileKey, (row) => row !== undefined && isHeadlessSession(row));
-  const running = useRunningSessionOfAgentKey(tileKey);
   const tabId = headless ? "" : running;
   const teamKey = useSessionTeamKey(tabId);
   const view = useAgentTileView(tileKey, tabId);
