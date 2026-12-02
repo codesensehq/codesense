@@ -35,8 +35,6 @@ mod inherited;
 mod partial;
 mod scan_cache;
 mod walk;
-#[cfg(test)]
-mod walk_oracle;
 
 use partial::ScanBudget;
 pub use partial::ScanProgress;

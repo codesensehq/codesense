@@ -2,6 +2,10 @@
 //! The scan's last pass: the tree, from the listing and what `resolve` found
 //! for each entry. Pure: no I/O, no cache and no failure bookkeeping, so it
 //! builds the same tree from the same inputs.
+//!
+//! What the scan hasn't reached yet is pending: a dir not listed is an empty
+//! pending node, and a story or main doc not resolved (`slots` may be shorter
+//! than `listing.files`) is a pending row with only its name and path.
 
 use std::path::Path;
 
@@ -12,7 +16,8 @@ use super::{
     DerivedPipelineTree, DocRef, MainDoc, MetadataValidityConfig, ScanStats, StoryRef,
 };
 
-/// The tree rooted at `listing.dirs[0]`.
+/// The tree rooted at `listing.dirs[0]`; `slots` holds what `resolve` found
+/// for each file, in `listing.files` order.
 pub(super) fn build(
     listing: &DirListing,
     slots: &[Resolved<'_>],
@@ -67,8 +72,11 @@ fn build_dir(
                 .map(|s| s.to_string_lossy().to_string())
                 .unwrap_or_default()
         };
-        match (entry.kind, &slots[at as usize]) {
-            (EntryKind::Story, Resolved::Fresh(cached)) => {
+        if dir.main == Some(at) {
+            continue;
+        }
+        match (entry.kind, slots.get(at as usize)) {
+            (EntryKind::Story, Some(Resolved::Fresh(cached))) => {
                 // RF-perf-11 (AC-1): the build phase is `route_file_entry`
                 // alone, timed the same on both arms.
                 let build_t = stats.timer();
@@ -86,7 +94,7 @@ fn build_dir(
                 );
                 stats.add_build(build_t);
             }
-            (EntryKind::Story, Resolved::Parse(parse)) => {
+            (EntryKind::Story, Some(Resolved::Parse(parse))) => {
                 let build_t = stats.timer();
                 route_file_entry(
                     name(),
@@ -101,30 +109,36 @@ fn build_dir(
                 );
                 stats.add_build(build_t);
             }
-            (EntryKind::Supporting, _) => docs.push(DocRef {
-                file_name: name(),
-                file_path: entry.path.display().to_string(),
-                metadata_valid: true,
-                metadata_invalid_reason: None,
-                // Supporting docs (images, canvases) carry no frontmatter → never a subject.
-                subject_id: None,
-                source_team: None,
-                overrides_team: None,
-                pending: false,
-            }),
-            // The main doc, the other candidates, and stories never resolved.
+            // A plain row: a supporting doc, or a story-kind file not read
+            // yet, which is routed to `stories` or `docs` once it is.
+            (EntryKind::Supporting, _) | (EntryKind::Story, None | Some(Resolved::Skipped)) => {
+                docs.push(DocRef {
+                    file_name: name(),
+                    file_path: entry.path.display().to_string(),
+                    metadata_valid: true,
+                    metadata_invalid_reason: None,
+                    // Supporting docs (images, canvases) carry no frontmatter → never a subject.
+                    subject_id: None,
+                    source_team: None,
+                    overrides_team: None,
+                    pending: entry.kind == EntryKind::Story,
+                })
+            }
+            // The other candidates, and a story a strict scan couldn't read.
             _ => {}
         }
     }
 
-    let main_doc = dir.main.and_then(|at| match &slots[at as usize] {
-        Resolved::Main(parse) => Some(main_doc_from(
-            &listing.files[at as usize].path,
-            parse,
-            meta_cfg,
-        )),
-        _ => None,
+    let main_doc = dir.main.and_then(|at| {
+        let path = &listing.files[at as usize].path;
+        match slots.get(at as usize) {
+            Some(Resolved::Main(parse)) => Some(main_doc_from(path, parse, meta_cfg)),
+            None | Some(Resolved::Skipped) => Some(pending_main_doc(path)),
+            _ => None,
+        }
     });
+    let files_pending =
+        docs.iter().any(|doc| doc.pending) || main_doc.as_ref().is_some_and(|main| main.pending);
 
     let sub_epics: Vec<DerivedPipelineTree> = dir
         .subdirs
@@ -135,8 +149,11 @@ fn build_dir(
     // Only run ordering validation when the JSON has a `version` field: a
     // config-only `pipeline.json` (e.g. `{}`) gives no order_error badge. Read
     // errors and unparseable JSON still surface as order_error.
+    // A dir with files not read yet waits for them: its stories aren't all
+    // known, so the order would name missing ones.
     let (order, order_error) = match &dir.pipeline_json {
         None => (None, None),
+        Some(_) if files_pending => (None, None),
         Some(Err(read_err)) => (None, Some(read_err.clone())),
         Some(Ok(content)) => match serde_json::from_str::<serde_json::Value>(content) {
             Err(e) => (None, Some(format!("Invalid JSON: {}", e))),
@@ -158,8 +175,25 @@ fn build_dir(
         order,
         order_error,
         main_doc,
-        pending: false,
+        pending: at >= listing.listed,
         progress: None,
+    }
+}
+
+/// The main doc at `path`, not read yet.
+fn pending_main_doc(path: &Path) -> MainDoc {
+    MainDoc {
+        file_path: path.to_string_lossy().into_owned(),
+        title_meta: None,
+        story_id: None,
+        status: None,
+        sprint: None,
+        metadata_valid: true,
+        metadata_invalid_reason: None,
+        supporting_docs: None,
+        purpose_text: None,
+        subject_id: None,
+        pending: true,
     }
 }
 

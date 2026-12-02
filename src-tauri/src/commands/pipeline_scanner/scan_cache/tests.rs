@@ -507,11 +507,11 @@ fn a_file_that_changes_during_its_read_is_used_but_not_stored() {
     assert_eq!((hits, inline), (1, 1));
 }
 
-// ----- The walk and the build split: the same tree as the walk it replaced --
+// ----- The walk, resolve and build passes: one tree in every mode ----------
 
-/// The split scan compared with the walk it replaced (the oracle), on the same
-/// trees, caches and callers: equal trees or errors, equal counters, and the
-/// same paths looked up in the scan cache.
+/// The scan in each mode, with and without caches, on the same trees and
+/// callers: one tree, the same counters, and cuts and failures in the
+/// listing's (breadth-first) order.
 mod split {
     use std::fs;
     use std::path::{Path, PathBuf};
@@ -520,7 +520,6 @@ mod split {
 
     use super::{fresh_cache, is_cached, json, mixed, seams, stamp, write, STORY};
     use crate::commands::pipeline_scanner::scan_cache::{ScanSession, SharedScanParseCache};
-    use crate::commands::pipeline_scanner::walk_oracle::oracle_walk_dir;
     use crate::commands::pipeline_scanner::{
         default_summary_headings, scan_dir, scan_outcome, walk, DerivedPipelineTree,
         MetadataValidityConfig, PhaseAccum, ScanBudget, ScanStats,
@@ -533,16 +532,6 @@ mod split {
     /// as its main doc; every other dir falls back to the README names.
     const MAIN_DOC: &str = "Epic.md";
 
-    type Walker = fn(
-        &Path,
-        String,
-        &str,
-        &[String],
-        Option<&FrontmatterCache>,
-        &ScanStats,
-        &MetadataValidityConfig,
-    ) -> DerivedPipelineTree;
-
     /// How both sides scan.
     struct Scan<'a> {
         fc: Option<&'a FrontmatterCache>,
@@ -551,29 +540,7 @@ mod split {
         deadline: bool,
     }
 
-    /// Each side's own scan cache, warmed by its own scans.
-    struct Sides {
-        oracle: Option<SharedScanParseCache>,
-        split: Option<SharedScanParseCache>,
-    }
-
-    impl Sides {
-        fn uncached() -> Self {
-            Self {
-                oracle: None,
-                split: None,
-            }
-        }
-
-        fn cached() -> Self {
-            Self {
-                oracle: Some(fresh_cache()),
-                split: Some(fresh_cache()),
-            }
-        }
-    }
-
-    /// What one side's scan gave and counted.
+    /// What a scan gave and counted.
     #[derive(Debug, PartialEq)]
     struct Counters {
         hits: usize,
@@ -588,7 +555,6 @@ mod split {
     }
 
     fn run(
-        walker: Walker,
         root: &Path,
         scan: &Scan,
         cache: Option<&SharedScanParseCache>,
@@ -601,7 +567,7 @@ mod split {
             scan: cache.map(|cache| ScanSession::new(Arc::clone(cache), true)),
             ..ScanStats::new()
         };
-        let tree = walker(
+        let tree = scan_dir(
             root,
             String::new(),
             MAIN_DOC,
@@ -646,54 +612,57 @@ mod split {
             String::from_utf8_lossy(&text.as_bytes()[start..end]).into_owned()
         };
         panic!(
-            "{what}: the split differs from the oracle at byte {at}\noracle: …{}…\nsplit:  …{}…",
+            "{what}: the trees differ at byte {at}\nexpected: …{}…\nactual:   …{}…",
             around(a),
             around(b)
         );
     }
 
-    /// Scan `root` with the oracle, then with the split, each with its own
-    /// scan cache, and assert they agree. Returns the split's result.
-    fn compare(root: &Path, scan: &Scan, sides: &Sides) -> Result<DerivedPipelineTree, String> {
+    /// Scan `root` as `scan` says, with `cache` as its scan cache.
+    fn scan_with(
+        root: &Path,
+        scan: &Scan,
+        cache: Option<&SharedScanParseCache>,
+    ) -> (Result<DerivedPipelineTree, String>, Counters) {
         let deadline = scan
             .deadline
             .then(|| Instant::now() + Duration::from_secs(600));
-        let (oracle, oracle_counts) =
-            run(oracle_walk_dir, root, scan, sides.oracle.as_ref(), deadline);
-        let (split, split_counts) = run(scan_dir, root, scan, sides.split.as_ref(), deadline);
-        match (&oracle, &split) {
-            (Ok(oracle), Ok(split)) => assert_same("tree", &json(oracle), &json(split)),
-            (oracle, split) => assert_eq!(
-                oracle.as_ref().map(json),
-                split.as_ref().map(json),
-                "the same error"
-            ),
-        }
-        assert_eq!(oracle_counts, split_counts, "the same counters");
-        split
+        run(root, scan, cache, deadline)
     }
 
-    /// The comparisons every fixture runs: uncached, legacy and deadline;
-    /// then with both caches cold, warm, and after `edit`.
-    fn compare_runs(root: &Path, fc: &FrontmatterCache, caller: &CallerScope, edit: impl FnOnce()) {
-        for deadline in [false, true] {
-            let scan = Scan {
-                fc: None,
-                caller: caller.clone(),
-                deadline,
-            };
-            compare(root, &scan, &Sides::uncached()).unwrap();
-        }
-        let scan = Scan {
-            fc: Some(fc),
+    /// Every mode scans `root` to one tree: unbounded and deadline with no
+    /// caches, counting the same; then with both caches cold, warm (reading
+    /// nothing) and after `edit` (as a scan with no scan cache sees it).
+    fn one_tree_in_every_mode(
+        root: &Path,
+        fc: &FrontmatterCache,
+        caller: &CallerScope,
+        edit: impl FnOnce(),
+    ) {
+        let scan = |fc: Option<&FrontmatterCache>, deadline: bool| Scan {
+            fc,
             caller: caller.clone(),
-            deadline: true,
+            deadline,
         };
-        let sides = Sides::cached();
-        compare(root, &scan, &sides).unwrap();
-        compare(root, &scan, &sides).unwrap();
+        let (unbounded, unbounded_counts) = scan_with(root, &scan(None, false), None);
+        let (deadline, deadline_counts) = scan_with(root, &scan(None, true), None);
+        assert_same(
+            "deadline",
+            &json(&unbounded.unwrap()),
+            &json(&deadline.unwrap()),
+        );
+        assert_eq!(unbounded_counts, deadline_counts, "the same counters");
+
+        let indexed = scan(Some(fc), true);
+        let cache = fresh_cache();
+        let (cold, _) = scan_with(root, &indexed, Some(&cache));
+        let (warm, warm_counts) = scan_with(root, &indexed, Some(&cache));
+        assert_same("warm", &json(&cold.unwrap()), &json(&warm.unwrap()));
+        assert_eq!(warm_counts.inline, 0, "a warm scan reads nothing");
         edit();
-        compare(root, &scan, &sides).unwrap();
+        let (edited, _) = scan_with(root, &indexed, Some(&cache));
+        let (uncached, _) = scan_with(root, &indexed, None);
+        assert_same("edited", &json(&uncached.unwrap()), &json(&edited.unwrap()));
     }
 
     /// A frontmatter cache that indexes `stories` under `team`.
@@ -940,15 +909,15 @@ mod split {
     }
 
     #[test]
-    fn the_split_matches_the_oracle_on_the_mixed_tree() {
+    fn every_mode_gives_one_complete_tree_on_the_mixed_tree() {
         let m = mixed();
         let fc = index(&m.stories, "default");
         let doc = m.own.join("notes/doc-2.md");
-        compare_runs(&m.own, &fc, &CallerScope::Human, || append(&doc));
+        one_tree_in_every_mode(&m.own, &fc, &CallerScope::Human, || append(&doc));
     }
 
     #[test]
-    fn the_split_matches_the_oracle_on_shaped_trees() {
+    fn every_mode_gives_one_complete_tree_on_shaped_trees() {
         let tmp = tempfile::tempdir().unwrap();
         // The default layout, and the measured one three dirs down.
         for (root, at, mix) in [
@@ -961,27 +930,27 @@ mod split {
             // Half the stories indexed: the rest are misses and index gaps.
             let indexed: Vec<PathBuf> = tree.stories().iter().step_by(2).cloned().collect();
             let fc = index(&indexed, "default");
-            compare_runs(&root, &fc, &CallerScope::Human, || {
+            one_tree_in_every_mode(&root, &fc, &CallerScope::Human, || {
                 tree.edit(1).unwrap();
             });
         }
     }
 
     #[test]
-    fn the_split_matches_the_oracle_on_the_hand_fixture() {
+    fn every_mode_gives_one_complete_tree_on_the_hand_fixture() {
         let hand = hand();
         let fc = index(&hand.stories, "parent");
         let edited = hand.content.join("epics/valid/story-2.md");
-        compare_runs(&hand.content, &fc, &CallerScope::Human, || append(&edited));
+        one_tree_in_every_mode(&hand.content, &fc, &CallerScope::Human, || append(&edited));
     }
 
     #[test]
-    fn the_split_matches_the_oracle_under_admission() {
+    fn every_mode_gives_one_complete_tree_under_admission() {
         let hand = hand();
         let fc = index(&hand.stories, "parent");
         let child = child(&hand);
         let readme = hand.content.join("README.md");
-        compare_runs(&hand.content, &fc, &child, || append(&readme));
+        one_tree_in_every_mode(&hand.content, &fc, &child, || append(&readme));
 
         // The child's view hides what the parent doesn't share; a human's
         // hides nothing.
@@ -991,7 +960,7 @@ mod split {
                 caller: caller.clone(),
                 deadline: true,
             };
-            compare(&hand.content, &scan, &Sides::uncached()).unwrap()
+            scan_with(&hand.content, &scan, None).0.unwrap()
         };
         let (team, human) = (scan(&child), scan(&CallerScope::Human));
         let (team_json, human_json) = (json(&team), json(&human));
@@ -1014,10 +983,10 @@ mod split {
     }
 
     /// An unreadable sub-dir: a legacy scan lists it as an `order_error` node,
-    /// a deadline scan fails as the oracle does.
+    /// a deadline scan fails.
     #[cfg(unix)]
     #[test]
-    fn the_split_matches_the_oracle_on_an_unreadable_dir() {
+    fn an_unreadable_dir_is_an_error_node_or_fails_the_scan() {
         let hand = hand();
         let locked_dir = hand.content.join("epics/locked");
         write(&locked_dir.join("story-1.md"), &story("L-1"));
@@ -1031,7 +1000,7 @@ mod split {
                     caller: caller.clone(),
                     deadline,
                 };
-                let result = compare(&hand.content, &scan, &Sides::uncached());
+                let result = scan_with(&hand.content, &scan, None).0;
                 if deadline {
                     assert!(result.unwrap_err().starts_with("Failed to read directory:"));
                 } else {
@@ -1042,10 +1011,10 @@ mod split {
     }
 
     /// A dir that lists but whose entries don't stat: a legacy scan skips
-    /// them, a deadline scan fails on the first, as the oracle does.
+    /// them, a deadline scan fails on the first.
     #[cfg(unix)]
     #[test]
-    fn the_split_matches_the_oracle_on_an_unsearchable_dir() {
+    fn an_unsearchable_dir_is_skipped_or_fails_the_scan() {
         let tmp = tempfile::tempdir().unwrap();
         let root = tmp.path().join("content");
         let dir = root.join("u");
@@ -1062,7 +1031,7 @@ mod split {
                 caller: CallerScope::Human,
                 deadline,
             };
-            let result = compare(&root, &scan, &Sides::uncached());
+            let result = scan_with(&root, &scan, None).0;
             if deadline {
                 let error = result.unwrap_err();
                 let named = format!("Failed to read directory: {}: ", entry.display());
@@ -1105,7 +1074,7 @@ mod split {
             caller: CallerScope::Human,
             deadline: false,
         };
-        let tree = compare(&hand.content, &scan, &Sides::uncached()).unwrap();
+        let tree = scan_with(&hand.content, &scan, None).0.unwrap();
         let all = nodes(&tree);
         assert!(tree.main_doc.is_some(), "a main doc");
         assert!(
@@ -1154,7 +1123,7 @@ mod split {
             let locked_dir = hand.content.join("epics/locked");
             write(&locked_dir.join("story-1.md"), &story("L-1"));
             if let Some(_locked) = lock(&locked_dir) {
-                let tree = compare(&hand.content, &scan, &Sides::uncached()).unwrap();
+                let tree = scan_with(&hand.content, &scan, None).0.unwrap();
                 assert!(
                     node(&tree, "epics/locked")
                         .order_error
@@ -1191,9 +1160,21 @@ mod split {
             .collect()
     }
 
-    /// In a deadline scan the first failure in the walk's visit order (depth
-    /// first) is the error, as the oracle reports it; a breadth-first order
-    /// would name `b/shallow.md`. A locked dir fails as the oracle's does.
+    /// A deadline scan of `root` with no caches: its result alone.
+    fn split_deadline_scan(root: &Path) -> Result<DerivedPipelineTree, String> {
+        let scan = Scan {
+            fc: None,
+            caller: CallerScope::Human,
+            deadline: true,
+        };
+        let deadline = Some(Instant::now() + Duration::from_secs(600));
+        run(root, &scan, None, deadline).0
+    }
+
+    /// In a deadline scan the first failure in the listing's order (breadth
+    /// first) is the error: `b/shallow.md` before `a/x/deep.md`, where the
+    /// recursive walk this replaced named the deep one. A locked dir fails
+    /// the scan.
     #[cfg(unix)]
     #[test]
     fn the_first_failure_in_visit_order_wins() {
@@ -1213,8 +1194,8 @@ mod split {
             let (Some(_deep), Some(_shallow)) = (lock(&deep), lock(&shallow)) else {
                 return;
             };
-            let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
-            assert!(error.contains("a/x/deep.md"), "{error}");
+            let error = split_deadline_scan(&root).unwrap_err();
+            assert!(error.contains("b/shallow.md"), "{error}");
         }
 
         let locked = root.join("b/locked");
@@ -1222,30 +1203,24 @@ mod split {
         let Some(_locked) = lock(&locked) else {
             return;
         };
-        let error = compare(&root, &scan, &Sides::uncached()).unwrap_err();
+        let error = scan_with(&root, &scan, None).0.unwrap_err();
         assert!(error.starts_with("Failed to read directory:"), "{error}");
     }
 
-    /// The walk lists breadth first but keeps an unsearchable dir's failure
-    /// for `resolve` to raise in visit order: a content failure before it
-    /// wins, and it wins over a content failure after it.
+    /// The walk keeps an unsearchable dir's failure for `resolve` to raise
+    /// in the listing's order: a content failure before it wins, and it wins
+    /// over a content failure after it. An unbounded scan skips it.
     #[cfg(unix)]
     #[test]
     fn a_walk_failure_is_raised_in_visit_order() {
         let scan = |root: &Path| {
-            for deadline in [false, true] {
-                let scan = Scan {
-                    fc: None,
-                    caller: CallerScope::Human,
-                    deadline,
-                };
-                let result = compare(root, &scan, &Sides::uncached());
-                if deadline {
-                    return result.unwrap_err();
-                }
-                result.unwrap();
-            }
-            unreachable!()
+            let unbounded = Scan {
+                fc: None,
+                caller: CallerScope::Human,
+                deadline: false,
+            };
+            run(root, &unbounded, None, None).0.unwrap();
+            split_deadline_scan(root).unwrap_err()
         };
         let tree = || {
             let tmp = tempfile::tempdir().unwrap();
@@ -1270,12 +1245,28 @@ mod split {
             assert!(error.contains("a/first.md"), "{error}");
         }
 
-        // An unsearchable `a/x`, then a content failure in `b`.
+        // A content failure in `b`, then an unsearchable `a/x`.
+        {
+            let (_tmp, root) = tree();
+            let (Some(_x), Some(_shallow)) = (
+                unsearchable(&root.join("a/x"), "deep.md"),
+                lock(&root.join("b/shallow.md")),
+            ) else {
+                return;
+            };
+            assert_eq!(walk_failures(&root), ["a/x"]);
+            let error = scan(&root);
+            assert!(error.contains("b/shallow.md"), "{error}");
+        }
+
+        // An unsearchable `a/x`, then a content failure in `b/z`, listed
+        // after it.
         let (_tmp, root) = tree();
+        write(&root.join("b/z/later.md"), &story("F-3"));
         let deep = root.join("a/x/deep.md");
-        let (Some(_x), Some(_shallow)) = (
+        let (Some(_x), Some(_later)) = (
             unsearchable(&root.join("a/x"), "deep.md"),
-            lock(&root.join("b/shallow.md")),
+            lock(&root.join("b/z/later.md")),
         ) else {
             return;
         };
@@ -1287,7 +1278,7 @@ mod split {
 
     /// A deadline already past, or a list budget, cuts the walk before any
     /// read, so nothing is parsed or kept. A read budget k cuts `resolve`
-    /// after exactly the k parses the oracle makes and keeps.
+    /// after exactly k parses, of the k shallowest files, and keeps them.
     #[test]
     fn a_cut_in_the_walk_keeps_nothing_and_a_cut_in_resolve_keeps_k() {
         let m = mixed();
@@ -1299,44 +1290,44 @@ mod split {
         let timed_out =
             |result: Result<DerivedPipelineTree, String>| result.unwrap_err().contains("timed out");
 
-        let sides = Sides::cached();
-        let past = Some(Instant::now());
-        let (oracle, oracle_counts) =
-            run(oracle_walk_dir, &m.own, &scan, sides.oracle.as_ref(), past);
-        let (split, split_counts) = run(scan_dir, &m.own, &scan, sides.split.as_ref(), past);
-        assert!(timed_out(oracle) && timed_out(split));
-        assert_eq!(oracle_counts, split_counts);
+        let cache = fresh_cache();
+        let (split, split_counts) = run(&m.own, &scan, Some(&cache), Some(Instant::now()));
+        assert!(timed_out(split));
         assert_eq!((split_counts.hits, split_counts.inline), (0, 0));
-        assert!(kept(sides.split.as_ref().unwrap(), &m.own).is_empty());
+        assert!(kept(&cache, &m.own).is_empty());
 
         let cache = fresh_cache();
         seams::set_list_budget(Some(1));
-        let (cut, counts) = run(scan_dir, &m.own, &scan, Some(&cache), None);
+        let (cut, counts) = run(&m.own, &scan, Some(&cache), None);
         seams::set_list_budget(None);
         assert!(timed_out(cut), "the list budget cut the walk");
         assert_eq!((counts.hits, counts.inline), (0, 0));
         assert!(kept(&cache, &m.own).is_empty());
 
+        // The files `resolve` reads, in the listing's order: shallowest first.
+        let reads: Vec<PathBuf> = {
+            let stats = ScanStats::new();
+            let mut listing = walk::DirListing::new(&m.own, String::new(), MAIN_DOC);
+            walk::walk(&mut listing, &stats);
+            let mains: Vec<u32> = listing.dirs.iter().filter_map(|dir| dir.main).collect();
+            (0..listing.files.len())
+                .filter(|&at| {
+                    listing.files[at].kind == walk::EntryKind::Story || mains.contains(&(at as u32))
+                })
+                .map(|at| listing.files[at].path.clone())
+                .collect()
+        };
         for k in [1, 5, 9] {
-            let sides = Sides::cached();
+            let cache = fresh_cache();
             let deadline = Some(Instant::now() + Duration::from_secs(600));
             seams::set_read_budget(Some(k));
-            let (oracle, oracle_counts) = run(
-                oracle_walk_dir,
-                &m.own,
-                &scan,
-                sides.oracle.as_ref(),
-                deadline,
-            );
-            let (split, split_counts) =
-                run(scan_dir, &m.own, &scan, sides.split.as_ref(), deadline);
+            let (split, split_counts) = run(&m.own, &scan, Some(&cache), deadline);
             seams::set_read_budget(None);
-            assert!(timed_out(oracle) && timed_out(split), "k = {k}");
-            assert_eq!(oracle_counts, split_counts, "k = {k}");
+            assert!(timed_out(split), "k = {k}");
             assert_eq!(split_counts.inline, k);
-            let oracle_kept = kept(sides.oracle.as_ref().unwrap(), &m.own);
-            assert_eq!(oracle_kept.len(), k, "k = {k}");
-            assert_eq!(oracle_kept, kept(sides.split.as_ref().unwrap(), &m.own));
+            let mut shallowest = reads[..k].to_vec();
+            shallowest.sort();
+            assert_eq!(kept(&cache, &m.own), shallowest, "k = {k}");
         }
     }
 

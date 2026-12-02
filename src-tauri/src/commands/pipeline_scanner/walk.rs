@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! The scan's first two passes. [`walk`] lists the tree breadth first into a
 //! flat [`DirListing`], reading no file; [`resolve`] then serves each listed
-//! file from the frontmatter cache, the scan cache or a read, in the order the
-//! recursive walk visited them. `build` turns both into the tree.
+//! file from the frontmatter cache, the scan cache or a read, in the same
+//! order. `build` turns both into the tree.
 
 use std::fs;
 use std::ops::Range;
@@ -310,11 +310,14 @@ pub(super) enum Resolved<'c> {
     /// A strict scan couldn't read it; the scan fails.
     Unread,
     /// Not resolved: not a story or main doc, or past a cut or a failure.
+    /// `build` shows a story or main doc not resolved yet as pending.
     Skipped,
 }
 
-/// Resolve every listed dir's main doc and stories, depth first in pre-order
-/// (the recursive walk's visit order), until done or the deadline passes.
+/// Resolve every listed dir's main doc and stories in the listing's order
+/// (breadth first), until done or the deadline passes. The files resolved are
+/// then a prefix of `listing.files`, so a tree built part way shows the
+/// shallowest files first.
 pub(super) fn resolve<'c>(
     listing: &DirListing,
     headings: &[String],
@@ -324,13 +327,10 @@ pub(super) fn resolve<'c>(
     let mut slots: Vec<Resolved<'c>> = std::iter::repeat_with(|| Resolved::Skipped)
         .take(listing.files.len())
         .collect();
-    let mut pending: Vec<u32> = vec![0];
-    while let Some(at) = pending.pop() {
-        let dir = &listing.dirs[at as usize];
+    for dir in &listing.dirs[..listing.listed as usize] {
         if !resolve_dir(listing, dir, headings, cache, stats, &mut slots) {
             break;
         }
-        pending.extend(dir.subdirs.clone().rev());
     }
     slots
 }
@@ -344,7 +344,7 @@ fn resolve_dir<'c>(
     stats: &ScanStats,
     slots: &mut [Resolved<'c>],
 ) -> bool {
-    // The walk's failures, raised in visit order: the first one wins.
+    // The walk's failures, raised in the listing's order: the first one wins.
     if let Some(failure) = &dir.walk_failure {
         let mut read_failure = stats.read_failure.borrow_mut();
         read_failure.get_or_insert_with(|| failure.clone());

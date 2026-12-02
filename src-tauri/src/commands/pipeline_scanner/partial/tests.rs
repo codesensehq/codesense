@@ -1,6 +1,18 @@
 // SPDX-License-Identifier: MIT
+use std::fs;
+use std::path::Path;
+
 use super::*;
-use crate::commands::pipeline_scanner::{DerivedPipelineTree, DocRef, MainDoc};
+use crate::commands::pipeline_scanner::scan_cache::seams;
+use crate::commands::pipeline_scanner::{
+    build, default_summary_headings, walk, DerivedPipelineTree, DocRef, MainDoc,
+    MetadataValidityConfig, ScanStats,
+};
+
+fn write(path: &Path, text: &str) {
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
 
 fn doc(name: &str, pending: bool) -> DocRef {
     DocRef {
@@ -92,4 +104,53 @@ fn pending_shapes_leave_a_complete_tree_as_it_was() {
     // A payload from before the fields reads as complete.
     let back: DerivedPipelineTree = serde_json::from_str(&json).unwrap();
     assert_eq!(back, tree);
+}
+
+/// Before `resolve` reads anything, a story-kind file is a pending doc, the
+/// main doc is pending with only its path, a supporting doc is as it will be,
+/// and a dir not listed yet is pending and empty. Once all is read, nothing
+/// is pending.
+#[test]
+fn pending_shapes_before_anything_is_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path();
+    write(&root.join("README.md"), "# Root\n\n## Purpose\n\nRoot.\n");
+    write(
+        &root.join("story-1.md"),
+        "---\ntype: story\nstatus: todo\n---\n# S\n",
+    );
+    write(&root.join("board.excalidraw"), "{}");
+    write(&root.join("sub/a.md"), "# A\n");
+    let stats = ScanStats::new();
+    let meta_cfg = MetadataValidityConfig::default();
+    let mut listing = walk::DirListing::new(root, String::new(), "");
+    seams::set_list_budget(Some(1));
+    walk::walk(&mut listing, &stats);
+    seams::set_list_budget(None);
+    assert_eq!(listing.listed, 1, "the root alone is listed");
+
+    let tree = build::build(&listing, &[], &meta_cfg, &stats);
+    let pending: Vec<(&str, bool)> = tree
+        .docs
+        .iter()
+        .map(|doc| (doc.file_name.as_str(), doc.pending))
+        .collect();
+    assert_eq!(pending, [("story-1.md", true), ("board.excalidraw", false)]);
+    assert!(tree.stories.is_empty());
+    let main = tree.main_doc.as_ref().unwrap();
+    assert!(main.pending && main.file_path.ends_with("README.md"));
+    assert_eq!(
+        (main.purpose_text.as_ref(), main.title_meta.as_ref()),
+        (None, None)
+    );
+    let [sub] = &tree.sub_epics[..] else {
+        panic!("one sub-dir");
+    };
+    assert!(sub.pending && sub.docs.is_empty() && sub.sub_epics.is_empty());
+    assert!(!tree.pending && tree.progress.is_none());
+
+    walk::walk(&mut listing, &stats);
+    let slots = walk::resolve(&listing, &default_summary_headings(), None, &stats);
+    let json = serde_json::to_string(&build::build(&listing, &slots, &meta_cfg, &stats)).unwrap();
+    assert!(!json.contains("pending"), "{json}");
 }
