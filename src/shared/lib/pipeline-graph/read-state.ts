@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
-import type { DerivedPipelineTree } from "./types";
+import type { ScanFailure } from "./parse-scan-failure";
+import type { ReadSource } from "./read-state-copy";
+import type { DerivedPipelineTree, ScanProgress } from "./types";
 
 /** What the file list says about its read, beyond the rows themselves. */
 export type ReadStateKind =
@@ -26,6 +28,18 @@ export type ReadState = {
   kind: ReadStateKind | null;
   /** A read is moving: rows may still arrive. */
   reading: boolean;
+};
+
+/** A read state the file list shows, with what its status line and rows need. */
+export type NavReadState = ReadState & {
+  kind: ReadStateKind;
+  progress?: ScanProgress;
+  stalled: boolean;
+  /** The parsed error, on a failed state. */
+  failure: ScanFailure | null;
+  source: ReadSource;
+  /** Retry, and Continue reading: the hook's `refetch`. */
+  retry: () => void;
 };
 
 /** The cold line waits this long, so a warm open shows nothing. */

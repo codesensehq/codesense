@@ -32,6 +32,8 @@ import { useNavSurface } from "@/features/dashboard/lib/use-nav-surface";
 import { useMergeMarks, type MergeMarks } from "@/features/dashboard/lib/use-merge-marks";
 import { canMergeMark } from "@/features/dashboard/lib/merge-mark";
 import { AppButton } from "@/shared/components/app-button";
+import type { NavReadState } from "@/shared/lib/pipeline-graph/read-state";
+import { NavReadStatus } from "./status-nav/nav-read-status";
 import type {
   DerivedPipelineTree,
   PipelineStatus,
@@ -209,6 +211,8 @@ export interface PipelineStatusNavProps {
    *  want set are emphasized with a quiet source tag, the rest muted, and right-click offers
    *  "Add to / Remove from ‹Agent›'s context". Omitted (Team (everything)) → no overlay. */
   agentContext?: NavAgentContext;
+  /** The read the list shows: reading, stopped or failed. Null or absent when the list is whole. */
+  readState?: NavReadState | null;
 }
 
 // SW-VE-5: `NavProvenance` moved to `./scope-badge` (the provenance-badge home);
@@ -249,6 +253,7 @@ export function NavFileActionsOwner({
   moveActionSlot,
   privateFiles,
   agentContext,
+  readState = null,
   renderNative = (body) => body,
 }: PipelineStatusNavProps & { renderNative?: (body: React.ReactNode) => React.ReactNode }) {
   const scopeTree = fullTeamTree ?? tree;
@@ -1089,28 +1094,36 @@ export function NavFileActionsOwner({
     view.lens !== "everything" ||
     view.arrange === "stage";
   const searchBar = (
-    <div
-      className="@container flex items-center gap-2 px-2 pt-0.5 pb-1.5 border-b flex-shrink-0"
-      style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
-    >
-      <NavFilterField
-        repoPath={repoPath}
-        query={rawSearchQuery}
-        onQueryChange={setRawSearchQuery}
-        inputRef={searchInputRef}
-        view={view}
-        onViewChange={setView}
-        counts={lensCounts}
-        changesCount={changes.length}
-        sources={sourceOptions.sources}
-        onSourcesOpen={setSourcesOpen}
+    <>
+      <div
+        className="@container flex items-center gap-2 px-2 pt-0.5 pb-1.5 border-b flex-shrink-0"
+        style={{ borderColor: "var(--cs-sidebar-border, var(--border))" }}
+      >
+        <NavFilterField
+          repoPath={repoPath}
+          query={rawSearchQuery}
+          onQueryChange={setRawSearchQuery}
+          inputRef={searchInputRef}
+          view={view}
+          onViewChange={setView}
+          counts={lensCounts}
+          changesCount={changes.length}
+          sources={sourceOptions.sources}
+          onSourcesOpen={setSourcesOpen}
+        />
+        {!anyChip && (
+          <span className="contents @max-[13rem]:hidden">
+            <ProgressChipRow total={epicTotal} done={epicDone} />
+          </span>
+        )}
+      </div>
+      {/* The one status line: under the filter row in every branch. */}
+      <NavReadStatus
+        state={readState}
+        rootPath={rootPath ?? tree.absoluteDirPath}
+        teamName={teamKey.slice(teamKey.indexOf(":") + 1)}
       />
-      {!anyChip && (
-        <span className="contents @max-[13rem]:hidden">
-          <ProgressChipRow total={epicTotal} done={epicDone} />
-        </span>
-      )}
-    </div>
+    </>
   );
 
   const [privateTarget, setPrivateTarget] = useState<
