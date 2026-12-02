@@ -173,3 +173,49 @@ test("42 open terminals the host grids: one tile holds them all as tabs, the act
     }),
   ).toEqual({ tabs: CROWDED_TAB_COUNT, paned: CROWDED_TAB_COUNT });
 });
+
+/** Each drawn body whose tile has a frame, with both boxes. A folded body draws nothing. */
+const bodiesAndFrames = (page: Page) =>
+  page.evaluate(() => {
+    const box = (el: Element) => {
+      const { left, top, right, bottom } = el.getBoundingClientRect();
+      return { left, top, right, bottom };
+    };
+    return [...document.querySelectorAll<HTMLElement>('[data-tile-body][data-tile-shown="true"]')]
+      .filter((body) => body.style.display !== "none")
+      .flatMap((body) => {
+        const key = body.dataset.tileBody!;
+        const frame = document.querySelector(`[data-tile-frame="${CSS.escape(key)}"]`);
+        return frame ? [{ key, body: box(body), frame: box(frame) }] : [];
+      });
+  });
+
+/** Whether `inner` lies within `outer`, give or take a pixel. */
+const within = (
+  inner: { left: number; top: number; right: number; bottom: number },
+  outer: typeof inner,
+) =>
+  inner.left >= outer.left - 1 &&
+  inner.top >= outer.top - 1 &&
+  inner.right <= outer.right + 1 &&
+  inner.bottom <= outer.bottom + 1;
+
+test("every body draws within its tile's frame, at full width and with tiles under the floor", async ({
+  page,
+}) => {
+  await boot(page, "/?agents=team&tiles=on", { onlyActive: false, crowded: false });
+  const { active } = await workspaces(page);
+  await expect
+    .poll(async () => (await bodiesAndFrames(page)).some((b) => b.key === active))
+    .toBe(true);
+  for (const { key, body, frame } of await bodiesAndFrames(page))
+    expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
+
+  // Too narrow for every tile at the floor: some fold, and those draw nothing.
+  await page.setViewportSize({ width: 900, height: 700 });
+  await expect
+    .poll(async () => (await bodiesAndFrames(page)).length)
+    .toBeLessThan((await workspaces(page)).open.length);
+  for (const { key, body, frame } of await bodiesAndFrames(page))
+    expect(within(body, frame), `${key}: ${JSON.stringify({ body, frame })}`).toBe(true);
+});
