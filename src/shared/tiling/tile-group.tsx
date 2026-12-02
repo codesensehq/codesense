@@ -9,9 +9,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { useGroupRef, type Layout } from "react-resizable-panels";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { ScopedPortal } from "@/shared/lib/warm-scopes/owning-scope";
 
 // ---------------------------------------------------------------------------
 // TileGroup: the reusable split tiling primitive (one group of a mosaic).
@@ -56,7 +56,7 @@ export const TILE_DRAGGING_ATTR = "data-tile-dragging";
 export type SizesCommitCause = "release" | "even" | "key";
 
 /** The tiles' divider's hit area across the gap, in pixels. */
-export const TILE_DIVIDER_HIT_PX = 9;
+const TILE_DIVIDER_HIT_PX = 9;
 
 /** A mouse's resize target is the hit area; a finger's stays the library's own. */
 const TILE_DIVIDER_TARGET = { fine: TILE_DIVIDER_HIT_PX, coarse: 20 };
@@ -606,24 +606,23 @@ function TileDivider({ index, direction, live, options, hidden, onEvenPair }: Ti
   // the readout is drawn in it, centred on the seam, so it paints over the bodies. Held, the
   // strip stacks over a crossing divider's, which would cover the readout where they meet.
   const strip =
-    layer && !hidden
-      ? createPortal(
-          <span
-            ref={hitStrip}
-            aria-hidden="true"
-            data-divider-hit=""
-            data-lit={lit ? "true" : "false"}
-            onPointerEnter={() => setHovered(true)}
-            onPointerLeave={() => setHovered(false)}
-            onPointerDown={press}
-            onDoubleClick={evenPair}
-            className={`pointer-events-auto absolute ${readout !== null ? "z-[6]" : "z-[5]"} ${cursor} [[data-tile-dragging]_&]:pointer-events-none`}
-          >
-            {readoutText("")}
-          </span>,
-          layer,
-        )
-      : null;
+    layer && !hidden ? (
+      <ScopedPortal container={layer}>
+        <span
+          ref={hitStrip}
+          aria-hidden="true"
+          data-divider-hit=""
+          data-lit={lit ? "true" : "false"}
+          onPointerEnter={() => setHovered(true)}
+          onPointerLeave={() => setHovered(false)}
+          onPointerDown={press}
+          onDoubleClick={evenPair}
+          className={`pointer-events-auto absolute ${readout !== null ? "z-[6]" : "z-[5]"} ${cursor} [[data-tile-dragging]_&]:pointer-events-none`}
+        >
+          {readoutText("")}
+        </span>
+      </ScopedPortal>
+    ) : null;
   // The strip is the handle's sibling, not its child: a portal still bubbles React events to
   // its parents, and the handle's own double-click would even the pair twice.
   return (

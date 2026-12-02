@@ -136,8 +136,9 @@ const SITES: Record<string, { count: number; reason: string }> = {
       "focusin and pointerdown only record whether focus was last inside this overlay's own shell ref (no action); its keys and watch use useScopeActive.",
   },
   "src/shared/tiling/tile-group.tsx": {
-    count: 2,
-    reason: "drag-end listeners installed only for the duration of the user's own pointer drag.",
+    count: 5,
+    reason:
+      "drag-end listeners installed only for the duration of the user's own pointer drag (the panel resize and the divider's held readout); a window resize re-places a divider's hit strip, drawn by ScopedPortal, so nothing while its team is hidden.",
   },
   "src/features/viewer/hooks/use-session-prompt.ts": {
     count: 1,
