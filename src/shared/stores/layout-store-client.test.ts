@@ -79,8 +79,14 @@ import {
   type LayoutTarget,
 } from "./layout-store-client";
 import { notFoundOf } from "./not-found-store";
+import {
+  STALE_LEAF_COUNT,
+  staleForegroundLayout,
+} from "../../../tests/fixtures/legacy-launch-layouts";
 
 const leaf = (id: string): MosaicNode => ({ kind: "leaf", id });
+const leafIds = (node: MosaicNode): string[] =>
+  node.kind === "leaf" ? [node.id] : node.children.flatMap(leafIds);
 /** Saves for a registered gesture; the cause's own checks are the cases under "a layout save's cause". */
 const save = (target: LayoutTarget, next: MosaicNode | null, op?: KitOp) =>
   saveLayout(target, next, { gesture: "tile.resize" }, op);
@@ -577,7 +583,8 @@ describe("hydrating", () => {
     expect(saved(state.foregroundLayout[TEAM].root)).toBe(saved(TREE));
     expect(state.foregroundLayout[TEAM].preset).toBe("custom");
     expect(saved(state.foregroundLayoutByRail[TEAM][""].root)).toBe(saved(TREE));
-    expect(state.tabGridLayout[`${TEAM}|ws-1`]).toEqual({ preset: "grid", root: TREE });
+    // The tab grid has no group file, so what app-state restored for it is dropped.
+    expect(state.tabGridLayout[`${TEAM}|ws-1`]).toBeUndefined();
   });
 });
 
@@ -911,5 +918,103 @@ describe("a layout save's cause", () => {
     await flushGroupCommits();
     expect(log.warn).not.toHaveBeenCalled();
     expect(commitOps(0)).toEqual([swap]);
+  });
+});
+
+describe("a launch with the tiles flag on and no group file", () => {
+  const LIVE = "ws-live-01";
+  const CROWDED = `${TEAM}|ws-crowded`;
+  /** `app-state.json`'s viewer section as a long-used flag-off build left it. */
+  const launch = {
+    foregroundLayout: { [TEAM]: staleForegroundLayout([LIVE]) },
+    terminalTabGridSizes: { [CROWDED]: { preset: "columns", root: wire(TWELVE) } },
+  };
+  /** The window's slices as the store restored them from `launch`. */
+  function restored(active: string | null = LIVE): LayoutSlices {
+    return {
+      ...emptyState(),
+      workspaces: {
+        [TEAM]: [
+          { id: LIVE, kind: "generic" },
+          { id: "ws-crowded", kind: "generic" },
+        ],
+      },
+      activeWorkspace: active ? { [TEAM]: active } : {},
+      foregroundLayout: {
+        [TEAM]: {
+          ...staleForegroundLayout([LIVE]),
+          root: parseMosaicNode(staleForegroundLayout([LIVE]).root),
+        },
+      },
+      tabGridLayout: { [CROWDED]: { preset: "columns", root: TWELVE } },
+    } as unknown as LayoutSlices;
+  }
+  const seedInto = (state: LayoutSlices) =>
+    vi.fn((update: (s: LayoutSlices) => Partial<LayoutSlices>) =>
+      Object.assign(state, update(state)),
+    );
+
+  beforeEach(() => {
+    commands.groupRead.mockResolvedValue(null);
+  });
+
+  it("shows one tile, the active workspace, and no leaf of the legacy tree", async () => {
+    const state = restored();
+    expect(leafIds(state.foregroundLayout[TEAM].root!)).toHaveLength(STALE_LEAF_COUNT);
+    await hydrateLayouts(state, seedInto(state), launch);
+    expect(state.foregroundLayout[TEAM].root).toEqual(leaf(LIVE));
+  });
+
+  it("with no workspace open, shows no tree: today's empty state", async () => {
+    const state = { ...restored(null), workspaces: { [TEAM]: [] } } as unknown as LayoutSlices;
+    await hydrateLayouts(state, seedInto(state), launch);
+    expect(state.foregroundLayout[TEAM].root).toBeNull();
+  });
+
+  it("adopts no saved tab grid, and shows every workspace's terminals as tabs", async () => {
+    const state = restored();
+    await hydrateLayouts(state, seedInto(state), launch);
+    expect(state.tabGridLayout).toEqual({});
+    expect(state.gridsAsTabs).toEqual({ [`${TEAM}|${LIVE}`]: true, [CROWDED]: true });
+  });
+
+  it("writes the one tile on the first launch; the next launch reads it and ignores app-state", async () => {
+    let written: MosaicNode | null = null;
+    commands.groupCommit.mockImplementation(async (_org, _file, baseRev: number, ops: KitOp[]) => {
+      written = applyAll(null, ops);
+      return { rev: baseRev + 1 };
+    });
+    const first = restored();
+    await hydrateLayouts(first, seedInto(first), launch);
+    await flushGroupCommits();
+    expect(written).toEqual(leaf(LIVE));
+    // app-state keeps its launch roots, byte for byte.
+    expect(savedRoot("foregroundLayout", TEAM, leaf(LIVE))).toEqual(
+      launch.foregroundLayout[TEAM].root,
+    );
+
+    // The next launch: app-state still holds the legacy tree, and another tile is active.
+    resetLayoutClientForTests();
+    const commits = commands.groupCommit.mock.calls.length;
+    commands.groupRead.mockImplementation(async (_org: string, file: { owner: string }) =>
+      file.owner === "group" ? { rev: 1, tree: wire(written) } : null,
+    );
+    const second = restored("ws-crowded");
+    await hydrateLayouts(second, seedInto(second), launch);
+    await flushGroupCommits();
+    expect(second.foregroundLayout[TEAM].root).toEqual(leaf(LIVE));
+    expect(commands.groupCommit).toHaveBeenCalledTimes(commits);
+  });
+
+  it("with the flag off, keeps what app-state restored and reads no group file", async () => {
+    flag.on = false;
+    const state = restored();
+    const before = structuredClone(state);
+    const set = seedInto(state);
+    await hydrateLayouts(state, set, launch);
+    expect(set).not.toHaveBeenCalled();
+    expect(state).toEqual(before);
+    expect(commands.groupRead).not.toHaveBeenCalled();
+    expect(commands.groupCommit).not.toHaveBeenCalled();
   });
 });

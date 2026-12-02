@@ -42,7 +42,9 @@ import {
   expandedWorkspaceId,
   shouldRenderTabGrid,
   selectWorkspaceKey,
+  selectWorkspaceTabs,
 } from "./viewer-store";
+import { CROWDED_TAB_COUNT, crowdedTabIds } from "../../../tests/fixtures/legacy-launch-layouts";
 import { buildPresetTree, setNodeSizes, type MosaicNode } from "@/shared/tiling";
 import { seedTerminalTabs, installTerminalLayoutHarness } from "@/test/terminal-layout-harness";
 import type { Workspace } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
@@ -326,4 +328,47 @@ describe("tab-grid sizes don't outlive what they size", () => {
 // Persisting is a no-op until the saved state has loaded (SW-FU-B2).
 beforeEach(() => {
   useViewerStore.setState({ stateLoaded: true });
+});
+
+describe("a launch with tiles on and no saved tab grid", () => {
+  const s = () => useViewerStore.getState();
+  const CROWDED = "story:acme/repo/crowded";
+  const tabs = crowdedTabIds();
+  const paned = () => workspacePanedTabIds(s(), TEAM, CROWDED);
+  const active = () => selectActiveTerminalTab(s(), TEAM, CROWDED);
+  /** The crowded workspace, alone, its host still gridding every tab from an earlier session. */
+  function seedCrowded() {
+    useViewerStore.setState({
+      workspaces: { [TEAM]: [mkWs(CROWDED)] },
+      activeWorkspace: { [TEAM]: CROWDED },
+    });
+    seedTerminalTabs(TEAM, CROWDED, tabs, { active: "tab-07" });
+    s().gridAllTerminalTabs(TEAM, CROWDED);
+  }
+
+  it("shows every tab as a tab of one body, the active one selected, never a cell per tab", () => {
+    seedCrowded();
+    useViewerStore.setState({ gridsAsTabs: { [selectWorkspaceKey(s(), TEAM, CROWDED)]: true } });
+    expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(false);
+    expect(selectWorkspaceTabs(s(), TEAM, CROWDED)).toHaveLength(CROWDED_TAB_COUNT);
+    expect(active()).toBe("tab-07");
+    // The host's grid is left as it was: only this window shows it as tabs.
+    expect(paned()).toEqual(tabs);
+  });
+
+  it("grids again, and for good, once the person asks for the grid", () => {
+    seedCrowded();
+    const key = selectWorkspaceKey(s(), TEAM, CROWDED);
+    useViewerStore.setState({ gridsAsTabs: { [key]: true } });
+    s().gridAllTerminalTabs(TEAM, CROWDED);
+    expect(s().gridsAsTabs).toEqual({});
+    expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(true);
+  });
+
+  it("with the flag off, shows the host's grid as today", () => {
+    seedCrowded();
+    expect(s().gridsAsTabs).toEqual({});
+    expect(shouldRenderTabGrid(s(), TEAM, CROWDED)).toBe(true);
+    expect(paned()).toEqual(tabs);
+  });
 });

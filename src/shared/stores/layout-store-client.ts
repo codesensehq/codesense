@@ -34,7 +34,7 @@
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { logger } from "@/shared/lib/logger";
 import { parseTeamKey } from "@/shared/lib/parse-team-key";
-import { parseWorkspaceKey } from "@/shared/lib/workspace-key";
+import { parseWorkspaceKey, workspaceKey } from "@/shared/lib/workspace-key";
 import { applyClosed, applyKitOp, KIT_OP_FAILED, kitOpProblem } from "@/shared/tiling/apply-kit-op";
 import { isLayoutCause, type LayoutCause } from "@/shared/tiling/gestures";
 import type { KitOp } from "@/shared/tiling/kit-op";
@@ -62,7 +62,12 @@ export type LayoutTarget =
 /** The window store's slices this client reads and seeds. */
 export type LayoutSlices = Pick<
   ViewerState,
-  "workspaces" | "foregroundLayout" | "foregroundLayoutByRail" | "tabGridLayout"
+  | "workspaces"
+  | "activeWorkspace"
+  | "foregroundLayout"
+  | "foregroundLayoutByRail"
+  | "tabGridLayout"
+  | "gridsAsTabs"
 >;
 
 /** Applies a seed to the window store. */
@@ -655,11 +660,21 @@ function targetsOf(state: LayoutSlices): LayoutTarget[] {
   ];
 }
 
+/** The one tile a team's flat foreground starts as with no group file: its active workspace, or
+ *  none with no workspace open. A rail starts with none. */
+function oneTile(state: LayoutSlices, target: LayoutTarget): MosaicNode | null {
+  if (target.kind !== "foreground" || target.railKey !== null) return null;
+  const active = state.activeWorkspace[target.teamKey];
+  const open = (state.workspaces[target.teamKey] ?? []).some((w) => w.id === active);
+  return open ? { kind: "leaf", id: active } : null;
+}
+
 /**
  * Reads the group file of every layout `state` holds and shows each tree found through `set`,
- * which also shows a head a later conflict reloads. A layout with no group file keeps what
- * `app-state.json` restored. `launch` is the viewer section `app-state.json` held, whose roots
- * the store then saves unchanged.
+ * which also shows a head a later conflict reloads. `app-state.json`'s roots are never shown: a
+ * foreground with no group file starts as one tile (`oneTile`), saved as its file, and a tab grid
+ * with none is dropped, so each workspace shows its terminals as tabs. `launch` is the viewer
+ * section `app-state.json` held, whose roots the store then saves unchanged.
  */
 export function hydrateLayouts(
   state: LayoutSlices,
@@ -671,9 +686,33 @@ export function hydrateLayouts(
     launchRoots = rootsOf(launch);
     seed = set;
     watchIndex();
+    const fresh: LayoutTarget[] = [];
     for (const target of targetsOf(state)) {
       const f = await fileFor(target);
       if (f.tree) show(f);
+      else fresh.push(target);
+    }
+    set((s) => {
+      const grids = { ...s.tabGridLayout };
+      let next: Partial<LayoutSlices> = {};
+      for (const target of fresh) {
+        if (target.kind === "tabGrid") delete grids[target.workspaceKey];
+        else next = { ...next, ...seeded({ ...s, ...next }, target, oneTile(s, target)) };
+      }
+      const asTabs = Object.fromEntries(
+        Object.entries(s.workspaces).flatMap(([teamKey, list]) =>
+          list
+            .map((ws) => workspaceKey(teamKey, ws))
+            .filter((key) => !Object.hasOwn(grids, key))
+            .map((key) => [key, true as const]),
+        ),
+      );
+      return { ...next, tabGridLayout: grids, gridsAsTabs: asTabs };
+    });
+    // Queued behind this step, so each save reads the head this step read.
+    for (const target of fresh) {
+      const tile = oneTile(state, target);
+      if (tile) saveLayout(target, tile, { system: "launch.oneTile" });
     }
   });
 }

@@ -20,7 +20,13 @@ import {
   type Workspace,
 } from "./viewer-store";
 import { useOrgStore } from "./org-store";
-import { serializeMosaicNode } from "@/shared/tiling";
+import { serializeMosaicNode, type MosaicNode } from "@/shared/tiling";
+import {
+  CROWDED_TAB_COUNT,
+  crowdedTabIds,
+  STALE_LEAF_COUNT,
+  staleForegroundLayout,
+} from "../../../tests/fixtures/legacy-launch-layouts";
 import * as commands from "@/tauri/commands";
 import { flushGroupCommits, resetLayoutClientForTests } from "./layout-store-client";
 import { buildRootWorkspaceId, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
@@ -1677,6 +1683,9 @@ describe("mosaic leaves saved before leaves carried an id", () => {
         viewer: { schemaVersion: 15, ...legacyViewer, workspaces: { [TEAM_KEY]: [workspace] } },
       });
       loadAppStateMock.mockResolvedValue(launchFile);
+      // Each layout has a group file holding the tree launch read; a layout with none starts
+      // as one tile instead.
+      vi.mocked(commands.groupRead).mockResolvedValue({ rev: 0, tree: legacyRoot } as never);
       await useViewerStore.getState().loadPersistedState();
       await flushGroupCommits();
       const store = useViewerStore.getState();
@@ -1703,6 +1712,7 @@ describe("mosaic leaves saved before leaves carried an id", () => {
       expect(grids[gridKey].root).toEqual(legacyRoot);
     } finally {
       tiles.on = false;
+      vi.mocked(commands.groupRead).mockResolvedValue(null);
       resetLayoutClientForTests();
     }
   });
@@ -1822,10 +1832,11 @@ describe("mosaic leaves saved before leaves carried an id", () => {
         }),
       ).not.toThrow();
       const s = useViewerStore.getState();
+      // A layout the window doesn't hold comes with no root: app-state's is never shown.
       expect(Object.hasOwn(s.tabGridLayout, "constructor")).toBe(true);
-      expect(s.tabGridLayout.constructor).toEqual({ preset: "grid", root: inMemory });
-      expect(s.foregroundLayout.constructor).toMatchObject({ preset: "rows", root: inMemory });
-      expect(s.foregroundLayoutByRail[TEAM_KEY].toString).toMatchObject({ root: inMemory });
+      expect(s.tabGridLayout.constructor).toEqual({ preset: "grid", root: null });
+      expect(s.foregroundLayout.constructor).toMatchObject({ preset: "rows", root: null });
+      expect(s.foregroundLayoutByRail[TEAM_KEY].toString).toMatchObject({ root: null });
       expect(s.foregroundLayout[TEAM_KEY].root).toEqual(shown);
     } finally {
       tiles.on = false;
@@ -1846,5 +1857,66 @@ describe("mosaic leaves saved before leaves carried an id", () => {
     } finally {
       applyOwnedViewerPrefs({}, true);
     }
+  });
+});
+
+describe("a launch over a long-used install's layouts", () => {
+  const live = {
+    id: "S-1",
+    kind: "story",
+    cwd: "/wt/S-1",
+    storyFilePath: "/stories/S-1.md",
+    storyId: "S-1",
+    status: "ready",
+  };
+  const gridKey = `${TEAM_KEY}|S-1`;
+  const gridRoot = {
+    kind: "split",
+    axis: "row",
+    children: crowdedTabIds().map((id) => ({ kind: "leaf", id, workspaceId: id })),
+    sizes: crowdedTabIds().map(() => 100 / CROWDED_TAB_COUNT),
+  };
+  async function launch() {
+    resetViewer();
+    useViewerStore.setState({ gridsAsTabs: {} });
+    seedOrg([SLUG_A]);
+    loadAppStateMock.mockResolvedValue(
+      JSON.stringify({
+        viewer: {
+          schemaVersion: 15,
+          workspaces: { [TEAM_KEY]: [live] },
+          activeWorkspace: { [TEAM_KEY]: "S-1" },
+          foregroundLayout: { [TEAM_KEY]: staleForegroundLayout(["S-1"]) },
+          terminalTabGridSizes: { [gridKey]: { preset: "columns", root: gridRoot } },
+        },
+      }),
+    );
+    await useViewerStore.getState().loadPersistedState();
+    await flushGroupCommits();
+    return useViewerStore.getState();
+  }
+  const leafCount = (root: MosaicNode | null): number =>
+    !root ? 0 : root.kind === "leaf" ? 1 : root.children.reduce((n, c) => n + leafCount(c), 0);
+
+  it("with the tiles flag on and no group file, shows the active workspace as the one tile", async () => {
+    tiles.on = true;
+    try {
+      const s = await launch();
+      expect(s.foregroundLayout[TEAM_KEY].root).toEqual({ kind: "leaf", id: "S-1" });
+      expect(s.tabGridLayout).toEqual({});
+      expect(s.gridsAsTabs).toEqual({ [gridKey]: true });
+    } finally {
+      tiles.on = false;
+      resetLayoutClientForTests();
+    }
+  });
+
+  it("with the flag off, restores both layouts as today", async () => {
+    const reads = vi.mocked(commands.groupRead).mock.calls.length;
+    const s = await launch();
+    expect(leafCount(s.foregroundLayout[TEAM_KEY].root)).toBe(STALE_LEAF_COUNT);
+    expect(leafCount(s.tabGridLayout[gridKey].root)).toBe(CROWDED_TAB_COUNT);
+    expect(s.gridsAsTabs).toEqual({});
+    expect(commands.groupRead).toHaveBeenCalledTimes(reads);
   });
 });
