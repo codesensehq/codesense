@@ -3,7 +3,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { render, cleanup } from "@testing-library/react";
 import { useEffect, useRef } from "react";
 import { ROW_POPUP_ATTR } from "@/shared/lib/focus-utils";
-import { useWorkspaceCycleIntercept } from "./use-workspace-cycle-intercept";
+import {
+  useWorkspaceCycleIntercept,
+  type WorkspaceCycleInterceptDeps,
+} from "./use-workspace-cycle-intercept";
 import { useOrgStore } from "@/shared/stores/org-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
@@ -35,6 +38,7 @@ function shortcutFor(id: string): string {
     "viewer.focus-pane-up": "CmdOrCtrl+Alt+ArrowUp",
     "viewer.focus-pane-down": "CmdOrCtrl+Alt+ArrowDown",
     "viewer.hard-close-workspace": "CmdOrCtrl+Shift+Backspace",
+    "viewer.jump-terminal-tab-2": "CmdOrCtrl+Alt+2",
   };
   return map[id] ?? "CmdOrCtrl+Alt+unused";
 }
@@ -61,6 +65,7 @@ const { INTERCEPTED_IDS, runFor } = vi.hoisted(() => {
     "viewer.focus-pane-up",
     "viewer.focus-pane-down",
     "viewer.hard-close-workspace",
+    "viewer.jump-terminal-tab-2",
   ];
   const runs: Record<string, ReturnType<typeof vi.fn<() => void>>> = {};
   return { INTERCEPTED_IDS: ids, runFor: (id: string) => (runs[id] ??= vi.fn<() => void>()) };
@@ -100,12 +105,14 @@ vi.mock("@/shared/lib/shortcuts/registry", async () => {
 function Harness({
   ptyKey,
   repoPath = "/repo",
+  deps,
 }: {
   ptyKey: (e: KeyboardEvent) => void;
   repoPath?: string;
+  deps?: WorkspaceCycleInterceptDeps;
 }) {
   const ptyRef = useRef<HTMLDivElement>(null);
-  useWorkspaceCycleIntercept(repoPath);
+  useWorkspaceCycleIntercept(repoPath, deps);
   useEffect(() => {
     const node = ptyRef.current;
     if (!node) return;
@@ -328,6 +335,43 @@ describe("useWorkspaceCycleIntercept — every intercepted chord delegates to th
     press(getByTestId("pty-mock"), { key: "]", metaKey: true, altKey: true });
     expect(runFor("viewer.cycle-workspace-next")).not.toHaveBeenCalled();
     expect(ptyKey).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("useWorkspaceCycleIntercept — with an injected gate and run", () => {
+  const open = {
+    settingsPanelOpen: false,
+    hasActiveWorkspace: true,
+    hasTeam: true,
+    rowPopupFocused: false,
+  };
+
+  beforeEach(() => {
+    // No workspace focused: main's own gate would refuse a workspace key.
+    useViewerStore.setState({ activeWorkspace: {} });
+  });
+
+  it.each([
+    ["Cmd+Opt+2", { key: "2", metaKey: true, altKey: true }, "viewer.jump-terminal-tab-2"],
+    ["Cmd+Alt+]", { key: "]", metaKey: true, altKey: true }, "viewer.cycle-workspace-next"],
+  ])("%s is stopped before the pty and runs through the injected run", (_n, init, id) => {
+    const deps = { gate: vi.fn(() => open), run: vi.fn() };
+    const ptyKey = vi.fn();
+    const { getByTestId } = render(<Harness ptyKey={ptyKey} deps={deps} />);
+    const event = press(getByTestId("pty-mock"), init);
+    expect(deps.run).toHaveBeenCalledTimes(1);
+    expect(deps.run.mock.calls[0]![0].id).toBe(id);
+    expect(runFor(id)).not.toHaveBeenCalled();
+    expect(ptyKey).not.toHaveBeenCalled();
+    expect(event.defaultPrevented).toBe(true);
+  });
+
+  it("main's default mount still runs the action itself", () => {
+    const ptyKey = vi.fn();
+    const { getByTestId } = render(<Harness ptyKey={ptyKey} />);
+    press(getByTestId("pty-mock"), { key: "2", metaKey: true, altKey: true });
+    expect(runFor("viewer.jump-terminal-tab-2")).toHaveBeenCalledTimes(1);
+    expect(ptyKey).not.toHaveBeenCalled();
   });
 });
 

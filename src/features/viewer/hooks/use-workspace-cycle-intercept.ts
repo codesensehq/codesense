@@ -3,9 +3,13 @@ import { useEffect } from "react";
 
 import { focusedWorkspaceOf } from "@/shared/hooks/use-active-workspace-context";
 import { isRowPopupFocused, editorOwnsShortcut } from "@/shared/lib/focus-utils";
-import { isDispatchable } from "@/shared/lib/shortcuts/is-dispatchable";
+import { isDispatchable, type DispatchGateState } from "@/shared/lib/shortcuts/is-dispatchable";
 import { matchesKeystroke } from "@/shared/lib/shortcuts/keystroke";
-import { resolveBindings, SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
+import {
+  resolveBindings,
+  SHORTCUT_ACTIONS,
+  type ShortcutAction,
+} from "@/shared/lib/shortcuts/registry";
 import { isTerminalBracketKey } from "@/shared/lib/shortcuts/terminal-chord";
 import { getActiveTeamKey, NO_TEAM_SENTINEL } from "@/shared/lib/team-key";
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
@@ -90,7 +94,31 @@ export const PTY_INTERCEPTED_ACTION_IDS: readonly string[] = [
   "viewer.open-to-the-side",
 ];
 
-export function useWorkspaceCycleIntercept(repoPath: string | null): void {
+/** How the intercept gates a chord and runs what it matches. A window that hosts its own
+ *  terminal passes its own; pass a stable object, as the listener re-registers when it changes. */
+export interface WorkspaceCycleInterceptDeps {
+  gate(): DispatchGateState;
+  run(action: ShortcutAction): void;
+}
+
+/** `main`'s: its stores' gate, and the action's own `run`. */
+const MAIN_DEPS: WorkspaceCycleInterceptDeps = {
+  gate: () => {
+    const teamKey = getActiveTeamKey();
+    return {
+      hasTeam: teamKey !== NO_TEAM_SENTINEL,
+      hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
+      settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
+      rowPopupFocused: isRowPopupFocused(),
+    };
+  },
+  run: (action) => action.run(),
+};
+
+export function useWorkspaceCycleIntercept(
+  repoPath: string | null,
+  deps: WorkspaceCycleInterceptDeps = MAIN_DEPS,
+): void {
   useEffect(() => {
     if (repoPath === null) return;
 
@@ -103,13 +131,7 @@ export function useWorkspaceCycleIntercept(repoPath: string | null): void {
       const host = target?.closest?.(CLI_HOST_SELECTOR);
       if (!host || host.getAttribute("data-repo-path") !== repoPath) return;
 
-      const teamKey = getActiveTeamKey();
-      const gate = {
-        hasTeam: teamKey !== NO_TEAM_SENTINEL,
-        hasActiveWorkspace: focusedWorkspaceOf(getViewerState(), teamKey) !== null,
-        settingsPanelOpen: useUiStore.getState().settingsPanelOpen,
-        rowPopupFocused: isRowPopupFocused(),
-      };
+      const gate = deps.gate();
       const bindings = resolveBindings(useShortcutsStore.getState().shortcuts);
       for (const id of PTY_INTERCEPTED_ACTION_IDS) {
         const action = SHORTCUT_ACTIONS.find((a) => a.id === id);
@@ -120,7 +142,7 @@ export function useWorkspaceCycleIntercept(repoPath: string | null): void {
         if (keystroke && matchesKeystroke(event, keystroke, { macCmdOnly: true })) {
           event.preventDefault();
           event.stopPropagation();
-          action.run();
+          deps.run(action);
           return;
         }
       }
@@ -128,5 +150,5 @@ export function useWorkspaceCycleIntercept(repoPath: string | null): void {
 
     document.addEventListener("keydown", handler, { capture: true });
     return () => document.removeEventListener("keydown", handler, { capture: true });
-  }, [repoPath]);
+  }, [repoPath, deps]);
 }
