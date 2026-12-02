@@ -3170,30 +3170,43 @@ pub async fn list_managed_worktrees(
                     role: s.meta.role.clone(),
                 })
                 .collect();
-            let mut row = WorktreeRow::git_only(
-                WorktreeKind::Context,
-                record.id.clone(),
-                &record.root,
-                Some(record.branch),
-                !agents.is_empty(),
-                &context_facts,
-            );
-            row.org_slug = Some(record.org);
-            row.team = Some(record.team);
-            row.context = Some(ContextWorktreeFields {
-                id: record.id,
-                name: record.name,
-                launch_cwd: record.launch_cwd.to_string_lossy().into_owned(),
-                base_sha: record.base_sha,
-                created_at: record.created_at,
-                last_used_at: record.last_used_at,
-                agents,
-            });
-            listing.rows.push(row);
+            listing
+                .rows
+                .push(context_row(record, agents, &context_facts));
         }
         Ok(listing)
     })
     .await
+}
+
+/// A context worktree's row. Its branch is the one checked out there, so a `git switch` in it
+/// shows; the branch it was registered on stands in when that is unknown or HEAD is detached.
+fn context_row(
+    record: crate::install::worktree_index::ContextWorktreeRecord,
+    agents: Vec<ContextWorktreeAgent>,
+    facts: &FactsMap,
+) -> WorktreeRow {
+    let checked_out = facts.get(&record.root).branch;
+    let mut row = WorktreeRow::git_only(
+        WorktreeKind::Context,
+        record.id.clone(),
+        &record.root,
+        checked_out.or(Some(record.branch)),
+        !agents.is_empty(),
+        facts,
+    );
+    row.org_slug = Some(record.org);
+    row.team = Some(record.team);
+    row.context = Some(ContextWorktreeFields {
+        id: record.id,
+        name: record.name,
+        launch_cwd: record.launch_cwd.to_string_lossy().into_owned(),
+        base_sha: record.base_sha,
+        created_at: record.created_at,
+        last_used_at: record.last_used_at,
+        agents,
+    });
+    row
 }
 
 /// Whether a launched session, recorded at `worktree_dir` as `session_id`, is alive at
