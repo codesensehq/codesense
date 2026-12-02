@@ -272,6 +272,18 @@ export const WV_ASSERTION_REVOKED_EVENT = "mcp:wv-assertion-revoked" as const;
  */
 export const OPEN_WORKSPACE_REVEAL_EVENT = "mcp:open-workspace-reveal" as const;
 
+/** An MCP workspace tool asks the named-workspace store to act; the viewer answers through
+ *  `resolveNamedWorkspaceRequest`. Payload {@link NamedWorkspaceRequestPayload}. */
+export const NAMED_WORKSPACE_REQUEST_EVENT = "named-workspaces:request" as const;
+
+/** Payload for {@link NAMED_WORKSPACE_REQUEST_EVENT}. */
+export interface NamedWorkspaceRequestPayload {
+  requestId: string;
+  /** `list`, `ensure`, `addAgent`, `save` or `close`. */
+  op: string;
+  args?: Record<string, unknown>;
+}
+
 /** How far a story workspace's preparation on a machine has got. Mirrors the
  *  Rust `REMOTE_WORKSPACE_PROGRESS_EVENT` (`mcp/remote_story_workspace.rs`). */
 export const REMOTE_WORKSPACE_PROGRESS_EVENT = "remote-workspace-progress" as const;

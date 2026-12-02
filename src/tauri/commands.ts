@@ -3508,6 +3508,15 @@ export const resolveCanvasRender = (
 export const resolveOpenWorkspaceMachine = (requestId: string, error: string | null) =>
   invoke<void>("resolve_open_workspace_machine", { requestId, error });
 
+/** Reply leg of an MCP named-workspace tool (`workspace_list`, `workspace_save`,
+ *  `workspace_close`, `open_workspace {target:"workspace"}`): the store's `result`, or the
+ *  `error` it hit. Unanswered, the tool fails after 20 seconds. */
+export const resolveNamedWorkspaceRequest = (
+  requestId: string,
+  result: unknown,
+  error: string | null,
+) => invoke<void>("resolve_named_workspace_request", { requestId, result, error });
+
 /**
  * SW-AW-4: reply leg of the blocking `ask_user` MCP verb. The answer bridge
  * calls this when the user answers/dismisses a question, unblocking the waiting
