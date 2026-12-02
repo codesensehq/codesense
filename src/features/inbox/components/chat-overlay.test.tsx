@@ -278,6 +278,32 @@ describe("ChatOverlay contrast and focus (inbox.css)", () => {
     );
   });
 
+  it("draws the story pin's parts only inside the story pin, in the inbox's colour tokens", () => {
+    expect(INBOX_CSS).not.toMatch(/\n\.ibx-pk-(m|stage) \{/);
+    expect(ruleOf(".ibx-pk-story .ibx-pk-m")).toContain("grid-area: m");
+    expect(ruleOf(".ibx-pk-story .ibx-pk-stage")).toContain("display: flex");
+    expect(ruleOf(".ibx-pk-story .ibx-pk-k")).toContain("color: var(--ibx-mfg)");
+    const story = INBOX_CSS.slice(
+      INBOX_CSS.indexOf("\n.ibx-pk-story {"),
+      INBOX_CSS.indexOf("\n/* An opened pin:"),
+    );
+    expect(story).not.toMatch(/#[0-9a-f]{3,8}\b|rgba?\(|hsla?\(/i);
+  });
+
+  it("marks a changed block and the head's legend with the same accent wash, the legend in body ink", () => {
+    const changed = ruleOf(".ibx-ov-story-body [data-story-changed]");
+    expect(changed).toContain("background: var(--ibx-accent-wash)");
+    expect(changed).toContain("var(--ibx-accent)");
+    const legend = ruleOf(".ibx-ov-story-why mark");
+    expect(legend).toContain("background: var(--ibx-accent-wash)");
+    expect(legend).toContain("color: var(--ibx-fg)");
+  });
+
+  it("gives any sheet in the chat's place the thread's room: the chat under it keeps only the composer's height", () => {
+    expect(ruleOf('.ibx-ov-sheet[data-in-place="true"]')).toContain("flex: 1");
+    expect(ruleOf('.ibx-ov-sheet[data-in-place="true"] ~ .ibx-ov-chat')).toContain("flex: none");
+  });
+
   it("draws the composer's hint, placeholder and key words in the muted ink that reads at 4.5:1", () => {
     expect(ruleOf(".ibx-box textarea::placeholder")).toContain("color: var(--ibx-mfg)");
     expect(ruleOf(".ibx-comp-foot")).toContain("color: var(--ibx-mfg)");

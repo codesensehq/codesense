@@ -772,14 +772,14 @@
 .ibx-pk-story .ibx-pk-t {
   font-weight: 500;
 }
-.ibx-pk-m {
+.ibx-pk-story .ibx-pk-m {
   grid-area: m;
   display: flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
 }
-.ibx-pk-stage {
+.ibx-pk-story .ibx-pk-stage {
   display: flex;
   align-items: center;
   gap: 6px;
@@ -828,6 +828,18 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+/* What changed since the story was last open: a wash and an accent edge, the legend's mark
+   drawn the same way. */
+.ibx-ov-story-body [data-story-changed] {
+  background: var(--ibx-accent-wash);
+  box-shadow: -3px 0 0 var(--ibx-accent);
+}
+.ibx-ov-story-why mark {
+  padding: 0 2px;
+  border-radius: 2px;
+  background: var(--ibx-accent-wash);
+  color: var(--ibx-fg);
 }
 
 /* An opened pin: above the chat (≤ 45%) on a tall pane, else in the chat's place. */
