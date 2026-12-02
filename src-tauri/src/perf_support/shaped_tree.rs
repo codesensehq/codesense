@@ -374,7 +374,10 @@ fn write_file(dir: &Path, name: &str, text: &str) -> io::Result<PathBuf> {
 /// moves the stamp.
 pub fn settle(path: &Path) -> io::Result<()> {
     let past = SystemTime::now() - RACY_WINDOW * 2;
-    fs::File::options().write(true).open(path)?.set_modified(past)
+    fs::File::options()
+        .write(true)
+        .open(path)?
+        .set_modified(past)
 }
 
 #[cfg(test)]
