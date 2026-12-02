@@ -39,7 +39,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -64,7 +63,6 @@ import {
   useRightBarDock,
 } from "@/features/shell/lib/right-bar-dock";
 import { useTileKeepAliveCap } from "@/features/shell/lib/use-tile-keep-alive-cap";
-import { TileRailFace } from "@/features/viewer/components/tile-tab-bar";
 import { ViewProblemLayer } from "@/features/viewer/components/view-failed-body";
 import {
   TerminalTabBody,
@@ -77,6 +75,8 @@ import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/ti
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
 import {
+  CellRailFace,
+  CellRailName,
   TileFocusFrame,
   TileTabFrame,
   TileTabsContext,
@@ -362,10 +362,7 @@ function TabFrame({
  *  nav were open, the nav folding first, and draws its own rails; a nav the person collapsed
  *  gives nothing back. The floor's own fold is drawn only (`nav-solver-fold`): it never writes
  *  the stored nav state. */
-function useTeamWidthFloor(
-  teamKey: string | null,
-  describe: (key: string) => Parameters<typeof TileRailFace>[0]["tab"],
-): TileWidthFloor | undefined {
+function useTeamWidthFloor(teamKey: string | null): TileWidthFloor | undefined {
   const navOpenPx = useViewerStore((s) => s.settings?.sidebarWidth) ?? 240;
   const personCollapsed = useViewerStore(
     (s) => (teamKey ? s.navCollapsed[teamKey] : false) ?? false,
@@ -381,10 +378,6 @@ function useTeamWidthFloor(
     navGives,
   );
   const barPx = docked && barRow > 0 ? storedBarPx(ratio, barRow) : null;
-  const describeRef = useRef(describe);
-  useEffect(() => {
-    describeRef.current = describe;
-  }, [describe]);
   useEffect(() => {
     if (!teamKey) return;
     return () => {
@@ -421,7 +414,9 @@ function useTeamWidthFloor(
               };
             },
             onNavFold,
-            renderRail: (key) => <TileRailFace tab={describeRef.current(key)} />,
+            // Each reads the window's tabs itself, so a folded rail follows its cell's tabs.
+            renderRail: (key) => <CellRailFace cell={key} />,
+            renderRailName: (key) => <CellRailName cell={key} />,
             onArrangement: (drawn, unfold) => {
               publishTileArrangement(teamKey, { drawn, unfold });
               const solvedPx = drawn.pane && !drawn.pane.folded ? drawn.pane.px : null;
@@ -541,7 +536,7 @@ function ActiveTeamHost({
     },
     [landmarkRef],
   );
-  const widthFloor = useTeamWidthFloor(teamKey, tabs.describe);
+  const widthFloor = useTeamWidthFloor(teamKey);
   const place = useMemo<TilePlace>(
     () => ({ orgRoot, team: orgSlug && teamName ? { org: orgSlug, team: teamName } : null }),
     [orgRoot, orgSlug, teamName],
