@@ -2152,6 +2152,15 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   );
 });
 
+/** A workspace's terminal tabs, its active tab and the CLI area's tab actions for its tile, for a
+ *  bar drawn outside the team view: a workspace leaf's bar in the tile host. */
+export function useWorkspaceTileTabs(teamKey: string, workspaceId: string) {
+  const { tabs, activeTabId } = useWorkspaceTabs(teamKey, workspaceId);
+  const focusTile = useFocusTile(teamKey, workspaceId);
+  const actions = useTileTabActions(teamKey, workspaceId, focusTile);
+  return { tabs, activeTabId, actions };
+}
+
 // ---------------------------------------------------------------------------
 // useTileTabActions — tab bundle scoped to ONE tile's workspace
 // ---------------------------------------------------------------------------

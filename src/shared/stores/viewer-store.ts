@@ -2116,6 +2116,36 @@ function drawnWorkspaceIds(
   return orderedWorkspaceIds.filter((id) => placed.has(id) || id === active);
 }
 
+/** With tiles on, the tree to store before `workspaceId` becomes `teamKey`'s active workspace, so
+ *  no tile on screen goes: the drawn tree, when `workspaceId` is drawn in it and the stored tree
+ *  places less than it draws (the active workspace drawn beside it, unplaced). Undefined when
+ *  nothing would go, or when `workspaceId` is not on screen (a pick from the strip). */
+function drawnTreeToPin(
+  s: ViewerState,
+  teamKey: string,
+  workspaceId: string,
+): MosaicNode | undefined {
+  if (s.terminalLayout.tiles !== true || s.activeWorkspace[teamKey] === workspaceId) return;
+  const slot = activeForegroundSlot(s, teamKey);
+  const layout = defaultForegroundLayout(slot.layout);
+  if (layout.root == null) return;
+  const drawn = tileMosaicRoot(s, teamKey, layout, slot.tileIds);
+  const drawnIds = leafWorkspaceIds(drawn);
+  if (!drawn || !drawnIds.includes(workspaceId)) return;
+  const stored = new Set(leafWorkspaceIds(layout.root));
+  return drawnIds.every((id) => stored.has(id)) ? undefined : drawn;
+}
+
+/** The store write that makes `root` `teamKey`'s active foreground tree, its preset kept. */
+function pinActiveForeground(
+  s: ViewerState,
+  teamKey: string,
+  root: MosaicNode,
+): Partial<ViewerState> {
+  const slot = activeForegroundSlot(s, teamKey);
+  return slot.write({ ...defaultForegroundLayout(slot.layout), root });
+}
+
 /** The leaves of `root` that are tiles rather than workspaces: a doc or an agent always, a bare
  *  key only while its shell is tiled. */
 function tileLeavesOf(s: ViewerState, root: MosaicNode | null): string[] {
@@ -9959,16 +9989,23 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
 
   switchWorkspace: (teamKey, workspaceId) => {
     let activated = false;
+    let pinned: MosaicNode | undefined;
     set((s) => {
       const ws = readTeamKeyed(s.workspaces, teamKey, []);
       if (!ws.some((w) => w.id === workspaceId)) return s;
       activated = true;
+      pinned = drawnTreeToPin(s, teamKey, workspaceId);
       const newState: Partial<ViewerState> = {
         activeWorkspace: updateTeamKeyed(s.activeWorkspace, teamKey, workspaceId),
+        ...(pinned ? pinActiveForeground(s, teamKey, pinned) : {}),
       };
       // Expanded follows the focus by definition: it always zooms the focused workspace.
       return newState;
     });
+    if (pinned) {
+      get().persistState();
+      saveActiveForeground(get(), teamKey, { system: "focus.keepTiles" }, undefined, pinned);
+    }
     // SW-WL-3 F-5: roots attach their watcher on first ACTIVATION, not on
     // `ensureRootWorkspaces` mint — otherwise every attached repo's root
     // would attach at team activation and defeat AC-12 scaling. Idempotent,
