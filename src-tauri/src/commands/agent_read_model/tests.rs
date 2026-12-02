@@ -3547,14 +3547,7 @@ fn insert_asking(
 /// Makes `id` a reply to `parent`, whichever is newer: the store only writes replies to older
 /// mail, so a test writes the column.
 fn set_reply(store: &WeftStore, id: i64, parent: i64) {
-    store
-        .conn()
-        .unwrap()
-        .execute(
-            "UPDATE wv_inbox SET in_reply_to=?2 WHERE id=?1",
-            rusqlite::params![id, parent],
-        )
-        .unwrap();
+    inbox::inbox_set_reply_for_test(store, id, parent);
 }
 
 async fn seeded(host: &Arc<FakeHost>) -> Seeded {
@@ -4046,11 +4039,7 @@ async fn a_short_window_reads_only_the_rows_it_lacks() {
         projection.remove(&team("default"), newest);
         views.push(projection.view_parts(&team("default")).build());
     }
-    host.store("default")
-        .conn()
-        .unwrap()
-        .execute("DELETE FROM wv_inbox WHERE id=?1", [newest])
-        .unwrap();
+    inbox::inbox_delete_for_test(&host.store("default"), newest);
     let views: [InboxView; 2] = views.try_into().unwrap();
     // The newest message was to an agent: that window is now one row short.
     assert!(!InboxView::holds_newest(
