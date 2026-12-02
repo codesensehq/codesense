@@ -129,8 +129,10 @@ pub(crate) fn remote_result(outcome: &Value, machine: &str) -> AgentPromptResult
         (None, status) => Some(status == "submitted"),
     };
     let code = text("code");
-    // Input results carry an ended tab as `refused` with code `ended`.
+    // Input results carry an ended tab as `refused` with code `ended`. Text typed before an ask
+    // opened keeps why it wasn't submitted, as this Mac's does.
     let message = match (status.as_str(), code.as_deref()) {
+        ("typed", Some(codesense_pty_core::domain::ASK_OPEN)) => text("message"),
         ("submitted" | "typed", _) => None,
         ("ended", _) | (_, Some("ended")) => Some(format!("its tab on {machine} has ended")),
         _ => Some(name_machine(
@@ -471,6 +473,20 @@ mod tests {
         assert_eq!(result.submitted, Some(false));
         assert_eq!(result.machine.as_deref(), Some("box"));
         assert_eq!(result.message, None);
+    }
+
+    #[test]
+    fn remote_typed_at_an_ask_keeps_why_it_was_not_submitted() {
+        let reply = crate::mcp::remote_terminal::typed_before_ask_reply();
+        let result = remote_result(&reply, "box");
+        assert_eq!(result.status, "typed");
+        assert_eq!(result.submitted, Some(false));
+        assert_eq!(result.code.as_deref(), Some("askOpen"));
+        assert_eq!(
+            result.message.as_deref(),
+            Some(codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE)
+        );
+        assert_eq!(result.machine.as_deref(), Some("box"));
     }
 
     #[test]

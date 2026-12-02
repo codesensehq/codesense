@@ -773,8 +773,13 @@ export const terminalShellInfo = () => invoke<TerminalShellInfo>("terminal_shell
 export const setTerminalShellOverride = (shell?: string) =>
   invoke<TerminalShellInfo>("set_terminal_shell_override", { shell: shell?.trim() || null });
 
-export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
-  invoke<void>("write_pty", { sessionId, data });
+/**
+ * Write `data` into a session as typed. A page's automatic write (a chat bind's prime and its
+ * Enter nudges) passes `"agent"`: it is refused `askOpen` while the session waits on a
+ * permission ask, and never counts as the person's keystroke.
+ */
+export const writePty = (sessionId: RuntimeSessionReference, data: string, origin?: "agent") =>
+  invoke<void>("write_pty", { sessionId, data, ...(origin ? { origin } : {}) });
 
 /**
  * SW-GS-23: reliably submit a single line to an agent CLI's PTY. Unlike

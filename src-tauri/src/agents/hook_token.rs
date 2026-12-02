@@ -3,7 +3,9 @@
 //! and reply hooks with the token, so the agent-state routes take a post for that tab only from
 //! them: a process that knows just the tab's id can't hold, clear or replace its ask. The token
 //! lives in memory and in the launch's private settings file, never in the PTY's environment or
-//! an MCP reply. A tab without one keeps today's tokenless hooks.
+//! an MCP reply. A tab without one keeps today's tokenless hooks. A launch's tab keeps needing its
+//! token after its CLI ends, since a `SessionEnd` can be sent by any process in the tab: a CLI
+//! started there by hand afterwards drives the tab only once a relaunch mints a token anew.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -53,13 +55,6 @@ pub(crate) fn revoke(session_id: &str) {
     if let Some(entry) = tokens().get_mut(session_id) {
         entry.token = None;
     }
-}
-
-/// `session_id`'s CLI ended while its PTY lives on (an agent launched into a shell): the tab
-/// takes tokenless hooks again, as one no launch minted a token for, so a CLI started there by
-/// hand drives it. A relaunch mints anew.
-pub(crate) fn cli_ended(session_id: &str) {
-    tokens().remove(session_id);
 }
 
 /// The settings file at `settings` is gone with its tab: drop the tab's entry, unless a later
@@ -131,18 +126,6 @@ mod tests {
         forget("exited-tab", &file("b"));
         revoke("never-minted-tab");
         assert!(admits("never-minted-tab", None), "revoke adds no entry");
-    }
-
-    #[test]
-    fn a_tab_whose_cli_ended_takes_tokenless_hooks_again() {
-        let token = mint("ended-cli-tab", &file("c"));
-        cli_ended("ended-cli-tab");
-        assert!(admits("ended-cli-tab", None));
-        assert!(admits("ended-cli-tab", Some(token.as_str())));
-        let relaunched = mint("ended-cli-tab", &file("c"));
-        assert!(!admits("ended-cli-tab", None));
-        forget("ended-cli-tab", &file("c"));
-        assert!(admits("ended-cli-tab", Some(relaunched.as_str())));
     }
 
     #[test]

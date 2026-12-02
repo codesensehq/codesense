@@ -256,12 +256,19 @@ pub(crate) async fn write_automatic_input(
         app.clone(),
         session.clone(),
         await_blocking("automatic_input", move || {
-            crate::commands::pty_backend::with_session_reference(
-                &app,
-                &session,
-                false,
-                |host, id| host.write(id, &bytes, origin).map_err(String::from),
-            )
+            let write = || {
+                crate::commands::pty_backend::with_session_reference(
+                    &app,
+                    &session,
+                    false,
+                    |host, id| host.write(id, &bytes, origin).map_err(String::from),
+                )
+            };
+            // Never between an agent's answer's screen check and its keystroke.
+            match app.try_state::<super::dashboard_launch::DashboardLaunchState>() {
+                Some(launch) => launch.turns().agent_writing(session.session(), write),
+                None => write(),
+            }
         }),
     )
     .await
@@ -297,9 +304,7 @@ pub(crate) async fn write_permission_answer(
                     &session(asker),
                     false,
                     |host, id| {
-                        codesense_pty_core::domain::screen_text(host, id)
-                            .map(|screen| screen.text)
-                            .map_err(String::from)
+                        codesense_pty_core::domain::ask_screen(host, id).map_err(String::from)
                     },
                 )
             },
@@ -355,8 +360,15 @@ pub mod admitted_commands {
         app: tauri::AppHandle,
         session_id: RuntimeSessionReference,
         data: String,
+        origin: Option<super::LineOrigin>,
     ) -> Result<(), String> {
         let remote = super::super::pty_layout::authorize_human_terminal(&app, &session_id).await?;
+        // A page's automatic write (a chat bind's prime and its Enter nudges) is an agent's
+        // input: refused while the session asks, and never the person's keystroke.
+        if origin == Some(super::LineOrigin::Agent) {
+            let bytes = data.into_bytes();
+            return super::write_automatic_input(app, session_id, bytes, InputOrigin::Agent).await;
+        }
         super::write_session_input(app, session_id, data, remote, super::HumanInput::Detect).await
     }
 
@@ -2198,6 +2210,7 @@ mod tests {
                 tool_name: Some("Bash"),
                 tool_input: Some(&input),
                 permission_suggestions: None,
+                cwd: None,
             };
             permission_ask(hook, 1, |_, _| None)
         };
@@ -3028,6 +3041,10 @@ mod terminal_report_tests {
         let write_pty = body(pty, "pub async fn write_pty(");
         assert!(write_pty.contains(
             "super::write_session_input(app, session_id, data, remote, super::HumanInput::Detect)"
+        ));
+        // A page's automatic write goes as an agent's, which an open ask refuses.
+        assert!(write_pty.contains(
+            "super::write_automatic_input(app, session_id, bytes, InputOrigin::Agent)"
         ));
         assert!(!write_pty.contains("host.write("));
         let resize_pty = body(pty, "pub async fn resize_pty(");

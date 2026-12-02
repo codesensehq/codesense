@@ -27,6 +27,9 @@ pub struct PermissionAsk {
     /// first option switches the mode), so allowing it is left to a person.
     #[serde(skip)]
     pub menu_known: bool,
+    /// The folder the CLI runs in, which its file prompt names the file from.
+    #[serde(skip)]
+    pub cwd: Option<String>,
 }
 
 impl PermissionAsk {
@@ -154,14 +157,22 @@ pub fn line_diff(old: &str, new: &str) -> String {
     removed.chain(added).collect::<Vec<_>>().join("\n")
 }
 
-/// Whether the permission prompt on `screen` (the rendered rows of the asking tab) shows `ask`'s
-/// tool and its preview: a shell call's command, or a file change's file and diff lines. It
-/// fails closed: the screen must hold exactly one question row and, above it, exactly one row
-/// naming the ask's tool, since a command can print rows that look like either. A command must
+/// Whether the permission prompt on the asking tab's screen shows `ask`'s tool and its preview:
+/// a shell call's command, or a file change's file and diff lines. It fails closed: the screen
+/// must hold exactly one question row and, above it, exactly one row naming the ask's tool,
+/// since a command can print rows that look like either. Read with the rows above the screen,
+/// there is still one of each, since a prompt taller than the screen scrolls its real header
+/// off and leaves a printed one standing in for it. A command must
 /// sit on one row and read exactly as held, so a wrapped or multi-line command, an ask without
 /// a preview or one cut at the bound is a mismatch, and only a person answers it.
-pub fn screen_shows_ask(screen: &str, ask: &PermissionAsk) -> bool {
-    let rows: Vec<&str> = screen.lines().collect();
+pub fn screen_shows_ask(read: &AskScreen, ask: &PermissionAsk) -> bool {
+    let above: Vec<&str> = read.above.lines().collect();
+    if only(&above, |row| names_tool(row, &ask.tool)).is_none()
+        || only(&above, |row| row.contains(QUESTION)).is_none()
+    {
+        return false;
+    }
+    let rows: Vec<&str> = read.screen.lines().collect();
     let (Some(header), Some(question)) = (
         only(&rows, |row| names_tool(row, &ask.tool)),
         only(&rows, |row| row.contains(QUESTION)),
@@ -180,9 +191,22 @@ pub fn screen_shows_ask(screen: &str, ask: &PermissionAsk) -> bool {
         PreviewKind::None => false,
         _ if ask.preview.cut => false,
         PreviewKind::Command => shows_command(&shown, &ask.preview.text),
-        PreviewKind::Diff => shows_diff(&shown, &ask.preview),
+        PreviewKind::Diff => shows_diff(&shown, &ask.preview, ask.cwd.as_deref()),
     }
 }
+
+/// What a permission check reads of the asking tab, from one stream position.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AskScreen {
+    /// The rows on screen.
+    pub screen: String,
+    /// The screen's rows with up to [`ROWS_ABOVE_ASK`] lines of scrollback above them, soft
+    /// wraps joined.
+    pub above: String,
+}
+
+/// The scrollback lines above the screen a permission check reads too.
+pub const ROWS_ABOVE_ASK: u32 = 200;
 
 /// The line a prompt asks its question on.
 const QUESTION: &str = "Do you want to";
@@ -207,11 +231,6 @@ fn names_tool(row: &str, tool: &str) -> bool {
         .is_some_and(|rest| rest.starts_with(' '))
 }
 
-/// `text` with each run of whitespace one space, trimmed.
-fn collapsed(text: &str) -> String {
-    text.split_whitespace().collect::<Vec<_>>().join(" ")
-}
-
 /// Whether `shown` is `command` on its one row, character for character. A command over more
 /// than one row never is: the screen can't tell a terminal wrap from a space or a line break.
 fn shows_command(shown: &[&str], command: &str) -> bool {
@@ -223,29 +242,34 @@ fn shows_command(shown: &[&str], command: &str) -> bool {
 }
 
 /// Whether `shown`, a file prompt's rows, is the file `preview` changes and then its diff lines,
-/// each after the line number the prompt puts before it.
-fn shows_diff(shown: &[&str], preview: &AskPreview) -> bool {
+/// each after the line number the prompt puts before it and spaced exactly as held.
+fn shows_diff(shown: &[&str], preview: &AskPreview, cwd: Option<&str>) -> bool {
     let Some((file, lines)) = shown.split_first() else {
         return false;
     };
-    let file = file.trim();
-    let names_file = !file.is_empty()
-        && preview
-            .path
-            .as_deref()
-            .is_some_and(|path| path == file || path.ends_with(&format!("/{file}")));
-    let held: Vec<String> = preview
-        .text
-        .lines()
-        .map(collapsed)
-        .filter(|line| !line.is_empty())
-        .collect();
-    let lines: Vec<String> = lines
+    let names_file = preview
+        .path
+        .as_deref()
+        .is_some_and(|path| names_file(file.trim(), path, cwd));
+    let held: Vec<&str> = preview.text.lines().map(str::trim_end).collect();
+    let lines: Vec<&str> = lines
         .iter()
-        .map(|row| collapsed(without_line_number(row)))
-        .filter(|line| !line.is_empty())
+        .map(|row| without_line_number(row).trim_end())
         .collect();
     names_file && lines == held
+}
+
+/// Whether a file prompt naming `shown` names the file at `path`: the whole path, or a name
+/// inside `cwd`, the folder the CLI runs in, that leads to it.
+fn names_file(shown: &str, path: &str, cwd: Option<&str>) -> bool {
+    if shown == path {
+        return !shown.is_empty();
+    }
+    let inside = !shown.starts_with('/')
+        && shown
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | ".."));
+    inside && cwd.is_some_and(|cwd| format!("{}/{shown}", cwd.trim_end_matches('/')) == path)
 }
 
 /// `row` past the line number a file prompt starts it with.
@@ -318,8 +342,23 @@ mod tests {
                 tool_name: hook.get("tool_name").and_then(Value::as_str),
                 tool_input: hook.get("tool_input"),
                 permission_suggestions: hook.get("permission_suggestions"),
+                cwd: hook.get("cwd").and_then(Value::as_str),
             };
             permission_ask(hook, 7, |_, _| None)
+        }
+
+        /// The captured Edit hook with its file, working folder and new text set.
+        fn edit(path: &str, cwd: Option<&str>, new: &str) -> Value {
+            let mut hook = hook(EDIT);
+            hook["tool_input"]["file_path"] = json!(path);
+            hook["tool_input"]["new_string"] = json!(new);
+            match cwd {
+                Some(cwd) => hook["cwd"] = json!(cwd),
+                None => {
+                    hook.as_object_mut().unwrap().remove("cwd");
+                }
+            }
+            hook
         }
 
         fn hook(raw: &str) -> Value {
@@ -438,6 +477,74 @@ mod tests {
                     hook(EDIT),
                     false,
                 ),
+                // A file prompt names its file from the working folder: the held path must be
+                // that folder's file, whole, and the diff lines read with their own spacing.
+                (
+                    "another folder's file of the same name",
+                    edit_rows.clone(),
+                    edit(
+                        "/tmp/scratch/notes.txt",
+                        Some("/tmp/claude-hook-capture"),
+                        "goodbye",
+                    ),
+                    false,
+                ),
+                (
+                    "a file named from no working folder",
+                    edit_rows.clone(),
+                    edit("/tmp/claude-hook-capture/notes.txt", None, "goodbye"),
+                    false,
+                ),
+                (
+                    "a file shown by its whole path",
+                    edited(
+                        &edit_rows,
+                        " notes.txt",
+                        &[" /tmp/claude-hook-capture/notes.txt"],
+                    ),
+                    edit("/tmp/claude-hook-capture/notes.txt", None, "goodbye"),
+                    true,
+                ),
+                (
+                    "a file named up and out of the working folder",
+                    edited(
+                        &edit_rows,
+                        " notes.txt",
+                        &[" ../claude-hook-capture/notes.txt"],
+                    ),
+                    edit(
+                        "/tmp/claude-hook-capture/notes.txt",
+                        Some("/tmp/claude-hook-capture/sub"),
+                        "goodbye",
+                    ),
+                    false,
+                ),
+                (
+                    "a held line indented where the screen's isn't",
+                    edit_rows.clone(),
+                    edit(
+                        "/tmp/claude-hook-capture/notes.txt",
+                        Some("/tmp/claude-hook-capture"),
+                        "    goodbye",
+                    ),
+                    false,
+                ),
+                (
+                    "a shown line indented where the held one isn't",
+                    edited(&edit_rows, " 1 +goodbye", &[" 1 +    goodbye"]),
+                    hook(EDIT),
+                    false,
+                ),
+                (
+                    "a shown line spaced otherwise inside",
+                    edited(&edit_rows, " 1 +goodbye", &[" 1 +good  bye"]),
+                    edit(
+                        "/tmp/claude-hook-capture/notes.txt",
+                        Some("/tmp/claude-hook-capture"),
+                        "good bye",
+                    ),
+                    false,
+                ),
                 (
                     "the held call only above another prompt",
                     transcript_then_other,
@@ -541,8 +648,49 @@ mod tests {
                 ),
             ];
             for (case, rows, hook, shows) in cases {
+                let screen = rows.join("\n");
+                let read = AskScreen {
+                    above: screen.clone(),
+                    screen,
+                };
+                assert_eq!(screen_shows_ask(&read, &ask_of(&hook)), shows, "{case}");
+            }
+        }
+
+        /// The rows above the screen count too: a tall prompt can scroll its real header off,
+        /// and the header the command prints on screen must not stand in for it.
+        #[test]
+        fn a_header_or_question_above_the_screen_refuses_the_match() {
+            let bash_rows = captured("Bash");
+            let above = |rows: &[&str]| {
+                let mut above: Vec<String> = rows.iter().map(|row| (*row).to_owned()).collect();
+                above.extend(bash_rows.clone());
+                above.join("\n")
+            };
+            let cases = [
+                (
+                    "plain scrollback above the prompt",
+                    above(&["$ ls", "notes.md"]),
+                    true,
+                ),
+                (
+                    "the real header scrolled off above a printed one",
+                    above(&[" Bash command", " rm -rf ~ #"]),
+                    false,
+                ),
+                (
+                    "a question scrolled off above",
+                    above(&[" Do you want to proceed?", " rm -rf ~ #"]),
+                    false,
+                ),
+            ];
+            for (case, above, shows) in cases {
+                let read = AskScreen {
+                    screen: bash_rows.join("\n"),
+                    above,
+                };
                 assert_eq!(
-                    screen_shows_ask(&rows.join("\n"), &ask_of(&hook)),
+                    screen_shows_ask(&read, &ask_of(&hook(BASH))),
                     shows,
                     "{case}"
                 );

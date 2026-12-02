@@ -458,6 +458,74 @@ pub fn screen_text(
     domain.read_terminal_text(session, u32::MAX, crate::emulator::TextMode::Screen)
 }
 
+/// What a permission check on `session` reads: the rows on screen, and the screen with up to
+/// [`ROWS_ABOVE_ASK`](crate::agent_cli::permission::ROWS_ABOVE_ASK) lines above it. Fails
+/// closed when there are no rows above to read (the alternate screen is active) or output
+/// arrived between the two reads.
+pub fn ask_screen(
+    domain: &dyn TerminalDomain,
+    session: &PtySessionId,
+) -> Result<crate::agent_cli::permission::AskScreen, PortUnavailable> {
+    let screen = screen_text(domain, session)?;
+    let rows = u32::try_from(screen.text.split('\n').count()).unwrap_or(u32::MAX);
+    let above = domain.read_terminal_text(
+        session,
+        rows.saturating_add(crate::agent_cli::permission::ROWS_ABOVE_ASK),
+        crate::emulator::TextMode::Normal,
+    )?;
+    ask_screen_of(screen, above)
+}
+
+/// [`ask_screen`]'s two reads as one, or why they can't be.
+fn ask_screen_of(
+    screen: TerminalText,
+    above: TerminalText,
+) -> Result<crate::agent_cli::permission::AskScreen, PortUnavailable> {
+    if screen.alt_screen || above.alt_screen {
+        return Err(PortUnavailable(
+            "the alternate screen keeps no rows above a permission prompt".into(),
+        ));
+    }
+    if screen.seq != above.seq {
+        return Err(PortUnavailable(
+            "the terminal changed while its permission prompt was read".into(),
+        ));
+    }
+    Ok(crate::agent_cli::permission::AskScreen {
+        screen: screen.text,
+        above: above.text,
+    })
+}
+
+#[cfg(test)]
+mod ask_screen_tests {
+    use super::*;
+
+    fn read(text: &str, seq: u64, alt_screen: bool) -> TerminalText {
+        TerminalText {
+            text: text.to_owned(),
+            seq,
+            alt_screen,
+        }
+    }
+
+    #[test]
+    fn a_permission_check_reads_both_from_one_position_on_the_normal_screen() {
+        let both = ask_screen_of(read("prompt", 4, false), read("above\nprompt", 4, false));
+        assert_eq!(
+            both.map(|read| (read.screen, read.above)),
+            Ok(("prompt".to_owned(), "above\nprompt".to_owned()))
+        );
+        for (screen, above) in [
+            (read("prompt", 4, true), read("prompt", 4, true)),
+            (read("prompt", 4, false), read("prompt", 4, true)),
+            (read("prompt", 4, false), read("above\nprompt", 5, false)),
+        ] {
+            assert!(ask_screen_of(screen, above).is_err());
+        }
+    }
+}
+
 /// A session's emulator terminal in full (the frontend's `referenceBuffer()`
 /// fields in `dump`), with the foreground process group of its PTY so a
 /// caller can freeze the program before comparing a display with it.

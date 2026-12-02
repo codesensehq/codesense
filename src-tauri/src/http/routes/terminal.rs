@@ -40,6 +40,10 @@ pub struct HookPayload {
     /// Why a `SessionEnd` ended the session: `clear` keeps the same CLI running.
     #[serde(default)]
     pub reason: Option<String>,
+    /// The folder the CLI runs in, which a `PermissionRequest`'s file prompt names its file
+    /// from.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -270,30 +274,7 @@ async fn status_for<R: tauri::Runtime>(
     let action = post_status(app, ledger, tab_session_id, action, &payload, ask, || {
         hand_started(payload.session_id.as_deref())
     })?;
-    untoken_on_cli_end(tab_session_id, &payload);
     Ok(action)
-}
-
-/// The `SessionEnd` reasons on which the tab's CLI exits. A `clear` ends a conversation, not
-/// the CLI, which keeps posting with its token.
-const CLI_EXIT_REASONS: [&str; 3] = ["prompt_input_exit", "logout", "other"];
-
-/// Whether `payload` is the tab's own CLI ending: the tab drops its token, so a CLI started by
-/// hand in the tab after it (whose folder hooks carry no token) still drives the tab.
-fn ends_the_cli(payload: &HookPayload) -> bool {
-    payload.hook_event_name.as_deref() == Some("SessionEnd")
-        && payload.agent_id.is_none()
-        && payload
-            .reason
-            .as_deref()
-            .is_some_and(|reason| CLI_EXIT_REASONS.contains(&reason))
-}
-
-/// Drop `tab`'s hook token on an admitted post that ends its CLI.
-fn untoken_on_cli_end(tab: &str, payload: &HookPayload) {
-    if ends_the_cli(payload) {
-        crate::agents::hook_token::cli_ended(tab.trim());
-    }
 }
 
 /// The route past its liveness probe and its classification: emit an actionable post through
@@ -342,6 +323,7 @@ fn hook_ask(
         tool_name: payload.tool_name.as_deref(),
         tool_input: payload.tool_input.as_ref(),
         permission_suggestions: payload.permission_suggestions.as_ref(),
+        cwd: payload.cwd.as_deref(),
     };
     Some(permission_ask(hook, at_ms, matches_in))
 }
@@ -694,6 +676,7 @@ mod tests {
             tool_input: None,
             permission_suggestions: None,
             reason: None,
+            cwd: None,
         }
     }
 
@@ -781,6 +764,7 @@ mod tests {
             tool_input: None,
             permission_suggestions: None,
             reason: None,
+            cwd: None,
         };
         assert_eq!(resolve_status(&p), None);
     }
@@ -1625,17 +1609,21 @@ mod tests {
         hook_token::forget(sid, settings);
     }
 
-    /// The CLI's own `SessionEnd` drops the tab's token, so a CLI typed by hand in the tab
-    /// afterwards drives it with tokenless hooks; a `/clear` (or a subagent's end) does not, and
-    /// the same CLI's tokened posts are still taken.
+    /// No `SessionEnd` leaves a launch's tab taking tokenless posts: one its CLI sends, or a
+    /// process in the tab sends for it, is followed by a forged ask without the token, which is
+    /// refused; the CLI's own tokened posts are still taken.
     #[test]
-    fn the_clis_own_end_drops_the_tabs_hook_token_and_a_clear_does_not() {
+    fn a_session_end_leaves_the_tabs_hook_token_required() {
+        use crate::agent_state::AskLookup;
         use crate::agents::hook_token;
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use tauri::Manager;
         let (app, _seen) = app_recording_status();
         let ledger = crate::mcp::agent_dot::DotLedger::default();
         let end: serde_json::Value =
             serde_json::from_str(include_str!("fixtures/claude-hooks/SessionEnd.json")).unwrap();
         let stop = include_str!("fixtures/claude-hooks/Stop.json");
+        let ask = include_str!("fixtures/claude-hooks/PermissionRequest.json");
         let ended = |reason: Option<&str>, subagent: bool| {
             let mut hook = end.clone();
             match reason {
@@ -1649,13 +1637,13 @@ mod tests {
             }
             hook.to_string()
         };
-        for (reason, subagent, drops) in [
-            (Some("clear"), false, false),
-            (None, false, false),
-            (Some("other"), true, false),
-            (Some("other"), false, true),
-            (Some("prompt_input_exit"), false, true),
-            (Some("logout"), false, true),
+        for (reason, subagent) in [
+            (Some("clear"), false),
+            (None, false),
+            (Some("other"), true),
+            (Some("other"), false),
+            (Some("prompt_input_exit"), false),
+            (Some("logout"), false),
         ] {
             let sid = "shell-cli-end";
             let settings = std::path::Path::new("/settings/shell-cli-end.json");
@@ -1671,10 +1659,19 @@ mod tests {
                 TOKEN_REQUIRED,
                 "the same CLI after {reason:?}"
             );
-            assert_eq!(
-                post_as_hook(&app, &ledger, sid, None, stop) != TOKEN_REQUIRED,
-                drops,
-                "a tokenless post after {reason:?}, subagent {subagent}"
+            for forged in [stop, ask] {
+                assert_eq!(
+                    post_as_hook(&app, &ledger, sid, None, forged),
+                    TOKEN_REQUIRED,
+                    "a tokenless post after {reason:?}, subagent {subagent}"
+                );
+            }
+            assert!(
+                !matches!(
+                    app.state::<DashboardLaunchState>().turns().ask_lookup(sid),
+                    AskLookup::Held(_)
+                ),
+                "no forged ask is held after {reason:?}"
             );
             hook_token::forget(sid, settings);
         }

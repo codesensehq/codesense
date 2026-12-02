@@ -5,7 +5,7 @@
 use std::sync::{Arc, Mutex};
 
 use codesense_pty_core::agent_cli::claude::{permission_ask, PermissionHook};
-use codesense_pty_core::agent_cli::permission::PermissionAsk;
+use codesense_pty_core::agent_cli::permission::{AskScreen, PermissionAsk};
 
 use super::*;
 use crate::agent_state::{AnswerWriteError, AskHold};
@@ -23,6 +23,7 @@ fn ask_of(raw: &str) -> PermissionAsk {
         tool_name: hook.get("tool_name").and_then(Value::as_str),
         tool_input: hook.get("tool_input"),
         permission_suggestions: hook.get("permission_suggestions"),
+        cwd: hook.get("cwd").and_then(Value::as_str),
     };
     permission_ask(hook, 7, |_, _| None)
 }
@@ -77,18 +78,26 @@ fn captured_screen(tool: &str) -> String {
         .join("\n")
 }
 
+/// `screen` as an answer's check reads it, with nothing above it.
+fn read_of(screen: String) -> AskScreen {
+    AskScreen {
+        above: screen.clone(),
+        screen,
+    }
+}
+
 /// The asker's screen as an answer's check reads it: the captured prompt of the held ask.
-fn shows_held(token: &PermissionAnswerWrite) -> impl FnOnce(&str) -> Result<String, String> {
+fn shows_held(token: &PermissionAnswerWrite) -> impl FnOnce(&str) -> Result<AskScreen, String> {
     let screen = token
         .allowed_tool()
         .map(captured_screen)
         .unwrap_or_default();
-    move |_| Ok(screen)
+    move |_| Ok(read_of(screen))
 }
 
 /// The asker's screen showing the captured Bash prompt.
-fn bash_screen(_: &str) -> Result<String, String> {
-    Ok(captured_screen("Bash"))
+fn bash_screen(_: &str) -> Result<AskScreen, String> {
+    Ok(read_of(captured_screen("Bash")))
 }
 
 /// Every PTY write an answer makes, through its token's check as the app's write makes it, and
@@ -122,7 +131,7 @@ impl Spy {
             .turns()
             .write_answer(
                 token,
-                |session| set.map_or_else(|| held(session), Ok),
+                |session| set.map_or_else(|| held(session), |screen| Ok(read_of(screen))),
                 |session| {
                     self.0
                         .lock()
@@ -230,7 +239,10 @@ async fn an_answer_writes_the_cards_keys_and_keeps_who_answered() {
     let answered = answer_as(&state, caller("s-w2"), "w1", &ask_id, "allow-once", &spy)
         .await
         .unwrap();
-    assert!(!answered.resolves_card, "the clearing hook resolves an allow's card");
+    assert!(
+        !answered.resolves_card,
+        "the clearing hook resolves an allow's card"
+    );
     assert_eq!(
         spy.written(),
         [("s-w1".to_owned(), card_keys.as_bytes().to_vec())]
@@ -753,6 +765,7 @@ fn ask_for(tool: &str, input: Value) -> PermissionAsk {
         tool_name: Some(tool),
         tool_input: Some(&input),
         permission_suggestions: None,
+        cwd: None,
     };
     permission_ask(hook, 7, |_, _| None)
 }
@@ -765,7 +778,12 @@ fn read_once(state: &DashboardLaunchState, by: &str, handle: &str) -> Vec<(Strin
     let choices = result["choices"].as_array().unwrap().clone();
     choices
         .into_iter()
-        .map(|c| (c["id"].as_str().unwrap().to_owned(), c["once"] == json!(true)))
+        .map(|c| {
+            (
+                c["id"].as_str().unwrap().to_owned(),
+                c["once"] == json!(true),
+            )
+        })
         .collect()
 }
 
@@ -863,7 +881,15 @@ async fn the_held_ask_is_bound_to_the_tabs_cli_session() {
     };
     assert_eq!(other.hold, Some(AskHold::OtherSession));
     let spy = Spy::default();
-    let outcome = answer_as(&state, caller("s-w2"), "w1", &other.ask_id, "allow-once", &spy).await;
+    let outcome = answer_as(
+        &state,
+        caller("s-w2"),
+        "w1",
+        &other.ask_id,
+        "allow-once",
+        &spy,
+    )
+    .await;
     assert_eq!(reason_of(&refusal(outcome, &spy)), RefusalReason::CliOnly);
     // The bound session's own ask after a person's keystroke is answerable, and only its own
     // clearing hook ends it.
@@ -966,6 +992,42 @@ async fn a_clearing_hook_before_an_answers_write_is_not_the_agents_answer() {
     );
 }
 
+/// An agent's write into the asker waits for an answer's check and write to finish, so it can't
+/// move the prompt between the screen check and the keystroke.
+#[test]
+fn an_agents_write_waits_for_an_answer_under_way() {
+    let state = team_tree();
+    let turns = state.turns();
+    let ask_id = turns.hold_ask("s-w1", ask_of(PERMISSION_BASH));
+    let answer = AskAnswer {
+        ask_id,
+        ask_at_ms: 7,
+        by: "w2".into(),
+        choice_id: "allow-once".into(),
+        choice_label: "Allow once".into(),
+        at_ms: 99,
+    };
+    let ((), token) = turns
+        .answer_ask("s-w1", |_| Ok::<_, ()>(((), answer)))
+        .unwrap();
+    let order = &Mutex::new(Vec::new());
+    std::thread::scope(|scope| {
+        let written = turns.write_answer(token, bash_screen, |_| {
+            let (started, ran) = std::sync::mpsc::channel();
+            scope.spawn(move || {
+                started.send(()).unwrap();
+                turns.agent_writing("s-w1", || order.lock().unwrap().push("agent"));
+            });
+            ran.recv().unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            order.lock().unwrap().push("answer");
+            Ok(())
+        });
+        assert_eq!(written, Ok(()));
+    });
+    assert_eq!(*order.lock().unwrap(), ["answer", "agent"]);
+}
+
 /// A write whose keystroke fails after it was admitted holds the ask again and is never the
 /// agent's answer; a clearing hook after a landed write reports nothing itself, and the verb
 /// resolves the card with its answer once.
@@ -994,6 +1056,15 @@ fn an_answer_is_the_agents_only_once_its_write_lands() {
         Err(AnswerWriteError::Failed("gone".into()))
     );
     turns.unanswer("s-w1", &first);
+
+    // A screen that can't be read with the rows above it types no allow.
+    let (unread, token) = admit("w2");
+    let unreadable = |_: &str| Err("no rows above".to_owned());
+    assert_eq!(
+        turns.write_answer(token, unreadable, |_| panic!("an allow typed unchecked")),
+        Err(AnswerWriteError::Failed("no rows above".into()))
+    );
+    turns.unanswer("s-w1", &unread);
     assert!(matches!(turns.ask_lookup("s-w1"), AskLookup::Held(_)));
 
     // A token admitted for one answer doesn't write another's.

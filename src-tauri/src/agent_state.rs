@@ -15,7 +15,7 @@
 //! shared fixture (`fixtures/agent-state/exit-classification.json`).
 
 use codesense_pty_core::activity::Event;
-use codesense_pty_core::agent_cli::{adapter, AgentCli, StatusHook};
+use codesense_pty_core::agent_cli::{adapter, permission, AgentCli, StatusHook};
 
 /// Every canonical agent state. Keep in the TS `AGENT_STATES` order. `Blocked` is
 /// distinct from `NeedsPermission`: the agent's own self-report that it is held
@@ -761,6 +761,14 @@ impl SessionTurnState {
         }
     }
 
+    /// Run `write`, an agent's write into `session_id`, under the session's answer write lock,
+    /// so it never lands between an answer's screen check and its keystroke.
+    pub fn agent_writing<T>(&self, session_id: &str, write: impl FnOnce() -> T) -> T {
+        let writing = self.writing(session_id);
+        let _writing = writing.as_deref().map(lock_writing);
+        write()
+    }
+
     /// `session_id`'s answer write lock, if it has a slot.
     fn writing(&self, session_id: &str) -> Option<std::sync::Arc<std::sync::Mutex<()>>> {
         let asks = self.lock_asks();
@@ -813,13 +821,14 @@ impl SessionTurnState {
     /// answer still holds the ask it was admitted for: a person's keystroke, a hook, the
     /// session's end or a newer ask since refuses it [`AnswerWriteError::Stale`] and nothing is
     /// written. An allow is typed only when the asker's screen, read with `read_screen` right
-    /// before the write, shows the held ask ([`AnswerWriteError::Mismatch`] otherwise). The
+    /// before the write with the rows above the screen, shows the held ask
+    /// ([`AnswerWriteError::Mismatch`] otherwise; a read that fails is a failure). The
     /// write lock orders a person's keystroke into this session after a write already under
     /// way; the asks lock is held only to check, so no other session waits on it.
     pub fn write_answer(
         &self,
         token: PermissionAnswerWrite,
-        read_screen: impl FnOnce(&str) -> Result<String, String>,
+        read_screen: impl FnOnce(&str) -> Result<permission::AskScreen, String>,
         write: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<(), AnswerWriteError> {
         let writing = self
@@ -839,7 +848,7 @@ impl SessionTurnState {
         }
         if let Some(ask) = &token.allows {
             let screen = read_screen(&token.session).map_err(AnswerWriteError::Failed)?;
-            if !codesense_pty_core::agent_cli::permission::screen_shows_ask(&screen, ask) {
+            if !permission::screen_shows_ask(&screen, ask) {
                 return Err(AnswerWriteError::Mismatch);
             }
         }
@@ -947,6 +956,7 @@ mod tests {
                     choices: Vec::new(),
                     at_ms: 1_000 * (n as u64 + 1),
                     menu_known: false,
+                    cwd: None,
                 });
                 let event = step["hook"].as_str().unwrap();
                 turns.ask_hook("tab", event, step["cli"].as_str(), ask);
