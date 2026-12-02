@@ -252,7 +252,11 @@ pub(crate) trait HandChatHost: Send + Sync {
     /// with the tags that tab records.
     async fn live_tab(&self, session: &str) -> Option<(WorkspaceDescriptor, Tags)>;
     /// The handle `session` is registered under, registering an unregistered tab.
-    async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String>;
+    async fn handle_registering(
+        &self,
+        session: &str,
+        descriptor: &WorkspaceDescriptor,
+    ) -> Option<String>;
     /// The CLI the tab's process probe found.
     fn probed_cli(&self, session: &str) -> Option<String>;
     /// Write the tab's tags from the registry, so a restart restores its marker.
@@ -270,7 +274,7 @@ pub(crate) struct AppHandChat(tauri::AppHandle);
 
 impl AppHandChat {
     /// `None` before the launch registry is managed.
-    pub(crate) fn host(app: &tauri::AppHandle) -> Option<Arc<dyn HandChatHost>> {
+    pub(crate) fn of_app(app: &tauri::AppHandle) -> Option<Arc<dyn HandChatHost>> {
         app.try_state::<DashboardLaunchState>()?;
         Some(Arc::new(Self(app.clone())))
     }
@@ -294,7 +298,11 @@ impl HandChatHost for AppHandChat {
         super::chat_tab_for_session(&self.0, session).await
     }
 
-    async fn handle(&self, session: &str, descriptor: &WorkspaceDescriptor) -> Option<String> {
+    async fn handle_registering(
+        &self,
+        session: &str,
+        descriptor: &WorkspaceDescriptor,
+    ) -> Option<String> {
         super::chat_handle_for_session(&self.0, self.launch(), session, descriptor).await
     }
 
@@ -359,7 +367,7 @@ pub(crate) async fn join_hand_chat_on_bind(
     session: &str,
     client: Option<&str>,
 ) {
-    if let Some(host) = AppHandChat::host(app) {
+    if let Some(host) = AppHandChat::of_app(app) {
         join_hand_chat_with(&host, session, client).await;
     }
 }
@@ -394,7 +402,7 @@ pub(crate) async fn join_hand_chat_with(
         if super::tags_record_an_agent_launch(&tags) {
             return;
         }
-        if host.handle(session, &descriptor).await.is_none() {
+        if host.handle_registering(session, &descriptor).await.is_none() {
             return;
         }
         let process = host.probed_cli(session);
@@ -473,7 +481,8 @@ pub(crate) async fn leave_when_gone(host: Arc<dyn HandChatHost>, session: String
 }
 
 fn idle_for(host: &dyn HandChatHost, session: &str) -> Option<Duration> {
-    host.connections()?.idle_for(session)
+    let connections: Arc<Connections> = host.connections()?;
+    Connections::idle_for(&connections, session)
 }
 
 /// The row a leaving member's room shows.

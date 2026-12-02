@@ -40,6 +40,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(test)]
 use std::sync::Arc;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -52,7 +53,7 @@ use super::label::{is_satellite_label, MAIN_LABEL};
 use super::lifecycle::{self, LifecycleHost};
 use super::moves::{self, MoveHost, MoveTimer};
 use super::pending_timeout::PENDING_TIMEOUT_MS;
-use super::placement::{self, Anchor, CoordSpace, Placement};
+use super::placement::{self, Anchor, Classified, CoordSpace, MonitorInfo, Placement, WindowState};
 use super::registry::{Frozen, Locked, SatelliteRecord, Seed, WindowHost, WindowRegistry};
 use super::returns::{self, ReturnReason};
 
@@ -1549,6 +1550,67 @@ pub fn person_placed(
         return false;
     }
     geometry_changed(locked, label, placement)
+}
+
+/// What the window-event hook read of a window before taking the registry lock: its state, the
+/// monitors, and the placement it reports (`None` when a getter failed or no monitor is known).
+pub struct Seen<'m> {
+    pub state: WindowState,
+    pub maximized: bool,
+    pub monitors: &'m [MonitorInfo],
+    pub read: Option<Placement>,
+}
+
+/// A `Moved`, `Resized` or `ScaleFactorChanged` of `label`, under the held lock: classified on
+/// the window's tracked monitor ([`placement::classify`]), and recorded only when the person's.
+/// A person's move of a window at home holds the home it replaced (the earliest still held), so
+/// the monitor step can revert it when its monitor turns out gone; a person's move of a rescued
+/// window is its home at once. Returns the class and whether the caller arms the debounce timer.
+pub fn window_moved(
+    locked: &mut Locked<'_>,
+    label: &str,
+    seen: Seen<'_>,
+    now: Instant,
+) -> (Classified, bool) {
+    let home = Locked::placement_of(locked, label);
+    let rescued_on = Locked::rescued_on_of(locked, label);
+    let listed = placement::tracked_listed(
+        Option::as_ref(&home),
+        Option::as_ref(&rescued_on),
+        seen.monitors,
+    );
+    let settling = Locked::settling(locked, label, now);
+    let class = placement::classify(seen.state, seen.maximized, settling, listed);
+    let Classified::Person { maximized } = class else {
+        return (class, false);
+    };
+    let arm = match (maximized && Option::is_some(&rescued_on), seen.read) {
+        // A rescued window's saved normal bounds are on the monitor it left; its bounds on the
+        // rescue monitor are its home now, so the next event doesn't take it for the OS's.
+        (true, Some(mut read)) => {
+            read.maximized = true;
+            geometry_changed(locked, label, read)
+        }
+        (_, read) => person_placed(locked, label, maximized, read),
+    };
+    if Locked::placement_of(locked, label) == home {
+        return (class, arm);
+    }
+    match (rescued_on, home) {
+        (Some(_), _) => {
+            Locked::set_rescued_on(locked, label, None);
+            Locked::set_previous_home(locked, label, None);
+        }
+        (None, Some(old)) => {
+            let held = Locked::previous_home_of(locked, label)
+                .is_some_and(|(_, at)| placement::previous_home_held(at, now));
+            if !held {
+                Locked::set_previous_home(locked, label, Some((old, now)));
+            }
+        }
+        (None, None) => {}
+    }
+    (class, arm)
 }
 
 /// Records `label`'s placement and schedules the debounced write, binding the active profile
@@ -4314,7 +4376,9 @@ mod geometry {
     use super::*;
     use crate::windows::lifecycle::bench::{run, satellite, Answer, Host, WAIT};
     use crate::windows::lifecycle::{self, Lifecycle};
-    use crate::windows::placement::fixtures::{a, b, saved};
+    use crate::windows::placement::fixtures::{a, b, b_resized, b_twin, on_a, saved, SHOWN};
+    use crate::windows::placement::RescuedOn;
+    use std::time::Duration;
 
     fn at(x: f64) -> Placement {
         saved(&b(), x, 50.0, 1000.0, 700.0, false)
@@ -4553,14 +4617,204 @@ mod geometry {
         assert_eq!(Locked::placement_of(&reg.locked(), "pane-1"), Some(at(6.0)));
     }
 
+    // ── AC 3's table: one row each, `classify`'s result and its effect ──
+
+    fn moved<'m>(monitors: &'m [MonitorInfo], read: Placement) -> Seen<'m> {
+        Seen {
+            state: SHOWN,
+            maximized: false,
+            monitors,
+            read: Some(read),
+        }
+    }
+
+    /// `pane-1` with its home `at(100.0)` on `b`.
+    fn at_home(sink: &Arc<Fake>) -> WindowRegistry {
+        let (reg, _) = live(sink, &[("pane-1", None, &[tab("a.md")])]);
+        assert!(Locked::set_placement(
+            &mut reg.locked(),
+            "pane-1",
+            at(100.0)
+        ));
+        reg
+    }
+
+    #[test]
+    fn row_no_home_not_rescued_is_the_person_s_first_home() {
+        let sink = Fake::new("A");
+        let (reg, _) = live(&sink, &[]);
+        let now = Instant::now();
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            MAIN_LABEL,
+            moved(&[a(), b()], at(5.0)),
+            now,
+        );
+        assert_eq!(class, Classified::Person { maximized: false });
+        let locked = reg.locked();
+        assert_eq!(Locked::placement_of(&locked, MAIN_LABEL), Some(at(5.0)));
+        assert_eq!(Locked::previous_home_of(&locked, MAIN_LABEL), None);
+    }
+
+    #[test]
+    fn row_at_home_listed_is_the_person_s_and_holds_the_earliest_home() {
+        let sink = Fake::new("A");
+        let reg = at_home(&sink);
+        let t0 = Instant::now();
+        let list = [a(), b()];
+        let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(200.0)), t0);
+        assert_eq!(class, Classified::Person { maximized: false });
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(200.0))
+        );
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
+        // A second event 0.2 s later keeps the first home held.
+        let t1 = t0 + Duration::from_millis(200);
+        window_moved(&mut reg.locked(), "pane-1", moved(&list, at(300.0)), t1);
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
+        // At exactly 1.0 s it is still held; past it the next move holds its own.
+        let t2 = t0 + Duration::from_secs(1);
+        window_moved(&mut reg.locked(), "pane-1", moved(&list, at(400.0)), t2);
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(100.0), t0))
+        );
+        let t3 = t0 + Duration::from_millis(1100);
+        window_moved(&mut reg.locked(), "pane-1", moved(&list, at(500.0)), t3);
+        assert_eq!(
+            Locked::previous_home_of(&reg.locked(), "pane-1"),
+            Some((at(400.0), t3))
+        );
+    }
+
+    #[test]
+    fn row_at_home_not_listed_is_the_os_s_and_writes_nothing() {
+        for list in [vec![a()], vec![a(), b_resized()], vec![a(), b_twin()]] {
+            let sink = Fake::new("A");
+            let reg = at_home(&sink);
+            let (class, arm) = window_moved(
+                &mut reg.locked(),
+                "pane-1",
+                moved(&list, on_a(10.0)),
+                Instant::now(),
+            );
+            assert_eq!(class, Classified::OsRelocation, "{list:?}");
+            assert!(!arm);
+            assert_eq!(
+                Locked::placement_of(&reg.locked(), "pane-1"),
+                Some(at(100.0))
+            );
+        }
+    }
+
+    #[test]
+    fn row_rescued_on_a_listed_monitor_is_the_person_s_and_clears_the_rescue() {
+        let sink = Fake::new("A");
+        let reg = at_home(&sink);
+        {
+            let mut locked = reg.locked();
+            Locked::set_rescued_on(
+                &mut locked,
+                "pane-1",
+                Some(RescuedOn::On(MonitorInfo::key(&a()))),
+            );
+            Locked::set_previous_home(&mut locked, "pane-1", Some((at(1.0), Instant::now())));
+        }
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[a()], on_a(30.0)),
+            Instant::now(),
+        );
+        assert_eq!(class, Classified::Person { maximized: false });
+        let locked = reg.locked();
+        assert_eq!(Locked::placement_of(&locked, "pane-1"), Some(on_a(30.0)));
+        assert_eq!(Locked::rescued_on_of(&locked, "pane-1"), None);
+        assert_eq!(Locked::previous_home_of(&locked, "pane-1"), None);
+    }
+
+    #[test]
+    fn row_rescued_with_no_monitor_is_the_os_s_when_monitors_arrive() {
+        let sink = Fake::new("A");
+        let reg = at_home(&sink);
+        Locked::set_rescued_on(&mut reg.locked(), "pane-1", Some(RescuedOn::NoMonitor));
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[a()], on_a(30.0)),
+            Instant::now(),
+        );
+        assert_eq!(class, Classified::OsRelocation);
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(100.0))
+        );
+    }
+
+    #[test]
+    fn row_rescued_on_a_monitor_not_listed_is_the_os_s_and_home_is_kept() {
+        let sink = Fake::new("A");
+        let reg = at_home(&sink);
+        Locked::set_rescued_on(
+            &mut reg.locked(),
+            "pane-1",
+            Some(RescuedOn::On(MonitorInfo::key(&a()))),
+        );
+        let (class, _) = window_moved(
+            &mut reg.locked(),
+            "pane-1",
+            moved(&[b()], at(30.0)),
+            Instant::now(),
+        );
+        assert_eq!(class, Classified::OsRelocation);
+        let locked = reg.locked();
+        assert_eq!(Locked::placement_of(&locked, "pane-1"), Some(at(100.0)));
+        assert!(Locked::rescued_on_of(&locked, "pane-1").is_some());
+    }
+
+    #[test]
+    fn an_event_inside_the_settle_window_is_skipped_as_settling() {
+        let sink = Fake::new("A");
+        let reg = at_home(&sink);
+        let now = Instant::now();
+        Locked::settle(&mut reg.locked(), "pane-1", now + placement::SETTLE);
+        let list = [a(), b()];
+        let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(7.0)), now);
+        assert_eq!(class, Classified::Skip(placement::SkipReason::Settling));
+        assert_eq!(
+            Locked::placement_of(&reg.locked(), "pane-1"),
+            Some(at(100.0))
+        );
+        let after = now + placement::SETTLE;
+        let (class, _) = window_moved(&mut reg.locked(), "pane-1", moved(&list, at(7.0)), after);
+        assert_eq!(class, Classified::Person { maximized: false });
+    }
+
     #[test]
     fn skipped_events_record_nothing() {
-        use crate::windows::placement::{classify, Classified};
+        use crate::windows::placement::{classify, SkipReason};
         // A `Moved` while minimized, a `Resized` in full screen, any event of a hidden window.
-        for (visible, minimized, fullscreen) in
-            [(true, true, false), (true, false, true), (false, false, false)]
-        {
-            assert_eq!(classify(visible, minimized, fullscreen, false), Classified::Skip);
+        for (visible, minimized, fullscreen, reason) in [
+            (true, true, false, SkipReason::Minimized),
+            (true, false, true, SkipReason::FullScreen),
+            (false, false, false, SkipReason::Hidden),
+        ] {
+            let state = WindowState {
+                visible,
+                minimized,
+                fullscreen,
+            };
+            assert_eq!(
+                classify(state, false, false, Some(true)),
+                Classified::Skip(reason)
+            );
         }
         let sink = Fake::new("A");
         let (reg, _) = live(&sink, &[("pane-1", None, &[tab("a.md")])]);

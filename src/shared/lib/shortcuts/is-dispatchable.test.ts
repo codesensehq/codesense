@@ -72,8 +72,6 @@ const TEAM_BLOCKED_ON_SETTINGS = ["nav.goto-heading", "viewer.edit-file"];
 
 /** Workspace actions whose target is the terminal section, on screen beneath Settings. */
 const WORKSPACE_ALLOWED_ON_SETTINGS = [
-  "viewer.toggle-story-hud",
-  "viewer.toggle-story-hud-size",
   "viewer.toggle-source-diff",
   "viewer.toggle-code-editor",
   "viewer.toggle-agent-inbox",
@@ -111,8 +109,13 @@ const WORKSPACE_ALLOWED_ON_SETTINGS = [
   "viewer.move-tile-tab-to",
   ...Array.from({ length: 9 }, (_, i) => `viewer.jump-terminal-tab-${i + 1}`),
 ];
-/** Workspace actions on the active viewer document, which Settings is not. */
-const WORKSPACE_BLOCKED_ON_SETTINGS = ["viewer.export-pdf"];
+/** Workspace actions on the active viewer document, which Settings is not: the story keys
+ *  open the story there (a shell tab's ⌘⇧H, and ⌘⇧U). */
+const WORKSPACE_BLOCKED_ON_SETTINGS = [
+  "viewer.export-pdf",
+  "viewer.toggle-story-hud",
+  "viewer.toggle-story-hud-size",
+];
 
 const state = (overrides: Partial<DispatchGateState> = {}): DispatchGateState => ({
   settingsPanelOpen: false,

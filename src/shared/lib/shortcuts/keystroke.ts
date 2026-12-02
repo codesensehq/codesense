@@ -124,6 +124,11 @@ export function hasMod(e: ModifierState): boolean {
   return !!(e.metaKey || e.ctrlKey);
 }
 
+/** Whether a ⌃⌘ chord fires here: on macOS only, so a key hint for one shows nothing elsewhere. */
+export function ctrlCmdChordsFire(): boolean {
+  return isMac();
+}
+
 /** Meta and Ctrl held together: the modifiers a `Ctrl` keystroke names. */
 export function hasCtrlAndCmd(e: ModifierState): boolean {
   return !!(e.metaKey && e.ctrlKey);
@@ -401,7 +406,7 @@ export function matchesKeystroke(
   // for users on remapped keyboards.
   if (expected.ctrl) {
     // ⌃ held with ⌘: macOS only, never from a terminal, and both keys held.
-    if (!isMac() || options.macCmdOnly || !hasCtrlAndCmd(event)) return false;
+    if (!ctrlCmdChordsFire() || options.macCmdOnly || !hasCtrlAndCmd(event)) return false;
   } else {
     const actualCmdOrCtrl = hasMod(event);
     if (actualCmdOrCtrl !== expected.cmdOrCtrl) return false;

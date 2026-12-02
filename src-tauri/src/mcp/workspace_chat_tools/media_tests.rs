@@ -81,6 +81,7 @@ async fn send(
         anchor
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: WS.into(),
                     from: MessageKind::SYSTEM_FROM.into(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.into(),
@@ -610,6 +611,7 @@ async fn chat_media_stale_pending_reads_as_interrupted_and_loads() {
     let stale = earlier
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -764,6 +766,7 @@ async fn chat_media_load_refusals() {
                     state: ChatMediaState::Pending,
                 }),
                 ..ChatAppend {
+                    client_id: None,
                     workspace_id: WS.into(),
                     from: "H1".into(),
                     from_name: "H1".into(),
@@ -830,6 +833,7 @@ async fn chat_media_read_projection() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |text: &str, media: Option<(Attachment, ChatMediaState)>| ChatAppend {
+        client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
         from_name: "H1".into(),
@@ -980,6 +984,7 @@ async fn chat_media_owner_claim_given_back_is_claimed_again() {
         .chat()
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -1037,6 +1042,7 @@ async fn chat_media_owner_same_id_stays_apart() {
         .chat()
         .append(
             ChatAppend {
+                client_id: None,
                 workspace_id: WS.into(),
                 from: "H1".into(),
                 from_name: "H1".into(),
@@ -1095,6 +1101,7 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
     let image =
         |url: &str| Attachment::remote(url, "Typing cat", &Config::default(), true).unwrap();
     let post = |attachment: Attachment, state: ChatMediaState| ChatAppend {
+        client_id: None,
         workspace_id: WS.into(),
         from: "H1".into(),
         from_name: "H1".into(),
@@ -1156,4 +1163,340 @@ async fn chat_media_read_reports_blocked_while_the_team_media_is_off() {
         on,
         ["cached", "pending", "tapToLoad", "cached"].map(serde_json::Value::from)
     );
+}
+
+/// `messages` as `workspace_chat_read` returns them, each image presented against this
+/// Mac's team config first, so one from a URL reads `blocked` while media is off.
+async fn read_view(
+    host: &dyn InboxHost,
+    workspace: &str,
+    messages: Vec<WorkspaceChatMessage>,
+) -> Vec<WorkspaceChatReadMessage> {
+    read_view_with_media(host, workspace, messages, None, i64::MAX)
+        .await
+        .0
+}
+
+// What an agent's workspace_chat_read shows of the person's pictures.
+
+/// A cached GIPHY GIF posted to the chat by `from`, with `GIF` in the fake's media cache.
+fn post_cached(fake: &FakeHost, from: &str) -> i64 {
+    post_bytes(fake, from, GIF, GIF.len())
+}
+
+/// A cached GIPHY GIF of `bytes` posted to the chat by `from`, recorded as `len` bytes,
+/// with its bytes in the fake's media cache.
+fn post_bytes(fake: &FakeHost, from: &str, bytes: &[u8], len: usize) -> i64 {
+    use sha2::Digest as _;
+    let sha = format!("{:x}", sha2::Sha256::digest(bytes));
+    let cache = fake.dir().join("media-cache");
+    std::fs::create_dir_all(&cache).unwrap();
+    std::fs::write(cache.join(&sha), bytes).unwrap();
+    let mut attachment =
+        Attachment::remote(TAGGED_URL, "Typing cat", &Config::default(), true).unwrap();
+    attachment.state = "cached".into();
+    attachment.sha256 = Some(sha);
+    attachment.mime = Some("image/gif".into());
+    attachment.bytes = Some(len as u64);
+    attachment.provider = Some(MediaProvider::Giphy);
+    attachment.provider_id = Some("g1".into());
+    fake.chat()
+        .append(
+            ChatAppend {
+                client_id: None,
+                workspace_id: WS.into(),
+                from: from.into(),
+                from_name: from.into(),
+                text: String::new(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: Some(ChatAppendMedia {
+                    team: team(),
+                    attachment,
+                    state: ChatMediaState::Cached,
+                }),
+            },
+            1,
+        )
+        .unwrap()
+        .message_id
+}
+
+/// H1's workspace_chat_read from `since`, from a tab on another machine when `remote`.
+async fn h1_chat_answer(fake: &Arc<FakeHost>, since: Option<i64>, remote: bool) -> CallToolResult {
+    let out = fake
+        .chat()
+        .read_for_session(WS, "H1", "S1", since, None)
+        .unwrap();
+    let host = port(fake);
+    let read = read_answer(&*host, "H1", out, false);
+    let read = if remote {
+        crate::mcp::remote_authority::as_remote_context(
+            Some(("H1".into(), "S1".into())),
+            Some(team()),
+            read,
+        )
+        .await
+    } else {
+        read.await
+    };
+    read.unwrap()
+}
+
+/// H1's workspace_chat_read from `since`: the blocks after the JSON, as `text` or
+/// `image <mime>`.
+async fn h1_chat_read(fake: &Arc<FakeHost>, since: Option<i64>, remote: bool) -> Vec<String> {
+    let read = h1_chat_answer(fake, since, remote).await;
+    let body: serde_json::Value =
+        serde_json::from_str(&read.content[0].as_text().unwrap().text).unwrap();
+    assert!(body["messages"].is_array(), "{body}");
+    read.content[1..]
+        .iter()
+        .map(|b| {
+            let v = serde_json::to_value(b).unwrap();
+            match v["type"].as_str().unwrap() {
+                "text" => v["text"].as_str().unwrap().to_string(),
+                "image" => {
+                    use base64::Engine as _;
+                    let bytes = base64::engine::general_purpose::STANDARD
+                        .decode(v["data"].as_str().unwrap())
+                        .unwrap();
+                    assert_eq!(bytes, GIF);
+                    format!("image {}", v["mimeType"].as_str().unwrap())
+                }
+                other => panic!("unexpected block {other}"),
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn the_persons_chat_gif_is_shown_once_then_shown_earlier() {
+    let fake = FakeHost::new();
+    let id = post_cached(&fake, HUMAN);
+    let first = h1_chat_read(&fake, None, false).await;
+    assert_eq!(first.len(), 2, "{first:?}");
+    assert!(
+        first[0].starts_with(&format!(
+            "message {id} · GIF (GIPHY) · caption: \"Typing cat\""
+        )),
+        "{}",
+        first[0]
+    );
+    assert_eq!(first[1], "image image/gif");
+    // Read again from the start: the same picture is not sent twice.
+    let again = h1_chat_read(&fake, Some(0), false).await;
+    assert_eq!(
+        again[1..],
+        [format!("message {id}: image not shown: shown earlier")]
+    );
+}
+
+#[tokio::test]
+async fn an_agents_chat_gif_gets_nothing() {
+    let fake = FakeHost::new();
+    post_cached(&fake, "H2");
+    assert!(h1_chat_read(&fake, None, false).await.is_empty());
+}
+
+#[tokio::test]
+async fn a_remote_reader_gets_the_chat_picture_under_its_line() {
+    let fake = FakeHost::new();
+    post_cached(&fake, HUMAN);
+    let read = h1_chat_read(&fake, None, true).await;
+    assert_eq!(
+        read.get(1).map(String::as_str),
+        Some("image image/gif"),
+        "{read:?}"
+    );
+}
+
+#[tokio::test]
+async fn media_off_or_ask_on_the_team_gives_a_chat_note() {
+    for (remote, reason) in [(Remote::Off, "blocked"), (Remote::Ask, "pending")] {
+        let fake = FakeHost::new();
+        fake.set_media_config(
+            "default",
+            Config {
+                remote,
+                ..Config::default()
+            },
+        );
+        let id = post_cached(&fake, HUMAN);
+        let read = h1_chat_read(&fake, None, false).await;
+        assert_eq!(
+            read[1..],
+            [format!("message {id}: image not shown: {reason}")]
+        );
+    }
+}
+
+/// A plain post by H2, so the person's picture after it is not the chat's first message.
+fn post_text(fake: &FakeHost) -> i64 {
+    fake.chat()
+        .append(
+            ChatAppend {
+                client_id: None,
+                workspace_id: WS.into(),
+                from: "H2".into(),
+                from_name: "H2".into(),
+                text: "hello".into(),
+                kind: MessageKind::Chat,
+                content_type: None,
+                on_click: None,
+                primary_file: None,
+                media: None,
+            },
+            1,
+        )
+        .unwrap()
+        .message_id
+}
+
+const STILL_URL: &str = "https://media.giphy.com/media/g1/200w_s.gif";
+
+#[tokio::test]
+async fn a_read_from_past_the_watermark_sends_no_picture_twice_and_fetches_no_still_again() {
+    use crate::commands::agent_inbox::tests::FakeStills;
+    let fake = FakeHost::new();
+    let first = post_text(&fake);
+    // One the image cap sends to the still path, and one shown as it is.
+    let still = post_bytes(
+        &fake,
+        HUMAN,
+        GIF,
+        crate::mcp::agent_media::MAX_IMAGE_BYTES + 1,
+    );
+    let shown = post_cached(&fake, HUMAN);
+    fake.found_gif(crate::gif::Provider::Giphy, "g1", TAGGED_URL, STILL_URL);
+    let stills = FakeStills::serving(GIF);
+    fake.use_stills(stills.clone());
+    // A cursor past the watermark is observational: it doesn't move it.
+    let read = h1_chat_read(&fake, Some(first), false).await;
+    assert_eq!(read[1], "image image/gif", "{read:?}");
+    assert_eq!(read[3], "image image/gif", "{read:?}");
+    assert_eq!(stills.calls(), [STILL_URL]);
+    for since in [Some(first), Some(first), None] {
+        let again = h1_chat_read(&fake, since, false).await;
+        assert_eq!(
+            [&again[1], &again[3]],
+            [
+                &format!("message {still}: image not shown: shown earlier"),
+                &format!("message {shown}: image not shown: shown earlier"),
+            ],
+            "{again:?}"
+        );
+    }
+    assert_eq!(stills.calls(), [STILL_URL], "no still is fetched again");
+}
+
+#[tokio::test]
+async fn a_picture_noted_on_its_first_read_keeps_its_note() {
+    let fake = FakeHost::new();
+    fake.set_media_config(
+        "default",
+        Config {
+            remote: Remote::Ask,
+            ..Config::default()
+        },
+    );
+    let id = post_cached(&fake, HUMAN);
+    for since in [None, Some(0)] {
+        let read = h1_chat_read(&fake, since, false).await;
+        assert_eq!(
+            read[1..],
+            [format!("message {id}: image not shown: pending")]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_reader_with_no_team_gets_the_caption_only() {
+    let fake = FakeHost::new();
+    fake.set_launch_team("H1", None);
+    let id = post_cached(&fake, HUMAN);
+    let read = h1_chat_read(&fake, None, false).await;
+    assert_eq!(read.len(), 1, "{read:?}");
+    assert!(read[0].starts_with(&format!("message {id} · GIF (GIPHY)")));
+}
+
+#[tokio::test]
+async fn a_remote_chat_read_of_three_large_gifs_stays_under_its_line() {
+    use crate::mcp::agent_media::REMOTE_RESPONSE_BYTES;
+    for remote in [true, false] {
+        let fake = FakeHost::new();
+        let ids: Vec<i64> = (1..=3u8)
+            .map(|tag| {
+                let mut bytes = GIF.to_vec();
+                bytes.resize(300 * 1024 - 1, 0);
+                bytes.push(tag);
+                post_bytes(&fake, HUMAN, &bytes, bytes.len())
+            })
+            .collect();
+        let read = h1_chat_answer(&fake, None, remote).await;
+        let encoded = serde_json::to_string(&read).unwrap().len();
+        let images = read
+            .content
+            .iter()
+            .filter(|b| b.as_image().is_some())
+            .count();
+        let texts: Vec<String> = read.content[1..]
+            .iter()
+            .filter_map(|b| b.as_text().map(|t| t.text.clone()))
+            .collect();
+        if remote {
+            assert!(encoded < REMOTE_RESPONSE_BYTES, "{encoded}");
+            assert_eq!(images, 2);
+            assert_eq!(
+                texts.last().unwrap(),
+                &format!("message {}: image not shown: over cap", ids[2])
+            );
+        } else {
+            assert_eq!(images, 3, "{texts:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn media_off_or_ask_on_either_team_fetches_nothing_for_a_chat_read() {
+    use crate::commands::agent_inbox::tests::FakeStills;
+    for governing in ["default", "design"] {
+        for remote in [Remote::Off, Remote::Ask, Remote::Auto] {
+            let fake = FakeHost::new();
+            // The picture is the default team's; H1 reads from team design.
+            fake.set_launch_team("H1", Some("design"));
+            let fetch = Arc::new(FakeFetch::default());
+            fetch.serve(TAGGED_URL, GIF, TAGGED_URL, None);
+            fake.use_media(fetch.clone());
+            fake.found_gif(crate::gif::Provider::Giphy, "g1", TAGGED_URL, STILL_URL);
+            let stills = FakeStills::serving(GIF);
+            fake.use_stills(stills.clone());
+            fake.set_media_config(
+                governing,
+                Config {
+                    remote,
+                    ..Config::default()
+                },
+            );
+            let id = post_cached(&fake, HUMAN);
+            let read = h1_chat_read(&fake, None, false).await;
+            let reason = match remote {
+                Remote::Off => "blocked",
+                Remote::Ask => "pending",
+                Remote::Auto => {
+                    assert_eq!(read[1], "image image/gif", "the control reads");
+                    continue;
+                }
+            };
+            assert_eq!(
+                read[1..],
+                [format!("message {id}: image not shown: {reason}")],
+                "{governing} {remote:?}"
+            );
+            assert!(fetch.calls().is_empty(), "{governing} {remote:?}");
+            assert!(stills.calls().is_empty(), "{governing} {remote:?}");
+        }
+    }
 }

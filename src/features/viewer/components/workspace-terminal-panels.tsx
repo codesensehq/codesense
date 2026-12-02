@@ -62,6 +62,7 @@ import {
   useSessionTab,
   useSessionHomeWorkspace,
   useSessionHomeWorkspaceId,
+  useSessionTeamKey,
   useSessionTiled,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { PipelineStatus } from "@/shared/lib/pipeline-graph/types";
@@ -73,8 +74,9 @@ import { TileNeedsYouSlot } from "./tile-needs-you-slot";
 import { TileRailFace } from "./tile-tab-bar";
 import { tabFaceOfKey } from "./tile-tab-faces";
 import { TerminalGridCaption } from "./terminal-grid-caption";
-import { StoryHud } from "./story-hud";
 import { InboxSplit } from "@/features/inbox/components/inbox-split";
+import type { ChatStory } from "@/features/inbox/components/story-pin";
+import { buildSyntheticRepoPathFromPrompt } from "@/shared/lib/build-synthetic-repo";
 import { useInboxSessionsStore } from "@/features/inbox/hooks/use-inbox-sessions";
 import { startTileDrag } from "@/features/shell/components/tile-drop-handler";
 import { SourceDiffOverlay } from "./source-diff-overlay";
@@ -243,8 +245,9 @@ interface WorkspaceTerminalPanelsProps {
   /** This team's grid is hidden behind the shown team's (a warm team): its terminals are not
    *  visible, yet its panes stay mounted so coming back attaches nothing. */
   teamHidden?: boolean;
-  /** T.6: source repo identity for the workspace's terminal cwd. */
-  repoPath: string;
+  /** T.6: source repo identity for the workspace's terminal cwd. Nothing in the panels reads it
+   *  now that each workspace's chat roots its own story at its own repo. */
+  repoPath?: string;
   /** SW-EW-12 AC-11: double-clicking a split-tile's story-id opens the story doc
    *  (reuses `openFile`). Restores the
    *  behavior the retired flat WorkspaceBar pill carried. */
@@ -264,9 +267,6 @@ interface TileView {
   shown: boolean;
   /** See {@link WorkspaceTerminalPanelsProps.teamHidden}, with the same zoom rule. */
   teamHidden: boolean;
-  /** T.6: synthetic repo key for the active workspace — drives the file-refresh
-   *  live-reload signal the SW-EW-28 expanded HUD shares (SW-SC-4 gate). */
-  repoPath: string;
   /** SW-EW-18 AC-2: ≥2 foreground tiles → window controls (zoom/minimize) +
    *  drag handle are live; at N=1 the identity chrome still renders but those
    *  controls are omitted (nothing to zoom/rearrange against). */
@@ -316,7 +316,6 @@ export function WorkspaceTerminalPanels({
   teamKey,
   shown: shownProp,
   teamHidden = false,
-  repoPath,
   onOpenStoryDoc,
   onStoryStatusChange,
   frameProbe,
@@ -478,7 +477,6 @@ export function WorkspaceTerminalPanels({
       workspace: ws,
       shown: shown && !covered,
       teamHidden: teamHidden && !covered,
-      repoPath,
       split,
       isConsole,
       isFocused: ws.id === focusedWorkspaceId,
@@ -1160,7 +1158,7 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
         </ProbedTree>
       </div>
       {/* SW-TP CAP-13: the standalone per-tab primitives toolbar is retired.
-          Its contents (cwd, progress note, Editor/Diff/Inbox/HUD toggles) have
+          Its contents (cwd, progress note, Editor/Diff/Inbox toggles) have
           moved into the per-tab TerminalGridCaption strip above each visible
           tab's terminal body. See mount in `TerminalPane`. */}
       {/* The tile's "agent needs you" slot: a pending ask_user from one of this
@@ -1214,20 +1212,9 @@ const TileFrameContent = memo(function TileFrameContent({ teamKey, view }: TileF
             <WorkspaceKeptModified ws={ws} teamKey={teamKey} />
           </div>
         )}
-        {/* SW-EW-28: per-tile story-context HUD floats over the terminal (z-10,
-            below the z-20 drag bands). Visibility/size are per-workspace (the
-            chrome toggle drives show/hide); the compact card shows the story
-            summary / epic purpose, the expanded view the full doc. */}
-        <StoryHud
-          hostTeamKey={teamKey}
-          workspace={ws}
-          isFocused={isFocused}
-          repoPath={view.repoPath}
-          zoomActive={view.zoomActive}
-        />
-        {/* The per-tab source-diff review overlay — same per-tile mount as
-            StoryHud, but render-gated on `isFocused` AND keyed on the active
-            tab's sessionId (DESIGN-per-tab-primitives.md §3.2). */}
+        {/* The per-tab source-diff review overlay — a per-tile mount, render-gated on
+            `isFocused` AND keyed on the active tab's sessionId
+            (DESIGN-per-tab-primitives.md §3.2). */}
         <SourceDiffOverlay
           workspace={ws}
           teamKey={teamKey}
@@ -1508,8 +1495,7 @@ interface PaneView {
   isCell: boolean;
   isActiveTab: boolean;
   isVisible: boolean;
-  /** The inbox beside the terminal is shown: the pane is visible, or the CLI is hidden and the
-   *  rail stays up. */
+  /** Its chat is mounted: the pane shows (its chat may be hidden behind the CLI). */
   inboxVisible: boolean;
   paneFocus: FocusIndicator | undefined;
   /** The owning tile's focus, threaded only to the active tab's caption. */
@@ -1536,6 +1522,22 @@ interface PaneView {
   inTile?: boolean;
   /** An agent tile's pane: it offers the first line that came in while its chat covered it. */
   firstNewLine?: boolean;
+  /** Its workspace's story, pinned first in its chat: a story or epic workspace's only. */
+  story?: ChatStory;
+}
+
+/** The story a story or epic workspace's chats pin, read from its team's files (the
+ *  workspace's own repo, as a strip's terminals are rooted). */
+function chatStoryOf(
+  ws: Workspace | undefined,
+  teamKey: string | undefined,
+): ChatStory | undefined {
+  if (!ws || !teamKey || !getKindCapabilities(ws.kind).storyInViewer) return undefined;
+  const repoPath = ws.sourceRepoSlug
+    ? (buildSyntheticRepoPathFromPrompt({ teamKey, sourceRepoSlug: ws.sourceRepoSlug }) ??
+      undefined)
+    : undefined;
+  return { workspace: ws, teamKey, repoPath };
 }
 
 /** The values every pane of a body shares. */
@@ -1652,6 +1654,7 @@ const TerminalPane = memo(function TerminalPane({ view }: { view: PaneView }) {
         visible={view.inboxVisible}
         shown={view.chatShown}
         chatSlot={view.chatSlot}
+        story={view.story}
       >
         {tab.origin && ws ? (
           <RemoteTerminalPane
@@ -1789,6 +1792,7 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
   // + the one-shot clear-on-settle + the materialize-start watchdog all live in
   // one focused hook (`useWorkspaceOverlayState`) so the body stays a thin render.
   const overlay = useWorkspaceOverlayState(ws, teamKey);
+  const story = useMemo(() => chatStoryOf(ws, teamKey), [ws, teamKey]);
   const operationAnnouncement = useOperationAnnouncement(ws);
   // SW-LN-29 (M-28): a command held for context that had to run without it
   // (hold timeout). Cleared once the context lands, so the chip then says ready.
@@ -1851,7 +1855,9 @@ const WorkspaceTerminalBody = memo(function WorkspaceTerminalBody({
           isCell,
           isActiveTab,
           isVisible,
-          inboxVisible: isVisible || !shown,
+          // Only a shown workspace's chats are mounted (a CLI-side one included).
+          inboxVisible: isVisible,
+          story,
           paneFocus: isCell ? paneFocusIndicator(tab.id) : undefined,
           tileFocusIndicator: isActiveTab ? tileFocusIndicator : undefined,
           autoFocus: isFocused && isActiveTab,
@@ -2087,6 +2093,9 @@ export const TerminalTabBody = memo(function TerminalTabBody({
   const tiled = useSessionTiled(tabId);
   const ws = useSessionHomeWorkspace(tabId);
   const workspaceId = useSessionHomeWorkspaceId(tabId);
+  // The chat's story is its home's, read from the home team's files.
+  const homeTeamKey = useSessionTeamKey(tabId);
+  const story = useMemo(() => chatStoryOf(ws, homeTeamKey), [ws, homeTeamKey]);
   const terminalFontPx = getEffectiveTerminalFontPx(useTerminalFontSize(), useTerminalFontSizePx());
   const themeConfig = useTerminalThemeConfig();
   const lives = useTerminalLives();
@@ -2101,9 +2110,10 @@ export const TerminalTabBody = memo(function TerminalTabBody({
       isCell: false,
       isActiveTab: true,
       isVisible: context.visible,
-      // A hidden agent tile keeps its chat mounted, as a hidden strip does.
-      inboxVisible: chatShown !== undefined,
+      // An agent tile mounts its chat only while the tile shows.
+      inboxVisible: chatShown !== undefined && context.visible,
       chatShown,
+      story,
       firstNewLine: chatShown !== undefined,
       chatSlot,
       paneFocus: undefined,

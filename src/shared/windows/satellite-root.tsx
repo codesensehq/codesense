@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Toaster } from "@/components/ui/sonner";
 import { useRetiringFrames } from "@/features/dashboard/components/use-retiring-frames";
 import type { LiveFrame } from "@/features/dashboard/lib/frame-lifecycle";
 import { frameOf } from "@/features/dashboard/lib/frame-of";
@@ -179,6 +180,7 @@ export function SatelliteRoot({
     <div data-satellite-root className="h-screen w-screen overflow-hidden">
       <BootRows rows={SATELLITE_ROWS} />
       {content && renderer(content)}
+      <Toaster />
     </div>
   );
 }

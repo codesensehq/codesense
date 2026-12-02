@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { markContentPathChanged, useFileRefreshStore } from "./file-refresh-store";
 import { seedFileRefresh } from "./__test-utils__/seed-file-refresh";
 
@@ -19,6 +19,27 @@ describe("useFileRefreshStore", () => {
       const paths = new Set(["/a.md", "/b.md"]);
       useFileRefreshStore.getState().bumpFileRefresh("/repo/a", paths);
       expect(useFileRefreshStore.getState().lastChangedContextFile["/repo/a"]).toBe(paths);
+    });
+
+    it("stamps when each named file changed, and a broad or counter-only bump stamps none", () => {
+      const at = Date.UTC(2026, 0, 1, 9, 30);
+      vi.useFakeTimers({ now: at });
+      try {
+        const store = useFileRefreshStore.getState();
+        store.bumpFileRefresh("/repo/a", new Set(["/a.md", "/b.md"]));
+        expect(useFileRefreshStore.getState().fileChangedAt).toEqual({ "/a.md": at, "/b.md": at });
+        vi.setSystemTime(at + 60_000);
+        store.bumpFileRefresh("/repo/a", new Set(["/b.md"]));
+        store.bumpFileRefresh("/repo/a");
+        store.bumpFileRefresh("/repo/a", new Set(["/a.md"]), true);
+        store.bumpFileRefresh();
+        expect(useFileRefreshStore.getState().fileChangedAt).toEqual({
+          "/a.md": at,
+          "/b.md": at + 60_000,
+        });
+      } finally {
+        vi.useRealTimers();
+      }
     });
 
     it("stores null on the per-repo entry when changedPaths omitted (broad refresh)", () => {

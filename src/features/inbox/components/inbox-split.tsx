@@ -13,6 +13,7 @@ import {
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 
 import { ChatOverlayExtrasContext } from "./chat-overlay-extras";
+import type { ChatStory } from "./story-pin";
 
 // The chat (markdown renderer, thread) loads only once some tab opens it.
 const ChatOverlay = lazy(() => import("./chat-overlay").then((m) => ({ default: m.ChatOverlay })));
@@ -29,7 +30,8 @@ const UNMEASURED = { width: 640, height: 480 };
  * CLI, the chat stays mounted out of sight, so flipping back keeps its thread, scroll and draft.
  *
  * `shown`, when given, is what the tab shows in place of its chat state (an agent tile's view,
- * its override included). `chatSlot` sits in the chat above its conversation.
+ * its override included). `chatSlot` sits in the chat above its conversation; `story` is pinned
+ * first in it.
  */
 export function InboxSplit({
   tab,
@@ -37,6 +39,7 @@ export function InboxSplit({
   visible = true,
   shown: shownView,
   chatSlot,
+  story,
   children,
 }: {
   tab: { id: string; sessionId: string };
@@ -44,6 +47,8 @@ export function InboxSplit({
   visible?: boolean;
   shown?: boolean;
   chatSlot?: ReactNode;
+  /** A story or epic workspace's story, pinned first in the chat. */
+  story?: ChatStory;
   children: ReactNode;
 }) {
   const runningAgent = useRunningAgent(tab.sessionId);
@@ -77,7 +82,12 @@ export function InboxSplit({
   return (
     // `flex-1 min-h-0`: under the caption it takes exactly the height left, never `h-full`
     // (that overflowed the tile by one caption height, see `paneBodyView`).
-    <div ref={ref} className="ibx-split flex-1 min-h-0" data-testid={`inbox-split-${tab.id}`}>
+    <div
+      ref={ref}
+      className="ibx-split flex-1 min-h-0"
+      data-testid={`inbox-split-${tab.id}`}
+      data-session-id={tab.sessionId}
+    >
       {/* Covered by the chat, the terminal takes no keys and no focus until the chat is hidden. */}
       <div className="ibx-split-term" inert={covered}>
         {children}
@@ -107,6 +117,7 @@ export function InboxSplit({
               rooms={shownView !== undefined}
               activity={extras?.activity}
               composerClosed={extras?.composerClosed}
+              story={story}
             />
           </Suspense>
         </div>

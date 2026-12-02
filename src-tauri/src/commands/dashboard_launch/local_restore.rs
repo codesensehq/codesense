@@ -617,7 +617,7 @@ pub(crate) fn spawn_local_launch_restore(
 }
 
 fn leave_restored_members_of(app: &tauri::AppHandle) {
-    if let Some(host) = super::AppHandChat::host(app) {
+    if let Some(host) = super::AppHandChat::of_app(app) {
         super::leave_restored_members(&host);
     }
 }

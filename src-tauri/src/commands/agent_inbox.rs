@@ -108,6 +108,34 @@ pub(crate) trait InboxHost: Send + Sync {
     ) -> Result<Vec<u8>, String> {
         Err("no media cache".into())
     }
+    /// The bytes of `attachment` for an agent reading it, as [`Self::cached_media`] finds
+    /// them but not served: an agent's read is not a view of the GIF, so no view ping.
+    async fn agent_media(
+        &self,
+        _team: &LaunchTeam,
+        _attachment: &crate::media::Attachment,
+    ) -> Result<Vec<u8>, String> {
+        Err("no media cache".into())
+    }
+    /// The URL of the provider still for `attachment`, from a GIF search held in memory
+    /// that returned its GIF at its url; `None` when no search holds it.
+    fn agent_still_url(&self, _attachment: &crate::media::Attachment) -> Option<String> {
+        None
+    }
+    /// The still at `url`, from `provider`'s hosts only, held in memory only.
+    async fn agent_still(
+        &self,
+        _provider: crate::media::MediaProvider,
+        _url: &str,
+    ) -> Result<Vec<u8>, String> {
+        Err("no still client".into())
+    }
+    /// What each chat picture got for each agent reading it, while the app runs.
+    fn chat_shown(&self) -> &crate::mcp::agent_media::ChatShown {
+        static SHOWN: std::sync::LazyLock<crate::mcp::agent_media::ChatShown> =
+            std::sync::LazyLock::new(Default::default);
+        &SHOWN
+    }
     /// A message's attachments changed (sent, fetched): the media sha index records them.
     async fn note_media(
         &self,
@@ -1027,7 +1055,7 @@ async fn store_message(
     let prepared = if let Some(input) = media {
         let own = input.url.is_some()
             && match owner {
-                MediaOwner::Human => true,
+                MediaOwner::Human | MediaOwner::InboxPane => true,
                 MediaOwner::Sender => host.own_media_sender(&from).await,
             };
         let scope = host.caller_scope(&from).await;
@@ -1042,7 +1070,10 @@ async fn store_message(
             )
             .await
         {
-            Ok(prepared) => Some(prepared),
+            Ok(mut prepared) => {
+                prepared.0.inbox_pane = owner == MediaOwner::InboxPane;
+                Some(prepared)
+            }
             Err(e) => return Ok((SendResult::invalid(e), None)),
         }
     } else {
@@ -1698,7 +1729,7 @@ async fn reply_as(
             .await?
         }
         // The person's picture goes to a session or the human, never a role queue (v1).
-        ReplyTo::Role(_) if owner == MediaOwner::Human && media.is_some() => (
+        ReplyTo::Role(_) if owner != MediaOwner::Sender && media.is_some() => (
             SendResult::invalid("media can't go to a role queue"),
             None,
         ),
@@ -2063,8 +2094,10 @@ pub(crate) async fn reply_request_with_story<'a>(
 /// team, never a later UI-active team. `media` is an optional GIF or image: the person's
 /// `url` media is admitted as this machine's own; `path` media and a reply that would go
 /// to a role queue are `invalid`, with nothing stored. A newly stored provider GIF is
-/// registered once.
-pub(crate) async fn reply_from_human_with_media(
+/// registered once. `owner` is [`MediaOwner::InboxPane`] when the reply came from the
+/// built-in Inbox pane.
+#[allow(clippy::too_many_arguments)]
+pub(crate) async fn reply_from_human_as(
     host: &Arc<dyn InboxHost>,
     team: &LaunchTeam,
     message_id: i64,
@@ -2072,6 +2105,7 @@ pub(crate) async fn reply_from_human_with_media(
     content_type: Option<inbox::MessageContentType>,
     summary: Option<&str>,
     media: Option<&crate::media::MediaInput>,
+    owner: MediaOwner,
 ) -> Result<SendResult, String> {
     if let Some(message) = media.and_then(human_media_refusal) {
         return Ok(SendResult::invalid(message));
@@ -2089,7 +2123,7 @@ pub(crate) async fn reply_from_human_with_media(
         None,
         None,
         media,
-        MediaOwner::Human,
+        owner,
         None,
     )
     .await?;
@@ -2112,6 +2146,54 @@ pub(crate) fn human_media_refusal(media: &crate::media::MediaInput) -> Option<St
         .then(|| "media from the person must be a url".to_string())
 }
 
+/// An agent's read of `attachment`'s bytes, a picture on a message in `team`: as the
+/// person's view reads them ([`MediaState::read`](crate::media::MediaState::read)) but
+/// never served, so no provider hears of a view.
+pub(crate) async fn agent_read(
+    host: &dyn InboxHost,
+    media: &Arc<crate::media::MediaState>,
+    team: &LaunchTeam,
+    attachment: &crate::media::Attachment,
+) -> Result<Vec<u8>, String> {
+    // The team is indexed before its media is read.
+    crate::media::index_new_teams(media, host, std::slice::from_ref(team)).await;
+    media
+        .read_unserved(&host.media_config(team), attachment)
+        .await
+        .map(|bytes| bytes.to_vec())
+}
+
+/// The URL of the provider still for `attachment`: the one a GIF search held in
+/// `analytics` at `now_ms` returned beside the GIF, when that search returned the GIF at
+/// the attachment's own URL.
+pub(crate) fn held_still_url(
+    analytics: &crate::gif::analytics::Analytics,
+    attachment: &crate::media::Attachment,
+    now_ms: i64,
+) -> Option<String> {
+    let provider = match attachment.provider? {
+        crate::media::MediaProvider::Giphy => crate::gif::Provider::Giphy,
+        crate::media::MediaProvider::Klipy => crate::gif::Provider::Klipy,
+        crate::media::MediaProvider::None => return None,
+    };
+    let id = attachment.provider_id.as_deref()?;
+    let url = attachment.source_url.as_deref()?;
+    let entry = analytics.held_entry(provider, id, now_ms)?;
+    entry.binds(url).then_some(entry.preview_url)
+}
+
+/// The still at `url` through `fetch`, from `provider`'s hosts only.
+pub(crate) async fn fetch_still(
+    fetch: &dyn crate::media::preview::PreviewFetch,
+    provider: crate::media::MediaProvider,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    crate::media::preview::still_bytes(fetch, provider.host_list(), url)
+        .await
+        .map(|(bytes, _)| bytes)
+        .map_err(|f| f.reason.to_string())
+}
+
 /// Whose machine a send's `url` media counts as: the sending session's (when it runs on
 /// this Mac), or the person's. The human paths run only from this Mac's own Tauri
 /// commands, so their pictures are always this machine's. An unbound MCP caller that
@@ -2120,6 +2202,49 @@ pub(crate) fn human_media_refusal(media: &crate::media::MediaInput) -> Option<St
 pub(crate) enum MediaOwner {
     Sender,
     Human,
+    /// The person, from the app's own inbox: the built-in Inbox pane or the app's inbox
+    /// composer (the quick chat), the places their picture is shown to the agent that
+    /// reads it. Another pane's send is [`MediaOwner::Human`].
+    InboxPane,
+}
+
+/// The person's media owner for a send from frame `frame_id`, or with no frame from the
+/// app's own inbox composer when `app_inbox`: see [`send_owner`].
+pub(crate) fn human_media_owner(
+    app: &tauri::AppHandle,
+    frame_id: Option<&str>,
+    app_inbox: bool,
+) -> MediaOwner {
+    use tauri::Manager;
+    let frame = frame_id.map(|id| {
+        app.try_state::<Arc<crate::dashboard_stream::frame::FrameStore>>()
+            .and_then(|frames| frames.by_id(id))
+    });
+    send_owner(frame.as_ref().map(Option::as_ref), app_inbox)
+}
+
+/// The person's media owner for a send from `frame` (`None`: the send named no frame;
+/// `Some(None)`: it named one that isn't known): [`MediaOwner::InboxPane`] for the built-in
+/// Inbox pane, as minted (no message, no parent, the right pane), or for no frame at all
+/// when the app's own inbox composer sent it (`app_inbox`, which the dashboard bridge never
+/// passes). Anything else is [`MediaOwner::Human`].
+pub(crate) fn send_owner(
+    frame: Option<Option<&crate::dashboard_stream::frame::FrameRecord>>,
+    app_inbox: bool,
+) -> MediaOwner {
+    match frame {
+        Some(Some(frame)) if is_built_in_inbox_pane(frame) => MediaOwner::InboxPane,
+        None if app_inbox => MediaOwner::InboxPane,
+        _ => MediaOwner::Human,
+    }
+}
+
+pub(crate) fn is_built_in_inbox_pane(frame: &crate::dashboard_stream::frame::FrameRecord) -> bool {
+    frame.kind == crate::dashboard_stream::frame::FrameCallerKind::Builtin
+        && frame.policy.inbox_media
+        && frame.message.is_none()
+        && frame.parent_frame.is_none()
+        && frame.grant.slot == "right-pane"
 }
 
 /// Record that `text` was typed into the terminal of the session under `target` (a
@@ -2314,18 +2439,19 @@ pub(crate) async fn take_reaction_notices<'a>(
     Ok(found)
 }
 
-/// `read_messages`: the caller's unread messages, oldest first, each returned once. A
-/// caller with no handle has no inbox and reads nothing (the human reads in the app).
-pub(crate) async fn read_messages<'a>(
+/// `read_messages`: the caller's unread messages, oldest first, each returned once, with
+/// its inbox team, which governs the messages' media. A caller with no handle has no inbox
+/// and reads nothing (the human reads in the app): `None`.
+pub(crate) async fn read_messages_in_team<'a>(
     host: &dyn InboxHost,
     session_id: impl Into<Caller<'a>>,
-) -> Result<Vec<ReadMessage>, String> {
+) -> Result<(Option<LaunchTeam>, Vec<ReadMessage>), String> {
     let session_id = session_id.into();
     let sessions = host.sessions().await?;
     let me = match caller_handle(&sessions, session_id) {
         Ok(Some(me)) => me,
         // The human, or a session that is not running: nothing to read.
-        Ok(None) | Err(_) => return Ok(Vec::new()),
+        Ok(None) | Err(_) => return Ok((None, Vec::new())),
     };
     let InboxLocation { team, path } = session_store(host, &me).await?;
     let reader = me.clone();
@@ -2382,7 +2508,7 @@ pub(crate) async fn read_messages<'a>(
             story_id: m.story_id,
         });
     }
-    Ok(results)
+    Ok((Some(team), results))
 }
 
 /// `text` as `read_messages` hands it to an agent: one suffix per picture, in order,
@@ -3225,6 +3351,41 @@ impl InboxHost for AppInboxHost {
             .await
             .map(|bytes| bytes.to_vec())
     }
+    async fn agent_media(
+        &self,
+        team: &LaunchTeam,
+        attachment: &crate::media::Attachment,
+    ) -> Result<Vec<u8>, String> {
+        let media = crate::media::app_state(&self.app).ok_or("media unavailable")?;
+        agent_read(self, &media, team, attachment).await
+    }
+    fn agent_still_url(&self, attachment: &crate::media::Attachment) -> Option<String> {
+        let Ok(gif) = crate::gif::service(&self.app) else {
+            return None;
+        };
+        held_still_url(
+            &gif.analytics,
+            attachment,
+            inbox::now_ms(),
+        )
+    }
+    async fn agent_still(
+        &self,
+        provider: crate::media::MediaProvider,
+        url: &str,
+    ) -> Result<Vec<u8>, String> {
+        // Only a client that was built is kept: a failed build is tried again next time.
+        static CLIENT: std::sync::OnceLock<crate::media::preview::Http> =
+            std::sync::OnceLock::new();
+        let client = match CLIENT.get() {
+            Some(client) => client,
+            None => {
+                let built = crate::media::preview::Http::new()?;
+                CLIENT.get_or_init(|| built)
+            }
+        };
+        fetch_still(client, provider, url).await
+    }
     async fn note_media(
         &self,
         team: &LaunchTeam,
@@ -3662,8 +3823,10 @@ pub async fn inbox_reply_recipient(
 /// The human replies to message `message_id` of `team`'s inbox from the Agents panel
 /// or a dashboard. `content_type` is how the reply renders (markdown by default);
 /// `summary` is its optional one-line list preview; `media` an optional GIF or image by
-/// url, which the action gate admits from the Inbox pane only.
+/// url, which the action gate admits from the Inbox pane only. `frame_id` is the frame the
+/// reply came from: only the built-in Inbox pane's picture is shown to the agent that reads it.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn reply_as_human(
     app: tauri::AppHandle,
     team: InboxTeam,
@@ -3672,8 +3835,10 @@ pub async fn reply_as_human(
     content_type: Option<inbox::MessageContentType>,
     summary: Option<String>,
     media: Option<crate::media::MediaInput>,
+    frame_id: Option<String>,
 ) -> Result<SendResult, String> {
-    reply_from_human_with_media(
+    let owner = human_media_owner(&app, frame_id.as_deref(), false);
+    reply_from_human_as(
         &AppInboxHost::port(app),
         &team.into(),
         message_id,
@@ -3681,6 +3846,7 @@ pub async fn reply_as_human(
         content_type,
         summary.as_deref(),
         media.as_ref(),
+        owner,
     )
     .await
 }

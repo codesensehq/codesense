@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 pub(crate) mod activity;
 pub(crate) mod agent_dot;
+pub(crate) mod agent_media;
 pub(crate) mod agent_tools;
 pub(crate) mod avatar_tools;
 mod canvas_scene;

@@ -1508,7 +1508,7 @@ export interface Workspace {
   /** Pipeline status from story frontmatter (e.g. "in-progress", "review"). */
   storyStatus?: PipelineStatus;
   /** SW-ID-6: assignee login from story frontmatter (`assigned_to`), reconciled
-   *  from the pipeline scan alongside `storyStatus`. Drives the story HUD avatar. */
+   *  from the pipeline scan alongside `storyStatus`. Drives the story pin's avatar. */
   storyAssignedTo?: string | null;
   /** M.2: resolved on-disk source repo path for cross-repo worktrees.
    *  Used by cleanup/done flows to call `removeWorktree` against the correct
@@ -1721,7 +1721,7 @@ export interface ViewerSettings {
   // shows exactly once. Optional — undefined reads as "not yet seen".
   hasSeenBackgroundExplainer?: boolean;
   // SW-EW-32: ordered list of section headings the summary extraction keys off
-  // (first match wins), applied to the nav story cards and the story HUD. A story doc (no `## Purpose`)
+  // (first match wins), applied to the nav story cards. A story doc (no `## Purpose`)
   // falls through to `## Story`; an epic hits `## Purpose` first — one list
   // covers both. Optional — undefined means default (`["Purpose", "Story"]`).
   summaryHeadings?: string[];
@@ -2670,15 +2670,10 @@ export interface ViewerState {
    *  reads it to tell a running agent that's quietly ticking from one that has
    *  gone silent (`IDLE_STALLED_MS`). Ephemeral, pruned with `progressBySession`. */
   progressTickBySession: Record<string, number>;
-  /** SW-EW-28: per-workspace HUD visibility — `true` = the story overlay is open
-   *  for that tile (the chrome toggle / ⌘⇧H drive it), absent/`false` = hidden
-   *  (just the chrome toggle shows). Keyed by workspace id. Runtime-only — each
-   *  tile starts hidden on launch. */
-  storyHudShown: Record<string, boolean>;
-  /** SW-EW-28: per-workspace HUD size — `true` = expanded (the full scrollable
-   *  story / epic README), absent/`false` = compact card. Keyed by workspace id.
-   *  Runtime-only — NOT persisted (each tile starts compact on launch). */
-  storyHudExpanded: Record<string, boolean>;
+  /** Per-workspace story sheet in its agent chats: `true` = the story (or epic README) is
+   *  open in the thread's place. Every chat of the workspace (its tabs and agent tiles with
+   *  it as home) shows the same state. Keyed by workspace id. Runtime-only: closed on launch. */
+  storySheetOpen: Record<string, boolean>;
   /** Per-tab source-diff overlay visibility — `true` = the source-diff review
    *  overlay is open for the terminal session with this id. **Keyed by terminal
    *  `sessionId`**, so different tabs of the same workspace are independent, and
@@ -2692,7 +2687,7 @@ export interface ViewerState {
   // member and the matching branch in `closeSiblingOverlays` go with it.
   /** SLW-WD-2: per-workspace source-diff size — `true` = expanded (the inset
    *  redline reader), absent/`false` = compact glanceable file list. Keyed by
-   *  workspace id. Runtime-only — NOT persisted (mirrors `storyHudExpanded`). */
+   *  workspace id. Runtime-only — NOT persisted. */
   /** SLW-WD-2: last-selected file path in the source-diff overlay (the file
    *  whose redline the expanded reader shows), or `null` when none is selected.
    *  **Keyed by terminal `sessionId`** (SW-TP CAP-3): sibling tabs on the same
@@ -3478,18 +3473,13 @@ export interface ViewerState {
    *  no-op. Keyboard sibling of the tab-bar click (`setActiveTerminalTab`).
    *  Returns `true` when it moved, `false` on the ≤1-tab no-op. */
   cycleTerminalTab: (teamKey: string, direction: "next" | "prev") => boolean;
-  /** SW-EW-28: show/hide a workspace's story HUD. `shown` omitted → toggle;
-   *  provided → set explicitly. Hiding also resets the tile back to compact. */
-  toggleStoryHudShown: (workspaceId: string, shown?: boolean) => void;
-  /** SW-EW-28: flip a workspace's HUD between compact card and expanded full
-   *  story. `expanded` omitted → toggle; provided → set explicitly. */
-  toggleStoryHudSize: (workspaceId: string, expanded?: boolean) => void;
+  /** Open or close a workspace's story sheet in its agent chats. `open` omitted → toggle. */
+  toggleStorySheet: (workspaceId: string, open?: boolean) => void;
   /** Show/hide a terminal tab's source-diff overlay. Keyed by `sessionId` — a
    *  tile with multiple tabs tracks each independently. `workspaceId` + `teamKey`
-   *  carry context: the sibling-overlay-closer (StoryHud is still per-workspace)
-   *  needs the wsId, and the single-source slot stores the triple so an eviction
-   *  can tear down the previous occupant's state without a lookup. `shown`
-   *  omitted → toggle; provided → set explicitly. */
+   *  carry context: the single-source slot stores the triple so an eviction can
+   *  tear down the previous occupant's state without a lookup. `shown` omitted →
+   *  toggle; provided → set explicitly. */
   toggleSourceDiffShown: (opts: {
     sessionId: string;
     workspaceId: string;
@@ -4279,8 +4269,7 @@ function pushMruStack(
  *  closed-but-running shadow it stashes. */
 type SoftCloseSlices = Pick<
   ViewerState,
-  | "storyHudShown"
-  | "storyHudExpanded"
+  | "storySheetOpen"
   | "sourceDiffShownBySession"
   | "sourceDiffSelectedFile"
   | "sourceDiffHistoryMode"
@@ -4298,32 +4287,23 @@ type SoftCloseSlices = Pick<
 >;
 
 /** The per-tile FLOATING work-surface overlays that are MUTUALLY EXCLUSIVE — a
- *  workspace tile shows at most one at a time (story/epic HUD, source diff, code
- *  editor). A new per-tile overlay added
- *  here also needs its own expanded-reset branch in `closeSiblingOverlays`. */
+ *  workspace tile shows at most one at a time (source diff, code editor). A new
+ *  per-tile overlay added here also needs its own branch in `closeSiblingOverlays`. */
 // SW-TP D1: the "source" overlay member retires with the SourceFolderOverlay.
-type TileOverlay = "storyHud" | "sourceDiff" | "worktreeEditor";
+type TileOverlay = "sourceDiff" | "worktreeEditor";
 
-/** Opening one tile overlay closes the other two for that workspace. Returns a
- *  change-only patch (only the currently-open siblings are touched) that turns
- *  them off, resetting a hidden HUD to compact (its own hide
- *  semantics). The source diff keeps its selected file/mode and the code editor
+/** Opening one tile overlay closes the other for that tab. Returns a
+ *  change-only patch (only the currently-open sibling is touched) that turns
+ *  it off. The source diff keeps its selected file/mode and the code editor
  *  keeps its remembered file + unsaved draft (SLW-DV-9) — closing them this way is
  *  a silent switch, not a reset or discard. Enforced in the store so EVERY open
  *  path (dropdown, hotkeys, the diff's "Open code editor" button) upholds it. */
 function closeSiblingOverlays(
   s: ViewerState,
-  workspaceId: string,
   sessionId: string | null,
   keep: TileOverlay,
 ): Partial<ViewerState> {
   const patch: Partial<ViewerState> = {};
-  if (keep !== "storyHud" && (s.storyHudShown[workspaceId] ?? false)) {
-    patch.storyHudShown = { ...s.storyHudShown, [workspaceId]: false };
-    if (s.storyHudExpanded[workspaceId]) {
-      patch.storyHudExpanded = { ...s.storyHudExpanded, [workspaceId]: false };
-    }
-  }
   if (sessionId && keep !== "sourceDiff" && (s.sourceDiffShownBySession[sessionId] ?? false)) {
     patch.sourceDiffShownBySession = {
       ...s.sourceDiffShownBySession,
@@ -4366,7 +4346,7 @@ function patchSoftClosed(
  *  record plus the CLI's layout mode. Its terminals stay in their host's
  *  layout either way. Factored out of `closeWorkspace` so
  *  `replaceFocusedLeafWorkspace` captures the displaced workspace byte-identically
- *  (no leaked HUD/progress state). Pure. */
+ *  (no leaked story-sheet/progress state). Pure. */
 function captureSoftCloseShadow(
   s: ViewerState,
   teamKey: string,
@@ -4374,10 +4354,8 @@ function captureSoftCloseShadow(
   workspace: Workspace,
   keepRunning: boolean,
 ): SoftCloseSlices {
-  const storyHudShown = { ...s.storyHudShown };
-  delete storyHudShown[workspaceId];
-  const storyHudExpanded = { ...s.storyHudExpanded };
-  delete storyHudExpanded[workspaceId];
+  const storySheetOpen = { ...s.storySheetOpen };
+  delete storySheetOpen[workspaceId];
   // Session-keyed overlay visibility: a workspace soft-close drops every
   // SESSION entry belonging to this workspace's tabs. Deriving the sid set
   // from the terminal projection keeps this safe even for a workspace with
@@ -4441,8 +4419,7 @@ function captureSoftCloseShadow(
       }
     : s.softClosedWorkspaces;
   return {
-    storyHudShown,
-    storyHudExpanded,
+    storySheetOpen,
     sourceDiffShownBySession,
     sourceDiffSelectedFile,
     sourceDiffHistoryMode,
@@ -7508,8 +7485,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   aiStatusBySession: {},
   progressBySession: {},
   progressTickBySession: {},
-  storyHudShown: {},
-  storyHudExpanded: {},
+  storySheetOpen: {},
   sourceDiffShownBySession: {},
   sourceDiffSelectedFile: {},
   sourceDiffHistoryMode: {},
@@ -9551,48 +9527,15 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     return true;
   },
 
-  toggleStoryHudShown: (workspaceId, shown) => {
+  toggleStorySheet: (workspaceId, open) => {
     set((s) => {
-      const next = shown ?? !s.storyHudShown[workspaceId];
-      if ((s.storyHudShown[workspaceId] ?? false) === next) return s; // change-only
-      const storyHudShown = { ...s.storyHudShown, [workspaceId]: next };
-      // Hiding resets the tile back to compact so a re-open always starts small.
-      if (!next && s.storyHudExpanded[workspaceId]) {
-        return {
-          storyHudShown,
-          storyHudExpanded: { ...s.storyHudExpanded, [workspaceId]: false },
-        };
-      }
-      // Opening closes the sibling overlays on the ACTIVE TAB of this
-      // workspace (per-tab source/editor are mutually exclusive with the HUD).
-      // When the workspace has no live tab the sibling-closer is a no-op.
-      if (next) {
-        const teamKey = teamKeyOfWorkspace(s, workspaceId);
-        // The TerminalTab's id IS its sessionId (see TerminalTab contract) — the
-        // active-tab selector returns that id directly.
-        const activeSid = teamKey
-          ? (selectActiveTerminalTab(s, teamKey, workspaceId) ?? null)
-          : null;
-        return {
-          storyHudShown,
-          ...closeSiblingOverlays(s, workspaceId, activeSid, "storyHud"),
-        };
-      }
-      return { storyHudShown };
+      const next = open ?? !s.storySheetOpen[workspaceId];
+      if ((s.storySheetOpen[workspaceId] ?? false) === next) return s; // change-only
+      return { storySheetOpen: { ...s.storySheetOpen, [workspaceId]: next } };
     });
-    // Runtime-only — each tile starts hidden on launch.
   },
 
-  toggleStoryHudSize: (workspaceId, expanded) => {
-    set((s) => {
-      const next = expanded ?? !s.storyHudExpanded[workspaceId];
-      if ((s.storyHudExpanded[workspaceId] ?? false) === next) return s; // change-only
-      return { storyHudExpanded: { ...s.storyHudExpanded, [workspaceId]: next } };
-    });
-    // Runtime-only — each tile starts compact on launch.
-  },
-
-  toggleSourceDiffShown: ({ sessionId, workspaceId, shown }) => {
+  toggleSourceDiffShown: ({ sessionId, shown }) => {
     set((s) => {
       const next = shown ?? !s.sourceDiffShownBySession[sessionId];
       if ((s.sourceDiffShownBySession[sessionId] ?? false) === next) return s; // change-only
@@ -9601,13 +9544,13 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         [sessionId]: next,
       };
       // Opening closes the other overlays on the SAME tab (sibling mutual
-      // exclusion). StoryHud is still per-workspace. There is no instance-
+      // exclusion). There is no instance-
       // wide cap: the data-source seam dedupes fetches across tabs, so N
       // source views cost one fetch per (cwd, baseRef) per edit burst.
       if (next) {
         return {
           sourceDiffShownBySession,
-          ...closeSiblingOverlays(s, workspaceId, sessionId, "sourceDiff"),
+          ...closeSiblingOverlays(s, sessionId, "sourceDiff"),
         };
       }
       return { sourceDiffShownBySession };
@@ -9713,7 +9656,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
     get().updateSettings({ defaultFileDiffMode: { ...current, [kind]: mode } });
   },
 
-  toggleWorktreeEditorOpen: ({ sessionId, workspaceId, open }) => {
+  toggleWorktreeEditorOpen: ({ sessionId, open }) => {
     set((s) => {
       const next = open ?? !s.worktreeEditorOpenBySession[sessionId];
       if ((s.worktreeEditorOpenBySession[sessionId] ?? false) === next) return s; // change-only
@@ -9722,11 +9665,11 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
         [sessionId]: next,
       };
       // Opening closes sibling overlays on the SAME tab (editor ↔ diff mutual
-      // exclusion within one tab; HUD per-workspace). No instance-wide cap.
+      // exclusion within one tab). No instance-wide cap.
       if (next) {
         return {
           worktreeEditorOpenBySession,
-          ...closeSiblingOverlays(s, workspaceId, sessionId, "worktreeEditor"),
+          ...closeSiblingOverlays(s, sessionId, "worktreeEditor"),
         };
       }
       return { worktreeEditorOpenBySession };
@@ -11493,7 +11436,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const newStoryId = ref.storyId || stem;
       const newSourceRepoSlug = ref.sourceRepo || undefined;
       // SW-ID-6: reconcile the assignee login alongside the other scan-derived
-      // fields so the story HUD avatar follows a re-assignment. `|| undefined`
+      // fields so the story pin's avatar follows a re-assignment. `|| undefined`
       // collapses an empty-string assignee to unassigned.
       const newAssignedTo = ref.assignedTo || undefined;
       // SLW-IN-9 AC-3-FE: repoint the path hint when the story moved (matched by

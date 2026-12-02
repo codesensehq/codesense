@@ -415,6 +415,28 @@ describe("TileTabBar in a narrow tile", () => {
     expect(within(items[0]).getByTestId("mark-dev")).toBeInTheDocument();
   });
 
+  it("+N keeps a folded crashed or offline agent's mark on its row and says so", async () => {
+    const problemTab = (name: string, problem: "crashed" | "offline"): TileTab => ({
+      key: `agent:acme:core/${name}`,
+      kind: "agent",
+      name,
+      problem,
+    });
+    const tabs = [tab(1), problemTab("qa", "offline"), problemTab("dev", "crashed")];
+    narrow(250, { tabs, activeKey: tab(1).key });
+    const more = screen.getByRole("button", { name: "2 more tabs, 2 crashed or offline" });
+    expect(more.querySelector("[data-tile-tab-more-problem]")?.getAttribute("data-mark")).toBe(
+      "crashed",
+    );
+    fireEvent.pointerDown(more, { button: 0, ctrlKey: false });
+    const items = await screen.findAllByRole("menuitem");
+    expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+      "qa, machine offline",
+      "dev, crashed",
+    ]);
+    expect(items[1].querySelector('[data-tile-tab-problem="crashed"]')).not.toBeNull();
+  });
+
   it("at 420 px the waiting tabs take the slots after the active one, ahead of the others", () => {
     const tabs = [tab(1), tab(2), tab(3), waitingTab("dev")];
     narrow(420, { tabs });

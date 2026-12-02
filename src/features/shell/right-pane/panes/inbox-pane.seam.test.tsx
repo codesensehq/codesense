@@ -763,6 +763,7 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("reply_as_human").at(-1)?.[1]).toMatchObject({
         messageId: 1,
         text: "Reply to the first message",
+        frameId: expect.any(String),
       }),
     );
   });
@@ -1138,6 +1139,8 @@ describe("human inbox pane through the real bridge", () => {
       expect(calls("send_inbox_as_human").at(-1)?.[1]).toMatchObject({
         to: "@Lee",
         text: "Lee draft",
+        frameId: expect.any(String),
+        appInbox: false,
       }),
     );
     act(() => revealSlot("right-pane", { dashboard: PANEL, intent: { conversation: "Kim" } }));
@@ -5538,21 +5541,17 @@ describe("the composer's GIF button", () => {
     expect(el(bare, "gif").hidden).toBe(true);
   });
 
-  it("sends a picked GIF alone as media with its alt text, once picked, and clears the stage", async () => {
+  it("sends a picked GIF alone as media, described by its title, and clears the stage", async () => {
     const p = await openInbox(true, PANE_WITH_GIFS);
     await openThread(p);
     await stageGif(p);
     expect(gifCalls()).toEqual(["gif_provider_page", "gif_search_page", "gif_picked"]);
     expect(calls("gif_picked")[0][1]).toEqual({ provider: "giphy", id: "g1" });
-    const alt = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
-    expect(p.doc.activeElement).toBe(alt);
-    expect(alt.value).toBe("Ship It Dog");
+    // The pick goes back to the message; no field asks for anything.
+    expect(p.doc.activeElement).toBe(el(p, "draft"));
+    expect(p.doc.querySelector(".gs-in")).toBeNull();
+    expect(p.doc.querySelector(".gs-desc")!.textContent).toBe("Ship It Dog");
     expect((el(p, "draft") as HTMLTextAreaElement).value).toBe("");
-    // A GIF alone is sendable; with no alt text it is not.
-    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
-    fireEvent.input(alt, { target: { value: " " } });
-    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.input(alt, { target: { value: "A dog ships it" } });
     expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(el(p, "send"));
     await waitFor(() => expect(sends()).toHaveLength(1));
@@ -5560,7 +5559,7 @@ describe("the composer's GIF button", () => {
       text: "",
       media: {
         url: "https://media.giphy.com/media/g1/giphy.gif",
-        alt: "A dog ships it",
+        alt: "Ship It Dog",
         provider: "giphy",
         providerId: "g1",
       },
@@ -5569,23 +5568,29 @@ describe("the composer's GIF button", () => {
     expect((el(p, "send") as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("while the alt field has focus the hint row says Enter goes to the message, and Enter there does", async () => {
+  it("⋯ › Edit description changes what is sent; Enter there goes back to the message and never sends", async () => {
     const p = await openInbox(true, PANE_WITH_GIFS);
     await openThread(p);
     const hint = el(p, "composer-hint");
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
     await stageGif(p);
-    const alt = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
-    expect(p.doc.activeElement).toBe(alt);
-    expect(hint.textContent).toBe("Enter to go to your message");
-    fireEvent.keyDown(alt, { key: "Enter" });
+    fireEvent.click(p.doc.querySelector(".gs-more")!);
+    const items = [...p.doc.querySelectorAll<HTMLButtonElement>('.gs-menu [role="menuitem"]')];
+    expect(items.map((b) => b.textContent)).toEqual(["Edit description", "Remove GIF"]);
+    fireEvent.click(items[0]);
+    const field = p.doc.querySelector<HTMLInputElement>(".gs-in")!;
+    expect(p.doc.activeElement).toBe(field);
+    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
+    // Emptied, Send stays on and the title is kept.
+    field.value = " ";
+    fireEvent.input(field);
+    expect((el(p, "send") as HTMLButtonElement).disabled).toBe(false);
+    field.value = "A dog ships it";
+    fireEvent.keyDown(field, { key: "Enter" });
     expect(p.doc.activeElement).toBe(el(p, "draft"));
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
     expect(sends()).toHaveLength(0);
-    alt.focus();
-    expect(hint.textContent).toBe("Enter to go to your message");
-    fireEvent.click(p.doc.querySelector(".gs-x")!);
-    expect(hint.textContent).toBe("Enter to send · Shift+Enter for a new line");
+    fireEvent.click(el(p, "send"));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0][1]).toMatchObject({ media: { alt: "A dog ships it" } });
   });
 
   it("a reply carries the GIF through replyAsHuman, with the text", async () => {

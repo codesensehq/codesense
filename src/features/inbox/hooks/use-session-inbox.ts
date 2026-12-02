@@ -2,14 +2,16 @@
 import { SESSION_STATE_CHANGED_EVENT } from "@/features/viewer/lib/session-events";
 
 import { loadSessionInbox, loadThreadInbox, threadReadKey, type SessionInboxDto } from "../api";
+import { reuseMessages } from "../model";
 
 import { useInboxRead, type InboxRead } from "./use-inbox-read";
 
 const IDENTITY_EVENTS = [SESSION_STATE_CHANGED_EVENT] as const;
+const keepMessages = reuseMessages<SessionInboxDto>;
 
 /** Everything `handle` sent, received, or holds via its roles — live, across its own and every synced team. */
 export function useSessionInbox(handle: string | null): InboxRead<SessionInboxDto> {
-  return useInboxRead(handle, loadSessionInbox, IDENTITY_EVENTS);
+  return useInboxRead(handle, loadSessionInbox, IDENTITY_EVENTS, keepMessages);
 }
 
 /** An agent session's conversation: its saved agent + story thread's when it was launched on
@@ -20,7 +22,12 @@ export function useAgentInbox(
   thread: { agentId: string; storyId: string | null } | null,
 ): InboxRead<SessionInboxDto> {
   const key = session && thread ? threadReadKey(thread.agentId, thread.storyId, session) : null;
-  const byThread = useInboxRead(key, loadThreadInbox, IDENTITY_EVENTS);
-  const bySession = useInboxRead(key ? null : session, loadSessionInbox, IDENTITY_EVENTS);
+  const byThread = useInboxRead(key, loadThreadInbox, IDENTITY_EVENTS, keepMessages);
+  const bySession = useInboxRead(
+    key ? null : session,
+    loadSessionInbox,
+    IDENTITY_EVENTS,
+    keepMessages,
+  );
   return key ? byThread : bySession;
 }

@@ -67,6 +67,7 @@ vi.mock("../components/workspace-tray", () => ({
 vi.mock("@/shared/lib/shortcuts/keystroke", async (original) => ({
   ...(await original<typeof import("@/shared/lib/shortcuts/keystroke")>()),
   isMac: () => true,
+  ctrlCmdChordsFire: () => true,
 }));
 
 vi.mock("@/shared/stores/layout-store-client", async (original) => ({
@@ -87,8 +88,9 @@ import {
   seedStrip,
   storyWs,
   strip,
-} from "../components/open-work-strip.test-util";
+} from "../components/test-utils/open-work-strip";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+import { warmScopes } from "@/shared/lib/warm-scopes/warm-scopes";
 import { saveAsGroup, shownGroupId, switchToGroup } from "./group-menu";
 
 const GROUPS = [
@@ -133,6 +135,10 @@ describe("the group menu and ⌃⌘ keys with the tiles flag", () => {
     expect(SHORTCUT_ACTIONS.find((a) => a.id === "viewer.switch-group-1")?.available?.()).toBe(
       true,
     );
+    // With no group showing, its name starts with what it shows: the workspace.
+    expect(screen.getByRole("button", { name: /^Group menu/ })).toHaveAccessibleName(
+      "Group menu, Workspace: 1",
+    );
     expect(await switchToGroup(TEAM, "build")).toBe(true);
     expect(shownGroupId(TEAM)).toBe("build");
   });
@@ -147,6 +153,7 @@ describe("the group view on the strip", () => {
   }
 
   it("holding ⌃⌘ for 600 ms shows the group keys, and letting go clears them", async () => {
+    warmScopes.activate(TEAM);
     await renderOn();
     vi.useFakeTimers();
     try {
@@ -159,6 +166,21 @@ describe("the group view on the strip", () => {
       expect(getStatusLineState().line).toBeNull();
     } finally {
       vi.useRealTimers();
+      warmScopes.forget(TEAM);
+    }
+  });
+
+  it("a team that isn't on screen shows no group keys while ⌃⌘ is held", async () => {
+    warmScopes.activate("another-team");
+    await renderOn();
+    vi.useFakeTimers();
+    try {
+      fireEvent.keyDown(window, { key: "Control", ctrlKey: true, metaKey: true });
+      act(() => void vi.advanceTimersByTime(GROUP_HINT_MS));
+      expect(getStatusLineState().line).toBeNull();
+    } finally {
+      vi.useRealTimers();
+      warmScopes.forget("another-team");
     }
   });
 

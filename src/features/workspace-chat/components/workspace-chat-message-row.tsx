@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: MIT
+import { memo } from "react";
+
+import type { PendingSend } from "@/shared/lib/pending-sends";
 import { MessageMedia } from "@/features/inbox/components/message-media";
 import { InboxMessageContent } from "@/features/weft/components/inbox-message-content";
 import type { WorkspaceChatMessage } from "@/tauri/commands";
@@ -6,6 +9,7 @@ import type { WorkspaceChatMessage } from "@/tauri/commands";
 import type { ChatIdentity } from "./workspace-chat-body";
 import { chatMediaAttachment, chatMediaLoader } from "../lib/chat-media-loader";
 import { formatMessageTime } from "../lib/format-time";
+import { isLoneEmoji } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 
 /** How tall a media-only message's image may be; click it for the full size. A message with
  *  text keeps the inbox's 280px box. */
@@ -18,6 +22,10 @@ export interface WorkspaceChatMessageRowProps {
   isHuman: boolean;
   avatarGlyph: string;
   roleColour: string;
+  /** The person's send this row stands for while the log does not show it yet. */
+  send?: PendingSend;
+  onRetry?: (clientId: string) => void;
+  onDismiss?: (clientId: string) => void;
 }
 
 /**
@@ -34,13 +42,16 @@ export interface WorkspaceChatMessageRowProps {
  * behaviour in the inbox. A v2 story may widen the live-dashboard contract
  * so workspace-chat HTML to the human renders as a live dashboard too.
  */
-export function WorkspaceChatMessageRow({
+export const WorkspaceChatMessageRow = memo(function WorkspaceChatMessageRow({
   identity,
   message,
   isLead,
   isHuman,
   avatarGlyph,
   roleColour,
+  send,
+  onRetry,
+  onDismiss,
 }: WorkspaceChatMessageRowProps): React.JSX.Element {
   // Set --wc-role (used by avatar + role pill), --wc-handle (used by handle
   // text), and --wc-mood (used by the mood dot in B). Mood is informational —
@@ -53,6 +64,8 @@ export function WorkspaceChatMessageRow({
 
   const media = chatMediaAttachment(message);
   const hasText = message.text.trim() !== "";
+  // One to three emoji alone read as a reaction: drawn large (workspace-chat.css).
+  const lone = !media && message.contentType !== "html" && isLoneEmoji(message.text);
   const name =
     identity?.name ?? (isHuman ? message.fromName || "you" : message.fromName || message.from);
 
@@ -62,13 +75,17 @@ export function WorkspaceChatMessageRow({
 
   const dataAttrs: Record<string, string> = {};
   if (isHuman) dataAttrs["data-you"] = "true";
+  if (send) {
+    classes.push(`wc-msg--${send.status}`);
+    dataAttrs["data-send"] = send.status;
+  }
 
   return (
     <div
       className={classes.join(" ")}
       style={style}
       data-testid="workspace-chat-message"
-      data-message-id={message.messageId}
+      data-message-id={send ? undefined : message.messageId}
       {...dataAttrs}
     >
       <span className="wc-msg__ava" aria-hidden="true">
@@ -94,8 +111,14 @@ export function WorkspaceChatMessageRow({
           </time>
         </div>
         <div className="wc-msg__content">
-          {(hasText || !media) && (
-            <InboxMessageContent text={message.text} contentType={message.contentType} />
+          {lone ? (
+            <div className="wc-msg__lone">
+              <InboxMessageContent text={message.text} contentType={message.contentType} />
+            </div>
+          ) : (
+            (hasText || !media) && (
+              <InboxMessageContent text={message.text} contentType={message.contentType} />
+            )
           )}
           {media && (
             <MessageMedia
@@ -106,7 +129,20 @@ export function WorkspaceChatMessageRow({
             />
           )}
         </div>
+        {send?.status === "failed" && (
+          <div className="wc-msg__failed" role="alert">
+            <span>Not sent{send.error ? `: ${send.error}` : ""}</span>
+            {send.retryable && (
+              <button type="button" onClick={() => onRetry?.(send.clientId)}>
+                Retry
+              </button>
+            )}
+            <button type="button" onClick={() => onDismiss?.(send.clientId)}>
+              Dismiss
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
-}
+});

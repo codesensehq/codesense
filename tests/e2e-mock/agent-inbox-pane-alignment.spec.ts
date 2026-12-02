@@ -256,12 +256,17 @@ test.describe("the agent's chat at any pane size", () => {
 });
 
 /** The design's measure of a short pane: the thread keeps this much room (and this many lines
- *  of message text, at the text's own line height) with the lead's 2 pins showing. */
+ *  of message text, at the text's own line height) with the lead's 2 pins showing. The lead
+ *  works in a story workspace, so its story leads the row: where the row is too narrow for three
+ *  chips (250 wide) or lists a row per pin (300 wide), the story costs the thread one row. */
+/** The row's chips: the agent's pins and the story's. */
+const CHIPS = '[data-testid^="chat-overlay-pin-"], [data-testid="chat-overlay-story-pin"]';
 const ROOM = [
-  { w: 250, h: 250, px: 122, lines: 7 },
+  // The composer's emoji button costs the two sizes below a pixel or two (99.6 and 393.4 px).
+  { w: 250, h: 250, px: 99, lines: 5 },
   { w: 900, h: 250, px: 174, lines: 10 },
-  // The taller sizes keep the room they had.
-  { w: 300, h: 700, px: 443, lines: 0 },
+  // The taller sizes keep the room they had, less the story's row where pins are rows.
+  { w: 300, h: 700, px: 393, lines: 0 },
   { w: 640, h: 480, px: 257, lines: 0 },
 ] as const;
 
@@ -285,7 +290,8 @@ test.describe("the thread keeps its room", () => {
       await expect(chat).toHaveAttribute("data-width", /.+/);
       const pins = chat.locator('[data-testid^="chat-overlay-pin-"]');
       await expect(pins).toHaveCount(2);
-      const room = await chat.evaluate((root) => {
+      await expect(chat.getByTestId("chat-overlay-story-pin")).toHaveCount(1);
+      const room = await chat.evaluate((root, chips) => {
         const wrap = root.querySelector<HTMLElement>(".ibx-scrollwrap")!;
         const text = root.querySelector<HTMLElement>(".ibx-m .bub")!;
         const strip = root.querySelector<HTMLElement>(".ibx-ov-pins")!;
@@ -293,26 +299,56 @@ test.describe("the thread keeps its room", () => {
           // What the strip had to fit, for a failure to say why it wrapped.
           strip: {
             width: strip.clientWidth,
-            chips: [
-              ...strip.querySelectorAll<HTMLElement>('[data-testid^="chat-overlay-pin-"]'),
-            ].map((chip) => Math.round(chip.getBoundingClientRect().width * 10) / 10),
+            chips: [...strip.querySelectorAll<HTMLElement>(chips)].map(
+              (chip) => Math.round(chip.getBoundingClientRect().width * 10) / 10,
+            ),
           },
           px: wrap.getBoundingClientRect().height,
           lines:
             wrap.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight),
-          rows: new Set(
-            [...root.querySelectorAll<HTMLElement>('[data-testid^="chat-overlay-pin-"]')].map(
-              (pin) => pin.offsetTop,
-            ),
-          ).size,
+          // The story's chip counts: it is the row's first.
+          rows: new Set([...root.querySelectorAll<HTMLElement>(chips)].map((c) => c.offsetTop))
+            .size,
         };
-      });
+      }, CHIPS);
       expect(room.px, JSON.stringify(room.strip)).toBeGreaterThanOrEqual(size.px);
       expect(room.lines).toBeGreaterThanOrEqual(size.lines);
-      // On the one-line strip, both pins share one row.
-      if (size.w === 250) expect(room.rows).toBe(1);
+      // On the one-line strip, the story and the first pin share a row and the second wraps.
+      if (size.w === 250) expect(room.rows, JSON.stringify(room.strip)).toBe(2);
       await expect(chat.locator(".ibx-comp textarea")).toBeInViewport();
     });
+  }
+
+  // A sheet opened in a short pane takes the thread's place: it gets at least the room the
+  // thread had, and the composer stays. An agent's pin opens one as the story's does.
+  for (const size of ROOM.filter((r) => r.h === 250)) {
+    for (const [what, opener] of [
+      ["an agent pin's", '[data-testid^="chat-overlay-pin-"]'],
+      ["the story's", '[data-testid="chat-overlay-story-pin"]'],
+    ] as const) {
+      test(`${size.w} × ${size.h}: ${what} sheet takes the thread's place, at least ${size.px} px`, async ({
+        page,
+      }) => {
+        await expand(page, BUG);
+        await openInbox(page, AGENT_TAB);
+        await page.evaluate(
+          ({ tabId, w, h }) => {
+            const el = document.querySelector<HTMLElement>(`[data-testid="inbox-split-${tabId}"]`)!;
+            Object.assign(el.style, { flex: "none", width: `${w}px`, height: `${h}px` });
+          },
+          { tabId: AGENT_TAB, w: size.w, h: size.h },
+        );
+        const chat = page.locator(paneOf(AGENT_TAB));
+        await expect(chat.locator('[data-testid^="chat-overlay-pin-"]')).toHaveCount(2);
+        await chat.locator(opener).first().click();
+        const sheet = chat.locator('.ibx-ov-sheet[data-in-place="true"]');
+        await expect(sheet).toHaveCount(1);
+        await expect(chat.locator(".ibx-scrollwrap")).not.toBeVisible();
+        const px = await sheet.evaluate((el) => el.getBoundingClientRect().height);
+        expect(px).toBeGreaterThanOrEqual(size.px);
+        await expect(chat.locator(".ibx-comp textarea")).toBeInViewport();
+      });
+    }
   }
 });
 

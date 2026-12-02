@@ -199,6 +199,8 @@ pub struct ChatAppend {
     pub content_type: Option<MessageContentType>,
     pub on_click: Option<MessageOnClick>,
     pub primary_file: Option<String>,
+    /// The sender's own name for the message, kept on it.
+    pub client_id: Option<String>,
     /// The message's image, prepared and admitted by the send path.
     pub media: Option<ChatAppendMedia>,
 }
@@ -216,6 +218,8 @@ pub struct ChatAppendMedia {
 pub struct SessionChatRead {
     pub page: ChatReadResult,
     pub unread_remaining: u32,
+    /// The session's read watermark before this read: a message past it is new to it.
+    pub read_before: i64,
 }
 impl std::ops::Deref for SessionChatRead {
     type Target = ChatReadResult;
@@ -395,6 +399,7 @@ impl WorkspaceChatStore {
         Ok(SessionChatRead {
             page,
             unread_remaining,
+            read_before: read,
         })
     }
     pub fn prune_positions(&self, live: &HashSet<String>) -> Result<(), ChatStoreError> {
@@ -531,6 +536,23 @@ impl WorkspaceChatStore {
     ) -> Result<WorkspaceChatMessage, ChatStoreError> {
         self.append_inner(at, now_ms, false)
             .map(|opt| opt.expect("append without only_if_first always writes"))
+    }
+
+    /// The message `from` sent under `client_id`, when it is in the log's last page: a send that
+    /// landed but whose reply was lost, so its retry is the same message and not a second one.
+    pub fn find_client_id(
+        &self,
+        workspace_id: &str,
+        from: &str,
+        client_id: &str,
+    ) -> Result<Option<WorkspaceChatMessage>, ChatStoreError> {
+        let page: ChatReadResult = self.read(workspace_id, None, Some(u32::MAX))?;
+        for m in page.messages.iter().rev() {
+            if m.from == from && m.client_id.as_deref() == Some(client_id) {
+                return Ok(Some(m.clone()));
+            }
+        }
+        Ok(None)
     }
 
     /// Append `at` as `message_id = 1` iff the workspace's log is empty. If
@@ -832,6 +854,7 @@ fn message_of(
         None => (Vec::new(), None, None),
     };
     WorkspaceChatMessage {
+        client_id: at.client_id,
         message_id,
         from: at.from,
         from_name: at.from_name,
@@ -1057,6 +1080,7 @@ mod tests {
 
     fn chat_append(workspace: &str, text: &str, from: &str) -> ChatAppend {
         ChatAppend {
+            client_id: None,
             workspace_id: workspace.into(),
             from: from.into(),
             from_name: from.into(),
@@ -1240,6 +1264,7 @@ mod tests {
         let first = store
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),
@@ -1259,6 +1284,7 @@ mod tests {
         let second = store
             .append_if_first(
                 ChatAppend {
+                    client_id: None,
                     workspace_id: "story:a".to_string(),
                     from: MessageKind::SYSTEM_FROM.to_string(),
                     from_name: MessageKind::SYSTEM_FROM_NAME.to_string(),

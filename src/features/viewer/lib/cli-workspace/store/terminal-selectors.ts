@@ -133,11 +133,6 @@ export function useEpicReposOpen(workspaceId: string | null | undefined): boolea
   return useViewerStore((s) => (workspaceId ? (s.epicReposOpen?.[workspaceId] ?? false) : false));
 }
 
-/** Whether the story HUD is shown for a workspace. */
-export function useStoryHudShown(workspaceId: string): boolean {
-  return useViewerStore((s) => s.storyHudShown[workspaceId] ?? false);
-}
-
 /** Whether the source-diff surface is shown for the terminal tab identified by
  *  `sessionId`. Per-tab visibility (DESIGN-per-tab-primitives.md §3.2). An
  *  empty `sessionId` (no active tab yet) always reads false. */
@@ -174,10 +169,6 @@ export function toggleWorktreeEditorOpenAction(opts: {
   shown?: boolean;
 }): void {
   useViewerStore.getState().toggleWorktreeEditorOpen(opts);
-}
-
-export function toggleStoryHudShownAction(workspaceId: string): void {
-  useViewerStore.getState().toggleStoryHudShown(workspaceId);
 }
 
 // --- Terminal-panels core (workspace-terminal-panels.tsx) ------------------
