@@ -35,6 +35,7 @@ pub(crate) mod notes_tools;
 pub(crate) mod overview;
 pub(crate) mod probe_environment;
 pub(crate) mod pane_tools;
+pub(crate) mod permission_answer;
 pub(crate) mod records_tools;
 pub(crate) mod remote_terminal;
 pub(crate) mod schema_inline;

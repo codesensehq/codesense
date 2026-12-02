@@ -66,7 +66,7 @@ const LOCK_FILE: &str = ".lock";
 const INDEX_FILE: &str = "index.json";
 const INDEX_ID: &str = "index";
 /// The most pins a window holds.
-pub const PINS_MAX: usize = 3;
+pub const PINS_MAX: usize = 64;
 /// The longest window label the pins file keys.
 const LABEL_MAX: usize = 128;
 

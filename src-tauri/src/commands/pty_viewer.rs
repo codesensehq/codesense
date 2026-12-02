@@ -20,6 +20,7 @@ use crate::commands::host_connection_manager::{
 };
 use crate::terminal::session_server::{SessionServerClient, SessionServerState};
 use crate::windows::is_main;
+use crate::windows::registry::{Locked, WindowRegistry};
 
 /// `main`'s viewer: the one the app used before it had other windows.
 const MAIN_VIEWER: &str = "app";
@@ -323,12 +324,20 @@ pub(crate) trait RestoredLabels: Send + Sync {
     fn labels(&self) -> Vec<String>;
 }
 
-/// No window is restored yet, so a sweep keeps only this run's open windows.
+/// No window is restored, so a sweep keeps only this run's open windows.
 pub(crate) struct NoRestoredLabels;
 
 impl RestoredLabels for NoRestoredLabels {
     fn labels(&self) -> Vec<String> {
         Vec::new()
+    }
+}
+
+/// The windows a restore seeded that have not yet sent `window_ready`, minus the failed ones:
+/// a host connect during the builds keeps their viewers.
+impl RestoredLabels for WindowRegistry {
+    fn labels(&self) -> Vec<String> {
+        Locked::restoring_labels(&WindowRegistry::locked(self))
     }
 }
 
@@ -374,7 +383,10 @@ fn sweep_in_background<R: Runtime>(
         let Some(host) = connected(&app) else {
             return;
         };
-        let keep = kept_labels(&app, &NoRestoredLabels);
+        let keep = match app.try_state::<WindowRegistry>() {
+            Some(registry) => kept_labels(&app, &*registry),
+            None => kept_labels(&app, &NoRestoredLabels),
+        };
         if let Err(error) = sweep_host(&*host, &install_id(&app), &keep) {
             log::warn!(target: "pty", "sweep left-behind viewers: {error}");
         }

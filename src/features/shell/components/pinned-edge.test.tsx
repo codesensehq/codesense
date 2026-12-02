@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT
 /**
  * The pinned edge: the window's pins on the right, Inbox and Notes by default, each a 32 px strip
- * with its icon, caption and (the Inbox) its count; a fourth pin asks which to unpin; and the
- * Move to row's text, read before any click.
+ * with its icon, caption and (the Inbox) its count; a pin past the third goes in at once and a
+ * full bar says so; and the Move to row's text, read before any click.
  */
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -22,26 +22,32 @@ vi.mock("@/shared/windows/listen-scoped", () => ({ listenScoped: async () => () 
 
 import { PinnedEdge, pinTile } from "./pinned-edge";
 import {
-  openPinOverlay,
+  BAR_FULL_LINE,
   pinEdgeRow,
   placedAmong,
+  showPin,
   usePinnedEdge,
 } from "@/features/shell/lib/pinned-edge-store";
 import { pinEdgeSlot } from "@/features/viewer/lib/pin-edge-slot";
 import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { getStatusLineState, resetStatusLineForTests } from "@/shared/stores/status-line-store";
+import { WINDOW_PINS_MAX } from "@/shared/stores/window-pins";
 import { useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 
 const DASHBOARD = "dashboard:built-in:acme/usage";
-const STORY = "story-page:SV-1";
+const STORY = "story-page:DEMO-1";
 
 const edge = () => screen.findByRole("complementary", { name: "Pinned" });
 
-beforeEach(resetWorld);
+beforeEach(() => {
+  resetWorld();
+  resetStatusLineForTests();
+});
 
 describe("the default edge", () => {
   it("seeds Inbox and Notes once at the first flag-on launch, on the right, in that order", async () => {
     render(<PinnedEdge />);
-    const pins = within(await edge()).findAllByRole("button");
+    const pins = within(await edge()).findAllByRole("button", { name: /pinned/ });
     expect((await pins).map((pin) => pin.dataset.pin)).toEqual([INBOX, NOTES]);
     expect(backend.writes).toEqual([[INBOX, NOTES]]);
   });
@@ -83,74 +89,36 @@ describe("the default edge", () => {
       name: "Inbox, 2 wait on you, pinned",
     });
     expect(within(region).getByRole("button", { name: "Notes, pinned" })).toBeTruthy();
-    act(() => openPinOverlay(INBOX));
+    act(() => showPin(INBOX));
     expect(inbox).toHaveAccessibleName("Inbox, 2 wait on you, pinned, open");
   });
 });
 
-describe("a fourth pin", () => {
+describe("past three pins", () => {
+  const many = (n: number) => Array.from({ length: n }, (_, i) => `file:pin-${i}.md`);
+
   beforeEach(() => {
-    backend.pins = [INBOX, NOTES, DASHBOARD];
     localStorage.setItem("codesense.pinned-edge.seeded:acme:main", "1");
   });
 
-  async function chooser() {
+  it("pins a fourth in one step, with no chooser", async () => {
+    backend.pins = [INBOX, NOTES, DASHBOARD];
     render(<PinnedEdge />);
     await waitFor(() => expect(usePinnedEdge.getState().pins).toHaveLength(3));
-    let result!: Promise<"pinned" | "cancelled">;
-    act(() => {
-      result = pinTile(STORY);
-    });
-    const menu = await screen.findByRole("menu", { name: "Pinned holds 3" });
-    return { menu, result };
-  }
-
-  it("asks which to unpin: its rows are menu items named Unpin ‹pin›", async () => {
-    const { menu } = await chooser();
-    expect(within(menu).getByText("Unpin one to pin SV-1:")).toBeTruthy();
-    expect(
-      within(menu)
-        .getAllByRole("menuitem")
-        .map((item) => item.textContent),
-    ).toEqual([
-      expect.stringContaining("Unpin"),
-      expect.stringContaining("Unpin"),
-      expect.stringContaining("Unpin"),
-      "Cancel",
-    ]);
-    expect(
-      within(menu)
-        .getAllByRole("menuitem")
-        .map((item) => item.getAttribute("aria-label") ?? item.textContent),
-    ).toEqual(["Unpin Inbox", "Unpin Notes", "Unpin usage", "Cancel"]);
+    await expect(pinTile(STORY)).resolves.toBe("pinned");
+    expect(backend.writes).toEqual([[INBOX, NOTES, DASHBOARD, STORY]]);
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("is keyboard operable: the arrows move and Enter unpins that one, in one write", async () => {
-    const { menu, result } = await chooser();
-    const items = within(menu).getAllByRole("menuitem");
-    await waitFor(() => expect(document.activeElement).toBe(items[0]));
-    fireEvent.keyDown(items[0], { key: "ArrowDown" });
-    expect(document.activeElement).toBe(items[1]);
-    fireEvent.keyDown(items[1], { key: "Enter" });
-    await expect(result).resolves.toBe("pinned");
-    expect(backend.writes).toEqual([[INBOX, DASHBOARD, STORY]]);
-    expect(usePinnedEdge.getState().pins).toEqual([INBOX, DASHBOARD, STORY]);
-    expect(screen.queryByRole("menu", { name: "Pinned holds 3" })).toBeNull();
-  });
-
-  it("cancels on Esc, writing nothing", async () => {
-    const { menu, result } = await chooser();
-    fireEvent.keyDown(within(menu).getAllByRole("menuitem")[0], { key: "Escape" });
-    await expect(result).resolves.toBe("cancelled");
-    expect(backend.writes).toEqual([]);
-    expect(usePinnedEdge.getState().pins).toEqual([INBOX, NOTES, DASHBOARD]);
-  });
-
-  it("cancels from its Cancel row", async () => {
-    const { menu, result } = await chooser();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Cancel" }));
-    await expect(result).resolves.toBe("cancelled");
-    expect(backend.writes).toEqual([]);
+  it("refuses a pin past the most the bar holds, and says so on the status line", async () => {
+    backend.pins = many(WINDOW_PINS_MAX);
+    backend.refuse = "full";
+    render(<PinnedEdge />);
+    await waitFor(() => expect(usePinnedEdge.getState().pins).toHaveLength(WINDOW_PINS_MAX));
+    await expect(pinTile(STORY)).resolves.toBe("cancelled");
+    expect(usePinnedEdge.getState().pins).toHaveLength(WINDOW_PINS_MAX);
+    expect(getStatusLineState().line?.text).toBe(BAR_FULL_LINE);
+    expect(BAR_FULL_LINE).toBe("The right bar holds 64 pins. Unpin one to add another.");
   });
 });
 
@@ -209,22 +177,25 @@ describe("pinTile", () => {
 
 describe("pinEdgeRow", () => {
   it("explains the row with room, gives the full edge's hint and the status line's after a pin", () => {
-    expect(pinEdgeRow(DASHBOARD, [INBOX, NOTES])).toEqual({
-      explanation: "Moves usage to the right edge, one click away; up to 3 pins",
+    expect(pinEdgeRow(DASHBOARD, [INBOX, NOTES, STORY])).toEqual({
+      explanation: "Moves usage to the right edge, one click away",
       hint: null,
       full: false,
       pinned: "Pinned usage to the right edge",
     });
-    expect(pinEdgeRow(STORY, [INBOX, NOTES, DASHBOARD])).toEqual({
-      explanation: "Moves SV-1 to the right edge, one click away; up to 3 pins",
-      hint: "Pinned holds 3: choose one to unpin",
+    const full = Array.from({ length: WINDOW_PINS_MAX }, (_, i) => `file:pin-${i}.md`);
+    expect(pinEdgeRow(STORY, full)).toEqual({
+      explanation: "Moves DEMO-1 to the right edge, one click away",
+      hint: "The right bar holds 64 pins. Unpin one to add another.",
       full: true,
-      pinned: "Pinned SV-1 to the right edge",
+      pinned: "Pinned DEMO-1 to the right edge",
     });
+    expect(pinEdgeRow(STORY, full.slice(1)).full).toBe(false);
   });
 
   it("is never full for a key already pinned", () => {
-    expect(pinEdgeRow(NOTES, [INBOX, NOTES, DASHBOARD]).full).toBe(false);
+    const full = [NOTES, ...Array.from({ length: WINDOW_PINS_MAX - 1 }, (_, i) => `file:${i}.md`)];
+    expect(pinEdgeRow(NOTES, full).full).toBe(false);
   });
 
   it("is the tile menu's Pinned edge row while the edge shows, and is gone once it unmounts", async () => {

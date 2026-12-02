@@ -1161,7 +1161,7 @@
   "sources": {
     "src-tauri/src/live_hub/projection.rs": "13cdeb48768d6e8ca98eb73db760c2dc3cfd85e4af5dd5c4e98a8a29943bf00e",
     "src-tauri/src/live_hub/view_key.rs": "8e76214d7c961f122717219e2893d06ccd504dc042fe96790243089ea0a2ae37",
-    "src-tauri/src/live_hub/mod.rs": "6d28347a818a93a3e0c7ad3accd90433aa3676b29a512bd69a5b713f27347e82",
+    "src-tauri/src/live_hub/mod.rs": "b4eb0b3e82353c0ad133b68050f37c2503a039b0c76651d815c3601923f4291c",
     "src-tauri/src/live_hub/agent_list/sessions.rs": "a9726ec640a283d333235a25f81e21791f49f9231fc786e52e0f11dc60cd851d",
     "src-tauri/src/mcp/session_list.rs": "8e3713c878646c7310cc0e4fd6aaa9d1bbfa2d5510e552f0ef4ec80e8823d97a",
     "src-tauri/src/agents/session_fields.rs": "9ec6c8ab4833c6b6d6242524dac58c6203df507271a4bfa13233838553c50416",
@@ -1171,7 +1171,7 @@
     "src-tauri/src/live_hub/agent_list/rows.rs": "86be0bbd951d279e47bd938be31f1f5a4f8c70e24c0fc9e2db4fd9d07fa6dce2",
     "src-tauri/src/live_hub/agent_list/views.rs": "0fbc27242d28517476f53c8395fab13ba460850539003dd7d5bea97b685c5ebf",
     "src-tauri/src/records/projection.rs": "cb55ec6eb89f2f604c3be1bce7438b5bf4e3cc80818954665640adc5794843fd",
-    "src/features/dashboard/lib/live-hub.ts": "6d0ea6f39ef6b57573d54f6e12be315b6507c427d2c6ccee3b03690a1fe91243",
+    "src/features/dashboard/lib/live-hub.ts": "4f9ccada7663e66e1f42f6b0e8ca0315207db1dd3dc39f24d8ed514eb2506bf8",
     "src-tauri/src/records/binding.rs": "f6bb288c03608c270bce422c59582ec59b4eb6132d759b6f2760db242217ddd5"
   },
   "untypedTopics": [

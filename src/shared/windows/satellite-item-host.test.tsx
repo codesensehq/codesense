@@ -187,6 +187,17 @@ describe("a tab item", () => {
     );
   });
 
+  it("a restored tab whose file was deleted still renders through the viewer, which shows not found", async () => {
+    // Restore checks nothing: the item stays in its window and the viewer shows its own
+    // not-found state, as in main.
+    const gone = tab(`${ROOT}/notes/deleted.md`);
+    render(<SatelliteTabItem item={gone} />);
+    await screen.findByTestId("viewer");
+    expect(lastCommon()).toMatchObject({ filePath: gone.id, teamContentPath: ROOT });
+    expect(windowCloseItem).not.toHaveBeenCalled();
+    expect(windowMoveItem).not.toHaveBeenCalled();
+  });
+
   it("a team this app doesn't know shows that, and renders no viewer", async () => {
     render(<SatelliteTabItem item={{ ...FILE, team: "acme:gone" }} />);
     await screen.findByText(/This team isn’t available/);

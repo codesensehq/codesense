@@ -86,7 +86,7 @@ With the tiles preview on, these keys act on the tiles of the window you're in. 
 - **Rename.** <kbd>F2</kbd> renames the selected shell or agent tab in place.
 - **New tab.** <kbd>⌥⇧⌘N</kbd> opens the focused tile's + New tab menu.
 - **Close a tab.** <kbd>⌘W</kbd> closes the selected tab. An agent's tab closes and the agent keeps running. A shell that is running a job asks first. Closing a tile's last tab closes the tile.
-- **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles, the [pinned edge](pinned-edge.md) and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
+- **Regions.** <kbd>F6</kbd> moves focus to the window's next region, and <kbd>⇧F6</kbd> to the one before, in this order: the title bar, the team's nav, the tiles, the [pinned edge](pinned-edge.md), the [open-work strip](open-work-strip.md) and the CLI workspace, wrapping at the ends. A region that isn't showing is skipped. Coming back to a region returns focus to where it was in it. For a screen reader, the tiles are the window's main region, named for the workspace or group they show.
 - **Dialogs.** While a dialog is open over the tiles, they take no focus or clicks and leave the accessibility tree. When it closes, focus goes back to where it was in them.
 
 ## A tile keeps its place

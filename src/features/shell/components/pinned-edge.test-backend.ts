@@ -14,7 +14,7 @@ export const NOTES = "notes:scratch";
 export const backend = {
   pins: null as string[] | null,
   writes: [] as string[][],
-  refuse: null as null | "fourth" | "flag-off" | "no-org",
+  refuse: null as null | "full" | "flag-off" | "no-org",
   flag: true,
 };
 

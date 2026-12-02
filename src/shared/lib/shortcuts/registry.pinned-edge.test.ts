@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 /**
- * ⌘J and ⇧⌘I with the tiles flag. On, ⌘J opens the last-used pin's overlay and ⇧⌘I opens the
+ * ⌘J and ⇧⌘I with the tiles flag. On, ⌘J toggles the right bar on its last pin and ⇧⌘I opens the
  * Inbox wherever it is (a pin, a tile or the title bar); off, ⌘J toggles the right pane and ⇧⌘I
  * opens the right pane's Inbox, as today. The ids, keys and the action count are unchanged, so a
  * saved override on either id is kept, or listed under Conflicts when it collides.
@@ -75,16 +75,16 @@ describe("with the tiles flag on", () => {
     flag.on = true;
   });
 
-  it("⌘J opens the last-used pin's overlay", async () => {
+  it("⌘J toggles the right bar on its last pin", async () => {
     await press(RIGHT_PANE);
     expect(spies.openLastPinOverlay).toHaveBeenCalledTimes(1);
     expect(spies.toggleRightPane).not.toHaveBeenCalled();
   });
 
-  it("names ⌘J for the pin's overlay in the menu and the shortcuts list", async () => {
+  it("names ⌘J for the right bar in the menu and the shortcuts list", async () => {
     await readTileKeysFlag();
-    expect(action(RIGHT_PANE).label).toBe("Last-Used Pin's Overlay");
-    expect(action(RIGHT_PANE).menuPath).toEqual(["View", "Last-Used Pin's Overlay"]);
+    expect(action(RIGHT_PANE).label).toBe("Toggle Right Bar");
+    expect(action(RIGHT_PANE).menuPath).toEqual(["View", "Toggle Right Bar"]);
   });
 
   it("⇧⌘I opens the Inbox wherever it is", async () => {

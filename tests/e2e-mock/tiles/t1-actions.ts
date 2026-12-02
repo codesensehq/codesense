@@ -24,11 +24,14 @@ export const OTHER_AGENT = fixtureRefs("agent:").find(
   (key) => !key.startsWith("agent:acme:core/"),
 )!;
 
-/** A pin on the edge: its body mounts for the overlay only, and opens over the tiles. */
+/** A pin on the right bar: its body mounts for the bar only, and shows docked beside the tiles. */
 export const PIN_KEY = "notes:scratch";
 
 /** The story pages the workspace-switch row lays out. */
 export const STORY_PAGES = ["story-page:t1a", "story-page:t1b"];
+
+/** The tile only the other named group holds, in the group-switch row. */
+export const GROUP_ONLY_KEY = "ws-g";
 
 /** The tree every walk starts from. */
 export const T1_TREE: SavedNode = split("row", [
@@ -217,9 +220,9 @@ export const T1_ACTIONS: TileAction[] = [
         .then(() => {}),
   },
   {
-    // The pinned edge's overlay is the host's own rect over the right of the tiles: opening and
-    // collapsing it moves no body, the pin's included.
-    name: "open a pin's overlay and collapse it",
+    // The right bar docks beside the tiles and narrows them; its body is drawn from the tiles'
+    // own layer, so opening and closing it remounts no body, the pin's included.
+    name: "show a pin in the docked bar and close it",
     adds: [PIN_KEY],
     run: async (host) => {
       await host.call("pin", PIN_KEY);
@@ -242,6 +245,18 @@ export const T1_ACTIONS: TileAction[] = [
       if ((await host.call("openStory", "t1b", "ws-d")) !== "built-in") throw new Error("B");
       await host.loaded(pageB);
       if ((await host.call("openStory", "t1a", "ws-b")) !== null) throw new Error("back to A");
+    },
+  },
+  {
+    // A named group's switch, through the store's own switch, is one write of the group's tree:
+    // ws-b is in both views and keeps its body, and going back shows the tiles as they were.
+    name: "switch group and back",
+    adds: [GROUP_ONLY_KEY],
+    run: async (host) => {
+      const group = split("column", [leaf("ws-b"), leaf(GROUP_ONLY_KEY)]);
+      await host.call("switchGroup", " group:t1", group);
+      await host.loaded(GROUP_ONLY_KEY);
+      await host.call("switchGroup", null);
     },
   },
 ];

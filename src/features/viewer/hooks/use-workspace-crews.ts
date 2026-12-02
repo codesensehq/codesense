@@ -39,6 +39,7 @@ import {
   markOfAgentStatus,
   markWithAvailability,
   rollupWords,
+  type MarkCounts,
   type StatusMarkKind,
 } from "@/shared/lib/status-mark";
 import { useAgentStateStore } from "@/shared/stores/agent-state-store";
@@ -68,6 +69,8 @@ export interface PillCrew {
   more: number;
   /** Everyone inside as one roll-up mark (`topMark`). */
   mark: StatusMarkKind;
+  /** How many inside show each mark (absent on a crew built by hand). */
+  counts?: MarkCounts;
   /** The crew in words, for the pill's accessible description. */
   summary: string;
   /** Agents working in the workspace, and how many of them the needs-you set holds an item about. */
@@ -237,6 +240,7 @@ export function crewsFor(input: CrewInput): ReadonlyMap<string, PillCrew> {
       crew: members,
       more: crew.more,
       mark: crew.mark,
+      counts: crew.counts,
       count,
       needCount: rows.filter((row) => waiting.has(row.sessionId ?? "") || waiting.has(row.handle))
         .length,

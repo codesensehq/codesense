@@ -396,3 +396,31 @@ describe("MessageBody Open chip", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 });
+
+describe("MessageBody lone emoji", () => {
+  it("draws one to three emoji alone large, with no bubble", () => {
+    const { container } = render(<MessageBody m={{ ...base, text: "🎉 👍🏽" }} />);
+    expect(container.querySelector(".ibx-lone")?.textContent).toBe("🎉 👍🏽");
+  });
+
+  it("draws an emoji beside words as it always has", () => {
+    const { container } = render(<MessageBody m={{ ...base, text: "ship it 🚀" }} />);
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+    expect(screen.getByText("ship it 🚀")).toBeTruthy();
+  });
+
+  it("draws an emoji caption on an image as a caption", async () => {
+    const { container } = render(<MessageBody m={withMedia(image(), "🎉")} />);
+    await screen.findByAltText("a cat waving");
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+  });
+
+  it("leaves terminal-typed text and HTML as they are", () => {
+    const { container, rerender } = render(
+      <MessageBody m={{ ...base, text: "🎉", via: "terminal" }} />,
+    );
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+    rerender(<MessageBody m={{ ...base, text: "🎉", contentType: "html" }} />);
+    expect(container.querySelector(".ibx-lone")).toBeNull();
+  });
+});

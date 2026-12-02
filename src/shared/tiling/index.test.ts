@@ -63,6 +63,9 @@ describe("tiling kit exports", () => {
     "useTabBarFit",
     "TabBarFitContext",
     "solveWidths",
+    "solvePane",
+    "PANE_FLOOR_PX",
+    "PANE_FOLD_BELOW_PX",
     "NO_ARRANGEMENT",
   ])("exports %s", (name) => {
     expect(kit).toHaveProperty(name);

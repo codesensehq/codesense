@@ -129,8 +129,8 @@ pub enum PinsReply {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum PinsRefusal {
-    /// The window already holds three pins.
-    Fourth,
+    /// The window already holds [`PINS_MAX`](super::store::PINS_MAX) pins.
+    Full,
     /// The tiles flag is off.
     FlagOff,
     /// No org is active, so there is no group folder to hold them.
@@ -175,7 +175,7 @@ pub fn write_pins(
             refused: PinsRefusal::FlagOff,
         }),
         Err(StoreError::PinsFull) => Ok(PinsReply::Refused {
-            refused: PinsRefusal::Fourth,
+            refused: PinsRefusal::Full,
         }),
         Err(error) => Err(error.to_string()),
     }

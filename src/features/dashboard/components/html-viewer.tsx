@@ -1966,8 +1966,8 @@ export function HtmlViewer({
         if (dispatchFrameKey({ key: "Escape", code: "Escape" })) return;
         const overlay = focusElement?.closest('[data-fullscreen="true"]');
         if (overlay) requestOverlayExit(overlay);
-        // A frame in a pin's open overlay collapses it, as Esc does on the page.
-        else if (focusElement?.closest("[data-tile-overlay]")) closePinOverlay();
+        // A frame in the right bar open over the tiles closes it, as Esc does on the page.
+        else if (focusElement?.closest('[data-tile-pane="over"]')) closePinOverlay();
         // A tile's frame hands focus back to its tile, not to the terminal beside the right pane.
         else if (focusTileTab(focusElement)) return;
         else if (

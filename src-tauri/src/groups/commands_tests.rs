@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::domain::Principal;
-use crate::groups::store::Change;
+use crate::groups::store::{Change, PINS_MAX};
 use serde_json::json;
 use tempfile::tempdir;
 
@@ -175,7 +175,7 @@ fn keys(list: &[&str]) -> Vec<String> {
     list.iter().map(|key| String::from(*key)).collect()
 }
 
-/// The pins write's replies on the wire: `{ok: true}`, and `{refused}` for a fourth pin, the
+/// The pins write's replies on the wire: `{ok: true}`, and `{refused}` for a 65th pin, the
 /// flag off and no active org; the read returns what was written, or none with no org.
 #[test]
 fn the_pins_commands_reply_on_the_wire() {
@@ -192,7 +192,16 @@ fn the_pins_commands_reply_on_the_wire() {
     four.push(String::from("doc:acme:core/notes/plan.md"));
     assert_eq!(
         pins(write_pins(true, Some(&s), "main", four)),
-        json!({"refused": "fourth"})
+        json!({"ok": true})
+    );
+    assert_eq!(
+        pins(write_pins(true, Some(&s), "main", three.clone())),
+        json!({"ok": true})
+    );
+    let over: Vec<String> = (0..=PINS_MAX).map(|n| format!("tab_{n}")).collect();
+    assert_eq!(
+        pins(write_pins(true, Some(&s), "main", over)),
+        json!({"refused": "full"})
     );
     assert_eq!(
         pins(write_pins(false, Some(&s), "main", keys(&["ws-1a2b3c"]))),

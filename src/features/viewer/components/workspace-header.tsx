@@ -34,9 +34,9 @@ import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-
 import { parseTeamKey } from "@/shared/lib/team-key";
 import { useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
 import { useLandmark } from "@/shared/tiling/landmarks";
-import { readFile } from "@/tauri/commands";
 
 import { useMergedFacts } from "../hooks/use-merged-facts";
+import { useStoryFacts } from "../hooks/use-story-facts";
 import { useStoryDiff } from "../hooks/use-story-diff";
 import { teamPlace, useWaitingItems } from "../hooks/use-waiting-set";
 import { useActiveWorkspaceId } from "../lib/cli-workspace/store/terminal-selectors";
@@ -45,14 +45,13 @@ import { agentsClosingEnds, isMergedStage, type CloseAndKeepResult } from "../li
 import { agentKeyOfHandle } from "../lib/session-of-agent-key";
 import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
-import { storySummary } from "../lib/story-summary";
 import { openKeyInTiles } from "../lib/tile-key-actions";
+import { AbsentAgentsItem } from "./workspace-header-slot";
 import {
   leadChain,
   mergedLine,
   needsChipText,
   spanText,
-  storyPr,
   storyNeeds,
   type NeedsYouRow,
 } from "../lib/workspace-header-model";
@@ -65,34 +64,6 @@ export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   );
   if (!teamKey || workspace?.kind !== "story" || !workspace.storyId) return null;
   return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
-}
-
-interface StoryFacts {
-  title: string | null;
-  stage: string | null;
-  /** The PR it merged in, from the front matter's `pr`, when it names one. */
-  pr: number | null;
-}
-
-const NO_FACTS: StoryFacts = { title: null, stage: null, pr: null };
-
-/** The story file's title, stage and PR, read again when its path changes. */
-function useStoryFacts(path: string | undefined): StoryFacts {
-  const [facts, setFacts] = useState<StoryFacts & { path?: string }>(NO_FACTS);
-  useEffect(() => {
-    if (!path) return;
-    let live = true;
-    readFile(path)
-      .then((text) => {
-        const { title, stage } = storySummary(text);
-        if (live) setFacts({ path, title, stage, pr: storyPr(text) });
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, [path]);
-  return facts.path === path ? facts : NO_FACTS;
 }
 
 export function WorkspaceHeader({
@@ -296,6 +267,7 @@ function HeaderMenu({
           Team: {teamName ?? "none"}
         </DropdownMenuLabel>
         {open && <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspaceId} />}
+        {open && <AbsentAgentsItem teamKey={teamKey} storyId={storyId} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
