@@ -2646,6 +2646,28 @@ describe("ChatOverlay for a CLI started by hand", () => {
     expect(composerBox()).toHaveAttribute("placeholder", "Message Claude");
   });
 
+  it("a draft survives a workspace switch, which unmounts the chat until its workspace shows", async () => {
+    const split = (visible: boolean) => (
+      <div data-focus-pane="tab-1" data-pane-active="">
+        <InboxSplit tab={TAB} teamKey={TEAM_KEY} visible={visible}>
+          <div className="xterm">
+            <textarea data-testid="cli" />
+          </div>
+        </InboxSplit>
+      </div>
+    );
+    act(() => hooked("claude", "idle"));
+    act(() => openAgentInboxRail(SESSION));
+    const { rerender } = render(split(true));
+    await screen.findByTestId("chat-overlay-empty");
+    fireEvent.change(composerBox(), { target: { value: "half a thought" } });
+    rerender(split(false));
+    expect(screen.queryByTestId("chat-overlay")).toBeNull();
+    rerender(split(true));
+    await screen.findByTestId("chat-overlay-empty");
+    expect(composerBox().value).toBe("half a thought");
+  });
+
   it("a draft left when the CLI exits stays with that session's thread", async () => {
     render(
       <div data-focus-pane="tab-1" data-pane-active="">
@@ -3122,6 +3144,21 @@ describe("ChatOverlay in a story workspace: the story pin", () => {
     expect(viewer).toHaveAttribute("data-refresh", "1");
     expect(viewer).toHaveAttribute("data-changed", "/r/acme/widgets/stories/BUG-142.md");
     expect(head).toHaveTextContent(`refreshed ${formatClock(later)}`);
+  });
+
+  it("opened by its key in the active pane with the keyboard nowhere, the sheet takes it, and Esc there shuts it", async () => {
+    render(
+      <div data-focus-pane="tab-1" data-pane-active="">
+        {overlay(640, 480)}
+      </div>,
+    );
+    await screen.findByText("Review is clean; merge card is next.");
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    act(() => useViewerStore.getState().toggleStorySheet("ws-story", true));
+    expect(sheet()).toHaveFocus();
+    fireEvent.keyDown(sheet()!, { key: "Escape" });
+    expect(sheet()).toBeNull();
+    expect(storyPin()).toHaveFocus();
   });
 
   it("shut from elsewhere with the keyboard inside it, the sheet hands the focus back to the pin", async () => {

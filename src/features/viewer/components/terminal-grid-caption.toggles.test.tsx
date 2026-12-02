@@ -40,6 +40,8 @@ vi.mock("@/features/viewer/hooks/use-tab-source-repo", () => ({
 }));
 
 import { TerminalGridCaption } from "./terminal-grid-caption";
+import { InboxSplit } from "@/features/inbox/components/inbox-split";
+import { formatKeystrokeDisplay } from "@/shared/lib/shortcuts/keystroke";
 import { useAgentInboxRailStore } from "@/features/viewer/stores/agent-inbox-rail-store";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { useHeldOutputStore } from "@/features/viewer/stores/held-output-store";
@@ -341,6 +343,36 @@ describe("TerminalGridCaption: the face, pill and pending ring of a CLI started 
     act(() => hooked("idle"));
     expect(cliSeg()).toHaveAttribute("aria-checked", "true");
     expect(useAgentInboxRailStore.getState().bySession["sid-a"]?.shown).toBe(false);
+  });
+
+  it("clicking the selected CLI segment before Ready hands the keyboard to the tab's terminal", async () => {
+    listed({ kind: "live-pty", detected: { cli: "claude", dot: null } });
+    hooked("working");
+    render(
+      <div data-focus-pane="tab-a" data-pane-active="">
+        <TerminalGridCaption
+          tab={tab as never}
+          isActive={true}
+          background="#000"
+          foreground="#fff"
+          onFocusCell={() => undefined}
+          onZoomCell={() => undefined}
+          onClose={() => undefined}
+          workspace={story as never}
+          teamKey="t1"
+        />
+        <InboxSplit tab={tab} teamKey="t1">
+          <div className="xterm">
+            <textarea data-testid="term" />
+          </div>
+        </InboxSplit>
+      </div>,
+    );
+    act(() => cliSeg().focus());
+    fireEvent.click(cliSeg());
+    await act(() => new Promise((resolve) => requestAnimationFrame(resolve)));
+    expect(screen.getByTestId("term")).toHaveFocus();
+    cleanup();
   });
 
   it("a CLI only the process tree knows of has no ring: it stays on the CLI", () => {
@@ -889,6 +921,8 @@ describe("TerminalGridCaption two-register tooltips + canonical labels (SW-IB1-D
     mountFor(story);
     fireEvent.focus(screen.getByTestId("terminal-grid-caption-story-tab-a"));
     expect((await screen.findAllByText(/Open story in viewer/)).length).toBeGreaterThan(0);
+    const key = formatKeystrokeDisplay("CmdOrCtrl+Shift+U");
+    expect(screen.getAllByText(key).length).toBeGreaterThan(0);
     cleanup();
   });
 

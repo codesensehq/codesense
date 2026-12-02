@@ -54,6 +54,7 @@ import {
 } from "../stores/agent-tile-view";
 import { flipFocusedAgentTile, storyKeyOnFocusedAgentTile } from "./agent-tile-keys";
 import { readTileKeysFlag, resetTileKeysForTests } from "./tile-key-actions";
+import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 
 installTerminalLayoutHarness();
 
@@ -266,6 +267,19 @@ describe("⌘⇧H and ⌘⇧U on a focused agent tile: its home's story", () => 
     expect(openDoc).not.toHaveBeenCalled();
     expect(useViewerStore.getState().storySheetOpen).toEqual({});
     expect(shown("sid-dev")).toBe(false);
+  });
+
+  it("the View menu's two actions hand the keys to the focused agent tile", () => {
+    seedHome();
+    const run = (id: string) => SHORTCUT_ACTIONS.find((a) => a.id === id)!.run();
+    run("viewer.toggle-story-hud");
+    expect(shown("sid-dev")).toBe(true);
+    expect(sheetOpen()).toBe(true);
+    run("viewer.toggle-story-hud");
+    expect(sheetOpen()).toBe(false);
+    run("viewer.toggle-story-hud-size");
+    expect(openDoc).toHaveBeenCalledWith(TEAM, "/r/acme/default/stories/S-1.md");
+    expect(flash).not.toHaveBeenCalled();
   });
 
   it("a focused workspace, or tiles off, leaves the keys to the active tab", async () => {
