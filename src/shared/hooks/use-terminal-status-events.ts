@@ -34,6 +34,11 @@ interface TerminalStatusPayload {
   status: string;
   /** The Claude hook behind `status`; feeds the agent-state record. */
   hook_event?: string;
+  /**
+   * The tool a `PermissionRequest` hook asks to run. Absent on other hooks and on the MCP
+   * bridge's own events (`agent_dot.rs`).
+   */
+  tool_name?: string;
   /** `"mcp"` for a write from the MCP explicit-signal bridge (`agent_dot.rs`). */
   source?: string;
   /** With `source: "mcp"`: the Tier-1 input behind `status`. */
@@ -181,7 +186,7 @@ export function useTerminalStatusEvents() {
         "owning-window",
         (event) => {
           if (cancelled) return;
-          const { tab_session_id, status, hook_event } = event.payload;
+          const { tab_session_id, status, hook_event, tool_name } = event.payload;
           const hookEvent = asClaudeHookEvent(hook_event);
           // The ask is the hook route's alone, so it folds even while the host's activity
           // speaks for the record and the update itself is not admitted.
@@ -203,7 +208,11 @@ export function useTerminalStatusEvents() {
           );
 
           const signal: ExplicitSignal | null = hookEvent
-            ? { kind: "claude-hook", event: hookEvent }
+            ? {
+                kind: "claude-hook",
+                event: hookEvent,
+                ...(typeof tool_name === "string" ? { tool: tool_name } : {}),
+              }
             : asMcpSignal(event.payload);
           const wasBlocked =
             useAgentStateStore.getState().bySession[tab_session_id]?.state === "blocked";

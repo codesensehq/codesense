@@ -111,6 +111,9 @@ struct TerminalStatusEvent {
     /// `agent_state::status_hooks`). The frontend feeds it to the agent-state
     /// resolver, which keeps what the dot flattens: `thinking` vs `working`.
     hook_event: String,
+    /// The tool a `PermissionRequest` asks to run; absent on every other hook.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_name: Option<String>,
     /// A `PermissionRequest`'s ask: the tool, a bounded preview and the runtime's choices.
     /// Only on the host window's event, never on a live-hub topic.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -244,8 +247,7 @@ fn post_status<R: tauri::Runtime>(
         TerminalStatusAction::Ignored => Ok("ignored"),
         TerminalStatusAction::Update(hook) => {
             on_update();
-            let cli_session = payload.session_id.as_deref();
-            Ok(emit_hook_status(app, ledger, tab_session_id, hook, ask, cli_session))
+            Ok(emit_hook_status(app, ledger, tab_session_id, hook, payload, ask))
         }
     }
 }
@@ -421,12 +423,16 @@ fn emit_hook_status<R: tauri::Runtime>(
     ledger: &crate::mcp::agent_dot::DotLedger,
     tab_session_id: &str,
     hook: ResolvedHook,
+    payload: &HookPayload,
     ask: Option<PermissionAsk>,
-    cli_session: Option<&str>,
 ) -> &'static str {
-    let mut event = terminal_status_event(tab_session_id, hook);
+    let mut event = terminal_status_event(tab_session_id, hook, hook_tool_name(payload, hook));
     event.ask = ask;
-    event.cli_session = cli_session.filter(|id| !str::is_empty(id)).map(str::to_owned);
+    event.cli_session = payload
+        .session_id
+        .as_deref()
+        .filter(|id| !str::is_empty(id))
+        .map(str::to_owned);
     let admitted =
         crate::mcp::agent_dot::admit_hook(app, ledger, tab_session_id, hook.event, || {
             if let Err(e) = app.emit("terminal-status-update", &event) {
@@ -440,11 +446,23 @@ fn emit_hook_status<R: tauri::Runtime>(
     }
 }
 
-fn terminal_status_event(tab_session_id: &str, hook: ResolvedHook) -> TerminalStatusEvent {
+/// The tool name a hook's event carries: a `PermissionRequest`'s, and no other's.
+fn hook_tool_name(payload: &HookPayload, hook: ResolvedHook) -> Option<&str> {
+    (hook.event == "PermissionRequest")
+        .then_some(payload.tool_name.as_deref())
+        .flatten()
+}
+
+fn terminal_status_event(
+    tab_session_id: &str,
+    hook: ResolvedHook,
+    tool_name: Option<&str>,
+) -> TerminalStatusEvent {
     TerminalStatusEvent {
         tab_session_id: tab_session_id.to_string(),
         status: hook.status.to_string(),
         hook_event: hook.event.to_string(),
+        tool_name: tool_name.map(str::to_string),
         ask: None,
         cli_session: None,
     }
@@ -857,7 +875,7 @@ mod tests {
                     panic!("{name}: {hook} must update");
                 };
                 let emitted =
-                    serde_json::to_value(terminal_status_event(session, resolved)).unwrap();
+                    serde_json::to_value(terminal_status_event(session, resolved, None)).unwrap();
                 assert_eq!(emitted, step["emitted"], "{name}: {hook} wire event");
                 assert_eq!(
                     crate::agent_state::hook_state(hook).map(|s| s.as_wire()),
@@ -865,6 +883,32 @@ mod tests {
                     "{name}: {hook} agent state"
                 );
             }
+        }
+    }
+
+    /// An approval names the tool it asks for (`PermissionRequest` has no tool-use id), so
+    /// the frontend can tell an `ask_user` call's own approval from a sibling's. No other
+    /// hook carries it, so the turn sequences' wire events are unchanged.
+    #[test]
+    fn a_permission_request_carries_its_tool_name_and_no_other_hook_does() {
+        let event = |name: &str| {
+            let payload = real_payload(name);
+            let TerminalStatusAction::Update(hook) =
+                classify_terminal_status("shell-abc-123", true, &payload)
+            else {
+                panic!("{name} must update");
+            };
+            serde_json::to_value(terminal_status_event(
+                "shell-abc-123",
+                hook,
+                hook_tool_name(&payload, hook),
+            ))
+            .unwrap()
+        };
+        assert_eq!(real_payload("PermissionRequest").tool_name.as_deref(), Some("Bash"));
+        assert_eq!(event("PermissionRequest")["tool_name"], "Bash");
+        for other in ["PreToolUse", "PostToolUse", "Stop", "UserPromptSubmit"] {
+            assert!(event(other).get("tool_name").is_none(), "{other}");
         }
     }
 
@@ -888,18 +932,19 @@ mod tests {
         });
         let ledger = DotLedger::default();
         let live = |_: &tauri::AppHandle<tauri::test::MockRuntime>, _: &str| true;
-        let stop = resolve_hook(&payload("Stop", None)).unwrap();
+        let stop_payload = payload("Stop", None);
+        let stop = resolve_hook(&stop_payload).unwrap();
 
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         let before = seen.lock().unwrap().len();
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "latched", stop, None, None),
+            emit_hook_status(app.handle(), &ledger, "latched", stop, &stop_payload, None),
             "suppressed"
         );
         assert_eq!(seen.lock().unwrap().len(), before, "nothing emitted");
 
         assert_eq!(
-            emit_hook_status(app.handle(), &ledger, "free", stop, None, None),
+            emit_hook_status(app.handle(), &ledger, "free", stop, &stop_payload, None),
             "updated"
         );
         assert_eq!(
@@ -910,6 +955,18 @@ mod tests {
                 "hook_event": "Stop",
             })
         );
+
+        // The route's emit names an approval's tool on the wire.
+        let ask = real_payload("PermissionRequest");
+        let TerminalStatusAction::Update(hook) = classify_terminal_status("free", true, &ask)
+        else {
+            panic!("PermissionRequest must update");
+        };
+        assert_eq!(
+            emit_hook_status(app.handle(), &ledger, "free", hook, &ask, None),
+            "updated"
+        );
+        assert_eq!(seen.lock().unwrap().last().unwrap()["tool_name"], "Bash");
     }
 
     /// A mock app managing the launch registry, whose turn-state cache `list_sessions`
@@ -942,10 +999,11 @@ mod tests {
         is_live: bool,
         event: &str,
     ) {
+        let payload = real_payload(event);
         if let TerminalStatusAction::Update(hook) =
-            classify_terminal_status(session, is_live, &real_payload(event))
+            classify_terminal_status(session, is_live, &payload)
         {
-            emit_hook_status(app.handle(), ledger, session, hook, None, None);
+            emit_hook_status(app.handle(), ledger, session, hook, &payload, None);
         }
     }
 

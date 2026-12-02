@@ -109,6 +109,12 @@ pub(crate) fn stored_session(state: &std::sync::RwLock<Option<Binding>>) -> Opti
     stored(state).map(|binding| binding.session)
 }
 
+/// The tab a connection may join its workspace's chat for: only the one a local connection
+/// proved at initialize. A remote connection, or one whose capture was refused, joins none.
+pub(crate) fn hand_join_session(binding: Option<Binding>, remote: bool) -> Option<String> {
+    binding.filter(|_| !remote).map(|binding| binding.session)
+}
+
 pub(crate) fn arguments(
     name: &str,
     args: &mut Map<String, Value>,
@@ -746,5 +752,31 @@ time.sleep(30)
             }
         }
         assert!(arguments("list_sessions", &mut Map::new(), None, None).is_ok());
+    }
+
+    #[test]
+    fn only_a_proven_local_binding_joins_a_hand_chat() {
+        let (peer, binding) = bound_here();
+        assert_eq!(
+            hand_join_session(Some(binding.clone()), false).as_deref(),
+            Some("tab")
+        );
+        // A remote connection is never a hand member, whatever it proved.
+        assert_eq!(hand_join_session(Some(binding), true), None);
+        assert_eq!(hand_join_session(None, false), None);
+        // A process in another tab naming this tab's session is refused at initialize, so
+        // its connection holds no binding to join with.
+        let mut sibling = std::process::Command::new("sleep")
+            .arg("30")
+            .spawn()
+            .unwrap();
+        let other_tab_root = peer::inspect(sibling.id()).unwrap();
+        let state = std::sync::RwLock::new(None);
+        if let Ok(binding) = capture(Some("tab".into()), Some(peer), Lookup::Root(other_tab_root)) {
+            note_initialize(&state, binding);
+        }
+        sibling.kill().unwrap();
+        sibling.wait().unwrap();
+        assert_eq!(hand_join_session(stored(&state), false), None);
     }
 }

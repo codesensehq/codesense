@@ -10403,7 +10403,7 @@ impl CodesenseHandler {
     // can cache the `tools/list` response.
 
     #[tool(
-        description = "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. Every other bound supported agent is offered a native inbox notice, including remote and busy sessions; no routine is required. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written."
+        description = "Post one message to the chat of the workspace this session is bound to. The post is stored once in the shared transcript. A post from the person offers every other bound supported agent a native inbox notice; a post from an agent offers one only to the members it @mentions by handle or chat name (`@reviewer`, `@Claude 2`: case-insensitive, the longest name first, not inside code spans or fences), remote and busy sessions included; no routine is required. A member it does not mention sees the post at its next notice. Agents read it with `workspace_chat_read`, and the human sees the same transcript in the inbox group chat. Args: {sessionId} optional (identity comes from the verified connection; a supplied id must name that caller); {text} the post (≤32 KiB UTF-8; secret-scanned before persist; non-empty unless {media} is set). Optional: {media:{url|path,alt,provider,providerId}} adds one GIF/image as send_message does: alt is required (≤1 KiB) and secret-scanned, exactly one of url (≤2 KiB) or path, provider with providerId or neither (pass a gif_search candidate's `provider` and `id` to register the send). A path is refused from a session on another machine, and media from a session with no team. The sender session's team media config decides whether it loads at once or waits for a tap; {workspace} must equal your session's bound workspace if present (anti-forgery; v1 workspace binding is one-per-session); {contentType} \"plain\"|\"markdown\"|\"html\" — markdown is the renderer default; html is DOMPurify-sanitized between agents and rendered as a live dashboard to the human; {onClick} same shape as send_role_message (`{type:\"goto-agent\",agentId}` / `{type:\"open-file\",path}` / `{type:\"show-message\"}`); {primaryFile} managed logical path rendered as an attachment card. Returns `{status:\"sent\",messageId,workspaceId}`. Refusals: `no session binding` (unknown sessionId), `session not bound to a workspace`, `workspace override does not match session's bound workspace`, `workspace archived` (the workspace archive flag), a post too long for the chat log once encoded, and an invalid `media` with its reason, before anything is written."
     )]
     async fn workspace_chat_send(
         &self,
@@ -15666,13 +15666,32 @@ impl ServerHandler for CodesenseHandler {
         Ok(server_info(&server_instructions(allowed.only())))
     }
 
-    async fn on_initialized(&self, _: rmcp::service::NotificationContext<RoleServer>) {
+    async fn on_initialized(&self, context: rmcp::service::NotificationContext<RoleServer>) {
         if self.remote_authority.is_none() {
             super::local_tools::initialized(
                 &self.local_tools,
                 self.connection_session(),
                 |session| super::local_tools::connected(&self.app_handle, session),
             );
+        }
+        // A CLI started by hand joins its tab's workspace chat now, named by its client.
+        if let Some(session) = super::local_identity::hand_join_session(
+            super::local_identity::stored(&self.caller_session),
+            self.remote_authority.is_some(),
+        ) {
+            let client = context
+                .peer
+                .peer_info()
+                .map(|info| info.client_info.name.clone());
+            let app = self.app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                crate::commands::dashboard_launch::join_hand_chat_on_bind(
+                    &app,
+                    &session,
+                    client.as_deref(),
+                )
+                .await;
+            });
         }
     }
 
