@@ -30,6 +30,9 @@ export const PIN_KEY = "notes:scratch";
 /** The story pages the workspace-switch row lays out. */
 export const STORY_PAGES = ["story-page:t1a", "story-page:t1b"];
 
+/** The tile only the other named group holds, in the group-switch row. */
+export const GROUP_ONLY_KEY = "ws-g";
+
 /** The tree every walk starts from. */
 export const T1_TREE: SavedNode = split("row", [
   leaf("ws-a"),
@@ -242,6 +245,18 @@ export const T1_ACTIONS: TileAction[] = [
       if ((await host.call("openStory", "t1b", "ws-d")) !== "built-in") throw new Error("B");
       await host.loaded(pageB);
       if ((await host.call("openStory", "t1a", "ws-b")) !== null) throw new Error("back to A");
+    },
+  },
+  {
+    // A named group's switch is one write of the other group's tree: ws-b is in both groups and
+    // keeps its body, and switching back shows the first group's tiles as they were.
+    name: "switch group and back",
+    adds: [GROUP_ONLY_KEY],
+    run: async (host) => {
+      const first = await host.call("tree");
+      await host.call("seed", split("column", [leaf("ws-b"), leaf(GROUP_ONLY_KEY)]));
+      await host.loaded(GROUP_ONLY_KEY);
+      await host.call("seed", first);
     },
   },
 ];

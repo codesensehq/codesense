@@ -123,9 +123,9 @@ describe("the open-work strip on the 14:02 fixture", () => {
       ],
     });
     render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(screen.getByRole("button", { name: "Morning triage" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Morning triage, ⌃⌘1" })).toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "A group with a rather long display name" }),
+      screen.getByRole("button", { name: /^A group with a rather long display name, ⌃⌘\d$/ }),
     ).toHaveTextContent("A group with a rather long display name");
   });
 

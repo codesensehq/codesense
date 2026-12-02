@@ -3184,6 +3184,10 @@ export interface ViewerState {
    *  resolved rail key (epic→key resolution lives in the FE, near the tree).
    *  Runtime-only (R3) — does NOT persist. */
   setSelectedEpicGroup: (teamKey: string, railKey: string) => void;
+  /** Shows the rail `railKey` of `teamKey` (a named group's, grouped), or the flat foreground
+   *  for null, in one store write, so the tile host draws the new tree in one frame. `seed` is a
+   *  layout the rail is given in the same write (a new group's copy of the tiles). */
+  switchGroup: (teamKey: string, railKey: string | null, seed?: ForegroundLayout) => void;
   /** SW-EW-3 AC-4: set the tiling axis (`row` columns / `column` rows). */
   setForegroundDirection: (teamKey: string, direction: "row" | "column") => void;
   /** Expanded on or off (D68): one setting for every team, always on the focused workspace. */
@@ -8694,6 +8698,26 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   // Follow-focus reconstructs it on grouped-mode entry / focus change.
   setSelectedEpicGroup: (teamKey, railKey) => {
     set((s) => ({ selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey) }));
+  },
+
+  switchGroup: (teamKey, railKey, seed) => {
+    set((s) => ({
+      trayMode: updateTeamKeyed(s.trayMode, teamKey, railKey === null ? "flat" : "grouped"),
+      ...(railKey === null
+        ? {}
+        : {
+            selectedEpicDirName: updateTeamKeyed(s.selectedEpicDirName, teamKey, railKey),
+            ...(seed
+              ? {
+                  foregroundLayoutByRail: updateTeamKeyed(s.foregroundLayoutByRail, teamKey, {
+                    ...s.foregroundLayoutByRail[teamKey],
+                    [railKey]: seed,
+                  }),
+                }
+              : {}),
+          }),
+    }));
+    get().persistState();
   },
 
   expandTerminalOnOpen: (teamKey = getActiveTeamKey()) => {

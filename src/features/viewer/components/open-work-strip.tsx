@@ -6,8 +6,9 @@
  * - The stories and scratches come first, in their slots: ⌘N opens slot N, a closed item leaves
  *   its slot empty ("⌘‹n› empty") until the next item opened takes it, and a reopened window
  *   numbers from 1 (`strip-slots-store`). Past nine they fold into "+N", a menu.
- * - Then the team's groups, each by its whole name, and last "⌘\ CLI", which shows or hides the
- *   CLI. A satellite window's strip holds its one workspace and nothing else.
+ * - Then the team's groups, each by its whole name and its ⌃⌘ key, and last "⌘\ CLI", which
+ *   shows or hides the CLI. The group menu sits at the right end. A satellite window's strip
+ *   holds its one workspace and nothing else.
  * - A chip's marks are words in its name ("431, ⌘1, needs you"): needs you is the needs-you set
  *   narrowed to the item, as the item's header and nav row read it; busy is its crew working;
  *   done is its story's stage. Nothing stores done or closed.
@@ -19,7 +20,6 @@
  */
 import { BookOpen, Layers, Terminal, X } from "lucide-react";
 import { memo, useEffect, useMemo, type KeyboardEvent, type ReactNode } from "react";
-import { useShallow } from "zustand/react/shallow";
 
 import {
   DropdownMenu,
@@ -32,7 +32,7 @@ import {
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { StatusMark } from "@/shared/components/status-mark";
-import { EMPTY_WORKSPACES, useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
+import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { SHORTCUT_ACTIONS } from "@/shared/lib/shortcuts/registry";
 import type { MarkCounts } from "@/shared/lib/status-mark";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
@@ -45,11 +45,8 @@ import { useStoryFacts } from "../hooks/use-story-facts";
 import { useWorkspaceCrews } from "../hooks/use-workspace-crews";
 import { useTeamTerminalTabs } from "../lib/cli-workspace/store/terminal-selectors";
 import { isMergedStage } from "../lib/close-and-keep";
-import {
-  activateAndFocusTrayWorkspace,
-  revealOrToggleTerminal,
-  selectAndResumeEpicRail,
-} from "../lib/focus-cascade";
+import { activateAndFocusTrayWorkspace, revealOrToggleTerminal } from "../lib/focus-cascade";
+import { GROUP_KEY_COUNT, leaveGroupFor, switchToGroup } from "../lib/group-menu";
 import { closeAndKeepInApp } from "../lib/story-workspace-app";
 import { useTeamTree } from "../lib/team-surface-store";
 import { hideWorkspace } from "../lib/terminal-close";
@@ -57,6 +54,7 @@ import { overflowLabel } from "../lib/tile-chrome-fit";
 import { customRailKey, type WorkspaceGroup } from "../lib/workspace-groups";
 import { storyNeeds, type NeedsYouRow } from "../lib/workspace-header-model";
 import { publishStripOrder, syncStripSlots } from "../stores/strip-slots-store";
+import { GroupMenuButton, useGroupKeyText } from "./group-menu-button";
 import { usePillLabel } from "./workspace-pill";
 
 /** How many slots carry a ⌘ number, one per `viewer.jump-workspace-N`; the rest fold into "+N". */
@@ -169,10 +167,22 @@ export function OpenWorkStrip({
         );
       })}
       {!satellite &&
-        groups.map((group) => <GroupChip key={group.id} teamKey={teamKey} group={group} />)}
+        groups.map((group, i) => (
+          <GroupChip
+            key={group.id}
+            teamKey={teamKey}
+            group={group}
+            n={i < GROUP_KEY_COUNT ? i + 1 : null}
+          />
+        ))}
       {!satellite && folded.length > 0 && <MoreMenu teamKey={teamKey} items={folded} />}
       {!satellite && <CliChip teamKey={teamKey} />}
-      {trailing && <span className="ml-auto flex items-center">{trailing}</span>}
+      {(!satellite || trailing) && (
+        <span className="ml-auto flex items-center gap-1">
+          {!satellite && <GroupMenuButton teamKey={teamKey} />}
+          {trailing}
+        </span>
+      )}
     </nav>
   );
 }
@@ -228,7 +238,10 @@ const StripChip = memo(function StripChip({
         aria-current={active ? "page" : undefined}
         title={name}
         className={CHIP_CLASS}
-        onClick={() => activateAndFocusTrayWorkspace(teamKey, workspace.id)}
+        onClick={() => {
+          leaveGroupFor(teamKey, workspace.id);
+          activateAndFocusTrayWorkspace(teamKey, workspace.id);
+        }}
         onKeyDown={onKeyDown}
       >
         {key && (
@@ -278,35 +291,45 @@ const EmptySlot = memo(function EmptySlot({ n }: { n: number }) {
   );
 });
 
-/** A group's chip, by its whole name: it shows the group's last-used workspace. */
+/** A group's chip, by its whole name and its ⌃⌘ key: it shows the group's tiles. */
 const GroupChip = memo(function GroupChip({
   teamKey,
   group,
+  n,
 }: {
   teamKey: string;
   group: WorkspaceGroup;
+  /** Its ⌃⌘ number, or null past the ninth group. */
+  n: number | null;
 }) {
-  // Its own open members only, so another workspace opening or closing leaves it alone.
-  const members = useViewerStore(
-    useShallow((s) => {
-      const open = s.workspaces[teamKey] ?? EMPTY_WORKSPACES;
-      return open.filter((ws) => group.workspaceIds.includes(ws.id));
-    }),
+  const key = useGroupKeyText(n);
+  const shown = useViewerStore(
+    (s) =>
+      s.trayMode[teamKey] === "grouped" &&
+      s.selectedEpicDirName[teamKey] === customRailKey(group.id),
   );
-  const open = () => {
-    const mru = useViewerStore.getState().mruWorkspaceStack[teamKey] ?? [];
-    selectAndResumeEpicRail(teamKey, customRailKey(group.id), members, mru);
-  };
+  const name = [group.name, key].filter(Boolean).join(", ");
   return (
     <button
       type="button"
       data-strip-item="group"
       data-strip-label={group.name}
       data-strip-group={group.id}
-      className={`${CHIP_CLASS} max-w-none`}
-      onClick={open}
+      aria-label={name}
+      aria-current={shown ? "page" : undefined}
+      className={`${CHIP_CLASS} max-w-none ${shown ? "cs-workspace-card-selected" : ""}`}
+      onClick={() => void switchToGroup(teamKey, group.id)}
     >
       <Layers size={12} aria-hidden className="shrink-0" />
+      {key && (
+        <span
+          aria-hidden
+          data-group-key=""
+          className={`${shown ? "" : "text-muted-foreground"} tabular-nums`}
+        >
+          {key}
+        </span>
+      )}
       <span className="whitespace-nowrap">{group.name}</span>
     </button>
   );
