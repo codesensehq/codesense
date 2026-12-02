@@ -341,7 +341,7 @@ impl GitWatches {
                 log::warn!(
                     target: "watch",
                     "git watch: watch({}) failed: {e}",
-                    dir.path.display()
+                    Path::display(&dir.path)
                 );
             }
         }
@@ -369,7 +369,7 @@ impl GitWatches {
             let empty = {
                 let mut locked = subscribers.lock().unwrap_or_else(|e| e.into_inner());
                 locked.remove(&id);
-                locked.is_empty()
+                BTreeMap::is_empty(&locked)
             };
             if empty {
                 inner.handlers.remove(&dir);
@@ -528,7 +528,12 @@ pub fn register_context_git_watch<R: tauri::Runtime>(
         *watched = Some((org_root.to_path_buf(), dirs, id));
     }
     if let Some((_, _, previous)) = previous {
-        app_git_watches().detach(Some(&watcher), &state.dispatcher, previous);
+        GitWatches::detach(
+            app_git_watches(),
+            Some(&watcher),
+            &state.dispatcher,
+            previous,
+        );
     }
 }
 
@@ -560,8 +565,13 @@ pub fn register_private_git_watch<R: tauri::Runtime>(
         &dirs,
         &app_coalescer(app),
     );
-    if let Some((_, _, previous)) = watched.replace((root.to_path_buf(), dirs, id)) {
-        app_git_watches().detach(Some(&watcher), &state.dispatcher, previous);
+    if let Some((_, _, previous)) = Option::replace(&mut watched, (root.to_path_buf(), dirs, id)) {
+        GitWatches::detach(
+            app_git_watches(),
+            Some(&watcher),
+            &state.dispatcher,
+            previous,
+        );
     }
 }
 

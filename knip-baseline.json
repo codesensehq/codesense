@@ -227,7 +227,6 @@
   "exports src/features/viewer/hooks/use-active-workspace-terminal-tabs.ts useActiveWorkspaceTabs",
   "exports src/features/viewer/hooks/use-active-workspace-terminal-tabs.ts useSessionAiStatus",
   "exports src/features/viewer/hooks/use-role-holdings.ts holdingsByInstance",
-  "exports src/features/viewer/hooks/use-session-prompt.ts PROMPT_POLL_MS",
   "exports src/features/viewer/hooks/use-session-timers.ts tabTimerTarget",
   "exports src/features/viewer/hooks/use-tab-source-repo.ts useTabSourceRepoOnly",
   "exports src/features/viewer/hooks/use-workspace-card-drag.ts CARD_DRAG_THRESHOLD_PX",
