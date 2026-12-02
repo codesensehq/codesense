@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { expect, test, type Page } from "../../support/quarantine-playwright";
-
 import { activeTeamKey, holdLayout, writeLayout } from "./fixtures/app-layout";
 import { flipKey } from "./fixtures/flip-key";
+import { domRendererHost, expect, test, type Page } from "./fixtures/terminal-renderer";
 import type { SavedNode, TileHostPage } from "./fixtures/tile-host";
 import { T1_ACTIONS } from "./t1-actions";
 
@@ -222,20 +221,14 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   browserName,
 }) => {
   test.setTimeout(90_000);
-  // WebKit draws on the DOM renderer, as the app picks on Linux. The Safari device reads as a Mac,
-  // so on the GPU-less Linux runner its terminals took WebGL, drawn in software at 2x: a frame a
-  // second, and every click's stable wait and frame wait ran seconds long. Chromium keeps WebGL,
-  // so its flips still exercise the WebGL lease swap.
-  const domRenderer = browserName === "webkit";
-  if (domRenderer) {
-    await page.addInitScript(() => {
-      window.__CODESENSE_TERMINAL_RENDERER__ = "dom";
-    });
-  }
   await page.setViewportSize({ width: 1600, height: 950 });
-  await page.goto(WORLD);
-  await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
-  await expect.poll(() => viewerLoaded(page)).toBe(true);
+  // A step of its own, so a report gives the cold start's share of the test's time: the first
+  // tile test in a worker pays for the dev server's cold transforms here.
+  await test.step("boot", async () => {
+    await page.goto(WORLD);
+    await expect.poll(() => activeTeamKey(page)).toBe(TEAM_KEY);
+    await expect.poll(() => viewerLoaded(page)).toBe(true);
+  });
   await page.getByRole("button", { name: "Full screen" }).click();
   await holdLayout(page, TEAM_KEY);
 
@@ -278,10 +271,14 @@ test("an agent in a tile flips Chat and CLI over one display, through the tile g
   // Focus followed the view into the CLI: the tile says it is focused, as the agent-open timing
   // reads it.
   await expect(page.locator(`[data-session-id="${SESSION}"][data-focused="true"]`)).toHaveCount(1);
-  // WebKit's shown CLI draws on the DOM renderer the override chose, with no WebGL lease.
-  if (domRenderer) {
-    expect(await rendererOf(page)).toEqual({ renderer: "dom", override: "dom", leased: false });
-  }
+  // The shown CLI draws on the renderer the fixture leaves it: DOM by the override, with no WebGL
+  // lease, for WebKit on a Linux host; else the app's WebGL, holding the lease, so the flips
+  // exercise the lease swap.
+  expect(await rendererOf(page)).toEqual(
+    domRendererHost(browserName)
+      ? { renderer: "dom", override: "dom", leased: false }
+      : { renderer: "webgl", override: undefined, leased: true },
+  );
   await flipKey(page);
   await expectView(page, "chat");
   expect(await same(page, XTERM, "xterm")).toBe(true);
