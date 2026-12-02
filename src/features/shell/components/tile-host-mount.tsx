@@ -68,6 +68,7 @@ import {
   TerminalTabBody,
   WorkspaceLeafBody,
 } from "@/features/viewer/components/workspace-terminal-panels";
+import { WorkspaceTileTabBar } from "@/features/viewer/components/workspace-tile-tab-bar";
 import { useTiledTerminalReconcile } from "@/features/viewer/hooks/use-tiled-terminal-reconcile";
 import { useSessionTeamKey } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import { isMarkdownFile, useTileDocFile } from "@/features/viewer/lib/tile-doc-file";
@@ -110,7 +111,9 @@ import { HOST_DRAWS_WORKSPACE_LEAVES } from "@/shared/tiling/terminal-tile-windo
 import type { SizesCommitCause } from "@/shared/tiling/tile-group";
 import { TileHost, type TileBodyContext, type TileWidthFloor } from "@/shared/tiling/tile-host";
 import { tileKindOf, tileRefOfKey } from "@/shared/tiling/tile-kinds";
+import { startBodyMovable } from "@/shared/windows/body-movable";
 import { TILE_OWNER_GATE, useTileHostRef } from "@/shared/windows/tile-body-owner";
+import { WINDOW_SHOWN } from "@/shared/windows/window-shown";
 import { TileSizeProvider } from "@/shared/tiling/use-tile-size-class";
 
 import { tileBodyKinds, type TileBodyKind, type TilePlace } from "./tile-body-kinds";
@@ -309,6 +312,12 @@ const WORKSPACE_KIND: BodyKind = {
   skeleton: terminalSkeleton,
 };
 
+/** A workspace leaf's tab bar: a tab per terminal of the workspace. */
+function WorkspaceLeafTabBar({ workspaceId }: { workspaceId: string }) {
+  const { teamKey } = useContext(LeavesContext);
+  return teamKey ? <WorkspaceTileTabBar teamKey={teamKey} workspaceId={workspaceId} /> : null;
+}
+
 /** The workspace leaves of the window, and whether the host draws them. */
 interface Leaves {
   teamKey: string | null;
@@ -330,9 +339,10 @@ function bodyKindOf(key: string, leaves: Leaves) {
 /** A terminal's skeleton for a bare id, which may be a workspace or a tab: both are terminals. */
 const renderSkeleton = (key: string) => KINDS.find((kind) => kind.matches(key))?.skeleton ?? null;
 
-/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf, drawn by the
- *  team view, has none. A diff's frame holds its story's worktrees, for its body and its bar's
- *  picker. A pin's overlay has no tab bar: its key is not in the tree. */
+/** A tile-ref body in its tile's size provider and tab frame; a workspace leaf hosted here has its
+ *  terminals' bar, and one the team view draws has no frame. A diff's frame holds its story's
+ *  worktrees, for its body and its bar's picker. A pin's overlay has no tab bar: its key is not in
+ *  the tree. */
 function TabFrame({
   tileKey,
   overlay,
@@ -344,8 +354,15 @@ function TabFrame({
 }) {
   const kind = bodyKindOf(tileKey, useContext(LeavesContext));
   if (!kind) return <>{children}</>;
-  // A workspace tile's frame draws the focus edge only (a workspace tile has no tab bar).
-  if (kind === WORKSPACE_KIND) return <TileFocusFrame tileKey={tileKey}>{children}</TileFocusFrame>;
+  // A workspace tile's frame draws the focus edge and its terminals' tab bar.
+  if (kind === WORKSPACE_KIND)
+    return (
+      <TileSizeProvider tileKey={tileKey}>
+        <TileFocusFrame tileKey={tileKey} bar={<WorkspaceLeafTabBar workspaceId={tileKey} />}>
+          {children}
+        </TileFocusFrame>
+      </TileSizeProvider>
+    );
   return (
     <TileSizeProvider tileKey={tileKey}>
       <DiffWorktreesProvider tileKey={tileKey}>
@@ -508,6 +525,8 @@ function ActiveTeamHost({
   // pinned doc never mounts against an empty root.
   const pinKeys = usePinnedEdge((s) => s.pins);
   const tileHostRef = useTileHostRef();
+  // The owner's reports for the tiles another window's claim waits on.
+  useEffect(() => startBodyMovable(), []);
   const pins = useMemo(() => (orgRoot ? new Set(pinKeys) : NO_PINS), [orgRoot, pinKeys]);
   // The bar's pin, drawn in its place: the docked column, or over the tiles when folded.
   const docked = useBarDocked();
@@ -598,6 +617,7 @@ function ActiveTeamHost({
                 bodyLayer={bodyLayer}
                 widthFloor={widthFloor}
                 ownerGate={TILE_OWNER_GATE}
+                windowShown={WINDOW_SHOWN}
                 handleRef={tileHostRef}
                 renderSurface={renderShowingElsewhere}
               />

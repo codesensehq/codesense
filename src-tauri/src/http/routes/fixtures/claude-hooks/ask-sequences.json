@@ -1,0 +1,118 @@
+{
+  "about": "Hook sequences one tab sees, and the ask held after them. Run by the held ask's fold (agent_state.rs, ask_hook) and by the card's (agent-state.ts, advanceCarriedAsk), which must agree. A step is a hook (its event, the CLI session it names, and for a PermissionRequest the tool it asks for) or the person's input; the n-th step's ask arrives at n * 1000 ms. expected is the ask held (its tool, why its card holds it, the CLI session it names), how the last one ended (dropped by a hook or by input), or none.",
+  "cases": [
+    {
+      "name": "an ask clears on a hook from its own CLI",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PostToolUse", "cli": "cli-a" }
+      ],
+      "expected": { "dropped": "hook" }
+    },
+    {
+      "name": "an ask and its clearing hook naming no CLI session",
+      "steps": [{ "hook": "PermissionRequest", "ask": "Bash" }, { "hook": "PostToolUse" }],
+      "expected": { "dropped": "hook" }
+    },
+    {
+      "name": "a PreToolUse clears nothing",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PreToolUse", "cli": "cli-a" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": null, "cli": "cli-a" } }
+    },
+    {
+      "name": "another CLI's clearing hook leaves the ask held",
+      "steps": [
+        { "hook": "UserPromptSubmit", "cli": "cli-a" },
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PostToolUse", "cli": "cli-b" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": null, "cli": "cli-a" } }
+    },
+    {
+      "name": "an ask over an open one is held as replaced",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Edit" }
+      ],
+      "expected": { "held": { "tool": "Edit", "hold": "replaced", "cli": null } }
+    },
+    {
+      "name": "a replaced ask clears on no hook, only on the person's input",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Edit" },
+        { "hook": "PostToolUse", "cli": "cli-a" },
+        { "hook": "Stop", "cli": "cli-a" }
+      ],
+      "expected": { "held": { "tool": "Edit", "hold": "replaced", "cli": null } }
+    },
+    {
+      "name": "the person's input ends a replaced ask",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Edit" },
+        { "input": true }
+      ],
+      "expected": { "dropped": "input" }
+    },
+    {
+      "name": "a bound tab holds another CLI's ask for that CLI",
+      "steps": [
+        { "hook": "UserPromptSubmit", "cli": "cli-a" },
+        { "hook": "PermissionRequest", "cli": "cli-b", "ask": "Bash" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": "other-session", "cli": "cli-b" } }
+    },
+    {
+      "name": "another CLI's ask over the bound CLI's holds the open one",
+      "steps": [
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "PermissionRequest", "cli": "cli-b", "ask": "Edit" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": "replaced", "cli": null } }
+    },
+    {
+      "name": "a turn's end clears the ask",
+      "steps": [
+        { "hook": "UserPromptSubmit", "cli": "cli-a" },
+        { "hook": "PermissionRequest", "cli": "cli-a", "ask": "Bash" },
+        { "hook": "Stop", "cli": "cli-a" }
+      ],
+      "expected": { "dropped": "hook" }
+    },
+    {
+      "name": "the person's input ends an open ask",
+      "steps": [{ "hook": "PermissionRequest", "ask": "Bash" }, { "input": true }],
+      "expected": { "dropped": "input" }
+    },
+    {
+      "name": "after the person types into the idle CLI, a new CLI session binds the tab",
+      "steps": [
+        { "hook": "UserPromptSubmit", "cli": "cli-a" },
+        { "hook": "Stop", "cli": "cli-a" },
+        { "input": true },
+        { "hook": "UserPromptSubmit", "cli": "cli-b" },
+        { "hook": "PermissionRequest", "cli": "cli-b", "ask": "Bash" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": null, "cli": "cli-b" } }
+    },
+    {
+      "name": "without the person's input, the tab stays bound to its first CLI",
+      "steps": [
+        { "hook": "UserPromptSubmit", "cli": "cli-a" },
+        { "hook": "Stop", "cli": "cli-a" },
+        { "hook": "UserPromptSubmit", "cli": "cli-b" },
+        { "hook": "PermissionRequest", "cli": "cli-b", "ask": "Bash" }
+      ],
+      "expected": { "held": { "tool": "Bash", "hold": "other-session", "cli": "cli-b" } }
+    },
+    {
+      "name": "no hooks hold nothing",
+      "steps": [{ "hook": "UserPromptSubmit", "cli": "cli-a" }, { "input": true }],
+      "expected": { "none": true }
+    }
+  ]
+}

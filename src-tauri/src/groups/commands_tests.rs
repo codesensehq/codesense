@@ -220,3 +220,46 @@ fn the_pins_commands_reply_on_the_wire() {
     assert_eq!(read_pins(true, None, "main"), Ok(vec![]));
     assert!(read_pins(false, Some(&s), "main").is_err());
 }
+
+/// Open file on a group row: only the existing file a valid id names, read and never written.
+/// Traversal, an absolute path, an empty id and a missing file are refused, and so is any id with
+/// tiles off.
+#[test]
+fn reveal_names_only_the_file_a_valid_id_names() {
+    let home = tempdir().unwrap();
+    let s = store(home.path(), true);
+    commit(&s, "main", &main_file(), 0, &[place("ws-a")]).unwrap();
+    let path = reveal_target(true, &s, "main").unwrap();
+    assert!(path.ends_with("main.json"), "{}", path.display());
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::write(&path, b"{ not json").unwrap();
+    assert_eq!(reveal_target(true, &s, "main").unwrap(), path);
+    assert_eq!(std::fs::read(&path).unwrap(), b"{ not json");
+    for refused in ["../x", "/etc/passwd", "", "gone", "main.json", "a/b"] {
+        assert!(reveal_target(true, &s, refused).is_err(), "{refused:?}");
+    }
+    std::fs::write(&path, &bytes).unwrap();
+    let off = store(home.path(), false);
+    assert!(reveal_target(false, &off, "main").is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn reveal_refuses_a_folder_or_a_symlink_at_the_groups_file() {
+    let home = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let s = store(home.path(), true);
+    commit(&s, "main", &main_file(), 0, &[place("ws-a")]).unwrap();
+    let dir = reveal_target(true, &s, "main")
+        .unwrap()
+        .parent()
+        .unwrap()
+        .to_path_buf();
+    std::fs::create_dir(dir.join("boxed.json")).unwrap();
+    assert!(reveal_target(true, &s, "boxed").is_err());
+    let theirs = outside.path().join("theirs.json");
+    std::fs::write(&theirs, b"theirs").unwrap();
+    std::os::unix::fs::symlink(&theirs, dir.join("linked.json")).unwrap();
+    assert!(reveal_target(true, &s, "linked").is_err());
+    assert_eq!(std::fs::read(&theirs).unwrap(), b"theirs");
+}

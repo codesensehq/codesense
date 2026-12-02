@@ -1879,6 +1879,7 @@ pub fn run() {
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,
+            groups::commands::group_reveal,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
@@ -2002,6 +2003,10 @@ pub fn run() {
             windows::moves::window_bring_item,
             windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,
+            windows::shown::window_show_self,
+            windows::claims::window_claim_item,
+            windows::claims::window_claim_withdraw,
+            windows::claims::window_body_movable,
             windows::moves::window_can_move_bodies,
             windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
@@ -2122,7 +2127,7 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
     // The install takes a few seconds; hide the windows first so the app doesn't look frozen.
     if updates.has_staged() {
         for window in app.webview_windows().values() {
-            let _ = window.hide();
+            let _ = windows::shown::hide(window);
         }
     }
     let plan = updates.finish_exit();

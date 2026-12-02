@@ -30,6 +30,33 @@ A live view that stops getting updates while you look at it shows "Not updating 
 
 When a diff tile's worktree has been removed, often because its story merged, the tile says "This worktree is gone", and "Its story merged in #‹n›." when it did. Its buttons are **Show the PR**, **Show another worktree** (the story's other worktrees, opened in this tile's place) and **Remove**, which closes this tile only.
 
+## A group whose file can't be read
+
+Each named group keeps its layout in a file of its own. When that file can't be read, the Group menu still lists the group, as "‹group› · can't be read", with one action: **Open file**, which shows the file in your file manager so you can look at it or fix it. CodeSense never opens, rewrites or replaces it.
+
+Choosing that group, from the menu or with its ⌃⌘ number, doesn't switch: the tiles you have stay exactly as they are, and the status line says the group can't be read.
+
+## A workspace with every tile closed
+
+When you close every tile of a story's workspace, the workspace says "This workspace is empty." Closing tiles never stops agents, so while the story's agents are still running it names them, as in "Its story lead, ux and design keep running.", and offers:
+
+- **Show agents (N):** opens a tile for each agent running on the story, other teams' agents included.
+- **Start story lead**, in its place when no agent is running: opens the launch sheet, with the team's story lead picked when it has one.
+- **Open story page.**
+- **More ▾ → Reopen closed tile (⇧⌘T):** brings back the tile you closed last.
+
+A story with no story lead yet shows the same actions as an empty terminal in its workspace's cell: **Start an agent** and **Open workspace**.
+
+A workspace that isn't a story's keeps its usual "No workspace open" state.
+
+## While tiles load
+
+When the app starts or a workspace opens, the left nav paints as usual, and each tile shows the last thing it showed, greyed, or a skeleton of its own shape until its content arrives. You never get a blank window or one spinner over everything. A tile still loading after a moment says "Loading".
+
+An agent's tile says **Reconnecting…** while the app starts and finds its agents again, and **Resuming** while a workspace opens and reattaches its terminal. Its agent keeps running the whole time; the label goes once the terminal is back.
+
+An agent the app has no session for says **Resuming** for a few seconds after the app has its sessions, as a just-launched agent may not be listed yet. If it still isn't listed, the tile says "‹name› isn't running." and goes back to the agent as soon as it shows up.
+
 ## With tiles off
 
 None of these bodies show: each tile kind shows what it did before.

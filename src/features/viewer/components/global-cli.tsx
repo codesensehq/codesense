@@ -37,6 +37,7 @@ import { useWorkspaceCycleIntercept } from "../hooks/use-workspace-cycle-interce
 import { AgentRunOutputHost } from "./agent-run-output-host";
 import { EpicRepoOverlay } from "./epic-repo-overlay";
 import { TerminalEmptyState } from "./terminal-empty-state";
+import { EmptyWorkspaceCell } from "@/features/shell/components/empty-workspace-cell";
 import { StoryWorkspaceHeader } from "./workspace-header";
 import { WorkspaceInitOverlay, WorkspaceTerminalPanels } from "./workspace-terminal-panels";
 
@@ -188,6 +189,13 @@ function GlobalCliBody({
     (s) => hosted && selectForegroundTileRoot(s, teamKey) !== null,
   );
   const isEmptyTerminal = useActiveForegroundTileCount(teamKey) === 0 && !hostHoldsTiles;
+  // The story workspace the empty section belongs to, open or kept after its last tile closed.
+  const activeOrKept =
+    activeWorkspaceObj ??
+    (activeWorkspaceId === undefined
+      ? undefined
+      : softClosedForTeam?.[activeWorkspaceId]?.workspace);
+  const emptyStory = activeOrKept?.kind === "story" ? activeOrKept : null;
 
   // SW-EW-9 / SW-EW-15: the epic repos overlay over an epic workspace's terminal. The add picker
   // draws from the team's attached source repos; "needs clone" from the config's local paths.
@@ -260,7 +268,14 @@ function GlobalCliBody({
 
   return (
     <>
-      {isEmptyTerminal ? (
+      {isEmptyTerminal && hosted && emptyStory?.storyId ? (
+        // Tiles on: a story workspace whose every tile closed says so, in its own cell.
+        <EmptyWorkspaceCell
+          teamKey={teamKey}
+          storyId={emptyStory.storyId}
+          storyFilePath={emptyStory.storyFilePath ?? ""}
+        />
+      ) : isEmptyTerminal ? (
         <TerminalEmptyState
           onOpenWorkspace={() => setWorkspacePaletteOpen(true)}
           onStartAgent={() =>

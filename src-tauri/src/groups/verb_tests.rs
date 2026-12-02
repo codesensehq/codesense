@@ -222,7 +222,23 @@ fn refusal_table_holds_the_tile_and_permission_reasons() {
             "noCallerTab",
             "notAgentLaunch",
             "sessionHeld",
+            "askOpen",
+            "askMismatch",
         ]
+    );
+}
+
+/// An agent's input into an asking session is refused in the words the host's refusal
+/// carries, so the local and remote replies read the same.
+#[test]
+fn ask_open_reads_as_the_hosts_refusal() {
+    assert_eq!(
+        RefusalReason::AskOpen.table_key(),
+        codesense_pty_core::domain::ASK_OPEN
+    );
+    assert_eq!(
+        RefusalReason::AskOpen.refusal_text(),
+        codesense_pty_core::domain::ASK_OPEN_MESSAGE
     );
 }
 

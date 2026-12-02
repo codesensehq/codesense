@@ -178,7 +178,7 @@ finally:
         assert_eq!(http.expired_mutations.load(std::sync::atomic::Ordering::SeqCst),1,"expired mutation replayed");
         assert_eq!(http.lost_mutations.load(std::sync::atomic::Ordering::SeqCst),1,"lost mutation replayed");
         private_setup::set_remote_mcp_control(&environment,&saved.machine_id,false).unwrap();
-        client.write(&session,b"continue\n").unwrap();
+        client.write(&session,b"continue\n", codesense_pty_core::domain::InputOrigin::Person).unwrap();
         wait_for("MCP_RELAY_SSH_PASS");
         client.kill(&session).unwrap();
         manager.disconnect(&saved.machine_id).await.unwrap();
