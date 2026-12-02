@@ -1309,7 +1309,7 @@
       }
       /* Its `:` shortcode list (kit.chat.emojiShortcodes): there too, at the box's left edge. */
       .ib .ib-comp > .cs-emoji.sc {
-        left: var(--cs-space-3);
+        --cs-sc-inset: var(--cs-space-3);
         max-width: calc(100% - 2 * var(--cs-space-3));
       }
       .ib-wait {
@@ -6369,8 +6369,9 @@
           gifPicker?.toggle();
         };
         // Emoji: kit.chat.emojiPicker above the composer, with the reactions' data, Recent and skin
-        // tone. A pick goes in at the caret (over a selection); a pick, Esc or the button's own
-        // close goes back to the message, and an outside click leaves focus where it went.
+        // tone. A pick goes in at the caret (over a selection) and counts toward Recent, as the
+        // app's composers' do; a pick, Esc or the button's own close goes back to the message, and
+        // an outside click leaves focus where it went.
         draftEmoji = cs.kit?.chat?.emojiPicker
           ? cs.kit.chat.emojiPicker($("composer"), {
               load: loadEmojiData,
@@ -6385,22 +6386,25 @@
               anchor: $("emoji"),
               onClose: (reason) =>
                 reason === "outside" || $("draft").focus({ preventScroll: true }),
-              onPick: (glyph) => {
+              onPick: (glyph, item) => {
                 const draft = $("draft");
                 draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberReaction([item.e, item.name, item.toneable]);
                 rememberDraft();
                 drawComposer();
               },
             })
           : null;
         // `:` and two letters list matching emoji above the composer (kit.chat.emojiShortcodes), with
-        // the same data and skin tone; a pick replaces the shortcode, as the picker's goes in at the caret.
+        // the same data and skin tone; a pick replaces the shortcode and counts toward Recent, as the
+        // picker's does.
         draftShortcodes = cs.kit?.chat?.emojiShortcodes
           ? cs.kit.chat.emojiShortcodes($("draft"), {
               load: loadEmojiData,
               host: $("composer"),
               tone: () => skinTone,
-              onInsert: () => {
+              onInsert: (value, item) => {
+                rememberReaction([item.e, item.name, item.toneable]);
                 rememberDraft();
                 drawComposer();
               },
