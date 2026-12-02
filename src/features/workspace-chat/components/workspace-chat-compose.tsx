@@ -7,6 +7,7 @@ import { nativeGifAdapter, type GifAdapterFactory } from "../lib/gif-act";
 import { stopEscape, useGifCompose } from "../lib/use-gif-compose";
 
 export { GIF_POPOVER_ROOM_PX } from "../lib/use-gif-compose";
+import { useEmojiCompose } from "../lib/use-emoji-compose";
 
 /** Error strings the engine (`workspace_chat_send`) carries. SW-WC-2 handoff:
  *  the Tauri path emits `workspace archived` as its one distinguished refusal;
@@ -85,6 +86,13 @@ export function WorkspaceChatCompose({
     toggle,
     onButtonKeyDown,
   } = useGifCompose({ media, setMedia, gifTeam, gifAdapter, visible, onLockChange, textareaRef });
+  const emoji = useEmojiCompose({
+    textareaRef,
+    onChange: setText,
+    disabled: sending,
+    visible,
+    className: "wc-gif-btn wc-emoji-btn",
+  });
 
   useEffect(() => {
     const el = textareaRef.current;
@@ -144,6 +152,7 @@ export function WorkspaceChatCompose({
       }}
     >
       {gifTeam && <div ref={anchorRef} className="wc-gif-anchor" onKeyDown={onAnchorKeyDown} />}
+      <div ref={emoji.hostRef} className="wc-emoji-anchor" />
       <div className="wc-compose__field">
         <div className="wc-compose__who">
           posting as <b>{displayName}</b>
@@ -193,6 +202,7 @@ export function WorkspaceChatCompose({
               <GifIcon />
             </button>
           )}
+          {emoji.button}
           <span className="wc-compose__hint">
             <span>
               <kbd>{formatKeystrokeDisplay("Enter")}</kbd> send

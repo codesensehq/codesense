@@ -1299,6 +1299,14 @@
         max-width: none;
         max-height: none;
       }
+      /* The composer's (kit.chat.emojiPicker again): just above the composer, from its left. */
+      .ib .ib-comp > .cs-emoji.ep {
+        position: absolute;
+        left: var(--cs-space-3);
+        bottom: calc(100% + 4px);
+        max-width: calc(100% - 2 * var(--cs-space-3));
+        max-height: calc(100vh - 120px);
+      }
       .ib-wait {
         font-size: var(--cs-text-xs);
         font-weight: 600;
@@ -1455,6 +1463,13 @@
         font-size: var(--cs-text-xs);
         color: var(--cs-muted-fg);
         min-width: 0;
+      }
+      /* One line beside GIF, emoji and Send, so the composer never grows; its title has it all. */
+      #composer-hint {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
       .ib-err {
         display: flex;
@@ -2377,7 +2392,22 @@
                     <rect x="2" y="5" width="20" height="14" rx="2.5" />
                     <text x="12" y="15" text-anchor="middle">GIF</text>
                   </svg></button
-                ><span id="composer-hint">Enter to send · Shift+Enter for a new line</span
+                ><button
+                  type="button"
+                  class="ib-btn icon ib-emoji"
+                  id="emoji"
+                  aria-label="Add emoji"
+                  title="Add emoji"
+                  aria-haspopup="dialog"
+                  aria-expanded="false"
+                  hidden
+                >
+                  <svg class="i" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="9" />
+                    <path d="M8.5 14.5a4.5 4.5 0 0 0 7 0M9 9.5v1M15 9.5v1" stroke-linecap="round" />
+                  </svg></button
+                ><span id="composer-hint" title="Enter to send · Shift+Enter for a new line"
+                  >Enter to send · Shift+Enter for a new line</span
                 ><span class="sp"></span
                 ><button type="submit" class="ib-btn primary" id="send" disabled>
                   Send <kbd data-keys="CmdOrCtrl+Enter"></kbd>
@@ -2510,6 +2540,8 @@
           // The GIF popover (null without the kit chat bundle) and the staged GIF's handle.
           gifPicker = null,
           gifStaged = null,
+          // The composer's emoji picker (null without the kit chat bundle).
+          draftEmoji = null,
           drafts = {},
           hiddenSent = [],
           sentArchivedThrough = {};
@@ -4373,13 +4405,20 @@
         // the pane's life. `picker` is the open picker's strip; a pick lands on `pickedBar`.
         let picker = null,
           pickedBar = null;
+        let emojiData = null;
+        const loadEmojiData = () =>
+          (emojiData ??= fetch("/kit/v1/emoji.json")
+            .then((response) => {
+              if (!response.ok) throw new Error("HTTP " + response.status);
+              return response.json();
+            })
+            .catch((e) => {
+              emojiData = null;
+              throw e;
+            }));
         const emojiPicker = cs.kit?.chat?.emojiPicker
           ? cs.kit.chat.emojiPicker($("rx-who").parentElement, {
-              load: () =>
-                fetch("/kit/v1/emoji.json").then((response) => {
-                  if (!response.ok) throw new Error("HTTP " + response.status);
-                  return response.json();
-                }),
+              load: loadEmojiData,
               recents: () =>
                 quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
               tone: () => skinTone,
@@ -4924,6 +4963,7 @@
           rememberDraft();
           if (key !== selected) unstageGif();
           gifPicker?.close();
+          draftEmoji?.close("quiet");
           clearTimeout(tintTimer);
           clearTimeout(clearTintTimer);
           targetId = options.messageId ?? null;
@@ -6320,6 +6360,42 @@
         $("gif").onclick = () => {
           closeMenus(false);
           gifPicker?.toggle();
+        };
+        // Emoji: kit.chat.emojiPicker above the composer, with the reactions' data, Recent and skin
+        // tone. A pick goes in at the caret (over a selection); a pick, Esc or the button's own
+        // close goes back to the message, and an outside click leaves focus where it went.
+        draftEmoji = cs.kit?.chat?.emojiPicker
+          ? cs.kit.chat.emojiPicker($("composer"), {
+              load: loadEmojiData,
+              recents: () =>
+                quickReactions(16).map(([e, name, toneable]) => ({ e, name, toneable })),
+              tone: () => skinTone,
+              onTone: (tone) => {
+                skinTone = tone;
+                void savePrefs();
+                drawLog();
+              },
+              anchor: $("emoji"),
+              onClose: (reason) =>
+                reason === "outside" || $("draft").focus({ preventScroll: true }),
+              onPick: (glyph) => {
+                const draft = $("draft");
+                draft.setRangeText(glyph, draft.selectionStart, draft.selectionEnd, "end");
+                rememberDraft();
+                drawComposer();
+              },
+            })
+          : null;
+        $("emoji").hidden = !draftEmoji;
+        $("emoji").onclick = () => {
+          closeMenus(false);
+          draftEmoji?.toggle();
+        };
+        $("emoji").onkeydown = (e) => {
+          if (e.key !== "Escape" || !draftEmoji?.isOpen()) return;
+          e.preventDefault();
+          e.stopPropagation();
+          draftEmoji.close();
         };
         $("recipient").onclick = () => {
           const open = $("picker").hidden;
