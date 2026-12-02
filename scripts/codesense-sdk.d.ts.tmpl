@@ -820,6 +820,8 @@ declare namespace CodesenseSdk {
     gifPicker(element: HTMLElement, options: GifPickerOptions): GifPickerHandle;
     /** The staged GIF with its required alt text, put first in `element` (a composer box, above the text). */
     gifStage(element: HTMLElement, options: GifStageOptions): GifStageHandle;
+    /** The emoji picker (a dialog, "All emoji"), appended to `element` and closed until `open()`: search, skin tone, categories and Recent over the kit's emoji data. The page says what Recent shows, keeps the skin tone and places it. */
+    emojiPicker(element: HTMLElement, options: EmojiPickerOptions): EmojiPickerHandle;
   }
 
   type GifProviderId = "giphy" | "klipy";
@@ -884,6 +886,43 @@ declare namespace CodesenseSdk {
     remove(): void;
     /** Remove it without `onRemove`, as after a send. */
     clear(): void;
+  }
+
+  /** `0`: no skin tones; `1`: the tone follows the first code point; or the five toned variants, light to dark. */
+  type EmojiToneable = 0 | 1 | string[];
+  interface EmojiPickerOptions {
+    /** Resolves to the kit's emoji data (`/kit/v1/emoji.json`, parsed); read on the first open and kept. A failed read offers Retry. */
+    load(): Promise<unknown>;
+    /** Takes a pick, with the skin tone applied; the picker has closed with `pick`. */
+    onPick?(glyph: string, item: { e: string; name: string; toneable: EmojiToneable }): void;
+    /** What Recent shows, newest first. */
+    recents?(): { e: string; name: string; toneable?: EmojiToneable }[];
+    /** The skin tone, 0 (default) to 5 (dark). */
+    tone?(): number;
+    /** The person chose a skin tone; the page keeps it. */
+    onTone?(tone: number): void;
+    /** What Enter does, for the foot: with `null` the general word, with a glyph that emoji's (`pressed` sets its cell's aria-pressed, `note` the preview's second line). Default: `inserts`. */
+    hint?(glyph: string | null): { key?: string; note?: string; pressed?: boolean } | null | undefined;
+    /** The control that opens the picker, or a read of it: a press on it is not a press outside. */
+    anchor?: HTMLElement | null | (() => HTMLElement | null | undefined);
+    /** Hears each close: `pick`, `escape`, `outside`, `close`, or the reason the page passed to `close()`. */
+    onClose?(reason: string): void;
+    /** Link `/kit/v1/chat.css` once per page (every rule under `.cs-emoji`). Default `true`. */
+    styles?: boolean;
+  }
+  interface EmojiPickerHandle {
+    readonly root: HTMLElement;
+    open(): void;
+    close(reason?: string): void;
+    toggle(): void;
+    isOpen(): boolean;
+    /** The grid's column count. */
+    cols(): number;
+    /** Set the column count the page's room allows; an open grid keeps its focus and place. */
+    setColumns(cols: number): void;
+    /** Draw the tone and pressed states again after the page's state changed. */
+    refresh(): void;
+    destroy(): void;
   }
 
   /** The replace chooser's state: the pins it opened on plus the rows arrived on since, the list as last drawn, the current row, what changed, a failed replace. */
