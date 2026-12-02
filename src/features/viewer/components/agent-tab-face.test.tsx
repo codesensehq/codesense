@@ -35,10 +35,14 @@ vi.mock("@/tauri/commands", async (importOriginal) => ({
   loadAppState: vi.fn().mockResolvedValue("{}"),
   pushViewerState: vi.fn().mockResolvedValue(undefined),
 }));
+/** The options each session's prompt was asked for with. */
+const promptOptions = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("@/features/viewer/hooks/use-session-prompt", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/features/viewer/hooks/use-session-prompt")>()),
-  useSessionPrompt: (sessionId: string | undefined) =>
-    sessionId === "sa" ? { cwd: "/home/dev/core", home: "/home/dev", git: null } : null,
+  useSessionPrompt: (sessionId: string | undefined, _ref?: unknown, options?: unknown) => {
+    if (sessionId) promptOptions.set(sessionId, options);
+    return sessionId === "sa" ? { cwd: "/home/dev/core", home: "/home/dev", git: null } : null;
+  },
 }));
 
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -232,6 +236,8 @@ describe("an agent's tab", () => {
     expect(
       screen.getByRole("tab", { name: "alpha/dev · acme · Opus 5.5 · ~/core · Running the tests" }),
     );
+    // Only the folder is shown, and a git move never changes it: the face reads nothing on one.
+    expect(promptOptions.get("sa")).toEqual({ followGitMoves: false });
   });
 
   it("underlines in the needs tone while it waits on the person", async () => {

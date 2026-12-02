@@ -200,7 +200,7 @@ pub struct Dispatcher {
     /// Explicit directory-scoped rescan consumers, kept separate from ordinary
     /// handlers: forwarding a directory-as-path can enqueue a bogus projection.
     /// Removed alongside the directory's ordinary handler on teardown.
-    rescan_handlers: Mutex<HashMap<PathBuf, DispatchHandler>>,
+    rescan_handlers: Arc<Mutex<HashMap<PathBuf, DispatchHandler>>>,
     /// App-wide metadata recovery has no directory subscription: a dropped
     /// event can name an ancestor above a content root, or carry no path at all.
     context_index_rescan: Mutex<Option<Arc<dyn Fn(Option<&Path>) + Send + Sync>>>,
@@ -290,7 +290,7 @@ impl Dispatcher {
                 #[cfg(test)]
                 counts: DispatchCounters::default(),
             }),
-            rescan_handlers: Mutex::new(HashMap::new()),
+            rescan_handlers: Arc::new(Mutex::new(HashMap::new())),
             context_index_rescan: Mutex::new(None),
         }
     }
@@ -454,6 +454,17 @@ impl Dispatcher {
         DispatchCore::dispatch(&self.core, path);
     }
 
+    /// The handlers a handler registered at `dir` hides: those that would get its paths were
+    /// it not there, looked up when asked. A handler that passes its paths on to them leaves
+    /// a handler above it receiving what it did before (a dispatch reaches only the nearest).
+    pub(crate) fn above(&self, dir: &Path) -> HandlersAbove {
+        HandlersAbove {
+            dir: dir.to_path_buf(),
+            core: Arc::downgrade(&self.core),
+            rescan: Arc::downgrade(&self.rescan_handlers),
+        }
+    }
+
     /// SW-RV-1 (AC-7): dispatch a **rescan/overflow** signal for `path`.
     ///
     /// Unlike [`dispatch`](Self::dispatch), this bypasses BOTH debounce and
@@ -515,6 +526,29 @@ impl Dispatcher {
     fn lookup_rescan_handler(&self, path: &Path) -> Option<DispatchHandler> {
         let handlers = self.rescan_handlers.lock().ok()?;
         lookup_ancestor(&handlers, path)
+    }
+}
+
+/// The handlers nearest above a dir, from [`Dispatcher::above`]. Holds the registries
+/// weakly, so a handler keeping it does not keep its dispatcher alive.
+pub(crate) struct HandlersAbove {
+    dir: PathBuf,
+    core: std::sync::Weak<DispatchCore>,
+    rescan: std::sync::Weak<Mutex<HashMap<PathBuf, DispatchHandler>>>,
+}
+
+impl HandlersAbove {
+    pub(crate) fn handler(&self) -> Option<DispatchHandler> {
+        let parent = Path::parent(&self.dir)?;
+        let core = std::sync::Weak::upgrade(&self.core)?;
+        DispatchCore::lookup_handler(&core, parent)
+    }
+
+    pub(crate) fn rescan_handler(&self) -> Option<DispatchHandler> {
+        let parent = Path::parent(&self.dir)?;
+        let rescan = std::sync::Weak::upgrade(&self.rescan)?;
+        let handlers = Mutex::lock(&rescan).ok()?;
+        lookup_ancestor(&handlers, parent)
     }
 }
 
