@@ -63,7 +63,10 @@ beforeEach(async () => {
   resetUnreadableGroupFilesForTests();
   seedStrip([storyWs("1"), storyWs("2")], { groups: GROUPS });
   const { org, id } = await brokenFile();
-  setUnreadableGroupFiles(org, [{ id, unreadable: "can't be read" }, { id: "fg-ok", rev: 3 }]);
+  setUnreadableGroupFiles(org, [
+    { id, unreadable: "can't be read" },
+    { id: "fg-ok", rev: 3 },
+  ]);
 });
 
 describe("a group whose file can't be read", () => {

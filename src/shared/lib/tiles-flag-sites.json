@@ -148,5 +148,9 @@
   {
     "file": "src/features/viewer/components/open-work-strip.tsx",
     "what": "closes an open-work strip chip's tiles, keeping its agents running"
+  },
+  {
+    "file": "src/features/shell/components/empty-workspace-cell.tsx",
+    "what": "the empty story workspace cell and the no-lead agent cell, whose actions open tiles"
   }
 ]

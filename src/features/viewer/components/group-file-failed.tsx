@@ -46,7 +46,7 @@ export const GroupFileFailedRow = memo(function GroupFileFailedRow({
         className="pl-4"
         onSelect={() =>
           void groupReveal(file.org, file.id).catch((e) =>
-            logger.warn(`could not show the group file: ${String(e)}`),
+            logger.warn("groups", `could not show the group file: ${String(e)}`),
           )
         }
       >

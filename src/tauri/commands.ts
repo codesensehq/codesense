@@ -6132,8 +6132,7 @@ export const groupRead = (org: string, file: GroupFileRef) =>
   invoke<GroupHead | null>("group_read", { org, file });
 /** Selects the group file `id` in the file manager, never opening or writing it. Refused with
  *  tiles off and for an id the store refuses or that names no file. */
-export const groupReveal = (org: string, id: string) =>
-  invoke<void>("group_reveal", { org, id });
+export const groupReveal = (org: string, id: string) => invoke<void>("group_reveal", { org, id });
 /** Writes a gesture's kit ops on the rev the window last read. Refused with tiles off. */
 export const groupCommit = (org: string, file: GroupFileRef, baseRev: number, ops: KitOp[]) =>
   invoke<GroupCommitReply>("group_commit", { org, file, baseRev, ops });

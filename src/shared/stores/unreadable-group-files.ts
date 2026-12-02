@@ -20,7 +20,7 @@ const useUnreadableStore = create<UnreadableState>(() => ({ byOrg: {} }));
 /** Takes `org`'s index rows: the ids of the files it can't read. */
 export function setUnreadableGroupFiles(
   org: string,
-  rows: readonly { id: string; unreadable?: unknown }[],
+  rows: readonly ({ id: string } & Record<string, unknown>)[],
 ): void {
   const ids = new Set(rows.filter((row) => "unreadable" in row).map((row) => row.id));
   const known = useUnreadableStore.getState().byOrg[org];
