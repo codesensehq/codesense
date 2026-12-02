@@ -2319,10 +2319,8 @@ button.ibx-chip::after,
 .ibx-comp.quick .ibx-box textarea[readonly] {
   color: var(--ibx-mfg);
 }
-/* The emoji picker opens just above the chat's composer, right-aligned over its button. */
-.ibx-comp.quick {
-  position: relative;
-}
+/* The emoji picker opens just above the chat's composer, right-aligned over its button, its
+   columns sized to this width. */
 .ibx-emoji-anchor {
   position: absolute;
   top: 0;
@@ -2334,26 +2332,9 @@ button.ibx-chip::after,
 .ibx-emoji-anchor .cs-emoji.ep {
   pointer-events: auto;
 }
+/* The emoji button is the GIF button (.ibx-gif-btn) beside it, with the smile glyph. */
 .ibx .ibx-emoji-btn {
   flex: none;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ibx-mfg);
-}
-.ibx .ibx-emoji-btn:not(:disabled):hover,
-.ibx .ibx-emoji-btn[aria-expanded="true"] {
-  background: color-mix(in srgb, var(--ibx-accent) 16%, transparent);
-  color: var(--ibx-accent);
-}
-.ibx .ibx-emoji-btn:focus-visible {
-  outline: 2px solid var(--ibx-accent);
-  outline-offset: 2px;
 }
 .ibx .ibx-emoji-btn svg {
   width: 18px;
@@ -3274,4 +3255,5 @@ button.ibx-media-open {
   height: var(--cs-gif-room);
   max-height: none;
   border-radius: 0;
+  container: cs-emoji-sheet / size;
 }

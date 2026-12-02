@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { useEffect, useRef, useState } from "react";
-import { Smile } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { insertAt } from "../../../../src-tauri/src/http/routes/dashboard_kit/chat/emoji-core.js";
 import {
   mountEmojiPicker,
@@ -11,6 +10,7 @@ import {
 import emojiUrl from "../../../../src-tauri/src/http/routes/dashboard_kit/emoji.json?url";
 // The kit's picker styles, mounted with styles:false; each composer maps their tokens.
 import "../../../../src-tauri/src/http/routes/dashboard_kit/chat.css";
+import { stopEscape, type ChatSheet } from "./use-gif-compose";
 
 /** The kit's emoji data, read once for every composer; a failed read is tried again. */
 let emojiData: Promise<unknown> | null = null;
@@ -35,27 +35,44 @@ function remember(item: EmojiPick) {
   recents = [item, ...recents.filter((r) => r.e !== item.e)].slice(0, RECENT_MAX);
 }
 
+/** The kit's cell and the picker's padding and scrollbar (chat.css `.cs-emoji.ep`), and the
+ *  columns a popover is drawn with at most. */
+const CELL_PX = 36;
+const CHROME_PX = 40;
+const MAX_COLS = 8;
+/** The columns that fit `width`: a narrow chat gets fewer, never a clipped one. */
+const emojiColumns = (width: number, chrome = CHROME_PX) =>
+  Math.max(1, Math.min(MAX_COLS, Math.floor((width - chrome) / CELL_PX)));
+/** The width an open sheet's grid gives its cells: inside its padding and scrollbar. */
+function sheetCells(root: HTMLElement): number | null {
+  const grid = root.querySelector<HTMLElement>(".ep-grid");
+  if (!grid) return null;
+  const pad = getComputedStyle(grid);
+  return grid.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight);
+}
+
 /**
  * The composers' emoji button and the kit's All emoji picker (`emoji-picker.js`, the Inbox
- * pane's), mounted in `hostRef` above the composer. A pick goes in at the textarea's caret (over
- * a selection) and focus goes back to it; Esc in the picker, or on the button while it is open,
- * closes it there too, and stops, so nothing above the composer hears it.
+ * pane's), mounted in `hostRef` above the composer, with as many columns as the host's width
+ * takes, or the sheet's while it is one. A pick goes in at the textarea's caret (over a selection) and focus goes back to it;
+ * Esc in the picker, or on the button while it is open, closes it there too, and stops, so
+ * nothing above the composer hears it. In the chat's sheet (`sheet`, the GIF hook's) the picker
+ * is modal, as the GIF sheet is. The host renders the button (`EmojiButton`) with `buttonRef`.
  */
 export function useEmojiCompose({
   textareaRef,
   onChange,
-  disabled = false,
   visible = true,
-  className,
+  sheet,
 }: {
   textareaRef: React.RefObject<HTMLTextAreaElement | null>;
   /** The draft with the pick in it. */
   onChange: (value: string) => void;
-  disabled?: boolean;
   /** False while the host is hidden: an open picker closes. */
   visible?: boolean;
-  className: string;
-}): { hostRef: React.RefObject<HTMLDivElement | null>; button: React.JSX.Element } {
+  /** The chat's sheet, from `useGifCompose`. */
+  sheet?: ChatSheet;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const pickerRef = useRef<EmojiPicker | null>(null);
@@ -64,6 +81,23 @@ export function useEmojiCompose({
     onChangeRef.current = onChange;
   });
   const [open, setOpen] = useState(false);
+  // The sheet's hold while the picker is open in it; released before focus goes back, since the
+  // textarea is among what it makes inert.
+  const release = useRef<(() => void) | null>(null);
+  const releaseSheet = useCallback(() => {
+    release.current?.();
+    release.current = null;
+  }, []);
+  // The columns fit the host, whose width a popover's follows; a sheet's width is the chat's, so
+  // an open sheet fits its own.
+  const sheetOn = useRef(false);
+  const fitColumns = useCallback(() => {
+    const picker = pickerRef.current;
+    const host = hostRef.current;
+    if (!picker || !host) return;
+    const cells = sheetOn.current && picker.isOpen() ? sheetCells(picker.root) : null;
+    picker.setColumns(cells === null ? emojiColumns(host.clientWidth) : emojiColumns(cells, 0));
+  }, []);
 
   useEffect(() => {
     const host = hostRef.current;
@@ -91,6 +125,7 @@ export function useEmojiCompose({
         box.focus();
       },
       onClose: (reason) => {
+        releaseSheet();
         setOpen(false);
         // A pick focuses the message itself; an outside click leaves focus where it went.
         if (reason === "quiet" || reason === "pick" || reason === "outside") return;
@@ -98,47 +133,49 @@ export function useEmojiCompose({
       },
     });
     pickerRef.current = picker;
+    fitColumns();
+    const observer = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(fitColumns);
+    observer?.observe(host);
+    observer?.observe(picker.root);
     return () => {
+      observer?.disconnect();
       picker.close("quiet");
       picker.destroy();
       if (pickerRef.current === picker) pickerRef.current = null;
     };
-  }, [textareaRef]);
+  }, [textareaRef, releaseSheet, fitColumns]);
 
   useEffect(() => {
     if (!visible) pickerRef.current?.close("quiet");
   }, [visible]);
 
-  const button = (
-    <button
-      ref={buttonRef}
-      type="button"
-      className={className}
-      aria-label="Add emoji"
-      title="Add emoji"
-      aria-haspopup="dialog"
-      aria-expanded={open}
-      disabled={disabled}
-      onClick={() => {
-        const picker = pickerRef.current;
-        if (!picker) return;
-        if (picker.isOpen()) picker.close("quiet");
-        else {
-          picker.open();
-          setOpen(picker.isOpen());
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key !== "Escape" || !pickerRef.current?.isOpen()) return;
-        e.preventDefault();
-        e.stopPropagation();
-        // Native listeners above the app's root (an agent's Interrupt) don't hear it either.
-        e.nativeEvent.stopPropagation();
-        pickerRef.current.close();
-      }}
-    >
-      <Smile aria-hidden />
-    </button>
-  );
-  return { hostRef, button };
+  useEffect(() => {
+    sheetOn.current = !!sheet?.on;
+    fitColumns();
+  }, [open, sheet?.on, fitColumns]);
+  useEffect(() => {
+    if (!open || !sheet?.on) return;
+    release.current = sheet.hold(pickerRef.current?.root ?? null);
+    return releaseSheet;
+  }, [open, sheet, releaseSheet]);
+
+  const toggle = () => {
+    const picker = pickerRef.current;
+    if (!picker) return;
+    if (picker.isOpen()) picker.close("quiet");
+    else {
+      picker.open();
+      setOpen(picker.isOpen());
+    }
+  };
+  const onButtonKeyDown = (e: React.KeyboardEvent) => {
+    if (e.key !== "Escape" || !pickerRef.current?.isOpen()) return;
+    stopEscape(e);
+    pickerRef.current.close();
+  };
+  /** In the sheet, Tab wraps inside the picker. */
+  const onHostKeyDown = (e: React.KeyboardEvent) => {
+    if (release.current) sheet?.wrapTab(e, pickerRef.current?.root);
+  };
+  return { hostRef, buttonRef, open, toggle, onButtonKeyDown, onHostKeyDown };
 }

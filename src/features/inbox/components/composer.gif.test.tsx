@@ -54,7 +54,7 @@ const GIF = {
   providerId: "g1",
 };
 
-function view(): InboxView {
+function view(team = TEAM): InboxView {
   return {
     me: HUMAN,
     dir: buildDirectory([], []),
@@ -62,16 +62,16 @@ function view(): InboxView {
     roles: [],
     held: [],
     drafts: "composer-gif-test",
-    fallbackTeam: TEAM,
+    fallbackTeam: team,
     source: "live",
     replyTo: () => {},
     goTo: () => {},
   };
 }
 
-function Chat({ to = AGENT }: { to?: string }) {
+function Chat({ to = AGENT, team = TEAM }: { to?: string; team?: typeof TEAM }) {
   return (
-    <InboxViewProvider value={view()}>
+    <InboxViewProvider value={view(team)}>
       <div className="ibx ibx-ov">
         <Composer defaultTo={to} quick gifAdapter={() => adapter} />
       </div>
@@ -171,6 +171,63 @@ describe("GIFs in the 1:1 chat composer", () => {
     await waitFor(() => expect(document.querySelector(".gs-thumb")).toBeNull());
     expect(gifButton()).toBeNull();
     expect(toast).toHaveBeenCalledWith("GIFs can't go to a role queue");
+  });
+
+  it("drops a GIF staged under another team, says so, and sends the next message without it", async () => {
+    const { rerender } = render(<Chat />);
+    await stage();
+    const other = { org: "acme", team: "gadgets" };
+    rerender(<Chat team={other} />);
+    await waitFor(() => expect(document.querySelector(".gs-thumb")).toBeNull());
+    expect(toast).toHaveBeenCalledWith("This GIF was picked for another team. Pick it again.");
+    expect(gifButton()).toHaveAccessibleName("Add a GIF");
+    fireEvent.change(box(), { target: { value: "no gif" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    expect(sends()[0]![1]).toEqual(expect.objectContaining({ team: other, text: "no gif" }));
+    expect((sends()[0]![1] as { media?: unknown }).media ?? null).toBeNull();
+  });
+
+  it("gives a closed chat's failed send back, GIF and text, when it opens again", async () => {
+    let fail: () => void = () => {};
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      cmd === "send_inbox_as_human"
+        ? new Promise((resolve) => (fail = () => resolve({ status: "invalid", message: "no" })))
+        : Promise.resolve(undefined),
+    );
+    const { unmount } = render(<Chat />);
+    await stage();
+    fireEvent.change(box(), { target: { value: "merging now" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    unmount();
+    await act(async () => fail());
+    render(<Chat />);
+    await waitFor(() => expect(document.querySelector(".gs-thumb")).not.toBeNull());
+    expect(box()).toHaveValue("merging now");
+    expect(document.querySelector(".gs-desc")!.textContent).toBe("Ship it");
+  });
+
+  it("clears a sent GIF whose description was edited while it was on its way", async () => {
+    let land: () => void = () => {};
+    vi.mocked(invoke).mockImplementation((cmd: string) =>
+      cmd === "send_inbox_as_human"
+        ? new Promise((resolve) => (land = () => resolve({ status: "sent", messageId: 7 })))
+        : Promise.resolve(undefined),
+    );
+    render(<Chat />);
+    await stage();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(sends()).toHaveLength(1));
+    fireEvent.click(document.querySelector(".gs-more")!);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Edit description" }));
+    const field = document.querySelector<HTMLInputElement>(".gs-in")!;
+    field.value = "Edited meanwhile";
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(document.querySelector(".gs-desc")!.textContent).toBe("Edited meanwhile");
+    await act(async () => land());
+    await waitFor(() => expect(document.querySelector(".gs-thumb")).toBeNull());
+    expect(gifButton()).toHaveAccessibleName("Add a GIF");
   });
 
   it("Escape in the picker returns to the message and stops there", async () => {
