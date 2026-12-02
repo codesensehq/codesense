@@ -2,7 +2,8 @@
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useWorktreeRosterStore } from "@/features/viewer/stores/worktree-roster-store";
-import type { ContextWorktreeInfo, PublishSet } from "@/tauri/commands";
+import type { ContextWorktreeInfo } from "@/tauri/commands";
+import type { PublishSet } from "./types";
 import { useContextSourceOptions } from "./use-context-worktrees";
 
 // The source menu's per-worktree counts, read through the real roster store with a
@@ -64,7 +65,7 @@ beforeEach(() => {
           answer: (count) =>
             act(async () => {
               read.done = true;
-              resolve({ general: { files: [], count }, buckets: [] } as unknown as PublishSet);
+              resolve({ general: { files: [], count }, buckets: [] } as PublishSet);
             }),
         };
         reads.push(read);
