@@ -257,15 +257,20 @@ describe("stalls and deadlines", () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
-  it("calls a joiner's onStart at once when it joins the running job", async () => {
+  it("calls a joiner's onStart at once when it joins the running job, before its latest partial", async () => {
     const queue = createContentScanQueue();
     const owner = nextOwner();
     const running = nativeRead();
     void queue.request(owner, "first", running.read, { onPartial: () => {} });
     await flush();
-    const onStart = vi.fn();
-    void queue.request(owner, "first", running.read, { onPartial: () => {}, onStart });
-    expect(onStart).toHaveBeenCalledTimes(1);
+    running.emit(partial(1));
+    const heard: string[] = [];
+    const onStart = vi.fn(() => heard.push("start"));
+    void queue.request(owner, "first", running.read, {
+      onPartial: () => heard.push("partial"),
+      onStart,
+    });
+    expect(heard).toEqual(["start", "partial"]);
     running.finish(tree);
     await flush();
     expect(onStart).toHaveBeenCalledTimes(1);

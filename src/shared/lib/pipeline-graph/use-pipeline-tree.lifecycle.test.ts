@@ -375,6 +375,27 @@ describe("content scan lifecycle", () => {
     expect(result.current.error).toBe(STALLED);
     expect(scan).toHaveBeenCalledTimes(1);
   });
+  it("shows the running scan's latest partial at once when a remount joins it", async () => {
+    scan.mockImplementation(streamingRead);
+    const first = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    const shown = partialTree(7);
+    await act(async () => {
+      partials[0](shown);
+      await flush();
+    });
+    first.unmount();
+    const { result } = renderHook(() => usePipelineTree("team:acme:A", ""));
+    await act(async () => {
+      vi.advanceTimersByTime(150);
+      await flush();
+    });
+    expect(scan).toHaveBeenCalledTimes(1);
+    expect(result.current.partialTree).toBe(shown);
+  });
   it("drops a late partial and a late final tree after unmount", async () => {
     scan.mockImplementation(streamingRead);
     const { result, unmount } = renderHook(() => usePipelineTree("team:acme:A", ""));

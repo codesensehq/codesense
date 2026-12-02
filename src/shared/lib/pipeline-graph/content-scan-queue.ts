@@ -190,6 +190,8 @@ export function createContentScanQueue() {
           stalled: false,
         };
         joined.waiters.add(waiter);
+        // A joiner hears its job is running before it gets the latest partial.
+        if (slot.running === joined) onStart?.();
         if (onPartial) {
           // A queued waiter's clock starts with its job (`start`).
           if (slot.running === joined) {
@@ -213,7 +215,6 @@ export function createContentScanQueue() {
           waiter.detach = () => signal.removeEventListener("abort", abort);
         }
         if (!slot.running) start(owner, slot, joined);
-        else if (slot.running === joined) onStart?.();
       });
     },
   };
