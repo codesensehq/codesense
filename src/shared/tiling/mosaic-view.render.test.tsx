@@ -32,8 +32,14 @@ vi.mock("@/components/ui/resizable", () => ({
       {children}
     </div>
   ),
-  ResizableHandle: ({ withHandle: _withHandle, className: _className, children, ...rest }: any) => (
-    <div data-testid="handle" {...rest}>
+  ResizableHandle: ({
+    withHandle: _withHandle,
+    className: _className,
+    children,
+    elementRef,
+    ...rest
+  }: any) => (
+    <div data-testid="handle" ref={elementRef} {...rest}>
       {children}
     </div>
   ),
@@ -239,7 +245,12 @@ describe("MosaicView's divider", () => {
 
   it("passes the tiles' divider to every split with the prop", () => {
     render(
-      <MosaicView node={build()} renderLeaf={(id) => id} onSizesCommit={vi.fn()} tileDivider={{}} />,
+      <MosaicView
+        node={build()}
+        renderLeaf={(id) => id}
+        onSizesCommit={vi.fn()}
+        tileDivider={{}}
+      />,
     );
     const handles = screen.getAllByTestId("handle");
     expect(handles.length).toBeGreaterThan(0);

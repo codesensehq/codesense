@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act } from "@testing-library/react";
-import { useEffect, type ReactNode } from "react";
+import { useEffect, type ReactNode, type Ref } from "react";
 import { vi } from "vitest";
 
 import type { MosaicNode } from "./mosaic-tree";
@@ -77,13 +77,15 @@ export const resizableMock = {
     children,
     withHandle: _withHandle,
     className: _className,
+    elementRef,
     ...rest
   }: {
     children?: ReactNode;
     withHandle?: boolean;
     className?: string;
+    elementRef?: Ref<HTMLDivElement>;
   }) => (
-    <div data-testid="handle" {...rest}>
+    <div data-testid="handle" ref={elementRef} {...rest}>
       {children}
     </div>
   ),

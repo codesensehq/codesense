@@ -7,6 +7,7 @@
  */
 import { useSyncExternalStore } from "react";
 
+import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileDragSource } from "@/shared/tiling/tile-drops";
 import type { DragZoneHit, ZoneRect, ZoneTile } from "@/shared/tiling/zones";
 
@@ -33,6 +34,8 @@ const listeners = new Set<() => void>();
 export function setTileDragView(next: TileDragView | null): void {
   if (next === view) return;
   view = next;
+  // A divider's hit area over the bodies takes no pointer while a drag is live.
+  document.documentElement.toggleAttribute(TILE_DRAGGING_ATTR, next !== null);
   for (const listener of listeners) listener();
 }
 

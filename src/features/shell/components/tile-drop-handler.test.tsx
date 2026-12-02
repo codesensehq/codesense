@@ -17,6 +17,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { leafWorkspaceIds, splitAt, type MosaicNode } from "@/shared/tiling/mosaic-tree";
 import { nextLayoutUndo, resetLayoutUndoForTests } from "@/shared/tiling/layout-undo";
 import { openTab, tabsOf } from "@/shared/tiling/tile-tabs";
+import { TILE_DRAGGING_ATTR } from "@/shared/tiling/tile-group";
 import type { TileTarget } from "@/features/viewer/lib/tile-terminals";
 import { __setHostDrawsWorkspaceLeavesForTest } from "@/shared/tiling/terminal-tile-window";
 import { queryShown } from "@/shared/lib/warm-scopes/hidden-team";
@@ -331,6 +332,14 @@ describe("while the drag is live", () => {
     // Nothing is written until the drop.
     expect(tabsOf(cells(), BOARD).keys).toEqual([BOARD, NOTES]);
     expect(client.saveLayout).not.toHaveBeenCalled();
+  });
+
+  it("marks the document while live, so a divider's hit area takes no pointer", async () => {
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
+    await dragTo({ cell: BOARD, key: NOTES }, NOTES_TAB, PLAN_CENTRE);
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(true);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(document.documentElement.hasAttribute(TILE_DRAGGING_ATTR)).toBe(false);
   });
 
   it("offers a tab no join with a workspace: its tabs are the workspace's own", async () => {

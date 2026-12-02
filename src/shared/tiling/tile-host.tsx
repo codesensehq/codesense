@@ -166,8 +166,6 @@ export const TILE_LOADING_WORD_MS = 400;
 const OWN_EVERY_TILE: TileOwnerGate = { owns: () => true, subscribe: () => () => {} };
 const ALWAYS_SHOWN: WindowShownSource = { get: () => true, subscribe: () => () => {} };
 const NO_PINS: ReadonlySet<string> = new Set();
-/** The tiles' divider at every split: the host mounts only with the tiles flag on. */
-const TILES_DIVIDER: TileDividerOptions = {};
 const NO_TABS: ReadonlyMap<string, CellTabs> = new Map();
 
 const sameRect = (a: TileRect | undefined, b: TileRect) =>
@@ -188,6 +186,7 @@ class TileHostStore implements TileHostHandle {
   private bodies = new Map<string, HTMLElement>();
   private ownerListeners = new Map<string, Set<() => void>>();
   private widthListeners = new Set<() => void>();
+  private measuredListeners = new Set<() => void>();
   /** The root's width at the last measure. */
   width = 0;
   /** The latest render's view of the tree, for the reads. */
@@ -278,7 +277,14 @@ class TileHostStore implements TileHostHandle {
     if (this.paneKey !== null && this.paneSlot) {
       this.setRect(this.paneKey, rectOf(this.paneSlot));
     }
+    this.measuredListeners.forEach((changed) => changed());
   }
+
+  /** Calls `changed` after each measure: the dividers' hit areas follow the tiles on it. */
+  subscribeMeasured = (changed: () => void) => {
+    this.measuredListeners.add(changed);
+    return () => void this.measuredListeners.delete(changed);
+  };
 
   private setRect(key: string, measured: TileRect) {
     const prev = this.rects.get(key);
@@ -492,6 +498,12 @@ export function TileHost({
   const drawn = arrangement.drawn;
   const [ownLayer, setOwnLayer] = useState<HTMLDivElement | null>(null);
   const layerEl = bodyLayer ?? ownLayer;
+  // The tiles' divider at every split (the host mounts only with the tiles flag on), its hit
+  // area drawn in the body layer, above the bodies that cover the seam's sides.
+  const tileDivider = useMemo<TileDividerOptions>(
+    () => ({ hitLayer: layerEl, subscribeLayout: store.subscribeMeasured }),
+    [layerEl, store],
+  );
   useLayoutEffect(() => {
     store.registerLayer(bodyLayer);
     store.registerPaneSlot(paneSlot);
@@ -539,7 +551,7 @@ export function TileHost({
             renderRail={widthFloor?.renderRail}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
-            tileDivider={TILES_DIVIDER}
+            tileDivider={tileDivider}
           />
           {bodyLayer ? createPortal(layer, bodyLayer) : layer}
         </div>

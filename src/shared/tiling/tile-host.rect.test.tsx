@@ -82,7 +82,9 @@ describe("the host's dividers", () => {
     mount(row("a", "b"));
     const handle = screen.getByTestId("handle");
     expect(handle.hasAttribute("data-tile-divider")).toBe(true);
-    expect(handle.querySelector("[data-divider-hit]")).not.toBeNull();
+    // Its hit area is drawn in the body layer, above the bodies that cover the seam's sides.
+    expect(handle.querySelector("[data-divider-hit]")).toBeNull();
+    expect(document.querySelector("[data-tile-layer] [data-divider-hit]")).not.toBeNull();
   });
 });
 

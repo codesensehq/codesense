@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { describe, it, expect, vi } from "vitest";
+import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { reconcileSizes, TileGroup } from "./tile-group";
+import { reconcileSizes, TILE_DRAGGING_ATTR, TileGroup } from "./tile-group";
 
 // SW-EW-3 Task 2: the reusable tiling primitive. We test MY composition
 // (N panels, reconciled sizes) by mocking the react-resizable-panels wrapper
@@ -47,8 +47,9 @@ vi.mock("@/components/ui/resizable", () => ({
   ),
   // Forward what a handle is given (its own attributes, handlers and children), as the real
   // separator does; `withHandle` only picks the grip.
-  ResizableHandle: ({ className, withHandle, children, ...rest }: any) => (
+  ResizableHandle: ({ className, withHandle, children, elementRef, ...rest }: any) => (
     <div
+      ref={elementRef}
       data-testid="handle"
       data-separator=""
       data-with-handle={withHandle ? "" : undefined}
@@ -394,7 +395,13 @@ describe("the tiles' divider (opt-in)", () => {
 
   it("without the prop, today's handle: no hit area, no readout, the library's hit target", () => {
     render(
-      <TileGroup tiles={ab} direction="row" sizes={[50, 50]} onSizesCommit={vi.fn()} renderTile={renderTile} />,
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+      />,
     );
     const handle = screen.getByTestId("handle");
     expect(handle.hasAttribute("data-with-handle")).toBe(true);
@@ -531,5 +538,144 @@ describe("the tiles' divider (opt-in)", () => {
       />,
     );
     expect(screen.getByTestId("handle").className).toContain("hidden");
+  });
+});
+
+describe("the tiles' divider over a body layer", () => {
+  const ab = [{ key: "a" }, { key: "b" }];
+  const renderTile = (tile: { key: string }) => <span>{tile.key}</span>;
+  let seam = { left: 500, top: 0, width: 1, height: 600 };
+  let layer: HTMLDivElement;
+
+  beforeEach(() => {
+    seam = { left: 500, top: 0, width: 1, height: 600 };
+    layer = document.body.appendChild(document.createElement("div"));
+    layer.dataset.layer = "";
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
+      this: HTMLElement,
+    ) {
+      if (this.dataset.testid === "handle")
+        return new DOMRect(seam.left, seam.top, seam.width, seam.height);
+      if (this === layer) return new DOMRect(0, 0, 1000, 600);
+      return new DOMRect(0, 0, 0, 0);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    layer.remove();
+  });
+
+  const mount = (props: Partial<Parameters<typeof TileGroup>[0]> = {}, options = {}) =>
+    render(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer, ...options }}
+        {...props}
+      />,
+    );
+  const strip = () => layer.querySelector<HTMLElement>("[data-divider-hit]");
+
+  it("draws the 9 px strip in the layer, centred on the seam, and none in the separator", () => {
+    mount();
+    expect(screen.getByTestId("handle").querySelector("[data-divider-hit]")).toBeNull();
+    expect(strip()!.style).toMatchObject({
+      left: "496px",
+      top: "0px",
+      width: "9px",
+      height: "600px",
+    });
+    expect(strip()!.className).toContain("cursor-col-resize");
+    expect(strip()!.className).toContain("pointer-events-auto");
+  });
+
+  it("goes inert while a tile or tab drag is live", () => {
+    mount();
+    expect(strip()!.className).toContain(`[[${TILE_DRAGGING_ATTR}]_&]:pointer-events-none`);
+  });
+
+  it("re-measures when the window resizes", () => {
+    mount();
+    seam = { ...seam, left: 600 };
+    act(() => void window.dispatchEvent(new Event("resize")));
+    expect(strip()!.style.left).toBe("596px");
+  });
+
+  it("re-measures each time the host measures its tiles, and stops on unmount", () => {
+    const listeners = new Set<() => void>();
+    const subscribeLayout = (changed: () => void) => {
+      listeners.add(changed);
+      return () => void listeners.delete(changed);
+    };
+    const view = mount({}, { subscribeLayout });
+    expect(listeners.size).toBe(1);
+    seam = { ...seam, left: 700 };
+    act(() => listeners.forEach((changed) => changed()));
+    expect(strip()!.style.left).toBe("696px");
+    view.unmount();
+    expect(listeners.size).toBe(0);
+  });
+
+  it("re-measures when the split's sizes change", () => {
+    const view = mount();
+    seam = { ...seam, left: 300 };
+    view.rerender(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[30, 70]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer }}
+      />,
+    );
+    expect(strip()!.style.left).toBe("296px");
+  });
+
+  it("a press on the strip holds the divider and starts the library's drag on the separator", () => {
+    mount();
+    const handle = screen.getByTestId("handle");
+    const pressed = vi.fn();
+    handle.addEventListener("pointerdown", (e) => pressed((e as PointerEvent).clientX));
+    const capture = vi.fn();
+    strip()!.setPointerCapture = capture;
+    fireEvent.pointerDown(strip()!, { clientX: 503, clientY: 200, pointerId: 7 });
+    expect(capture).toHaveBeenCalledWith(7);
+    expect(pressed).toHaveBeenCalledWith(503);
+    expect(handle.getAttribute("data-lit")).toBe("true");
+    expect(strip()!.dataset.lit).toBe("true");
+  });
+
+  it("lights on hover over the strip and evens the pair on its double-click", () => {
+    const onDoubleClick = vi.fn();
+    mount({}, { onDoubleClick });
+    fireEvent.pointerEnter(strip()!);
+    expect(screen.getByTestId("handle").getAttribute("data-lit")).toBe("true");
+    fireEvent.pointerLeave(strip()!);
+    expect(screen.getByTestId("handle").getAttribute("data-lit")).toBe("false");
+    fireEvent.doubleClick(strip()!);
+    expect(onDoubleClick).toHaveBeenCalledTimes(1);
+    expect(onDoubleClick).toHaveBeenCalledWith(0);
+  });
+
+  it("draws no strip while a tile is zoomed, and takes it away on unmount", () => {
+    const view = mount({ zoomedKey: "a" });
+    expect(strip()).toBeNull();
+    view.rerender(
+      <TileGroup
+        tiles={ab}
+        direction="row"
+        sizes={[50, 50]}
+        onSizesCommit={vi.fn()}
+        renderTile={renderTile}
+        tileDivider={{ hitLayer: layer }}
+      />,
+    );
+    expect(strip()).not.toBeNull();
+    view.unmount();
+    expect(strip()).toBeNull();
   });
 });
