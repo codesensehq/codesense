@@ -207,31 +207,58 @@ async fn terminal_status(
     // Use Json<T> extractor — axum enforces a 2MB default body limit.
     payload_result: Result<Json<HookPayload>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<StatusResponse>, StatusCode> {
-    // Header may be absent/non-UTF8 → treat as empty; the classifier maps empty → 400.
-    let tab_session_id = headers
-        .get(HEADER_TAB_SESSION_ID)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-    if !hook_token_admits(&headers, tab_session_id) {
-        return Ok(Json(StatusResponse {
-            action: TOKEN_REQUIRED,
-        }));
-    }
-
-    let Json(payload) = payload_result.map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-
+    let tab_session_id = tab_of(&headers);
     // SLW-FX-17: liveness guard. A status posted under an id that is not a live
     // session (a stale/mislocated warm-pool post, an exited tab) must NOT be emitted
     // into a dead slot the way it silently was before. The exact probe
     // `require_live_session` uses (mcp/handler.rs): only a session KNOWN gone is
     // refused — one whose terminal host cannot be asked may still be running, and
     // its status belongs on its tab.
-    let is_live = !tab_session_id.is_empty()
-        && crate::commands::dashboard_launch::session_liveness(&state.app_handle, tab_session_id)
+    let is_live = async {
+        crate::commands::dashboard_launch::session_liveness(&state.app_handle, tab_session_id)
             .await
-            .may_be_true();
+            .may_be_true()
+    };
+    let action = status_for(
+        &state.app_handle,
+        crate::mcp::agent_dot::ledger(),
+        &headers,
+        payload_result,
+        is_live,
+        |native| record_hand_started(&state.app_handle, tab_session_id, native),
+    )
+    .await?;
+    Ok(Json(StatusResponse { action }))
+}
 
-    let ledger = crate::mcp::agent_dot::ledger();
+/// The posting tab's id; absent or non-UTF-8 reads as empty, which the classifier maps to 400.
+fn tab_of(headers: &HeaderMap) -> &str {
+    headers
+        .get(HEADER_TAB_SESSION_ID)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+/// The route's work on a post, in order: the tab's hook token before anything else, then the
+/// JSON, the liveness probe `is_live` (awaited only for a named tab), the classification and,
+/// for an actionable post, its emit through `ledger` after `hand_started` runs with the CLI's
+/// own session id. Returns the response action.
+async fn status_for<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    ledger: &crate::mcp::agent_dot::DotLedger,
+    headers: &HeaderMap,
+    payload_result: Result<Json<HookPayload>, axum::extract::rejection::JsonRejection>,
+    is_live: impl std::future::Future<Output = bool>,
+    hand_started: impl FnOnce(Option<&str>),
+) -> Result<&'static str, StatusCode> {
+    let tab_session_id = tab_of(headers);
+    if !hook_token_admits(headers, tab_session_id) {
+        return Ok(TOKEN_REQUIRED);
+    }
+
+    let Json(payload) = payload_result.map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let is_live = !tab_session_id.is_empty() && is_live.await;
+
     let action = classify_terminal_status(tab_session_id, is_live, &payload);
     // The ask is built only for a hook the ledger admits, its file read off the async worker.
     let ask = match action {
@@ -240,23 +267,11 @@ async fn terminal_status(
         }
         _ => None,
     };
-    let action = post_status(
-        &state.app_handle,
-        ledger,
-        tab_session_id,
-        action,
-        &payload,
-        ask,
-        || {
-            record_hand_started(
-                &state.app_handle,
-                tab_session_id,
-                payload.session_id.as_deref(),
-            )
-        },
-    )?;
+    let action = post_status(app, ledger, tab_session_id, action, &payload, ask, || {
+        hand_started(payload.session_id.as_deref())
+    })?;
     untoken_on_cli_end(tab_session_id, &payload);
-    Ok(Json(StatusResponse { action }))
+    Ok(action)
 }
 
 /// The `SessionEnd` reasons on which the tab's CLI exits. A `clear` ends a conversation, not
@@ -1518,7 +1533,8 @@ mod tests {
         assert_eq!(lookup("latched"), AskLookup::None);
     }
 
-    /// Post `raw` for `session` as the route takes it, its hook token header first.
+    /// Post `raw` for a live `session` through the route's own steps, with `token` as its hook
+    /// token header.
     fn post_as_hook(
         app: &tauri::App<tauri::test::MockRuntime>,
         ledger: &crate::mcp::agent_dot::DotLedger,
@@ -1527,15 +1543,21 @@ mod tests {
         raw: &str,
     ) -> &'static str {
         let mut headers = HeaderMap::new();
+        headers.insert(HEADER_TAB_SESSION_ID, session.parse().unwrap());
         if let Some(token) = token {
             headers.insert(HEADER_HOOK_TOKEN, token.parse().unwrap());
         }
-        if !hook_token_admits(&headers, session) {
-            return TOKEN_REQUIRED;
-        }
-        let action = post_raw(app, ledger, session, true, raw);
-        untoken_on_cli_end(session, &serde_json::from_str(raw).unwrap());
-        action
+        let payload = Ok(Json(serde_json::from_str(raw).unwrap()));
+        let live = async { true };
+        tauri::async_runtime::block_on(status_for(
+            app.handle(),
+            ledger,
+            &headers,
+            payload,
+            live,
+            |_| {},
+        ))
+        .unwrap()
     }
 
     /// In a tab whose launch minted a hook token, a post that knows only the tab's id is

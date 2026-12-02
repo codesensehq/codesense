@@ -194,6 +194,9 @@ impl<'a> PtySessionRuntime<'a> {
         // saturating: `timeout_ms` is unvalidated FE input; a pathological value
         // must clamp to "effectively infinite", never wrap to a tiny deadline.
         let overall_deadline = self.clock.now_millis().saturating_add(timeout_ms);
+        // A refusal after the text went in leaves it typed, not submitted: say so, so the
+        // caller doesn't send it again.
+        let mut typed = false;
         self.run_submit_protocol_as(
             &shared,
             line,
@@ -203,8 +206,16 @@ impl<'a> PtySessionRuntime<'a> {
             overall_deadline,
             max_nudges,
             |data| {
-                admit(data.as_bytes())?;
-                self.registry.write(session, data.as_bytes())
+                admit(data.as_bytes()).map_err(|error| {
+                    if typed && crate::domain::is_ask_open(&error) {
+                        crate::domain::typed_before_ask_error()
+                    } else {
+                        error
+                    }
+                })?;
+                self.registry.write(session, data.as_bytes())?;
+                typed = true;
+                Ok(())
             },
         )
     }
@@ -729,10 +740,11 @@ mod tests {
     }
 
     /// An ask that opens after an agent's line was admitted stops it at the next
-    /// keystroke: the Enter, or a nudge, and every one after it.
+    /// keystroke: the Enter, or a nudge, and every one after it, reported as typed.
     #[test]
     fn an_ask_opening_mid_line_stops_the_next_enter_or_nudge() {
-        for (opens_after, written) in [(1, &["hello"][..]), (2, &["hello", "\r"][..])] {
+        for (opens_after, written) in [(0, &[][..]), (1, &["hello"][..]), (2, &["hello", "\r"][..])]
+        {
             let reg = FakeRegistry::new();
             reg.insert("s");
             let clock = MonotonicClock::new();
@@ -746,8 +758,12 @@ mod tests {
                 }
             };
             let res = rt.submit_line_as("s", "hello", 5, 10, 600, 3, false, &admit);
+            // Refused before the text, nothing is typed; after it, the text is typed and
+            // not submitted, which the caller must not send again.
+            let typed = !written.is_empty();
             assert!(
-                res.as_ref().is_err_and(|e| crate::domain::is_ask_open(e)),
+                res.as_ref().is_err_and(|e| crate::domain::is_ask_open(e)
+                    && crate::domain::is_typed_before_ask(e) == typed),
                 "{res:?}"
             );
             let sent: Vec<String> = writes

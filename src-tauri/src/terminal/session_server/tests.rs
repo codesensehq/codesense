@@ -6476,3 +6476,53 @@ fn an_older_host_has_an_agents_input_checked_before_it_is_sent() {
         "logged once for its session"
     );
 }
+
+/// When an older host's activity can't be read, whether the session asks is
+/// unknown: an agent's input is refused, not sent, and the person's still goes.
+#[test]
+fn an_older_host_whose_activity_cant_be_read_refuses_an_agents_input() {
+    let root = short_root();
+    let session = sid("unreadable");
+    let host = input_host(
+        root.path(),
+        vec![Capability::WritableAttachment, Capability::ActivityV1],
+        1,
+        |request| match request {
+            Request::ActivitySnapshot => Err("activity is unavailable".into()),
+            _ => Ok(Reply::Done),
+        },
+    );
+    let client = input_client(root.path());
+    let refused = client.write_input_typed(&session, b"1\r", InputOrigin::Agent);
+    assert!(
+        matches!(&refused, Err(InputDeliveryError::NotSent(message)) if !is_ask_open(message)),
+        "{refused:?}"
+    );
+    client
+        .write_input_typed(&session, b"me", InputOrigin::Person)
+        .unwrap();
+    let seen = host.join().unwrap();
+    client.sever();
+    assert_eq!(
+        seen,
+        vec![
+            SeenWrite::Call(Request::ActivitySnapshot),
+            SeenWrite::Raw(b"me".to_vec()),
+        ]
+    );
+}
+
+/// A host refusal after a line's text went in is typed, not unsent; one before
+/// it typed nothing.
+#[test]
+fn an_ask_refusal_after_the_text_is_reported_typed() {
+    use codesense_pty_core::domain::{ask_open_error, typed_before_ask_error};
+    assert!(matches!(
+        InputDeliveryError::from_call(CallError::Failed(typed_before_ask_error())),
+        InputDeliveryError::Typed(_)
+    ));
+    assert!(matches!(
+        InputDeliveryError::from_call(CallError::Failed(ask_open_error())),
+        InputDeliveryError::NotSent(_)
+    ));
+}

@@ -651,7 +651,7 @@ pub fn apply_generated(
     cwd: &Path,
     attribution_hook_trust: bool,
 ) -> Result<AppliedLaunch, String> {
-    let mut applied = AppliedLaunch::default();
+    let mut applied = <AppliedLaunch as Default>::default();
     let descriptor = codesense_pty_core::agent_cli::descriptor(launch.runtime);
     // Line-attribution capture for a managed worktree. It never fails the launch: a git-ai
     // that is missing or broken comes back as a status with nothing wired.

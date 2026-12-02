@@ -101,6 +101,27 @@ pub(crate) fn ask_open_refusal() -> Value {
     })
 }
 
+/// The reply of an agent's line whose text went in before its session began asking and whose
+/// Enter was then refused: typed and not submitted, so the caller must not send it again.
+pub(crate) fn typed_before_ask_reply() -> Value {
+    let mut reply = ask_open_refusal();
+    reply["status"] = json!("typed");
+    reply["message"] = json!(codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE);
+    reply
+}
+
+/// The reply of an input the host refused because its session asks, typed or not; `None` for
+/// any other failure.
+pub(crate) fn ask_open_reply(error: &str) -> Option<Value> {
+    if codesense_pty_core::domain::is_typed_before_ask(error) {
+        Some(typed_before_ask_reply())
+    } else if codesense_pty_core::domain::is_ask_open(error) {
+        Some(ask_open_refusal())
+    } else {
+        None
+    }
+}
+
 /// The adapter enters here only after resolving an opaque handle. None is local-only.
 pub(crate) async fn by_handle(
     app: tauri::AppHandle,
@@ -248,6 +269,7 @@ fn delivery(
         {
             return ask_open_refusal();
         }
+        Err(InputDeliveryError::Typed(_)) => return typed_before_ask_reply(),
         Err(InputDeliveryError::NotSent(message)) => {
             json!({"status":"notSent","submitted":false,"code":"unavailable","message":message})
         }
@@ -576,6 +598,35 @@ mod tests {
             || Ok(()),
         );
         assert_eq!(not_sent["submitted"], false);
+        let refused = delivery(
+            Err(InputDeliveryError::NotSent(
+                codesense_pty_core::domain::ask_open_error(),
+            )),
+            None,
+            true,
+            || Ok(()),
+        );
+        assert_eq!(
+            (&refused["status"], &refused["submitted"], &refused["code"]),
+            (&json!("refused"), &json!(false), &json!("askOpen"))
+        );
+        // Text typed before the ask is reported typed, never as nothing sent.
+        let typed = delivery(
+            Err(InputDeliveryError::Typed(
+                codesense_pty_core::domain::typed_before_ask_error(),
+            )),
+            None,
+            true,
+            || Ok(()),
+        );
+        assert_eq!(
+            (&typed["status"], &typed["submitted"], &typed["code"]),
+            (&json!("typed"), &json!(false), &json!("askOpen"))
+        );
+        assert_eq!(
+            typed["message"],
+            codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE
+        );
         assert_eq!(
             delivery(
                 Ok(true),
@@ -585,6 +636,17 @@ mod tests {
             )["input"],
             "agent"
         );
+    }
+
+    #[test]
+    fn a_local_input_refused_at_an_ask_gets_the_remote_reply() {
+        use codesense_pty_core::domain::{ask_open_error, typed_before_ask_error};
+        assert_eq!(ask_open_reply(&ask_open_error()), Some(ask_open_refusal()));
+        assert_eq!(
+            ask_open_reply(&typed_before_ask_error()),
+            Some(typed_before_ask_reply())
+        );
+        assert_eq!(ask_open_reply("session not found"), None);
     }
 
     #[test]

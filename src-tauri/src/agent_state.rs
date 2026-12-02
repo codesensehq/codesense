@@ -839,7 +839,7 @@ impl SessionTurnState {
         }
         if let Some(ask) = &token.allows {
             let screen = read_screen(&token.session).map_err(AnswerWriteError::Failed)?;
-            if !crate::mcp::permission_screen::screen_shows_ask(&screen, ask) {
+            if !codesense_pty_core::agent_cli::permission::screen_shows_ask(&screen, ask) {
                 return Err(AnswerWriteError::Mismatch);
             }
         }

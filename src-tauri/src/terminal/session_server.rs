@@ -53,9 +53,9 @@ use codesense_host_proto::{
     read_frame, read_host_greeting, write_frame, Capability, Frame, Hello, HostGreeting, Skew,
 };
 use codesense_pty_core::domain::{
-    is_ask_open, refuse_while_asking, ClientBootId, DebugDump, InputOrigin, PortUnavailable,
-    PtySessionId, SubmitOutcome, SubscribeResult, TerminalDomain, TerminalDomainEvent,
-    TerminalEventSink, TerminalText, ViewerId, ViewportId, WorkspaceKey,
+    is_ask_open, is_typed_before_ask, refuse_while_asking, ClientBootId, DebugDump, InputOrigin,
+    PortUnavailable, PtySessionId, SubmitOutcome, SubscribeResult, TerminalDomain,
+    TerminalDomainEvent, TerminalEventSink, TerminalText, ViewerId, ViewportId, WorkspaceKey,
 };
 use codesense_pty_core::emulator::TextMode;
 use codesense_pty_core::layout::{
@@ -616,12 +616,17 @@ impl From<CallError> for PortUnavailable {
 pub(crate) enum InputDeliveryError {
     NotSent(String),
     Unknown(String),
+    /// The line's text went in, then its session began asking and refused the Enter: typed,
+    /// not submitted.
+    Typed(String),
 }
 impl InputDeliveryError {
-    /// A failed call's certainty: an `askOpen` refusal typed nothing.
+    /// A failed call's certainty: an `askOpen` refusal typed nothing, unless it came after
+    /// the line's text.
     fn from_call(error: CallError) -> Self {
         match error {
             CallError::NotSent(message) => Self::NotSent(message),
+            CallError::Failed(message) if is_typed_before_ask(&message) => Self::Typed(message),
             CallError::Failed(message) if is_ask_open(&message) => Self::NotSent(message),
             CallError::Lost(message) | CallError::Failed(message) => Self::Unknown(message),
         }
@@ -631,9 +636,9 @@ impl InputDeliveryError {
 impl From<InputDeliveryError> for PortUnavailable {
     fn from(error: InputDeliveryError) -> Self {
         match error {
-            InputDeliveryError::NotSent(message) | InputDeliveryError::Unknown(message) => {
-                Self(message)
-            }
+            InputDeliveryError::NotSent(message)
+            | InputDeliveryError::Unknown(message)
+            | InputDeliveryError::Typed(message) => Self(message),
         }
     }
 }
@@ -3393,7 +3398,8 @@ impl SessionServerClient {
 
     /// An older sidecar does not know who sends input: check an agent's
     /// against its activity snapshot once before sending, which an ask that
-    /// opens in between can outrun. Logged once per session.
+    /// opens in between can outrun, and refuse it when the snapshot can't be
+    /// read. Logged once per session.
     fn admit_on_older_server(
         &self,
         session: &PtySessionId,
@@ -3410,13 +3416,18 @@ impl SessionServerClient {
                 "{session}: the terminal server predates input origins; an agent's input is checked here before it is sent, not as it is written"
             );
         }
+        // Unread activity can't show the session isn't asking: an agent's input isn't sent.
+        let snapshots = self.activity_snapshot().map_err(|error| {
+            InputDeliveryError::NotSent(format!(
+                "{session}: whether it waits on a permission ask can't be read ({}), so an agent's input isn't sent",
+                error.0
+            ))
+        })?;
         let mut state = None;
-        if let Ok(snapshots) = self.activity_snapshot() {
-            for snapshot in snapshots {
-                if snapshot.session == id {
-                    state = Some(snapshot.state);
-                    break;
-                }
+        for snapshot in snapshots {
+            if snapshot.session == id {
+                state = Some(snapshot.state);
+                break;
             }
         }
         refuse_while_asking(state, origin, bytes).map_err(InputDeliveryError::NotSent)

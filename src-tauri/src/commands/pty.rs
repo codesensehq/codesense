@@ -96,10 +96,12 @@ pub(crate) async fn write_session_input(
     remote: bool,
     human: HumanInput,
 ) -> Result<(), String> {
-    let typed = person_input(&app, reference.session(), remote, human, &data);
     let session = reference.session().to_string();
     let handle = app.clone();
-    await_blocking("write_pty", move || {
+    // On the blocking pool: a person's keystroke waits there, not on a runtime worker, for an
+    // answer already being written into the session.
+    let typed = await_blocking("write_pty", move || {
+        let typed = person_input(&app, reference.session(), remote, human, &data);
         crate::commands::pty_backend::with_session_reference(
             &app,
             &reference,
@@ -108,7 +110,8 @@ pub(crate) async fn write_session_input(
                 host.write(session, data.as_bytes(), InputOrigin::Person)
                     .map_err(String::from)
             },
-        )
+        )?;
+        Ok(typed)
     })
     .await?;
     if typed {
@@ -2105,7 +2108,7 @@ pub(crate) async fn attach_warm_from_args(
             spawn_pty_inner(
                 app,
                 session_id,
-                String::new(),
+                std::string::String::new(),
                 // SW-WA-F10: cold-fallback shell has no argv-direct spawn
                 // and no native-launch binding.
                 None,

@@ -39,9 +39,26 @@ pub fn ask_open_error() -> String {
     format!("{ASK_OPEN}: {ASK_OPEN_MESSAGE}")
 }
 
-/// Whether `error` is an `askOpen` refusal.
+/// Whether `error` is an `askOpen` refusal, [`typed_before_ask_error`]'s included.
 pub fn is_ask_open(error: &str) -> bool {
     error.starts_with(ASK_OPEN)
+}
+
+/// What a caller is told when a line's text was written before the session began asking and
+/// its Enter was then refused.
+pub const TYPED_BEFORE_ASK_MESSAGE: &str = "it began waiting on a permission ask after the text was typed, so the text sits in its input unsubmitted; don't send it again";
+
+/// The error of a line refused after its text was written: an `askOpen` refusal that, unlike
+/// [`ask_open_error`]'s, typed something. Matched by [`is_typed_before_ask`].
+pub fn typed_before_ask_error() -> String {
+    format!("{ASK_OPEN} typed: {TYPED_BEFORE_ASK_MESSAGE}")
+}
+
+/// Whether `error` is [`typed_before_ask_error`]'s: typed, not submitted.
+pub fn is_typed_before_ask(error: &str) -> bool {
+    error
+        .strip_prefix(ASK_OPEN)
+        .is_some_and(|rest| rest.starts_with(" typed:"))
 }
 
 /// Refuse `bytes` from `origin` into a session whose activity is `state`: an
@@ -132,6 +149,10 @@ mod tests {
         assert!(is_ask_open(&error));
         assert!(error.ends_with(ASK_OPEN_MESSAGE));
         assert!(ASK_OPEN_MESSAGE.contains("on its card"));
+        assert!(!is_typed_before_ask(&error));
+        let typed = typed_before_ask_error();
+        assert!(is_ask_open(&typed) && is_typed_before_ask(&typed));
+        assert!(typed.ends_with(TYPED_BEFORE_ASK_MESSAGE));
         assert_eq!(
             serde_json::to_value(InputOrigin::PermissionAnswer).unwrap(),
             "permissionAnswer"

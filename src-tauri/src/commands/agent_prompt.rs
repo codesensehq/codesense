@@ -34,7 +34,8 @@ pub(crate) struct AgentPromptResult {
     /// The machine's label when the agent runs on one; `null` on this Mac.
     pub machine: Option<String>,
     /// The remote input path's reason code (`staleOrigin`, `notReady`,
-    /// `deliveryUnknown`, `ended`, `attachedElsewhere`, …); `null` on this Mac.
+    /// `deliveryUnknown`, `ended`, `attachedElsewhere`, …); on this Mac, `askOpen`
+    /// when the agent's session is asking, else `null`.
     pub code: Option<String>,
     /// Why it was not sent, in words that name the machine.
     pub message: Option<String>,
@@ -232,16 +233,19 @@ pub(crate) async fn send_prompt_to_agent(
         }
         PromptRoute::Local { session_id } => {
             if !submit {
-                crate::commands::pty::write_automatic_input(
+                let typed = crate::commands::pty::write_automatic_input(
                     app,
                     RuntimeSessionReference::Legacy(session_id),
                     crate::commands::pty::bracketed_paste(&text).into_bytes(),
                     InputOrigin::Agent,
                 )
-                .await?;
-                return Ok(local_result(false));
+                .await;
+                return match typed {
+                    Ok(()) => Ok(local_result(false)),
+                    Err(error) => local_refusal(error),
+                };
             }
-            let outcome = crate::commands::pty::admitted_commands::submit_pty_line(
+            let submitted = crate::commands::pty::admitted_commands::submit_pty_line(
                 app.clone(),
                 RuntimeSessionReference::Legacy(session_id.clone()),
                 text.clone(),
@@ -251,7 +255,11 @@ pub(crate) async fn send_prompt_to_agent(
                 SUBMIT_MAX_NUDGES,
                 Some(crate::commands::pty::LineOrigin::Agent),
             )
-            .await?;
+            .await;
+            let outcome = match submitted {
+                Ok(outcome) => outcome,
+                Err(error) => return local_refusal(error),
+            };
             if outcome.submitted {
                 // A hand-started agent has no registered handle: its session names it.
                 let target = if handle.trim().is_empty() {
@@ -264,6 +272,35 @@ pub(crate) async fn send_prompt_to_agent(
             Ok(local_result(outcome.submitted))
         }
     }
+}
+
+/// A local send the host refused because the agent's session asks, as the remote path reports
+/// it: `refused` with code `askOpen`, or `typed` when its text went in before the ask, so it is
+/// never sent again. Any other failure stays an error.
+pub(crate) fn local_refusal(error: String) -> Result<AgentPromptResult, String> {
+    use codesense_pty_core::domain::{is_ask_open, is_typed_before_ask, ASK_OPEN};
+    let typed = is_typed_before_ask(&error);
+    if !typed && !is_ask_open(&error) {
+        return Err(error);
+    }
+    let (status, message) = if typed {
+        (
+            "typed",
+            codesense_pty_core::domain::TYPED_BEFORE_ASK_MESSAGE,
+        )
+    } else {
+        (
+            "refused",
+            "it is waiting on a permission ask; answer it on its card first",
+        )
+    };
+    Ok(AgentPromptResult {
+        status: status.into(),
+        submitted: Some(false),
+        machine: None,
+        code: Some(ASK_OPEN.into()),
+        message: Some(message.into()),
+    })
 }
 
 /// Record a confirmed submit in the target's inbox conversation, from the person
@@ -315,6 +352,26 @@ mod tests {
                 handle: "remote-tab-7".into(),
                 machine_id: "m-2".into()
             })
+        );
+    }
+
+    #[test]
+    fn a_local_send_refused_at_an_ask_reads_as_the_remote_one() {
+        use codesense_pty_core::domain::{ask_open_error, typed_before_ask_error};
+        let refused = serde_json::to_value(local_refusal(ask_open_error()).unwrap()).unwrap();
+        assert_eq!(
+            (&refused["status"], &refused["submitted"], &refused["code"]),
+            (&json!("refused"), &json!(false), &json!("askOpen"))
+        );
+        assert!(refused["machine"].is_null());
+        let typed = serde_json::to_value(local_refusal(typed_before_ask_error()).unwrap()).unwrap();
+        assert_eq!(
+            (&typed["status"], &typed["submitted"], &typed["code"]),
+            (&json!("typed"), &json!(false), &json!("askOpen"))
+        );
+        assert_eq!(
+            local_refusal("session not found".into()),
+            Err("session not found".into())
         );
     }
 

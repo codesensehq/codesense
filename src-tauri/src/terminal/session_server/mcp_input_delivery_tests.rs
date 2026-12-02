@@ -306,7 +306,9 @@ fn remote_native_submit_uses_agent_protocol_and_preserves_unconfirmed_delivery()
     use crate::commands::pty::InputRoute;
     let root = short_root();
     let listener = UnixListener::bind(socket_path(root.path())).unwrap();
-    let hello = mock_hello(instance_id(root.path()));
+    let mut hello = mock_hello(instance_id(root.path()));
+    // It predates input origins, so the client reads its activity before an agent's line.
+    hello.capabilities.push(Capability::ActivityV1);
     let host = std::thread::spawn(move || {
         let (stream, _) = listener.accept().unwrap();
         stream
@@ -317,6 +319,11 @@ fn remote_native_submit_uses_agent_protocol_and_preserves_unconfirmed_delivery()
         while let Some((rid, request)) = next_call(&stream) {
             if matches!(request, Request::Listen) {
                 answer(&stream, rid, Ok(Reply::Done));
+                continue;
+            }
+            if matches!(request, Request::ActivitySnapshot) {
+                let snapshots = Vec::new();
+                answer(&stream, rid, Ok(Reply::ActivitySnapshot { snapshots }));
                 continue;
             }
             if submitted == 0 {
@@ -471,6 +478,8 @@ fn remote_run_against_mock_host(
     hello
         .capabilities
         .extend([Capability::WritableAttachment, Capability::AgentProcessV1]);
+    // It predates input origins, so the client reads its activity before an agent's line.
+    hello.capabilities.push(Capability::ActivityV1);
     let request_id = uuid::Uuid::new_v4();
     let workspace = crate::commands::pty_layout::workspace_key("org:team", "work");
     let session = sid("remote-input-tab");
@@ -524,6 +533,9 @@ fn remote_run_against_mock_host(
                             .collect(),
                     }
                 }
+                Request::ActivitySnapshot => Reply::ActivitySnapshot {
+                    snapshots: Vec::new(),
+                },
                 Request::SubmitLine { .. } => {
                     seen.agent_submit = true;
                     Reply::Flag { value: true }

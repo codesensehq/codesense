@@ -1905,7 +1905,7 @@ impl<R: tauri::Runtime> AppTerminalSink<R> {
             app,
             host,
             namespace: OnceLock::new(),
-            delivery: Arc::new(LocalEffectDelivery::default()),
+            delivery: Arc::new(<LocalEffectDelivery as Default>::default()),
             ingress: Arc::new(Mutex::new(())),
             #[cfg(test)]
             expire_checks: Mutex::new(Vec::new()),
@@ -2770,7 +2770,7 @@ impl WarmPoolHost for AppWarmPoolHost {
             let res = spawn_pty_inner(
                 &app,
                 id.clone(),
-                String::new(),
+                std::string::String::new(),
                 // SW-WA-F10: a warm-pool shell runs the user's login shell;
                 // no argv-direct spawn, no native-launch binding.
                 None,

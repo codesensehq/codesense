@@ -10,7 +10,8 @@ pub(crate) mod runtime;
 pub mod types;
 
 pub use input_origin::{
-    ask_open_error, is_ask_open, refuse_while_asking, InputOrigin, ASK_OPEN, ASK_OPEN_MESSAGE,
+    ask_open_error, is_ask_open, is_typed_before_ask, refuse_while_asking, typed_before_ask_error,
+    InputOrigin, ASK_OPEN, ASK_OPEN_MESSAGE, TYPED_BEFORE_ASK_MESSAGE,
 };
 pub(crate) use registry::{AttachOutcome, SessionView, TerminalRegistry};
 pub use runtime::{is_blank_agent_input, SubscribeResult};

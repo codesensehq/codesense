@@ -10808,7 +10808,7 @@ async fn routine_reader(app: &AppHandle) -> Result<RoutineCaller, ErrorData> {
     Ok(RoutineCaller {
         home,
         principal: Principal::from(user_id),
-        session: routine_tools::CallerSession::default(),
+        session: <routine_tools::CallerSession as Default>::default(),
     })
 }
 
@@ -12225,7 +12225,7 @@ impl crate::weft::ApprovalNotifier for AskUserApprovalNotifier<'_> {
             Ok(registered) => registered,
             Err(error) => {
                 log::warn!(target: "mcp", "approval ask ownership refused: {error}");
-                return String::new();
+                return std::string::String::new();
             }
         };
         // Best-effort emit — the row is already durable; a failed emit must not undo
@@ -12605,11 +12605,11 @@ fn invalid_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(format!("{label}: {e}"), None)
 }
 
-/// A local input that wasn't written: its session asking is the one refused
-/// reply remote input gets too; anything else is an invalid request.
+/// A local input refused because its session asks gets the reply remote input gets too,
+/// typed or not; anything else is an invalid request.
 fn local_input_refused(label: &str, error: String) -> Result<CallToolResult, ErrorData> {
-    if codesense_pty_core::domain::is_ask_open(&error) {
-        return ok_json(super::remote_terminal::ask_open_refusal());
+    if let Some(reply) = super::remote_terminal::ask_open_reply(&error) {
+        return ok_json(reply);
     }
     Err(invalid_err(label, error))
 }

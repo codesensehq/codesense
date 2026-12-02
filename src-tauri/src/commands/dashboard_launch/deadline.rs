@@ -231,7 +231,7 @@ impl DeadlinePort for AppDeadlinePort {
             entry.launched_by.as_deref(),
             entry.team.as_ref(),
             text,
-            NoteExtras::default(),
+            <NoteExtras as Default>::default(),
         )
     }
 
