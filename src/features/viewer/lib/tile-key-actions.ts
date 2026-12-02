@@ -138,15 +138,20 @@ export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
 
 /** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
  *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
- *  the last tile closed into either. */
-function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileScope | null {
+ *  the last tile closed into either, and `empty` lifts it for no tree at all, where an open
+ *  seeds the first tile. */
+function scopeOf(
+  teamKey = getActiveTeamKey(),
+  { anyTree = false, empty = false } = {},
+): TileScope | null {
   if (!tileKeysOn() || !teamKey) return null;
   const s = useViewerStore.getState();
   const tree = selectForegroundTileRoot(s, teamKey);
-  if (!tree && !anyTree) return null;
+  const seed = empty && !tree;
+  if (!tree && !anyTree && !seed) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = workspaceLeavesOf(teamKey);
-  if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
+  if (!anyTree && !seed && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
   // becomes the one source of truth once it is.
@@ -307,17 +312,22 @@ export function tileNameOf(teamKey: string, key: string): string {
  *
  * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
  * focused tile's preview when it has one (`tile-preview.ts`); any other open of a preview pins it.
+ * An `empty` open also opens into a team with no tile tree, as its first tile.
  */
 export function openKeyInTiles(
   teamKey: string,
   key: string,
-  options?: { preview?: boolean },
+  options?: { preview?: boolean; empty?: boolean },
 ): boolean {
   return placeKeyInTiles(teamKey, key, options) !== "off";
 }
 
 /** `openKeyInTiles`, saying what it did (`tryOpenKeyInTiles`). */
-function placeKeyInTiles(teamKey: string, key: string, options?: { preview?: boolean }): TileOpen {
+function placeKeyInTiles(
+  teamKey: string,
+  key: string,
+  options?: { preview?: boolean; empty?: boolean },
+): TileOpen {
   const opened = tryOpenKeyInTiles(teamKey, key, options);
   if (opened === "full") {
     const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
@@ -331,13 +341,14 @@ function placeKeyInTiles(teamKey: string, key: string, options?: { preview?: boo
 export type TileOpen = "opened" | "held" | "full" | "off";
 
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
- *  to open the key. A key not yet open starts clean (`forgetFileTileState`). */
+ *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
+ *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile. */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
-  { preview = false }: { preview?: boolean } = {},
+  { preview = false, empty = false }: { preview?: boolean; empty?: boolean } = {},
 ): TileOpen {
-  const scope = scopeOf(teamKey);
+  const scope = scopeOf(teamKey, { empty });
   if (!scope) return "off";
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
