@@ -3,7 +3,8 @@
  * Bringing a window forward repaints nothing. A window `focus` event, and a `window_focus` call
  * from a Go to Window row in `main`'s palette, each leave the satellite item host's render
  * count, the stores and the `window_list` reads where they were; the only write a row makes is
- * the palette closing itself.
+ * the palette closing itself. A key a satellite forwards shows `main` and repaints nothing in the
+ * satellite; in `main` it repaints only what its action touches.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, Profiler, type ReactNode } from "react";
@@ -15,9 +16,12 @@ import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useViewerStore } from "@/shared/stores/viewer-store";
 import type { Org } from "@/shared/types/domain";
-import { windowFocus, windowList, type WindowRow } from "@/tauri/commands";
+import { windowFocus, windowList, windowShowMain, type WindowRow } from "@/tauri/commands";
+import { emitTo } from "@tauri-apps/api/event";
+import { dispatchMenuAction } from "@/app/menu-action-dispatch";
 
 import type { ItemKey } from "./item-key";
+import { dispatchSatelliteMenuAction } from "./menu-listener";
 import {
   registerSatelliteItemRenderer,
   resetSatelliteItemRenderersForTests,
@@ -32,18 +36,21 @@ vi.mock("@/tauri/commands", async () => {
     listAttachmentsByRemote: vi.fn(async () => new Map()),
     windowList: vi.fn(),
     windowFocus: vi.fn(async () => {}),
+    windowShowMain: vi.fn(async () => {}),
   };
 });
 vi.mock("@tauri-apps/api/event", async () => {
   const actual =
     await vi.importActual<typeof import("@tauri-apps/api/event")>("@tauri-apps/api/event");
-  return { ...actual, listen: vi.fn(async () => () => {}) };
+  return { ...actual, listen: vi.fn(async () => () => {}), emitTo: vi.fn(async () => {}) };
 });
 
 import { CommandPaletteMount } from "@/features/home-base/command-palette/command-palette-mount";
 
 const mockWindowList = vi.mocked(windowList);
 const mockWindowFocus = vi.mocked(windowFocus);
+const mockWindowShowMain = vi.mocked(windowShowMain);
+const mockEmitTo = vi.mocked(emitTo);
 
 const ITEM: ItemKey = { kind: "probe", team: "acme:docs", id: "notes/plan.md" };
 
@@ -104,6 +111,8 @@ beforeEach(() => {
   registerSatelliteItemRenderer("probe", (item) => createElement("p", null, `body of ${item.id}`));
   mockWindowList.mockReset().mockResolvedValue(ROWS);
   mockWindowFocus.mockClear();
+  mockWindowShowMain.mockClear();
+  mockEmitTo.mockClear();
   useShortcutsStore.setState({ shortcuts: {} });
   useOrgStore.setState({ orgs: [ORG], activeOrgSlug: "acme", activeTeamName: null });
   useUiStore.setState({ commandPaletteOpen: false });
@@ -167,5 +176,40 @@ describe("bringing a window forward repaints nothing", () => {
     await waitFor(() => expect(mockWindowList).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.queryByText(/Go to Window/)).toBeNull());
     expect(screen.queryByText("Next Window")).toBeNull();
+  });
+
+  it("a forwarded key shows main, repaints nothing in the satellite, and in main only its action's", async () => {
+    // The satellite: ⌘⇧P needs main's palette, so it shows main and forwards.
+    const satellite = probe(createElement(SatelliteItemHost, { layoutRef: null, item: ITEM }));
+    const { unmount } = render(satellite.tree);
+    const satelliteBefore = satellite.renders.count;
+    let recorded = recordWrites();
+    await act(() => dispatchSatelliteMenuAction("nav.open-command-palette", "key"));
+    recorded.stop();
+
+    expect(mockWindowShowMain).toHaveBeenCalledTimes(1);
+    expect(mockEmitTo).toHaveBeenCalledExactlyOnceWith(
+      "main",
+      "menu:action",
+      "nav.open-command-palette",
+    );
+    expect(satellite.renders.count).toBe(satelliteBefore);
+    expect(recorded.writes).toEqual([]);
+    expect(mockWindowList).not.toHaveBeenCalled();
+    unmount();
+
+    // Main: the forwarded id opens the palette, and a host it also draws stays put.
+    const host = probe(createElement(SatelliteItemHost, { layoutRef: null, item: ITEM }));
+    const palette = probe(createElement(CommandPaletteMount));
+    render(createElement("div", null, host.tree, palette.tree));
+    const hostBefore = host.renders.count;
+    const paletteBefore = palette.renders.count;
+    recorded = recordWrites();
+    act(() => dispatchMenuAction(mockEmitTo.mock.calls[0]![2] as string));
+    recorded.stop();
+
+    expect(host.renders.count).toBe(hostBefore);
+    expect(palette.renders.count).toBeGreaterThan(paletteBefore);
+    expect(recorded.writes).toEqual(["ui:commandPaletteOpen"]);
   });
 });
