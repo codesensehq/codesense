@@ -313,8 +313,7 @@
     "gesture": "Save the tiles as a named group",
     "verb": "group_create",
     "owner": "group-verbs",
-    "pending": true,
-    "gestureWork": "named-groups"
+    "pending": true
   },
   {
     "id": "group.switch",

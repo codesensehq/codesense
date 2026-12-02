@@ -20,7 +20,7 @@ const MIN_ROWS: Record<string, number> = {
   "docs-tile": 2,
   "story-workspace": 5,
   "cli-group": 8,
-  "named-groups": 5,
+  "named-groups": 4,
   "other-window": 3,
   "pin-dashboard": 1,
   "agent-arrange": 4,
@@ -62,6 +62,7 @@ const SHIPPED: Record<string, { verb: string; owner: string }> = {
   "notFound.openMatch": { verb: "tile_move", owner: "tile-verbs" },
   "notFound.remove": { verb: "tile_close", owner: "tile-verbs" },
   "docTile.openSide": { verb: "tile_open", owner: "read-and-open" },
+  "group.saveAs": { verb: "group_create", owner: "group-verbs" },
 };
 
 const ROW_KEYS = new Set(["id", "gesture", "verb", "owner", "pending", "gestureWork", "exempt"]);

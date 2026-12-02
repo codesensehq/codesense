@@ -86,7 +86,16 @@ describe("SHORTCUT_ACTIONS", () => {
     // Next Window: + 1 (window.next — the window after this one, through main, unbound).
     // Window items: + 3 (window.move-item-to-new-window / window.move-item-to-main /
     // window.close-item — the focused item, unbound).
-    expect(SHORTCUT_ACTIONS).toHaveLength(92);
+    // Named groups: + 9 (viewer.switch-group-1..9 — ⌃⌘1…9, tiles on, main window only).
+    expect(SHORTCUT_ACTIONS).toHaveLength(101);
+  });
+
+  it("keeps ⌘0 as Jump to Root Workspace beside the group keys", () => {
+    const action = SHORTCUT_ACTIONS.find((a) => a.id === "viewer.jump-root-workspace");
+    expect(action?.label).toBe("Jump to Root Workspace");
+    expect(action?.defaultKeystroke).toBe("CmdOrCtrl+0");
+    expect(action?.available).toBeUndefined();
+    expect(SHORTCUT_ACTIONS.some((a) => a.defaultKeystroke === "Ctrl+CmdOrCtrl+0")).toBe(false);
   });
 
   it("includes viewer.focus-tile-question — Jump to What Needs You (Cmd+Shift+J, team-scoped, conflict-free)", () => {

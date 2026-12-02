@@ -46,6 +46,7 @@ import { agentKeyOfHandle } from "../lib/session-of-agent-key";
 import { ENDED, storyLead } from "../lib/story-workspace";
 import { useAgentInboxRailStore } from "../stores/agent-inbox-rail-store";
 import { openKeyInTiles } from "../lib/tile-key-actions";
+import { AbsentAgentsItem } from "./workspace-header-slot";
 import {
   leadChain,
   mergedLine,
@@ -266,6 +267,7 @@ function HeaderMenu({
           Team: {teamName ?? "none"}
         </DropdownMenuLabel>
         {open && <StoryThreadsItem teamKey={teamKey} storyId={storyId} workspaceId={workspaceId} />}
+        {open && <AbsentAgentsItem teamKey={teamKey} storyId={storyId} />}
       </DropdownMenuContent>
     </DropdownMenu>
   );
