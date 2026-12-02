@@ -602,6 +602,11 @@
 .ibx-ov[data-pins="rail"] > :not(.ibx-ov-head, .ibx-ov-pins) {
   grid-column: 1;
 }
+/* Beside the rail, a sheet in the chat's place takes the room the thread had and the composer
+   keeps its own height under it. */
+.ibx-ov[data-pins="rail"]:has(> .ibx-ov-sheet[data-in-place="true"]) {
+  grid-template-rows: auto minmax(0, 1fr) auto;
+}
 .ibx-pk {
   display: grid;
   grid-template-columns: 8px minmax(0, 1fr) auto;

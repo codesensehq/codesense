@@ -302,6 +302,9 @@ describe("ChatOverlay contrast and focus (inbox.css)", () => {
   it("gives any sheet in the chat's place the thread's room: the chat under it keeps only the composer's height", () => {
     expect(ruleOf('.ibx-ov-sheet[data-in-place="true"]')).toContain("flex: 1");
     expect(ruleOf('.ibx-ov-sheet[data-in-place="true"] ~ .ibx-ov-chat')).toContain("flex: none");
+    expect(
+      ruleOf('.ibx-ov[data-pins="rail"]:has(> .ibx-ov-sheet[data-in-place="true"])'),
+    ).toContain("grid-template-rows: auto minmax(0, 1fr) auto");
   });
 
   it("draws the composer's hint, placeholder and key words in the muted ink that reads at 4.5:1", () => {
