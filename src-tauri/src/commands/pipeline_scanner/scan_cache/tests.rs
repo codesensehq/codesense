@@ -3,11 +3,14 @@
 //! changed, the output matches an uncached scan, and a scan cut short keeps
 //! its work.
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
+use super::super::partial::Sink;
 use super::super::{
     default_summary_headings, scan_and_heal_index, scan_for_bench, BenchScanCache,
     DerivedPipelineTree, MetadataValidityConfig, ScanBudget,
@@ -22,6 +25,30 @@ use crate::install::frontmatter_cache::{FrontmatterCache, SharedFrontmatterCache
 
 mod persisted;
 mod stream;
+
+/// The partial trees a streaming scan sent, as JSON.
+type Sent = Rc<RefCell<Vec<String>>>;
+
+/// A sink that keeps every partial in `sent`.
+fn sink_into(sent: &Sent) -> Sink {
+    let into = Rc::clone(sent);
+    Box::new(move |json: String| {
+        into.borrow_mut().push(json);
+        Ok(())
+    })
+}
+
+/// `tree` and every dir under it, breadth first.
+fn nodes(tree: &DerivedPipelineTree) -> Vec<&DerivedPipelineTree> {
+    let mut all = vec![tree];
+    let mut at = 0;
+    while at < all.len() {
+        let next = all[at];
+        all.extend(&next.sub_epics);
+        at += 1;
+    }
+    all
+}
 
 fn write(path: &Path, body: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -517,14 +544,14 @@ fn a_file_that_changes_during_its_read_is_used_but_not_stored() {
 /// callers: one tree, the same counters, and cuts and failures in the
 /// listing's (breadth-first) order.
 mod split {
-    use std::cell::RefCell;
     use std::fs;
     use std::path::{Path, PathBuf};
-    use std::rc::Rc;
     use std::sync::Arc;
     use std::time::{Duration, Instant};
 
-    use super::{fresh_cache, is_cached, json, mixed, seams, stamp, write, STORY};
+    use super::{
+        fresh_cache, is_cached, json, mixed, nodes, seams, sink_into, stamp, write, Sent, STORY,
+    };
     use crate::commands::pipeline_scanner::scan_cache::{ScanSession, SharedScanParseCache};
     use crate::commands::pipeline_scanner::{
         default_summary_headings, scan_dir, scan_outcome, walk, DerivedPipelineTree,
@@ -570,18 +597,10 @@ mod split {
         run_with(root, scan, cache, budget)
     }
 
-    /// The partial trees a streaming scan sent.
-    type Sent = Rc<RefCell<Vec<String>>>;
-
     /// A streaming budget whose partials land in the returned list.
     fn stream() -> (ScanBudget, Sent) {
         let sent = Sent::default();
-        let into = Rc::clone(&sent);
-        let sink = Box::new(move |json: String| {
-            into.borrow_mut().push(json);
-            Ok(())
-        });
-        let budget = ScanBudget::for_command(Some(sink), Instant::now());
+        let budget = ScanBudget::for_command(Some(sink_into(&sent)), Instant::now());
         (budget, sent)
     }
 
@@ -741,10 +760,19 @@ mod split {
         let (timed, streamed) = (fresh_cache(), fresh_cache());
         let caches = Some((&timed, &streamed));
         let cold = deadline_and_stream(root, &indexed, caches).unwrap();
+        // An unbounded scan with a cold cache: the same tree, counters and
+        // live set as a deadline one.
+        let (unbounded, unbounded_counts) =
+            scan_with(root, &scan_as(Some(fc), caller, false), Some(&fresh_cache()));
+        let (_, deadline_counts) = scan_with(root, &indexed, Some(&fresh_cache()));
+        assert_same("unbounded cold", &json(&cold), &json(&unbounded.unwrap()));
+        assert!(deadline_counts.live.is_some(), "a whole-root scan keeps a live set");
+        assert_eq!(unbounded_counts, deadline_counts, "the same counters and live set");
         let (warm, warm_counts) = scan_with(root, &indexed, Some(&timed));
         assert_same("warm", &json(&cold), &json(&warm.unwrap()));
         assert_eq!(warm_counts.inline, 0, "a warm scan reads nothing");
-        let (_, streamed_warm, _) = scan_streaming(root, &indexed, Some(&streamed));
+        let (streamed_tree, streamed_warm, _) = scan_streaming(root, &indexed, Some(&streamed));
+        assert_same("warm stream", &json(&cold), &json(&streamed_tree.unwrap()));
         assert_eq!(streamed_warm, warm_counts, "a warm stream reads nothing");
         edit();
         let edited = deadline_and_stream(root, &indexed, caches).unwrap();
@@ -1133,22 +1161,59 @@ mod split {
         }
     }
 
-    fn nodes(tree: &DerivedPipelineTree) -> Vec<&DerivedPipelineTree> {
-        let mut all = vec![tree];
-        let mut at = 0;
-        while at < all.len() {
-            let next = all[at];
-            all.extend(&next.sub_epics);
-            at += 1;
-        }
-        all
-    }
-
     fn node<'t>(tree: &'t DerivedPipelineTree, rel: &str) -> &'t DerivedPipelineTree {
         nodes(tree)
             .into_iter()
             .find(|node| node.dir_path == rel)
             .unwrap_or_else(|| panic!("no node {rel}"))
+    }
+
+    /// A hand partial with `epics/*` listed and nothing in them read:
+    /// `valid` waits for its stories before it checks their order, `invalid`
+    /// shows its parse error at once, and `configured`'s Epic.md is shown
+    /// once, as its pending main doc.
+    #[test]
+    fn a_partial_waits_to_check_an_order_and_shows_a_pending_main_once() {
+        let hand = hand();
+        let scan = scan_as(None, &CallerScope::Human, true);
+        let (result, _, sent) = scan_streaming(&hand.content, &scan, None);
+        result.unwrap();
+        let partials: Vec<DerivedPipelineTree> = sent
+            .iter()
+            .map(|json| serde_json::from_str(json).unwrap())
+            .collect();
+        let listed = |tree: &DerivedPipelineTree, rel: &str| {
+            nodes(tree)
+                .into_iter()
+                .any(|node| node.dir_path == rel && !node.pending)
+        };
+        let partial = partials
+            .iter()
+            .find(|tree| {
+                ["epics/valid", "epics/invalid", "epics/configured"]
+                    .iter()
+                    .all(|rel| listed(tree, rel))
+                    && node(tree, "epics/valid").docs.iter().all(|doc| doc.pending)
+                    && node(tree, "epics/configured")
+                        .main_doc
+                        .as_ref()
+                        .is_some_and(|main| main.pending)
+            })
+            .expect("a partial with epics/* listed and unread");
+
+        let valid = node(partial, "epics/valid");
+        assert!(!valid.docs.is_empty(), "its stories show, pending");
+        assert_eq!((&valid.order, &valid.order_error), (&None, &None));
+        let invalid = node(partial, "epics/invalid");
+        let error = invalid.order_error.as_deref().unwrap_or_default();
+        assert!(error.starts_with("Invalid JSON"), "{error:?}");
+        let configured = node(partial, "epics/configured");
+        let main = configured.main_doc.as_ref().unwrap();
+        assert!(main.file_path.ends_with(MAIN_DOC), "{}", main.file_path);
+        assert!(
+            configured.docs.iter().all(|doc| doc.file_name != MAIN_DOC),
+            "the main doc is not a row too"
+        );
     }
 
     /// The fixtures reach every branch the comparisons rely on, so an empty
@@ -1297,6 +1362,51 @@ mod split {
     /// The walk keeps an unsearchable dir's failure for `resolve` to raise
     /// in the listing's order: a content failure before it wins, and it wins
     /// over a content failure after it. An unbounded scan skips it.
+    /// A streaming scan's read failure still wins over a stop, and a dir
+    /// listed past the stop that `resolve` never reached still fails it.
+    #[cfg(unix)]
+    #[test]
+    fn stream_twin_stop_and_failure() {
+        let streamed = |root: &Path| {
+            let scan = scan_as(None, &CallerScope::Human, true);
+            seams::set_read_budget(Some(1));
+            let (result, _) = run_with(root, &scan, None, stream().0);
+            seams::set_read_budget(None);
+            result.unwrap_err()
+        };
+
+        // A content failure in `a`, then a stop in `b`.
+        {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = tmp.path().join("content");
+            write(&root.join("a/locked.md"), &story("L-1"));
+            for n in 1..=3 {
+                write(&root.join(format!("b/{n}.md")), &story(&format!("B-{n}")));
+            }
+            let Some(_locked) = lock(&root.join("a/locked.md")) else {
+                return;
+            };
+            let error = streamed(&root);
+            assert!(error.contains("Failed to read content file"), "{error}");
+            assert!(error.contains("a/locked.md"), "{error}");
+        }
+
+        // A stop in `a`, before `resolve` reaches the unsearchable `z`.
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("content");
+        for n in 1..=2 {
+            write(&root.join(format!("a/{n}.md")), &story(&format!("A-{n}")));
+        }
+        write(&root.join("z/hidden.md"), &story("Z-1"));
+        let Some(_z) = unsearchable(&root.join("z"), "hidden.md") else {
+            return;
+        };
+        assert_eq!(walk_failures(&root), ["z"]);
+        let error = streamed(&root);
+        let named = format!("Failed to read directory: {}", root.join("z").display());
+        assert!(error.starts_with(&named), "{error}");
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_walk_failure_is_raised_in_visit_order() {
@@ -1416,6 +1526,21 @@ mod split {
             shallowest.sort();
             assert_eq!(kept(&cache, &m.own), shallowest, "k = {k}");
         }
+
+        // A dir's main doc is read before its stories, though it sorts last.
+        let tmp = tempfile::tempdir().unwrap();
+        let epic = tmp.path().join("epic");
+        for name in ["1-a.md", "2-b.md", MAIN_DOC] {
+            write(&epic.join(name), &story(name));
+        }
+        let cache = fresh_cache();
+        let deadline = Some(Instant::now() + Duration::from_secs(600));
+        seams::set_read_budget(Some(1));
+        let (cut, counts) = run(tmp.path(), &scan, Some(&cache), deadline);
+        seams::set_read_budget(None);
+        assert!(timed_out(cut));
+        assert_eq!(counts.inline, 1);
+        assert_eq!(kept(&cache, tmp.path()), [epic.join(MAIN_DOC)]);
     }
 
     /// The build pass names no I/O: no file system call, no cache lookup and

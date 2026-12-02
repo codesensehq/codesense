@@ -4,22 +4,11 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
-use super::super::super::partial::Sink;
+use super::super::super::partial::{Sink, MAX_PARTIAL_INTERVAL_MS, PARTIAL_INTERVAL_MS};
 use super::super::super::{DocRef, ScanProgress};
 use super::*;
-
-/// The partial trees a streaming scan sent, parsed.
-type Sent = Rc<RefCell<Vec<DerivedPipelineTree>>>;
-
-fn sink_into(sent: &Sent) -> Sink {
-    let into = Rc::clone(sent);
-    Box::new(move |json: String| {
-        into.borrow_mut().push(serde_json::from_str(&json).unwrap());
-        Ok(())
-    })
-}
 
 /// A streaming scan of `content` through the command's path, with a partial
 /// due at every `every`th tick.
@@ -46,17 +35,15 @@ fn stream_scan(
         ScanBudget::for_command(Some(sink_into(&sent)), Instant::now()),
     );
     seams::set_partial_every(None);
-    (result, sent.take())
+    (result, parsed(&sent))
 }
 
-fn nodes(tree: &DerivedPipelineTree) -> Vec<&DerivedPipelineTree> {
-    let mut all = vec![tree];
-    let mut at = 0;
-    while at < all.len() {
-        all.extend(&all[at].sub_epics);
-        at += 1;
-    }
-    all
+/// The partials in `sent`, parsed.
+fn parsed(sent: &Sent) -> Vec<DerivedPipelineTree> {
+    sent.take()
+        .iter()
+        .map(|json| serde_json::from_str(json).unwrap())
+        .collect()
 }
 
 /// The rows a tree shows for files: its docs, stories and main docs, and
@@ -192,20 +179,24 @@ fn a_dead_sink_stops_partials_not_the_scan() {
 #[test]
 fn partials_share_one_channel() {
     use std::str::FromStr;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use tauri::ipc::{InvokeResponseBody, JavaScriptChannelId};
 
-    // What reached the webview: the channel's callback, the message index
-    // and the partial.
-    type Seen = Arc<Mutex<Vec<(u32, usize, String)>>>;
+    // What reached the webview: the channel's callback, the message index,
+    // the partial and whether the scan had returned its final tree.
+    type Seen = Arc<Mutex<Vec<(u32, usize, String, bool)>>>;
     let seen = Seen::default();
     let into = Arc::clone(&seen);
+    let returned = Arc::new(AtomicBool::new(false));
+    let after = Arc::clone(&returned);
     let app = tauri::test::mock_builder()
         .channel_interceptor(move |_, callback, index, body| {
             let InvokeResponseBody::Json(json) = body else {
                 panic!("a partial is JSON");
             };
-            into.lock().unwrap().push((callback.0, index, json.clone()));
+            let late = after.load(Ordering::SeqCst);
+            into.lock().unwrap().push((callback.0, index, json.clone(), late));
             true
         })
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
@@ -235,13 +226,17 @@ fn partials_share_one_channel() {
         ),
     );
     seams::set_partial_every(None);
-    result.unwrap();
+    let tree = result.unwrap();
+    returned.store(true, Ordering::SeqCst);
 
+    // The final tree is the command's answer, never a partial.
+    assert!(tree.progress.is_none(), "a complete tree");
     let seen = seen.lock().unwrap();
     assert!(seen.len() >= 2, "{} partials", seen.len());
-    for (at, (callback, index, json)) in seen.iter().enumerate() {
+    for (at, (callback, index, json, late)) in seen.iter().enumerate() {
         assert_eq!(*callback, 7, "every partial on the one channel");
         assert_eq!(*index, at, "indexes rise from 0 on one channel");
+        assert!(!late, "nothing is sent after the final tree");
         let partial: DerivedPipelineTree = serde_json::from_str(json).unwrap();
         assert!(!progress(&partial).stopped);
     }
@@ -288,6 +283,27 @@ fn a_stream_stop_in_walk_is_final_kept_and_unpruned() {
     assert_eq!(shown.files_pending, 13);
     assert!(tree.sub_epics[0].pending);
     assert_eq!(cached_files(&cache), SMALL_FILES, "nothing pruned");
+}
+
+#[test]
+fn a_stream_stop_in_walk_merges_no_parent_file_into_an_unlisted_dir() {
+    let (_tmp, own) = layered();
+    write(&own.join("notes/own-note.md"), "# Own note
+");
+    seams::set_list_budget(Some(1));
+    let (result, _) = stream_scan(None, &own, 1);
+    seams::set_list_budget(None);
+    let tree = result.unwrap();
+    let [notes] = &tree.sub_epics[..] else {
+        panic!("one sub-dir: {:#?}", tree.sub_epics);
+    };
+    assert!(notes.pending, "the walk stopped before `notes`");
+    assert!(notes.docs.is_empty() && notes.sub_epics.is_empty(), "{notes:#?}");
+    assert_eq!(inherited_rows(&tree, "mid"), (0, 0));
+    assert_eq!(inherited_rows(&tree, "top"), (0, 0));
+    let shown = progress(&tree);
+    assert!(shown.stopped);
+    assert_eq!((shown.files_seen, shown.files_pending), (2, 2));
 }
 
 #[test]
@@ -422,13 +438,66 @@ fn a_stream_stop_in_overlay_is_final_kept_and_unpruned() {
 
     // The two edited mid notes are read; the stop comes at top's first.
     seams::set_read_budget(Some(2));
-    let (result, _) = stream_scan(Some(&cache), &own, 1);
+    let (result, sent) = stream_scan(Some(&cache), &own, 1);
     seams::set_read_budget(None);
     let tree = result.unwrap();
     assert_eq!(inherited_rows(&tree, "mid"), (2, 0));
     assert_eq!(inherited_rows(&tree, "top"), (3, 3), "unread, pending");
     let shown = progress(&tree);
     assert!(shown.stopped);
-    assert_eq!(shown.files_pending, 3);
+    // Seen and pending count the same files: `own.md` and the 5 inherited.
+    assert_eq!((shown.files_seen, shown.files_pending), (6, 3));
     assert_eq!(cached_files(&cache), 7, "nothing pruned");
+    // `mid` merges before `top`'s first file, where the scan stops: a
+    // partial showing `mid` would have been sent after the stop.
+    assert!(!sent.is_empty());
+    assert!(
+        sent.iter().all(|partial| inherited_rows(partial, "mid").0 == 0),
+        "no partial after the stop"
+    );
+}
+
+#[test]
+fn a_slow_overlay_sends_a_partial_at_least_every_10s() {
+    let (tmp, own) = layered();
+    for n in 4..=30 {
+        write(
+            &tmp.path().join(format!("top/content/notes/t{n}.md")),
+            &format!("# Top {n}\n"),
+        );
+    }
+    let at = Rc::new(RefCell::new(Vec::new()));
+    let into = Rc::clone(&at);
+    let sink: Sink = Box::new(move |_| {
+        into.borrow_mut().push(seams::partial_clock_elapsed().unwrap());
+        Ok(())
+    });
+    // Each reading of the partial clock is 2 s on, so a partial costs 2 s,
+    // and eight times that is past the most time between partials.
+    let step = Duration::from_secs(2);
+    seams::set_partial_clock_step(Some(step));
+    let result = scan_and_heal_index(
+        None,
+        None,
+        &own,
+        "",
+        "",
+        "",
+        &default_summary_headings(),
+        &MetadataValidityConfig::default(),
+        ScanBudget::for_command(Some(sink), Instant::now()),
+    );
+    seams::set_partial_clock_step(None);
+    assert_eq!(inherited_rows(&result.unwrap(), "top"), (30, 0));
+
+    let at = at.take();
+    assert!(at.len() >= 3, "{at:?}");
+    let gaps: Vec<Duration> = at.windows(2).map(|pair| pair[1] - pair[0]).collect();
+    let most = Duration::from_millis(MAX_PARTIAL_INTERVAL_MS) + 2 * step;
+    assert!(gaps.iter().all(|&gap| gap <= most), "{gaps:?}");
+    assert!(
+        gaps.iter()
+            .any(|&gap| gap > Duration::from_millis(PARTIAL_INTERVAL_MS)),
+        "the cost, not the least interval, sets the gap: {gaps:?}"
+    );
 }
