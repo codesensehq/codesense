@@ -6822,7 +6822,7 @@ impl CodesenseHandler {
         let active = if matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
             None
         } else {
-            Some(if params.target.as_deref() == Some("team-workspace") {
+            Some(if matches!(params.target.as_deref(), Some("team-workspace" | "workspace")) {
                 commands::workspace_open::team_workspace_preflight(
                     &self.app_handle,
                     &scope,
@@ -6868,6 +6868,20 @@ impl CodesenseHandler {
                 }
             }
         }
+        let mut params = params;
+        let named = if params.target.as_deref().map(str::trim) == Some("workspace") {
+            Some(self.ensure_named_workspace(&mut params).await?)
+        } else {
+            None
+        };
+        params.named = named.clone();
+        let agent_key = params
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or("builtin/claude")
+            .to_string();
         let port = AppOpenWorkspacePort {
             app: self.app_handle.clone(),
         };
@@ -6876,10 +6890,184 @@ impl CodesenseHandler {
             .as_ref()
             .zip(principal.as_ref())
             .map(|(active, principal)| (active.codesense_home.as_path(), principal, &scope));
-        let result = open_workspace_call_for(&port, params, caller)
+        let mut result = open_workspace_call_for(&port, params, caller)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
+        if let Some(named) = named {
+            self.record_named_agent(&named, &agent_key, &mut result).await;
+        }
         ok_json(serde_json::json!(result))
+    }
+
+    /// The caller's own names, for the creator-only discard rule: its session id and the
+    /// handle that session runs under.
+    fn caller_names(&self) -> Vec<String> {
+        let Some(session) = self.connection_session() else {
+            return Vec::new();
+        };
+        let handle = self
+            .app_handle
+            .try_state::<commands::dashboard_launch::DashboardLaunchState>()
+            .and_then(|state| state.handle_for_session(&session));
+        std::iter::once(session).chain(handle).collect()
+    }
+
+    /// `open_workspace {target:"workspace"}`: the store makes the named workspace, or finds
+    /// the one with that name, and opens it. The workspace's name stays the request's name.
+    async fn ensure_named_workspace(
+        &self,
+        params: &mut OpenWorkspaceParams,
+    ) -> Result<commands::workspace_open::NamedWorkspaceTarget, ErrorData> {
+        let Some(name) = params.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Err(ErrorData::invalid_params(
+                "target: workspace needs a name",
+                None,
+            ));
+        };
+        let created_by = self.caller_names().last().cloned();
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            "ensure",
+            serde_json::json!({
+                "name": name,
+                "cwd": params.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()),
+                "createdBySession": created_by,
+            }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let id = reply["id"]
+            .as_str()
+            .ok_or_else(|| ErrorData::internal_error("the workspace store returned no id", None))?;
+        let name = reply["name"].as_str().unwrap_or(name).to_string();
+        params.name = Some(name.clone());
+        Ok(commands::workspace_open::NamedWorkspaceTarget {
+            id: id.to_string(),
+            name,
+            cwd: reply["cwd"].as_str().map(PathBuf::from),
+        })
+    }
+
+    /// After a launch into a named workspace, the store records the agent as launched
+    /// there (a discard stops it) and the result says which workspace it joined.
+    async fn record_named_agent(
+        &self,
+        named: &commands::workspace_open::NamedWorkspaceTarget,
+        agent_key: &str,
+        result: &mut serde_json::Value,
+    ) {
+        result["workspace"] = serde_json::json!({ "id": named.id, "name": named.name });
+        if result["status"] != "opened" {
+            return;
+        }
+        let Some(handle) = result["handle"].as_str() else {
+            return;
+        };
+        let launches = self
+            .app_handle
+            .try_state::<commands::dashboard_launch::DashboardLaunchState>();
+        let session = launches.as_ref().and_then(|state| state.resolve(handle));
+        let cwd = launches
+            .as_ref()
+            .zip(session.as_deref())
+            .and_then(|(state, session)| state.worktree_dir_for_session(session))
+            .or_else(|| named.cwd.clone());
+        let added = super::named_workspace_tools::request(
+            &self.app_handle,
+            "addAgent",
+            serde_json::json!({
+                "id": named.id,
+                "agentKey": agent_key,
+                "cwd": cwd,
+                "handle": handle,
+                "sessionId": session,
+            }),
+        )
+        .await;
+        if let Err(error) = added {
+            log::warn!("named workspace {}: agent {handle} not recorded: {error}", named.id);
+        }
+    }
+
+    #[tool(
+        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name): saved ones and open unsaved ones. Returns `{workspaces: [{id, name, saved, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents}]}`: `id` is `ws:<slug>`; `saved: false` means never saved (closing it asks Save / Discard / Cancel); `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
+    )]
+    async fn workspace_list(
+        &self,
+        Parameters(_params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_list")
+            .map_err(gate_err)?;
+        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "workspaces": rows }))
+    }
+
+    #[tool(
+        description = "Save a named workspace (by name or `ws:<slug>` id) so it stays listed after it closes and after a restart, and reopens with its layout and agents (Claude agents resume their session). From then on it saves itself. Args: {name}. Returns `{status:\"saved\", id, name}`, or `{status:\"invalid\", message}` for an unknown name."
+    )]
+    async fn workspace_save(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceSaveParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_save")
+            .map_err(gate_err)?;
+        let Some(row) = self.named_workspace_row(&params.name).await? else {
+            return ok_json(unknown_named_workspace(&params.name));
+        };
+        let id = row["id"].as_str().unwrap_or_default().to_string();
+        super::named_workspace_tools::request(
+            &self.app_handle,
+            "save",
+            serde_json::json!({ "id": id }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "status": "saved", "id": id, "name": row["name"] }))
+    }
+
+    #[tool(
+        description = "Close a named workspace (by name or `ws:<slug>` id). A saved workspace just closes and stays listed. {discard: true} throws an unsaved workspace away with no prompt, stopping only the agents launched into it (never ones it adopted), and only for a workspace you created; any other close of an unsaved workspace shows the person Save / Discard / Cancel and returns at once with `asked`. Args: {name}, optional {discard}. Returns `{status: \"closed\" | \"discarded\" | \"asked\" | \"invalid\", id?, name?, message?}`. Closing never stops an agent otherwise."
+    )]
+    async fn workspace_close(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceCloseParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use super::named_workspace_tools::{close_action, CloseAction, CloseTarget};
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_close")
+            .map_err(gate_err)?;
+        let Some(row) = self.named_workspace_row(&params.name).await? else {
+            return ok_json(unknown_named_workspace(&params.name));
+        };
+        let target: CloseTarget = serde_json::from_value(row.clone())
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let callers = self.caller_names();
+        let callers: Vec<&str> = callers.iter().map(String::as_str).collect();
+        let action = close_action(&target, &callers, params.discard.unwrap_or(false));
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            "close",
+            serde_json::json!({ "id": target.id, "action": action }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let mut out = serde_json::json!({ "status": reply["status"], "id": target.id, "name": row["name"] });
+        if action == CloseAction::Ask && params.discard == Some(true) {
+            out["message"] = serde_json::json!(
+                "Only the workspace's creator discards it unprompted; the person was asked to Save, Discard or Cancel."
+            );
+        }
+        ok_json(out)
+    }
+
+    /// The store's row for `name` (a name or a `ws:<slug>` id), or `None`.
+    async fn named_workspace_row(&self, name: &str) -> Result<Option<serde_json::Value>, ErrorData> {
+        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let rows = rows.as_array().cloned().unwrap_or_default();
+        Ok(super::named_workspace_tools::find_row(&rows, name).cloned())
     }
 
     #[tool(
@@ -10302,7 +10490,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Rename a workspace — set the org's display name, the same edit as the UI's workspace rename. Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }."
+        description = "Rename an org (a context repo, which the setup UI calls a workspace): set the org's display name, the same edit as the UI's org rename. It does not rename a named bottom-pane workspace (workspace_list) or a terminal tab (rename_terminal_tab). Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }."
     )]
     async fn rename_workspace(
         &self,
@@ -13100,10 +13288,21 @@ pub struct OpenWorkspaceParams {
     /// Never inferred from names or carried implicitly across teams or orgs.
     #[serde(default, alias = "storyId")]
     pub story_id: Option<String>,
-    /// `"story"` or `"team-workspace"`. Absent → the legacy story open (its result
-    /// shape is unchanged and the fields below are ignored).
+    /// `"story"`, `"team-workspace"` or `"workspace"` (a named workspace in the bottom
+    /// pane). Absent → the legacy story open (its result shape is unchanged and the fields
+    /// below are ignored).
     #[serde(default)]
     pub target: Option<String>,
+    /// With `target: "workspace"`, the folder the workspace's agents start in when the
+    /// call creates it; default the team's context content folder. A CodeSense-managed
+    /// folder only. Ignored when a workspace of that name already exists.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The named workspace the handler resolved for a `workspace` target; never sent.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub named: Option<crate::commands::workspace_open::NamedWorkspaceTarget>,
+    /// With `workspace`: the workspace's name (made, or reused when one has it).
     /// The session's display name. Required for `team-workspace` (e.g. "Sprint 1");
     /// the same name in the same team while it runs is the same session. With `story`
     /// it opens another session in the story's workspace under `<storyId>#<name>`;
@@ -18407,6 +18606,9 @@ pub(crate) mod tests {
         // local workspace reaps the managed worktree (dirty-guarded; the remote
         // worktree directory is not reaped yet).
         "close_workspace",
+        "workspace_list",
+        "workspace_save",
+        "workspace_close",
         "workspace_group_list",
         "workspace_group_create",
         "workspace_group_rename",
@@ -21686,6 +21888,14 @@ fn dispatch_canvas_render_request<R: tauri::Runtime>(
 }
 
 /// Complete production boundary: capture admitted bytes before dispatch to the owning window.
+/// The reply to a workspace tool naming no workspace the store knows.
+fn unknown_named_workspace(name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "status": "invalid",
+        "message": format!("no workspace named {name:?}; workspace_list shows them"),
+    })
+}
+
 async fn render_canvas_request<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     session: Option<&str>,

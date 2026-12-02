@@ -90,6 +90,18 @@ pub(crate) struct OpenRequest {
     /// The named workspace (`ws:<slug>`) the agent launches into, stamped on its launch meta
     /// so its chat room is that workspace's.
     pub workspace: Option<String>,
+    /// The named workspace a `workspace` target launches into, as the viewer's store
+    /// created or found it. Set by the MCP handler before the open; `None` otherwise.
+    pub named: Option<NamedWorkspaceTarget>,
+}
+
+/// A named workspace (`ws:<slug>`) an agent launches into: its id, its name and the folder
+/// its agents start in (`None`: the team's content root).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct NamedWorkspaceTarget {
+    pub id: String,
+    pub name: String,
+    pub cwd: Option<PathBuf>,
 }
 
 /// The org and team the open runs in when the request names no team.
@@ -193,6 +205,15 @@ pub(crate) enum LaunchTarget {
         handle: String,
         cwd: PathBuf,
         scope: ActiveTeam,
+    },
+    /// An agent tab in a named workspace (`workspace_id` is its `ws:<slug>`), running in
+    /// `cwd`.
+    Named {
+        handle: String,
+        cwd: PathBuf,
+        scope: ActiveTeam,
+        workspace_id: String,
+        workspace_name: String,
     },
 }
 
@@ -738,6 +759,70 @@ fn seat_worktree_runs_here() -> String {
     )
 }
 
+/// How many agent tabs one named workspace's handles count up to before an open gives up.
+const NAMED_AGENT_LIMIT: usize = 64;
+
+/// The handle of the `n`th agent launched into named workspace `id` (`ws:<slug>`):
+/// `<worker dir>/<org>/<team>/ws-<slug>` for the first, then `-2`, `-3`.
+pub(crate) fn named_agent_handle(org: &str, team: &str, id: &str, n: usize) -> String {
+    let slug = worker_slug(id.strip_prefix("ws:").unwrap_or(id)).unwrap_or_else(|| "ws".into());
+    let base = format!("ws-{slug}");
+    team_workspace_handle(org, team, &if n <= 1 { base } else { format!("{base}-{n}") })
+}
+
+/// Plan a launch into the named workspace the handler resolved: a fresh agent tab each
+/// call, in the workspace's folder or else the team's content root.
+async fn plan_named(
+    host: &dyn OpenHost,
+    org: &str,
+    team: &str,
+    req: &OpenRequest,
+) -> Result<Planned, OpenResult> {
+    let Some(named) = req.named.as_ref() else {
+        return Err(OpenResult::invalid(
+            "name is required to open a workspace",
+        ));
+    };
+    let scope = ActiveTeam {
+        org: org.to_string(),
+        team: team.to_string(),
+    };
+    let agent = resolve_agent_launch(host, scope.clone(), req)
+        .await
+        .map_err(|reason| OpenResult::invalid(&reason))?;
+    let cwd = match &named.cwd {
+        Some(cwd) => cwd.clone(),
+        None => host
+            .team_content_root(org, team)
+            .await
+            .map_err(|reason| OpenResult::invalid(&reason))?,
+    };
+    let handle = (1..=NAMED_AGENT_LIMIT)
+        .map(|n| named_agent_handle(org, team, &named.id, n))
+        .find(|handle| !host.is_live(handle))
+        .ok_or_else(|| {
+            OpenResult::invalid(&format!("{} already runs too many agents", named.name))
+        })?;
+    Ok(Planned {
+        target: LaunchTarget::Named {
+            handle: handle.clone(),
+            cwd,
+            scope,
+            workspace_id: named.id.clone(),
+            workspace_name: named.name.clone(),
+        },
+        handle,
+        name: named.name.clone(),
+        story: None,
+        stage: None,
+        agent,
+        team: Some(LaunchTeam {
+            org: org.to_string(),
+            team: team.to_string(),
+        }),
+    })
+}
+
 /// Resolve `req` into a launch plan, or the `invalid` result for input it cannot use.
 async fn plan_open(
     host: &dyn OpenHost,
@@ -802,6 +887,9 @@ async fn plan_open(
 
     let org = non_blank(req.org.as_deref()).unwrap_or(&active.org);
     let team = non_blank(req.team.as_deref()).unwrap_or(&active.team);
+    if req.target.trim() == "workspace" {
+        return plan_named(host, org, team, req).await;
+    }
     let Some(name) = non_blank(req.name.as_deref()) else {
         return Err(OpenResult::invalid(
             "name is required to open a team workspace",
@@ -873,10 +961,10 @@ async fn open_agent_as(
 ) -> Result<OpenResult, String> {
     let story_target = match req.target.trim() {
         "story" => true,
-        "team-workspace" => false,
+        "team-workspace" | "workspace" => false,
         other => {
             return Ok(OpenResult::invalid(&format!(
-                "unknown target {other:?} (use story or team-workspace)"
+                "unknown target {other:?} (use story, team-workspace or workspace)"
             )))
         }
     };
@@ -1006,7 +1094,7 @@ async fn open_agent_as(
     };
     let swept_story = match &target {
         LaunchTarget::Story { story_id, .. } => Some(story_id.clone()),
-        LaunchTarget::Dir { .. } => None,
+        LaunchTarget::Dir { .. } | LaunchTarget::Named { .. } => None,
     };
 
     // With no prompt of its own, an agent starts with its default one.
@@ -1376,8 +1464,8 @@ pub(crate) async fn open_workspace_call_for(
             machine_id,
             max_runtime_ms,
             seat_worktree: params.seat_worktree,
-            // The MCP open names no named workspace yet.
-            workspace: None,
+            workspace: params.named.as_ref().map(|named| named.id.clone()),
+            named: params.named,
         };
         if non_blank(request.reviews.as_deref()).is_some() && request.target.trim() != "story" {
             return Ok(serde_json::json!(OpenResult::invalid(
@@ -1396,7 +1484,7 @@ pub(crate) async fn open_workspace_call_for(
                     .story_team(&story_id, request.org.as_deref())
                     .await
                     .map_err(&refuse)?,
-                "team-workspace" => ActiveTeam {
+                "team-workspace" | "workspace" => ActiveTeam {
                     org: request.org.clone().unwrap_or_else(|| active.org.clone()),
                     team: request.team.clone().unwrap_or_else(|| active.team.clone()),
                 },
@@ -1433,7 +1521,7 @@ pub(crate) async fn open_workspace_call_for(
                     }
                     None => None,
                 },
-                "team-workspace" => {
+                "team-workspace" | "workspace" => {
                     let org = non_blank(request.org.as_deref()).unwrap_or(&active.org);
                     let team = non_blank(request.team.as_deref()).unwrap_or(&active.team);
                     (is_single_path_segment(team)
@@ -1648,6 +1736,7 @@ impl From<UiLaunchArgs> for OpenRequest {
             // Nor a seat worktree: a sheet launch runs in the story's shared worktree.
             seat_worktree: None,
             workspace: args.workspace,
+            named: None,
         }
     }
 }
@@ -2949,6 +3038,40 @@ impl OpenHost for AppOpenHost {
                 );
                 home.descriptor.display_name = context.name.clone();
                 home.descriptor.branch = Some(context.branch.clone());
+                launch_managed_dir_session_typed(
+                    &self.app,
+                    &handle,
+                    &cwd,
+                    &self.codesense_home,
+                    launch.initial_prompt.as_deref(),
+                    ManagedLaunchOptions {
+                        provenance: Some(launch.provenance),
+                        record: launch.record,
+                        extra_args: Vec::new(),
+                        home,
+                        agent: launch.agent,
+                    },
+                )
+                .await
+            }
+            LaunchTarget::Named {
+                handle,
+                cwd,
+                scope,
+                workspace_id,
+                workspace_name,
+            } => {
+                // The tab lands in the named workspace's own host workspace,
+                // `<teamKey>|ws:<slug>`, the key its tab-grid layout is saved under.
+                let mut home = super::mcp_workspace::LaunchHome::new(
+                    &scope.org,
+                    Some(&scope.team),
+                    &workspace_id,
+                    "named",
+                    &cwd,
+                    launch.view,
+                );
+                home.descriptor.display_name = workspace_name;
                 launch_managed_dir_session_typed(
                     &self.app,
                     &handle,

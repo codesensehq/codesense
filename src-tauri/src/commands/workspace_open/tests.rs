@@ -384,7 +384,9 @@ impl OpenHost for FakeHost {
                 .await;
                 handle.clone()
             }
-            LaunchTarget::Dir { handle, .. } => handle.clone(),
+            LaunchTarget::Dir { handle, .. } | LaunchTarget::Named { handle, .. } => {
+                handle.clone()
+            }
         };
         let mut record = launch.record.clone();
         if let LaunchTarget::Story { story_id, .. } = &launch.target {
@@ -409,7 +411,7 @@ impl OpenHost for FakeHost {
             self.registry
                 .bind(&handle, &format!("sess-{n}"), Some("mcp"))
                 .unwrap();
-            if let LaunchTarget::Dir { cwd, .. } = &launch.target {
+            if let LaunchTarget::Dir { cwd, .. } | LaunchTarget::Named { cwd, .. } = &launch.target {
                 self.registry
                     .set_worktree_dir_if_absent(&handle, cwd.clone());
             }
@@ -463,6 +465,70 @@ fn team_workspace(name: &str, launched_by: Option<&str>) -> OpenRequest {
         launched_by: launched_by.map(str::to_string),
         ..Default::default()
     }
+}
+
+fn named_workspace(name: &str) -> OpenRequest {
+    OpenRequest {
+        target: "workspace".into(),
+        workspace: Some(format!("ws:{}", name.to_lowercase())),
+        named: Some(NamedWorkspaceTarget {
+            id: format!("ws:{}", name.to_lowercase()),
+            name: name.into(),
+            cwd: None,
+        }),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn named_agent_handles_number_from_the_second() {
+    assert_eq!(
+        named_agent_handle(ORG, "default", "ws:research", 1),
+        "_worker/acme/widgets-context/default/ws-research"
+    );
+    assert_eq!(
+        named_agent_handle(ORG, "default", "ws:research", 2),
+        "_worker/acme/widgets-context/default/ws-research-2"
+    );
+}
+
+#[tokio::test]
+async fn named_workspace_opens_a_fresh_agent_in_the_content_root_each_call() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let first = open_agent(&host, &active(), &named_workspace("Research")).await.unwrap();
+    let second = open_agent(&host, &active(), &named_workspace("Research")).await.unwrap();
+    assert_eq!(first.status, OpenStatus::Opened);
+    assert_eq!(second.status, OpenStatus::Opened);
+    assert_eq!(
+        first.handle.as_deref(),
+        Some("_worker/acme/widgets-context/default/ws-research")
+    );
+    assert_eq!(
+        second.handle.as_deref(),
+        Some("_worker/acme/widgets-context/default/ws-research-2")
+    );
+    let launches = host.launches();
+    assert!(matches!(
+        &launches[0].target,
+        LaunchTarget::Named { cwd, workspace_id, .. }
+            if cwd == host.content_root() && workspace_id == "ws:research"
+    ));
+}
+
+#[tokio::test]
+async fn named_workspace_without_a_resolved_name_is_invalid() {
+    let home = tempfile::tempdir().unwrap();
+    let host = FakeHost::new(home.path(), 4);
+    let result = open_agent(
+        &host,
+        &active(),
+        &OpenRequest { target: "workspace".into(), ..Default::default() },
+    )
+    .await
+    .unwrap();
+    assert_ne!(result.status, OpenStatus::Opened);
+    assert!(host.launches().is_empty());
 }
 
 const SPRINT_1: &str = "_worker/acme/widgets-context/default/sprint-1";
