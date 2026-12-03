@@ -449,6 +449,10 @@ impl ContentAccess {
         for (content, team) in layers {
             self.layer_rows(&content, Option::as_deref(&team), relative, &mut rows)?;
         }
+        // The re-check catches a folder that moved and stayed moved. One swapped for a link and
+        // restored between the gate and here goes unseen, and its rows may then hold another
+        // team's file names and heads. Only the same OS user can swap the folder, and that user
+        // can already read those files directly, so the race exposes nothing new.
         before_folder_recheck();
         let still = timed(Share::Admit, || canonical(&Path::join(&self.own, relative)));
         if Result::ok(still).as_ref() != Some(&folder) {
