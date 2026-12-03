@@ -25,6 +25,7 @@ import { fieldPatch, applyFieldPatch } from "@/shared/lib/field-patch";
 import { isTileHosted } from "@/shared/tiling/hosted-frame";
 import { readPrefsState, usePrefsStore } from "@/features/dashboard/lib/prefs-client";
 import type { TeamFocusRestore } from "@/features/viewer/lib/agents-pane-team-focus";
+import { isTerminalColumnShown } from "@/features/viewer/lib/terminal-column";
 import { DEFAULT_NAV_LENS, normalizeNavLens, type NavLensState } from "@/shared/lib/nav-lens";
 import { useMemo } from "react";
 import { create, type StateCreator, type StoreApi } from "zustand";
@@ -3494,8 +3495,9 @@ export interface ViewerState {
    *  whole — the layout is a single value, like foregroundLayout). */
   setRightPaneLayout: (layout: RightPaneLayout) => void;
   /** Reveal the active team's bottom agents list (terminal column shown, list
-   *  expanded) filtered to one named agent's sessions. */
-  revealAgentsListFor: (agent: { agentKey: string; name: string }) => void;
+   *  expanded) filtered to one named agent's sessions. With tiles on it never
+   *  opens a hidden terminal column: it changes nothing and returns false. */
+  revealAgentsListFor: (agent: { agentKey: string; name: string }) => boolean;
   /** Drop the agents list's agent filter. */
   clearAgentsListFilter: () => void;
   /** SW-WG-10: the generic reveal seam — open the pane and place/activate `panelId`
@@ -9322,11 +9324,14 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
   },
 
   revealAgentsListFor: (agent) => {
+    const s = get();
+    if (s.terminalLayout.tiles === true && !isTerminalColumnShown(s)) return false;
     set({ agentsListFilter: agent });
     const teamKey = getActiveTeamKey();
-    if (!teamKeyHasTeam(teamKey)) return;
+    if (!teamKeyHasTeam(teamKey)) return true;
     get().setWorkspacePanelCollapsed(false);
     get().revealTerminalInPlace();
+    return true;
   },
 
   clearAgentsListFilter: () => set({ agentsListFilter: null }),

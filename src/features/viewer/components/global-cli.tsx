@@ -62,8 +62,8 @@ function useCliTeams(activeTeam: string | null): string[] {
  *
  * With tiles on, the tile host draws the active team's workspaces as leaves of its tree and owns
  * every terminal body; each team keeps only its empty state and overlays here, over the host.
- * While the section is hidden (`hostTiles` off) the host mounts over the content area instead,
- * one host at a time, and the section draws no terminal body.
+ * While the section is hidden (`hostTiles` off) no tile host mounts, here or over the content
+ * area, and the section draws no terminal body.
  * While the flag is read the section shows a skeleton and mounts neither, so no terminal mounts
  * twice.
  */

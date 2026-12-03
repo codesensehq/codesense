@@ -618,6 +618,60 @@ describe("Agents tab", () => {
     expect(s.rightPaneOpen).toBe(false);
   });
 
+  describe("with tiles on, N running never opens the bottom pane", () => {
+    const { terminalLayout: flagOff, terminalSplitRatio } = useViewerStore.getState();
+    const tilesOn = () => ({ ...flagOff, tiles: true });
+    afterEach(() => useViewerStore.setState({ terminalLayout: flagOff, terminalSplitRatio }));
+
+    it.each(["agent-running-action", "agent-running"])(
+      "%s with the pane collapsed shows the definition and leaves the pane collapsed",
+      async (testId) => {
+        useViewerStore.setState({ terminalLayout: tilesOn() });
+        await loaded();
+        const layout: string[] = [];
+        const stop = useViewerStore.subscribe((s) =>
+          layout.push(`${s.layoutMode}:${s.terminalVisible}`),
+        );
+        fireEvent.click(within(rowOf(TRIAGE)).getByTestId(testId));
+        stop();
+        const s = useViewerStore.getState();
+        // Not even one frame expanded: no store write ever showed the terminal.
+        expect(layout.filter((l) => l !== "viewer:false")).toEqual([]);
+        expect(s.workspacePanelCollapsed).toBe(true);
+        // The filter would wait in a list nobody sees: it stays unset.
+        expect(s.agentsListFilter).toBeNull();
+        // The definition shows in the Agents tab, which is already open here.
+        expect(useAgentsStore.getState().selectedKey).toBe(TRIAGE);
+      },
+    );
+
+    it("with the pane open, it unfolds the filtered list and keeps the pane's mode and height", async () => {
+      useViewerStore.setState({
+        terminalLayout: tilesOn(),
+        layoutMode: "shared",
+        terminalVisible: true,
+        terminalSplitRatio: 0.37,
+      });
+      await loaded();
+      fireEvent.click(within(rowOf(TRIAGE)).getByTestId("agent-running-action"));
+      const s = useViewerStore.getState();
+      expect(s.agentsListFilter).toEqual({ agentKey: TRIAGE, name: "Triage" });
+      expect(s.workspacePanelCollapsed).toBe(false);
+      expect(s.layoutMode).toBe("shared");
+      expect(s.terminalVisible).toBe(true);
+      expect(s.terminalSplitRatio).toBe(0.37);
+    });
+
+    it("with the CLI full screen, it stays full screen", async () => {
+      useViewerStore.setState({ terminalLayout: tilesOn(), layoutMode: "console" });
+      await loaded();
+      fireEvent.click(within(rowOf(TRIAGE)).getByTestId("agent-running"));
+      const s = useViewerStore.getState();
+      expect(s.layoutMode).toBe("console");
+      expect(s.agentsListFilter).toEqual({ agentKey: TRIAGE, name: "Triage" });
+    });
+  });
+
   it("links N routines to Agents → Schedule filtered to the agent (SPEC §10)", async () => {
     await loaded();
     await openAgent(SCRIBE, "Scribe");

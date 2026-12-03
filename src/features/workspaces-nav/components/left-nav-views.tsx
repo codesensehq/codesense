@@ -35,7 +35,7 @@ export function LeftNavViews({
       {on && <LeftNavToggle view={view} onChange={onChange} />}
       {on && shown.has("agents") && (
         <div className={PANE} data-nav-pane="agents" hidden={view !== "agents"}>
-          <NavAgentsView teamKey={teamKey} />
+          <NavAgentsView />
         </div>
       )}
       <div className={PANE} data-nav-pane="context" hidden={on && view !== "context"}>
