@@ -2,11 +2,12 @@
 /**
  * A workspace tile's tab bar, with tiles on: the tile tab bar every other tile shows, with one
  * tab per terminal of the workspace (an agent's tab wears its face and name, a shell's its
- * terminal glyph), each with its status mark and, while its agent has timers, the alarm glyph after
- * its name, which opens the Timers popover. A tab whose agent waits on you wears the needs-tone
- * rule under it and stays ahead in a narrow bar; one waiting, crashed or offline and folded into
- * +N gives +N its mark, as an agent tile's tab does. An agent's tooltip adds its model, folder and
- * what it is doing now. A press on a tab shows that terminal, ✕ and
+ * terminal glyph), each with its status mark. After its name, as on the strip's tab: the mail-off
+ * glyph for a CLI typed by hand with no inbox waiter, the machine a remote tab runs on, and while
+ * its agent has timers the alarm glyph, which opens the Timers popover. A tab whose agent waits on
+ * you wears the needs-tone rule under it and stays ahead in a narrow bar; one waiting, crashed or
+ * offline and folded into +N gives +N its mark, as an agent tile's tab does. An agent's tooltip
+ * adds its model, folder and what it is doing now. A press on a tab shows that terminal, ✕ and
  * middle-click close it with the CLI area's close verb (Hide when running, End when idle), + New
  * tab opens a new terminal in the workspace, and a double-click or F2 renames it. ⋯ and a
  * right-click on a terminal's tab show its menu (`WorkspaceTabMenu`); a joined tab's is its own.
@@ -29,6 +30,7 @@ import { useSessionHomeWorkspace } from "@/features/viewer/lib/cli-workspace/sto
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
 import { agentRowNames } from "@/features/viewer/lib/agent-row-presentation";
 import { isAgentSession } from "@/features/viewer/lib/hand-agents";
+import { isTypedByHand } from "@/features/viewer/lib/session-states";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
 import { useWaitingSessions } from "@/features/viewer/lib/agent-waiting";
 import { useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
@@ -57,7 +59,7 @@ import { useWaitingTabMark } from "./agent-tab-waiting";
 import { SessionChatCliSwitch } from "./session-chat-cli-switch";
 import { SessionStatusMark } from "./session-status-mark";
 import { SessionTimersPopover } from "./session-timers-popover";
-import { TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
+import { RemoteTabBadge, TabMailGlyph, TabTimersGlyph, useTabFace } from "./terminal-tab-bar";
 import { TileTabBar, type TileTab } from "./tile-tab-bar";
 import { TileTabsContext } from "./tile-tab-frame";
 import { RemindPopover } from "./remind-popover";
@@ -216,6 +218,38 @@ function useProblemMarks(tabs: readonly TerminalTab[]): ("crashed" | "offline" |
   );
 }
 
+/** Each tab typed by hand whose CLI armed no inbox waiter: it wears the mail-off glyph. */
+function useMailOffFlags(tabs: readonly TerminalTab[]): boolean[] {
+  return useAgentListProjectionStore(
+    useShallow((s) =>
+      tabs.map((tab) => {
+        if (tab.exit) return false;
+        const row = s.sessions?.find((r) => r.sessionId === tab.sessionId);
+        return !!row && isTypedByHand(row);
+      }),
+    ),
+  );
+}
+
+/** The marks after a tab's name, as the strip's tab has them: mail-off, the machine a remote tab
+ *  runs on, then the alarm glyph. */
+function TabMarks({ tab, active, timed }: { tab: TerminalTab; active: boolean; timed: boolean }) {
+  return (
+    <span className="flex items-center gap-1">
+      <TabMailGlyph tab={tab} id={`tile-tab-${tab.id}-mail`} />
+      {tab.origin && (
+        <RemoteTabBadge
+          id={`tile-tab-${tab.id}-machine`}
+          machineId={tab.origin.machineId}
+          offline={tab.origin.offlineSince !== undefined}
+          testId={`tile-tab-${tab.id}-machine`}
+        />
+      )}
+      {timed && <TabTimers tab={tab} active={active} />}
+    </span>
+  );
+}
+
 export function WorkspaceTileTabBar({
   teamKey,
   workspaceId,
@@ -226,6 +260,7 @@ export function WorkspaceTileTabBar({
   const { tabs, activeTabId, actions } = useWorkspaceTileTabs(teamKey, workspaceId);
   const names = useAgentNames(tabs);
   const timed = useTimerFlags(tabs);
+  const mailOff = useMailOffFlags(tabs);
   const waiting = useWaitingSessions(tabs.map((tab) => tab.sessionId));
   const problems = useProblemMarks(tabs);
   const problemsKey = problems.join();
@@ -260,14 +295,17 @@ export function WorkspaceTileTabBar({
           waiting: waiting[i],
           problem: problem ?? undefined,
           icon: <TerminalTabIcon tab={tab} active={tab.id === activeKey} />,
-          badge: timed[i] ? <TabTimers tab={tab} active={tab.id === activeKey} /> : undefined,
+          badge:
+            timed[i] || mailOff[i] || tab.origin ? (
+              <TabMarks tab={tab} active={tab.id === activeKey} timed={timed[i]} />
+            ) : undefined,
         } satisfies TileTab;
       }),
       ...joined.map((key) => joinedMark({ ...view!.describe(key), key })),
     ],
     // `problemsKey` stands for `problems`, a new array on every render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [tabs, names, timed, waiting, problemsKey, activeKey, joined, view, joinedMark],
+    [tabs, names, timed, mailOff, waiting, problemsKey, activeKey, joined, view, joinedMark],
   );
   const isJoined = (key: string) => joined.includes(key);
   const shownTerminal = shownJoined ? null : tabs.find((tab) => tab.id === activeKey);
