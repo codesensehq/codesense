@@ -9,8 +9,10 @@
    are custom properties on the tab, so a pulse on it (`tile-agent-open.css`) keeps the ring.
    Light themes' surfaces sit within a few percent of each other, so there the ring carries the
    tab: foreground at 70%, and in the focused tile the focus colour drawn 20% toward the
-   foreground, each at least 3.1:1 against its bar in every shipped light theme. A terminal
-   tile's strip is darker than the terminal behind it, so its ring is the solid foreground. */
+   foreground. Against its bar in the shipped light themes (worst: catppuccin), that is at least
+   3.35:1 unfocused and 3.24:1 focused in a tile's bar and the editor's strip. A terminal tile's
+   strip is darker than the terminal behind it, so its ring is the solid foreground: at least
+   3.38:1 unfocused and 3.12:1 focused. */
 
 .cs-tile-frame {
   position: relative;
