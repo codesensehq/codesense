@@ -2481,7 +2481,7 @@ pub(crate) fn text_with_media(
             let kind = if gif { "GIF" } else { "Image" };
             match (file(a), a.mime.as_deref()) {
                 (Some(path), Some(mime)) => {
-                    format!("[{kind}: {alt} · file: {} · {mime}]", path.display())
+                    format!("[{kind}: {alt} · file: {} · {mime}]", std::path::Path::display(&path))
                 }
                 _ => format!("[{kind}: {alt}]"),
             }

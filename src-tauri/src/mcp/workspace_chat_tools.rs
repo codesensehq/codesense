@@ -179,7 +179,7 @@ pub(crate) async fn read_view(
                 .and_then(|a| Some((host.media_file(a)?, a.mime.clone()?)));
             let mut view = WorkspaceChatReadMessage::from(message);
             if let (Some(media), Some((path, mime))) = (view.media.as_mut(), file) {
-                media.path = Some(path.display().to_string());
+                media.path = Some(std::path::Path::display(&path).to_string());
                 media.mime = Some(mime);
             }
             view
