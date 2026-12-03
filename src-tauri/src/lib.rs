@@ -1550,6 +1550,7 @@ pub fn run() {
             commands::dashboard_launch::dashboard_probe_sessions_alive,
             commands::dashboard_launch::dashboard_kill_by_handle,
             commands::dashboard_launch::dashboard_foreground_session,
+            commands::dashboard_launch::dashboard_adopt_session_workspace,
             commands::dashboard_launch::dashboard_set_background_limit,
             commands::dashboard_launch::resolve_story_path,
             commands::dashboard_launch::resolve_epic_path,

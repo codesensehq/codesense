@@ -56,6 +56,18 @@ pub fn named_workspace_id(workspace: Option<&str>) -> Option<String> {
         .filter(|id| str::len(id) > str::len("ws:") && str::starts_with(id, "ws:"))
 }
 
+/// The room a session's tab binds it to, from the room of the workspace the tab is in
+/// (`tab_room`) and the story the session's own record names: a named workspace's room
+/// first, then the session's story's, then the tab's story or folder room. A tab moved
+/// into a folder or another story's workspace never takes a story worker out of its
+/// story's room; one moved into a named workspace joins that workspace's room.
+pub fn rebound_workspace_id(story: Option<&str>, tab_room: Option<String>) -> Option<String> {
+    match tab_room {
+        Some(room) if named_workspace_id(Some(&room)).is_some() => Some(room),
+        tab_room => session_workspace_id(story, None).or(tab_room),
+    }
+}
+
 pub fn remote_workspace_id(story: Option<&str>, workspace: &str) -> Option<String> {
     session_workspace_id(story, None)
         .or_else(|| valid_segment(workspace).map(|id| format!("remote:{id}")))
