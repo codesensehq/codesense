@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createMovableReporter, startBodyMovable } from "./body-movable";
 import { applyWindowClaimed } from "./window-claimed";
@@ -9,6 +9,7 @@ const body = vi.hoisted(() => ({
   owned: new Set<string>(),
   visible: new Set<string>(),
   busy: new Set<string>(),
+  mounted: new Set<string>(),
   visibleListeners: new Set<(tile: string) => void>(),
   dirtyListeners: new Map<string, () => void>(),
   sent: [] as string[],
@@ -17,6 +18,7 @@ const body = vi.hoisted(() => ({
 vi.mock("./tile-body-owner", () => ({
   tileOwnedHere: (tile: string) => body.owned.has(tile),
   tileBodyVisible: (tile: string) => body.visible.has(tile),
+  tileBodyMounted: (tile: string) => body.mounted.has(tile),
   tileTeams: () => new Map<string, string>(),
   onTileVisible: (listener: (tile: string) => void) => {
     body.visibleListeners.add(listener);
@@ -111,30 +113,38 @@ describe("startBodyMovable", () => {
     stop?.();
     stop = null;
     applyWindowClaimed([]);
-    for (const set of [body.owned, body.visible, body.busy]) set.clear();
+    for (const set of [body.owned, body.visible, body.busy, body.mounted]) set.clear();
     body.sent.length = 0;
   });
 
-  it("reports an owned body that is neither visible nor busy, as the ack would let it go", () => {
-    body.owned.add(DOC);
-    stop = startBodyMovable();
-    applyWindowClaimed([DOC]);
-    expect(body.sent).toEqual([DOC]);
-  });
+  /** A body mounted here is flushed and let go by the ack, as one never mounted acks at once;
+   *  both are reported, and neither is when it is visible or busy. */
+  describe.each([false, true])("with the body mounted: %s", (mounted) => {
+    beforeEach(() => {
+      if (mounted) body.mounted.add(DOC);
+    });
 
-  it("does not report a visible or busy body, mounted or not, and reports it once it is neither", () => {
-    body.owned.add(DOC);
-    body.visible.add(DOC);
-    stop = startBodyMovable();
-    applyWindowClaimed([DOC]);
-    expect(body.sent).toEqual([]);
-    body.visible.delete(DOC);
-    body.busy.add(DOC);
-    body.visibleListeners.forEach((l) => l(DOC));
-    expect(body.sent).toEqual([]);
-    body.busy.delete(DOC);
-    body.dirtyListeners.get(DOC)?.();
-    expect(body.sent).toEqual([DOC]);
+    it("reports an owned body that is neither visible nor busy, as the ack would let it go", () => {
+      body.owned.add(DOC);
+      stop = startBodyMovable();
+      applyWindowClaimed([DOC]);
+      expect(body.sent).toEqual([DOC]);
+    });
+
+    it("does not report a visible or busy body, and reports it once it is neither", () => {
+      body.owned.add(DOC);
+      body.visible.add(DOC);
+      stop = startBodyMovable();
+      applyWindowClaimed([DOC]);
+      expect(body.sent).toEqual([]);
+      body.visible.delete(DOC);
+      body.busy.add(DOC);
+      body.visibleListeners.forEach((l) => l(DOC));
+      expect(body.sent).toEqual([]);
+      body.busy.delete(DOC);
+      body.dirtyListeners.get(DOC)?.();
+      expect(body.sent).toEqual([DOC]);
+    });
   });
 
   it("does not report a body this window does not own", () => {
