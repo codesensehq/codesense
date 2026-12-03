@@ -165,6 +165,10 @@ mod list {
             ("pane-x", "window_can_move_bodies", true),
             ("pane-x", "window_can_move_check_ack", true),
             ("pane-x", "window_bring_item", true),
+            ("pane-x", "window_claim_item", true),
+            ("pane-x", "window_claim_withdraw", true),
+            ("pane-x", "window_body_movable", true),
+            ("pane-x", "window_show_self", true),
             ("pane-x", "window_focus_body_owner", true),
         ] {
             assert_eq!(allowed(label, command), expected, "{label} {command}");

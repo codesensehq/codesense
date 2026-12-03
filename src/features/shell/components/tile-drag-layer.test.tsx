@@ -64,4 +64,51 @@ describe("TileDragLayer", () => {
       "pointer-events-none",
     );
   });
+
+  describe("the pinned edge", () => {
+    const EDGE = { left: 1168, top: 0, width: 32, height: 400 };
+    const pinZone = (root: HTMLElement) => root.querySelector<HTMLElement>("[data-pin-edge-zone]");
+
+    it("draws no pin zone when the drag offers none", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() => setTileDragView(VIEW));
+      expect(pinZone(container)).toBeNull();
+    });
+
+    it("draws the offered edge dimmed and unlabelled until the pointer reaches it", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() =>
+        setTileDragView({
+          ...VIEW,
+          pinEdge: { rect: EDGE, live: false, label: "Pin plan.md to the right edge" },
+        }),
+      );
+      const zone = pinZone(container)!;
+      expect(zone.dataset.live).toBe("false");
+      expect(zone.textContent).toBe("");
+      expect(zone.className).toContain("bg-accent/10");
+      expect(zone.style).toMatchObject({
+        left: "1168px",
+        top: "0px",
+        width: "32px",
+        height: "400px",
+      });
+    });
+
+    it("lights the edge with what the drop does while the pointer is in it", () => {
+      const { container } = render(<TileDragLayer />);
+      act(() =>
+        setTileDragView({
+          ...VIEW,
+          zone: null,
+          pinEdge: { rect: EDGE, live: true, label: "Pin plan.md to the right edge" },
+        }),
+      );
+      const zone = pinZone(container)!;
+      expect(zone.dataset.live).toBe("true");
+      expect(zone.className).toContain("bg-accent/30");
+      expect(zone.getAttribute("title")).toBe("Pin plan.md to the right edge");
+      expect(zone.textContent).toBe("Pin");
+    });
+  });
 });

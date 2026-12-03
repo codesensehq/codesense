@@ -43,6 +43,8 @@ export interface StatusLinePost {
   text: string;
   kind: StatusLineKind;
   action?: StatusLineAction;
+  /** A second button beside `action`, e.g. an Undo next to a Show. Closes the line like `action`. */
+  secondary?: StatusLineAction;
 }
 
 /** A posted line. `id` tells two posts apart. */
@@ -52,6 +54,7 @@ export interface StatusLineEntry {
   text: string;
   kind: StatusLineKind;
   action?: StatusLineAction;
+  secondary?: StatusLineAction;
 }
 
 /** One text for the live region. `seq` tells two identical texts apart. */
@@ -119,8 +122,15 @@ function buildSnapshot(): StatusLineState {
 
 function entry(line: Line | null): StatusLineEntry | null {
   if (!line) return null;
-  const { id, key, text, kind, action } = line;
-  return { id, ...(key !== undefined ? { key } : {}), text, kind, ...(action ? { action } : {}) };
+  const { id, key, text, kind, action, secondary } = line;
+  return {
+    id,
+    ...(key !== undefined ? { key } : {}),
+    text,
+    kind,
+    ...(action ? { action } : {}),
+    ...(secondary ? { secondary } : {}),
+  };
 }
 
 function announce(text: string) {
@@ -247,9 +257,18 @@ function waitingWithKey(key: string): Line | null {
 /** Post a line. Returns its id. */
 export function postStatusLine(post: StatusLinePost): number {
   nextId += 1;
-  const { key, text, action } = post;
+  const { key, text, action, secondary } = post;
   if (key === STATUS_LINE_HINT_KEY) {
-    hint = { id: nextId, key, text, kind: "info", action, remaining: null, announced: false };
+    hint = {
+      id: nextId,
+      key,
+      text,
+      kind: "info",
+      action,
+      secondary,
+      remaining: null,
+      announced: false,
+    };
     notify();
     return nextId;
   }
@@ -259,6 +278,7 @@ export function postStatusLine(post: StatusLinePost): number {
     text,
     kind: post.kind,
     action,
+    secondary,
     remaining: null,
     announced: false,
   };
@@ -268,14 +288,14 @@ export function postStatusLine(post: StatusLinePost): number {
     const isProgress = (l: Line) => l.kind === "progress" && progressUpdate;
     if (current?.key === key && isProgress(current)) {
       stopTimer();
-      Object.assign(current, { text, action, remaining: STATUS_LINE_MS });
+      Object.assign(current, { text, action, secondary, remaining: STATUS_LINE_MS });
       startTimer();
       notify();
       return current.id;
     }
     const same = waitingWithKey(key);
     if (same && isProgress(same)) {
-      Object.assign(same, { text, action });
+      Object.assign(same, { text, action, secondary });
       notify();
       return same.id;
     }
@@ -310,14 +330,14 @@ export function clearStatusLine(key: string): void {
   notify();
 }
 
-/** Run the line `id`'s action once and close the line. A line already gone is a no-op. */
-export function runStatusLineAction(id: number): void {
+/** Run the line `id`'s action (or its secondary) once and close the line. A line already gone is a no-op. */
+export function runStatusLineAction(id: number, which: "action" | "secondary" = "action"): void {
   const line = take(id);
   if (!line) return;
   notify();
   try {
     // A rejected action is the poster's to report: it posts its own line.
-    void Promise.resolve(line.action?.run()).catch(() => {});
+    void Promise.resolve(line[which]?.run()).catch(() => {});
   } catch {
     // A throwing action is the poster's to report, too.
   }

@@ -12,6 +12,7 @@ import { AccountSection } from "@/features/settings/components/account-section";
 import { useUiStore } from "@/shared/stores/ui-store";
 import { useShortcutHandler } from "@/shared/hooks/use-shortcut-handler";
 import { currentWindow } from "@/shared/lib/current-window";
+import { showWindow } from "@/shared/windows/show-window";
 import { startWatching, stopWatching } from "@/tauri/commands";
 import { CONTEXT_FILE_CHANGE_EVENT, type ContextFileChangePayload } from "@/tauri/events";
 import { registerWorkspaceWatchBridge } from "@/app/lib/workspace-watch-bridge";
@@ -64,11 +65,13 @@ import { useAgentRosterListener } from "@/features/viewer/hooks/use-agent-roster
 import { useAgentTabTitles } from "@/features/viewer/lib/agent-tab-titles";
 import { useAttendedAgentRelease } from "@/features/viewer/hooks/use-attended-agent-release";
 import { useOpenWorkspaceReveal } from "@/shared/hooks/use-open-workspace-reveal";
+import { useNamedWorkspaceRequests } from "@/shared/hooks/use-named-workspace-requests";
 import { WorkspaceWhereDialog } from "@/features/machines/components/workspace-where-dialog";
 // Installs the viewer store's driver for workspaces that live on a machine.
 import "@/features/machines/lib/remote-story-workspace";
 import { startMachineMemory } from "@/features/machines/lib/machine-memory-boot";
 import { useWorktreeRosterListener } from "@/features/viewer/hooks/use-worktree-roster-listener";
+import { useAgentOpenEvents } from "@/features/groups/use-agent-open-events";
 import { useEpicAssemblyListener } from "@/features/shell/hooks/use-epic-assembly-listener";
 import { useWindowTitle } from "@/app/hooks/use-window-title";
 import { useSourceRepoAttachment } from "@/features/attachment/hooks/use-source-repo-attachment";
@@ -311,6 +314,8 @@ function App() {
 
   // An agent's `open_workspace` shows the new session; a focused open brings it forward.
   useOpenWorkspaceReveal();
+  // Agents create, list, save and close named workspaces over MCP through the store.
+  useNamedWorkspaceRequests();
 
   // SW-WU-9: the ONE subscriber to the worktree-roster lifecycle events (changed +
   // reaped) — warms the app-root worktree store and keeps it live, so the Worktrees
@@ -320,6 +325,7 @@ function App() {
   // SLW-CO-8 (LD-B): route per-repo dev-env install completions into the
   // epic-assembly batch aggregator so the epic overlay rides the whole batch.
   useEpicAssemblyListener();
+  useAgentOpenEvents();
 
   // SW-LN-B51: a repo added mid-session gets its context path, and open worktree watches follow.
   useResolvedRepositoryPathsSync();
@@ -691,9 +697,7 @@ function App() {
             }
           }
           // Show window after state is fully loaded — prevents picker flash
-          currentWindow()
-            .show()
-            .catch(() => {});
+          showWindow().catch(() => {});
         });
     }
   }, [initialized]);

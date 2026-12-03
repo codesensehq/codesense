@@ -1,0 +1,157 @@
+{
+  "about": "Where an agent's tile_open lands with no target, in order: a ref from another context repo with no pin is refused pinFirst; a ref already in the tree is existing (nothing written); a pinned ref is placed (pinned); beside the calling agent's tile (besideAgent); else at the end of the arrangement, in the background (backgroundTab). The Rust landing module and the TS mirror each run every case.",
+  "cases": [
+    {
+      "name": "another repo's dashboard with no pin is refused pin-first",
+      "tree": { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" },
+      "ref": "dashboard:team:other:ops/board",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": { "refused": "pinFirst" }
+    },
+    {
+      "name": "another repo's doc with no pin is refused pin-first",
+      "tree": null,
+      "ref": "doc:other:ops/notes/plan.md",
+      "fileOrg": "acme",
+      "caller": null,
+      "pins": [],
+      "expect": { "refused": "pinFirst" }
+    },
+    {
+      "name": "a ref already a tile is existing, and nothing is written",
+      "tree": {
+        "kind": "split",
+        "axis": "row",
+        "children": [
+          { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" },
+          { "kind": "leaf", "id": "doc:acme:core/README.md", "workspaceId": "doc:acme:core/README.md" }
+        ],
+        "sizes": [50, 50]
+      },
+      "ref": "doc:acme:core/README.md",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": { "landing": "existing", "ops": [] }
+    },
+    {
+      "name": "a ref already a tab of a tile is existing",
+      "tree": {
+        "kind": "leaf",
+        "id": "agent:acme:core/dev",
+        "workspaceId": "agent:acme:core/dev",
+        "tabs": ["agent:acme:core/dev", "inbox:acme"],
+        "active": "agent:acme:core/dev"
+      },
+      "ref": "inbox:acme",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": { "landing": "existing", "ops": [] }
+    },
+    {
+      "name": "a pinned ref from another repo is placed as pinned",
+      "tree": { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" },
+      "ref": "dashboard:team:other:ops/board",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": ["dashboard:team:other:ops/board"],
+      "expect": {
+        "landing": "pinned",
+        "ops": [{ "op": "place", "leafId": "dashboard:team:other:ops/board" }]
+      }
+    },
+    {
+      "name": "beside the calling agent's tile, as a split after it",
+      "tree": {
+        "kind": "split",
+        "axis": "column",
+        "children": [
+          { "kind": "leaf", "id": "agent:acme:core/qa", "workspaceId": "agent:acme:core/qa" },
+          { "kind": "leaf", "id": "agent:acme:core/dev", "workspaceId": "agent:acme:core/dev" }
+        ],
+        "sizes": [50, 50]
+      },
+      "ref": "doc:acme:core/README.md",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": {
+        "landing": "besideAgent",
+        "ops": [
+          {
+            "op": "splitAt",
+            "targetLeafId": "agent:acme:core/dev",
+            "axis": "row",
+            "side": "after",
+            "leafId": "doc:acme:core/README.md"
+          }
+        ]
+      }
+    },
+    {
+      "name": "beside the tile that holds the calling agent as a tab",
+      "tree": {
+        "kind": "leaf",
+        "id": "inbox:acme",
+        "workspaceId": "inbox:acme",
+        "tabs": ["inbox:acme", "agent:acme:core/dev"],
+        "active": "inbox:acme"
+      },
+      "ref": "story-page:demo-1",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": {
+        "landing": "besideAgent",
+        "ops": [
+          {
+            "op": "splitAt",
+            "targetLeafId": "inbox:acme",
+            "axis": "row",
+            "side": "after",
+            "leafId": "story-page:demo-1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "with the caller not shown, at the end in the background",
+      "tree": { "kind": "leaf", "id": "agent:acme:core/qa", "workspaceId": "agent:acme:core/qa" },
+      "ref": "doc:acme:core/README.md",
+      "fileOrg": "acme",
+      "caller": "agent:acme:core/dev",
+      "pins": [],
+      "expect": {
+        "landing": "backgroundTab",
+        "ops": [{ "op": "place", "leafId": "doc:acme:core/README.md" }]
+      }
+    },
+    {
+      "name": "with no caller tile and an empty tree, in the background",
+      "tree": null,
+      "ref": "dashboard:private:acme/board",
+      "fileOrg": "acme",
+      "caller": null,
+      "pins": [],
+      "expect": {
+        "landing": "backgroundTab",
+        "ops": [{ "op": "place", "leafId": "dashboard:private:acme/board" }]
+      }
+    },
+    {
+      "name": "a machine-local ref names no repo and is never pin-first",
+      "tree": null,
+      "ref": "notes:scratch-1",
+      "fileOrg": "acme",
+      "caller": null,
+      "pins": [],
+      "expect": {
+        "landing": "backgroundTab",
+        "ops": [{ "op": "place", "leafId": "notes:scratch-1" }]
+      }
+    }
+  ]
+}

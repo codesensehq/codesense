@@ -58,7 +58,12 @@ fn killing_a_session_ends_the_child_and_its_grandchild() {
     host.register(pty, registration(session.as_str(), false))
         .expect("register the session");
     // The runner adopted the child into its process group as it spawned it.
-    host.write(&session, b"go\r").expect("send go");
+    host.write(
+        &session,
+        b"go\r",
+        codesense_pty_core::domain::InputOrigin::Person,
+    )
+    .expect("send go");
 
     let mut pids = Vec::new();
     assert!(

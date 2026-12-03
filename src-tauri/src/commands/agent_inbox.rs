@@ -43,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use super::await_blocking;
 use super::dashboard_launch::LaunchTeam;
 use super::route_to_context::ContextResolution;
+pub(crate) use crate::live_hub::inbox::select::InboxFilter;
 use crate::live_hub::inbox_events::{InboxChange, InboxEvent, INBOX_EVENT};
 use crate::weft::inbox::{
     self, InboxDelivery, InboxMessage, InboxReplyTeam, MessageOnClick, ReplyTo, HUMAN,
@@ -710,6 +711,67 @@ pub(crate) struct InboxView {
     /// own mail from other senders.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub thread_sessions: Option<Vec<String>>,
+    /// The team has older mail than `messages` holds: the live hub keeps only the newest
+    /// messages of each recipient class. Not part of the serialized view.
+    #[serde(skip)]
+    pub truncated: bool,
+    /// How many messages of the team's whole history go to the human and to agents. Not part
+    /// of the serialized view.
+    #[serde(skip)]
+    pub class_counts: InboxClassCounts,
+    /// The projection's index the view was built from, under the same lock as its rows: a
+    /// read its window cannot answer selects from it. Every view a projection builds carries
+    /// one, `fresh_projection`'s too; a read takes it off the view before any store read, and
+    /// the views it returns carry none. Not part of the serialized view.
+    #[serde(skip)]
+    pub index: crate::live_hub::inbox::InboxIndex,
+}
+
+/// A team's messages per recipient class, over its whole history.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct InboxClassCounts {
+    pub to_human: usize,
+    pub to_agents: usize,
+}
+
+impl InboxView {
+    /// How many messages of the team's whole history `scope` admits.
+    pub(crate) fn in_scope(&self, scope: InboxScope) -> usize {
+        let InboxClassCounts {
+            to_human,
+            to_agents,
+        } = self.class_counts;
+        match scope {
+            InboxScope::ToHuman => to_human,
+            InboxScope::ToAgents => to_agents,
+            InboxScope::All => to_human + to_agents,
+        }
+    }
+
+    /// Whether `messages` holds the newest `limit` messages `scope` admits: always for a view of
+    /// the whole history. A window holds the newest run of each class, so it holds them when
+    /// each class `scope` admits has `limit` rows here, or all of its history.
+    pub(crate) fn holds_newest(&self, scope: InboxScope, limit: usize) -> bool {
+        if !self.truncated {
+            return true;
+        }
+        let held = |to_human: bool| {
+            Iterator::count(
+                <[InboxRow]>::iter(&self.messages).filter(|m| (m.to == HUMAN) == to_human),
+            )
+        };
+        let InboxClassCounts {
+            to_human,
+            to_agents,
+        } = self.class_counts;
+        let human_held = held(true) >= usize::min(limit, to_human);
+        let agents_held = held(false) >= usize::min(limit, to_agents);
+        match scope {
+            InboxScope::ToHuman => human_held,
+            InboxScope::ToAgents => agents_held,
+            InboxScope::All => human_held && agents_held,
+        }
+    }
 }
 
 /// How long one inbox check may take. Past it, or on a store error, the check is tried
@@ -2661,21 +2723,36 @@ pub(crate) async fn list_messages(
     recipient_agent_id: Option<&str>,
     sessions: &[String],
 ) -> Result<InboxView, String> {
-    let mut view = list_messages_unbounded(host, team, scope, recipient_agent_id, sessions).await?;
-    view.matched = view.messages.len();
-    view.has_more = view.messages.len() > 500;
-    view.messages.truncate(500);
-    Ok(view)
+    let agent = recipient_agent_id
+        .map(str::trim)
+        .filter(|id| !str::is_empty(id));
+    let filter = InboxFilter {
+        scope,
+        addresses: agent.map(|agent| {
+            std::iter::once(agent)
+                .chain(
+                    sessions
+                        .iter()
+                        .map(|s| s.trim())
+                        .filter(|s| !str::is_empty(s)),
+                )
+                .map(str::to_string)
+                .collect()
+        }),
+        ..Default::default()
+    };
+    read_inbox(host, team, &filter, crate::live_hub::inbox::INBOX_WINDOW).await
 }
 
-/// `team`'s inbox projected from its store, for a host that keeps no projection.
+/// `team`'s whole inbox projected from its store, for a host that keeps no projection (or a
+/// windowed view without its index). It keeps every row, and nothing outlives the read.
 async fn fresh_projection(
     host: &dyn InboxHost,
     team: &LaunchTeam,
 ) -> Result<crate::live_hub::inbox::InboxProjection, String> {
     let batch =
         crate::live_hub::inbox::read_batch(host.team_store(team).await?, true, vec![]).await?;
-    let mut projection = crate::live_hub::inbox::InboxProjection::default();
+    let mut projection = crate::live_hub::inbox::InboxProjection::with_window(usize::MAX);
     projection.apply_batch(host, &host.sessions().await?, team, batch, &[]);
     Ok(projection)
 }
@@ -2693,49 +2770,182 @@ pub(crate) async fn needs_you_count(host: &dyn InboxHost, team: &LaunchTeam) -> 
     }
 }
 
-pub(crate) async fn list_messages_unbounded(
+/// `team`'s projected view and the index it was built from, taken off the view: no view a
+/// read returns pins the projection, whose next pass would otherwise copy it. A host with no
+/// projection projects the store.
+async fn projected_view(
     host: &dyn InboxHost,
     team: &LaunchTeam,
-    scope: InboxScope,
-    recipient_agent_id: Option<&str>,
-    sessions: &[String],
-) -> Result<InboxView, String> {
-    let mut view = match host.projected_inbox(team) {
+) -> Result<(InboxView, crate::live_hub::inbox::InboxIndex), String> {
+    let mut view = match InboxHost::projected_inbox(host, team) {
         Some(view) => view?,
         None => fresh_projection(host, team).await?.view_parts(team).build(),
     };
+    let index = std::mem::take(&mut view.index);
+    Ok((view, index))
+}
+
+/// `team`'s inbox as `filter` admits it: the newest `limit` rows, newest first, with `matched`
+/// over the whole history and `has_more`. A read of the scope alone whose window holds its
+/// newest rows reads no store rows, and a view keeps `truncated` only then. Any other read of
+/// a team with older history than the window selects over the projection's index and reads
+/// the selected rows the window lacks by id, at most `limit` of them. Only a host with no
+/// projection projects the whole store. The view it returns carries no index.
+pub(crate) async fn read_inbox(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+    filter: &InboxFilter,
+    limit: usize,
+) -> Result<InboxView, String> {
+    let (mut view, mut index) = projected_view(host, team).await?;
+    if view.truncated
+        && InboxFilter::is_scope_only(filter)
+        && InboxView::holds_newest(&view, filter.scope, limit)
+    {
+        Vec::retain(&mut view.messages, |m| {
+            InboxScope::admits(&filter.scope, &m.to)
+        });
+        view.matched = view.in_scope(filter.scope);
+    } else {
+        if view.truncated && !index.is_some() {
+            (view, index) = whole_view(host, team).await?;
+        }
+        let mut ids = if view.truncated {
+            index.select(filter).unwrap_or_default()
+        } else {
+            let fields: Vec<_> = view
+                .messages
+                .iter()
+                .rev()
+                .map(|m| InboxFilter::of_row(filter, m))
+                .collect();
+            InboxFilter::select(filter, &fields)
+        };
+        view.matched = ids.len();
+        ids.truncate(limit);
+        let mut held: std::collections::BTreeMap<i64, InboxRow> =
+            std::mem::take(&mut view.messages)
+                .into_iter()
+                .map(|m| (m.message_id, m))
+                .collect();
+        let missing: Vec<i64> = ids
+            .iter()
+            .filter(|id| !held.contains_key(id))
+            .copied()
+            .collect();
+        let mut read = read_missing(host, team, index, &missing).await?;
+        view.messages = ids
+            .iter()
+            .filter_map(|id| held.remove(id).or_else(|| read.remove(id)))
+            .collect();
+        view.truncated = false;
+    }
+    view.has_more = view.matched > limit;
+    view.messages.truncate(limit);
     for row in &mut view.messages {
         host.present_media(team, &mut row.attachments);
     }
-    if let Some(agent) = recipient_agent_id
-        .map(str::trim)
-        .filter(|id| !id.is_empty())
-    {
-        let addresses: std::collections::HashSet<_> = std::iter::once(agent)
-            .chain(sessions.iter().map(|s| s.trim()).filter(|s| !s.is_empty()))
-            .collect();
-        let mut ids: std::collections::HashSet<_> = view
+    Ok(view)
+}
+
+/// How many older carriers [`read_carrier`] reads from the store at a time.
+const CARRIER_BATCH: usize = 8;
+
+/// The newest row of `team`'s inbox that `filter` admits once presented, the rows the window
+/// holds first: the store is read only when none of those is admitted, then the older rows the
+/// index selects, newest first, [`CARRIER_BATCH`] at a time by id, stopping at the first one
+/// admitted. A row that presents otherwise (its image blocked) or is gone is passed over.
+pub(crate) async fn read_carrier(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+    filter: &InboxFilter,
+) -> Result<Option<InboxRow>, String> {
+    let (mut view, mut index) = projected_view(host, team).await?;
+    if view.truncated && !index.is_some() {
+        (view, index) = whole_view(host, team).await?;
+    }
+    let held_ids = {
+        let fields: Vec<_> = view
             .messages
             .iter()
-            .filter(|m| addresses.contains(m.from.as_str()) || addresses.contains(m.to.as_str()))
-            .map(|m| m.message_id)
+            .rev()
+            .map(|m| InboxFilter::of_row(filter, m))
             .collect();
-        loop {
-            let old = ids.len();
-            for m in &view.messages {
-                if m.in_reply_to.is_some_and(|id| ids.contains(&id)) {
-                    ids.insert(m.message_id);
-                }
-            }
-            if ids.len() == old {
-                break;
+        InboxFilter::select(filter, &fields)
+    };
+    let mut held: std::collections::BTreeMap<i64, InboxRow> = std::mem::take(&mut view.messages)
+        .into_iter()
+        .map(|m| (m.message_id, m))
+        .collect();
+    for id in &held_ids {
+        let Some(mut row) = held.remove(id) else {
+            continue;
+        };
+        host.present_media(team, &mut row.attachments);
+        if InboxFilter::carries_cached(filter, &row) {
+            return Ok(Some(row));
+        }
+    }
+    if !view.truncated {
+        return Ok(None);
+    }
+    let older: Vec<i64> = index
+        .select(filter)
+        .unwrap_or_default()
+        .into_iter()
+        // The window's rows are passed over: those it holds were tried or carry no cached image.
+        .filter(|id| !held_ids.contains(id) && !held.contains_key(id))
+        .collect();
+    // What each batch's read needs is taken now: the index is let go before any store read.
+    let batches: Vec<_> = older
+        .chunks(CARRIER_BATCH)
+        .map(|ids| index.continuation(ids))
+        .collect();
+    drop(index);
+    if <[_]>::is_empty(&batches) {
+        return Ok(None);
+    }
+    let sessions = InboxHost::sessions(host).await?;
+    let path = InboxHost::team_store(host, team).await?;
+    for batch in batches {
+        let read = batch.read_rows(host, &sessions, team, path.clone()).await?;
+        // Newest first, as the index selected them.
+        for (_, mut row) in read.into_iter().rev() {
+            host.present_media(team, &mut row.attachments);
+            if InboxFilter::carries_cached(filter, &row) {
+                return Ok(Some(row));
             }
         }
-        view.messages.retain(|m| ids.contains(&m.message_id));
     }
-    view.messages.retain(|m| scope.admits(&m.to));
+    Ok(None)
+}
 
-    Ok(view)
+/// `team`'s whole history projected from its store, as [`projected_view`] gives it.
+async fn whole_view(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+) -> Result<(InboxView, crate::live_hub::inbox::InboxIndex), String> {
+    let mut view = fresh_projection(host, team).await?.view_parts(team).build();
+    let index = std::mem::take(&mut view.index);
+    Ok((view, index))
+}
+
+/// The rows `missing` names, read from `team`'s store by id. `index` is let go before the
+/// read: only what the read needs of it is kept.
+async fn read_missing(
+    host: &dyn InboxHost,
+    team: &LaunchTeam,
+    index: crate::live_hub::inbox::InboxIndex,
+    missing: &[i64],
+) -> Result<std::collections::BTreeMap<i64, InboxRow>, String> {
+    if <[i64]>::is_empty(missing) {
+        return Ok(Default::default());
+    }
+    let continuation = index.continuation(missing);
+    drop(index);
+    let sessions = InboxHost::sessions(host).await?;
+    let path = InboxHost::team_store(host, team).await?;
+    continuation.read_rows(host, &sessions, team, path).await
 }
 
 /// The human read message `message_id` of `team`'s inbox in the app. Only a message
@@ -2887,15 +3097,65 @@ pub(crate) fn message_kind(
     holders: &inbox::RoleHolders,
     sessions: &KnownSessions,
 ) -> inbox::MessageKind {
-    let session = sessions.find(&m.from).and_then(|s| s.session.as_deref());
-    let ids: Vec<&str> = std::iter::once(m.from.as_str()).chain(session).collect();
-    inbox::MessageKind::resolve(
+    resolved_kind(
+        &m.from,
         m.kind,
         m.reply_to.as_deref(),
         m.via.as_deref(),
-        &m.from,
-        &|role| holders.any_holds(role, &ids),
+        holders,
+        sessions,
     )
+}
+
+/// [`message_kind`] of a message from `from` with the stored `kind`, `reply_to` and `via`.
+pub(crate) fn resolved_kind(
+    from: &str,
+    kind: Option<inbox::MessageKind>,
+    reply_to: Option<&str>,
+    via: Option<&str>,
+    holders: &inbox::RoleHolders,
+    sessions: &KnownSessions,
+) -> inbox::MessageKind {
+    let session = sessions.find(from).and_then(|s| s.session.as_deref());
+    let ids: Vec<&str> = std::iter::once(from).chain(session).collect();
+    inbox::MessageKind::resolve(kind, reply_to, via, from, &|role| {
+        holders.any_holds(role, &ids)
+    })
+}
+
+/// What an inbox row shows of the session list: its names, and whether its reply target has
+/// ended. A change to the list that leaves this alone leaves the row alone.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct RosterView {
+    pub from_name: String,
+    pub to_name: String,
+    pub reply_to_name: Option<String>,
+    pub reply_target_ended: bool,
+}
+
+impl RosterView {
+    /// The view of a message from `from` to `to`, with its Reply-To as [`shown_reply_to`]
+    /// shows it.
+    pub(crate) fn of(
+        host: &dyn InboxHost,
+        sessions: &KnownSessions,
+        from: &str,
+        to: &str,
+        reply_to: Option<&str>,
+    ) -> Self {
+        RosterView {
+            from_name: address_name(host, sessions, from),
+            to_name: address_name(host, sessions, to),
+            reply_to_name: reply_to.map(|r| match ReplyTo::parse(r) {
+                ReplyTo::Role(role) => role.to_string(),
+                ReplyTo::Address(address) => address_name(host, sessions, address),
+            }),
+            reply_target_ended: match ReplyTo::parse(reply_to.unwrap_or(from)) {
+                ReplyTo::Role(_) | ReplyTo::Address(HUMAN) => false,
+                ReplyTo::Address(address) => !sessions.find(address).is_some_and(|s| s.running),
+            },
+        }
+    }
 }
 
 pub(crate) fn inbox_row(
@@ -2906,22 +3166,20 @@ pub(crate) fn inbox_row(
 ) -> InboxRow {
     let kind = message_kind(&m, holders, sessions);
     m.reply_to = shown_reply_to(m.reply_to);
-    let reply_to_name = m.reply_to.as_deref().map(|r| match ReplyTo::parse(r) {
-        ReplyTo::Role(role) => role.to_string(),
-        ReplyTo::Address(address) => address_name(host, sessions, address),
-    });
-    let reply_target_ended = match ReplyTo::parse(m.reply_to.as_deref().unwrap_or(&m.from)) {
-        ReplyTo::Role(_) | ReplyTo::Address(HUMAN) => false,
-        ReplyTo::Address(address) => !sessions.find(address).is_some_and(|s| s.running),
-    };
+    let RosterView {
+        from_name,
+        to_name,
+        reply_to_name,
+        reply_target_ended,
+    } = RosterView::of(host, sessions, &m.from, &m.to, m.reply_to.as_deref());
     InboxRow {
         conversation: super::agent_read_model::conversation_key(&m, &Default::default()),
         to_role: m.role,
         reply_to_name,
         reply_target_ended,
         message_id: m.id,
-        from_name: address_name(host, sessions, &m.from),
-        to_name: address_name(host, sessions, &m.to),
+        from_name,
+        to_name,
         to_human: m.to == HUMAN,
         unread: m.read_at_ms.is_none() && m.withdrawn_at_ms.is_none(),
         from: m.from,

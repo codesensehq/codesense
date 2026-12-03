@@ -86,6 +86,37 @@ fn notify_posts_the_event_once() {
     );
 }
 
+/// The token a launch's settings put after the verb goes out as a header, on both verbs that
+/// post; a hook without one sends none.
+#[test]
+fn a_tabs_token_rides_its_hooks_posts() {
+    const TOKEN: &str = "0123456789abcdef0123456789abcdef";
+    for verb in ["notify", "reply-check"] {
+        let (port, rx) = listener();
+        let env = [
+            ("CODESENSE_API_PORT", port.as_str()),
+            ("CODESENSE_TAB_SESSION_ID", "tab-1"),
+        ];
+        let stop = br#"{"hook_event_name":"Stop","session_id":"abc","stop_hook_active":false}"#;
+        let out = hook(&[verb, "--tab-token", TOKEN], stop, &env);
+        assert!(out.status.success());
+        let request = String::from_utf8(rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(
+            request.contains(&format!("\r\nX-Codesense-Hook-Token: {TOKEN}\r\n")),
+            "{verb}: {request}"
+        );
+
+        let (port, rx) = listener();
+        let env = [
+            ("CODESENSE_API_PORT", port.as_str()),
+            ("CODESENSE_TAB_SESSION_ID", "tab-1"),
+        ];
+        assert!(hook(&[verb], stop, &env).status.success());
+        let request = String::from_utf8(rx.recv_timeout(Duration::from_secs(5)).unwrap()).unwrap();
+        assert!(!request.contains("X-Codesense-Hook-Token"), "{verb}");
+    }
+}
+
 #[test]
 fn reply_check_prints_the_apps_block_once() {
     let (port, rx) = listener_answering(r#"{"block":"42"}"#);

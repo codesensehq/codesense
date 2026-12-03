@@ -34,6 +34,7 @@ use std::time::Instant;
 use serde::Serialize;
 use tauri::{Emitter, Manager, Runtime};
 
+use super::claims::{ClaimBook, Seen};
 use super::focus_cmd;
 use super::item_key::ItemKey;
 use super::label::MAIN_LABEL;
@@ -85,6 +86,11 @@ pub struct WindowEntry {
     listening: bool,
     /// A rescue notice held until the window is ready to hear it.
     notice_pending: Option<RescueReason>,
+    /// Not hidden by the app (`shown::set_shown`): true at creation, and a minimize leaves it.
+    shown: bool,
+    /// The tiles whose bodies the window owns that a claim waits on or is moving
+    /// (`claims::ClaimBook`), sorted; written by `State::take_claimed`.
+    claimed: Vec<String>,
 }
 
 impl WindowEntry {
@@ -104,6 +110,8 @@ impl WindowEntry {
             settle_until: None,
             listening: false,
             notice_pending: None,
+            shown: true,
+            claimed: Vec::new(),
         }
     }
 }
@@ -135,6 +143,11 @@ pub struct WindowSlice {
     pub incoming: Option<Incoming>,
     /// Every satellite-owned key (canonical string) → its owner, in every window's slice.
     pub owners: BTreeMap<String, String>,
+    /// The app has not hidden the window (`shown::set_shown`); a minimized window is shown.
+    pub shown: bool,
+    /// The tiles whose bodies this window owns and another window claims: the owner reports
+    /// `window_body_movable` for these only.
+    pub claimed: Vec<String>,
 }
 
 /// A window as the window list names it: its label, kind and window number.
@@ -175,6 +188,9 @@ pub trait WindowHost {
     /// Tells each window of `to` that the window list changed. A host that shows no windows
     /// ignores it.
     fn list_changed(&self, _to: Vec<String>) {}
+    /// A claim may be due a re-run (`claims::run_due`): an owner, holder or move changed. A
+    /// host that runs no claims ignores it.
+    fn claims_due(&self) {}
 }
 
 /// The event every window hears when a window is added, removed or turns ready. Its payload
@@ -229,6 +245,11 @@ impl<R: Runtime> WindowHost for tauri::AppHandle<R> {
             }
         });
     }
+
+    fn claims_due(&self) {
+        let app = self.clone();
+        tauri::async_runtime::spawn(async move { super::claims::run_due_app(&app).await });
+    }
 }
 
 /// Why window membership is frozen. A quit is never unfrozen; `main`'s state-applied hook
@@ -281,6 +302,7 @@ impl std::fmt::Debug for Sink {
 struct State {
     entries: BTreeMap<String, WindowEntry>,
     moves: MoveBook,
+    claims: ClaimBook,
     sink: Sink,
     frozen: Option<Frozen>,
     /// Recovery notices from boot, for `main` to show (`window_main_state_applied`).
@@ -351,6 +373,8 @@ impl State {
             pending: e.pending,
             incoming: e.incoming.clone(),
             owners: self.owners(),
+            shown: e.shown,
+            claimed: e.claimed.clone(),
         })
     }
 
@@ -369,12 +393,42 @@ impl State {
 
     /// Bumps every window's slice once: the owner map, which every slice carries, changed.
     /// `main` goes first.
+    /// The claimed sets move with the owners, and a claim waiting on an owner or holder may
+    /// be due.
     fn bump_owner_maps(&mut self, host: &impl WindowHost) {
+        self.take_claimed();
         let labels: Vec<String> = self.entries.keys().cloned().collect();
         self.bump_slice(host, MAIN_LABEL);
         for label in labels.iter().filter(|l| *l != MAIN_LABEL) {
             self.bump_slice(host, label);
         }
+        if !self.claims.is_empty() {
+            host.claims_due();
+        }
+    }
+
+    /// The owner and holder of the tile `key`'s body: what a claim waiting on them watches.
+    fn seen(&self, key: &ItemKey, facts: &BodyFacts) -> Seen {
+        let holder = self.body_holder(&key.id, facts).unwrap_or_else(|| key.clone());
+        (self.owner(&holder).to_owned(), holder)
+    }
+
+    /// Writes each window's claimed set from the claim book; the labels whose set changed.
+    fn take_claimed(&mut self) -> Vec<String> {
+        let mut claimed: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (key, facts) in self.claims.claimed() {
+            let (owner, _) = self.seen(key, facts);
+            claimed.entry(owner).or_default().insert(key.id.clone());
+        }
+        let mut changed = Vec::new();
+        for e in self.entries.values_mut() {
+            let now: Vec<String> = claimed.remove(&e.label).unwrap_or_default().into_iter().collect();
+            if e.claimed != now {
+                e.claimed = now;
+                changed.push(e.label.clone());
+            }
+        }
+        changed
     }
 
     /// Tells every window that the window list changed, if it did since they were last told.
@@ -457,6 +511,19 @@ impl State {
         }
         if let Some(reason) = notice {
             WindowHost::emit_rescued(host, label, reason);
+        }
+        Ok(())
+    }
+
+    /// Sets whether the app shows `label`. A change pushes that window's slice once.
+    fn set_shown(&mut self, host: &impl WindowHost, label: &str, shown: bool) -> Result<(), String> {
+        let entry = self
+            .entries
+            .get_mut(label)
+            .ok_or_else(|| format!("no window {label:?}"))?;
+        if entry.shown != shown {
+            entry.shown = shown;
+            self.bump_slice(host, label);
         }
         Ok(())
     }
@@ -947,6 +1014,26 @@ impl Locked<'_> {
         &mut self.state.moves
     }
 
+    pub fn claim_book(&mut self) -> &mut ClaimBook {
+        &mut self.state.claims
+    }
+
+    pub fn claims_ref(&self) -> &ClaimBook {
+        &self.state.claims
+    }
+
+    /// See `State::seen`.
+    pub fn seen(&self, key: &ItemKey, facts: &BodyFacts) -> Seen {
+        State::seen(&self.state, key, facts)
+    }
+
+    /// The claim book changed: each window whose claimed set did gets its slice.
+    pub fn claims_changed(&mut self, host: &impl WindowHost) {
+        for label in State::take_claimed(&mut self.state) {
+            State::bump_slice(&mut self.state, host, &label);
+        }
+    }
+
     pub fn book_ref(&self) -> &MoveBook {
         &self.state.moves
     }
@@ -1150,6 +1237,7 @@ impl WindowRegistry {
             state: Mutex::new(State {
                 entries: BTreeMap::from([(MAIN_LABEL.to_owned(), main)]),
                 moves: <MoveBook as Default>::default(),
+                claims: <ClaimBook as Default>::default(),
                 sink: Sink(sink),
                 frozen: None,
                 notices: Vec::new(),
@@ -1198,6 +1286,11 @@ impl WindowRegistry {
     #[cfg(test)]
     pub fn ready(&self, host: &impl WindowHost, label: &str) -> Result<(), String> {
         State::ready(&mut self.lock(), host, label)
+    }
+
+    /// Sets whether the app shows `label` (`shown::set_shown`, the one caller outside tests).
+    pub fn set_shown(&self, host: &impl WindowHost, label: &str, shown: bool) -> Result<(), String> {
+        State::set_shown(&mut self.lock(), host, label, shown)
     }
 
     /// Sets `label`'s Layout. A window sets only its own; `main` may set any. When
@@ -1767,7 +1860,7 @@ mod slices {
             v,
             serde_json::json!({
                 "label": "main", "kind": "main", "number": 1, "version": 1, "layoutRef": null,
-                "items": [], "pending": false, "owners": {}
+                "items": [], "pending": false, "owners": {}, "shown": true, "claimed": []
             })
         );
     }

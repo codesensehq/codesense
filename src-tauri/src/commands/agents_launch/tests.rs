@@ -1026,6 +1026,26 @@ fn files_under(dir: &Path) -> serde_json::Map<String, serde_json::Value> {
     files
 }
 
+/// `text` with each launch's hook token, minted fresh per launch, as `<HOOK_TOKEN>`.
+#[cfg(cap_agent_cli_sockets)]
+fn mask_hook_tokens(text: &str) -> String {
+    let flag = codesense_host_proto::hook::TOKEN_ARG;
+    let mut masked = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find(flag) {
+        let after = at + flag.len() + 1;
+        masked.push_str(&rest[..after.min(rest.len())]);
+        rest = &rest[after.min(rest.len())..];
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        masked.push_str("<HOOK_TOKEN>");
+        rest = &rest[end..];
+    }
+    masked.push_str(rest);
+    masked
+}
+
 /// The full launch of each runtime, interactive and headless, with and without an MCP
 /// allowlist, and of every shipped starter, matches the recorded golden: the adapter's
 /// recipe, the resolved launch, the argv and env each spawn site runs with, and every file
@@ -1422,6 +1442,7 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
             for (from, to) in &tokens {
                 text = text.replace(from.as_str(), to);
             }
+            let text = mask_hook_tokens(&text);
             golden.insert(key, serde_json::from_str(&text).unwrap());
         }
     }
@@ -1481,6 +1502,7 @@ fn builtin_adapter_launches_match_the_recorded_golden() {
         for (from, to) in &tokens {
             text = text.replace(from.as_str(), to);
         }
+        let text = mask_hook_tokens(&text);
         golden.insert(
             format!("{runtime}-profile-open Interactive"),
             serde_json::from_str(&text).unwrap(),

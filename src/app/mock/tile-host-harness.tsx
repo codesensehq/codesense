@@ -34,13 +34,16 @@ import {
 import { createPortal } from "react-dom";
 
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { HtmlViewer } from "@/features/dashboard/components/html-viewer";
 import { PinStrip } from "@/features/shell/components/pinned-edge";
 import { setBarOpen, showPin, usePinnedEdge } from "@/features/shell/lib/pinned-edge-store";
 import { BAR_RAIL_PX } from "@/features/shell/lib/right-bar-dock";
 import { BAR_DEFAULT_RATIO, barWidth } from "@/features/shell/lib/right-bar-width";
-import { TileRailFace, type TileTab } from "@/features/viewer/components/tile-tab-bar";
+import type { TileTab } from "@/features/viewer/components/tile-tab-bar";
 import {
+  CellRailFace,
+  CellRailName,
   TileTabFrame,
   TileTabsContext,
   type TileTabsView,
@@ -101,6 +104,8 @@ interface HarnessState {
   floor: boolean;
   /** The floor collapsed the nav, and has not given it back. */
   navFolded: boolean;
+  /** The bar opens over the right of the tiles, as a window too narrow to dock it does. */
+  over: boolean;
 }
 
 let state: HarnessState = {
@@ -115,6 +120,7 @@ let state: HarnessState = {
   dragLayer: false,
   floor: false,
   navFolded: false,
+  over: false,
 };
 const listeners = new Set<() => void>();
 const set = (patch: Partial<HarnessState>) => {
@@ -219,6 +225,7 @@ const api = {
   width: (px: number) => set({ width: px }),
   nav: (open: boolean) => set({ nav: open, navFolded: false }),
   floor: (on: boolean) => set({ floor: on }),
+  over: (on: boolean) => set({ over: on }),
   cap: (n: number | undefined) => set({ cap: n }),
   keep: (key: string) => void kept.add(key),
   hold: (key: string) => set({ held: new Set([...state.held, key]) }),
@@ -269,7 +276,8 @@ const renderBody = (key: string, context: TileBodyContext) => (
 const renderSkeleton = () => <div data-tile-skeleton="pane" className="h-full w-full bg-muted" />;
 
 const tabOf = (key: string): TileTab => ({ key, kind: "file", name: `docs/plans/${key}.md` });
-const renderRail = (key: string) => <TileRailFace tab={tabOf(key)} />;
+const renderRail = (cell: string) => <CellRailFace cell={cell} />;
+const renderRailName = (cell: string) => <CellRailName cell={cell} />;
 
 function HarnessFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
   return (
@@ -294,6 +302,7 @@ function useHarnessFloor(s: HarnessState): TileWidthFloor | undefined {
               else if (!collapse && state.navFolded) set({ nav: true, navFolded: false });
             },
             renderRail,
+            renderRailName,
           }
         : undefined,
     [s.floor, folded, navGives],
@@ -322,54 +331,61 @@ export function TileHostHarness() {
     [s.tabs],
   );
   return (
-    <main className="relative flex h-screen" style={{ width: s.width }}>
-      {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
-      <section className="min-w-0 flex-1">
-        <TileTabsContext.Provider value={tabsView}>
-          <TileHost
-            node={s.root}
-            renderBody={renderBody}
-            renderSkeleton={renderSkeleton}
-            wrapBody={HarnessFrame}
-            onSizesCommit={api.sizes}
-            zoomPath={s.zoomPath}
-            cellTabs={s.tabs}
-            keepAliveCap={s.cap}
-            widthFloor={widthFloor}
-            pins={pins}
-            paneKey={paneKey}
-            paneSlot={paneKey === null ? null : slot}
-            bodyLayer={layer}
+    <TooltipProvider>
+      <main className="relative flex h-screen" style={{ width: s.width }}>
+        {s.nav && <nav data-testid="harness-nav" className="w-48 shrink-0" />}
+        <section className="min-w-0 flex-1">
+          <TileTabsContext.Provider value={tabsView}>
+            <TileHost
+              node={s.root}
+              renderBody={renderBody}
+              renderSkeleton={renderSkeleton}
+              wrapBody={HarnessFrame}
+              onSizesCommit={api.sizes}
+              zoomPath={s.zoomPath}
+              cellTabs={s.tabs}
+              keepAliveCap={s.cap}
+              widthFloor={widthFloor}
+              pins={pins}
+              paneKey={paneKey}
+              paneSlot={paneKey === null ? null : slot}
+              paneOver={s.over}
+              bodyLayer={layer}
+            />
+          </TileTabsContext.Provider>
+        </section>
+        {paneKey !== null && (
+          <div
+            ref={setSlot}
+            data-testid="right-bar"
+            className={s.over ? "pointer-events-none absolute inset-y-0 right-0" : "shrink-0"}
+            style={
+              s.over
+                ? { width: `${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+                : { flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }
+            }
           />
-        </TileTabsContext.Provider>
-      </section>
-      {paneKey !== null && (
-        <div
-          ref={setSlot}
-          data-testid="right-bar"
-          className="shrink-0"
-          style={{ flex: `0 0 ${barWidth(BAR_DEFAULT_RATIO, s.width - BAR_RAIL_PX).px}px` }}
-        />
-      )}
-      {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
-      <div
-        ref={setLayer}
-        data-tile-body-layer=""
-        className="pointer-events-none absolute inset-0 z-0"
-      />
-      <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
-        <DialogContent data-testid="harness-modal">
-          <DialogTitle>Modal</DialogTitle>
-          <button type="button" data-testid="harness-modal-button">
-            Modal button
-          </button>
-        </DialogContent>
-      </Dialog>
-      {s.dragLayer &&
-        createPortal(
-          <div data-testid="harness-drag-layer" className="fixed inset-0 z-50 cursor-grabbing" />,
-          document.body,
         )}
-    </main>
+        {pinKeys.length > 0 && <PinStrip placed={NONE_PLACED} onFocusPlaced={() => {}} />}
+        <div
+          ref={setLayer}
+          data-tile-body-layer=""
+          className="pointer-events-none absolute inset-0 z-0"
+        />
+        <Dialog open={s.modal} onOpenChange={(open) => api.modal(open)}>
+          <DialogContent data-testid="harness-modal">
+            <DialogTitle>Modal</DialogTitle>
+            <button type="button" data-testid="harness-modal-button">
+              Modal button
+            </button>
+          </DialogContent>
+        </Dialog>
+        {s.dragLayer &&
+          createPortal(
+            <div data-testid="harness-drag-layer" className="fixed inset-0 z-50 cursor-grabbing" />,
+            document.body,
+          )}
+      </main>
+    </TooltipProvider>
   );
 }

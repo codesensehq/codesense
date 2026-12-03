@@ -1227,6 +1227,10 @@ pub struct LaunchMeta {
     /// person launched it.
     pub launched_by: Option<String>,
     pub story: Option<String>,
+    /// The named workspace (`ws:<slug>`) the session was launched into: its chat room before
+    /// any story or folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<String>,
     /// The org and team the session was launched in, where its inbox lives. Not on the
     /// wire.
     #[serde(skip)]
@@ -4135,12 +4139,14 @@ fn chat_workspace_for_entry(entry: &LaunchEntry) -> Option<String> {
     if entry.hand_chat == hand_chat::HandChat::Left {
         return entry.chat_workspace_id.clone();
     }
-    entry.chat_workspace_id.clone().or_else(|| {
-        super::workspace_chat::session_workspace_id(
-            entry.meta.story.as_deref(),
-            entry.worktree_dir.as_deref(),
-        )
-    })
+    super::workspace_chat::resolve::named_workspace_id(entry.meta.workspace.as_deref())
+        .or_else(|| entry.chat_workspace_id.clone())
+        .or_else(|| {
+            super::workspace_chat::session_workspace_id(
+                entry.meta.story.as_deref(),
+                entry.worktree_dir.as_deref(),
+            )
+        })
 }
 
 /// Capture workspace context without changing launch provenance or story identity.
@@ -7178,6 +7184,7 @@ fn remote_launch_meta(record: &super::pty_layout::RemoteShellRecord) -> LaunchMe
         display_name: record.name.clone(),
         launched_by: identity.launched_by.clone(),
         story: identity.story.clone(),
+        workspace: None,
         team: launch_team_from_key(&record.team_key),
         role: identity.role.clone(),
         queue_role: identity.queue_role.clone().flatten(),

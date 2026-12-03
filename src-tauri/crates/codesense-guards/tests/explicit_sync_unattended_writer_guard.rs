@@ -2617,7 +2617,20 @@ const MAX_UNRESOLVED_PATHS: usize = 282;
 /// iterator and git2 calls (`agents/guardrails.rs`, the adapters' guardrail ports and the
 /// committed-tree read in `context_repo/inheritance.rs`) are written with typed receivers or
 /// fully qualified paths, so the graph resolves them. None calls a write primitive.
-const MAX_UNRESOLVED_METHODS: usize = 6_607;
+/// Named workspaces take it to 6_642. The branch they land on already measured 6_625: 14 from
+/// changes merged without a ceiling raise, not itemised here, and 4 from the store
+/// of named workspaces (named_workspaces/mod.rs):
+/// `.kind()` in `list_in`, `.find(..)` in `put_in`, `.retain(..)` in `delete_in` and `.path()` in
+/// `data_dir`. The MCP tools add 17: `.find(..)` in `plan_named` (commands/workspace_open.rs);
+/// `.register()` in `request`, `.is_empty()` in `close_action`, and two `.find(..)` and two
+/// `.as_str()` in `find_row` (mcp/named_workspace_tools.rs); and in mcp/handler.rs `.is_empty()`
+/// in `open_workspace`, `.handle_for_session(..)` in `caller_names`, two `.is_empty()`, a
+/// `.last()` and three `.as_str()` in `ensure_named_workspace`, and `.as_str()` in
+/// `record_named_agent` and `workspace_save`. They are std file-type, path, iterator,
+/// collection, string and JSON reads, a read of the launch registry and the bridge's own
+/// in-memory request map; the store's file writes go through its existing atomic writer, and
+/// none of these calls a write primitive.
+const MAX_UNRESOLVED_METHODS: usize = 6_642;
 
 /// The most lines each census list prints on failure; the env vars print them all.
 const LISTING_CAP: usize = 100;

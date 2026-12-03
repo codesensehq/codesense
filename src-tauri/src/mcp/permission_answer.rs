@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 use codesense_pty_core::agent_cli::permission::{AskChoice, PermissionAsk, PreviewKind};
 
-use crate::agent_state::{AskAnswer, AskDropped, AskLookup, HeldAsk};
+use crate::agent_state::{AskAnswer, AskDropped, AskLookup, HeldAsk, PermissionAnswerWrite};
 use crate::commands::dashboard_launch::DashboardLaunchState;
 use crate::groups::verb::{Fix, RefusalReason, Reply};
 
@@ -50,13 +50,10 @@ pub(crate) struct Answered {
     pub resolves_card: bool,
 }
 
-/// Why an answer wrote nothing, or failed to.
+/// Why an answer wrote nothing: refused before or at its write, which never reports ok.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AnswerError {
-    /// Refused before anything was written.
     Refused(Reply),
-    /// The keystroke didn't reach the CLI; the ask is held again.
-    Write(String),
 }
 
 /// Why an answer's keystroke wasn't written.
@@ -64,6 +61,10 @@ pub(crate) enum AnswerError {
 pub(crate) enum WriteError {
     /// The asking session takes no automatic input now: it is held, or over its spend cap.
     Refused(String),
+    /// The answer no longer holds the ask: a person answered it, or it moved on.
+    Stale,
+    /// The asker's screen doesn't show the held ask, so an allow isn't typed.
+    Mismatch,
     /// The write failed.
     Failed(String),
 }
@@ -248,9 +249,11 @@ fn ask_json(held: &HeldAsk) -> Value {
 }
 
 /// `permission_answer`: answer `handle`'s held ask `ask_id` with `choice`, writing its keys once
-/// through `write(session, keys)`. The ask is marked as being answered before the write, so a
-/// second answer refuses; the answer replaces it once the write lands, unless a person typed
-/// meanwhile, and a refused or failed write opens it to an answer again.
+/// through `write(token, keys)`, which writes only under the token's check. The ask is marked as
+/// being answered before the write, so a second answer refuses; the answer replaces it once the
+/// write lands, unless a person typed meanwhile. A refused or failed write opens it to an answer
+/// again, reports `staleAsk` (or `sessionHeld` for a held or capped asker) and is never the
+/// agent's answer.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn answer<W, F>(
     tiles: bool,
@@ -263,7 +266,7 @@ pub(crate) async fn answer<W, F>(
     write: W,
 ) -> Result<Answered, AnswerError>
 where
-    W: FnOnce(String, &'static str) -> F,
+    W: FnOnce(PermissionAnswerWrite, &'static str) -> F,
     F: Future<Output = Result<(), WriteError>>,
 {
     if !tiles {
@@ -273,7 +276,7 @@ where
         )));
     }
     let (asker, by) = asker_session(launch, caller, handle).map_err(AnswerError::Refused)?;
-    let (keys, rejects, answer) = launch
+    let ((keys, rejects, answer), token) = launch
         .turns()
         .answer_ask(&asker, |lookup| {
             let held = answerable(lookup)?;
@@ -305,22 +308,28 @@ where
             Ok(((picked.keys, picked.rejects, answer.clone()), answer))
         })
         .map_err(AnswerError::Refused)?;
-    if let Err(error) = write(asker.clone(), keys).await {
-        launch.turns().unanswer(&asker, &answer.ask_id);
-        return Err(match error {
-            WriteError::Refused(why) => AnswerError::Refused(refused_with(
+    if let Err(error) = write(token, keys).await {
+        launch.turns().unanswer(&asker, &answer);
+        let stale = RefusalReason::StaleAsk.refusal_text();
+        return Err(AnswerError::Refused(match error {
+            WriteError::Refused(why) => refused_with(
                 RefusalReason::SessionHeld,
                 format!("{} {why}", RefusalReason::SessionHeld.refusal_text()),
-            )),
-            WriteError::Failed(error) => AnswerError::Write(error),
-        });
+            ),
+            WriteError::Stale => refused(RefusalReason::StaleAsk),
+            WriteError::Mismatch => refused(RefusalReason::AskMismatch),
+            WriteError::Failed(error) => refused_with(
+                RefusalReason::StaleAsk,
+                format!("{stale} The answer didn't reach the CLI: {error}"),
+            ),
+        }));
     }
-    let kept = launch.turns().commit_answer(&asker, &answer.ask_id, rejects);
+    let resolves_card = launch.turns().commit_answer(&asker, &answer, rejects);
     Ok(Answered {
         handle: handle.to_owned(),
         session: asker,
         answer,
-        resolves_card: kept && rejects,
+        resolves_card,
     })
 }
 

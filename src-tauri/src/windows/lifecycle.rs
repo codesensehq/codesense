@@ -119,7 +119,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
 
     fn hide_main(&self) {
         if let Some(window) = super::main_window(self) {
-            if let Err(e) = window.hide() {
+            if let Err(e) = super::shown::hide(&window) {
                 log::warn!(target: "windows", "hide main failed: {e}");
             }
         }
@@ -128,7 +128,7 @@ impl<R: Runtime> LifecycleHost for tauri::AppHandle<R> {
     fn show_main_window(&self) {
         match super::main_window(self) {
             Some(window) => {
-                let _ = window.show();
+                let _ = super::shown::show(&window);
                 let _ = window.set_focus();
             }
             None => log::warn!(target: "system", "no 'main' window to show"),

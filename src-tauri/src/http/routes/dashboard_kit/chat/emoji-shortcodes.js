@@ -4,11 +4,9 @@
 import {h,imeKey} from './dom.js';
 import {EMOJI_COPY} from './copy.js';
 import {linkChatStyles} from './mount-ids.js';
-import {insertAt,loadEmoji,shortcodeAt,shortcodeMatches,withTone} from './emoji-core.js';
+import {insertAt,loadEmoji,shortcodeAt,shortcodeMatches,shortcodeOpening,withTone} from './emoji-core.js';
 
 let shortcodeIds=0;
-// A shortcode's colon, alone or with its first letter: the data is read from here, ahead of the second letter, so a quick `:party` then Enter finds it.
-const OPENING=/(?:^|\s):\p{L}?$/u;
 
 // mountEmojiShortcodes(box, {load, onInsert, tone, host, styles}): the list for textarea `box`, appended to `host` (box's parent when null or unset; a
 // positioned element the list sits above), closed until a shortcode is typed. A polite status line, also in `host`, says how many rows it lists.
@@ -31,20 +29,22 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  root.append(rows,foot);
  (host??box.parentElement).append(root,status);
  box.setAttribute('aria-autocomplete','list');
- // data: the emoji once read; loading: the read on its way; failedAt: the colon of the shortcode whose read failed, not read again for. at: the open
- // shortcode; matches: its rows; active: the selected row. dismissed: the colon of a shortcode Esc closed, which stays closed while it is typed on.
- let data=null,loading=false,failedAt=null,at=null,matches=[],active=0,dismissed=-1,composing=false,destroyed=false;
+ // data: the emoji once read; loading: the read on its way; failedAt: the colon of the shortcode whose read failed, not read again for; failedText:
+ // the text when it failed, null once an update sees other text. at: the open shortcode; matches: its rows; active: the selected row. dismissed: the
+ // colon of a shortcode Esc closed, which stays closed while it is typed on.
+ let data=null,loading=false,failedAt=null,failedText=null,at=null,matches=[],active=0,dismissed=-1,composing=false,destroyed=false;
  const tone=()=>{const t=Number(toneOf());return Number.isInteger(t)&&t>=0&&t<=5?t:0;};
  const glyphOf=item=>withTone(item.e,item.toneable,tone());
 
- // Read the data for the shortcode at `start`, once at a time and once per shortcode after a failure; the list draws when it arrives.
- function read(start){
-  if(data||loading||destroyed||start===failedAt)return;
+ // Read the data for the shortcode at `start`, once at a time and once per shortcode after a failure (`retry`: a bare colon typed since, maybe at the
+ // same index after a send cleared the box); the list draws when it arrives. Enter while it is on its way reaches the page with the text as typed.
+ function read(start,retry=false){
+  if(data||loading||destroyed||(start===failedAt&&!retry))return;
   loading=true;
   loadEmoji(load).then(d=>{
    data=d;loading=false;
    if(!destroyed&&doc.activeElement===box)update();
-  },()=>{loading=false;failedAt=start;});
+  },()=>{loading=false;failedAt=start;failedText=box.value;});
  }
  function close(){
   if(!at)return;
@@ -77,11 +77,13 @@ export function mountEmojiShortcodes(box,{load,onInsert=()=>{},tone:toneOf=()=>0
  }
  // What the text says now: the shortcode at the caret, its matches once the data is read, or nothing.
  function update(){
+  if(failedText!==null&&box.value!==failedText)failedText=null;
   const found=box.readOnly||composing||box.selectionStart!==box.selectionEnd?null:shortcodeAt(box.value,box.selectionStart);
   if(!found){
    dismissed=-1;close();
-   const before=box.value.slice(0,box.selectionStart);
-   if(!data&&!box.readOnly&&!composing&&box.selectionStart===box.selectionEnd&&OPENING.test(before))read(before.lastIndexOf(':'));
+   // A shortcode's colon, alone or with its first letter: the data is read from here, ahead of the second letter, so a quick `:party` then Enter finds it.
+   const open=shortcodeOpening(box.value,box.selectionStart);
+   if(!data&&!box.readOnly&&!composing&&box.selectionStart===box.selectionEnd&&open>=0)read(open,open===box.selectionStart-1&&failedText===null);
    return;
   }
   if(found.start===dismissed){close();return;}

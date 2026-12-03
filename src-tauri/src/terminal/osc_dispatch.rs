@@ -207,7 +207,8 @@ mod tests {
         let output = || events.output("tab-7");
         let type_then_prompt = |bytes: &[u8]| {
             let before = prompts();
-            host.write(&tab, bytes).unwrap();
+            host.write(&tab, bytes, codesense_pty_core::domain::InputOrigin::Person)
+                .unwrap();
             assert!(
                 wait_until(|| prompts() > before),
                 "no prompt after {bytes:?}: {:?}",
@@ -222,11 +223,21 @@ mod tests {
 
         type_then_prompt(b"false\r");
         type_then_prompt(b"sh -c 'kill -9 $$'\r");
-        host.write(&tab, b"sleep 30\r").unwrap();
+        host.write(
+            &tab,
+            b"sleep 30\r",
+            codesense_pty_core::domain::InputOrigin::Person,
+        )
+        .unwrap();
         assert!(wait_until(|| output().contains("sleep 30")));
         std::thread::sleep(std::time::Duration::from_millis(300));
         type_then_prompt(b"\x1a");
-        host.write(&tab, b"fg\r").unwrap();
+        host.write(
+            &tab,
+            b"fg\r",
+            codesense_pty_core::domain::InputOrigin::Person,
+        )
+        .unwrap();
         assert!(wait_until(|| output().matches("fg").count() >= 1));
         std::thread::sleep(std::time::Duration::from_millis(300));
         type_then_prompt(b"\x03");

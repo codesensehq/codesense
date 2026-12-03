@@ -19,6 +19,7 @@ const REPO_ROOT = resolve(__dirname, "../..");
 // The files whose `invoke("…")` calls are the TS command wrappers, relative to this directory.
 const EXTRACTOR_FILES = [
   "commands.ts",
+  "named-workspaces.ts",
   "../features/dashboard/lib/verb-dispatch.ts",
   "../shared/stores/local-profile-store.ts",
   "../shared/lib/local-profile-session.ts",
@@ -48,8 +49,9 @@ const invokePattern = /invoke\s*(?:<[^>]*>)?\s*\(\s*["']([a-z0-9_]+)["']/g;
 // `flags` hosts the release flags' boot-value commands.
 // `windows` hosts the window commands; `windows::commands` hosts the window registry's.
 // `groups::commands` hosts the group store's commands (group files and window pins).
+// `named_workspaces` hosts the saved named workspaces' commands.
 const handlerPattern =
-  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands)(?:::\w+)*::(\w+)/g;
+  /(?:commands|license::commands|dashboard_publish|verbs::commands|records::commands|mcp|mcp_registration|menu|renderer_watchdog|live_hub|weft|gif|flags|windows|groups::commands|named_workspaces)(?:::\w+)*::(\w+)/g;
 // The same pattern held to a whole `generate_handler!` entry, so `zz_commands::foo` can't
 // pass through its `commands::foo` substring. No `g` flag: `.test()` with `g` is stateful.
 const handlerEntryPattern = new RegExp(`^(?:${handlerPattern.source})$`);

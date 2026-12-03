@@ -89,6 +89,41 @@ fn classic_scenarios_report_true_counts() {
 }
 
 #[test]
+fn every_run_records_its_partials() {
+    let tmp = tempfile::tempdir().unwrap();
+    let (mut tree, _) = shaped(&tmp);
+    let index = index_of(tree.stories());
+    let cache_dir = tmp.path().join("scan-cache");
+    // A partial every 512 ticks, so every run sends some: a scan of the
+    // 2,000 files ticks at least once a file, and a partial at every tick
+    // would rebuild the whole tree thousands of times a scan.
+    pipeline_scanner::set_bench_partial_every(Some(512));
+    let scenarios = classic_scenarios(&mut tree, &index, 1, false, APP_DEADLINE, &cache_dir);
+    pipeline_scanner::set_bench_partial_every(None);
+    for scenario in &scenarios.unwrap() {
+        for run in &scenario.runs {
+            let ScanCounts {
+                partials,
+                first_partial_us,
+                ..
+            } = run.counts;
+            assert!(partials > 0, "{}: a bench scan streams", scenario.scenario);
+            assert!(
+                first_partial_us.is_some(),
+                "{}: a first partial when one was sent",
+                scenario.scenario
+            );
+            let json = serde_json::to_value(run).unwrap();
+            assert_eq!(json["partials"], partials);
+            assert_eq!(
+                json["first_partial_us"],
+                serde_json::json!(first_partial_us)
+            );
+        }
+    }
+}
+
+#[test]
 fn a_scan_past_the_deadline_still_reports_its_counts() {
     let tmp = tempfile::tempdir().unwrap();
     let (mut tree, _) = shaped(&tmp);
@@ -118,6 +153,7 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
         DIRTY_FILES
     );
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let access = ContentAccess::new(
         tree.root().canonicalize().unwrap(),
         None,
@@ -145,8 +181,11 @@ fn first_paint_reads_the_root_and_its_fill_one_level_below() {
         "a second run is timed warm"
     );
     // The root's eager listing opens the same: its files and its child
-    // folders' own files.
+    // folders' own files. Cold, as the paint's heads are forgotten first; warm, none.
     assert_eq!(report.folders[0].files_read, 1);
+    assert!(report.folders[0].cold_ms > 0.0);
+    assert_eq!(report.folders[0].warm_files_read, 0);
+    assert!(report.row_meta_len >= 1, "the notes' head is kept");
 }
 
 #[test]
@@ -225,7 +264,8 @@ fn linked_tree(root: &Path) {
     ] {
         let path = root.join(path);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, body).unwrap();
+        fs::write(&path, body).unwrap();
+        settle(&path).unwrap();
     }
     std::os::unix::fs::symlink(root.join("a/one.md"), root.join("a/linked.md")).unwrap();
     std::os::unix::fs::symlink(root, root.join("a/loop")).unwrap();
@@ -271,13 +311,14 @@ fn the_listing_walk_lists_what_the_file_view_lists_and_ends_on_a_link_loop() {
             (String::from("a/b"), 1)
         ]
     );
-    // Listing `a` reads its two files, `b`'s file and, through the link, the
-    // root's listed files (none: its only file is a secret).
+    // Listing `a` reads `one.md` and `b`'s file; `linked.md` resolves to `one.md`, so its head
+    // is the one just kept. Through the link, the root has no listed files (its only file is a
+    // secret).
     crate::commands::file_surface::ROW_READS.take();
     ContentAccess::new(root.canonicalize().unwrap(), None, CallerScope::Human)
         .untinted_rows(Some("a"))
         .unwrap();
-    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 3);
+    assert_eq!(crate::commands::file_surface::ROW_READS.take(), 2);
 }
 
 #[cfg(unix)]
@@ -397,18 +438,28 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     );
     assert_eq!(
         keys(&tree["classic"][0]["runs"][0]),
-        ["hits", "inline", "ms", "over_10s", "stale"]
+        [
+            "first_partial_us",
+            "hits",
+            "inline",
+            "ms",
+            "over_10s",
+            "partials",
+            "stale"
+        ]
     );
     assert_eq!(tree["classic"][2]["scenario"], "relaunch");
     assert_eq!(
         keys(&tree["classic"][2]["runs"][0]),
         [
             "file_bytes",
+            "first_partial_us",
             "hits",
             "inline",
             "load_ms",
             "ms",
             "over_10s",
+            "partials",
             "snapshot_ms",
             "stale",
             "write_ms"
@@ -416,7 +467,10 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     );
     assert_eq!(tree["classic"][2]["runs"][0]["inline"], 0);
     assert!(report.table().contains("load ms"));
-    assert_eq!(keys(&tree["html"]), ["dirty", "first_paint", "folders"]);
+    assert_eq!(
+        keys(&tree["html"]),
+        ["dirty", "first_paint", "folders", "row_meta_len"]
+    );
     assert_eq!(
         keys(&tree["html"]["first_paint"]),
         [
@@ -433,12 +487,14 @@ fn a_generated_run_reports_every_scenario_and_writes_only_its_sandbox() {
     assert_eq!(
         keys(folder),
         [
+            "cold_ms",
             "files_read",
             "folder",
             "list_p50_ms",
             "list_p95_ms",
             "rows",
             "scoped",
+            "warm_files_read",
             "whole"
         ]
     );
@@ -458,6 +514,7 @@ fn a_root_run_leaves_every_file_under_the_root_unchanged() {
     commit_and_dirty(&tree, mix.wide_folder()).unwrap();
     // A file the view lists, which an edit on the root would write.
     fs::write(tree.root().join("notes.md"), "# Notes\n").unwrap();
+    settle(&tree.root().join("notes.md")).unwrap();
     let before = snapshot(tree.root());
     let root = tree.root().to_str().unwrap();
 

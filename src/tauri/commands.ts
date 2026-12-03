@@ -773,8 +773,13 @@ export const terminalShellInfo = () => invoke<TerminalShellInfo>("terminal_shell
 export const setTerminalShellOverride = (shell?: string) =>
   invoke<TerminalShellInfo>("set_terminal_shell_override", { shell: shell?.trim() || null });
 
-export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
-  invoke<void>("write_pty", { sessionId, data });
+/**
+ * Write `data` into a session as typed. A page's automatic write (a chat bind's prime and its
+ * Enter nudges) passes `"agent"`: it is refused `askOpen` while the session waits on a
+ * permission ask, and never counts as the person's keystroke.
+ */
+export const writePty = (sessionId: RuntimeSessionReference, data: string, origin?: "agent") =>
+  invoke<void>("write_pty", { sessionId, data, ...(origin ? { origin } : {}) });
 
 /**
  * SW-GS-23: reliably submit a single line to an agent CLI's PTY. Unlike
@@ -791,6 +796,10 @@ export const writePty = (sessionId: RuntimeSessionReference, data: string) =>
  * "left the box" from "still held"; callers that must know (the guarded auto-inject
  * path) map `submitted:false` to a distinct `send-not-submitted` reason. Callers
  * that don't care (the user chat/conflict send) ignore the result.
+ *
+ * `origin` is who the line comes from: an agent's or a page's (the default) is refused
+ * `askOpen` while the session waits on a permission ask; the person's own composer
+ * passes `"person"`.
  */
 export const submitPtyLine = (
   sessionId: RuntimeSessionReference,
@@ -800,6 +809,7 @@ export const submitPtyLine = (
     confirmMs?: number;
     timeoutMs?: number;
     maxNudges?: number;
+    origin?: "person" | "agent";
   } = {},
 ) =>
   invoke<{ submitted: boolean }>("submit_pty_line", {
@@ -809,6 +819,7 @@ export const submitPtyLine = (
     confirmMs: opts.confirmMs ?? SUBMIT_CONFIRM_MS,
     timeoutMs: opts.timeoutMs ?? SUBMIT_TIMEOUT_MS,
     maxNudges: opts.maxNudges ?? SUBMIT_MAX_NUDGES,
+    origin: opts.origin ?? "agent",
   });
 
 /** What became of a person's prompt (`send_prompt_to_agent`). `unknown` may have
@@ -3483,6 +3494,11 @@ export const resolveRenderedDocument = (
   error: string | null,
 ) => invoke<void>("resolve_rendered_document", { requestId, capture, error });
 
+/** Answers an agent's `open_terminal_tab` with tiles on: where its new terminal landed in the
+ *  tiles (`placeOpenedTerminalInTile`). */
+export const resolveTerminalTilePlacement = (requestId: string, placement: unknown) =>
+  invoke<void>("resolve_terminal_tile_placement", { requestId, placement });
+
 export const resolveCanvasRender = (
   requestId: string,
   pngBase64: string | null,
@@ -3496,6 +3512,15 @@ export const resolveCanvasRender = (
  */
 export const resolveOpenWorkspaceMachine = (requestId: string, error: string | null) =>
   invoke<void>("resolve_open_workspace_machine", { requestId, error });
+
+/** Reply leg of an MCP named-workspace tool (`workspace_list`, `workspace_save`,
+ *  `workspace_close`, `open_workspace {target:"workspace"}`): the store's `result`, or the
+ *  `error` it hit. Unanswered, the tool fails after 20 seconds. */
+export const resolveNamedWorkspaceRequest = (
+  requestId: string,
+  result: unknown,
+  error: string | null,
+) => invoke<void>("resolve_named_workspace_request", { requestId, result, error });
 
 /**
  * SW-AW-4: reply leg of the blocking `ask_user` MCP verb. The answer bridge
@@ -6130,6 +6155,9 @@ export type GroupCommitReply =
 /** The group file's head, or null when it never existed. Refused with tiles off. */
 export const groupRead = (org: string, file: GroupFileRef) =>
   invoke<GroupHead | null>("group_read", { org, file });
+/** Selects the group file `id` in the file manager, never opening or writing it. Refused with
+ *  tiles off and for an id the store refuses or that names no file. */
+export const groupReveal = (org: string, id: string) => invoke<void>("group_reveal", { org, id });
 /** Writes a gesture's kit ops on the rev the window last read. Refused with tiles off. */
 export const groupCommit = (org: string, file: GroupFileRef, baseRev: number, ops: KitOp[]) =>
   invoke<GroupCommitReply>("group_commit", { org, file, baseRev, ops });
@@ -7256,6 +7284,9 @@ export interface AgentLaunchOpenArgs {
    *  where it was created: this picks where a new one is created, and must match an
    *  existing one. Story launches only. */
   machineId?: string;
+  /** The named workspace (`ws:<slug>`) the agent launches into; its chat room is that
+   *  workspace's. */
+  workspace?: string;
 }
 
 /** The launch's outcome; `invalid`, `alreadyLive` and `busy` carry a plain sentence. */
@@ -11109,6 +11140,23 @@ export const windowFocusBodyOwner = (
   key: import("@/shared/windows/item-key").ItemKey,
   tab: import("@/shared/windows/item-key").ItemKey | null = null,
 ) => invoke<void>("window_focus_body_owner", { key, tab });
+
+/** Claims `key`'s live body for this window, which shows it; resolves with how the claim ended. */
+export const windowClaimItem = (
+  key: import("@/shared/windows/item-key").ItemKey,
+  tab: import("@/shared/windows/item-key").ItemKey | null = null,
+) => invoke<import("@/shared/windows/window-slice").ClaimEnd>("window_claim_item", { key, tab });
+
+/** This window stopped showing `key`: its claim on the body is dropped. */
+export const windowClaimWithdraw = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_claim_withdraw", { key });
+
+/** This window owns `key`'s body, which a claim waits on, and the body can move now. */
+export const windowBodyMovable = (key: import("@/shared/windows/item-key").ItemKey) =>
+  invoke<void>("window_body_movable", { key });
+
+/** Marks this window shown, then shows it natively; only through `showWindow()`. */
+export const windowShowSelf = () => invoke<void>("window_show_self");
 
 /** This window's answer to `window:hand-off`. */
 export const windowHandOffAck = (ack: import("@/shared/windows/window-slice").HandOffAck) =>

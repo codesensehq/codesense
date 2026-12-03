@@ -1,0 +1,88 @@
+// SPDX-License-Identifier: MIT
+/**
+ * Hears the two events an agent's `tile_open` sends the landing window and shows them. The tile
+ * itself arrives through the group file's own delta, so these only mark and tell:
+ *
+ * - `tiles:agent-opened`: marks the tab (`agent-opens-store.ts`) and posts one status line,
+ *   "<agent> opened <tile> · Show", with Undo for the layout. Show is the person's own focus on
+ *   the tile; the open itself never moves focus.
+ * - `tiles:pin-first`: asks the person to pin a ref from another context repo, which nothing was
+ *   written for (`PinFirstDialog`).
+ *
+ * With the tiles flag off nothing listens.
+ */
+import { useEffect } from "react";
+
+import { tileNameOf, openKeyInTiles, undoTileLayout } from "@/features/viewer/lib/tile-key-actions";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
+import { getActiveTeamKey } from "@/shared/lib/team-key";
+import { safeUnlisten } from "@/shared/lib/tauri-listeners";
+import { postStatusLine } from "@/shared/stores/status-line-store";
+import { listenScoped } from "@/shared/windows/listen-scoped";
+import {
+  TILES_AGENT_OPENED_EVENT,
+  TILES_PIN_FIRST_EVENT,
+  type TilesAgentOpenedPayload,
+  type TilesPinFirstPayload,
+} from "@/tauri/events";
+
+import { useAgentOpensStore } from "./agent-opens-store";
+
+/** The undo key the status line's Undo shows. */
+const UNDO_KEY_HINT = "⌥⌘Z";
+
+function onAgentOpened({ tileKey, landing, agent }: TilesAgentOpenedPayload): void {
+  useAgentOpensStore.getState().mark(tileKey, { agent, landing });
+  const teamKey = getActiveTeamKey();
+  postStatusLine({
+    kind: "offer",
+    text: `${agent} opened ${tileNameOf(teamKey, tileKey)}`,
+    action: { label: "Show", run: () => void openKeyInTiles(teamKey, tileKey) },
+    secondary: {
+      label: "Undo",
+      keyHint: UNDO_KEY_HINT,
+      run: () => void undoTileLayout(teamKey),
+    },
+  });
+}
+
+function onPinFirst({ tileKey, repo, agent }: TilesPinFirstPayload): void {
+  useAgentOpensStore.getState().askPin({ tileKey, repo, agent });
+}
+
+/** Mount once at the app root. */
+export function useAgentOpenEvents(): void {
+  useEffect(() => {
+    let disposed = false;
+    const unlisteners: (() => void)[] = [];
+    void (async () => {
+      if (!(await tilesEnabled())) return;
+      const handlers = [
+        listenScoped<TilesAgentOpenedPayload>(
+          TILES_AGENT_OPENED_EVENT,
+          "this-window",
+          (event) => onAgentOpened(event.payload),
+          () => true,
+        ),
+        listenScoped<TilesPinFirstPayload>(
+          TILES_PIN_FIRST_EVENT,
+          "this-window",
+          (event) => onPinFirst(event.payload),
+          () => true,
+        ),
+      ];
+      for (const pending of handlers) {
+        void pending
+          .then((unlisten) => {
+            if (disposed) safeUnlisten(unlisten);
+            else unlisteners.push(unlisten);
+          })
+          .catch(() => {});
+      }
+    })();
+    return () => {
+      disposed = true;
+      unlisteners.forEach(safeUnlisten);
+    };
+  }, []);
+}

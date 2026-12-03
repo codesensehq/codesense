@@ -553,6 +553,59 @@
   font-size: 12px;
   color: var(--ibx-fg2);
 }
+/* A small tile's ask on one line: the agent's name ellipsizes first, then Review becomes its icon
+   (`data-fit="icon"`), then the line wraps to two (`data-fit="wrap"`); the file name never cuts. */
+.ibx-asks-line {
+  padding: 4px 10px;
+}
+.ibx-ask-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+}
+.ibx-ask-line[data-fit="wrap"] {
+  flex-wrap: wrap;
+  white-space: normal;
+}
+.ibx-ask-line-who {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 600;
+}
+.ibx-ask-line-what {
+  flex: none;
+}
+.ibx-ask-line-file,
+.ibx-ask-line-cmd {
+  font-family: var(--ibx-mono);
+}
+.ibx-ask-line[data-fit="wrap"] .ibx-ask-line-what {
+  flex: 1 1 100%;
+  order: 1;
+  white-space: normal;
+}
+.ibx-ask-line[data-fit="wrap"] .ibx-ask-line-file {
+  overflow-wrap: anywhere;
+}
+/* A command takes what is left and ellipsizes; a file name never does. */
+.ibx-ask-line-what[data-command] {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ibx-ask-line-more {
+  flex: none;
+  color: var(--ibx-mfg);
+}
+.ibx .ibx-gobtn.ibx-ask-line-review {
+  flex: none;
+  margin-left: auto;
+}
 /* A pins read that failed: one line in the zone, with Retry. */
 /* The pins read failed: its own row, or an item beside the story pin in the story's row. */
 .ibx-ov-pins-failed {

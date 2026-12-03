@@ -27,6 +27,14 @@ import type { AgentTreeNode } from "@/features/viewer/lib/agent-list-view";
 import { agentRowLabel } from "@/features/viewer/lib/agent-row-presentation";
 import { activateAndFocusTrayWorkspace } from "@/features/viewer/lib/focus-cascade";
 import { leaveGroupFor, switchToGroup } from "@/features/viewer/lib/group-menu";
+import {
+  closeNamedWorkspaceTile,
+  deleteNamedWorkspaceTile,
+  duplicateNamedWorkspaceTile,
+  nameNamedWorkspace,
+  newNamedWorkspace,
+  openSavedNamedWorkspace,
+} from "@/features/viewer/lib/named-workspaces-app";
 import { showAgent } from "@/features/viewer/lib/show-agent";
 import { useTreeStoryStatus } from "@/features/viewer/lib/team-surface-store";
 import { cn } from "@/lib/utils";
@@ -35,16 +43,7 @@ import { useTeamWorkspaces } from "@/shared/hooks/use-team-workspaces";
 import { basename } from "@/shared/lib/path";
 import { markOfAgentStatus } from "@/shared/lib/status-mark";
 import { withErrorToast } from "@/shared/lib/with-error-toast";
-import {
-  closeNamedWorkspace,
-  createNamedWorkspace,
-  deleteNamedWorkspace,
-  duplicateNamedWorkspace,
-  openNamedWorkspace,
-  renameNamedWorkspace,
-  saveNamedWorkspace,
-  useNamedWorkspaces,
-} from "@/shared/stores/named-workspaces";
+import { saveNamedWorkspace, useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { useStatusState } from "@/shared/stores/status-taxonomy-store";
 import { shownGroupsOf, useViewerStore } from "@/shared/stores/viewer-store";
 import type { AgentSessionRow } from "@/tauri/commands";
@@ -119,10 +118,8 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
     waiting,
     onDelete: setDeleting,
   });
-  const newWorkspace = () => {
-    const id = createNamedWorkspace({ createdBy: "person" });
-    openNamedWorkspace(id);
-  };
+  const newWorkspace = () =>
+    withErrorToast(newNamedWorkspace(teamKey), "Couldn't make a workspace: ");
   const loose = agents.get(null) ?? NO_AGENTS;
   const searching = query.trim() !== "";
 
@@ -236,10 +233,7 @@ export function WorkspacesList({ teamKey }: { teamKey: string }) {
           setDeleting(null);
           // An open one closes first; its agents keep running.
           withErrorToast(
-            (row.open
-              ? closeNamedWorkspace(row.id, { interactive: false })
-              : Promise.resolve()
-            ).then(() => deleteNamedWorkspace(row.id)),
+            deleteNamedWorkspaceTile(teamKey, row.id),
             "Couldn't delete the workspace: ",
           );
         }}
@@ -341,7 +335,7 @@ interface WorkspaceRowProps {
 /** Shows a row's workspace in the bottom pane, opening a saved one first. */
 function openRow(teamKey: string, row: WorkspaceListRow): void {
   if (row.named && !row.open) {
-    openNamedWorkspace(row.id);
+    withErrorToast(openSavedNamedWorkspace(teamKey, row.id), "Couldn't open the workspace: ");
     return;
   }
   leaveGroupFor(teamKey, row.id);
@@ -414,7 +408,12 @@ const WorkspaceRow = memo(function WorkspaceRow({
             onDone={(next) => {
               setRenaming(false);
               if (next && next !== row.name)
-                withErrorToast(renameNamedWorkspace(row.id, next), "Couldn't rename: ");
+                withErrorToast(
+                  nameNamedWorkspace(row.id, next).then((problem) => {
+                    if (problem) throw new Error(problem);
+                  }),
+                  "Couldn't rename: ",
+                );
             }}
           />
         ) : (
@@ -538,9 +537,7 @@ function RowMenu({
         )}
         {unsaved && <DropdownMenuItem onSelect={() => save(row.id)}>Save…</DropdownMenuItem>}
         {row.open && unsaved && (
-          <DropdownMenuItem
-            onSelect={() => void closeNamedWorkspace(row.id, { interactive: true })}
-          >
+          <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, row.id)}>
             Close…
           </DropdownMenuItem>
         )}
@@ -548,7 +545,7 @@ function RowMenu({
           <DropdownMenuItem
             onSelect={() =>
               row.named
-                ? void closeNamedWorkspace(row.id, { interactive: true })
+                ? void closeNamedWorkspaceTile(teamKey, row.id)
                 : workspace && void closeChip(teamKey, workspace)
             }
           >
@@ -562,7 +559,7 @@ function RowMenu({
               Rename
               <span className="ml-auto text-xs text-muted-foreground">F2</span>
             </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => duplicateNamedWorkspace(row.id)}>
+            <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, row.id)}>
               Duplicate
             </DropdownMenuItem>
             {!unsaved && (

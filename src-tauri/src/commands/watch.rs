@@ -5573,6 +5573,42 @@ mod tests {
         );
     }
 
+    /// A branch switch reaches the roster through the worktree watch's sink, not this watch:
+    /// it keeps exactly one non-recursive admin dir per plain clone, and none for a clone whose
+    /// `.git` is a file.
+    #[test]
+    fn wu14_watches_one_non_recursive_admin_dir_per_plain_clone() {
+        let tmp = tempfile::TempDir::new().unwrap();
+        let plain = tmp.path().join("plain");
+        std::fs::create_dir_all(plain.join(".git")).unwrap();
+        let linked = tmp.path().join("linked");
+        std::fs::create_dir_all(&linked).unwrap();
+        std::fs::write(linked.join(".git"), "gitdir: /elsewhere\n").unwrap();
+        let app = tauri::test::mock_builder()
+            .manage(WatcherState::default())
+            .manage(crate::live_hub::LiveHub::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        start_watching_impl(app.handle().clone(), vec![], 0).unwrap();
+        let state = app.state::<WatcherState>();
+
+        register_managed_clone_worktree_watch(app.handle(), &state, &[plain.clone(), linked]);
+
+        let admin = plain.join(".git").join("worktrees");
+        let owned = state.worktree_admin_dirs.lock().unwrap().clone();
+        assert_eq!(owned, HashSet::from([admin.clone()]));
+        let watcher = state.watcher_handle().expect("the watcher started");
+        let again = watcher
+            .watch(WatchDir {
+                path: admin,
+                recursive: false,
+            })
+            .unwrap();
+        assert!(matches!(again, WatchOutcome::AlreadyAttached(_)));
+        register_managed_clone_worktree_watch(app.handle(), &state, &[]);
+        assert!(state.worktree_admin_dirs.lock().unwrap().is_empty());
+    }
+
     /// SW-WU-14 detach-on-switch: activating team B after team A returns team A's now-stale
     /// `.git/worktrees` dirs (those not in B's set) for detach, and leaves `owned` equal to
     /// B's set — so the watch-set tracks the active team's scan-set instead of accumulating.

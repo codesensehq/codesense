@@ -651,6 +651,11 @@ impl TopicRegistry {
             topics,
         }
     }
+    /// Drops `topic`, so a test can make a patch of it fail.
+    #[cfg(test)]
+    pub(crate) fn forget_topic(&mut self, topic: &str) {
+        self.topics.remove(topic);
+    }
     /// The entries and approximate bytes of (topic, key)'s delta log, if the view exists.
     pub fn view_log(&self, topic: &str, key: &str) -> Option<(usize, usize)> {
         let view = self.topics.get(topic)?.views.get(key)?;

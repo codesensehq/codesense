@@ -2,9 +2,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 /**
- * With tiles on a workspace tile draws no tab strip, so the terminal layout picker is the way
- * to see a workspace's terminals side by side: it shows for a workspace with several terminals
- * and no grid, and each preset draws every terminal as a pane laid out that way.
+ * With tiles on a workspace tile's tab bar shows one terminal at a time, so the terminal layout
+ * picker is the way to see a workspace's terminals side by side: it shows for a workspace with
+ * several terminals and no grid, and each preset draws every terminal as a pane laid out that way.
  */
 
 /** The active workspace's terminal ids and its host grid's preset and cells. */
@@ -46,7 +46,7 @@ test("the picker shows for a workspace's terminals, and each preset draws them a
   const { active, tabs } = await activeGrid(page);
   expect(tabs.length).toBeGreaterThan(1);
   const tile = page.locator(`[data-tile-frame="${active}"]`);
-  const shown = tile.locator('[data-testid^="terminal-grid-caption-status-"]');
+  const shown = tile.locator("[data-focus-pane]:visible");
   await expect(shown).toHaveCount(1);
 
   const picker = page.getByTestId("cli-chrome-layout");

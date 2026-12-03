@@ -38,6 +38,7 @@ import { createPortal } from "react-dom";
 
 import type { Axis, MosaicNode } from "./mosaic-tree";
 import { MosaicView } from "./mosaic-view";
+import type { SizesCommitCause, TileDividerOptions } from "./tile-group";
 import { NO_ARRANGEMENT, solveWidths, type TileArrangement, type TileSpace } from "./width-solver";
 import { evictHidden } from "./tile-keep-alive";
 
@@ -56,6 +57,10 @@ export interface TileRect {
 export interface TileOwnerGate {
   owns(key: string): boolean;
   subscribe(changed: (keys: readonly string[]) => void): () => void;
+  /** A claim of the key's body is in flight here: the host draws its skeleton, not the surface. */
+  claiming?(key: string): boolean;
+  /** The key's body turned visible here, or stopped (`isBodyVisible`'s edges; a pin never). */
+  visible?(key: string, visible: boolean): void;
 }
 
 /** Whether the window is shown: false only while the app hides it (a minimized window is
@@ -104,8 +109,10 @@ export interface TileWidthFloor {
    *  solved for its current space and tree, then on each change; a new one is told the current
    *  need, so keep it stable. */
   onNavFold(collapse: boolean): void;
-  /** What a folded tile's rail shows: its tab's icon and name. Keep it stable. */
+  /** What a folded tile's rail shows: its front tab's icon, and its count. Keep it stable. */
   renderRail(key: string): ReactNode;
+  /** A folded tile's name: its rail's tooltip, and "Unfold <name>". Keep it stable. */
+  renderRailName?(key: string): ReactNode;
   /** Told each drawn arrangement, and how to unfold a rail, for a view drawn beside the host. */
   onArrangement?(drawn: TileArrangement, unfold: (key: string) => void): void;
   /** That view is drawn and draws the rails, so the host's own are empty spacers. */
@@ -128,7 +135,7 @@ export interface TileHostProps {
    *  the pane rather than in a tile. Keep it stable. */
   wrapBody?: ComponentType<{ tileKey: string; overlay: boolean; children: ReactNode }>;
   /** A divider was released: the split at `path` ([] = root) now has `sizes`. */
-  onSizesCommit: (path: number[], sizes: number[]) => void;
+  onSizesCommit: (path: number[], sizes: number[], cause: SizesCommitCause) => void;
   /** The index trail to an Expanded leaf. */
   zoomPath?: number[] | null;
   minSizePx?: Record<Axis, number>;
@@ -187,6 +194,7 @@ class TileHostStore implements TileHostHandle {
   private bodies = new Map<string, HTMLElement>();
   private ownerListeners = new Map<string, Set<() => void>>();
   private widthListeners = new Set<() => void>();
+  private measuredListeners = new Set<() => void>();
   /** The root's width at the last measure. */
   width = 0;
   /** The latest render's view of the tree, for the reads. */
@@ -277,7 +285,14 @@ class TileHostStore implements TileHostHandle {
     if (this.paneKey !== null && this.paneSlot) {
       this.setRect(this.paneKey, rectOf(this.paneSlot));
     }
+    this.measuredListeners.forEach((changed) => changed());
   }
+
+  /** Calls `changed` after each measure: the dividers' hit areas follow the tiles on it. */
+  subscribeMeasured = (changed: () => void) => {
+    this.measuredListeners.add(changed);
+    return () => void this.measuredListeners.delete(changed);
+  };
 
   private setRect(key: string, measured: TileRect) {
     const prev = this.rects.get(key);
@@ -301,6 +316,28 @@ class TileHostStore implements TileHostHandle {
 
   isBodyVisible = (key: string) =>
     (key === this.paneKey || this.view.shown(key)) && this.windowShown.get();
+
+  /** The tiles whose visibility the gate hears of (active tabs, no pin), and what it last heard. */
+  private claimable: readonly string[] = [];
+  private claimGate: TileOwnerGate | null = null;
+  private reported = new Set<string>();
+
+  /** Tells `gate` which of `keys` turned visible or stopped since it last heard; a pin is left
+   *  out, as it is never moved. */
+  reportVisible(keys: readonly string[], gate: TileOwnerGate) {
+    this.claimable = keys;
+    this.claimGate = gate;
+    this.refreshVisible();
+  }
+
+  refreshVisible = () => {
+    const report = this.claimGate?.visible;
+    if (!report) return;
+    const now = new Set(this.windowShown.get() ? this.claimable : []);
+    for (const key of this.reported) if (!now.has(key)) report(key, false);
+    for (const key of now) if (!this.reported.has(key)) report(key, true);
+    this.reported = now;
+  };
 
   framesOf = (key: string) => [...(this.bodies.get(key)?.querySelectorAll("iframe") ?? [])];
 
@@ -488,12 +525,26 @@ export function TileHost({
 
   useEffect(() => ownerGate.subscribe((keys) => store.ownersChanged(keys)), [ownerGate, store]);
 
+  // Visibility edges reach the gate, which claims a body another window holds.
+  const claimable = useMemo(() => [...view.active].filter((key) => !pins.has(key)), [view, pins]);
+  useLayoutEffect(() => store.reportVisible(claimable, ownerGate), [store, claimable, ownerGate]);
+  useLayoutEffect(() => () => store.reportVisible([], ownerGate), [store, ownerGate]);
+  useEffect(() => windowShown.subscribe(store.refreshVisible), [store, windowShown]);
+
   const arrangement = useWidthFloor(store, node, widthFloor);
 
   // Rects: on each new tree and arrangement, then on every resize the observer sees.
   const drawn = arrangement.drawn;
-  const [ownLayer, setOwnLayer] = useState<HTMLDivElement | null>(null);
-  const layerEl = bodyLayer ?? ownLayer;
+  // The bodies' own layer, inside the body layer when one is given.
+  const [tileLayer, setTileLayer] = useState<HTMLDivElement | null>(null);
+  const layerEl = bodyLayer ?? tileLayer;
+  // The tiles' divider at every split (the host mounts only with the tiles flag on), its hit
+  // area drawn among the bodies, above those that cover the seam's sides and under a pane open
+  // over the tiles.
+  const tileDivider = useMemo<TileDividerOptions>(
+    () => ({ hitLayer: tileLayer, subscribeLayout: store.subscribeMeasured }),
+    [tileLayer, store],
+  );
   useLayoutEffect(() => {
     store.registerLayer(bodyLayer);
     store.registerPaneSlot(paneSlot);
@@ -501,11 +552,7 @@ export function TileHost({
   useLayoutEffect(() => store.measure(), [store, view, drawn, open, layerEl, paneOver]);
 
   const layer = (
-    <div
-      ref={bodyLayer ? undefined : setOwnLayer}
-      data-tile-layer=""
-      className="pointer-events-none absolute inset-0 z-0"
-    >
+    <div ref={setTileLayer} data-tile-layer="" className="pointer-events-none absolute inset-0 z-0">
       {mounted.map((key) => (
         <TileBody
           key={key}
@@ -539,8 +586,10 @@ export function TileHost({
             resizeIdentity={resizeIdentity}
             arrangement={widthFloor ? arrangement.drawn : undefined}
             renderRail={widthFloor?.renderRail}
+            renderRailName={widthFloor?.renderRailName}
             railSpacer={!!widthFloor?.railSpacer}
             onUnfold={arrangement.unfold}
+            tileDivider={tileDivider}
           />
           {bodyLayer ? createPortal(layer, bodyLayer) : layer}
         </div>
@@ -679,6 +728,10 @@ const TileBody = memo(function TileBody({
     [store, tileKey],
   );
   const owned = useSyncExternalStore(subscribeOwner, () => pinned || ownerGate.owns(tileKey));
+  const claiming = useSyncExternalStore(
+    subscribeOwner,
+    () => !owned && (ownerGate.claiming?.(tileKey) ?? false),
+  );
 
   // The wrapper's place is written to its style, never rendered.
   const wrapper = useRef<HTMLDivElement | null>(null);
@@ -718,7 +771,11 @@ const TileBody = memo(function TileBody({
   );
 
   const skeleton = renderSkeleton?.(tileKey) ?? <PlainSkeleton />;
-  const body = owned ? renderBody(tileKey, context) : null;
+  // A loading flip renders this wrapper, never the body: its element holds while these do.
+  const body = useMemo(
+    () => (owned ? renderBody(tileKey, context) : null),
+    [owned, renderBody, tileKey, context],
+  );
   const greyed = owned && loading && wasReady;
 
   return (
@@ -734,7 +791,9 @@ const TileBody = memo(function TileBody({
           ? "absolute z-10 border-l border-border bg-background shadow-xl outline-none"
           : inPane
             ? "absolute bg-background outline-none"
-            : "absolute"
+            : // Its own stacking context, so the body's z-indexed content (a terminal's
+              // scrollbar) stays under the dividers' hit strips.
+              "absolute isolate"
       }
       style={{
         visibility: shown ? "visible" : "hidden",
@@ -762,9 +821,11 @@ const TileBody = memo(function TileBody({
         ) : (
           <div data-tile-held="" className="absolute inset-0">
             {skeleton}
-            <div data-tile-surface={tileKey} className="absolute inset-0">
-              {renderSurface?.(tileKey)}
-            </div>
+            {!claiming && (
+              <div data-tile-surface={tileKey} className="absolute inset-0">
+                {renderSurface?.(tileKey)}
+              </div>
+            )}
           </div>
         )}
       </TileKeyContext.Provider>

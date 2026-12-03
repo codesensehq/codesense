@@ -24,7 +24,7 @@
 // agent's own item counts on its tab, not here. It shows no ids, so its rows render each surface
 // in a window holding the place's teams and compare the number it shows with the set's cards
 // there.
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@/test-utils";
 import type { SessionListRow } from "@/tauri/commands";
 import { createElement } from "react";
 import { describe, expect, it, vi } from "vitest";

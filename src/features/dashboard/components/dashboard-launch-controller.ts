@@ -601,8 +601,20 @@ export function typedPrepareError(error: unknown): Error {
   return new Error(`invalid: ${message}`);
 }
 
+/** A failed submit into a session as the typed reason a page sees: a session waiting on a
+ *  permission ask refused it (`askOpen`) and is still live; anything else reads as a session
+ *  that isn't, keeping its cause for the audit and log. */
+export function sessionSendError(error: unknown): Error {
+  const cause = error instanceof Error ? error.message : String(error);
+  if (cause.startsWith("askOpen")) {
+    return new Error("askOpen: waiting on a permission ask; ask the person to answer on its card");
+  }
+  return new Error(`unavailable: session not live${cause ? ` (${cause})` : ""}`);
+}
+
 /** Submit `text` into a live agent session with the agent-aware submit, keeping whether it
- *  landed. A session whose tab is gone rejects with the typed dead-session reason. */
+ *  landed. A session whose tab is gone rejects with the typed dead-session reason, one waiting
+ *  on a permission ask with `askOpen`. */
 async function sendLineToSession(sessionId: string, text: string): Promise<{ submitted: boolean }> {
   let outcome;
   try {
@@ -615,8 +627,7 @@ async function sendLineToSession(sessionId: string, text: string): Promise<{ sub
     // `submit_pty_line` rejection also means the turn couldn't be delivered.
     // Surface the typed dead-session reject (AC-8) but PRESERVE the underlying
     // cause so the audit/log keeps fidelity instead of a flattened message.
-    const cause = e instanceof Error ? e.message : String(e);
-    throw new Error(`unavailable: session not live${cause ? ` (${cause})` : ""}`);
+    throw sessionSendError(e);
   }
   return { submitted: outcome.ok };
 }

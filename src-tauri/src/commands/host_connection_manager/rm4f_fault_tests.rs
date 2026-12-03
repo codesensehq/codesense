@@ -233,7 +233,13 @@ impl PayloadLedger {
         session: &PtySessionId,
         data: &str,
     ) {
-        domain.write(session, data.as_bytes()).unwrap();
+        domain
+            .write(
+                session,
+                data.as_bytes(),
+                codesense_pty_core::domain::InputOrigin::Person,
+            )
+            .unwrap();
         lock(&self.0).entry(host).or_default().push(data.to_owned());
     }
 

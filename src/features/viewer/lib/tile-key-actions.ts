@@ -23,6 +23,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { postStatusLine } from "@/shared/stores/status-line-store";
 import { cellsOfTeam, useTileCellTabs } from "@/shared/stores/tile-cell-tabs";
 import { focusOfTeam, useTileFocus } from "@/shared/stores/tile-focus";
+import { useTileExpand } from "@/shared/stores/tile-expand";
 import {
   activeRailKey,
   focusSatelliteHolding,
@@ -62,6 +63,7 @@ import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 
 import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
+import { isExcalidrawFile, isImageFile } from "./tile-doc-file";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
@@ -138,15 +140,20 @@ export function workspaceLeavesOf(teamKey: string): ReadonlySet<string> {
 
 /** The layout the keys act on, or null when they don't. Only a tree that holds a tile: a tree of
  *  workspaces alone, or none, keeps today's keys; `anyTree` lifts that for ⇧⌘T, which can reopen
- *  the last tile closed into either. */
-function scopeOf(teamKey = getActiveTeamKey(), { anyTree = false } = {}): TileScope | null {
+ *  the last tile closed into either, and `empty` lifts it for no tree at all, where an open
+ *  seeds the first tile. */
+function scopeOf(
+  teamKey = getActiveTeamKey(),
+  { anyTree = false, empty = false } = {},
+): TileScope | null {
   if (!tileKeysOn() || !teamKey) return null;
   const s = useViewerStore.getState();
   const tree = selectForegroundTileRoot(s, teamKey);
-  if (!tree && !anyTree) return null;
+  const seed = empty && !tree;
+  if (!tree && !anyTree && !seed) return null;
   const leaves = leafWorkspaceIds(tree);
   const workspaces = workspaceLeavesOf(teamKey);
-  if (!anyTree && leaves.every((leaf) => workspaces.has(leaf))) return null;
+  if (!anyTree && !seed && leaves.every((leaf) => workspaces.has(leaf))) return null;
   const cells = cellsOfTeam(useTileCellTabs.getState().byTeam, teamKey);
   // Keyboard focus first: the tile-focus store is not yet fed by clicks or focusin, and it
   // becomes the one source of truth once it is.
@@ -264,6 +271,20 @@ export function recordTileLayoutChange(teamKey: string, before: TileLayout): boo
   });
 }
 
+/** A divider released over `teamKey`'s tiles: the split at `path` ([] = root) takes `sizes`, saved
+ *  once and, unless `record` is false, recorded once as one layout undo step. False with nothing
+ *  recorded (not asked to, the flag off, no tile on screen, or the same sizes). */
+export function resizeTileSplit(
+  teamKey: string,
+  path: number[],
+  sizes: number[],
+  { record = true }: { record?: boolean } = {},
+): boolean {
+  const before = tileLayoutOf(teamKey);
+  useViewerStore.getState().setForegroundNodeSizes(teamKey, path, sizes);
+  return record && recordTileLayoutChange(teamKey, before);
+}
+
 /**
  * Undoes `teamKey`'s last recorded tile layout change: the step's layout before goes back
  * through the same commit a drop or a key makes, with nothing recorded (the step moves to redo).
@@ -281,6 +302,24 @@ export function undoTileLayout(teamKey: string): boolean {
   }
   const back = restoreLayout(before, scope.layout);
   return commit(scope, back, { gesture: "layout.undo" }, undefined, { record: false });
+}
+
+/** ⇧⌘M with tiles on: expands `cell` (default: the focused one) of `teamKey`, a tile or a
+ *  workspace, to fill the area, or restores when it is already expanded. Nothing is saved. False
+ *  with the flag off or nothing to act on, so today's zoom runs; with only one leaf there is
+ *  nothing to hide, so it does not claim the key either. */
+export function toggleTileExpand(teamKey = getActiveTeamKey(), cell?: string): boolean {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  const target = cell ?? scope?.focused;
+  if (!scope || !target || !leafWorkspaceIds(scope.layout.tree).includes(target)) return false;
+  const expand = useTileExpand.getState();
+  if (leafWorkspaceIds(scope.layout.tree).length < 2 && !(scope.teamKey in expand.byTeam)) {
+    return false;
+  }
+  expand.toggle(scope.teamKey, target);
+  // Focus stays in the leaf, and comes back to it on restore.
+  focusCell(scope, target);
+  return true;
 }
 
 /** Moves keyboard focus to `cell` of `teamKey`'s tiles, after the commit that put it there
@@ -307,17 +346,22 @@ export function tileNameOf(teamKey: string, key: string): string {
  *
  * A `preview` open of a thing not yet open opens it as the cell's preview tab, in place of the
  * focused tile's preview when it has one (`tile-preview.ts`); any other open of a preview pins it.
+ * An `empty` open also opens into a team with no tile tree, as its first tile.
  */
 export function openKeyInTiles(
   teamKey: string,
   key: string,
-  options?: { preview?: boolean },
+  options?: { preview?: boolean; empty?: boolean },
 ): boolean {
   return placeKeyInTiles(teamKey, key, options) !== "off";
 }
 
 /** `openKeyInTiles`, saying what it did (`tryOpenKeyInTiles`). */
-function placeKeyInTiles(teamKey: string, key: string, options?: { preview?: boolean }): TileOpen {
+function placeKeyInTiles(
+  teamKey: string,
+  key: string,
+  options?: { preview?: boolean; empty?: boolean },
+): TileOpen {
   const opened = tryOpenKeyInTiles(teamKey, key, options);
   if (opened === "full") {
     const text = `Every tile is full. Close a tab to open ${tabFaceOfKey(key).name}.`;
@@ -326,18 +370,32 @@ function placeKeyInTiles(teamKey: string, key: string, options?: { preview?: boo
   return opened;
 }
 
+/** The tile `tryOpenKeyInTiles` would open `key` in, committing nothing: the one already holding
+ *  it, else the focused tile, else the one focused last, else the first with room, never a
+ *  workspace. Null with the flag off, no tile on screen, or every tile full. */
+export function tileForNewTab(teamKey: string, key: string): string | null {
+  const scope = scopeOf(teamKey);
+  if (!scope) return null;
+  const leaves = leafWorkspaceIds(scope.layout.tree);
+  const { recent } = focusOfTeam(useTileFocus.getState().byTeam, teamKey);
+  const lastFocused = recent.find((c) => leaves.includes(c) && !scope.workspaces.has(c)) ?? null;
+  const focus = { focused: focusedTile(scope), lastFocused };
+  return placeKey(scope.layout, key, focus, scope.workspaces)?.cell ?? null;
+}
+
 /** What `tryOpenKeyInTiles` did: opened it, focused the window that holds it, found every tile
  *  full, or had no tiles to open in. */
 export type TileOpen = "opened" | "held" | "full" | "off";
 
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
- *  to open the key. A key not yet open starts clean (`forgetFileTileState`). */
+ *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
+ *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile. */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
-  { preview = false }: { preview?: boolean } = {},
+  { preview = false, empty = false }: { preview?: boolean; empty?: boolean } = {},
 ): TileOpen {
-  const scope = scopeOf(teamKey);
+  const scope = scopeOf(teamKey, { empty });
   if (!scope) return "off";
   // A file another window holds opens there, as a viewer tab's open does (`guardSatelliteItems`).
   const item = itemKeyOfTileTab(teamKey, key);
@@ -400,18 +458,20 @@ function previewPlacement(
   };
 }
 
-/** A tile shows an HTML or Markdown file of its team's content; any other file opens as today. */
-const TILE_FILE = /\.(html?|md|markdown)$/i;
+/** A tile shows an HTML, Markdown, image or Excalidraw file of its team's content; any other file
+ *  opens as today. */
+const isTileFile = (path: string) =>
+  /\.(html?|md|markdown)$/i.test(path) || isImageFile(path) || isExcalidrawFile(path);
 
 /**
- * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML or
- * Markdown file in that team's content, showing the team's file. A private file that replaces
- * one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the private file
- * (`tile-private-override.ts`), unless another window holds the team file. A tile that is
- * editing keeps the file it edits and is only focused. `preview` opens it as a preview tab
- * (`openKeyInTiles`). False with the flag off and for any other file, a private one included, so
- * today's open runs. The override is noted only once the file is in the tiles: when every tile is
- * full nothing is.
+ * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML,
+ * Markdown, image or Excalidraw file in that team's content, showing the team's file. A private file that
+ * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
+ * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
+ * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
+ * tab (`openKeyInTiles`). False with the flag off and for any other file, a private one included,
+ * so today's open runs. The override is noted only once the file is in the tiles: when every tile
+ * is full nothing is.
  */
 export function openFileInTiles(
   teamKey: string,
@@ -448,11 +508,12 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of an HTML or Markdown file in `teamKey`'s content; null for any other file. */
+/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content; null for
+ *  any other file. */
 export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
-  if (!team || !orgRoot || !TILE_FILE.test(filePath)) return null;
+  if (!team || !orgRoot || !isTileFile(filePath)) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
   if (!filePath.startsWith(root)) return null;
   const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });

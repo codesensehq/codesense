@@ -13,7 +13,8 @@ import { PanelRight } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 
 import { Badge } from "@/components/ui/badge";
-import { KIND_ICONS } from "@/features/viewer/components/tile-tab-bar";
+import { InfoTip } from "@/components/ui/tooltip";
+import { KIND_ICONS, railNameOf } from "@/features/viewer/components/tile-tab-bar";
 import { tabFaceOfKey } from "@/features/viewer/components/tile-tab-faces";
 import { registerPinEdge } from "@/features/viewer/lib/pin-edge-slot";
 import { openKeyInTiles } from "@/features/viewer/lib/tile-key-actions";
@@ -232,35 +233,29 @@ export function PinStrip({ placed, onFocusPlaced, waiting }: PinStripProps) {
           const shows = isPlaced || open === key;
           const badge = tileKindOf(key) === "inbox" && waiting ? waiting : null;
           return (
-            <button
-              key={key}
-              type="button"
-              data-pin={key}
-              aria-label={pinName(key, waiting, shows)}
-              aria-pressed={shows}
-              title={face.fullName ?? face.name}
-              onClick={(event) => {
-                if (isPlaced) onFocusPlaced(key);
-                // Safari does not focus a clicked button: focus goes back to this pin.
-                else pressPin(key, event.currentTarget);
-              }}
-              className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                shows ? "bg-muted text-foreground" : ""
-              }`}
-            >
-              <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
-              {badge !== null && (
-                <Badge tone="needs" data-pin-badge="">
-                  {badge}
-                </Badge>
-              )}
-              <span
-                data-pin-caption=""
-                className="max-h-40 truncate text-sm text-foreground [writing-mode:vertical-rl]"
+            <InfoTip key={key} label={railNameOf(face)} side="left">
+              <button
+                type="button"
+                data-pin={key}
+                aria-label={pinName(key, waiting, shows)}
+                aria-pressed={shows}
+                onClick={(event) => {
+                  if (isPlaced) onFocusPlaced(key);
+                  // Safari does not focus a clicked button: focus goes back to this pin.
+                  else pressPin(key, event.currentTarget);
+                }}
+                className={`flex w-[26px] flex-col items-center gap-2 rounded-md pt-2 pb-2.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                  shows ? "bg-muted text-foreground" : ""
+                }`}
               >
-                {face.name}
-              </span>
-            </button>
+                <Icon className="h-[15px] w-[15px]" aria-hidden="true" />
+                {badge !== null && (
+                  <Badge tone="needs" data-pin-badge="">
+                    {badge}
+                  </Badge>
+                )}
+              </button>
+            </InfoTip>
           );
         })}
       </div>

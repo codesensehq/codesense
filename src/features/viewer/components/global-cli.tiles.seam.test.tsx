@@ -47,6 +47,11 @@ vi.mock("./workspace-terminal-panels", () => ({
   ),
   TerminalTabBody: ({ tabId }: { tabId: string }) => <div data-terminal-of={tabId} />,
 }));
+vi.mock("./workspace-tile-tab-bar", () => ({
+  WorkspaceTileTabBar: ({ workspaceId }: { workspaceId: string }) => (
+    <div data-workspace-bar-of={workspaceId} />
+  ),
+}));
 vi.mock("./agent-run-output-host", () => ({ AgentRunOutputHost: () => null }));
 vi.mock("@/features/viewer/hooks/use-tiled-terminal-reconcile", () => ({
   useTiledTerminalReconcile: () => {},

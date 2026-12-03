@@ -2330,6 +2330,10 @@ fn projection_gauges(model: &Model) -> Vec<(String, usize)> {
             model.inbox.message_count(),
         ),
         (
+            "live_hub.inbox_indexed".to_owned(),
+            inbox::InboxProjection::indexed_count(&model.inbox),
+        ),
+        (
             "live_hub.subscription_log_entries".to_owned(),
             metrics.subscription_log_entries,
         ),
@@ -2543,6 +2547,11 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     // old Arc snapshot, so heavy COW clones and deallocation cannot block them.
     let counts_before = inbox.count_rows();
     let mut inbox: inbox::InboxProjection = (*inbox).clone();
+    // Bring the projection to the session list first: the batches below project under it, so
+    // a team they hydrate is not read again for it.
+    let reprojected = inbox.refresh_sessions(host, &rows);
+    let renamed = !reprojected.is_empty();
+    updates.extend(reprojected);
 
     for (team, path) in stores {
         let initial = !inbox.contains_team(&team);
@@ -2578,9 +2587,6 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
     if !pending.is_empty() {
         restore_pending(&hub, pending);
     }
-    let reprojected = inbox.refresh_sessions(host, &rows);
-    let renamed = !reprojected.is_empty();
-    updates.extend(reprojected);
     if let Some(chat) = app
         .try_state::<crate::commands::workspace_chat::WorkspaceChatStore>()
         .filter(|s| crate::commands::workspace_chat::WorkspaceChatStore::is_installed(&s))
@@ -2606,7 +2612,11 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
         removes.extend(inbox.retain_teams(allowed));
         updates.retain(|(scope, _)| scope.as_ref().is_some_and(|key| allowed.contains(key)));
     }
+    // A held row the session list re-projected and a batch then deleted is gone.
+    inbox::drop_removed(&mut updates, &removes);
     inbox.fill_session_fields(&rows);
+    // Mail outside the windows whose row changed without a read; a retired team's is gone.
+    let rereads = inbox::InboxProjection::take_rereads(&mut inbox);
     // Each projected message the human sent to a session patches its delivery row.
     let (deliveries, undelivered) = inbox.delivery_patch(&updates, &removes);
     let counts = inbox.count_rows();
@@ -2636,34 +2646,44 @@ async fn refresh_inbox_with_host<R: tauri::Runtime>(
 
     // Publish the finished projection briefly under the model lock, then drop
     // the replaced Arc (and any inner maps it frees) after releasing it.
-    let (deltas, resets) = {
+    let reread = !BTreeMap::is_empty(&rereads);
+    let published = {
         let mut model = hub.model.lock().unwrap();
         model.inbox = std::sync::Arc::new(inbox);
         model.inbox_hydrated |= read_all;
-        let mut deltas = model
-            .projections
-            .patch_view("inbox", updates, removes, None)?;
-        deltas.extend(model.projections.patch_view(
-            inbox::DELIVERY_TOPIC,
-            deliveries,
-            undelivered,
-            None,
-        )?);
-        deltas.extend(project_agent_views(&mut model)?);
-        if hydrated {
-            // Initial history is loaded through bounded snapshots, never arrival deltas.
-            let resets = model.projections.reset_subscriptions("inbox", &deltas)?;
-            (
-                deltas
-                    .into_iter()
-                    .filter(|delta| delta.topic != "inbox")
-                    .collect(),
-                resets,
-            )
-        } else {
-            (deltas, Vec::new())
-        }
+        // Queued with the projection they belong to, so a patch that fails below keeps them.
+        queue_pending(&mut model.inbox_pending, rereads);
+        (|| -> Result<_, String> {
+            let mut deltas = model
+                .projections
+                .patch_view("inbox", updates, removes, None)?;
+            deltas.extend(model.projections.patch_view(
+                inbox::DELIVERY_TOPIC,
+                deliveries,
+                undelivered,
+                None,
+            )?);
+            deltas.extend(project_agent_views(&mut model)?);
+            if hydrated {
+                // Initial history is loaded through bounded snapshots, never arrival deltas.
+                let resets = model.projections.reset_subscriptions("inbox", &deltas)?;
+                Ok((
+                    deltas
+                        .into_iter()
+                        .filter(|delta| delta.topic != "inbox")
+                        .collect(),
+                    resets,
+                ))
+            } else {
+                Ok((deltas, Vec::new()))
+            }
+        })()
     };
+    if reread {
+        // The next pass reads them by id against the projection just stored.
+        LiveHub::invalidate(&hub, INBOX);
+    }
+    let (deltas, resets) = published?;
     if hydrated {
         publish_subscriptions(app, resets);
     }
@@ -2684,17 +2704,21 @@ fn restore_pending(
     hub: &LiveHub,
     pending: BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
 ) {
-    let mut model = hub.model.lock().unwrap();
+    queue_pending(&mut hub.model.lock().unwrap().inbox_pending, pending);
+    hub.invalidate(INBOX);
+}
+
+fn queue_pending(
+    queue: &mut BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
+    pending: BTreeMap<String, (crate::commands::dashboard_launch::LaunchTeam, BTreeSet<i64>)>,
+) {
     for (key, (team, ids)) in pending {
-        model
-            .inbox_pending
+        queue
             .entry(key)
             .or_insert_with(|| (team, BTreeSet::new()))
             .1
             .extend(ids);
     }
-    drop(model);
-    hub.invalidate(INBOX);
 }
 
 #[tauri::command]

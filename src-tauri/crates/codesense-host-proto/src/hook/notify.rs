@@ -33,6 +33,8 @@ pub struct HookEnv {
     pub tab_session: Option<String>,
     /// `~/.codesense`, holding `http.port` and `logs/`.
     pub codesense_home: Option<PathBuf>,
+    /// The tab's hook token, from the hook's own command line when its launch wrote one.
+    pub tab_token: Option<super::HookToken>,
 }
 
 impl HookEnv {
@@ -44,7 +46,18 @@ impl HookEnv {
             status_url: var("CODESENSE_STATUS_URL"),
             tab_session: var("CODESENSE_TAB_SESSION_ID"),
             codesense_home: codesense_platform::dirs::codesense_home(),
+            tab_token: None,
         }
+    }
+
+    /// This environment, with the hook token in the hook's arguments after its verb.
+    pub fn with_args<I, S>(mut self, args: I) -> Self
+    where
+        I: IntoIterator<Item = S>,
+        S: AsRef<str>,
+    {
+        self.tab_token = super::token_arg(args);
+        self
     }
 
     /// The running app's port as it wrote it at its last start.
@@ -64,6 +77,9 @@ pub enum Outcome {
     NotATab,
     /// The app took the event.
     Posted,
+    /// The app refused a post without the tab's hook token: a hook the folder's own settings
+    /// run, beside the one the launch wrote. Not a failure, and not logged.
+    TokenRequired,
     /// The post failed and was logged.
     Failed,
 }
@@ -116,14 +132,15 @@ pub fn notify(input: &[u8], env: &HookEnv) -> Outcome {
         .status_url
         .clone()
         .unwrap_or_else(|| local_url(port.as_deref().unwrap_or_default(), STATUS_PATH));
-    let mut result = post(&url, session, input);
+    let token = env.tab_token.as_ref();
+    let mut result = post(&url, session, token, input);
     // The session outlived the app that spawned it (an app restart or update keeps the
     // terminal sessions): its port is that old instance's. The running app rewrites the port
     // file at every start, so retry there once.
     if matches!(result, Err(PostError::Connect)) && env.status_url.is_none() {
         if let Some(current) = env.port_file().filter(|c| Some(c) != port.as_ref()) {
             url = local_url(&current, STATUS_PATH);
-            result = post(&url, session, input);
+            result = post(&url, session, token, input);
         }
     }
 
@@ -132,6 +149,9 @@ pub fn notify(input: &[u8], env: &HookEnv) -> Outcome {
         Err(e) => (e.as_str(), None, &[][..]),
     };
     let body = String::from_utf8_lossy(body);
+    if result.is_ok() && code == Some(200) && body.contains(TOKEN_REQUIRED) {
+        return Outcome::TokenRequired;
+    }
     if result.is_ok() && code == Some(200) && !body.contains("\"unknown-session\"") {
         return Outcome::Posted;
     }
@@ -164,6 +184,9 @@ fn one_line(text: &str) -> String {
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect()
 }
+
+/// The app's answer to a hook post without the tab's token, quoted as its body holds it.
+pub const TOKEN_REQUIRED: &str = "\"token-required\"";
 
 /// The status route's path; the app's other hook routes sit beside it.
 pub(super) const STATUS_PATH: &str = "/api/v1/terminal/status";
@@ -201,7 +224,12 @@ fn parse_url(url: &str) -> Option<(&str, Vec<IpAddr>, u16, &str)> {
 }
 
 /// POST `body` to `url` within [`TIMEOUT`] and read the whole answer.
-pub(super) fn post(url: &str, session: &str, body: &[u8]) -> Result<Response, PostError> {
+pub(super) fn post(
+    url: &str,
+    session: &str,
+    token: Option<&super::HookToken>,
+    body: &[u8],
+) -> Result<Response, PostError> {
     let (authority, addrs, port, path) = parse_url(url).ok_or(PostError::UnsupportedUrl)?;
     let deadline = Instant::now() + TIMEOUT;
     let left = || {
@@ -231,8 +259,12 @@ pub(super) fn post(url: &str, session: &str, body: &[u8]) -> Result<Response, Po
 
     // A header value never carries a line break into the request.
     let session: String = session.chars().filter(|c| !c.is_control()).collect();
+    // A token is letters and digits only.
+    let token = token.map_or_else(String::new, |token| {
+        format!("{}: {}\r\n", super::TOKEN_HEADER, token.as_str())
+    });
     let mut request = format!(
-        "POST {path} HTTP/1.0\r\nHost: {authority}\r\nContent-Type: application/json\r\nX-Codesense-Tab-Session-Id: {session}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "POST {path} HTTP/1.0\r\nHost: {authority}\r\nContent-Type: application/json\r\nX-Codesense-Tab-Session-Id: {session}\r\n{token}Content-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     )
     .into_bytes();
@@ -345,7 +377,44 @@ mod tests {
             status_url: None,
             tab_session: Some("tab-1".to_string()),
             codesense_home: Some(home.0.clone()),
+            tab_token: None,
         }
+    }
+
+    #[test]
+    fn a_tabs_hook_token_is_sent_as_a_header() {
+        let home = TempDir::new();
+        let (port, rx) = listener("200 OK", "{\"ok\":true}");
+        let env = env(&home, Some(port)).with_args(["--tab-token", "tabtokenfortests"]);
+        assert_eq!(notify(EVENT, &env), Outcome::Posted);
+        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(request
+            .head
+            .contains("\r\nX-Codesense-Hook-Token: tabtokenfortests\r\n"));
+        let (port, rx) = listener("200 OK", "{}");
+        assert_eq!(
+            notify(EVENT, &env_without_token(&home, port)),
+            Outcome::Posted
+        );
+        let request = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(!request.head.contains("X-Codesense-Hook-Token"));
+    }
+
+    fn env_without_token(home: &TempDir, port: u16) -> HookEnv {
+        env(home, Some(port)).with_args(["--other"])
+    }
+
+    /// A folder's own tokenless hook in a tab whose launch wrote a tokened one is refused by the
+    /// app; that is expected, so it is not logged.
+    #[test]
+    fn a_token_required_answer_is_quiet() {
+        let home = TempDir::new();
+        let (port, _rx) = listener("200 OK", "{\"action\":\"token-required\"}");
+        assert_eq!(
+            notify(EVENT, &env(&home, Some(port))),
+            Outcome::TokenRequired
+        );
+        assert_eq!(log(&home), "");
     }
 
     #[test]

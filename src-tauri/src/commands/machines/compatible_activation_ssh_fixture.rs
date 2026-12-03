@@ -54,7 +54,11 @@ async fn activation_replace(
     // the same daemon and live session still accept input before a fresh prompt.
     manager.revalidate_backend(&before).unwrap();
     client
-        .write(&session, b"CANCEL_STILL_RESPONSIVE\r")
+        .write(
+            &session,
+            b"CANCEL_STILL_RESPONSIVE\r",
+            codesense_pty_core::domain::InputOrigin::Person,
+        )
         .unwrap();
     docker_as_dev(&format!("i=0; until grep -q CANCEL_STILL_RESPONSIVE '{remote_root}/responsive' 2>/dev/null; do i=$((i+1)); test $i -lt 100 || exit 1; sleep .05; done"));
     assert_eq!(client.namespace(), &old_namespace);

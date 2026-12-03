@@ -29,6 +29,10 @@ export interface WindowSlice {
   incoming?: Incoming;
   /** Every satellite-owned key (canonical string) → its owner, in every window's slice. */
   owners?: Record<string, string>;
+  /** The app has not hidden the window; a minimized window is shown. */
+  shown?: boolean;
+  /** The tiles whose bodies this window owns and another window claims (sorted). */
+  claimed?: string[];
 }
 
 /** `focused` names the window that already held the Layout and was focused instead. */
@@ -70,8 +74,16 @@ export type MoveRefusal =
   | "held"
   | (string & {});
 
+/** How a claim ended (`window_claim_item`): the body is here, the claim waits on an event, or
+ *  it never will. */
+export type ClaimEnd =
+  | { status: "committed" }
+  | { status: "already_here" }
+  | { status: "pending"; reason: AbortReason }
+  | { status: "refused"; reason: MoveRefusal; text?: string };
+
 /** Why a move ended without a commit; `abort_all_moves` passes its caller's own. */
-export type AbortReason = "dirty" | "gone" | "timeout" | "no_ack" | (string & {});
+export type AbortReason = "dirty" | "visible" | "gone" | "timeout" | "no_ack" | (string & {});
 
 export interface MoveAborted {
   key: ItemKey;

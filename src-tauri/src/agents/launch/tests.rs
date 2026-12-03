@@ -1033,6 +1033,64 @@ fn an_agents_own_settings_merge_into_the_one_launch_file() {
     assert!(!args.iter().any(|arg| arg.contains("autoMemoryEnabled")));
 }
 
+/// The hook token in a launch settings body's `Stop` hooks.
+fn tab_token(settings: &serde_json::Value) -> String {
+    let stop = settings["hooks"]["Stop"].to_string();
+    let at = stop.find("--tab-token ").expect("a tokened hook") + "--tab-token ".len();
+    stop[at..at + 32].to_string()
+}
+
+/// A Claude launch's settings run its status and reply hooks with a token held for its tab. A
+/// relaunch rewrites the same file with a new token before the spawn, and the file going with
+/// the tab forgets it.
+#[test]
+fn a_claude_launch_hands_its_hooks_a_token_held_for_the_tab() {
+    use crate::agents::hook_token::admits;
+    let _home_env = crate::routines::test_support::TempHome::new();
+    let tmp = tempfile::tempdir().unwrap();
+    team_content(tmp.path(), &alice());
+    let (launch, cwd) = launch_with_args(tmp.path(), "tokened", Vec::new());
+    let applied = apply_generated(&launch, "sess-tokened", &cwd, true).unwrap();
+    let path = applied.settings.as_ref().unwrap().path().to_owned();
+    let first = tab_token(&read_json(&path));
+    assert!(admits("sess-tokened", Some(&first)));
+    assert!(!admits("sess-tokened", None));
+    assert!(
+        !applied
+            .extra_env
+            .iter()
+            .any(|(_, value)| value.contains(&first)),
+        "never in the PTY's environment"
+    );
+
+    let request = crate::attribution::launch::Request {
+        codesense_home: &launch.startup_context.home,
+        principal: &alice(),
+        cwd: &cwd,
+        runtime: AgentCli::Claude,
+    };
+    let argv = applied.argv(str::to_string);
+    refresh_attribution(&request, "sess-tokened", &argv, true).unwrap();
+    let second = tab_token(&read_json(&path));
+    assert_ne!(second, first);
+    assert!(admits("sess-tokened", Some(&second)));
+    assert!(!admits("sess-tokened", Some(&first)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+    }
+
+    drop(applied);
+    assert!(!path.exists());
+    assert!(
+        admits("sess-tokened", None),
+        "the tab's token is forgotten with its file"
+    );
+    forget_launch_env("sess-tokened");
+}
+
 #[test]
 fn an_agents_settings_file_resolves_against_the_workspace_in_either_flag_form() {
     let _home_env = crate::routines::test_support::TempHome::new();

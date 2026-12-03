@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: MIT
+//! The agent's tile reads and opens: `group_list` and `group_get` read the group store (not
+//! gated), and `tile_open` lands a tile by the landing rule (`groups::landing`) and tells the
+//! landing window, which marks the tile and posts the status line. `pane_open` is its alias with
+//! the tiles flag on. Nothing here moves keyboard focus or raises a window.
+
+use rmcp::schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tauri::{Emitter, EventTarget, Manager};
+
+use crate::groups::commands::{active_store, store_for};
+use crate::groups::landing::{arrangement, note_placed_by, open_tile, shown_in_window, Shown};
+use crate::groups::shape::OwnerKind;
+use crate::groups::store::StoreError;
+use crate::groups::verb::{resolve_window, RefusalReason, Reply, WindowChoice};
+use crate::windows::registry::WindowRegistry;
+
+/// Told to the landing window when an agent's open lands: it marks the tile and posts the line.
+pub const AGENT_OPENED_EVENT: &str = "tiles:agent-opened";
+/// Told to the landing window when an open is refused pin-first: it asks the person to pin.
+pub const PIN_FIRST_EVENT: &str = "tiles:pin-first";
+
+/// `group_list` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupListParams {
+    /// The context repo; the active one when omitted.
+    #[serde(default)]
+    pub org: Option<String>,
+    /// Only files of this kind: `workspace`, `group` or `starter`.
+    #[serde(default)]
+    pub owner: Option<String>,
+}
+
+/// `group_get` inputs: a file by `id` (and `org`), or the file a window shows.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GroupGetParams {
+    /// The group file's id, from group_list.
+    #[serde(default)]
+    pub id: Option<String>,
+    /// The context repo of `id`; the active one when omitted.
+    #[serde(default)]
+    pub org: Option<String>,
+    /// A window's number (1 is the main window): the file it shows. With neither `id` nor
+    /// `window`, the focused window's.
+    #[serde(default)]
+    pub window: Option<u32>,
+}
+
+/// Where `tile_open` lands, when the agent names it.
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TileOpenTarget {
+    /// A window's number (1 is the main window): it lands in the file that window shows.
+    #[serde(default)]
+    pub window: Option<u32>,
+}
+
+/// `tile_open` inputs.
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TileOpenParams {
+    /// The tile ref to open, e.g. `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<id>`,
+    /// `agent:<org>:<team>/<name>`, `story-page:<id>` or `inbox:<org>`.
+    #[serde(rename = "ref")]
+    pub tile: String,
+    /// Omit to land by the landing rule.
+    #[serde(default)]
+    pub target: Option<TileOpenTarget>,
+}
+
+/// What the landing window is told of an agent's open.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AgentOpened<'a> {
+    org: &'a str,
+    group_id: &'a str,
+    tile_key: &'a str,
+    landing: crate::groups::landing::Landing,
+    agent: &'a str,
+    rev: u64,
+}
+
+/// What the landing window is told of a pin-first refusal.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PinFirstAsk<'a> {
+    org: &'a str,
+    group_id: &'a str,
+    tile_key: &'a str,
+    repo: &'a str,
+    agent: &'a str,
+}
+
+fn reply_json(reply: &Reply) -> Value {
+    serde_json::to_value(reply).unwrap_or(Value::Null)
+}
+
+fn org_or_active(org: Option<String>) -> Result<Option<String>, String> {
+    if org.is_some() {
+        return Ok(org);
+    }
+    let home = crate::commands::paths::codesense_home_dir()
+        .ok_or_else(|| "the CodeSense folder is unavailable".to_string())?;
+    Ok(crate::context_repo::scratch_space::active_org(&home))
+}
+
+/// `group_list`: the context repo's group files, each `{id, owner, rev, cells}`, or
+/// `{id, unreadable: true}`.
+pub fn group_list<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    params: GroupListParams,
+) -> Result<Value, String> {
+    if !tiles {
+        return Ok(reply_json(&Reply::refused(RefusalReason::FlagOff, None)));
+    }
+    let owner: Option<OwnerKind> = match params.owner {
+        Some(owner) => match serde_json::from_value(Value::String(owner)) {
+            Ok(owner) => Some(owner),
+            Err(_) => {
+                return Ok(reply_json(&Reply::validation(
+                    "owner is workspace, group or starter",
+                )))
+            }
+        },
+        None => None,
+    };
+    let store = match org_or_active(params.org)? {
+        Some(org) => store_for(app, tiles, &org)?,
+        None => match active_store(app, tiles)? {
+            Some(store) => store,
+            None => return Ok(reply_json(&Reply::validation("no context repo is active"))),
+        },
+    };
+    let mut groups = Vec::new();
+    for listed in store.list().map_err(|e| e.to_string())? {
+        match listed.file {
+            Ok(file) if owner.is_none_or(|owner| owner == file.owner) => {
+                let read = arrangement(store.org(), &listed.id, &file);
+                groups.push(json!({
+                    "id": listed.id,
+                    "owner": file.owner,
+                    "rev": file.rev,
+                    "cells": read["cells"].as_array().map_or(0, Vec::len),
+                }));
+            }
+            Ok(_) => {}
+            Err(_) if owner.is_none() => {
+                groups.push(json!({ "id": listed.id, "unreadable": true }));
+            }
+            Err(_) => {}
+        }
+    }
+    Ok(reply_json(&Reply::Ok {
+        result: json!({ "org": store.org(), "groups": groups }),
+    }))
+}
+
+/// The file a `group_get` with no id reads: the window `window` names, else the focused one.
+fn shown_for<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    window: Option<u32>,
+) -> Result<Option<Shown>, Reply> {
+    let Some(registry) = app.try_state::<WindowRegistry>() else {
+        return Ok(None);
+    };
+    let label = match window {
+        Some(number) => resolve_window(&registry, &crate::windows::target::MainOnly, {
+            Some(WindowChoice::Number(number))
+        })?,
+        None => match app.try_state::<crate::windows::focus::FocusTracker>() {
+            Some(focus) => resolve_window(&registry, &*focus, None)?,
+            None => resolve_window(&registry, &crate::windows::target::MainOnly, None)?,
+        },
+    };
+    Ok(shown_in_window(&registry, &label))
+}
+
+/// `group_get`: one file's arrangement, its cells in reading order.
+pub fn group_get<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    params: GroupGetParams,
+) -> Result<Value, String> {
+    if !tiles {
+        return Ok(reply_json(&Reply::refused(RefusalReason::FlagOff, None)));
+    }
+    let (org, id) = match params.id {
+        Some(id) => match org_or_active(params.org)? {
+            Some(org) => (org, id),
+            None => return Ok(reply_json(&Reply::validation("no context repo is active"))),
+        },
+        None => match shown_for(app, params.window) {
+            Ok(Some(shown)) => (shown.org, shown.id),
+            Ok(None) => {
+                return Ok(reply_json(&Reply::validation(
+                    "that window shows no workspace or group",
+                )))
+            }
+            Err(reply) => return Ok(reply_json(&reply)),
+        },
+    };
+    let store = store_for(app, tiles, &org)?;
+    match store.load(&id) {
+        Ok(loaded) => Ok(reply_json(&Reply::Ok {
+            result: arrangement(&org, &id, &loaded.file),
+        })),
+        Err(StoreError::NotFound) => Ok(reply_json(&Reply::validation(format!(
+            "no group file {id:?} in {org}"
+        )))),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+/// `get_viewer_state`'s `group`: the focused window's arrangement, as `group_get` returns it;
+/// null with the tiles flag off or when it shows none.
+pub fn viewer_group<R: tauri::Runtime>(app: &tauri::AppHandle<R>, tiles: bool) -> Value {
+    if !tiles {
+        return Value::Null;
+    }
+    let Ok(Some(shown)) = shown_for(app, None) else {
+        return Value::Null;
+    };
+    store_for(app, tiles, &shown.org)
+        .ok()
+        .and_then(|store| store.load(&shown.id).ok())
+        .map_or(Value::Null, |loaded| {
+            arrangement(&shown.org, &shown.id, &loaded.file)
+        })
+}
+
+/// The agent's display name: the last segment of its handle.
+fn agent_name(handle: Option<&str>) -> String {
+    handle
+        .and_then(|h| h.rsplit('/').next())
+        .filter(|name| !name.is_empty())
+        .unwrap_or("An agent")
+        .to_owned()
+}
+
+/// `tile_open` of `tile` for `session`, whose verified handle is `handle`. Publishes the group
+/// change, and tells the landing window what landed or that the person must pin first.
+pub fn tile_open<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    tiles: bool,
+    session: &str,
+    handle: Option<&str>,
+    tile: &str,
+    window: Option<u32>,
+) -> Result<Reply, String> {
+    let registry = app
+        .try_state::<WindowRegistry>()
+        .ok_or_else(|| "the window registry is not ready".to_string())?;
+    let caller = handle.and_then(crate::groups::landing::agent_key_of_handle);
+    let outcome = open_tile(
+        &registry,
+        |org| store_for(app, tiles, org),
+        tiles,
+        session,
+        caller.as_deref(),
+        tile,
+        window.map(WindowChoice::Number),
+    )?;
+    let agent = agent_name(handle);
+    if let Some(opened) = &outcome.opened {
+        note_placed_by(&opened.shown.org, &opened.shown.id, &opened.tile, &agent);
+        let store = store_for(app, tiles, &opened.shown.org)?;
+        // The write is placed whatever the publish does; the window reads the head on its
+        // next conflict.
+        if let Err(e) = crate::live_hub::groups::publish_change(app, &store, &opened.shown.id) {
+            log::warn!(target: "group_store", "could not publish an agent's open: {e}");
+        }
+        let told = AgentOpened {
+            org: &opened.shown.org,
+            group_id: &opened.shown.id,
+            tile_key: &opened.tile,
+            landing: opened.landing,
+            agent: &agent,
+            rev: opened.rev,
+        };
+        let target = EventTarget::labeled(opened.shown.window.as_str());
+        if let Err(e) = app.emit_to(target, AGENT_OPENED_EVENT, told) {
+            log::warn!(target: "group_store", "could not tell the window of an agent's open: {e}");
+        }
+    }
+    if let Some(shown) = &outcome.pin_first {
+        let ask = PinFirstAsk {
+            org: &shown.org,
+            group_id: &shown.id,
+            tile_key: tile,
+            repo: crate::groups::landing::ref_org(tile).unwrap_or_default(),
+            agent: &agent,
+        };
+        let target = EventTarget::labeled(shown.window.as_str());
+        if let Err(e) = app.emit_to(target, PIN_FIRST_EVENT, ask) {
+            log::warn!(target: "group_store", "could not ask the window to pin: {e}");
+        }
+    }
+    Ok(outcome.reply)
+}
+
+/// The dashboard tile ref of a pane's panel id (`pane:<org>:<team>/<id>` or
+/// `pane:private:<org>/<id>`).
+pub fn dashboard_ref_of_panel(panel_id: &str) -> Option<String> {
+    let rest = panel_id.strip_prefix("pane:")?;
+    Some(match rest.strip_prefix("private:") {
+        Some(private) => format!("dashboard:private:{private}"),
+        None => format!("dashboard:team:{rest}"),
+    })
+}
+
+/// `pane_open`'s reply as `tile_open`'s alias: the pane's `panelId` and `path`, `placed` when it
+/// landed or was already open, and the tile reply's `tileKey` and `landing`, with the alias marks.
+pub fn pane_alias_reply(panel_id: &str, path: &str, tile: &str, reply: &Reply) -> Value {
+    let mut out = reply_json(reply);
+    let (placed, landing) = match reply {
+        Reply::Ok { result } => (true, result.get("landing").cloned()),
+        _ => (false, None),
+    };
+    if let Some(object) = out.as_object_mut() {
+        object.insert(
+            "data".into(),
+            json!({
+                "panelId": panel_id,
+                "path": path,
+                "placed": placed,
+                "tileKey": tile,
+                "landing": landing,
+            }),
+        );
+        object.insert("alias".into(), json!(true));
+        object.insert("tool".into(), json!("tile_open"));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panel_id_names_its_dashboard_ref() {
+        assert_eq!(
+            dashboard_ref_of_panel("pane:acme:core/board").as_deref(),
+            Some("dashboard:team:acme:core/board")
+        );
+        assert_eq!(
+            dashboard_ref_of_panel("pane:private:acme/board").as_deref(),
+            Some("dashboard:private:acme/board")
+        );
+        assert_eq!(dashboard_ref_of_panel("files"), None);
+    }
+
+    #[test]
+    fn the_alias_reply_keeps_the_pane_fields_and_marks_the_alias() {
+        let reply = Reply::Ok {
+            result: json!({"tileKey": "dashboard:team:acme:core/board", "landing": "besideAgent"}),
+        };
+        let got = pane_alias_reply(
+            "pane:acme:core/board",
+            "/p/board.html",
+            "dashboard:team:acme:core/board",
+            &reply,
+        );
+        assert_eq!(got["status"], "ok");
+        assert_eq!(got["alias"], true);
+        assert_eq!(got["tool"], "tile_open");
+        assert_eq!(got["data"]["panelId"], "pane:acme:core/board");
+        assert_eq!(got["data"]["placed"], true);
+        assert_eq!(got["data"]["tileKey"], "dashboard:team:acme:core/board");
+        assert_eq!(got["data"]["landing"], "besideAgent");
+
+        let refused = pane_alias_reply(
+            "pane:acme:core/board",
+            "/p/board.html",
+            "dashboard:team:acme:core/board",
+            &Reply::refused(RefusalReason::FlagOff, None),
+        );
+        assert_eq!(refused["status"], "refused");
+        assert_eq!(refused["data"]["placed"], false);
+        assert_eq!(refused["alias"], true);
+    }
+
+    #[test]
+    fn an_agent_is_named_by_its_handles_last_segment() {
+        assert_eq!(agent_name(Some("_worker/acme/core/dev")), "dev");
+        assert_eq!(agent_name(None), "An agent");
+    }
+}

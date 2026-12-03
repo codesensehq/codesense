@@ -16,9 +16,13 @@ import {
   useViewerStore,
   type TerminalTabMirrorRow,
 } from "@/shared/stores/viewer-store";
+import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import type { TileHostHandle, TileOwnerGate } from "@/shared/tiling/tile-host";
+import { windowClaimItem, windowClaimWithdraw } from "@/tauri/commands";
 
+import { itemKeyForTile } from "./item-key";
 import { onOwnerMapChange, ownerOfBody, type BodyFacts } from "./owner-map";
+import { createTileClaims } from "./tile-claims";
 import { tabItemOfTile } from "./tile-tab-item";
 
 let teamsOfRows: { rows: TerminalTabMirrorRow[]; teams: ReadonlyMap<string, string> } | null = null;
@@ -63,6 +67,7 @@ function onMapChange(): void {
   if (changed.length === 0) return;
   const keys = changed.map(([tile]) => tile);
   for (const tile of keys) if (seen.get(tile) !== currentWindowLabel()) released.delete(tile);
+  claims.ownersChanged(keys);
   tell(keys);
 }
 
@@ -88,11 +93,51 @@ export function useTileOwner(tile: string): string | null {
   return useSyncExternalStore(subscribe, () => tileOwnerElsewhere(tile));
 }
 
-/** The tile host's owner gate: `ownerOfBody(key) === thisWindow`. */
+const owns = (key: string) => !released.has(key) && tileOwnerElsewhere(key) === null;
+
+/** This window's claims on the tiles it shows and another window holds. */
+const claims = createTileClaims({
+  owns,
+  tell,
+  async claim(tile) {
+    // With tiles off nothing claims.
+    if (!(await tilesEnabled())) return null;
+    const key = itemKeyForTile(tile, teams());
+    return key === null ? null : windowClaimItem(key, tabItemOfTile(tile));
+  },
+  async withdraw(tile) {
+    const key = itemKeyForTile(tile, teams());
+    if (key !== null) await windowClaimWithdraw(key);
+  },
+});
+
+/** The tile host's owner gate: `ownerOfBody(key) === thisWindow`, and the claim a tile that
+ *  becomes visible here makes for a body another window holds. */
 export const TILE_OWNER_GATE: TileOwnerGate = {
-  owns: (key) => !released.has(key) && tileOwnerElsewhere(key) === null,
+  owns,
   subscribe,
+  claiming: claims.claiming,
+  visible(tile, visible) {
+    claims.visible(tile, visible);
+    for (const listener of [...visibleListeners]) listener(tile, visible);
+  },
 };
+
+const visibleListeners = new Set<(tile: string, visible: boolean) => void>();
+
+/** Hears each tile host's visibility edges in this window. */
+export function onTileVisible(listener: (tile: string, visible: boolean) => void): () => void {
+  visibleListeners.add(listener);
+  return () => {
+    visibleListeners.delete(listener);
+  };
+}
+
+/** This window holds `tile`'s body. */
+export const tileOwnedHere = owns;
+
+/** The team of each terminal tab's bare id, for a tile's item key. */
+export const tileTeams = teams;
 
 /** Unmounts `tile`'s body here while a move carries it away. */
 export function releaseTileBody(tile: string): void {

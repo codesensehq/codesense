@@ -2455,7 +2455,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. Optional sections: [names] returns only those parts: localProfile, dependencies, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
+        description = "Get CodeSense viewer state and app status. Returns app_version, repos_registered, localProfile, dependencies, and full viewer state (tabs, terminal, settings, etc.) from live in-memory state. With the tiles flag on, `group` is the focused window's arrangement as group_get returns it (null otherwise). Optional sections: [names] returns only those parts: localProfile, dependencies, group, or viewer fields listed below (e.g. [\"navLens\",\"openTabs\"]); names that match nothing are listed in missingSections."
     )]
     async fn get_viewer_state(
         &self,
@@ -2514,6 +2514,7 @@ impl CodesenseHandler {
             "repos_registered": self.repo_count(),
             "localProfile": local_profile,
             "dependencies": deps,
+            "group": super::tile_tools::viewer_group(handle, self.tiles_on()),
         });
         let response = viewer_state_response(&params, top, viewer, layouts).await;
 
@@ -2625,12 +2626,14 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order."
+        description = "Reorder a workspace card in its team's shared display order, as native card drag and the page moveWorkspace verb do. Pass teamKey (org:team), workspaceId and exactly one anchor workspace id: before or after. This changes display order only; move_workspace moves a workspace to another machine. Gated by the Interactive tier. Returns {requested:true} after dispatch to the desktop viewer; unknown ids and unchanged placements are no-ops. Read agentList for the resulting order."
     )]
     async fn reorder_workspace(
         &self,
         Parameters(params): Parameters<super::reorder_workspace::ReorderWorkspaceParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("reorder_workspace")
+            .map_err(gate_err)?;
         params
             .validate()
             .map_err(|message| ErrorData::invalid_params(message, None))?;
@@ -3472,12 +3475,14 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
+        description = "Pane open — place a custom right pane in the right pane and reveal it (opening the right pane if closed); it stays placed across restarts like a built-in panel. Required: `id` (from pane_list or pane_write). Optional `scope` (`team` default, or `personal`), `org`, `team`, as for pane_write. Optional `intent`: an opaque JSON object of at most 4096 UTF-8 bytes (larger objects return `validation`), forwarded to the page through codesense.onIntent(cb) once its shim is ready. A newer pending intent replaces an older one; delivered intents are not replayed on reload. A team pane shows while that team or a child team is active, a private one while its org is. Returns { status:\"ok\", data:{ panelId, path, placed } }: `placed` false (and `reason`) when the active team does not show that pane, so nothing was placed; the user must switch to its team. Or `validation` (no such pane). Gated by the Interactive tier. With the tiles flag on, it is an alias of tile_open: the pane opens as a dashboard tile by tile_open's landing rule, whatever team is active, `intent` is not forwarded, and the reply is tile_open's envelope plus `data:{panelId, path, placed, tileKey, landing}`, `alias:true` and `tool:\"tile_open\"`. How to write a pane (the `window.codesense` SDK, theme, errors): see pane_write; full reference: get_live_data_contract."
     )]
     async fn pane_open(
         &self,
         Parameters(params): Parameters<pane_tools::PaneOpenParams>,
     ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("pane_open").map_err(gate_err)?;
+        let tiles = self.tiles_on();
         let caller = routine_reader(&self.app_handle).await?;
         let scope = self.caller_scope().await;
         let target = match pane_target(
@@ -3512,6 +3517,18 @@ impl CodesenseHandler {
         .await
         .map_err(|e| ErrorData::internal_error(e, None))?;
         if let tool_envelope::ToolEnvelope::Ok(opened) = &envelope {
+            if tiles {
+                // The alias: the pane lands as a dashboard tile, whatever team is active.
+                let tile = super::tile_tools::dashboard_ref_of_panel(&opened.panel_id)
+                    .ok_or_else(|| ErrorData::internal_error("not a pane panel id", None))?;
+                let reply = self.open_tile(&tile, None).await?;
+                return ok_json(super::tile_tools::pane_alias_reply(
+                    &opened.panel_id,
+                    &opened.path,
+                    &tile,
+                    &reply,
+                ));
+            }
             if opened.placed {
                 self.app_handle
                     .emit(crate::panes::PANE_OPEN_EVENT, opened)
@@ -3519,6 +3536,53 @@ impl CodesenseHandler {
             }
         }
         envelope_json(&envelope)
+    }
+
+    #[tool(
+        description = "List the context repo's saved arrangements (workspaces, groups and starters), one group file each. Optional `org` (the active context repo when omitted) and `owner` (`workspace`, `group` or `starter`). Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, groups:[{id, owner, rev, cells}]}}` (`cells` is how many cells the arrangement has; an unreadable file is `{id, unreadable:true}`), or `{status:\"refused\", reason:\"flagOff\"}`. Read one with group_get."
+    )]
+    async fn group_list(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::GroupListParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let reply = commands::await_blocking("mcp.group_list", move || {
+            super::tile_tools::group_list(&app, tiles, params)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "Read one saved arrangement: its cells in reading order, each cell's tiles (tabs) in order with `placedBy` (the agent that opened the tile in this run of the app, else null) and its `front` tile. Pass `id` (from group_list) and optional `org`, or `window` (a window number, 1 is the main window) for the file that window shows; with neither, the focused window's. Needs the tiles flag. Not gated. Returns `{status:\"ok\", result:{org, id, owner, rev, cells:[{id, tiles:[{tileKey, placedBy}], front}]}}`, `{status:\"validation\", message}` or `{status:\"refused\", reason}` (flagOff, noSuchWindow). To open a tile, call tile_open."
+    )]
+    async fn group_get(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::GroupGetParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let reply = commands::await_blocking("mcp.group_get", move || {
+            super::tile_tools::group_get(&app, tiles, params)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))?;
+        ok_json(reply)
+    }
+
+    #[tool(
+        description = "Open a tile for the person, without taking their focus. Pass `ref`, a tile ref: `doc:<org>:<team>/<path>`, `dashboard:team:<org>:<team>/<pane id>` or `dashboard:private:<org>/<pane id>`, `agent:<org>:<team>/<name>`, `story-page:<story id>`, `inbox:<org>`, `notes:<note id>` or `diff:<context|source>:<worktree id>`. With no `target` it lands in the window whose workspace shows your own tile, else the main window, by the landing rule: a ref already open is left as it is (`existing`); a ref from another context repo the window hasn't pinned is refused `pinFirst` and the person is asked to pin it; a pinned ref is placed (`pinned`); else it opens as a split beside your tile (`besideAgent`), or, with your tile not shown, at the end of the arrangement in the background (`backgroundTab`), and the window posts \"<you> opened <title> · Show · Undo\". `target:{window}` (a window number) lands in the file that window shows. It never moves keyboard focus or raises a window. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{tileKey, org, groupId, rev, landing}}`, `{status:\"refused\", reason, message}` (pinFirst, flagOff, noSuchWindow) or `{status:\"validation\", message}`. Read the arrangement with group_get."
+    )]
+    async fn tile_open(
+        &self,
+        Parameters(params): Parameters<super::tile_tools::TileOpenParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("tile_open").map_err(gate_err)?;
+        let window = params.target.and_then(|target| target.window);
+        let reply = self.open_tile(&params.tile, window).await?;
+        ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("tile_open", e))?)
     }
 
     #[tool(
@@ -6758,7 +6822,7 @@ impl CodesenseHandler {
         let active = if matches!(scope, crate::context_repo::caller_scope::CallerScope::Human) {
             None
         } else {
-            Some(if params.target.as_deref() == Some("team-workspace") {
+            Some(if matches!(params.target.as_deref(), Some("team-workspace" | "workspace")) {
                 commands::workspace_open::team_workspace_preflight(
                     &self.app_handle,
                     &scope,
@@ -6804,6 +6868,20 @@ impl CodesenseHandler {
                 }
             }
         }
+        let mut params = params;
+        let named = if params.target.as_deref().map(str::trim) == Some("workspace") {
+            Some(self.ensure_named_workspace(&mut params).await?)
+        } else {
+            None
+        };
+        params.named = named.clone();
+        let agent_key = params
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|a| !a.is_empty())
+            .unwrap_or("builtin/claude")
+            .to_string();
         let port = AppOpenWorkspacePort {
             app: self.app_handle.clone(),
         };
@@ -6812,10 +6890,184 @@ impl CodesenseHandler {
             .as_ref()
             .zip(principal.as_ref())
             .map(|(active, principal)| (active.codesense_home.as_path(), principal, &scope));
-        let result = open_workspace_call_for(&port, params, caller)
+        let mut result = open_workspace_call_for(&port, params, caller)
             .await
             .map_err(|e| ErrorData::invalid_params(e, None))?;
+        if let Some(named) = named {
+            self.record_named_agent(&named, &agent_key, &mut result).await;
+        }
         ok_json(serde_json::json!(result))
+    }
+
+    /// The caller's own names, for the creator-only discard rule: its session id and the
+    /// handle that session runs under.
+    fn caller_names(&self) -> Vec<String> {
+        let Some(session) = self.connection_session() else {
+            return Vec::new();
+        };
+        let handle = self
+            .app_handle
+            .try_state::<commands::dashboard_launch::DashboardLaunchState>()
+            .and_then(|state| state.handle_for_session(&session));
+        std::iter::once(session).chain(handle).collect()
+    }
+
+    /// `open_workspace {target:"workspace"}`: the store makes the named workspace, or finds
+    /// the one with that name, and opens it. The workspace's name stays the request's name.
+    async fn ensure_named_workspace(
+        &self,
+        params: &mut OpenWorkspaceParams,
+    ) -> Result<commands::workspace_open::NamedWorkspaceTarget, ErrorData> {
+        let Some(name) = params.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+            return Err(ErrorData::invalid_params(
+                "target: workspace needs a name",
+                None,
+            ));
+        };
+        let created_by = self.caller_names().last().cloned();
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            "ensure",
+            serde_json::json!({
+                "name": name,
+                "cwd": params.folder.as_deref().map(str::trim).filter(|f| !f.is_empty()),
+                "createdBySession": created_by,
+            }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let id = reply["id"]
+            .as_str()
+            .ok_or_else(|| ErrorData::internal_error("the workspace store returned no id", None))?;
+        let name = reply["name"].as_str().unwrap_or(name).to_string();
+        params.name = Some(name.clone());
+        Ok(commands::workspace_open::NamedWorkspaceTarget {
+            id: id.to_string(),
+            name,
+            cwd: reply["cwd"].as_str().map(PathBuf::from),
+        })
+    }
+
+    /// After a launch into a named workspace, the store records the agent as launched
+    /// there (a discard stops it) and the result says which workspace it joined.
+    async fn record_named_agent(
+        &self,
+        named: &commands::workspace_open::NamedWorkspaceTarget,
+        agent_key: &str,
+        result: &mut serde_json::Value,
+    ) {
+        result["workspace"] = serde_json::json!({ "id": named.id, "name": named.name });
+        if result["status"] != "opened" {
+            return;
+        }
+        let Some(handle) = result["handle"].as_str() else {
+            return;
+        };
+        let launches = self
+            .app_handle
+            .try_state::<commands::dashboard_launch::DashboardLaunchState>();
+        let session = launches.as_ref().and_then(|state| state.resolve(handle));
+        let cwd = launches
+            .as_ref()
+            .zip(session.as_deref())
+            .and_then(|(state, session)| state.worktree_dir_for_session(session))
+            .or_else(|| named.cwd.clone());
+        let added = super::named_workspace_tools::request(
+            &self.app_handle,
+            "addAgent",
+            serde_json::json!({
+                "id": named.id,
+                "agentKey": agent_key,
+                "cwd": cwd,
+                "handle": handle,
+                "sessionId": session,
+            }),
+        )
+        .await;
+        if let Err(error) = added {
+            log::warn!("named workspace {}: agent {handle} not recorded: {error}", named.id);
+        }
+    }
+
+    #[tool(
+        description = "List the named workspaces (the bottom-pane workspaces a person or an agent made by name): saved ones and open unsaved ones. Returns `{workspaces: [{id, name, saved, open, cwd?, storyId?, createdBy, lastOpenedAtMs, agents}]}`: `id` is `ws:<slug>`; `saved: false` means never saved (closing it asks Save / Discard / Cancel); `createdBy` is `\"person\"` or `{agentSession}`; `agents` are the agent tabs it relaunches on reopen, `launchedHere` marking ones launched into it. Story workspaces and team folders are not listed; use list_sessions for running agents. Make one with open_workspace {target:\"workspace\", name}."
+    )]
+    async fn workspace_list(
+        &self,
+        Parameters(_params): Parameters<super::named_workspace_tools::WorkspaceListParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_list")
+            .map_err(gate_err)?;
+        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "workspaces": rows }))
+    }
+
+    #[tool(
+        description = "Save a named workspace (by name or `ws:<slug>` id) so it stays listed after it closes and after a restart, and reopens with its layout and agents (Claude agents resume their session). From then on it saves itself. Args: {name}. Returns `{status:\"saved\", id, name}`, or `{status:\"invalid\", message}` for an unknown name."
+    )]
+    async fn workspace_save(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceSaveParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_save")
+            .map_err(gate_err)?;
+        let Some(row) = self.named_workspace_row(&params.name).await? else {
+            return ok_json(unknown_named_workspace(&params.name));
+        };
+        let id = row["id"].as_str().unwrap_or_default().to_string();
+        super::named_workspace_tools::request(
+            &self.app_handle,
+            "save",
+            serde_json::json!({ "id": id }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        ok_json(serde_json::json!({ "status": "saved", "id": id, "name": row["name"] }))
+    }
+
+    #[tool(
+        description = "Close a named workspace (by name or `ws:<slug>` id). A saved workspace just closes and stays listed. {discard: true} throws an unsaved workspace away with no prompt, stopping only the agents launched into it (never ones it adopted), and only for a workspace you created; any other close of an unsaved workspace shows the person Save / Discard / Cancel and returns at once with `asked`. Args: {name}, optional {discard}. Returns `{status: \"closed\" | \"discarded\" | \"asked\" | \"invalid\", id?, name?, message?}`. Closing never stops an agent otherwise."
+    )]
+    async fn workspace_close(
+        &self,
+        Parameters(params): Parameters<super::named_workspace_tools::WorkspaceCloseParams>,
+    ) -> Result<CallToolResult, ErrorData> {
+        use super::named_workspace_tools::{close_action, CloseAction, CloseTarget};
+        crate::commands::interactive_gate::InteractiveGate::admit("workspace_close")
+            .map_err(gate_err)?;
+        let Some(row) = self.named_workspace_row(&params.name).await? else {
+            return ok_json(unknown_named_workspace(&params.name));
+        };
+        let target: CloseTarget = serde_json::from_value(row.clone())
+            .map_err(|e| ErrorData::internal_error(e.to_string(), None))?;
+        let callers = self.caller_names();
+        let callers: Vec<&str> = callers.iter().map(String::as_str).collect();
+        let action = close_action(&target, &callers, params.discard.unwrap_or(false));
+        let reply = super::named_workspace_tools::request(
+            &self.app_handle,
+            "close",
+            serde_json::json!({ "id": target.id, "action": action }),
+        )
+        .await
+        .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let mut out = serde_json::json!({ "status": reply["status"], "id": target.id, "name": row["name"] });
+        if action == CloseAction::Ask && params.discard == Some(true) {
+            out["message"] = serde_json::json!(
+                "Only the workspace's creator discards it unprompted; the person was asked to Save, Discard or Cancel."
+            );
+        }
+        ok_json(out)
+    }
+
+    /// The store's row for `name` (a name or a `ws:<slug>` id), or `None`.
+    async fn named_workspace_row(&self, name: &str) -> Result<Option<serde_json::Value>, ErrorData> {
+        let rows = super::named_workspace_tools::request(&self.app_handle, "list", serde_json::json!({}))
+            .await
+            .map_err(|e| ErrorData::invalid_params(e, None))?;
+        let rows = rows.as_array().cloned().unwrap_or_default();
+        Ok(super::named_workspace_tools::find_row(&rows, name).cloned())
     }
 
     #[tool(
@@ -7938,7 +8190,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
+        description = "Send a prompt to a running agent session (Claude or Codex) by {handle} — the handle open_workspace, open_remote_tab or list_sessions gave you; a raw sessionId, or a handle with no running session, is refused and nothing is written. Args: {handle}, {text} (non-empty; a slash command works). The text is typed into the agent's input box and then Enter is sent as a separate keystroke, so it is submitted, not left as a draft (multi-line text is sent as one paste). Works for agents on this Mac and on remote machines. Gated by the Interactive tier. Local: returns `{submitted}` (false: the agent did not visibly start working; it may still be in its input box — check read_terminal_tab, or press Enter with run_in_terminal_tab {handle, key: \"enter\"}). Remote: returns `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input, code?, message?}` — `unknown` means the prompt may have been submitted: check read_terminal_tab and never automatically resend it. While the session waits on a permission ask, nothing is typed and both local and remote return `{status:\"refused\", submitted:false, code:\"askOpen\", message}`: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after the text is typed but before its Enter leaves the text unsubmitted in the agent's input and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Submitted text is also recorded in the target's inbox conversation (marked typed into terminal, already read) so its history shows it."
     )]
     async fn send_to_session(
         &self,
@@ -8006,8 +8258,11 @@ impl CodesenseHandler {
             .into_iter()
             .next()
             .ok_or_else(|| ErrorData::internal_error("send_to_sessions returned no result", None))?
-            .1
-            .map_err(|e| invalid_err("send_to_session", e))?;
+            .1;
+        let outcome = match outcome {
+            Ok(outcome) => outcome,
+            Err(error) => return local_input_refused("send_to_session", error),
+        };
 
         // The typed text joins the target's conversation, so its inbox shows the whole
         // exchange. Logging never fails the send: the text is already in the terminal.
@@ -8044,16 +8299,15 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it: read again), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
+        description = "Answer another agent's held permission ask, as a person would on its permission card: the keystroke the card writes for that choice is typed into the asking CLI once. Read the ask with permission_ask_read first. Args: {handle} (the asking agent's handle), {askId} (from permission_ask_read), {choice} (a choice id from it whose `once` is true, e.g. `allow-once` or `deny`). Who may answer is the same as for permission_ask_read. The preview permission_ask_read shows is the asking session's own report, not its screen: before you allow, call read_terminal_tab on the asker and confirm its screen shows the same call, since allow-once approves whatever prompt the CLI shows. A choice that holds past this ask (allow for the session, or a saved rule) is refused: only a person may pick it, on the card or in the CLI. The ask's card shows \"Answered by <you> · <choice>\" and the asker's conversation records the answer. Needs the tiles flag. Gated by the Interactive tier. Returns `{status:\"ok\", result:{askId, choice, by}}`, or `{status:\"refused\", reason, message, fix?}` with `reason` one of noOpenAsk (it was answered or dropped; the message names who or what answered it), staleAsk (a newer ask replaced it, a person answered it first, or the answer's keystroke didn't reach the CLI; the message says which: read again), askMismatch (the asker's screen shows a different call than the ask holds, so an allow isn't typed), unknownChoice (`fix.choices` lists the ids), personOnly, cliOnly, sessionHeld (the asker takes no input from agents now, held or over its spend cap; the message says which: don't retry), notAgentLaunch, remoteSession, ownLaunchChain, otherTeam, noCallerTab, flagOff; or `{status:\"validation\", message}`. Nothing is typed on any refusal."
     )]
     async fn permission_answer(
         &self,
         Parameters(params): Parameters<PermissionAnswerParams>,
     ) -> Result<CallToolResult, ErrorData> {
-        use super::permission_answer::{answer, answer_line, AnswerError, WriteError};
+        use super::permission_answer::{answer, answer_line, AnswerError};
         use crate::commands::dashboard_launch::DashboardLaunchState;
         use crate::commands::interactive_gate::InteractiveGate;
-        use crate::commands::machines::RuntimeSessionReference;
         InteractiveGate::admit("permission_answer").map_err(gate_err)?;
         let launch = self
             .app_handle
@@ -8061,20 +8315,8 @@ impl CodesenseHandler {
             .ok_or_else(|| ErrorData::internal_error("launch registry not ready", None))?;
         let session = self.connection_session();
         let app = self.app_handle.clone();
-        // A held or capped asker is a typed refusal; the write checks both again.
-        let write = move |asker: String, keys: &'static str| async move {
-            match crate::session_usage::spend_caps::session_input_refusal(&app, &asker).await {
-                Ok(None) => {}
-                Ok(Some(why)) => return Err(WriteError::Refused(why)),
-                Err(error) => return Err(WriteError::Failed(error)),
-            }
-            crate::commands::pty::write_automatic_input(
-                app,
-                RuntimeSessionReference::Legacy(asker),
-                keys.as_bytes().to_vec(),
-            )
-            .await
-            .map_err(WriteError::Failed)
+        let write = move |token, keys: &'static str| {
+            crate::commands::pty::write_permission_answer(app, token, keys.as_bytes().to_vec())
         };
         let outcome = answer(
             self.tiles_on(),
@@ -8110,17 +8352,29 @@ impl CodesenseHandler {
                 }
             }
             Err(AnswerError::Refused(reply)) => reply,
-            Err(AnswerError::Write(e)) => {
-                return Err(ErrorData::internal_error(
-                    format!("permission_answer: the answer didn't reach the CLI: {e}"),
-                    None,
-                ))
-            }
         };
         ok_json(serde_json::to_value(reply).map_err(|e| invalid_err("permission_answer", e))?)
     }
 
     /// Whether tiles are on for this launch; off when the flag isn't managed.
+    /// `tile_open` of `tile` for this connection's session, as the agent its handle names.
+    async fn open_tile(
+        &self,
+        tile: &str,
+        window: Option<u32>,
+    ) -> Result<crate::groups::verb::Reply, ErrorData> {
+        let session = self.connection_session().unwrap_or_default();
+        let handle = self.verified_handle(&session);
+        let app = self.app_handle.clone();
+        let tiles = self.tiles_on();
+        let tile = tile.to_owned();
+        commands::await_blocking("mcp.tile_open", move || {
+            super::tile_tools::tile_open(&app, tiles, &session, handle.as_deref(), &tile, window)
+        })
+        .await
+        .map_err(|e| ErrorData::internal_error(e, None))
+    }
+
     fn tiles_on(&self) -> bool {
         self.app_handle
             .try_state::<crate::flags::TilesFlag>()
@@ -8151,7 +8405,7 @@ impl CodesenseHandler {
     // never learns the raw sessionId (it addresses the tab by an opaque handle).
     // -----------------------------------------------------------------
     #[tool(
-        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
+        description = "Type input into a terminal tab and submit it, or press one key. Address the tab by {handle} (from open_terminal_tab, open_remote_tab, open_workspace or list_sessions; never a raw sessionId) or by {tab} (its current name from list_sessions) with optional {machine}/{workspace}; ambiguous names return the candidate set. Give exactly one of {command} or {key}. {command}: when the tab is at a shell prompt it runs as a shell command (it may itself start an agent, e.g. `claude \"fix the build\"`); when Claude or Codex is running in the tab — launched that way, or started by hand in a shell — it is sent as a prompt: the text, then Enter as a separate keystroke so the agent submits it rather than leaving it in its input box (multi-line text is sent as one paste). {key}: one key alone, nothing typed — `enter` submits whatever is already in an agent's input box; also `escape`, `tab`, `shift-tab`, `backspace`, `ctrl-c`, `ctrl-d`, `up`, `down`, `left`, `right`. While the tab's agent waits on a permission ask, a {command} or any {key} but `escape` and `ctrl-c` types nothing and returns `{status:\"refused\", submitted:false, code:\"askOpen\", message}`, local or remote: ask the person to answer on its card, or answer with permission_answer if you may. An ask that opens after a {command}'s text is typed but before its Enter leaves the text unsubmitted and returns `{status:\"typed\", submitted:false, code:\"askOpen\", message}`: don't send it again. Gated by the Interactive tier. Local tab: `{submitted, input?}`. Remote tab: `{status: submitted|notSent|unknown|refused|typed, submitted: true|false|null, input?, code?, message?}`. `input` says how a command was sent: `shell` or `agent`. `unknown` means the input may have been typed or submitted — check with read_terminal_tab and never automatically resend it."
     )]
     async fn run_in_terminal_tab(
         &self,
@@ -8246,22 +8500,26 @@ impl CodesenseHandler {
     ) -> Result<CallToolResult, ErrorData> {
         match input {
             TabInput::Command(command) => {
-                let (route, outcome) = commands::pty::submit_tab_pty_line(
+                match commands::pty::submit_tab_pty_line(
                     self.app_handle.clone(),
                     session_id,
                     command,
                 )
                 .await
-                .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(
-                    serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
-                )
+                {
+                    Ok((route, outcome)) => ok_json(
+                        serde_json::json!({ "submitted": outcome.submitted, "input": route.as_str() }),
+                    ),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
             TabInput::Key(key) => {
-                commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
+                match commands::pty::write_pty_key(self.app_handle.clone(), session_id, key.bytes())
                     .await
-                    .map_err(|e| invalid_err("run_in_terminal_tab", e))?;
-                ok_json(serde_json::json!({ "submitted": true }))
+                {
+                    Ok(()) => ok_json(serde_json::json!({ "submitted": true })),
+                    Err(error) => local_input_refused("run_in_terminal_tab", error),
+                }
             }
         }
     }
@@ -8291,7 +8549,7 @@ impl CodesenseHandler {
     // viewer-state mirror.
     // -----------------------------------------------------------------
     #[tool(
-        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. Returns { handle, headed, kind }."
+        description = "Open a NORMAL CodeSense CLI terminal tab in an already-OPEN workspace and return its opaque {handle} (address it later with run_in_terminal_tab / read_terminal_tab). The tab is the SAME one a human opens by hand — rightmost, its shell started at the workspace cwd. Args: {workspaceId} (the viewer id of an OPEN workspace, e.g. a root:/story:/generic: id; a non-existent or non-open workspace is refused — every OPEN kind is accepted on this gated path), optional {headed} (default true → the workspace's focused tab; false → quiet, opens without taking focus), optional {name} (a display name for the tab so a fleet of tabs is legible — e.g. \"build watch\", \"claude: triage\"; omitted → the default \"Terminal <n>\"). Anti-forgery: the returned {handle} is opaque — a caller never learns or supplies the raw sessionId (resolved trusted-side via the launch registry). Gated by the trusted-side Interactive tier. With tiles on, a headed open goes on as a tab of the focused tile, else the tile focused last, else the first with room, and the result adds {tile}: {placed:true, tile, tileName}, or {placed:false, reason} when it stayed in its workspace. Returns { handle, headed, kind, tile? }."
     )]
     async fn open_terminal_tab(
         &self,
@@ -8418,6 +8676,7 @@ impl CodesenseHandler {
             cols: AGENT_COLS,
             rows: AGENT_ROWS,
         };
+        let shell = argv.is_none();
         let spawn = match argv {
             None => TabSpawn::Warm(AttachWarmArgs {
                 target_cwd: ws.cwd.clone(),
@@ -8467,11 +8726,25 @@ impl CodesenseHandler {
         // restores it, and mail addressed to it still reaches the tab. Best-effort.
         crate::commands::dashboard_launch::tag_bound_launch(&self.app_handle, &session_id).await;
 
-        Ok(serde_json::json!({
+        let mut opened = serde_json::json!({
             "handle": handle,
             "headed": headed,
             "kind": ws.kind,
-        }))
+        });
+        // With tiles on, a headed shell goes on as a tab of a tile, and `tile` says where.
+        if shell && headed {
+            if let Some(tile) = super::terminal_tile::place_in_tile(
+                &self.app_handle,
+                self.tiles_on(),
+                &ws.team_key,
+                &session_id,
+            )
+            .await
+            {
+                opened["tile"] = tile;
+            }
+        }
+        Ok(opened)
     }
 
     // -----------------------------------------------------------------
@@ -10232,7 +10505,7 @@ impl CodesenseHandler {
     }
 
     #[tool(
-        description = "Rename a workspace — set the org's display name, the same edit as the UI's workspace rename. Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }."
+        description = "Rename an org (a context repo, which the setup UI calls a workspace): set the org's display name, the same edit as the UI's org rename. It does not rename a named bottom-pane workspace (workspace_list) or a terminal tab (rename_terminal_tab). Pass `org` (owner/repo; the slug does not change) and `name`. Returns { status:\"ok\", data:{ orgSlug, edit:\"RenameWorkspace\" } }; an empty name returns { status:\"validation\", message }."
     )]
     async fn rename_workspace(
         &self,
@@ -10818,7 +11091,7 @@ async fn routine_reader(app: &AppHandle) -> Result<RoutineCaller, ErrorData> {
     Ok(RoutineCaller {
         home,
         principal: Principal::from(user_id),
-        session: routine_tools::CallerSession::default(),
+        session: <routine_tools::CallerSession as Default>::default(),
     })
 }
 
@@ -12235,7 +12508,7 @@ impl crate::weft::ApprovalNotifier for AskUserApprovalNotifier<'_> {
             Ok(registered) => registered,
             Err(error) => {
                 log::warn!(target: "mcp", "approval ask ownership refused: {error}");
-                return String::new();
+                return std::string::String::new();
             }
         };
         // Best-effort emit — the row is already durable; a failed emit must not undo
@@ -12613,6 +12886,15 @@ fn task_join_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
 #[inline]
 fn invalid_err(label: &str, e: impl std::fmt::Display) -> ErrorData {
     ErrorData::invalid_params(format!("{label}: {e}"), None)
+}
+
+/// A local input refused because its session asks gets the reply remote input gets too,
+/// typed or not; anything else is an invalid request.
+fn local_input_refused(label: &str, error: String) -> Result<CallToolResult, ErrorData> {
+    if let Some(reply) = super::remote_terminal::ask_open_reply(&error) {
+        return ok_json(reply);
+    }
+    Err(invalid_err(label, error))
 }
 
 /// A usage store error, labelled with the tool: a refusal of the caller's input (`invalid:`) is an
@@ -13021,10 +13303,21 @@ pub struct OpenWorkspaceParams {
     /// Never inferred from names or carried implicitly across teams or orgs.
     #[serde(default, alias = "storyId")]
     pub story_id: Option<String>,
-    /// `"story"` or `"team-workspace"`. Absent → the legacy story open (its result
-    /// shape is unchanged and the fields below are ignored).
+    /// `"story"`, `"team-workspace"` or `"workspace"` (a named workspace in the bottom
+    /// pane). Absent → the legacy story open (its result shape is unchanged and the fields
+    /// below are ignored).
     #[serde(default)]
     pub target: Option<String>,
+    /// With `target: "workspace"`, the folder the workspace's agents start in when the
+    /// call creates it; default the team's context content folder. A CodeSense-managed
+    /// folder only. Ignored when a workspace of that name already exists.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The named workspace the handler resolved for a `workspace` target; never sent.
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub named: Option<crate::commands::workspace_open::NamedWorkspaceTarget>,
+    /// With `workspace`: the workspace's name (made, or reused when one has it).
     /// The session's display name. Required for `team-workspace` (e.g. "Sprint 1");
     /// the same name in the same team while it runs is the same session. With `story`
     /// it opens another session in the story's workspace under `<storyId>#<name>`;
@@ -13456,7 +13749,7 @@ fn viewer_state_answer(
     sections: Option<&[String]>,
 ) -> serde_json::Value {
     const ALWAYS: [&str; 2] = ["app_version", "repos_registered"];
-    const TOP: [&str; 2] = ["localProfile", "dependencies"];
+    const TOP: [&str; 3] = ["localProfile", "dependencies", "group"];
     let Some(sections) = sections else {
         return response;
     };
@@ -18184,6 +18477,9 @@ pub(crate) mod tests {
         "pane_list",
         "pane_write",
         "pane_open",
+        "group_list",
+        "group_get",
+        "tile_open",
         // Canvas render read-back. Renders a `.excalidraw` via the
         // live webview's Excalidraw exporter and returns the PNG sidecar path.
         "render_canvas",
@@ -18325,6 +18621,9 @@ pub(crate) mod tests {
         // local workspace reaps the managed worktree (dirty-guarded; the remote
         // worktree directory is not reaped yet).
         "close_workspace",
+        "workspace_list",
+        "workspace_save",
+        "workspace_close",
         "workspace_group_list",
         "workspace_group_create",
         "workspace_group_rename",
@@ -21604,6 +21903,14 @@ fn dispatch_canvas_render_request<R: tauri::Runtime>(
 }
 
 /// Complete production boundary: capture admitted bytes before dispatch to the owning window.
+/// The reply to a workspace tool naming no workspace the store knows.
+fn unknown_named_workspace(name: &str) -> serde_json::Value {
+    serde_json::json!({
+        "status": "invalid",
+        "message": format!("no workspace named {name:?}; workspace_list shows them"),
+    })
+}
+
 async fn render_canvas_request<R: tauri::Runtime>(
     app: &tauri::AppHandle<R>,
     session: Option<&str>,

@@ -19,13 +19,16 @@ export async function loadEmoji(read){
  return {list,groups:data.groups.map((g,i)=>({key:g.key,label:g.label.charAt(0).toUpperCase()+g.label.slice(1),items:list.filter(x=>x.group===i)}))};
 }
 
+// namesAll(item, words): every word (folded) is one of the item's name words, whole: the first tier of searchEmoji and shortcodeMatches.
+export const namesAll=(item,words)=>words.every(w=>item.names.includes(w));
+
 // searchEmoji(data, query): a prefix match on the name and keywords, every word. Whole name words rank first, then name prefixes, then keywords; CLDR
 // order breaks ties.
 export function searchEmoji(data,query){
  const words=fold(query).split(/\s+/).filter(Boolean);
  const tiers=[[],[],[]];
  for(const x of data.list){
-  const tier=words.every(w=>x.names.includes(w))?0:words.every(w=>x.names.some(n=>n.startsWith(w)))?1:words.every(w=>[...x.names,...x.tags].some(n=>n.startsWith(w)))?2:-1;
+  const tier=namesAll(x,words)?0:words.every(w=>x.names.some(n=>n.startsWith(w)))?1:words.every(w=>[...x.names,...x.tags].some(n=>n.startsWith(w)))?2:-1;
   if(tier>=0)tiers[tier].push(x);
  }
  return tiers.flat();
@@ -43,8 +46,11 @@ export function withTone(emoji,tones,tone){
  return first+toneMark(tone)+tail.join('');
 }
 
-// A shortcode: `:` at the start or after whitespace, two letters, then letters, digits, `_` or `-`, up to the caret; and what may not follow the caret.
-const SHORTCODE=/(?:^|\s):(\p{L}\p{M}*\p{L}[\p{L}\p{M}\p{N}_-]*)$/u;
+// A shortcode's colon: at the start or after whitespace. A shortcode: that colon, two letters, then letters, digits, `_` or `-`, up to the caret; its
+// opening: the colon with at most one letter; and what may not follow the caret.
+const LEAD='(?:^|\\s):';
+const SHORTCODE=new RegExp(`${LEAD}(\\p{L}\\p{M}*\\p{L}[\\p{L}\\p{M}\\p{N}_-]*)$`,'u');
+const OPENS=new RegExp(`${LEAD}\\p{L}?$`,'u');
 const SHORTCODE_CHAR=/[\p{L}\p{M}\p{N}_-]/u;
 // shortcodeAt(value, caret): the shortcode being typed at the caret, as {start, end, query} (start is the colon's index, end the caret's), or null. Not
 // after a word character (12:30, http://x, a:bc), not with one letter (:a), and not with the caret inside a word (:par|ty).
@@ -53,6 +59,12 @@ export function shortcodeAt(value,caret){
  if(SHORTCODE_CHAR.test(value.charAt(caret)))return null;
  const m=SHORTCODE.exec(value.slice(0,caret));
  return m?{start:caret-m[1].length-1,end:caret,query:m[1]}:null;
+}
+// shortcodeOpening(value, caret): the colon's index when the text before the caret is a shortcode's colon with at most one letter after it, else -1.
+export function shortcodeOpening(value,caret){
+ if(typeof value!=='string'||!Number.isInteger(caret)||caret<0||caret>value.length)return -1;
+ const before=value.slice(0,caret);
+ return OPENS.test(before)?before.lastIndexOf(':'):-1;
 }
 // The [start, end) of the name's first word that `word` (folded) begins, in the name as written, or null.
 function markOf(name,word){
@@ -71,8 +83,8 @@ export function shortcodeMatches(data,query,limit=6){
  const words=fold(String(query).replace(/[_-]+/g,' ')).split(/\s+/).filter(Boolean);
  if(!words.length)return [];
  const found=searchEmoji(data,words.join(' '));
- const named=found.filter(item=>words.every(w=>item.names.includes(w))).sort((a,b)=>a.name.length-b.name.length);
- return [...named,...found.slice(named.length)].slice(0,limit).map(item=>{
+ const named=found.filter(item=>namesAll(item,words)).sort((a,b)=>a.name.length-b.name.length);
+ return [...named,...found.filter(item=>!named.includes(item))].slice(0,limit).map(item=>{
   const loose=words.find(w=>!item.names.some(n=>n.startsWith(w)));
   return {item,keyword:loose?item.tags.find(t=>t.startsWith(loose))??null:null,mark:markOf(item.name,words[0])};
  });

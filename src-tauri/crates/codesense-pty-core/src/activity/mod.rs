@@ -35,7 +35,7 @@ pub use launch::{
     exec_claimed, exec_managed_shell, fold_launch_settings, prepare_direct, prepare_shell_launch,
     write_home_config,
 };
-pub use owner::{ActivityOwner, QUIET_TURN};
+pub use owner::{asks, ActivityOwner, QUIET_TURN};
 
 /// Set to `1` in the environment of a CLI whose activity probe qualified its release
 /// ([`ActivityProbe::Version`](crate::agent_cli::ActivityProbe::Version)), so its hooks'

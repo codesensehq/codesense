@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { useMenuOwnership } from "@/shared/hooks/use-menu-ownership";
 import { textMenuWithin } from "@/shared/lib/text-menu-focus";
-import { useOwnsScope } from "@/shared/lib/warm-scopes";
+import { carryFocusOwner } from "@/shared/lib/focus-owner";
+import { ScopedPortal, useOwnsScope } from "@/shared/lib/warm-scopes";
 import {
   forwardRef,
   useEffect,
@@ -202,6 +203,14 @@ export function PositionedContextMenu({
     return () => document.removeEventListener("keydown", onKey, true);
   }, [position, owns, onClose]);
 
+  // The menu is drawn from the body; an anchor where it opened gives it that tile and pane, before
+  // focus moves in below.
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (position) carryFocusOwner(anchorRef.current, backdropRef.current);
+  }, [position]);
+
   // Focus in, and back out. Keyed on open/closed rather than on `position`, so
   // re-anchoring an open menu neither re-captures the invoker (which would then
   // be one of the menu's own items) nor yanks focus back to the first item.
@@ -269,57 +278,65 @@ export function PositionedContextMenu({
     e.stopPropagation();
   };
 
+  // Drawn from the body: a tile body is its own stacking context, so a menu inside one would sit
+  // under the tiles beside it, and a press on them would miss the backdrop.
   return (
-    <div
-      className="fixed inset-0 z-40"
-      onClick={onClose}
-      onContextMenu={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-    >
-      <div
-        ref={menuRef}
-        role={role}
-        aria-label={label}
-        aria-orientation={role === "menu" ? "vertical" : undefined}
-        tabIndex={-1}
-        className="fixed z-50 overflow-y-auto rounded-lg bg-popover p-1 shadow-md ring-1 ring-foreground/10 outline-none"
-        // Seed at the raw cursor (x, y) so the first measurement sizes real
-        // content; the layout-effect clamp then applies before paint (AC-5).
-        style={{ left: clamped?.left ?? position.x, top: clamped?.top ?? position.y, minWidth }}
-        // Clicks inside the menu must not reach the backdrop's onClose — each
-        // item owns its own close, so a non-closing item (e.g. an inline
-        // confirm toggle) survives. The backdrop still closes on outside click.
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={onMenuKeyDown}
-        // Pointer and keyboard share one highlight: hovering an item focuses it,
-        // so the next arrow key moves on from where the pointer is.
-        onPointerMove={(e) => {
-          const item = (e.target as HTMLElement).closest<HTMLElement>(MENU_ITEM_SELECTOR);
-          // An open submenu's trigger keeps focus in its submenu: focusing the
-          // trigger would close the submenu under the pointer on its way there.
-          if (
-            item &&
-            item !== document.activeElement &&
-            item.getAttribute("aria-expanded") !== "true" &&
-            menuRef.current?.contains(item)
-          ) {
-            item.focus({ preventScroll: true });
-          }
-        }}
-        // Same guard for right-click: a right-click on an item must not bubble
-        // to the backdrop's onContextMenu→onClose (which would dismiss the menu
-        // and undo a confirm toggle). preventDefault suppresses the native menu
-        // inside our menu, since the click no longer reaches the backdrop's.
-        onContextMenu={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-        }}
-      >
-        {children}
-      </div>
-    </div>
+    <>
+      <span ref={anchorRef} hidden />
+      <ScopedPortal container={document.body}>
+        <div
+          ref={backdropRef}
+          className="fixed inset-0 z-40"
+          onClick={onClose}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            onClose();
+          }}
+        >
+          <div
+            ref={menuRef}
+            role={role}
+            aria-label={label}
+            aria-orientation={role === "menu" ? "vertical" : undefined}
+            tabIndex={-1}
+            className="fixed z-50 overflow-y-auto rounded-lg bg-popover p-1 shadow-md ring-1 ring-foreground/10 outline-none"
+            // Seed at the raw cursor (x, y) so the first measurement sizes real
+            // content; the layout-effect clamp then applies before paint (AC-5).
+            style={{ left: clamped?.left ?? position.x, top: clamped?.top ?? position.y, minWidth }}
+            // Clicks inside the menu must not reach the backdrop's onClose — each
+            // item owns its own close, so a non-closing item (e.g. an inline
+            // confirm toggle) survives. The backdrop still closes on outside click.
+            onClick={(e) => e.stopPropagation()}
+            onKeyDown={onMenuKeyDown}
+            // Pointer and keyboard share one highlight: hovering an item focuses it,
+            // so the next arrow key moves on from where the pointer is.
+            onPointerMove={(e) => {
+              const item = (e.target as HTMLElement).closest<HTMLElement>(MENU_ITEM_SELECTOR);
+              // An open submenu's trigger keeps focus in its submenu: focusing the
+              // trigger would close the submenu under the pointer on its way there.
+              if (
+                item &&
+                item !== document.activeElement &&
+                item.getAttribute("aria-expanded") !== "true" &&
+                menuRef.current?.contains(item)
+              ) {
+                item.focus({ preventScroll: true });
+              }
+            }}
+            // Same guard for right-click: a right-click on an item must not bubble
+            // to the backdrop's onContextMenu→onClose (which would dismiss the menu
+            // and undo a confirm toggle). preventDefault suppresses the native menu
+            // inside our menu, since the click no longer reaches the backdrop's.
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          >
+            {children}
+          </div>
+        </div>
+      </ScopedPortal>
+    </>
   );
 }
 

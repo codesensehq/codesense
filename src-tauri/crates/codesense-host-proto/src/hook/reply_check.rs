@@ -59,12 +59,18 @@ pub fn reply_check(input: &[u8], env: &HookEnv) -> Option<Block> {
         Some(status) => format!("{}{REPLY_CHECK_PATH}", status.strip_suffix(STATUS_PATH)?),
         None => local_url(port.as_deref()?, REPLY_CHECK_PATH),
     };
-    let mut result = post(&url, session, b"{}");
+    let token = env.tab_token.as_ref();
+    let mut result = post(&url, session, token, b"{}");
     // As the status post does: a session that outlived its app retries once at the port the
     // running app wrote.
     if matches!(result, Err(PostError::Connect)) && env.status_url.is_none() {
         if let Some(current) = env.port_file().filter(|c| Some(c) != port.as_ref()) {
-            result = post(&local_url(&current, REPLY_CHECK_PATH), session, b"{}");
+            result = post(
+                &local_url(&current, REPLY_CHECK_PATH),
+                session,
+                token,
+                b"{}",
+            );
         }
     }
     let response = result.ok().filter(|r| r.code == 200)?;
@@ -98,6 +104,7 @@ mod tests {
             status_url: None,
             tab_session: Some("tab-1".to_string()),
             codesense_home: Some(home.0.clone()),
+            tab_token: None,
         }
     }
 

@@ -21,9 +21,12 @@ import {
 import { useTileDragKey, useTileDropGap } from "@/features/viewer/lib/tile-drag-state";
 import { tabsOf, type CellTabsMap } from "@/shared/tiling/tile-tabs";
 
+import { clearAgentOpen } from "@/features/groups/agent-opens-store";
+
+import { useAgentOpenTabMark } from "./agent-tab-opened";
 import { useProblemTabMark } from "./agent-tab-problem";
 import { useWaitingTabMark } from "./agent-tab-waiting";
-import { TileTabBar, type TileTab } from "./tile-tab-bar";
+import { railNameOf, TileRailFace, TileTabBar, type TileTab } from "./tile-tab-bar";
 
 export interface TileTabsView {
   /** Each cell's tabs, the same map the host is given as `cellTabs`. */
@@ -58,8 +61,26 @@ export interface TileTabsView {
 
 export const TileTabsContext = createContext<TileTabsView | null>(null);
 
+/** A folded cell's rail: its front tab, and how many tabs it holds. */
+function railOfCell(view: TileTabsView, cell: string) {
+  const { keys, active } = tabsOf(view.cells, cell);
+  return { tab: view.describe(active), count: keys.length };
+}
+
+/** A folded cell's rail face, read from the window's tabs, so it follows them while folded. */
+export function CellRailFace({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <TileRailFace {...railOfCell(view, cell)} /> : null;
+}
+
+/** A folded cell's name, from the same tabs: its rail's tooltip and accessible name. */
+export function CellRailName({ cell }: { cell: string }) {
+  const view = useContext(TileTabsContext);
+  return view ? <>{railNameOf(railOfCell(view, cell).tab)}</> : null;
+}
+
 /** The cell whose tabs hold `key`: the cell listing it, else the key's own one-tab cell. */
-function cellOf(cells: CellTabsMap, key: string): string {
+export function cellOf(cells: CellTabsMap, key: string): string {
   for (const [cell, tabs] of cells) if (tabs.keys.includes(key)) return cell;
   return key;
 }
@@ -68,9 +89,17 @@ const panelIdOf = (key: string) => `tile-panel:${encodeURIComponent(key)}`;
 const tabIdOf = (frame: string, key: string) =>
   `tile-tab:${encodeURIComponent(frame)}:${encodeURIComponent(key)}`;
 
-/** A workspace tile in the frame that draws its focus edge while it is the focused tile: the
- *  edge only (a workspace tile has no tab bar). */
-export function TileFocusFrame({ tileKey, children }: { tileKey: string; children: ReactNode }) {
+/** A workspace tile in the frame that draws its focus edge while it is the focused tile, with
+ *  its own tab bar (`bar`, its terminals' tabs) above the body. */
+export function TileFocusFrame({
+  tileKey,
+  bar,
+  children,
+}: {
+  tileKey: string;
+  bar?: ReactNode;
+  children: ReactNode;
+}) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
   const cell = cellOf(view.cells, tileKey);
@@ -78,9 +107,11 @@ export function TileFocusFrame({ tileKey, children }: { tileKey: string; childre
     <div
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
-      className="cs-tile-frame h-full w-full"
+      className="cs-tile-frame flex h-full w-full flex-col"
     >
-      {children}
+      {bar}
+      {/* The body keeps its place whether or not the bar draws, so it never remounts. */}
+      <div className="relative min-h-0 flex-1">{children}</div>
     </div>
   );
 }
@@ -88,17 +119,20 @@ export function TileFocusFrame({ tileKey, children }: { tileKey: string; childre
 export function TileTabFrame({
   tileKey,
   overlay = false,
+  bar,
   children,
 }: {
   tileKey: string;
   /** Shown as a pin's overlay: no tab bar, whose close, drag and menu act on the tree. */
   overlay?: boolean;
+  /** The bar drawn instead of the cell's own: a workspace tile's, for a tab joined to it. */
+  bar?: ReactNode;
   children: ReactNode;
 }) {
   const view = useContext(TileTabsContext);
   if (!view) return <>{children}</>;
   return (
-    <CellFrame view={view} tileKey={tileKey} overlay={overlay}>
+    <CellFrame view={view} tileKey={tileKey} overlay={overlay} bar={bar}>
       {children}
     </CellFrame>
   );
@@ -108,11 +142,13 @@ function CellFrame({
   view,
   tileKey,
   overlay,
+  bar,
   children,
 }: {
   view: TileTabsView;
   tileKey: string;
   overlay: boolean;
+  bar?: ReactNode;
   children: ReactNode;
 }) {
   const cell = cellOf(view.cells, tileKey);
@@ -125,6 +161,8 @@ function CellFrame({
   // bar's tabs alone.
   const waitingMark = useWaitingTabMark(tabs.keys);
   const problemMark = useProblemTabMark(tabs.keys);
+  // A tab an agent just added says so until the person touches it.
+  const openedMark = useAgentOpenTabMark(tabs.keys);
   // Each tab's body has a frame of its own; only the shown one's bar edits a name or opens + New
   // tab, so a rename or + New tab request opens once. A pin's overlay draws no bar.
   const shown = !overlay && tabs.active === tileKey;
@@ -138,13 +176,20 @@ function CellFrame({
       data-tile-frame={cell}
       data-tile-focused={view.focused === cell ? "" : undefined}
       className="cs-tile-frame flex h-full w-full flex-col"
+      onFocusCapture={() => clearAgentOpen(tileKey)}
+      onPointerDownCapture={() => clearAgentOpen(tileKey)}
     >
       {/* The panel keeps its place whether or not the bar draws, so the body never remounts. */}
-      {shownAs ? null : (
+      {shownAs ? null : bar ? (
+        bar
+      ) : (
         <TileTabBar
-          tabs={tabs.keys.map((key) => waitingMark(problemMark(view.describe(key))))}
+          tabs={tabs.keys.map((key) => openedMark(waitingMark(problemMark(view.describe(key)))))}
           activeKey={tabs.active}
-          onSelect={(key) => view.onSelect(cell, key)}
+          onSelect={(key) => {
+            clearAgentOpen(key);
+            view.onSelect(cell, key);
+          }}
           onClose={(key) => view.onClose(cell, key)}
           onNewTab={onNewTab && (() => onNewTab(cell))}
           newTabMenu={view.newTabMenuOf?.(cell, () => setNewTabOpen(false))}

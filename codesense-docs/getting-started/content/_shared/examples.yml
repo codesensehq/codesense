@@ -186,6 +186,14 @@
       "calls": [{"tool": "pane_write", "arguments": {"id": "hello", "html": "<!doctype html><html><body><h1>Hello</h1></body></html>"}}]
     },
     {
+      "id": "groups",
+      "title": "Tiles and workspaces",
+      "tools": ["group_list", "group_get", "tile_open"],
+      "docs": "arc-c-workspaces-and-worktrees/tiles-and-workspaces.html",
+      "searchTerms": ["tile", "tiles", "group", "arrangement", "open"],
+      "calls": [{"tool": "group_get", "arguments": {}}]
+    },
+    {
       "id": "canvas",
       "title": "Canvases",
       "tools": ["apply_canvas", "render_canvas"],

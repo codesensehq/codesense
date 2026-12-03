@@ -6,7 +6,7 @@
  * window still too narrow the next smallest tile folds instead. The stored tree is never
  * rewritten.
  */
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@/test-utils";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { MosaicNode } from "./mosaic-tree";
@@ -98,6 +98,14 @@ describe("the host's floor", () => {
     expect(wrapper("a").style.display).toBe("none");
     expect(counts.unmounts).toEqual({});
     expect(tree).toEqual(before);
+  });
+
+  it("names the rail Unfold and the tile's name, and shows the name on focus", async () => {
+    mount(row("a", "b", "c"), floor({ renderRailName: (key) => `Tile ${key}` }));
+    fire();
+    expect(rail("a")).toHaveAccessibleName("Unfold Tile a");
+    act(() => rail("a")!.focus());
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Tile a");
   });
 
   it("a folded body renders nothing while it folds", () => {

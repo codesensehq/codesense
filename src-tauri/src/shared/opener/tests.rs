@@ -1015,3 +1015,29 @@ fn a_capture_stops_reading_at_its_cap() {
         captured.exit
     );
 }
+
+/// A file to reveal is selected in Finder on macOS, never opened; on Linux its folder opens. A
+/// relative path, a folder or a missing file is refused.
+#[test]
+fn reveal_selects_the_file_and_never_opens_it() {
+    let fs = FakeFs::with(&[FILE], &["/home/u/team"]);
+    let mac = plans("macos", Open::Reveal(Path::new(FILE)), &facts(Ok("")), &fs).unwrap();
+    assert_eq!(
+        programs_and_args(&mac),
+        vec![(
+            "/usr/bin/open".to_string(),
+            vec!["-R".to_string(), FILE.to_string()]
+        )]
+    );
+    let linux = plans("linux", Open::Reveal(Path::new(FILE)), &facts(Ok("")), &fs).unwrap();
+    assert_eq!(
+        programs_and_args(&linux)[0],
+        ("xdg-open".to_string(), vec!["/home/u/team".to_string()])
+    );
+    for refused in ["team/bad-123456.yaml", "/home/u/team", "/home/u/team/gone.yaml"] {
+        assert!(
+            plans("macos", Open::Reveal(Path::new(refused)), &facts(Ok("")), &fs).is_err(),
+            "{refused}"
+        );
+    }
+}

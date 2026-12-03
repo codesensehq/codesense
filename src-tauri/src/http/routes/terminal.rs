@@ -37,6 +37,13 @@ pub struct HookPayload {
     #[serde(default)]
     #[schema(value_type = Option<Vec<Object>>)]
     pub permission_suggestions: Option<serde_json::Value>,
+    /// Why a `SessionEnd` ended the session: `clear` keeps the same CLI running.
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// The folder the CLI runs in, which a `PermissionRequest`'s file prompt names its file
+    /// from.
+    #[serde(default)]
+    pub cwd: Option<String>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -50,7 +57,8 @@ pub struct StatusResponse {
     /// `StopFailure`; a new turn or `SessionEnd` is never suppressed), or
     /// "unknown-session" (SLW-FX-17: the tab session id
     /// is not a live PTY session — or is a warm-pool placeholder — so nothing
-    /// was emitted).
+    /// was emitted), or "token-required" (the tab's launch minted a hook token and the post
+    /// did not carry it, so nothing was emitted and no ask changed).
     pub action: &'static str,
 }
 
@@ -130,6 +138,21 @@ struct TerminalStatusEvent {
 }
 
 const HEADER_TAB_SESSION_ID: &str = "x-codesense-tab-session-id";
+const HEADER_HOOK_TOKEN: &str = "x-codesense-hook-token";
+
+/// The action of a post refused for want of its tab's hook token.
+const TOKEN_REQUIRED: &str = "token-required";
+
+/// Whether a hook post for `tab` is taken: in a tab whose launch minted a hook token, only one
+/// carrying it. Checked before anything else a post does, so a process that knows only the
+/// tab's id can't hold, clear or replace its ask.
+fn hook_token_admits(headers: &HeaderMap, tab: &str) -> bool {
+    let presented = match headers.get(HEADER_HOOK_TOKEN).map(|v| v.to_str()) {
+        Some(Ok(token)) => Some(token),
+        _ => None,
+    };
+    crate::agents::hook_token::admits(tab.trim(), presented)
+}
 
 /// Maps a hook event to its canonical name and terminal status string, through
 /// the canonical agent state (`crate::agent_state`, parity-tested against the TS
@@ -172,7 +195,8 @@ fn resolve_hook(payload: &HookPayload) -> Option<ResolvedHook> {
     path = "/api/v1/terminal/status",
     tag = "terminal",
     params(
-        ("X-Codesense-Tab-Session-Id" = String, Header, description = "Terminal tab session ID (from CODESENSE_TAB_SESSION_ID env var)")
+        ("X-Codesense-Tab-Session-Id" = String, Header, description = "Terminal tab session ID (from CODESENSE_TAB_SESSION_ID env var)"),
+        ("X-Codesense-Hook-Token" = Option<String>, Header, description = "The tab's hook token, from its launch settings; required in a tab whose launch minted one")
     ),
     request_body(content = HookPayload, description = "Claude Code hook event JSON payload"),
     responses(
@@ -187,26 +211,58 @@ async fn terminal_status(
     // Use Json<T> extractor — axum enforces a 2MB default body limit.
     payload_result: Result<Json<HookPayload>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<StatusResponse>, StatusCode> {
-    // Header may be absent/non-UTF8 → treat as empty; the classifier maps empty → 400.
-    let tab_session_id = headers
-        .get(HEADER_TAB_SESSION_ID)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("");
-
-    let Json(payload) = payload_result.map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-
+    let tab_session_id = tab_of(&headers);
     // SLW-FX-17: liveness guard. A status posted under an id that is not a live
     // session (a stale/mislocated warm-pool post, an exited tab) must NOT be emitted
     // into a dead slot the way it silently was before. The exact probe
     // `require_live_session` uses (mcp/handler.rs): only a session KNOWN gone is
     // refused — one whose terminal host cannot be asked may still be running, and
     // its status belongs on its tab.
-    let is_live = !tab_session_id.is_empty()
-        && crate::commands::dashboard_launch::session_liveness(&state.app_handle, tab_session_id)
+    let is_live = async {
+        crate::commands::dashboard_launch::session_liveness(&state.app_handle, tab_session_id)
             .await
-            .may_be_true();
+            .may_be_true()
+    };
+    let action = status_for(
+        &state.app_handle,
+        crate::mcp::agent_dot::ledger(),
+        &headers,
+        payload_result,
+        is_live,
+        |native| record_hand_started(&state.app_handle, tab_session_id, native),
+    )
+    .await?;
+    Ok(Json(StatusResponse { action }))
+}
 
-    let ledger = crate::mcp::agent_dot::ledger();
+/// The posting tab's id; absent or non-UTF-8 reads as empty, which the classifier maps to 400.
+fn tab_of(headers: &HeaderMap) -> &str {
+    headers
+        .get(HEADER_TAB_SESSION_ID)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+}
+
+/// The route's work on a post, in order: the tab's hook token before anything else, then the
+/// JSON, the liveness probe `is_live` (awaited only for a named tab), the classification and,
+/// for an actionable post, its emit through `ledger` after `hand_started` runs with the CLI's
+/// own session id. Returns the response action.
+async fn status_for<R: tauri::Runtime>(
+    app: &tauri::AppHandle<R>,
+    ledger: &crate::mcp::agent_dot::DotLedger,
+    headers: &HeaderMap,
+    payload_result: Result<Json<HookPayload>, axum::extract::rejection::JsonRejection>,
+    is_live: impl std::future::Future<Output = bool>,
+    hand_started: impl FnOnce(Option<&str>),
+) -> Result<&'static str, StatusCode> {
+    let tab_session_id = tab_of(headers);
+    if !hook_token_admits(headers, tab_session_id) {
+        return Ok(TOKEN_REQUIRED);
+    }
+
+    let Json(payload) = payload_result.map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+    let is_live = !tab_session_id.is_empty() && is_live.await;
+
     let action = classify_terminal_status(tab_session_id, is_live, &payload);
     // The ask is built only for a hook the ledger admits, its file read off the async worker.
     let ask = match action {
@@ -215,16 +271,10 @@ async fn terminal_status(
         }
         _ => None,
     };
-    post_status(
-        &state.app_handle,
-        ledger,
-        tab_session_id,
-        action,
-        &payload,
-        ask,
-        || record_hand_started(&state.app_handle, tab_session_id, payload.session_id.as_deref()),
-    )
-    .map(|action| Json(StatusResponse { action }))
+    let action = post_status(app, ledger, tab_session_id, action, &payload, ask, || {
+        hand_started(payload.session_id.as_deref())
+    })?;
+    Ok(action)
 }
 
 /// The route past its liveness probe and its classification: emit an actionable post through
@@ -273,6 +323,7 @@ fn hook_ask(
         tool_name: payload.tool_name.as_deref(),
         tool_input: payload.tool_input.as_ref(),
         permission_suggestions: payload.permission_suggestions.as_ref(),
+        cwd: payload.cwd.as_deref(),
     };
     Some(permission_ask(hook, at_ms, matches_in))
 }
@@ -344,7 +395,8 @@ pub struct ReplyCheckResponse {
     path = "/api/v1/terminal/reply-check",
     tag = "terminal",
     params(
-        ("X-Codesense-Tab-Session-Id" = String, Header, description = "Terminal tab session ID (from CODESENSE_TAB_SESSION_ID env var)")
+        ("X-Codesense-Tab-Session-Id" = String, Header, description = "Terminal tab session ID (from CODESENSE_TAB_SESSION_ID env var)"),
+        ("X-Codesense-Hook-Token" = Option<String>, Header, description = "The tab's hook token, from its launch settings; required in a tab whose launch minted one")
     ),
     responses(
         (status = 200, description = "The message to remind the agent of, or none", body = ReplyCheckResponse),
@@ -363,6 +415,7 @@ async fn reply_check(
     reply_check_answer(
         crate::commands::reply_owed::replies_owed(),
         tab_session_id,
+        &headers,
         move |tab| async move {
             crate::commands::dashboard_launch::session_liveness(&app, &tab)
                 .await
@@ -374,10 +427,12 @@ async fn reply_check(
 }
 
 /// The route's answer for the tab `tab_session_id` names, from `owed`. `live` probes the tab
-/// only when it owes something; a session known gone is never answered.
+/// only when it owes something; a session known gone is never answered, nor a check without
+/// the tab's hook token in `headers`.
 async fn reply_check_answer<F, Fut>(
     owed: &crate::commands::reply_owed::RepliesOwed,
     tab_session_id: &str,
+    headers: &HeaderMap,
     live: F,
 ) -> Result<ReplyCheckResponse, StatusCode>
 where
@@ -387,6 +442,9 @@ where
     let tab = tab_session_id.trim();
     if tab.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
+    }
+    if !hook_token_admits(headers, tab) {
+        return Ok(ReplyCheckResponse { block: None });
     }
     let block = if owed.owes(tab) && live(tab.to_string()).await {
         owed.remind(tab).map(|id| id.to_string())
@@ -546,7 +604,16 @@ mod tests {
         tab: &str,
         live: bool,
     ) -> Result<Option<String>, StatusCode> {
-        reply_check_answer(owed, tab, |_| async move { live })
+        answer_with(owed, tab, &HeaderMap::new(), live).await
+    }
+
+    async fn answer_with(
+        owed: &RepliesOwed,
+        tab: &str,
+        headers: &HeaderMap,
+        live: bool,
+    ) -> Result<Option<String>, StatusCode> {
+        reply_check_answer(owed, tab, headers, |_| async move { live })
             .await
             .map(|answer| answer.block)
     }
@@ -608,6 +675,8 @@ mod tests {
             tool_name: None,
             tool_input: None,
             permission_suggestions: None,
+            reason: None,
+            cwd: None,
         }
     }
 
@@ -694,6 +763,8 @@ mod tests {
             tool_name: None,
             tool_input: None,
             permission_suggestions: None,
+            reason: None,
+            cwd: None,
         };
         assert_eq!(resolve_status(&p), None);
     }
@@ -1444,6 +1515,198 @@ mod tests {
         on_signal_done(app.handle(), &ledger, "latched", "failed", live);
         assert_eq!(post_raw(&app, &ledger, "latched", true, raw), "suppressed");
         assert_eq!(lookup("latched"), AskLookup::None);
+    }
+
+    /// Post `raw` for a live `session` through the route's own steps, with `token` as its hook
+    /// token header.
+    fn post_as_hook(
+        app: &tauri::App<tauri::test::MockRuntime>,
+        ledger: &crate::mcp::agent_dot::DotLedger,
+        session: &str,
+        token: Option<&str>,
+        raw: &str,
+    ) -> &'static str {
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_TAB_SESSION_ID, session.parse().unwrap());
+        if let Some(token) = token {
+            headers.insert(HEADER_HOOK_TOKEN, token.parse().unwrap());
+        }
+        let payload = Ok(Json(serde_json::from_str(raw).unwrap()));
+        let live = async { true };
+        tauri::async_runtime::block_on(status_for(
+            app.handle(),
+            ledger,
+            &headers,
+            payload,
+            live,
+            |_| {},
+        ))
+        .unwrap()
+    }
+
+    /// In a tab whose launch minted a hook token, a post that knows only the tab's id is
+    /// refused before it touches the ask: a forged clearing hook and a forged
+    /// `PermissionRequest` leave the held ask as it was, and so does a post after the CLI
+    /// exited. The launch's own hooks, which carry the token, hold and clear it.
+    #[test]
+    fn a_post_without_the_tabs_hook_token_changes_no_ask() {
+        use crate::agent_state::{AskDropped, AskLookup};
+        use crate::agents::hook_token;
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use tauri::Manager;
+        let (app, seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let sid = "shell-tokened";
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        let fixture: serde_json::Value = serde_json::from_str(raw).unwrap();
+        let clear = {
+            let mut hook = fixture.clone();
+            hook["hook_event_name"] = serde_json::json!("PostToolUse");
+            hook.to_string()
+        };
+        let lookup = || app.state::<DashboardLaunchState>().turns().ask_lookup(sid);
+        let settings = std::path::Path::new("/settings/shell-tokened.json");
+        let token = hook_token::mint(sid, settings);
+        let token = Some(token.as_str());
+
+        assert_eq!(post_as_hook(&app, &ledger, sid, token, raw), "updated");
+        let AskLookup::Held(held) = lookup() else {
+            panic!("not held");
+        };
+        let emitted = seen.lock().unwrap().len();
+        let forged = Some("0123456789abcdef0123456789abcdef");
+        for (forged_token, hook) in [
+            (None, clear.as_str()),
+            (None, PERMISSION_EDIT),
+            (forged, clear.as_str()),
+            (forged, PERMISSION_EDIT),
+        ] {
+            assert_eq!(
+                post_as_hook(&app, &ledger, sid, forged_token, hook),
+                TOKEN_REQUIRED
+            );
+            assert_eq!(lookup(), AskLookup::Held(held.clone()));
+        }
+        assert_eq!(seen.lock().unwrap().len(), emitted, "nothing emitted");
+
+        hook_token::revoke(sid);
+        assert_eq!(
+            post_as_hook(&app, &ledger, sid, token, &clear),
+            TOKEN_REQUIRED
+        );
+        assert_eq!(
+            lookup(),
+            AskLookup::Held(held.clone()),
+            "an exited tab's token"
+        );
+
+        let relaunched = hook_token::mint(sid, settings);
+        assert_eq!(
+            post_as_hook(&app, &ledger, sid, Some(relaunched.as_str()), &clear),
+            "updated"
+        );
+        assert_eq!(lookup(), AskLookup::Dropped(AskDropped::Hook));
+        hook_token::forget(sid, settings);
+    }
+
+    /// No `SessionEnd` leaves a launch's tab taking tokenless posts: one its CLI sends, or a
+    /// process in the tab sends for it, is followed by a forged ask without the token, which is
+    /// refused; the CLI's own tokened posts are still taken.
+    #[test]
+    fn a_session_end_leaves_the_tabs_hook_token_required() {
+        use crate::agent_state::AskLookup;
+        use crate::agents::hook_token;
+        use crate::commands::dashboard_launch::DashboardLaunchState;
+        use tauri::Manager;
+        let (app, _seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let end: serde_json::Value =
+            serde_json::from_str(include_str!("fixtures/claude-hooks/SessionEnd.json")).unwrap();
+        let stop = include_str!("fixtures/claude-hooks/Stop.json");
+        let ask = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        let ended = |reason: Option<&str>, subagent: bool| {
+            let mut hook = end.clone();
+            match reason {
+                Some(reason) => hook["reason"] = serde_json::json!(reason),
+                None => {
+                    hook.as_object_mut().unwrap().remove("reason");
+                }
+            }
+            if subagent {
+                hook["agent_id"] = serde_json::json!("sub-1");
+            }
+            hook.to_string()
+        };
+        for (reason, subagent) in [
+            (Some("clear"), false),
+            (None, false),
+            (Some("other"), true),
+            (Some("other"), false),
+            (Some("prompt_input_exit"), false),
+            (Some("logout"), false),
+        ] {
+            let sid = "shell-cli-end";
+            let settings = std::path::Path::new("/settings/shell-cli-end.json");
+            let token = hook_token::mint(sid, settings);
+            let token = Some(token.as_str());
+            let hook = ended(reason, subagent);
+            assert_ne!(
+                post_as_hook(&app, &ledger, sid, token, &hook),
+                TOKEN_REQUIRED
+            );
+            assert_ne!(
+                post_as_hook(&app, &ledger, sid, token, stop),
+                TOKEN_REQUIRED,
+                "the same CLI after {reason:?}"
+            );
+            for forged in [stop, ask] {
+                assert_eq!(
+                    post_as_hook(&app, &ledger, sid, None, forged),
+                    TOKEN_REQUIRED,
+                    "a tokenless post after {reason:?}, subagent {subagent}"
+                );
+            }
+            assert!(
+                !matches!(
+                    app.state::<DashboardLaunchState>().turns().ask_lookup(sid),
+                    AskLookup::Held(_)
+                ),
+                "no forged ask is held after {reason:?}"
+            );
+            hook_token::forget(sid, settings);
+        }
+    }
+
+    /// A tab whose launch minted no token takes its hooks without one, as before.
+    #[test]
+    fn a_tab_without_a_hook_token_takes_tokenless_hooks() {
+        let (app, _seen) = app_recording_status();
+        let ledger = crate::mcp::agent_dot::DotLedger::default();
+        let raw = include_str!("fixtures/claude-hooks/PermissionRequest.json");
+        assert_eq!(
+            post_as_hook(&app, &ledger, "shell-untokened", None, raw),
+            "updated"
+        );
+    }
+
+    /// The reply reminder follows the same rule: in a token tab, a tokenless check is answered
+    /// with nothing and the owed message stays owed.
+    #[tokio::test]
+    async fn reply_check_without_the_tabs_hook_token_names_nothing() {
+        use crate::agents::hook_token;
+        let owed = RepliesOwed::default();
+        owed.took("shell-reply-token", "lead", [(7, HUMAN)]);
+        let settings = std::path::Path::new("/settings/shell-reply-token.json");
+        let token = hook_token::mint("shell-reply-token", settings);
+        assert_eq!(answer(&owed, "shell-reply-token", true).await, Ok(None));
+        assert!(owed.owes("shell-reply-token"), "still owed");
+        let mut headers = HeaderMap::new();
+        headers.insert(HEADER_HOOK_TOKEN, token.as_str().parse().unwrap());
+        assert_eq!(
+            answer_with(&owed, "shell-reply-token", &headers, true).await,
+            Ok(Some("7".to_string()))
+        );
+        hook_token::forget("shell-reply-token", settings);
     }
 
     /// An input past 8 KB is cut on a line boundary, marked cut, and still counts its lines.

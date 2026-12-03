@@ -86,6 +86,7 @@ pub mod linux_startup;
 mod license;
 pub mod live_hub;
 mod mcp;
+mod named_workspaces;
 mod memory_metrics;
 mod menu;
 mod models;
@@ -1010,10 +1011,12 @@ pub fn run() {
             // diff reads its "before" set from (outside the resolve cache above, which is
             // evicted on every wave — see the type doc).
             app.manage(mcp::state::CanvasRenderRegistry::new());
+            app.manage(mcp::terminal_tile::TerminalTilePlacements::default());
             // SW-FX-131: the viewer's verdict on an `open_workspace` machine open.
             app.manage(std::sync::Arc::new(
                 commands::workspace_open::MachineOpenRegistry::default(),
             ));
+            app.manage(mcp::named_workspace_tools::NamedWorkspaceRegistry::new());
             app.manage(mcp::state::RenderedDocumentRegistry::new());
             // SLW-RI-3: published as `RwLock<Arc<_>>` (a snapshot pointer) so
             // readers clone the inner `Arc` and run heavy work off-lock; writers
@@ -1874,11 +1877,15 @@ pub fn run() {
             commands::system::get_log_debug_enabled,
             commands::system::get_platform_caps,
             flags::tiles_enabled,
+            named_workspaces::named_workspaces_list,
+            named_workspaces::named_workspaces_put,
+            named_workspaces::named_workspaces_delete,
             groups::commands::group_read,
             groups::commands::group_commit,
             groups::commands::window_pins_read,
             groups::commands::window_pins_write,
             groups::commands::group_show,
+            groups::commands::group_reveal,
             // HTTP API
             commands::system::get_http_api_port,
             commands::frames::mint_frame,
@@ -1894,10 +1901,13 @@ pub fn run() {
             commands::system::workspace_group_edit,
             // SW-SC-14 canvas render bridge reply
             mcp::state::resolve_canvas_render,
+            mcp::terminal_tile::resolve_terminal_tile_placement,
             mcp::state::resolve_rendered_document,
             mcp::state::admit_rendered_document,
             // SW-FX-131: the viewer's reply for an `open_workspace` machine open.
             commands::workspace_open::resolve_open_workspace_machine,
+            // The named-workspace store's reply to an MCP workspace tool.
+            mcp::named_workspace_tools::resolve_named_workspace_request,
             // SW-AW-4 ask_user answer bridge reply
             mcp::state::resolve_ask_user,
             // Source repo attachment (W.2)
@@ -2002,6 +2012,10 @@ pub fn run() {
             windows::moves::window_bring_item,
             windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,
+            windows::shown::window_show_self,
+            windows::claims::window_claim_item,
+            windows::claims::window_claim_withdraw,
+            windows::claims::window_body_movable,
             windows::moves::window_can_move_bodies,
             windows::moves::window_can_move_check_ack,
             windows::open_in_main::window_open_in_main,
@@ -2122,7 +2136,7 @@ fn install_staged_update(app: &tauri::AppHandle) -> bool {
     // The install takes a few seconds; hide the windows first so the app doesn't look frozen.
     if updates.has_staged() {
         for window in app.webview_windows().values() {
-            let _ = window.hide();
+            let _ = windows::shown::hide(window);
         }
     }
     let plan = updates.finish_exit();
