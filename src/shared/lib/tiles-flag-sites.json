@@ -157,5 +157,13 @@
     "file": "src-tauri/src/windows/claims.rs",
     "fn": "run_due",
     "what": "re-runs pending claims"
+  },
+  {
+    "file": "src/shared/windows/satellite-root.tsx",
+    "what": "draws a shell slice through the workspace or group shell"
+  },
+  {
+    "file": "src/shared/windows/satellite-shell.tsx",
+    "what": "asks for its repo's Home and switches its store to the shown group"
   }
 ]
