@@ -113,12 +113,7 @@ describe("the open-work strip on the 14:02 fixture", () => {
   it("shows the numbered items in open order, then the groups by name", () => {
     seedFixture();
     render(<OpenWorkStrip teamKey={TEAM} />);
-    expect(stripSequence()).toEqual([
-      "chip:431",
-      "chip:418",
-      "chip:notes",
-      "group:Morning triage",
-    ]);
+    expect(stripSequence()).toEqual(["chip:431", "chip:418", "chip:notes", "group:Morning triage"]);
     expect(screen.getByRole("navigation", { name: "Open work" })).toBeInTheDocument();
   });
 
