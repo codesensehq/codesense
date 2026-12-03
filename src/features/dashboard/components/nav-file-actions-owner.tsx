@@ -33,6 +33,10 @@ import { useMergeMarks, type MergeMarks } from "@/features/dashboard/lib/use-mer
 import { canMergeMark } from "@/features/dashboard/lib/merge-mark";
 import { AppButton } from "@/shared/components/app-button";
 import type { NavReadState } from "@/shared/lib/pipeline-graph/read-state";
+import {
+  MORE_MATCHES_MAY_APPEAR,
+  readStatusCopy,
+} from "@/shared/lib/pipeline-graph/read-state-copy";
 import { NavReadStatus } from "./status-nav/nav-read-status";
 import type {
   DerivedPipelineTree,
@@ -1164,6 +1168,26 @@ export function NavFileActionsOwner({
     },
   );
 
+  // While the list is read, stopped or failed, its status line speaks: the list claims no "none".
+  const readKind = changesView ? null : (readState?.kind ?? null);
+  const readSpeaks = readKind !== null && readKind !== "empty";
+  // A filter over a list that isn't fully read yet may still find more.
+  const moreMayAppear =
+    isSearching &&
+    (readKind === "cold" ||
+      readKind === "partial" ||
+      readKind === "stopped" ||
+      readKind === "failedPartway");
+  const emptyCopy =
+    readKind === "empty" && readState
+      ? readStatusCopy({
+          kind: "empty",
+          source: readState.source,
+          rootPath: rootAnchor,
+          teamName: teamKey.slice(teamKey.indexOf(":") + 1),
+        })
+      : null;
+
   // What emptied the list, said so the user knows which half to clear.
   const lensLabel = NAV_LENSES.find((l) => l.lens === view.lens)!.label;
   const query = rawSearchQuery.trim();
@@ -1241,6 +1265,7 @@ export function NavFileActionsOwner({
   if (
     !historyView &&
     flatItems.length === 0 &&
+    !moreMayAppear &&
     !(changesView && (contextStatus?.worktree || sourceNote)) &&
     !contextMenu
   ) {
@@ -1256,22 +1281,31 @@ export function NavFileActionsOwner({
             <PrivateCommitButton teamKey={teamKey} orgRoot={rootAnchor} />
           </div>
         )}
-        <div
-          className="flex flex-1 flex-col items-center justify-start gap-0.5 px-3 pt-[72px] text-center text-xs leading-normal text-muted-foreground"
-          data-testid="left-nav-empty"
-        >
-          {emptyMessage}
-          {!isSearching && !changesView && view.lens === "everything" && rootAnchor && (
-            <AppButton
-              type="button"
-              variant="outline"
-              size="xs"
-              onClick={() => fileActions.setNewFileDir(rootAnchor)}
-            >
-              New file
-            </AppButton>
-          )}
-        </div>
+        {!readSpeaks && (
+          <div
+            className="flex flex-1 flex-col items-center justify-start gap-0.5 px-3 pt-[72px] text-center text-xs leading-normal text-muted-foreground"
+            data-testid="left-nav-empty"
+          >
+            {emptyCopy && !isSearching && view.lens === "everything" ? (
+              <>
+                <span className="font-medium text-foreground">{emptyCopy.title}</span>
+                <span>{emptyCopy.detail}</span>
+              </>
+            ) : (
+              emptyMessage
+            )}
+            {!isSearching && !changesView && view.lens === "everything" && rootAnchor && (
+              <AppButton
+                type="button"
+                variant="outline"
+                size="xs"
+                onClick={() => fileActions.setNewFileDir(rootAnchor)}
+              >
+                New file
+              </AppButton>
+            )}
+          </div>
+        )}
       </>
     );
   }
@@ -1318,7 +1352,18 @@ export function NavFileActionsOwner({
                 ]
               : []),
           ]
-        : flatItems;
+        : moreMayAppear
+          ? [
+              ...flatItems,
+              {
+                type: "section-note",
+                depth: 0,
+                key: "more-matches",
+                tone: "note",
+                text: MORE_MATCHES_MAY_APPEAR,
+              },
+            ]
+          : flatItems;
 
   const worktreeHeading = contextStatus?.worktree;
   const displayItems: FlatNavItem[] =
@@ -1382,6 +1427,7 @@ export function NavFileActionsOwner({
               estimateSize={ROW_HEIGHT}
               getKey={(item) => itemStableKey(item)}
               overscan={10}
+              ariaBusy={!!readState?.reading}
               // SW-VE-7: ring the whole nav when an OS drag is over the root zone
               // (empty space / non-directory row) — the "add to the content root"
               // affordance, distinct from the per-directory-row ring below.

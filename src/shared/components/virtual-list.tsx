@@ -19,6 +19,8 @@ export interface VirtualListProps<T> {
   className?: string;
   style?: CSSProperties;
   "aria-label"?: string;
+  /** The list is still filling: `aria-busy` on the scroll element. */
+  ariaBusy?: boolean;
   "data-testid"?: string;
   role?: string;
   /** Rendered when items.length === 0. Otherwise the container renders with zero rows. */
@@ -45,6 +47,7 @@ function VirtualListInner<T>(
     emptyState,
     renderItem,
     "aria-label": ariaLabel,
+    ariaBusy,
     "data-testid": dataTestId,
   }: VirtualListProps<T>,
   ref: React.Ref<VirtualListHandle>,
@@ -88,6 +91,7 @@ function VirtualListInner<T>(
       className={className}
       style={style}
       aria-label={ariaLabel}
+      aria-busy={ariaBusy || undefined}
       data-testid={dataTestId}
     >
       <div
