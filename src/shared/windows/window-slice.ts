@@ -42,7 +42,7 @@ export interface WindowSlice {
 }
 
 /** Why `window_set_layout` changed nothing without naming a holder. */
-export type LayoutRefusal = "noRepo" | "moving" | "closing" | "frozen";
+type LayoutRefusal = "noRepo" | "moving" | "closing" | "frozen";
 
 /** `focused` names the window that already shows the Layout (focused unless the ask was
  *  `auto`); `pending` a pending window that holds it; `refused` any other refusal. */

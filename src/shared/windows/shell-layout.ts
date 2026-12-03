@@ -10,16 +10,16 @@ import { layoutFileRef, type LayoutTarget } from "@/shared/stores/layout-store-c
 import { customRailKey, type WorkspaceGroup } from "@/features/viewer/lib/workspace-groups";
 import { windowSetLayout } from "@/tauri/commands";
 
-export type ForegroundTarget = Extract<LayoutTarget, { kind: "foreground" }>;
+type ForegroundTarget = Extract<LayoutTarget, { kind: "foreground" }>;
 
 /** `target`'s `layoutRef`. */
-export async function layoutRefOf(target: LayoutTarget): Promise<string> {
+async function layoutRefOf(target: LayoutTarget): Promise<string> {
   const { org, file } = await layoutFileRef(target);
   return `${org}:${file.id}`;
 }
 
 /** The team's Home: its flat foreground. */
-export const homeTarget = (teamKey: string): ForegroundTarget => ({
+const homeTarget = (teamKey: string): ForegroundTarget => ({
   kind: "foreground",
   teamKey,
   railKey: null,
@@ -32,7 +32,7 @@ export interface Shown {
 }
 
 /** The team's Home and named groups, each with the title a window shows for it. */
-export function candidates(teamKey: string, groups: readonly WorkspaceGroup[]): Shown[] {
+function candidates(teamKey: string, groups: readonly WorkspaceGroup[]): Shown[] {
   return [
     { target: homeTarget(teamKey), name: "Home" },
     ...groups.map((g) => ({
