@@ -1659,6 +1659,7 @@ export function TeamWorkspaceView({ teamKey }: TeamWorkspaceViewProps) {
                       : moveActionSlot
                   }
                   agentContext={isPrivate ? undefined : navAgentContext}
+                  contextAgents={isPrivate ? undefined : agentContext.agents}
                   readState={readState}
                 />
               ) : null

@@ -72,6 +72,8 @@ interface UseNavItemsArgs {
   onDrillPathChange?: (absolutePath: string) => void;
   /** SW-LNS-1: live left-nav search query. Empty / whitespace ⇒ unfiltered. */
   searchQuery?: string;
+  /** Only rows whose absolute path passes show (the search's `agent:` token). */
+  pathFilter?: (absPath: string) => boolean;
   /** The team's lens: which stories show, and how they are arranged. */
   view: NavLensState;
   /** The picked agent's context: its lenses count and show only what that agent gets. */
@@ -102,6 +104,7 @@ export function useNavItems({
   onFileSelect,
   onDrillPathChange,
   searchQuery,
+  pathFilter,
   view,
   agentContext,
   changes,
@@ -252,9 +255,11 @@ export function useNavItems({
         isDrilledIn: !!isDrilledIn,
         storyFilter: byStage ? undefined : storyFilter,
         storiesOnly: view.storiesOnly,
+        pathFilter,
       }),
     [
       searchQuery,
+      pathFilter,
       tree,
       viewerRootEntries,
       genericChildrenByPath,
@@ -269,8 +274,14 @@ export function useNavItems({
   const query = (searchQuery ?? "").trim().toLowerCase();
   const shownChanges = useMemo(
     () =>
-      query ? changes.filter((c) => basename(c.absPath).toLowerCase().includes(query)) : changes,
-    [changes, query],
+      query || pathFilter
+        ? changes.filter(
+            (c) =>
+              (!query || basename(c.absPath).toLowerCase().includes(query)) &&
+              (!pathFilter || pathFilter(c.absPath)),
+          )
+        : changes,
+    [changes, query, pathFilter],
   );
 
   // Flat list of the real tree (before the SLW-NC-7 Pinned section is prepended).

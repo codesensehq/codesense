@@ -626,6 +626,41 @@ describe("buildNavSearchFilter + flattenNavTree(search)", () => {
     ).toBeNull();
   });
 
+  it("keeps only rows whose path passes the path filter, with or without text", () => {
+    const docsEpic = buildTree("docs", {
+      absoluteDirPath: "/ctx/_bmad-output/docs",
+      dirPath: "docs",
+      stories: [
+        buildStoryRef("green-finder.md", {
+          documentType: "story",
+          status: "todo",
+          absolutePath: "/ctx/_bmad-output/docs/green-finder.md",
+        }),
+        buildStoryRef("green-other.md", {
+          documentType: "story",
+          status: "todo",
+          absolutePath: "/ctx/_bmad-output/docs/green-other.md",
+        }),
+      ],
+    });
+    const tree = buildTree("", { absoluteDirPath: "/ctx/_bmad-output", subEpics: [docsEpic] });
+    const filter = (query: string) =>
+      buildNavSearchFilter({
+        query,
+        tree,
+        viewerRootEntries: [],
+        genericChildrenByPath: new Map(),
+        isDrilledIn: false,
+        pathFilter: (path) => !path.endsWith("green-other.md"),
+      });
+    for (const query of ["", "green"]) {
+      const search = filter(query);
+      expect(search).not.toBeNull();
+      expect([...search!.matchedFilePaths]).toEqual(["/ctx/_bmad-output/docs/green-finder.md"]);
+      expect(search!.ancestorDirPaths.has("/ctx/_bmad-output/docs")).toBe(true);
+    }
+  });
+
   it("surfaces a matching story and auto-expands its ancestor sub-epic", () => {
     const docsEpic = buildTree("docs", {
       absoluteDirPath: "/ctx/_bmad-output/docs",

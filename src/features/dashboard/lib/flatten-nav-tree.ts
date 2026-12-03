@@ -215,20 +215,25 @@ export function buildNavSearchFilter(args: {
   storyFilter?: (story: StoryRef) => boolean;
   /** Stories only: every row that is not a story drops out. */
   storiesOnly?: boolean;
+  /** Only rows whose absolute path passes match (`agent:` keeps an agent's context). */
+  pathFilter?: (absPath: string) => boolean;
 }): NavSearchFilter | null {
   const q = args.query.trim().toLowerCase();
   const storyFilter = args.storyFilter;
   const storiesOnly = !!args.storiesOnly || !!storyFilter;
-  if (!q && !storiesOnly) return null;
+  const pathFilter = args.pathFilter;
+  if (!q && !storiesOnly && !pathFilter) return null;
   const matchedFilePaths = new Set<string>();
   const matchedDirPaths = new Set<string>();
   const ancestorDirPaths = new Set<string>();
 
-  const matches = (name: string): boolean => navTextMatches(q, name);
+  const inPath = (path: string): boolean => !pathFilter || pathFilter(path);
+  const matches = (name: string, path: string): boolean => navTextMatches(q, name) && inPath(path);
   /** A non-story row matches only by name, and only while files are listed at all. */
-  const fileMatches = (name: string): boolean => !storiesOnly && matches(name);
+  const fileMatches = (name: string, path: string): boolean => !storiesOnly && matches(name, path);
   const storyMatches = (s: StoryRef): boolean =>
     (!storyFilter || storyFilter(s)) &&
+    inPath(s.filePath) &&
     (!q || navTextMatches(q, s.fileName, storyMetadataTitle(s), s.storyId));
 
   const markAncestors = (parents: readonly string[]) => {
@@ -244,21 +249,25 @@ export function buildNavSearchFilter(args: {
     }
     for (const d of node.docs ?? []) {
       // A pending file may turn out a story, so it stays while only stories are listed.
-      if (d.pending ? !storyFilter && matches(d.fileName) : fileMatches(d.fileName)) {
+      if (
+        d.pending
+          ? !storyFilter && matches(d.fileName, d.filePath)
+          : fileMatches(d.fileName, d.filePath)
+      ) {
         matchedFilePaths.add(d.filePath);
         markAncestors(parents);
       }
     }
     if (node.mainDoc) {
       const mdName = basename(node.mainDoc.filePath);
-      if (fileMatches(mdName)) {
+      if (fileMatches(mdName, node.mainDoc.filePath)) {
         matchedFilePaths.add(node.mainDoc.filePath);
         markAncestors(parents);
       }
     }
     for (const sub of node.subEpics) {
       const subParents = [...parents, sub.absoluteDirPath];
-      if (fileMatches(sub.dirName)) {
+      if (fileMatches(sub.dirName, sub.absoluteDirPath)) {
         matchedDirPaths.add(sub.absoluteDirPath);
         markAncestors(parents);
       }
@@ -273,12 +282,12 @@ export function buildNavSearchFilter(args: {
     if (!kids) return;
     for (const child of kids) {
       if (child.is_dir) {
-        if (matches(child.name)) {
+        if (matches(child.name, child.path)) {
           matchedDirPaths.add(child.path);
           markAncestors(myParents);
         }
         walkGeneric(child, myParents);
-      } else if (matches(child.name)) {
+      } else if (matches(child.name, child.path)) {
         matchedFilePaths.add(child.path);
         markAncestors(myParents);
       }
@@ -289,9 +298,9 @@ export function buildNavSearchFilter(args: {
     for (const entry of args.viewerRootEntries) {
       if (entry.is_dir) {
         if (subEpicDirPaths.has(entry.path)) continue;
-        if (matches(entry.name)) matchedDirPaths.add(entry.path);
+        if (matches(entry.name, entry.path)) matchedDirPaths.add(entry.path);
         walkGeneric(entry, []);
-      } else if (matches(entry.name)) {
+      } else if (matches(entry.name, entry.path)) {
         matchedFilePaths.add(entry.path);
       }
     }
