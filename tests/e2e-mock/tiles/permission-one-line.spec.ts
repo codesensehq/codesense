@@ -122,12 +122,13 @@ test("a small agent tile shows an ask on one line that never cuts its file name 
   const review = line.getByRole("button", { name: "Review" });
 
   // Narrowed step by step: the name ellipsizes, then Review becomes its icon, then the line
-  // wraps; never back, and the file name whole at every step.
+  // wraps; never back, and the file name whole at every step. The name is cut only between its
+  // whole width and its few-pixel floor, a band some fonts make under 10 px, so the steps are 4.
   const seen: string[] = [];
   await sizeTile(page, 490, 220);
-  for (let width = 480; width >= 250; width -= 10) {
+  for (let shrunk = 4; shrunk <= 240; shrunk += 4) {
     const view = page.viewportSize()!;
-    await page.setViewportSize({ width: view.width - 10, height: view.height });
+    await page.setViewportSize({ width: view.width - 4, height: view.height });
     await page.waitForTimeout(50);
     const state = await line.evaluate((el) => {
       const who = el.querySelector(".ibx-ask-line-who")!;
