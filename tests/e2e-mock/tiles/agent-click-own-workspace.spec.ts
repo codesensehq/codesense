@@ -100,7 +100,7 @@ test("with A showing, clicking an agent of B shows B with its tab selected @p0",
   await expect.poll(() => agentTab(page)).toEqual({ workspaceId: b, selected: true });
 });
 
-test("with A showing, clicking an agent of a saved and closed B opens B with its tab selected", async ({
+test("with A showing, clicking an agent of a saved and closed B opens B with its tab selected @p1", async ({
   page,
 }) => {
   const { a, b } = await agentInB(page);
