@@ -78,6 +78,7 @@ import { useOrgStore } from "@/shared/stores/org-store";
 import { itemStableKey, renderRow, NavRowDnd, type RowInteractionModel } from "./status-nav/rows";
 import { NavContextMenu, type NavSprintMenu } from "./status-nav/nav-context-menu";
 import { useActiveTeamStarterPage } from "@/features/viewer/hooks/use-team-starter-page";
+import { openChangeInTiles } from "@/features/viewer/lib/tile-key-actions";
 import { isStarterPagePath } from "@/features/viewer/lib/team-starter-page";
 import { NavDialogs } from "./status-nav/nav-dialogs";
 import { useNavFileActions } from "./status-nav/use-nav-file-actions";
@@ -541,8 +542,11 @@ export function NavFileActionsOwner({
   // A changed file opens on its Changes, in an ordinary tab: preview on click, pinned on
   // double-click.
   const openChange = useCallback(
-    (filePath: string, pin: boolean) =>
-      useViewerStore.getState().openChangeTab(teamKey, repoPath, filePath, pin),
+    (filePath: string, pin: boolean) => {
+      // With tiles on, the change opens as a tile tab showing its Changes.
+      if (openChangeInTiles(teamKey, repoPath, filePath, { preview: !pin })) return;
+      useViewerStore.getState().openChangeTab(teamKey, repoPath, filePath, pin);
+    },
     [teamKey, repoPath],
   );
   const openChangePreview = useCallback((p: string) => openChange(p, false), [openChange]);

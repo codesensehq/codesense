@@ -65,6 +65,7 @@ import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { isExcalidrawFile, isImageFile } from "./tile-doc-file";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
+import { setTileFileChange } from "./tile-file-change";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from "./tile-preview";
@@ -468,6 +469,24 @@ function previewPlacement(
 const isTileFile = (path: string) =>
   /\.(html?|md|markdown)$/i.test(path) || isImageFile(path) || isExcalidrawFile(path);
 
+/** Opens the changed file at `filePath` in `teamKey`'s tiles, as a tab showing its Changes read
+ *  from the repo at `navRepoPath`: a file of any type in the team's content. The nav's Changes
+ *  filter opens it. A file already open there turns to its Changes. False with the flag off and
+ *  for a file outside the team's content, so today's open runs. */
+export function openChangeInTiles(
+  teamKey: string,
+  navRepoPath: string,
+  filePath: string,
+  options?: { preview?: boolean },
+): boolean {
+  if (!tileKeysOn()) return false;
+  const key = fileTileKeyOf(teamKey, filePath, true);
+  if (key === null) return false;
+  if (placeKeyInTiles(teamKey, key, options) === "off") return false;
+  setTileFileChange(key, navRepoPath);
+  return true;
+}
+
 /**
  * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML,
  * Markdown, image or Excalidraw file in that team's content, showing the team's file. A private file that
@@ -513,12 +532,12 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content; null for
- *  any other file. */
-export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
+/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content (any file
+ *  with `anyType`, for a changed file's Changes); null for any other file. */
+export function fileTileKeyOf(teamKey: string, filePath: string, anyType = false): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
-  if (!team || !orgRoot || !isTileFile(filePath)) return null;
+  if (!team || !orgRoot || !(anyType || isTileFile(filePath))) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
   if (!filePath.startsWith(root)) return null;
   const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });
