@@ -70,7 +70,9 @@ function referencesLayoutUndo(file: string, text: string): boolean {
 
 /**
  * The files outside the tiling kit that call the layout undo stack without being a listed site
- * that awaits `tilesEnabled()`. `files` maps src-relative paths (`src/...`) to their text.
+ * that awaits `tilesEnabled()`. `files` maps src-relative paths (`src/...`) to their text. The
+ * mock QA harness under `src/app/mock/` drives the stack directly and is no user path, so it is
+ * not a caller.
  */
 function unguardedLayoutUndoCallers(
   files: Record<string, string>,
@@ -78,6 +80,7 @@ function unguardedLayoutUndoCallers(
 ): string[] {
   return Object.entries(files)
     .filter(([file]) => !file.startsWith("src/shared/tiling/") && !/\.test\.tsx?$/.test(file))
+    .filter(([file]) => !file.startsWith("src/app/mock/"))
     .filter(([file, text]) => referencesLayoutUndo(file, text))
     .filter(([file, text]) => !listed.has(file) || !awaitsTilesEnabled(file, text))
     .map(([file]) => file);
@@ -325,6 +328,7 @@ describe("the layout undo stack is called only from flag-checked tile ops", () =
       "src/features/viewer/ops/notes.ts": "// recordLayoutChange is called by the op itself\n",
       "src/shared/tiling/layout-undo.ts": "export function recordLayoutChange() {}",
       "src/features/viewer/ops/swap.test.ts": "recordLayoutChange(a, b, by);",
+      "src/app/mock/tile-host-harness.tsx": "undoLayoutChange(now);",
     };
     const listed = new Set([
       "src/features/viewer/ops/undo-key.ts",
