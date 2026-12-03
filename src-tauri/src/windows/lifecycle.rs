@@ -286,6 +286,13 @@ fn begin_round(
     })
 }
 
+impl Lifecycle {
+    /// Whether `label` is in a close round now.
+    pub fn in_round(&self, label: &str) -> bool {
+        lock(&self.rounds).by_label.contains_key(label)
+    }
+}
+
 fn end_round(life: &Lifecycle, label: &str, id: u64) {
     let mut rounds = lock(&life.rounds);
     if rounds.by_label.get(label).is_some_and(|r| r.id == id) {

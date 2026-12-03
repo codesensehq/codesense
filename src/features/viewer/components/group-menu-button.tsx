@@ -4,7 +4,9 @@
  * strip's right end ("Group: Morning triage", or "Workspace: ‹name›"). It lists the team's groups
  * with their ⌃⌘ keys, the one showing checked, then "Save as group…"; with a group showing,
  * "This group" holds Rename… and Delete; with a story workspace showing, "This workspace" holds
- * "Close and keep the workspace". Save as group and Rename turn their row into a name field:
+ * "Close and keep the workspace". After the groups come "New workspace", the saved named
+ * workspaces not open, and, with a named workspace showing, its Save…, Rename…, Duplicate,
+ * Close and Delete. Save as group and Rename turn their row into a name field:
  * Enter saves, Esc cancels. A refused Delete stays in the menu and the status line says why.
  *
  * Holding ⌃⌘ for 600 ms shows the group keys on the status line, until either key lets go.
@@ -285,81 +287,6 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" aria-label="Group menu" className="min-w-64">
-        <DropdownMenuItem onSelect={() => void newNamedWorkspace(teamKey)}>
-          New workspace
-        </DropdownMenuItem>
-        {savedClosed.length > 0 && (
-          <>
-            <DropdownMenuLabel>Saved workspaces</DropdownMenuLabel>
-            {savedClosed.map((row) => (
-              <DropdownMenuItem
-                key={row.id}
-                data-named-workspace-row={row.id}
-                onSelect={() => void openSavedNamedWorkspace(teamKey, row.id)}
-              >
-                <span className="truncate">{row.name}</span>
-              </DropdownMenuItem>
-            ))}
-          </>
-        )}
-        {named && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuLabel>{`This workspace (${named.name})`}</DropdownMenuLabel>
-            {!named.saved &&
-              (naming === "workspace-save" ? (
-                <NameField
-                  label="Save workspace"
-                  field="Workspace name"
-                  value={named.name}
-                  hint="Saved, it reopens with its agents and saves each change."
-                  validate={(name) => workspaceNameProblem(name, named.id)}
-                  onSubmit={(name) =>
-                    submit(() => nameNamedWorkspace(named.id, name, { save: true }))()
-                  }
-                  onCancel={close}
-                />
-              ) : (
-                <DropdownMenuItem
-                  onSelect={(e) => {
-                    e.preventDefault();
-                    setNaming("workspace-save");
-                  }}
-                >
-                  Save…
-                </DropdownMenuItem>
-              ))}
-            {naming === "workspace-rename" ? (
-              <NameField
-                label="Rename workspace"
-                field="Workspace name"
-                value={named.name}
-                validate={(name) => workspaceNameProblem(name, named.id)}
-                onSubmit={(name) => submit(() => nameNamedWorkspace(named.id, name))()}
-                onCancel={close}
-              />
-            ) : (
-              <DropdownMenuItem
-                onSelect={(e) => {
-                  e.preventDefault();
-                  setNaming("workspace-rename");
-                }}
-              >
-                Rename…
-              </DropdownMenuItem>
-            )}
-            <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}>
-              Duplicate
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
-              {named.saved ? "Close" : "Close…"}
-            </DropdownMenuItem>
-            <DropdownMenuItem onSelect={() => void deleteNamedWorkspaceTile(teamKey, named.id)}>
-              Delete
-            </DropdownMenuItem>
-          </>
-        )}
-        <DropdownMenuSeparator />
         {groups.length > 0 && (
           <>
             <DropdownMenuLabel>Groups</DropdownMenuLabel>
@@ -439,6 +366,82 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
             </DropdownMenuLabel>
             <DropdownMenuItem onSelect={() => void closeAndKeepRow(teamKey, workspace)}>
               Close and keep the workspace
+            </DropdownMenuItem>
+          </>
+        )}
+        {/* Named workspaces follow the groups, so a group stays the menu's first item. */}
+        <DropdownMenuSeparator />
+        <DropdownMenuItem onSelect={() => void newNamedWorkspace(teamKey)}>
+          New workspace
+        </DropdownMenuItem>
+        {savedClosed.length > 0 && (
+          <>
+            <DropdownMenuLabel>Saved workspaces</DropdownMenuLabel>
+            {savedClosed.map((row) => (
+              <DropdownMenuItem
+                key={row.id}
+                data-named-workspace-row={row.id}
+                onSelect={() => void openSavedNamedWorkspace(teamKey, row.id)}
+              >
+                <span className="truncate">{row.name}</span>
+              </DropdownMenuItem>
+            ))}
+          </>
+        )}
+        {named && (
+          <>
+            <DropdownMenuSeparator />
+            <DropdownMenuLabel>{`This workspace (${named.name})`}</DropdownMenuLabel>
+            {!named.saved &&
+              (naming === "workspace-save" ? (
+                <NameField
+                  label="Save workspace"
+                  field="Workspace name"
+                  value={named.name}
+                  hint="Saved, it reopens with its agents and saves each change."
+                  validate={(name) => workspaceNameProblem(name, named.id)}
+                  onSubmit={(name) =>
+                    submit(() => nameNamedWorkspace(named.id, name, { save: true }))()
+                  }
+                  onCancel={close}
+                />
+              ) : (
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    setNaming("workspace-save");
+                  }}
+                >
+                  Save…
+                </DropdownMenuItem>
+              ))}
+            {naming === "workspace-rename" ? (
+              <NameField
+                label="Rename workspace"
+                field="Workspace name"
+                value={named.name}
+                validate={(name) => workspaceNameProblem(name, named.id)}
+                onSubmit={(name) => submit(() => nameNamedWorkspace(named.id, name))()}
+                onCancel={close}
+              />
+            ) : (
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  e.preventDefault();
+                  setNaming("workspace-rename");
+                }}
+              >
+                Rename…
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}>
+              Duplicate
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void closeNamedWorkspaceTile(teamKey, named.id)}>
+              {named.saved ? "Close" : "Close…"}
+            </DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => void deleteNamedWorkspaceTile(teamKey, named.id)}>
+              Delete
             </DropdownMenuItem>
           </>
         )}

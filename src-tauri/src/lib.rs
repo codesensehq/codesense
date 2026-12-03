@@ -1991,6 +1991,7 @@ pub fn run() {
             windows::commands::window_get_slice,
             windows::commands::window_ready,
             windows::commands::window_set_layout,
+            windows::commands::window_set_repo,
             windows::commands::window_focus_owner,
             windows::commands::window_main_state_applied,
             windows::commands::window_returning,

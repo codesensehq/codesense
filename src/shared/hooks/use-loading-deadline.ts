@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { useEffect, useMemo, useState } from "react";
-import { CONTENT_SCAN_TIMEOUT_MS } from "@/shared/lib/pipeline-graph/content-scan-queue";
+
+/** How long a bootstrap wait (setup, team preferences, a file listing) runs before it errors. */
+export const BOOTSTRAP_DEADLINE_MS = 10_000;
 
 /** Bound bootstrap waiting without changing or cancelling the underlying operation. */
 export function useLoadingDeadline(loading: boolean, identity: string): boolean {
@@ -8,7 +10,7 @@ export function useLoadingDeadline(loading: boolean, identity: string): boolean 
   const [expired, setExpired] = useState<symbol>();
   useEffect(() => {
     if (!loading) return;
-    const timer = setTimeout(() => setExpired(token), CONTENT_SCAN_TIMEOUT_MS);
+    const timer = setTimeout(() => setExpired(token), BOOTSTRAP_DEADLINE_MS);
     return () => clearTimeout(timer);
   }, [loading, token]);
   return expired === token;

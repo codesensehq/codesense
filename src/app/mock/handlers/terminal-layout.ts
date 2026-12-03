@@ -202,13 +202,14 @@ export function terminalLayoutHandlers(search: string, events: MockEventBus): Ha
     ...(agentTeam ? AGENT_TEAM_PROCESSES : {}),
     ...(navDemo ? leftNavDemoProcesses() : {}),
   };
-  // The perf baseline's 5,000- and 100,000-file navs boot as `?nav=demo` does, on the demo's
-  // app state.
+  // The perf baseline's 5,000- and 100,000-file navs, streamed or not, boot as `?nav=demo` does,
+  // on the demo's app state.
   const demo =
     agentTeam ||
     navDemo ||
     isPerfWorld(search, "nav5k") ||
     isPerfWorld(search, "nav100k") ||
+    isPerfWorld(search, "nav100kStream") ||
     new URLSearchParams(search).get("terminals") === "demo";
   if (demo) seedDemo(host);
   // The perf baseline's 12-tile world: its own host, one shell per workspace, and no demo.

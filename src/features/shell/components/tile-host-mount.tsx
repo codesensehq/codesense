@@ -79,6 +79,9 @@ import {
   isMarkdownFile,
   useTileDocFile,
 } from "@/features/viewer/lib/tile-doc-file";
+import { useTileFileChange } from "@/features/viewer/lib/tile-file-change";
+import { MarkdownRedlineViewer } from "@/features/git-sync/components/markdown-redline-viewer";
+import { renderViewer } from "@/shared/lib/render-viewer";
 import { setTileFileEditing, useTileFileEditing } from "@/features/viewer/lib/tile-file-edit";
 import { useFrameFocusesTile } from "@/features/viewer/lib/tile-file-focus";
 import { setTileFilePanel } from "@/features/viewer/lib/tile-file-panels";
@@ -297,6 +300,67 @@ export function ExcalidrawDocBody({ tileKey }: { tileKey: string }) {
   );
 }
 
+/** A changed file in its team's content as its Changes (the file against its baseline), in the
+ *  redline the viewer tab's Changes draws, for a file of any type. */
+function ChangeDocBody({
+  tileKey,
+  context,
+  navRepoPath,
+}: {
+  tileKey: string;
+  context: TileBodyContext;
+  navRepoPath: string;
+}) {
+  const file = useTileDocFile(tileKey);
+  const org = tileRefOfKey(tileKey);
+  const orgRoot = useOrgStore((s) =>
+    org?.kind === "file" ? (s.orgs.find((o) => o.slug === org.org)?.org_root ?? "") : "",
+  );
+  if (!file || !orgRoot) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      <MarkdownRedlineViewer
+        orgRoot={orgRoot}
+        absPath={file.filePath}
+        teamKey={file.teamKey}
+        teamContentPath={file.teamContentPath}
+        navRepoPath={navRepoPath}
+        active={context.visible}
+      />
+    </ViewerPath>
+  );
+}
+
+/** A file tile's body, or its Changes while the nav's Changes filter opened it as those. */
+function changeAware(Body: BodyKind["Body"]): BodyKind["Body"] {
+  return function ChangeAwareBody(props) {
+    const navRepoPath = useTileFileChange(props.tileKey);
+    return navRepoPath === null ? (
+      <Body {...props} />
+    ) : (
+      <ChangeDocBody tileKey={props.tileKey} context={props.context} navRepoPath={navRepoPath} />
+    );
+  };
+}
+
+/** Any other file in its team's content: only a changed file opens as one, in its viewer. */
+function OtherDocBody({ tileKey }: { tileKey: string }) {
+  const file = useTileDocFile(tileKey);
+  if (!file) return null;
+  return (
+    <ViewerPath filePath={file.filePath}>
+      {renderViewer(
+        {
+          filePath: file.filePath,
+          hostTeamKey: file.teamKey,
+          teamContentPath: file.teamContentPath,
+        },
+        {},
+      )}
+    </ViewerPath>
+  );
+}
+
 /** A content kind's body in the place on screen when it first mounted. */
 function onFirstPlace(Body: TileBodyKind["Body"]): BodyKind["Body"] {
   const Pinned = memo(Body);
@@ -326,20 +390,29 @@ function TerminalLeafBody({ tileKey, context }: { tileKey: string; context: Tile
 }
 
 const KINDS: readonly BodyKind[] = [
-  { matches: (key) => isHtml(docRef(key)?.path ?? ""), Body: DocBody, skeleton: docSkeleton },
+  {
+    matches: (key) => isHtml(docRef(key)?.path ?? ""),
+    Body: changeAware(DocBody),
+    skeleton: docSkeleton,
+  },
   {
     matches: (key) => isMarkdownFile(docRef(key)?.path ?? ""),
-    Body: MarkdownDocBody,
+    Body: changeAware(MarkdownDocBody),
     skeleton: docSkeleton,
   },
   {
     matches: (key) => isImageFile(docRef(key)?.path ?? ""),
-    Body: ImageDocBody,
+    Body: changeAware(ImageDocBody),
     skeleton: docSkeleton,
   },
   {
     matches: (key) => isExcalidrawFile(docRef(key)?.path ?? ""),
-    Body: ExcalidrawDocBody,
+    Body: changeAware(ExcalidrawDocBody),
+    skeleton: docSkeleton,
+  },
+  {
+    matches: (key) => docRef(key) !== null,
+    Body: changeAware(OtherDocBody),
     skeleton: docSkeleton,
   },
   {

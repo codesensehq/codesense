@@ -65,6 +65,7 @@ import { switchContext } from "./context-switch";
 import { focusActiveWorkspaceTerminal } from "./focus-cascade";
 import { isExcalidrawFile, isImageFile } from "./tile-doc-file";
 import { isTileFileDirty, setTileFileDirty } from "./tile-dirty-guard";
+import { setTileFileChange } from "./tile-file-change";
 import { isTileFileEditing, setTileFileEditing } from "./tile-file-edit";
 import { closeTileFilePanels } from "./tile-file-panels";
 import { pinTilePreview, placePreviewKey, setTilePreview, tilePreviews } from "./tile-preview";
@@ -360,7 +361,7 @@ export function openKeyInTiles(
 function placeKeyInTiles(
   teamKey: string,
   key: string,
-  options?: { preview?: boolean; empty?: boolean },
+  options?: { preview?: boolean; empty?: boolean; focus?: boolean },
 ): TileOpen {
   const opened = tryOpenKeyInTiles(teamKey, key, options);
   if (opened === "full") {
@@ -389,11 +390,16 @@ export type TileOpen = "opened" | "held" | "full" | "off";
 
 /** `openKeyInTiles` that says nothing when every tile is full, for a caller with somewhere else
  *  to open the key. A key not yet open starts clean (`forgetFileTileState`). With `empty`, a team
- *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile. */
+ *  with no tile tree at all (a workspace whose every tile closed) gets the key as its first tile.
+ *  With `focus` false, keyboard focus stays where it is (an open the user did not ask for). */
 export function tryOpenKeyInTiles(
   teamKey: string,
   key: string,
-  { preview = false, empty = false }: { preview?: boolean; empty?: boolean } = {},
+  {
+    preview = false,
+    empty = false,
+    focus: takeFocus = true,
+  }: { preview?: boolean; empty?: boolean; focus?: boolean } = {},
 ): TileOpen {
   const scope = scopeOf(teamKey, { empty });
   if (!scope) return "off";
@@ -417,7 +423,7 @@ export function tryOpenKeyInTiles(
   commit(scope, placed.layout, { gesture: "tile.open" }, undefined, { record: !open });
   if (asPreview) setTilePreview(key, placed.cell, placed.replaced ?? null);
   else if (!preview) pinTilePreview(key);
-  focusCell({ ...scope, layout: placed.layout }, placed.cell);
+  if (takeFocus) focusCell({ ...scope, layout: placed.layout }, placed.cell);
   return "opened";
 }
 
@@ -463,21 +469,39 @@ function previewPlacement(
 const isTileFile = (path: string) =>
   /\.(html?|md|markdown)$/i.test(path) || isImageFile(path) || isExcalidrawFile(path);
 
+/** Opens the changed file at `filePath` in `teamKey`'s tiles, as a tab showing its Changes read
+ *  from the repo at `navRepoPath`: a file of any type in the team's content. The nav's Changes
+ *  filter opens it. A file already open there turns to its Changes. False with the flag off and
+ *  for a file outside the team's content, so today's open runs. */
+export function openChangeInTiles(
+  teamKey: string,
+  navRepoPath: string,
+  filePath: string,
+  options?: { preview?: boolean },
+): boolean {
+  if (!tileKeysOn()) return false;
+  const key = fileTileKeyOf(teamKey, filePath, true);
+  if (key === null) return false;
+  if (placeKeyInTiles(teamKey, key, options) === "off") return false;
+  setTileFileChange(key, navRepoPath);
+  return true;
+}
+
 /**
  * Opens the file at `filePath` in `teamKey`'s tiles (`openKeyInTiles`), when it is an HTML,
  * Markdown, image or Excalidraw file in that team's content, showing the team's file. A private file that
  * replaces one of the team's (`scratch.replacesTeam`) opens as that file's tile showing the
  * private file (`tile-private-override.ts`), unless another window holds the team file. A tile
  * that is editing keeps the file it edits and is only focused. `preview` opens it as a preview
- * tab (`openKeyInTiles`). False with the flag off and for any other file, a private one included,
- * so today's open runs. The override is noted only once the file is in the tiles: when every tile
- * is full nothing is.
+ * tab (`openKeyInTiles`); `focus` false leaves keyboard focus where it is. False with the flag
+ * off and for any other file, a private one included, so today's open runs. The override is
+ * noted only once the file is in the tiles: when every tile is full nothing is.
  */
 export function openFileInTiles(
   teamKey: string,
   filePath: string,
   scratch?: { replacesTeam: boolean },
-  options?: { preview?: boolean },
+  options?: { preview?: boolean; focus?: boolean },
 ): boolean {
   if (!tileKeysOn()) return false;
   const mine = privateFile(filePath);
@@ -508,12 +532,12 @@ function teamFileKeyOfPrivate(teamKey: string, filePath: string, contentRoot: st
   return fileTileKeyOf(teamKey, `${pathToTeamContentDirSync(orgRoot, team)}/${relative}`);
 }
 
-/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content; null for
- *  any other file. */
-export function fileTileKeyOf(teamKey: string, filePath: string): string | null {
+/** The tile key of an HTML, Markdown, image or Excalidraw file in `teamKey`'s content (any file
+ *  with `anyType`, for a changed file's Changes); null for any other file. */
+export function fileTileKeyOf(teamKey: string, filePath: string, anyType = false): string | null {
   const { orgSlug: org, teamName: team } = parseTeamKey(teamKey);
   const orgRoot = useOrgStore.getState().orgs.find((o) => o.slug === org)?.org_root;
-  if (!team || !orgRoot || !isTileFile(filePath)) return null;
+  if (!team || !orgRoot || !(anyType || isTileFile(filePath))) return null;
   const root = `${pathToTeamContentDirSync(orgRoot, team)}/`;
   if (!filePath.startsWith(root)) return null;
   const parsed = parseTileRef({ kind: "file", org, team, path: filePath.slice(root.length) });

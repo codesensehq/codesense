@@ -212,6 +212,7 @@ world boots unchanged:
 | `nav_scroll`                    | ms   | Wheel event to the first frame the list has moved, per step   |
 | `nav_100k_first_paint`          | ms   | The same first paint in the 100,000-file nav                  |
 | `nav_100k_scroll`               | ms   | The same per-step scroll, p95 over 100 steps in the 100k nav  |
+| `nav_100k_partial_paint`        | ms   | A partial sent to the frame that counts it, p95 over 3        |
 
 Each sample's end state records what the run saw: frame count, worst frame and
 idle frame rate for the fps keys, the WebContent process count for memory, rows
