@@ -850,7 +850,7 @@ fn kit_section() -> Value {
             "subscribeAll": "kit.subscribeAll(name,args,everyS,cb,opts?) -> callable stop with Promise-returning stop.loadMore()/refresh(). opts.manual:true makes each loadMore fetch one next page; default auto-walks. Heads stay live (app context/usage subscriptions, other verbs poll while visible), retain loaded depth; full reconciliation at restEveryS60 or changed total in automatic mode. Identical cached head bodies preserve newer page rows/summary. Only a successful complete fresh traversal replaces membership. Live errors in result.error retain rows/cursor. Stop settles own lifecycle promises, clears own backoff and subscriptions; dispatched transport may finish.",
             "partialList": "kit.partialList({container,render,subscribe:cb=>kit.subscribeAll(...,cb,{manual:true}),onResult?}) -> {el,loadMore(),refresh(),stop()}. Binds the real subscription handle, controls loading/unknown/zero/complete/ceiling/error/Retry, prevents double clicks and handles Promise failures. Existing-layout binding: {status:element,button:element,subscribe,onResult}; no extra row list. Optional query:()=>queryAll(...) supports a one-time list. Legacy loadMore callback remains supported. One handle per resource/scope; stop the old component before scope change or rebinding status/button. Wrap results in your resource store run(resource,scope,fn); its slot owns value/error/token/scope, the handle owns pages. Stop on pagehide/teardown.",
             "patterns": "Fast, light pages, the same names in the app (kit.*, also window.CS) and on a shared page (CS.*): CS.boot({render, queries:{alias:{name,args,maxAgeMs}}, key}) is the one entry for both hosts (the host is the bridge that is present, never script[src]); CS.cachedQuery(name,args,{maxAgeMs,key}).peek() -> {value,ageMs,state: cached|fresh|stale|none} paints the last answer at once and reads once; CS.visibleTotals(container,{rowSelector,idAttr,root}) asks storyTotals only for rows on screen; CS.section(el,{key,load,render,when:'open'|'visible',scope}) reads when a <details> opens, with its own skeleton, empty, unknown, error+Retry and 'Still reading' with Cancel; CS.budget({inFlight:2}) is the page-wide read queue; CS.value(v,{pending,unavailable,error}) never turns a missing figure into 0; CS.keyedRegion(el,scope) repaints in place. Docs: arc-i-dashboard-primitives/fast-light-dashboards.html.",
-            "chat": "<script src=\"/kit/v1/chat.js\"></script> adds kit.chat, the chat the built-in panes use (it links /kit/v1/chat.css once). kit.chat.mount(el, opts) is the chat itself. kit.chat.gifPicker(el, {act, uiState, onStage, anchor, openSettings?, onClose?}) is the Inbox pane composer's GIF search popover: it asks consent once per provider (kept in ui:gif), searches after a pause, shows the stills in a 3-column grid and names each error with its fix. kit.chat.gifStage(el, {pick, onRemove?, onChange?, onEnter?}) is the staged GIF with its required alt text; its media() is the `media` for sendAsHuman and replyAsHuman. The GIF verbs work only in the Inbox pane. Types: codesense.d.ts.",
+            "chat": "<script src=\"/kit/v1/chat.js\"></script> adds kit.chat, the chat the built-in panes use (it links /kit/v1/chat.css once). kit.chat.mount(el, opts) is the chat itself. kit.chat.gifPicker(el, {act, uiState, onStage, anchor, openSettings?, onClose?}) is the Inbox pane composer's GIF search popover: it asks consent once per provider (kept in ui:gif), searches after a pause, shows the stills in a 3-column grid and names each error with its fix. kit.chat.gifStage(el, {pick, onRemove?, onChange?, onDone?}) is the staged GIF with its alt text, which is optional (the pick's title is used when the person types none); onDone hears an edit end with Enter or Esc, and its media() is the `media` for sendAsHuman and replyAsHuman. The GIF verbs work only in the Inbox pane. kit.chat.emojiPicker(el, {load, onPick?, recents?, tone?, onTone?, hint?, anchor?, onClose?}) is the All emoji picker reactions and composers share (setColumns(kit.chat.emojiColumns(width, {max})) sizes it), and kit.chat.emojiShortcodes(textarea, {load, onInsert?, tone?, host?}) the `:` shortcode list on a composer's textarea; load resolves /kit/v1/emoji.json. Types: codesense.d.ts.",
             "misc": "kit.timeAgo(msOrIso), kit.empty(text, icon?) (say what to do next, e.g. how to start one), kit.notice(text, 'info'|'warning'|'danger', {label, onClick}?) (e.g. an error with Retry)."
         },
         "example_paged_list": "<div id=items></div><script>const sdk=codesense.kit; const view=sdk.partialList({container:document.getElementById('items'),subscribe:cb=>sdk.subscribeAll('queryContext',{},15,cb,{manual:true}),render:row=>{const el=document.createElement('div');el.textContent=row.title||row.fileName||row.id||row.path;return el;}});window.addEventListener('pagehide',()=>view.stop(),{once:true});</script>",
@@ -2187,6 +2187,28 @@ mod tests {
 
     /// The kit is documented well enough to match a built-in pane from the contract
     /// alone: its tokens, classes, every helper and a DAG example.
+    /// The `chat` kit text names the callbacks and entries the kit ships: gifStage's onDone
+    /// (not onEnter), an optional alt text, and the emoji picker and shortcode list.
+    #[test]
+    fn kit_chat_text_matches_the_shipped_kit() {
+        let kit = kit_section();
+        let chat = kit["chat"].as_str().expect("kit.chat text");
+        for needle in [
+            "onDone?",
+            "kit.chat.emojiPicker(",
+            "kit.chat.emojiShortcodes(",
+            "kit.chat.emojiColumns(",
+            "optional",
+        ] {
+            assert!(chat.contains(needle), "kit.chat text names `{needle}`");
+        }
+        assert!(
+            !chat.contains("onEnter"),
+            "gifStage calls onDone, not onEnter"
+        );
+        assert!(!chat.contains("required alt"), "the alt text is optional");
+    }
+
     #[test]
     fn contract_teaches_the_dashboard_kit() {
         let c = local_contract_payload();
