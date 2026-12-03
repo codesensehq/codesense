@@ -7,6 +7,7 @@ pub(crate) mod ingest;
 pub(crate) mod memory;
 pub(crate) mod preview;
 pub(crate) mod purge;
+mod strip;
 mod state;
 #[cfg(test)]
 pub(crate) use state::{FakeFetch, Fetch};
@@ -313,7 +314,7 @@ impl Attachment {
         a.own_sender = own;
         Ok(a)
     }
-    fn empty(alt: &str) -> Self {
+    pub(crate) fn empty(alt: &str) -> Self {
         Self {
             kind: "image".into(),
             sha256: None,

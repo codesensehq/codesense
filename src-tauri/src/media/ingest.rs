@@ -133,6 +133,9 @@ fn keep(
     if bytes.len() > MAX_BYTES {
         return Err(refusal("size"));
     }
+    // Before the hash: the same photo with and without its location dedupes, and the
+    // chip, the cache and the agent all see the stripped file.
+    let bytes = super::strip::strip_metadata(bytes);
     let preview = base64::engine::general_purpose::STANDARD.encode(&bytes);
     let a = super::cache_local_media(bytes, alt, media)?;
     if a.state != "cached" {
@@ -251,6 +254,43 @@ mod tests {
         assert!(media.dir().join(a.sha256.unwrap()).is_file());
         // The same path again is a reuse.
         assert!(ingest_drop(&media, &drops, &tokens, "main", &path, t).is_err());
+    }
+
+    #[test]
+    fn a_pasted_photo_is_kept_without_its_location_and_hashed_as_stripped() {
+        use sha2::{Digest, Sha256};
+        let segment = |marker: u8, payload: &[u8]| {
+            let mut s = vec![0xff, marker];
+            s.extend_from_slice(&((payload.len() + 2) as u16).to_be_bytes());
+            s.extend_from_slice(payload);
+            s
+        };
+        let jpeg = |exif: Option<&[u8]>| {
+            let mut d = vec![0xff, 0xd8];
+            if let Some(e) = exif {
+                d.extend(segment(0xe1, e));
+            }
+            d.extend(segment(0xc0, &[8, 0, 3, 0, 2, 1, 1, 0x11, 0]));
+            d.extend(segment(0xda, &[1, 1, 0, 0, 0x3f, 0]));
+            d.extend_from_slice(&[0x12, 0x34, 0xff, 0xd9]);
+            d
+        };
+        let with_gps = jpeg(Some(b"Exif\0\0MM\0*\0\0\0\x08\0\0\0\0\0\0GPS:59.9,10.7"));
+        let plain = jpeg(None);
+        let dir = tempfile::tempdir().unwrap();
+        let media = state(dir.path());
+        let tokens = IngestTokens::default();
+        let t = Instant::now();
+        let image = ingest_paste(&media, &tokens, with_gps.clone(), t).unwrap();
+        let a = tokens.take(&image.token, t).unwrap();
+        let sha = a.sha256.clone().unwrap();
+        assert_eq!(sha, format!("{:x}", Sha256::digest(&plain)));
+        assert_eq!(std::fs::read(media.dir().join(&sha)).unwrap(), plain);
+        assert_eq!(a.bytes, Some(plain.len() as u64));
+        // The same photo without the metadata is the same cached file.
+        let again = ingest_paste(&media, &tokens, plain, t).unwrap();
+        assert_eq!(tokens.take(&again.token, t).unwrap().sha256, Some(sha));
+        assert!(!image.preview.contains("GPS"));
     }
 
     #[test]
