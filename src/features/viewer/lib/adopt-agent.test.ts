@@ -16,6 +16,7 @@ import {
   adoptedAgent,
   adoptionWorkspace,
   dropAdoption,
+  isForemanWorkspace,
   namedWorkspaceOfSession,
   recordAdoption,
 } from "./adopt-agent";
@@ -65,34 +66,32 @@ describe("adoptionWorkspace", () => {
     expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
-  it("is the current named workspace when it is the Foreman's", async () => {
+  it("opens a new Untitled workspace when the current one is the Foreman's", async () => {
     const id = current("Foreman");
     setNamedWorkspaceAgents(id, [{ agentKey: "codesense/foreman-claude", cwd: "/team" }]);
-    expect(await adoptionWorkspace(TEAM)).toBe(id);
-    expect(namedWorkspaceById("ws:untitled-1")).toBeUndefined();
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
-  it("is the current named workspace when it is a story's", async () => {
+  it("opens a new Untitled workspace when the current one is a story's", async () => {
     const id = createNamedWorkspace({ name: "Story", storyId: "story-1", createdBy: "person" });
     useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
-    expect(await adoptionWorkspace(TEAM)).toBe(id);
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
-  it("is the current story workspace", async () => {
+  it("opens a new Untitled workspace when a story's worktree is current", async () => {
     const story = { id: "w-story", kind: "story", storyId: "story-1", cwd: "/wt", status: "ready" };
     useViewerStore.setState({
       workspaces: { [TEAM]: [story] as never },
       activeWorkspace: { [TEAM]: "w-story" },
     });
-    expect(await adoptionWorkspace(TEAM)).toBe("w-story");
-    expect(namedWorkspaceById("ws:untitled-1")).toBeUndefined();
+    expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
 
-  it("opens a new Untitled workspace when the current one is a folder's", async () => {
-    const folder = { id: "w-dir", kind: "generic", cwd: "/repo", status: "ready" };
-    useViewerStore.setState({
-      workspaces: { [TEAM]: [folder] as never },
-      activeWorkspace: { [TEAM]: "w-dir" },
+  it("opens a new Untitled workspace when the Foreman made the current one", async () => {
+    const id = createNamedWorkspace({ name: "Plan", createdBy: { agentSession: "fs" } });
+    useViewerStore.setState({ activeWorkspace: { [TEAM]: id } });
+    useAgentListProjectionStore.setState({
+      sessions: [agent({ sessionId: "fs", agentRevision: "codesense/foreman-claude@2" })],
     });
     expect(await adoptionWorkspace(TEAM)).toBe("ws:untitled-1");
   });
@@ -156,5 +155,14 @@ describe("adoptedAgent", () => {
       handle: "dev-1",
       launchedHere: false,
     });
+  });
+});
+
+describe("isForemanWorkspace", () => {
+  it("is the Foreman's when the Foreman made it", () => {
+    const id = createNamedWorkspace({ name: "Plan", createdBy: { agentSession: "fs" } });
+    const foreman = agent({ sessionId: "fs", agentRevision: "codesense/foreman-claude@2" });
+    expect(isForemanWorkspace(id, [foreman])).toBe(true);
+    expect(isForemanWorkspace(id, [agent({ sessionId: "fs" })])).toBe(false);
   });
 });
