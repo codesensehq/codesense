@@ -2,9 +2,10 @@
 /**
  * A workspace tile's terminal tab ⋯ and right-click rows, with tiles on: the strip tab menu's
  * own verbs for this tile's workspace. Remind this agent… (an interactive agent that runs), then
- * Hide, Restart (a local tab whose process ended) and End…, then the agent's Role ▸ and Face ▸,
- * Edit agent (a saved agent) and Sessions ▸ (its role's sessions), then the strip caption's tools:
- * Open in editor and Open diff (the tile's code editor and diff, where its workspace has them),
+ * Hide, Restart (a local tab whose process ended, or whose agent ended in a shell that still
+ * runs: the agent launched again there) and End…, then the agent's Role ▸ and Face ▸, Edit agent
+ * (a saved agent) and Sessions ▸ (its role's sessions), running or ended, then the strip
+ * caption's tools: Open in editor and Open diff (the tile's code editor and diff, where its workspace has them),
  * Copy path and Copy ▸ its branch and commit SHA. A plain shell has no agent rows.
  */
 import { Check } from "lucide-react";
@@ -23,7 +24,7 @@ import { useSessionPrompt } from "@/features/viewer/hooks/use-session-prompt";
 import { useTabAgentLook } from "@/features/viewer/hooks/use-tab-agent-look";
 import { useTabTimerAgent } from "@/features/viewer/hooks/use-tab-timer-agent";
 import { useAgentListProjectionStore } from "@/features/viewer/lib/agent-list-projection";
-import { agentKeyOfRevision } from "@/features/viewer/lib/agent-rows";
+import { agentKeyOfRevision, isFleetAgent } from "@/features/viewer/lib/agent-rows";
 import {
   toggleSourceDiffShownAction,
   toggleWorktreeEditorOpenAction,
@@ -32,7 +33,7 @@ import {
   useWorktreeEditorOpen,
 } from "@/features/viewer/lib/cli-workspace/store/terminal-selectors";
 import type { TerminalTab } from "@/features/viewer/lib/cli-workspace/store/viewer-access";
-import { isAgentSession } from "@/features/viewer/lib/hand-agents";
+import { restartCrashedAgent } from "@/features/viewer/lib/agent-tile-actions";
 import {
   jumpToSessionDivider,
   sessionSub,
@@ -40,6 +41,7 @@ import {
 } from "@/features/viewer/lib/role-chat-sessions";
 
 import { getKindCapabilities } from "@/shared/lib/workspace-kind-capabilities";
+import { useAgentStateStore } from "@/shared/stores/agent-state-store";
 
 import { DROPDOWN_MENU_KIT, FaceChoices, RoleChoices } from "./agent-identity-menus";
 import { useSessionEnd } from "./session-status-mark";
@@ -127,9 +129,17 @@ export function WorkspaceTabMenu({
   const ended = useSessionEnd(tab.sessionId, tab.exit) !== null;
   const timerAgent = useTabTimerAgent(tab.sessionId);
   const look = useTabAgentLook(tab.sessionId);
+  // The tab's agent, running or ended: the roster keeps an ended agent's row.
   const row = useAgentListProjectionStore((s) =>
-    s.sessions?.find((r) => isAgentSession(r) && r.sessionId === tab.sessionId),
+    s.sessions?.find((r) => isFleetAgent(r) && r.sessionId === tab.sessionId),
   );
+  // An agent that ended in a shell that still runs goes in again with the line it was launched
+  // with, as a crashed agent's Restart does; a hand-started one has no line to run.
+  const relaunch = useAgentStateStore((s) => {
+    const launch = s.launchBySession[tab.sessionId];
+    return !!launch && !launch.exec;
+  });
+  const agentEnded = !ended && !!row && !row.alive && relaunch;
   const agentKey = agentKeyOfRevision(row?.agentRevision);
   // Read live while the menu is open: no other reader may be keeping the list.
   const definition = useAgentRows().rows?.find((agent) => agent.key === agentKey);
@@ -147,9 +157,15 @@ export function WorkspaceTabMenu({
         </>
       )}
       <DropdownMenuItem onSelect={() => actions.onHideTab(tab.id)}>Hide</DropdownMenuItem>
-      {/* Restart: only once a local tab's process ended, like its pane's ended bar. */}
+      {/* Restart: only once a local tab's process ended, like its pane's ended bar, or its agent
+          ended in the shell. */}
       {ended && !tab.origin && (
         <DropdownMenuItem onSelect={() => actions.onRestartTab(tab.id)}>Restart</DropdownMenuItem>
+      )}
+      {agentEnded && !tab.origin && (
+        <DropdownMenuItem onSelect={() => restartCrashedAgent(tab.sessionId)}>
+          Restart
+        </DropdownMenuItem>
       )}
       <DropdownMenuItem onSelect={() => actions.onEndTab(tab.id)}>End…</DropdownMenuItem>
       {(look || editable || roleSessions.length > 0) && <DropdownMenuSeparator />}

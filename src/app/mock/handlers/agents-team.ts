@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { MOCK_ORG_SLUG, MOCK_TEAM_NAME, MOCK_USER, TEAM_CONTENT_PATH } from "../fixtures";
 import { NotMockedError, type HandlerRegistry } from "../mock-router";
+import type { NeedsYouRow } from "./needs-you";
 import type { AskUserRequest } from "@/shared/lib/managed-session";
 import type { Org, OrgSummary } from "@/shared/types/domain";
 import type { LoadedOrg } from "@/shared/types/registry";
@@ -689,6 +690,31 @@ export const AGENT_TEAM_ASK: AskUserRequest = {
   sessionId: "sess-login-qa",
   question: "Staging still has the old token TTL. Should I bump it to match production first?",
 };
+
+/** The team world's needs-you items, as the host derives them from its agents: the staging
+ *  verifier's parked question and the spec writer waiting on an approval. */
+export function agentTeamNeedsYouRows(): NeedsYouRow[] {
+  const [org, team] = TEAM_KEY.split(":") as [string, string];
+  return [
+    {
+      id: `agent:${AGENT_TEAM_ASK.sessionId}:question`,
+      kind: "question",
+      session: AGENT_TEAM_ASK.sessionId,
+      org,
+      team,
+      workItem: "BUG-142",
+      question: AGENT_TEAM_ASK.question,
+    },
+    {
+      id: "agent:sess-notify-spec:permission",
+      kind: "permission",
+      session: "sess-notify-spec",
+      org,
+      team,
+      workItem: "BUG-151",
+    },
+  ];
+}
 
 /** One row of the team world's inbox, as the store keeps it. */
 export interface MockInboxRow {
