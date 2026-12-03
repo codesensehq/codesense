@@ -13,7 +13,7 @@ use crate::groups::commands::{active_store, store_for};
 use crate::groups::landing::{arrangement, note_placed_by, open_tile, shown_in_window, Shown};
 use crate::groups::shape::OwnerKind;
 use crate::groups::store::StoreError;
-use crate::groups::verb::{resolve_window, RefusalReason, Reply, WindowChoice};
+use crate::groups::verb::{resolve_window, RefusalReason, Reply};
 use crate::windows::registry::WindowRegistry;
 
 /// Told to the landing window when an agent's open lands: it marks the tile and posts the line.
@@ -169,7 +169,7 @@ fn shown_for<R: tauri::Runtime>(
     };
     let label = match window {
         Some(number) => resolve_window(&registry, &crate::windows::target::MainOnly, {
-            Some(WindowChoice::Number(number))
+            Some(number.into())
         })?,
         None => match app.try_state::<crate::windows::focus::FocusTracker>() {
             Some(focus) => resolve_window(&registry, &*focus, None)?,
@@ -262,7 +262,7 @@ pub fn tile_open<R: tauri::Runtime>(
         session,
         caller.as_deref(),
         tile,
-        window.map(WindowChoice::Number),
+        window.map(Into::into),
     )?;
     let agent = agent_name(handle);
     if let Some(opened) = &outcome.opened {
