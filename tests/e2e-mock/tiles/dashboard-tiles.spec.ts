@@ -191,6 +191,13 @@ test("hidden dashboards past the keep-alive cap are marked unloaded, and one sho
   const ids = Array.from({ length: 16 }, (_, i) => `board-${run}-${i}`);
   await captureBus(page);
   await openDashboards(page, ids);
+  // The right bar's pins stay mounted, hidden, and count toward the cap: with none, only the
+  // dashboards count.
+  await page.evaluate(async () => {
+    const module = "/src/features/shell/lib/pinned-edge-store.ts";
+    const { usePinnedEdge } = await import(/* @vite-ignore */ module);
+    usePinnedEdge.setState({ pins: [], open: null });
+  });
   const cell = dashboardKey(ids[0]);
   await writeLayout(page, TEAM_KEY, leaf(cell));
   await loaded(page, ids[0]);
@@ -209,13 +216,10 @@ test("hidden dashboards past the keep-alive cap are marked unloaded, and one sho
       ),
     ].sort();
   const marked = (n: number) => `${ids[n]} · ${TEAM} · unloaded to save memory`;
-  // Ten hidden bodies stay, counting any the team's layout kept from before (its Inbox and
-  // Notes tiles); the least recently shown go first, never the newest or the shown one.
+  // Ten hidden bodies stay; the five least recently shown go, never the newest or the shown one.
   const hiddenBodies = () => page.locator('[data-tile-body][data-tile-shown="false"]').count();
   await expect.poll(hiddenBodies).toBe(10);
-  await expect.poll(unloaded).toEqual(expect.arrayContaining([0, 1, 2, 3, 4].map(marked)));
-  expect(await unloaded()).not.toContain(marked(14));
-  expect(await unloaded()).not.toContain(marked(15));
+  await expect.poll(unloaded).toEqual([0, 1, 2, 3, 4].map(marked).sort());
 
   // Showing one says it reloaded, and its bridge answers again.
   await shownFrame(page, cell)
