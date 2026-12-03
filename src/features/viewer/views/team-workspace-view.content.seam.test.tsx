@@ -523,7 +523,17 @@ describe("team content with no source repository", () => {
         <TeamWorkspaceView teamKey={key} />
       </TooltipProvider>,
     );
-    expect(await screen.findByRole("alert")).toHaveTextContent(scanError);
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn't read team context");
+    // The scanner's own words wait behind Copy details.
+    expect(alert).not.toHaveTextContent(scanError);
+    const writeText = vi.fn(() => Promise.resolve());
+    const clipboard = vi
+      .spyOn(navigator, "clipboard", "get")
+      .mockReturnValue({ writeText } as unknown as Clipboard);
+    fireEvent.click(screen.getByRole("button", { name: "Copy details" }));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining(scanError));
+    clipboard.mockRestore();
     scanError = null;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await screen.findAllByText("team-handbook");
@@ -544,6 +554,8 @@ describe("team content with no source repository", () => {
       </TooltipProvider>,
     );
     expect(screen.queryByText("Loading team context…")).toBeNull();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
+    expect(screen.queryByText("Reading team context…")).toBeNull();
     expect(screen.getAllByText("team-handbook").length).toBeGreaterThan(0);
   });
 
@@ -978,7 +990,9 @@ it("shows a private scan error with Retry and a working Source picker", async ()
       <TeamWorkspaceView teamKey={key} />
     </TooltipProvider>,
   );
-  expect(await screen.findByRole("alert")).toHaveTextContent(privateScanError);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent("Couldn't read private files");
+  expect(alert).not.toHaveTextContent(privateScanError);
   expect(screen.getByTestId("left-nav-lens-button")).toBeVisible();
   privateScanError = null;
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -1466,7 +1480,7 @@ describe("the file list during a streaming scan", () => {
     endScans = () => {};
   });
 
-  it("fills the nav from a partial without its pending rows, and a rejection shows today's error frame", async () => {
+  it("fills the nav from a partial with its pending rows, and a rejection keeps them under its error", async () => {
     const scan = streamTeamScan();
     const spies = spyOnConsumers();
     render(
@@ -1477,7 +1491,8 @@ describe("the file list during a streaming scan", () => {
     await waitFor(() => expect(scan.scans).toHaveLength(1));
     await scan.send(tree({ pending: true, progress: progress(false) }));
     await screen.findByText("parsed-plan");
-    expect(screen.queryByText("unread-plan")).toBeNull();
+    // A file not parsed yet is listed by name, in the place its story will take.
+    expect(screen.getByText("unread-plan")).toBeInTheDocument();
     // The nav's loading row gives way; the empty centre pane still says the scan is loading.
     const navLoading = screen
       .queryAllByText("Loading team context…")
@@ -1487,9 +1502,10 @@ describe("the file list during a streaming scan", () => {
     expect(spies.synced).not.toHaveBeenCalled();
     expect(spies.fileNavWrites()).toEqual([]);
 
+    // A read that fails partway keeps what it read and says so above it.
     await scan.settle({ error: "Failed to scan" });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to scan");
-    expect(screen.queryByText("parsed-plan")).toBeNull();
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't read team context");
+    expect(screen.getByText("parsed-plan")).toBeInTheDocument();
     expect(spies.published).toEqual([]);
     expect(spies.synced).not.toHaveBeenCalled();
     expect(spies.fileNavWrites()).toEqual([]);
