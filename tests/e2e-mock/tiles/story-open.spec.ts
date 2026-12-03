@@ -113,16 +113,19 @@ test("opening a story leaves the tiles beside its workspace where they were @p0"
 
   expect(await openStory(page)).toBe("built-in");
   await expect(page.locator(`[data-tile-body="${STORY_PAGE}"]`)).toHaveCount(1);
-  await page.evaluate(() => new Promise(requestAnimationFrame));
   for (const key of BESIDE) {
     const after = await tileBody(page, key);
     expect(after?.kept, `${key} keeps its node`).toBe(true);
-    // Within a pixel: the dividers round to half pixels as the story page splits in beside it.
+    // Within a pixel once the split settles: the dividers round to half pixels as the story page
+    // splits in beside it, and WebKit can take more than a frame to lay the split out.
     for (const side of ["x", "y", "width", "height"] as const)
-      expect(
-        Math.abs(after!.rect[side] - before.get(key)!.rect[side]),
-        `${key} keeps its ${side}`,
-      ).toBeLessThanOrEqual(1);
+      await expect
+        .poll(
+          async () =>
+            Math.abs((await tileBody(page, key))!.rect[side] - before.get(key)!.rect[side]),
+          { message: `${key} keeps its ${side}` },
+        )
+        .toBeLessThanOrEqual(1);
   }
 
   // A second open lays out nothing and makes no second story page.
