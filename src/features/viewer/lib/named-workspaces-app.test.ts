@@ -2,8 +2,14 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("@/shared/lib/tiles-enabled", () => ({ tilesEnabled: async () => true }));
+const focusTerminal = vi.hoisted(() => vi.fn());
+vi.mock("./focus-cascade", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./focus-cascade")>()),
+  focusActiveWorkspaceTerminal: focusTerminal,
+}));
 
 import {
+  closeNamedWorkspace,
   createNamedWorkspace,
   namedWorkspaceById,
   resetNamedWorkspacesForTests,
@@ -19,7 +25,9 @@ import {
   deleteNamedWorkspaceTile,
   nameNamedWorkspace,
   newNamedWorkspace,
+  openSavedNamedWorkspace,
   resumeArgs,
+  showNamedWorkspace,
   TERMINAL_AGENT,
   workspaceNameProblem,
 } from "./named-workspaces-app";
@@ -69,6 +77,30 @@ describe("closing and deleting", () => {
     await deleteNamedWorkspaceTile(TEAM, id);
     expect(hide).toHaveBeenCalledWith(TEAM, id);
     expect(namedWorkspaceById(id)).toBeUndefined();
+  });
+});
+
+describe("reopening a saved workspace", () => {
+  async function savedClosed(): Promise<string> {
+    useViewerStore.setState({ openWorkspace: vi.fn() });
+    const id = createNamedWorkspace({ name: "Release prep", cwd: "/repo", createdBy: "person" });
+    await saveNamedWorkspace(id);
+    await closeNamedWorkspace(id, { interactive: false });
+    focusTerminal.mockClear();
+    return id;
+  }
+
+  it("the person's open from the Workspaces list puts the keyboard in its terminal", async () => {
+    const id = await savedClosed();
+    await openSavedNamedWorkspace(TEAM, id);
+    expect(focusTerminal).toHaveBeenCalledWith(TEAM);
+  });
+
+  it("an agent's show opens it without taking the keyboard", async () => {
+    const id = await savedClosed();
+    expect(await showNamedWorkspace(TEAM, id)).toBe(true);
+    expect(namedWorkspaceById(id)?.open).toBe(true);
+    expect(focusTerminal).not.toHaveBeenCalled();
   });
 });
 

@@ -106,6 +106,7 @@ import {
   subscribeForegroundWorkspaceActivation,
   mayTakeUnrequestedFocus,
   revealOrToggleTerminal,
+  MOUNT_FOCUS_MS,
 } from "./focus-cascade";
 import { registerTerminalSection } from "./terminal-section-registry";
 import { TERMINAL_POPUP_ATTR } from "@/shared/lib/focus-utils";
@@ -490,6 +491,111 @@ describe("activateAndFocus (OC-5 coordinator)", () => {
     activateAndFocusTrayWorkspace("acme:default", "");
     raf.flush();
     expect(activateTrayWorkspace).not.toHaveBeenCalled();
+  });
+});
+
+describe("a workspace's terminals in its tile body (tiles on)", () => {
+  const body = (id: string, shown = "true") =>
+    `<div data-tile-body="${id}" data-tile-shown="${shown}"><div class="xterm"><textarea id="tb-${id}"></textarea></div></div>`;
+
+  it("focuses a terminal in the workspace's shown tile body, which carries no pane id", () => {
+    document.body.innerHTML = `<div data-xterm-host></div>${body("ws-a")}`;
+    expect(focusWorkspaceTerminal("ws-a")).toBe(true);
+    expect(document.activeElement?.id).toBe("tb-ws-a");
+  });
+
+  it("skips a hidden team's tile body and a body not shown", () => {
+    document.body.innerHTML = `<div data-xterm-host></div>
+      <div inert aria-hidden="true">${body("ws-a")}</div>${body("ws-b", "false")}`;
+    expect(focusWorkspaceTerminal("ws-a")).toBe(false);
+    expect(focusWorkspaceTerminal("ws-b")).toBe(false);
+  });
+});
+
+describe("activateAndFocus waits a bounded while for the terminal to mount", () => {
+  const raf = installControllableRaf();
+  let now = 0;
+  beforeEach(() => {
+    now = 0;
+    vi.spyOn(performance, "now").mockImplementation(() => now);
+    state.terminalVisible = true;
+    state.activeWorkspace["acme:default"] = "ws-a";
+    document.body.innerHTML = `<div data-xterm-host></div><button id="trigger"></button><div id="tile"></div>`;
+  });
+  afterEach(() => vi.restoreAllMocks());
+  /** The tile body mounts with its terminal. */
+  const mount = () => {
+    document.getElementById("tile")!.innerHTML =
+      `<div data-tile-body="ws-a" data-tile-shown="true"><div class="xterm"><textarea id="ta-a"></textarea></div></div>`;
+  };
+  /** Runs the frames, the time moving on `ms` before each. */
+  const frames = (count: number, ms = 16) => {
+    for (let i = 0; i < count; i++) {
+      now += ms;
+      raf.flush();
+    }
+  };
+
+  it("a terminal mounting on a later frame gets focus", () => {
+    activateAndFocus({ teamKey: "acme:default" });
+    frames(5);
+    mount();
+    frames(1);
+    expect(document.activeElement?.id).toBe("ta-a");
+    expect(raf.take()).toHaveLength(0); // done: no frame left asked for
+  });
+
+  it("gives up quietly at the deadline", () => {
+    activateAndFocus({ teamKey: "acme:default" });
+    frames(1);
+    now = MOUNT_FOCUS_MS;
+    expect(() => frames(1)).not.toThrow();
+    expect(raf.take()).toHaveLength(0);
+    mount();
+    frames(1);
+    expect(document.activeElement?.id).not.toBe("ta-a");
+  });
+
+  it("a newer activation stops it", () => {
+    activateAndFocus({ teamKey: "acme:default" });
+    frames(2);
+    activateAndFocus({ teamKey: "acme:default", focus: "focus-elsewhere" });
+    mount();
+    frames(2);
+    expect(document.activeElement?.id).not.toBe("ta-a");
+    expect(raf.take()).toHaveLength(0);
+  });
+
+  it.each(["pointerdown", "keydown"])("the person's %s while it waits stops it", (type) => {
+    const removed = vi.spyOn(document, "removeEventListener");
+    activateAndFocus({ teamKey: "acme:default" });
+    frames(2);
+    document.getElementById("trigger")!.dispatchEvent(new Event(type, { bubbles: true }));
+    mount();
+    frames(2);
+    expect(document.activeElement?.id).not.toBe("ta-a");
+    expect(raf.take()).toHaveLength(0);
+    expect(removed).toHaveBeenCalledWith(type, expect.any(Function), true);
+  });
+
+  it("focus moving to a menu's trigger as it closes does not stop it", () => {
+    activateAndFocus({ teamKey: "acme:default" });
+    frames(2);
+    document.getElementById("trigger")!.focus();
+    mount();
+    frames(1);
+    expect(document.activeElement?.id).toBe("ta-a");
+  });
+
+  it("yields to an editable control inside the tile body", () => {
+    activateAndFocus({ teamKey: "acme:default", yieldToEditing: true });
+    mount();
+    const rename = document.createElement("input");
+    document.querySelector("[data-tile-body]")!.appendChild(rename);
+    rename.focus();
+    frames(1);
+    expect(document.activeElement).toBe(rename);
+    expect(raf.take()).toHaveLength(0);
   });
 });
 

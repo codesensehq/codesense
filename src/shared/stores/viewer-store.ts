@@ -295,6 +295,7 @@ import {
   splitAt,
   moveLeaf,
   replaceLeafWorkspaceId,
+  presetOfTree,
   type LayoutPreset,
 } from "@/shared/tiling";
 import type {
@@ -2094,6 +2095,16 @@ export function effectiveMosaicRoot(
         ? buildBalancedGrid(orderedWorkspaceIds)
         : seedTreeFromFlat(orderedWorkspaceIds, layout?.direction ?? "row", layout?.sizes);
   return reconcileMosaic(base, orderedWorkspaceIds);
+}
+
+/** The preset a foreground layout stores for `tree`, the tree it now shows: the arrangement it is
+ *  laid out as, or `custom` after a drag or a resize since (an Arrange pick reads its preset, an
+ *  even-out reads the preset it evens to). `fallback` stands when there is no tree to read. */
+function storedPresetOf(
+  tree: MosaicNode | null,
+  fallback: ForegroundLayout["preset"],
+): ForegroundLayout["preset"] {
+  return tree ? presetOfTree(tree) : fallback;
 }
 
 /** The tree a store write starts from: the effective tree, keeping the leaves that are tiles
@@ -8420,20 +8431,24 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // verbatim on `sizes` (seedTreeFromFlat honors them) — identical to the
       // pre-EW-17 behavior. `grid` is excluded because buildBalancedGrid ignores
       // `sizes`, so a grid resize must materialize a concrete tree instead.
+      // The stored preset follows the tree the sizes make: a dragged divider reads Custom, a
+      // drag back to even reads the preset again. The flat fast path keeps writing its
+      // root-level sizes on `sizes`, as `seedTreeFromFlat` reads them.
       if (base.root == null && path.length === 0 && base.preset !== "grid") {
-        return slot.write({ ...base, sizes });
+        const flat = { ...base, sizes };
+        const preset = storedPresetOf(effectiveMosaicRoot(flat, slot.tileIds), base.preset);
+        return slot.write({ ...flat, preset });
       }
       // Custom mosaic, or a resize of a DERIVED arrangement (grid / any nested
       // pane): materialize the current effective tree so the commit sticks, then
-      // write the node sizes. A grid that's been resized becomes a concrete root
-      // (still flagged `grid`; re-clicking Grid re-balances via root: null).
+      // write the node sizes. A grid that's been resized becomes a concrete root.
       const root = base.root ?? effectiveMosaicRoot(base, slot.tileIds);
       if (!root) return {};
       const sized = setNodeSizes(root, path, sizes);
       // A no-op commit (bad path / length mismatch) must not freeze a still-derived
       // grid into a concrete root — only materialize when the sizes actually changed.
       if (base.root == null && sized === root) return {};
-      return slot.write({ ...base, root: sized });
+      return slot.write({ ...base, root: sized, preset: storedPresetOf(sized, base.preset) });
     });
     get().persistState();
     saveActiveForeground(get(), teamKey, cause, { op: "resize", path, sizes });
@@ -8865,7 +8880,7 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       const base = defaultForegroundLayout(slot.layout);
       changed = true;
       return {
-        ...slot.write({ ...base, root: tree, preset: "custom" }),
+        ...slot.write({ ...base, root: tree, preset: storedPresetOf(tree, base.preset) }),
         ...(teamKey === getActiveTeamKey() ? { cliExpanded: false } : {}),
       };
     });
@@ -10638,6 +10653,18 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
       // to the first root when no eligible neighbor remains or the order isn't
       // published yet (headless/test).
       const survivingIds = new Set(nextWs.map((w) => w.id));
+      // With tiles on, closing goes to a neighbour on screen (tiling basics): a surviving
+      // workspace the tiles draw, never one open off screen, which the switch would pin into
+      // the tree and leave there after the closed one reopens. The strip rule picks among them.
+      // With none drawn it is the first root, pinned when it activates: the only way to show one.
+      const tilesOn = s.terminalLayout.tiles === true;
+      const drawnSurvivors = tilesOn
+        ? leafWorkspaceIds(selectForegroundTileRoot(s, teamKey)).filter((id) =>
+            survivingIds.has(id),
+          )
+        : [];
+      const eligibleIds = tilesOn ? new Set(drawnSurvivors) : survivingIds;
+      const fallbackId = drawnSurvivors[0] ?? firstRootIdForTeam(teamKey, nextWorkspaces);
       const nextActive = wasActive
         ? updateTeamKeyed(
             s.activeWorkspace,
@@ -10645,8 +10672,8 @@ const viewerStore: StateCreator<ViewerState> = (set, get) => ({
             adjacentWorkspaceIdAfterClose(
               s.trayFullOrderByTeam[teamKey],
               workspaceId,
-              (id) => survivingIds.has(id),
-              firstRootIdForTeam(teamKey, nextWorkspaces),
+              (id) => eligibleIds.has(id),
+              fallbackId,
             ),
           )
         : s.activeWorkspace;

@@ -277,8 +277,17 @@ describe("foregroundLayout — expanded (global, D68) + preset", () => {
   });
 
   it("defaultForegroundLayout derives preset from direction (legacy entries)", () => {
+    useViewerStore.getState().setForegroundDirection(TEAM, "row");
+    // A direction alone leaves "row" → preset "columns".
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("columns");
+  });
+
+  it("a dragged divider makes the arrangement the person's own: it reads Custom", () => {
+    useViewerStore.getState().setForegroundPanelSizes(TEAM, [70, 30]);
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.direction).toBe("row");
+    expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("custom");
+    // Dragged back to an even split, it is the preset again.
     useViewerStore.getState().setForegroundPanelSizes(TEAM, [50, 50]);
-    // sizes-only setter leaves direction "row" → preset "columns".
     expect(useViewerStore.getState().foregroundLayout[TEAM]?.preset).toBe("columns");
   });
 });

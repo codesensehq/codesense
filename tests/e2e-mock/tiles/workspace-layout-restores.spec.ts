@@ -273,10 +273,6 @@ test.describe.configure({ timeout: 150_000 });
 test("(a) closed and reopened, the workspace's tiles come back as they were @p0", async ({
   page,
 }) => {
-  test.fail(
-    true,
-    "closing the focused workspace hands activity to a workspace open off screen, which the switch pins into the tree",
-  );
   const { ws, shape } = await build(page);
   await closeWorkspace(page, ws);
   await expect(frameOf(page, ws)).toHaveCount(0);
@@ -315,10 +311,6 @@ test("(b) switched away from and back to, the workspace's tiles are as they were
 test("(c) after the app reloads, the workspace reopened comes back as it was @p0", async ({
   page,
 }) => {
-  test.fail(
-    true,
-    "a saved workspace reopened from the Workspaces list takes no keyboard focus: its tile mounts after the one frame the open's focus waits",
-  );
   const { ws, shape } = await build(page);
   await page.evaluate(() => window.__stores!.useViewerStore.getState().flushPersist());
   await page.reload();
@@ -338,24 +330,22 @@ test("(c) after the app reloads, the workspace reopened comes back as it was @p0
 test("(d) an Arrange preset then a dragged divider reads Custom and stays so @p0", async ({
   page,
 }) => {
-  // With one terminal in the focused workspace the layout control arranges the tiles; with two
-  // or more it arranges that workspace's terminals instead.
-  test.fail(true, "a dragged divider keeps the preset it came from instead of reading Custom");
+  // One terminal in the focused workspace, so the layout control is Arrange ▾ over the tiles.
   const { ws } = await build(page, { secondTerminal: false });
-  const control = page.getByTestId("cli-chrome-layout");
-  await expect(control).toHaveAttribute("data-target", "workspaces");
-  await expect(control).toHaveAttribute("aria-label", "Terminal layout: Custom");
+  const control = page.getByTestId("tile-arrange");
+  const label = page.getByTestId("tile-arrange-label");
+  await expect(label).toHaveText("Arrange: Custom");
   await control.click();
-  await page.getByTestId("cli-chrome-layout-grid").click();
-  await expect(control).toHaveAttribute("aria-label", "Terminal layout: Grid");
+  await page.getByRole("menuitemradio", { name: "Grid" }).click();
+  await expect(label).toHaveText("Arrange: Grid");
   await flush(page);
   const gridded = await shapeOf(page, ws);
   expect(gridded.preset).toBe("grid");
 
   const { vertical } = await dividers(page);
   await dragDivider(page, vertical[0], 120);
-  await expect(control).toHaveAttribute("aria-label", "Terminal layout: Custom");
-  // The picker took keyboard focus; back in the workspace's tile, as the person would be.
+  await expect(label).toHaveText("Arrange: Custom");
+  // The menu handed focus back to Arrange ▾; back in the workspace's tile, as the person would be.
   await barOf(page, ws).getByRole("tab").first().click();
   await expect(frameOf(page, ws)).toHaveAttribute("data-tile-focused");
   await flush(page);
@@ -370,6 +360,6 @@ test("(d) an Arrange preset then a dragged divider reads Custom and stays so @p0
   await openWorkspace(page, ws);
   await expect(frameOf(page, ws)).toHaveCount(1);
   await flush(page);
-  await expect(control).toHaveAttribute("aria-label", "Terminal layout: Custom");
+  await expect(label).toHaveText("Arrange: Custom");
   expectSame(await shapeOf(page, ws), custom);
 });
