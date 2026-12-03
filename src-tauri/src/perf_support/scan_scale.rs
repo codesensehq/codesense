@@ -536,6 +536,29 @@ fn assert_cache_matches_uncached(root: &Path, index: &FrontmatterCache) -> Resul
     Ok(())
 }
 
+/// How many of a folder's rows [`assert_rows_match_per_row`] compares.
+const SAMPLED_ROWS: usize = 500;
+
+/// Up to [`SAMPLED_ROWS`] of `folder`'s listed rows, spread over the listing, each equal to the
+/// row [`ContentAccess::row_for_path`] gives its path. Outside the timed runs. The unit tests
+/// check this on Linux; here it runs on the harness's filesystem, whose name case and Unicode
+/// normalisation may differ.
+fn assert_rows_match_per_row(access: &ContentAccess, folder: &str) -> Result<(), String> {
+    let rows = access.lite_rows(Some(folder))?;
+    let step = usize::max(usize::div_ceil(rows.len(), SAMPLED_ROWS), 1);
+    for row in rows.iter().step_by(step) {
+        let relative =
+            serde_json::Value::as_str(&row["relativePath"]).ok_or("a row has no relative path")?;
+        let expected = access.row_for_path(&access.own.join(relative))?;
+        if *row != expected {
+            return Err(format!(
+                "{folder:?}: the listed row for {relative} differs from the row for its path"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Commit the whole tree in a new repository at its root, then dirty
 /// [`DIRTY_FILES`] docs, [`DIRTY_IN_WIDE`] of them in `wide` when the tree has
 /// one. Returns how many it dirtied.
@@ -615,6 +638,7 @@ fn measure_html(
         let warm_files_read = file_surface::ROW_READS.take();
         let (profiled, split) = file_surface::RowTimes::profile(listed);
         profiled?;
+        assert_rows_match_per_row(&access, folder)?;
         let (whole_tints, whole) = time_runs(runs, || Ok(ContentAccess::git_tints(&access, None)))?;
         let (scoped_tints, scoped) = time_runs(runs, || {
             Ok(ContentAccess::git_tints(&access, Some(&absolute)))
