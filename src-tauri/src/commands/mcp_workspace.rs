@@ -2074,13 +2074,20 @@ fn launch_lookup_result(
     }
 }
 
+/// The install page for the preferred agent CLI; the setup guide links the same page.
+const CLAUDE_INSTALL_URL: &str = "https://docs.claude.com/en/docs/claude-code/setup";
+
+/// The refusal text after `unavailable: ` when the preferred CLI is missing.
+const NO_AGENT_CLI: &str = "no agent CLI configured: Claude Code (`claude`) is not installed, or is not on the PATH CodeSense uses. Install it from https://docs.claude.com/en/docs/claude-code/setup, then check again by retrying the launch.";
+
 /// The typed `unavailable:` refusal for a launch of `want_binary` with no usable CLI — never a
 /// silent fallback to another agent's CLI. A missing preferred-runtime CLI keeps the
-/// long-standing "no agent CLI configured" wording. Pure, so the refusal decision is
-/// unit-testable without Tauri state.
+/// long-standing "no agent CLI configured" lead (callers match on it and on the `unavailable:`
+/// prefix) and then names the missing CLI with its install link and the way to check again.
+/// Pure, so the refusal decision is unit-testable without Tauri state.
 fn launch_refusal(want_binary: &str) -> String {
     if want_binary == crate::agents::builtin::preferred_binary() {
-        "unavailable: no agent CLI configured".to_string()
+        format!("unavailable: {NO_AGENT_CLI}")
     } else {
         format!("unavailable: agent '{want_binary}' is not installed or not yet resolved")
     }
@@ -4436,8 +4443,10 @@ mod tests {
         assert!(err.contains("codex"));
         assert_eq!(
             launch_refusal("claude"),
-            "unavailable: no agent CLI configured".to_string()
+            format!("unavailable: {NO_AGENT_CLI}")
         );
+        assert!(NO_AGENT_CLI.contains(CLAUDE_INSTALL_URL));
+        assert!(NO_AGENT_CLI.starts_with("no agent CLI configured"));
     }
 
     /// An executable stub `claude` in `dir` (never run).
@@ -4543,7 +4552,7 @@ mod tests {
         }
         assert_eq!(
             launch_lookup_result("claude", LaunchBinaryLookup::Unresolved),
-            Err("unavailable: no agent CLI configured".to_string())
+            Err(format!("unavailable: {NO_AGENT_CLI}"))
         );
     }
 
