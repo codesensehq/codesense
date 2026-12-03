@@ -167,14 +167,16 @@ If a step fails on a clean checkout, please open an issue.
 
 ## Release flags
 
-A feature that isn't ready for everyone ships behind a release flag, off by
-default. There is one flag today, `tiles`, read as `tiles_enabled()` in Rust
+A feature that isn't ready for everyone ships behind a release flag. There is
+one flag today, `tiles`, on by default, read as `tiles_enabled()` in Rust
 (`src-tauri/src/flags.rs`) and `tilesEnabled()` in the frontend
 (`src/shared/lib/tiles-enabled.ts`). It is on only when both of its inputs say
 so:
 
-- **The local setting**: `viewer.settings.tiles` in `app-state.json`. Only the
-  boolean `true` turns it on; a missing key or any other value is off.
+- **The local setting**: `viewer.settings.tiles` in `app-state.json`, which
+  Settings → General → "Tiles" writes. A saved `true` or `false` is kept; no
+  app state, a missing key or any other value is on. A change acts at the next
+  launch.
 - **No remote kill.** Beta builds read the static update manifest, and each
   read that parses caches its override in `flags-cache.json` in the app data
   folder. Only the literal JSON `false` at `flags.tiles` kills, for example
