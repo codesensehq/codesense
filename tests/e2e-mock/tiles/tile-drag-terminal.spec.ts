@@ -4,7 +4,7 @@ import { expect, test, type Page } from "./fixtures/terminal-renderer";
 import { leaf, split, type SavedNode } from "./fixtures/tile-host";
 
 /**
- * A terminal dragged into a tile in the app, with tiles on (`?tiles=on`): pressed by its caption
+ * A terminal dragged into a tile in the app, with tiles on (`?tiles=on`): pressed by its tab
  * in its workspace's tile and dropped on another tile's edge, it leaves the strip for a tile of
  * its own with the same display and session, and the drop's Undo puts it in its workspace's
  * Hidden tabs. Dragged on from that tile by its tab, onto another tile, it keeps that display.
@@ -92,13 +92,16 @@ async function open(page: Page) {
   expect(await listedIn(page)).toEqual({ strip: true, tray: false, tile: false });
 }
 
-/** Drags the shell by its caption onto the notes tile's bottom edge and drops it there: a split
- *  below, as the tiles are too narrow to halve across. */
+/** Drags the shell by its tab in the workspace tile's bar onto the notes tile's bottom edge and
+ *  drops it there: a split below, as the tiles are too narrow to halve across. */
 async function dragShellBelowNotes(page: Page) {
-  const caption = await boxOf(page, `[data-testid="terminal-grid-caption-focus-${SHELL}"]`);
+  const tab = await boxOf(
+    page,
+    `[data-tile-body="${CONTENT_WS}"] [data-tile-tab="${SHELL}"] [role="tab"]`,
+  );
   const notes = await boxOf(page, `[data-tile-body="${NOTES}"]`);
   const to = { x: notes.x + notes.width / 2, y: notes.y + notes.height - 8 };
-  await drag(page, { x: caption.x + 20, y: caption.y + caption.height / 2 }, to);
+  await drag(page, { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 }, to);
   await expect(page.locator('[data-tile-drag-layer] [data-drop-zone="bottom"]')).toHaveAttribute(
     "data-live",
     "true",
@@ -106,7 +109,7 @@ async function dragShellBelowNotes(page: Page) {
   await page.mouse.up();
 }
 
-test("a terminal dragged by its caption onto a tile's edge keeps its display and session @p1", async ({
+test("a terminal dragged by its tab onto a tile's edge keeps its display and session @p1", async ({
   page,
 }) => {
   await open(page);
