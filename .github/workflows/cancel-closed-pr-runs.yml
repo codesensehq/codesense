@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: MIT
+name: Cancel closed pull request runs
+
+# CI runs only a couple of jobs at once, so the queued and running pull_request runs of a pull
+# request that merged or closed would starve every other one. This cancels them. It checks out
+# nothing and uses no action, and it touches only pull_request runs of this pull request created
+# before it closed. A closed event runs the workflow file from the pull request's merge ref, so it
+# covers only pull requests whose base already has this file, and a pull request with merge
+# conflicts runs nothing. A same-repo pusher could edit the file in their own pull request, which
+# is no more than a push to their branch already lets them do with that token. A fork's pull
+# request gets a read-only token, so the job skips those.
+on:
+  pull_request:
+    types: [closed]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel-closed-pr-runs:
+    name: Cancel the closed pull request's runs
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Cancel unfinished pull_request runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+          THIS_RUN: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          # One listing of every run on the branch, filtered here, so a run that changes status
+          # meanwhile cannot slip between two listings. Never this run itself (a pull_request run
+          # on the same branch), and never a run created after the pull request closed (it was
+          # reopened). Same head repository, and this pull request: by number when the run lists
+          # its pull requests (two pull requests from one branch share a head commit), by head
+          # commit only when it lists none.
+          filter='.workflow_runs[]
+            | select(.event == "pull_request"
+                and (.status | IN("queued", "in_progress", "pending", "waiting", "requested"))
+                and .id != (env.THIS_RUN | tonumber)
+                and .created_at < env.CLOSED_AT
+                and .head_repository.full_name == env.HEAD_REPO
+                and (if (.pull_requests // []) | length > 0
+                  then any(.pull_requests[]; .number == (env.PR_NUMBER | tonumber))
+                  else .head_sha == env.HEAD_SHA end))
+            | [.id, .name] | @tsv'
+          gh api --paginate -X GET "repos/$GH_REPO/actions/runs" \
+            -f branch="$HEAD_REF" -f event=pull_request -f per_page=100 \
+            --jq "$filter" | sort -un > "$RUNNER_TEMP/runs.tsv"
+          # Closed and reopened since this run started: leave the new runs alone.
+          state=$(gh api "repos/$GH_REPO/pulls/$PR_NUMBER" --jq .state)
+          if [ "$state" = open ]; then
+            echo "pull request $PR_NUMBER is open again; cancelling nothing"
+            exit 0
+          fi
+          echo "cancelling $(wc -l < "$RUNNER_TEMP/runs.tsv") runs of pull request $PR_NUMBER"
+          # A run that finished since the listing answers 409. Any other failure is logged and the
+          # rest still go, then the step fails.
+          failed=0
+          while IFS=$'\t' read -r id name; do
+            if gh api -X POST "repos/$GH_REPO/actions/runs/$id/cancel" 2> "$RUNNER_TEMP/error.txt"; then
+              echo "cancelled run $id ($name)"
+            elif grep -q 'HTTP 409' "$RUNNER_TEMP/error.txt"; then
+              echo "::notice::run $id ($name) already finished"
+            else
+              cat "$RUNNER_TEMP/error.txt" >&2
+              echo "::error::could not cancel run $id ($name)"
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/runs.tsv"
+          exit "$failed"

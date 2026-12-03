@@ -149,6 +149,9 @@ test("every pull request workflow also runs on merge groups, each in its own con
   for (const file of files) {
     const workflow = parse(fs.readFileSync(path.join(directory, file), "utf8"));
     if (!Object.hasOwn(workflow.on ?? {}, "pull_request")) continue;
+    // The canceller reports no check and only acts on a closed pull request: no merge group
+    // could close, so it has nothing to run on one.
+    if (file === "cancel-closed-pr-runs.yml") continue;
     assert.ok(Object.hasOwn(workflow.on, "merge_group"), `${file} must run on merge_group`);
     const group = workflow.concurrency.group;
     if (group.includes("github.event.pull_request.number"))
@@ -2303,6 +2306,245 @@ test("flaky-issues runs only for pushes to main outside forks", () => {
     workflowPolicy(flakyIssues.replace(/^ {4}if: .*\n/m, ""), "rust.yml").join("\n"),
     /if must require/,
   );
+});
+// The closed-pull-request canceller is the one pull_request job that writes actions: it triggers on
+// pull_request types [closed] only, and uses no action, so nothing is checked out.
+const canceller = `# SPDX-License-Identifier: MIT
+on:
+  pull_request:
+    types: [closed]
+permissions: {}
+concurrency:
+  group: cancel-closed
+  cancel-in-progress: true
+jobs:
+  cancel-closed-pr-runs:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          HEAD_REF: \${{ github.event.pull_request.head.ref }}
+        run: echo "$HEAD_REF"
+`;
+test("cancel-closed-pr-runs.yml alone may write actions on a closed pull request", () => {
+  const file = "cancel-closed-pr-runs.yml";
+  assert.deepEqual(workflowPolicy(canceller, file), []);
+  // The same grant in another file, or under another job name, stays refused.
+  for (const other of ["ci.yml", "rust.yml", "cancel-closed-pr-runs.yaml", ""])
+    assert.match(
+      workflowPolicy(canceller, other).join("\n"),
+      /permissions must grant exactly/,
+      other,
+    );
+  assert.match(
+    workflowPolicy(canceller.replace("  cancel-closed-pr-runs:", "  cancel:"), file).join("\n"),
+    /permissions must grant exactly/,
+  );
+  assert.match(
+    workflowPolicy(good.replace("contents: read", "actions: write"), "ci.yml").join("\n"),
+    /permissions must grant exactly/,
+  );
+  for (const [from, to, error] of [
+    [
+      "types: [closed]",
+      "types: [closed, opened]",
+      /on must be pull_request with types: \[closed\]/,
+    ],
+    ["types: [closed]", "types: [opened]", /on must be pull_request with types: \[closed\]/],
+    ["on:\n  pull_request:\n    types: [closed]", "on: [pull_request]", /types: \[closed\]/],
+    ["types: [closed]", "types: [closed]\n  workflow_dispatch:", /types: \[closed\]/],
+    ["pull_request:", "pull_request_target:", /triggers|types: \[closed\]/],
+    [
+      "      - env:",
+      "      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1\n        with:\n          persist-credentials: false\n      - env:",
+      /may use no action/,
+    ],
+    [
+      'run: echo "$HEAD_REF"',
+      'run: echo "${{ github.event.pull_request.head.ref }}"',
+      /expands an expression/,
+    ],
+    [
+      "    steps:",
+      "    defaults:\n      run:\n        shell: ${{ github.event.pull_request.title }}\n    steps:",
+      /job defaults is forbidden/,
+    ],
+    [
+      "    if: github.event.pull_request.head.repo.full_name == github.repository\n",
+      "",
+      /if must be github\.event\.pull_request\.head\.repo\.full_name == github\.repository/,
+    ],
+    [
+      "github.repository\n",
+      "github.repository || true\n",
+      /if must be github\.event\.pull_request\.head\.repo\.full_name/,
+    ],
+    [
+      "    steps:",
+      "    container: node@sha256:" + "0".repeat(64) + "\n    steps:",
+      /job container is forbidden/,
+    ],
+    [
+      "    steps:",
+      "    services:\n      db:\n        image: node@sha256:" + "0".repeat(64) + "\n    steps:",
+      /job services is forbidden/,
+    ],
+    [
+      "permissions: {}\n",
+      "permissions: {}\ndefaults:\n  run:\n    shell: bash\n",
+      /workflow defaults are forbidden/,
+    ],
+    [
+      "      actions: write",
+      "      actions: write\n      contents: read",
+      /permissions must grant exactly/,
+    ],
+    ["permissions: {}", "permissions:\n  actions: write", /top-level permissions/],
+  ])
+    assert.match(
+      workflowPolicy(canceller.replace(from, to), file).join("\n"),
+      error,
+      `${from} -> ${to}`,
+    );
+  // A second job in the file is refused too.
+  assert.match(
+    workflowPolicy(
+      canceller + canceller.split("jobs:\n")[1].replace("cancel-closed-pr-runs", "other"),
+      file,
+    ).join("\n"),
+    /the only job must be/,
+  );
+  // pull_request_target stays forbidden everywhere, this file included.
+  for (const other of ["ci.yml", file])
+    assert.match(
+      workflowPolicy(good.replace("pull_request,", "pull_request_target,"), other).join("\n"),
+      /triggers/,
+      other,
+    );
+});
+test("the real cancel-closed-pr-runs.yml grants only actions: write and uses no action", () => {
+  const workflow = parse(
+    fs.readFileSync(path.join(directory, "cancel-closed-pr-runs.yml"), "utf8"),
+  );
+  assert.deepEqual(workflow.on, { pull_request: { types: ["closed"] } });
+  assert.deepEqual(workflow.permissions, {});
+  const job = workflow.jobs["cancel-closed-pr-runs"];
+  assert.deepEqual(job.permissions, { actions: "write" });
+  assert.ok(job.steps.every((step) => !("uses" in step)));
+});
+// The canceller's script runs here against a stand-in gh, which serves a fixed run listing through
+// the real jq filter and records each cancel it is asked for.
+test("the canceller cancels only this pull request's earlier runs, and fails after trying them all", (t) => {
+  const workflow = parse(
+    fs.readFileSync(path.join(directory, "cancel-closed-pr-runs.yml"), "utf8"),
+  );
+  const step = workflow.jobs["cancel-closed-pr-runs"].steps[0];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cancel-closed-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, "bin");
+  fs.mkdirSync(bin);
+  const run = (id, over = {}) => ({
+    id,
+    name: `CI ${id}`,
+    event: "pull_request",
+    status: "queued",
+    created_at: "2026-12-01T10:00:00Z",
+    head_sha: "aaa",
+    head_repository: { full_name: "o/r" },
+    pull_requests: [{ number: 7 }],
+    ...over,
+  });
+  const listing = {
+    workflow_runs: [
+      run(1),
+      run(2, { status: "in_progress" }),
+      run(3, { status: "waiting" }),
+      run(4, { status: "completed" }),
+      run(5), // this run
+      run(6, { created_at: "2026-12-01T12:00:01Z" }), // made after the close
+      run(7, { pull_requests: [{ number: 9 }] }),
+      run(8, { event: "push" }),
+      run(9, { head_repository: { full_name: "fork/r" } }),
+      run(10, { pull_requests: [] }), // a fork-style run: by head commit
+      run(11, { pull_requests: [], head_sha: "bbb" }),
+      run(12),
+      run(13),
+      run(14),
+    ],
+  };
+  fs.writeFileSync(path.join(dir, "runs.json"), JSON.stringify(listing));
+  // The stand-in: a run listing goes through jq with the step's filter; a cancel is logged, and a
+  // run named in FAIL answers with its status.
+  fs.writeFileSync(
+    path.join(bin, "gh"),
+    `#!/bin/bash
+case "$*" in
+  *"/pulls/"*) echo "$PR_STATE" ;;
+  *"/cancel"*)
+    id=$(echo "$*" | sed 's#.*runs/\\([0-9]*\\)/cancel#\\1#')
+    echo "$id" >> "$DIR/cancelled"
+    for pair in $FAIL; do
+      if [ "\${pair%%:*}" = "$id" ]; then echo "gh: failed (HTTP \${pair##*:})" >&2; exit 1; fi
+    done ;;
+  *)
+    while [ $# -gt 0 ]; do
+      if [ "$1" = --jq ]; then jq -r "$2" "$DIR/runs.json"; fi
+      shift
+    done ;;
+esac
+`,
+    { mode: 0o755 },
+  );
+  const cancel = (env = {}) => {
+    fs.rmSync(path.join(dir, "cancelled"), { force: true });
+    const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run], {
+      cwd: dir,
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH}`,
+        DIR: dir,
+        RUNNER_TEMP: dir,
+        GH_REPO: "o/r",
+        HEAD_REF: "feature",
+        HEAD_REPO: "o/r",
+        HEAD_SHA: "aaa",
+        PR_NUMBER: "7",
+        CLOSED_AT: "2026-12-01T12:00:00Z",
+        THIS_RUN: "5",
+        PR_STATE: "closed",
+        FAIL: "",
+        ...env,
+      },
+    });
+    const cancelled = fs.existsSync(path.join(dir, "cancelled"))
+      ? fs.readFileSync(path.join(dir, "cancelled"), "utf8").trim().split("\n")
+      : [];
+    return { status: result.status, stdout: result.stdout, cancelled };
+  };
+  // Only this pull request's unfinished runs from before the close: not its own run, a finished
+  // one, a later one, another pull request's, a push run or another repository's.
+  const clean = cancel();
+  assert.equal(clean.status, 0, clean.stdout);
+  assert.deepEqual(clean.cancelled, ["1", "2", "3", "10", "12", "13", "14"]);
+  assert.match(clean.stdout, /cancelled run 1 \(CI 1\)/);
+  // A run that finished since the listing answers 409, and the rest still go.
+  const finished = cancel({ FAIL: "2:409" });
+  assert.equal(finished.status, 0);
+  assert.match(finished.stdout, /::notice::run 2 \(CI 2\) already finished/);
+  assert.deepEqual(finished.cancelled, clean.cancelled);
+  // Any other failure is logged, the rest still go, and the step then fails.
+  const failed = cancel({ FAIL: "2:500 12:409" });
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stdout, /::error::could not cancel run 2 \(CI 2\)/);
+  assert.deepEqual(failed.cancelled, clean.cancelled);
+  // A pull request reopened since the close keeps its new runs.
+  const reopened = cancel({ PR_STATE: "open" });
+  assert.equal(reopened.status, 0);
+  assert.deepEqual(reopened.cancelled, []);
 });
 // nightly.yml runs on a schedule or by hand only, so none of its jobs can be a required check or
 // run pull request code; its issue job alone writes, on the scheduled run on main.
