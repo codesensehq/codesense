@@ -42,6 +42,7 @@ import {
   nextLayoutUndo,
   recordLayoutChange,
   redoLayoutChange,
+  sameView,
   undoLayoutChange,
   type LayoutActor,
   type LayoutSnapshot,
@@ -227,7 +228,10 @@ function focusedTile(scope: TileScope | null): string | null {
 function snapshot(scope: TileScope, layout: TileLayout): LayoutSnapshot {
   const tabs: Record<string, readonly string[]> = {};
   for (const leaf of leafWorkspaceIds(layout.tree)) tabs[leaf] = tabsOf(layout.cells, leaf).keys;
-  return { key: scope.layoutKey, tree: layout.tree, tabs };
+  // The view as it shows over `layout`: one whose cell left, or that hides nothing there, ends.
+  const view = useTileExpand.getState().byTeam[scope.teamKey];
+  const shown = view && tileViewZoomOf(layout.tree, view.cell, view.mode) ? { view } : {};
+  return { key: scope.layoutKey, tree: layout.tree, tabs, ...shown };
 }
 
 /** The person's layout gestures whose step the status line offers to undo. */
@@ -378,7 +382,10 @@ export function undoTileLayout(teamKey = getActiveTeamKey(), { redo = false } = 
   }
   const back = restoreLayout(to, scope.layout);
   const cause: LayoutCause = { gesture: redo ? "layout.redo" : "layout.undo" };
-  return commit(scope, back, cause, undefined, { record: false });
+  commit(scope, back, cause, undefined, { record: false });
+  // Expand, full width and full height are steps too: their view comes back with the tree.
+  if (!sameView(now.view, to.view)) useTileExpand.getState().show(scope.teamKey, to.view ?? null);
+  return true;
 }
 
 /** ⌥⇧⌘Z: redoes `teamKey`'s last undone layout step, as `undoTileLayout` undoes one. */
@@ -405,10 +412,27 @@ export function toggleTileExpand(
   const now = expand.byTeam[scope.teamKey];
   const on = now?.cell === target && now.mode === mode;
   if (!on && !tileViewZoomOf(scope.layout.tree, target, mode)) return mode !== "fill";
+  const before = snapshot(scope, scope.layout);
   expand.toggle(scope.teamKey, target, mode);
+  recordTileView(scope, before);
   // Focus stays in the leaf, and comes back to it on restore.
   focusCell(scope, target);
   return true;
+}
+
+/** The expand chip and Esc: `teamKey`'s expanded tile restores, one layout undo step. */
+export function restoreTileView(teamKey: string): void {
+  const scope = scopeOf(teamKey, { anyTree: true });
+  const before = scope && snapshot(scope, scope.layout);
+  useTileExpand.getState().restore(teamKey);
+  if (scope && before) recordTileView(scope, before);
+}
+
+/** Records a view change over `before` as the person's step, offering its Undo. */
+function recordTileView(scope: TileScope, before: LayoutSnapshot): void {
+  if (recordLayoutChange(before, snapshot(scope, scope.layout), PERSON)) {
+    offerLayoutUndo(scope.teamKey);
+  }
 }
 
 /** Moves keyboard focus to `cell` of `teamKey`'s tiles, after the commit that put it there
