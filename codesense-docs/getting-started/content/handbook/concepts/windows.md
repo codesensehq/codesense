@@ -28,6 +28,9 @@ Choose **Open in New Window** from the Workspace or Group button's menu, or "Ope
 
 A second window is a full window, not tied to a team. It has its own strip, with Home and its one workspace or group, its own pins, a collapsed nav and the Inbox count in its title bar. Its title is the workspace or group, then the context repo. The CLI workspace at the bottom stays in the main window only.
 
+- A second window shows its own workspace or group, on its own context repo. Switching repo in the main window doesn't move it.
+- A workspace or group of a repo shows in one window at a time. Opening one that another window shows takes you to that window. A window whose workspace or group is gone shows its repo's Home, or, when Home is open elsewhere, says "Home is showing in window ‹n›" with **Go to window**.
+
 ## Something another window holds
 
 When another window holds a workspace or tile, the main window's nav marks its row "in window 2". Clicking the row brings window 2 forward instead of opening a second copy.
