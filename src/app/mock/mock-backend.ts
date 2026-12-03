@@ -44,6 +44,7 @@ import { fileSurfaceHandlers } from "./handlers/file-surface";
 import { notesHandlers } from "./handlers/notes";
 import { sourceDiffHandlers } from "./handlers/source-diff";
 import { tilesHandlers } from "./handlers/tiles";
+import { windowOpenHandlers } from "./handlers/window-open";
 import { MockEventBus } from "./mock-events";
 import { resolveScenario } from "./scenario";
 import type { MockScenario } from "./scenario";
@@ -118,6 +119,7 @@ export function createMockBackend(
     ...sourceDiffHandlers(search),
     ...notesHandlers(events, search),
     ...tiles.handlers,
+    ...windowOpenHandlers(search),
   };
   // SW-XS-15: the left nav's agent context world, opt-in (`?context=demo`).
   if (isAgentContextWorld(search))

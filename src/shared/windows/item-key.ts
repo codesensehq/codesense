@@ -17,6 +17,9 @@
 
 export const TAB_ITEM_KIND = "tab";
 export const TILE_ITEM_KIND = "tile";
+/** A workspace or group file: `team` is its context repo and `id` its file id. Only
+ *  `window_open` moves one. */
+export const LAYOUT_ITEM_KIND = "layout";
 
 export interface ItemKey {
   kind: string;

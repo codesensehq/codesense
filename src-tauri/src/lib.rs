@@ -2021,6 +2021,7 @@ pub fn run() {
             windows::commands::window_rekey_team,
             windows::commands::window_team_removed,
             windows::moves::window_move_item,
+            windows::open::window_open,
             windows::moves::window_bring_item,
             windows::moves::window_focus_body_owner,
             windows::moves::window_hand_off_ack,

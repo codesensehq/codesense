@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 //! `window_open_in_main`: an open from a satellite's item lands in `main`.
 //!
-//! A satellite holds one item, so a link, an open-as-tab or a cross-team open from its
-//! dashboard goes to the window [`resolve_target`] picks for a viewer open (`main`), which
-//! is shown and focused and handles the open as its own. A satellite may call this, so the
+//! A one-item satellite has no room for a second item, so a link, an open-as-tab or a
+//! cross-team open from its dashboard goes to the window [`resolve_target`] picks for a viewer
+//! open (`main`), which is shown and focused and handles the open as its own. A shell window
+//! opens its dashboard's files itself, so a call from one is refused `opens_in_caller`. A satellite may call this, so the
 //! command checks what it is given itself: the caller is a registered window, the team is a
 //! known team and the path is relative inside that team's content root (no `..`, no
 //! absolute path, no `virtual://` tab). A refusal emits nothing and raises nothing.
@@ -17,6 +18,7 @@ use std::path::{Component, Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use super::label::MAIN_LABEL;
 use super::lifecycle::{self, LifecycleHost};
 use super::moves::MoveHost;
 use super::registry::{Locked, WindowRegistry};
@@ -30,6 +32,8 @@ pub mod reason {
     pub const UNKNOWN_CALLER: &str = "unknown_caller";
     pub const UNKNOWN_TEAM: &str = "unknown_team";
     pub const BAD_PATH: &str = "bad_path";
+    /// The caller is a shell window: its dashboard's opens land in it, not in `main`.
+    pub const OPENS_IN_CALLER: &str = "opens_in_caller";
 }
 
 /// An open a satellite asks `main` for. `team` is a team key (`org:team`) and `path` is
@@ -85,7 +89,13 @@ pub fn open_in_main(
     }
     let root = team_root(&request.team, content_root).ok_or(reason::UNKNOWN_TEAM)?;
     let path = resolve_inside(&root, &request.path).ok_or(reason::BAD_PATH)?;
-    let target = resolve_target(registry, TargetAction::Viewer, None, &MainOnly)?;
+    let viewer = TargetAction::Viewer {
+        caller: caller.to_owned(),
+    };
+    let target = resolve_target(registry, viewer, None, &MainOnly)?;
+    if target != MAIN_LABEL {
+        return Err(reason::OPENS_IN_CALLER.to_owned());
+    }
     let open = OpenInMain {
         team: request.team,
         path: path.to_string_lossy().into_owned(),
@@ -151,7 +161,6 @@ mod tests {
     use super::*;
     use crate::windows::lifecycle::bench::{satellite, Fx, Host};
     use crate::windows::lifecycle::Lifecycle;
-    use crate::windows::MAIN_LABEL;
 
     const ROOT: &str = "/home/me/work/acme/docs/content";
 
@@ -198,6 +207,22 @@ mod tests {
         );
         assert_eq!(host.count(&Fx::MainShown), 1);
         assert_eq!(host.count(&Fx::AppShown), 1);
+    }
+
+    #[test]
+    fn a_call_from_a_shell_window_is_refused_with_nothing_sent() {
+        let (reg, life) = (WindowRegistry::new(), Lifecycle::default());
+        let host = Host::new(&reg, &life);
+        satellite(&host, "pane-x", &[]);
+        let attached = std::collections::BTreeSet::from(["acme".to_owned()]);
+        reg.set_repo(&host, "pane-x", "acme".into(), &attached).unwrap();
+        reg.set_layout(&host, "pane-x", "pane-x", Some("acme:fg-morning".into()))
+            .unwrap();
+        host.clear();
+        let out = open_in_main(&host, &reg, "pane-x", request("acme:docs", "a.md"), known);
+        assert_eq!(out, Err(reason::OPENS_IN_CALLER.to_owned()));
+        assert!(host.events(OPEN_IN_MAIN_EVENT).is_empty());
+        assert_eq!(host.count(&Fx::MainShown), 0);
     }
 
     #[test]

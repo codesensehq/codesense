@@ -18,6 +18,7 @@ import type { QuickPickerItem } from "@/features/viewer/components/quick-open-di
 import { runsWaitingText } from "@/shared/lib/runs-waiting-text";
 import { basename } from "@/shared/lib/path";
 import { NEXT_WINDOW_ACTION } from "@/shared/windows/next-window-action";
+import { openInNewWindowRow } from "@/shared/windows/open-in-new-window";
 import type { Team } from "@/shared/types/domain";
 import type { WindowRow } from "@/tauri/commands";
 
@@ -54,7 +55,8 @@ export type CommandPaletteSelection =
   | { kind: "open-scratch-space" }
   | { kind: "new-named-workspace" }
   | { kind: "add-machine" }
-  | { kind: "window"; label: string };
+  | { kind: "window"; label: string }
+  | { kind: "open-in-new-window"; railKey: string | null };
 
 export function encodeSelection(sel: CommandPaletteSelection): string {
   switch (sel.kind) {
@@ -92,6 +94,8 @@ export function encodeSelection(sel: CommandPaletteSelection): string {
       return "add-machine";
     case "window":
       return `window:${sel.label}`;
+    case "open-in-new-window":
+      return `open-in-new-window${SEP}${sel.railKey ?? ""}`;
   }
 }
 
@@ -126,6 +130,9 @@ export function decodeSelection(id: string): CommandPaletteSelection | null {
     return { kind: "epic", teamName: p[1], filePath: p[2] };
   }
   if (p[0] === "pane" && p[1] != null) return { kind: "open-pane", panelId: p[1] };
+  if (p[0] === "open-in-new-window" && p[1] != null) {
+    return { kind: "open-in-new-window", railKey: p[1] === "" ? null : p[1] };
+  }
   if (p[0] === "command" && p[1] != null) return { kind: "command", actionId: p[1] };
   if (p[0] === "account" && p[1] != null) {
     const userId = Number(p[1]);
@@ -196,6 +203,15 @@ export interface StaticIndexInputs {
   nextWindowChord?: string;
   /** Tiles are on in a team view, so "New workspace" can open one. */
   canNewWorkspace?: boolean;
+  /** With tiles on in a team view: what can open in a new window, the showing item first, then
+   *  each group. */
+  openInNewWindow?: PaletteOpenRow[];
+}
+
+/** A team's Home (`railKey` null) or group, offered as "Open ‹name› in New Window". */
+export interface PaletteOpenRow {
+  railKey: string | null;
+  name: string;
 }
 
 /** A command the palette can run: an active slot-dashboard command, or an app action the
@@ -303,6 +319,15 @@ export function buildStaticItems(inputs: StaticIndexInputs): QuickPickerItem[] {
       id: encodeSelection({ kind: "new-named-workspace" }),
       label: "New workspace",
       sublabel: "action · open an Untitled workspace",
+      tier: CP_TIER.action,
+    });
+  }
+  // No default shortcut: the rows run from the palette alone.
+  for (const row of inputs.openInNewWindow ?? []) {
+    items.push({
+      id: encodeSelection({ kind: "open-in-new-window", railKey: row.railKey }),
+      label: openInNewWindowRow(row.name),
+      sublabel: "action · open in a window of its own",
       tier: CP_TIER.action,
     });
   }
@@ -468,6 +493,8 @@ export interface CommandPaletteHandlers {
   addMachine: () => void;
   /** Brings a window forward (`window_focus`). */
   focusWindow: (label: string) => void;
+  /** Opens the active team's Home (`null`) or group rail `railKey` in a new window. */
+  openInNewWindow: (railKey: string | null) => void;
 }
 
 /**
@@ -536,6 +563,9 @@ export function dispatchSelection(
       return true;
     case "window":
       handlers.focusWindow(sel.label);
+      return true;
+    case "open-in-new-window":
+      handlers.openInNewWindow(sel.railKey);
       return true;
   }
 }

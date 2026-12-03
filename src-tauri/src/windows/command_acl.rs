@@ -205,6 +205,12 @@ mod window_sync {
         assert!(!MAIN_ONLY_COMMANDS.contains(&"window_close_item"));
         assert!(allowed("pane-x", "window_close_item"));
     }
+
+    #[test]
+    fn open_in_new_window_is_satellite_callable() {
+        assert!(!MAIN_ONLY_COMMANDS.contains(&"window_open"));
+        assert!(allowed("pane-x", "window_open"));
+    }
 }
 
 #[cfg(test)]

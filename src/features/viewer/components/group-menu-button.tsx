@@ -3,10 +3,12 @@
  * The group menu: one menu for the workspace or group that shows, opened from its button at the
  * strip's right end ("Group: Morning triage", or "Workspace: ‹name›"). It lists the team's groups
  * with their ⌃⌘ keys, the one showing checked, then "Save as group…"; with a group showing,
- * "This group" holds Rename… and Delete; with a story workspace showing, "This workspace" holds
- * "Close and keep the workspace". After the groups come "New workspace", the saved named
- * workspaces not open, and, with a named workspace showing, its Save…, Rename…, Duplicate,
- * Close and Delete. Save as group and Rename turn their row into a name field:
+ * "This group" holds Rename…, Open in New Window and Delete; with a story workspace showing,
+ * "This workspace" holds Open in New Window and "Close and keep the workspace". After the groups
+ * come "New workspace", the saved named workspaces not open, and, with a named workspace showing,
+ * its Save…, Rename…, Open in New Window, Duplicate, Close and Delete. A group opens itself in the
+ * new window; a workspace opens its team's Home (`open-in-new-window.ts`). With tiles off there
+ * is no Open in New Window. Save as group and Rename turn their row into a name field:
  * Enter saves, Esc cancels. A refused Delete stays in the menu and the status line says why.
  *
  * Holding ⌃⌘ for 600 ms shows the group keys on the status line, until either key lets go.
@@ -44,6 +46,13 @@ import {
 import { useShortcutsStore } from "@/shared/stores/shortcuts-store";
 import { useNamedWorkspaces } from "@/shared/stores/named-workspaces";
 import { shownGroupsOf, useViewerStore, type Workspace } from "@/shared/stores/viewer-store";
+import {
+  groupTarget,
+  homeTarget,
+  OPEN_IN_NEW_WINDOW,
+  openInNewWindow,
+  type OpenTarget,
+} from "@/shared/windows/open-in-new-window";
 
 import { useShortcutText } from "../hooks/use-shortcut-text";
 import { GroupFileFailedRow, useFailedGroupFile } from "./group-file-failed";
@@ -235,6 +244,17 @@ function NameField({
   );
 }
 
+/** Open in New Window for `target`; nothing with tiles off. */
+function OpenInNewWindowItem({ target }: { target: OpenTarget }) {
+  const tilesOn = useViewerStore((s) => s.terminalLayout.tiles === true);
+  if (!tilesOn) return null;
+  return (
+    <DropdownMenuItem data-open-in-new-window="" onSelect={() => void openInNewWindow(target)}>
+      {OPEN_IN_NEW_WINDOW}
+    </DropdownMenuItem>
+  );
+}
+
 export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { teamKey: string }) {
   const groups = useViewerStore((s) => shownGroupsOf(s, teamKey));
   const shown = useShownGroup(teamKey);
@@ -344,6 +364,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
                 Rename…
               </DropdownMenuItem>
             )}
+            <OpenInNewWindowItem target={groupTarget(teamKey, shown)} />
             <DropdownMenuItem
               aria-disabled={only || undefined}
               data-refused={only || undefined}
@@ -364,6 +385,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
             <DropdownMenuLabel>
               This workspace (<WorkspaceName workspace={workspace} />)
             </DropdownMenuLabel>
+            <OpenInNewWindowItem target={homeTarget(teamKey)} />
             <DropdownMenuItem onSelect={() => void closeAndKeepRow(teamKey, workspace)}>
               Close and keep the workspace
             </DropdownMenuItem>
@@ -434,6 +456,7 @@ export const GroupMenuButton = memo(function GroupMenuButton({ teamKey }: { team
                 Rename…
               </DropdownMenuItem>
             )}
+            <OpenInNewWindowItem target={homeTarget(teamKey)} />
             <DropdownMenuItem onSelect={() => void duplicateNamedWorkspaceTile(teamKey, named.id)}>
               Duplicate
             </DropdownMenuItem>

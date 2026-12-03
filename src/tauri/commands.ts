@@ -11172,6 +11172,15 @@ export const windowCloseItem = (key: import("@/shared/windows/item-key").ItemKey
 export const windowMoveItem = (key: import("@/shared/windows/item-key").ItemKey, to: string) =>
   invoke<import("@/shared/windows/window-slice").MoveStart>("window_move_item", { key, to });
 
+/** Opens the workspace or group file `layoutRef` (its file id) of the context repo `repo` in a
+ *  new window titled with `name`; resolves once the open has ended. */
+export const windowOpen = (repo: string, layoutRef: string, name?: string) =>
+  invoke<import("@/shared/windows/window-slice").WindowOpenResult>("window_open", {
+    repo,
+    layoutRef,
+    name,
+  });
+
 /** Whether each key may move to `to` now, before anything changes: locks and each kind's
  *  check in Rust, then each owner's answer to `window:can-move-check`. `tabs`, parallel to
  *  `keys`, gives a tile key the tab item this window shows it through (`canMoveBodies` in

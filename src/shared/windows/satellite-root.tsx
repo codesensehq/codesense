@@ -86,8 +86,11 @@ export function satelliteContent(
   if (!slice) return null;
   if (slice.pending) {
     if (!slice.incoming) return null;
-    const { key, fromNumber } = slice.incoming;
-    return { state: "pending", caption: { name: itemName(key), sourceWindowN: fromNumber } };
+    const { key, fromNumber, name } = slice.incoming;
+    return {
+      state: "pending",
+      caption: { name: name ?? itemName(key), sourceWindowN: fromNumber },
+    };
   }
   if (slice.layoutRef != null) return { layoutRef: slice.layoutRef };
   const item = slice.items[0];

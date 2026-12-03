@@ -32,7 +32,7 @@ import { relative } from "@/shared/lib/path";
 import { tilesEnabled } from "@/shared/lib/tiles-enabled";
 import { windowMoveItem, windowOpenInMain, windowTeamContentRoot } from "@/tauri/commands";
 
-import { itemKeyForTab, itemName, TAB_ITEM_KIND, type ItemKey } from "./item-key";
+import { itemKeyForTab, itemName, LAYOUT_ITEM_KIND, TAB_ITEM_KIND, type ItemKey } from "./item-key";
 import { isItemDirty } from "./hand-off";
 import { isRehydratable, NOT_REHYDRATABLE_TEXT } from "./rehydratable";
 import { takeRefusalShown } from "./shown-refusals";
@@ -202,6 +202,8 @@ let abortListener: Promise<unknown> | null = null;
 function listenForAborts(): Promise<unknown> {
   abortListener ??= currentWebviewWindow()
     .listen<MoveAborted>(MOVE_ABORTED_EVENT, ({ payload }) => {
+      // An open in a new window shows its end from `window_open`'s answer.
+      if (payload.key.kind === LAYOUT_ITEM_KIND) return;
       if (takeRefusalShown(payload.key)) return;
       const text = refusalText(payload.reason, payload.key);
       if (text) toast.error(text);
