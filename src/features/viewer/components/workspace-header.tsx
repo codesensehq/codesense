@@ -32,6 +32,7 @@ import {
   useWatchInboxSessions,
 } from "@/features/inbox/hooks/use-inbox-sessions";
 import { useWorkspaceChat } from "@/features/workspace-chat/hooks/use-workspace-chat";
+import { chatIdForWorkspace } from "@/features/workspace-chat/lib/workspace-chat-id";
 import { parseTeamKey } from "@/shared/lib/team-key";
 import {
   selectForegroundTileRoot,
@@ -68,20 +69,21 @@ import {
 /** The header's row: its height is the one the tiles below are laid out under. */
 const HEADER_ROW = "h-8 min-w-0 shrink-0 border-b border-border";
 
-/** The header of `teamKey`'s active workspace: a story's, or a named one's. Its row is held while
- *  a story workspace is a tile on screen, so the tiles never move as a click makes it active and
- *  its header fills in; with nothing to show and no story tile there is no row. */
+/** The header of `teamKey`'s active workspace: a story's, or any other but the Foreman's (a
+ *  named one, a folder, an epic or a context worktree), which always draws its row with its name
+ *  at least. The row is held while a story workspace is a tile on screen, so the tiles never move
+ *  as a click makes it active and its header fills in. */
 export function StoryWorkspaceHeader({ teamKey }: { teamKey: string | null }) {
   const activeId = useActiveWorkspaceId(teamKey ?? "");
   const workspace = useViewerStore((s) =>
     teamKey && activeId ? s.workspaces[teamKey]?.find((w) => w.id === activeId) : undefined,
   );
   const storyTile = useViewerStore((s) => !!teamKey && storyTileOnScreen(s, teamKey));
-  if (teamKey && workspace?.kind === "named") {
-    return <NamedWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
-  }
   if (teamKey && workspace?.kind === "story" && workspace.storyId) {
     return <WorkspaceHeader teamKey={teamKey} workspace={workspace} storyId={workspace.storyId} />;
+  }
+  if (teamKey && workspace && workspace.kind !== "root" && workspace.kind !== "story") {
+    return <RoomWorkspaceHeader teamKey={teamKey} workspace={workspace} />;
   }
   if (!storyTile) return null;
   return <div aria-hidden data-workspace-header-row="" className={HEADER_ROW} />;
@@ -93,13 +95,15 @@ function storyTileOnScreen(s: ViewerState, teamKey: string): boolean {
   return !!s.workspaces[teamKey]?.some((w) => w.kind === "story" && w.storyId && leaves.has(w.id));
 }
 
-/** A named workspace's header: its name, the story it is linked to, and its room's Party button
+/** The header of a workspace with no story of its own (a named one, a folder, an epic or a
+ *  context worktree): its name, the story a named one is linked to, and its room's Party button
  *  once someone is in the room. The row is always there, so the button joining moves no tile. */
-function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
+function RoomWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspace: Workspace }) {
   const landmarkRef = useLandmark("workspace-header");
   const name = useWorkspaceLabel(workspace);
-  const party = useInboxSessionsStore((s) => partyMember(workspace.id, s.sessions) !== null);
-  const storyId = workspace.storyId;
+  const room = chatIdForWorkspace(workspace);
+  const party = useInboxSessionsStore((s) => !!room && partyMember(room, s.sessions) !== null);
+  const storyId = workspace.kind === "named" ? workspace.storyId : undefined;
   return (
     <div
       ref={landmarkRef}
@@ -123,7 +127,7 @@ function NamedWorkspaceHeader({ teamKey, workspace }: { teamKey: string; workspa
         </Button>
       )}
       <span className="ml-auto" />
-      {party && <WorkspacePartyButton teamKey={teamKey} storyId={workspace.id} />}
+      {party && room && <WorkspacePartyButton teamKey={teamKey} storyId={room} />}
     </div>
   );
 }
