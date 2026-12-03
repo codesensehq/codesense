@@ -421,6 +421,7 @@ export function agentTeamTabs(search: string): AgentTeamTab[] {
     story("BUG-151", REATTACHED_CLAUDE_SESSION, "token audit"),
     story("BUG-151", HAND_CODEX_SESSION, "codex review"),
     ...teamWorkers(search).map((w) => story("BUG-142", w.session, w.displayName)),
+    ...(hasRoleHandoff(search) ? [story("BUG-142", RELAY_LIVE_SESSION, "Sprint lead")] : []),
   ];
 }
 
@@ -497,6 +498,7 @@ export function agentTeamSessions(search: string): AgentSessionRow[] {
     // `headless=1` adds a headless run: it has no tab, so it must offer no chat.
     ...(params.get("headless") === "1" ? [headlessRow()] : []),
     ...teamWorkers(search).map(workerRow),
+    ...(hasRoleHandoff(search) ? relayRows() : []),
   ].map((r) =>
     ended && (r.handle === ended || r.handle.endsWith(`#${ended}`)) ? { ...r, alive: false } : r,
   );
@@ -538,6 +540,64 @@ export function workerInboxRows(search: string): MockInboxRow[] {
       createdAtMs: at(4),
     },
   ];
+}
+
+/** `?handoff=1` adds a role that handed off twice: one saved agent's three sessions, each
+ *  launched by the one before (session 1 yesterday, session 2 this morning, both ended; session 3
+ *  running), with mail in each, so `list_role_chat` answers one chat with two session dividers.
+ *  Only the running session has a tab, in the login story's workspace. */
+const hasRoleHandoff = (search: string): boolean =>
+  new URLSearchParams(search).get("handoff") === "1";
+const RELAY = [
+  { name: "relay-1", session: "sess-relay-1", startedMinutesAgo: 26 * 60, alive: false },
+  { name: "relay-2", session: "sess-relay-2", startedMinutesAgo: 4 * 60, alive: false },
+  { name: "relay-3", session: "sess-relay-3", startedMinutesAgo: 60, alive: true },
+] as const;
+/** The running session of the `?handoff=1` role. */
+export const RELAY_LIVE_SESSION = RELAY[2].session;
+const relayHandle = (i: number) => workerHandle(RELAY[i]!.name);
+
+function relayRows(): AgentSessionRow[] {
+  return RELAY.map((r, i) =>
+    row(relayHandle(i), r.session, r.startedMinutesAgo, {
+      displayName: "Sprint lead",
+      chatWorkspaceId: WORKER_ROOM,
+      // Any revision of the saved agent continues its role.
+      agentRevision: i === 2 ? "acme/backend/sprint-lead@3" : "acme/backend/sprint-lead@2",
+      launchedBy: i === 0 ? null : relayHandle(i - 1),
+      alive: r.alive,
+      status: r.alive ? "running" : "exited",
+    }),
+  );
+}
+
+/** Two messages in each `?handoff=1` session, half an hour after it started. */
+export function roleChatInboxRows(search: string): MockInboxRow[] {
+  if (!hasRoleHandoff(search)) return [];
+  const at = (minutesAgo: number) => Date.now() - minutesAgo * MINUTE;
+  const base = { inReplyTo: null, unread: false };
+  return RELAY.flatMap((r, i) => [
+    {
+      ...base,
+      messageId: 950 + i * 2,
+      from: "human",
+      fromName: "human",
+      to: relayHandle(i),
+      toName: "Sprint lead",
+      text: `Session ${i + 1}: where does the sprint stand?`,
+      createdAtMs: at(r.startedMinutesAgo - 20),
+    },
+    {
+      ...base,
+      messageId: 951 + i * 2,
+      from: relayHandle(i),
+      fromName: "Sprint lead",
+      to: "human",
+      toName: "human",
+      text: `Session ${i + 1}: two stories in review, one in dev.`,
+      createdAtMs: at(r.startedMinutesAgo - 30),
+    },
+  ]);
 }
 
 /** A headless run in the login lead's workspace: running, but with no tab to hold a chat. */
@@ -1277,6 +1337,47 @@ export function agentTeamInboxHandlers(
         roles: [],
         messages: [...rows]
           .filter((r) => kept.includes(r.from) || kept.includes(r.to))
+          .sort((a, b) => a.createdAtMs - b.createdAtMs)
+          .map(toConversation),
+      };
+    },
+    // A role's chat across its handoffs, as the real read builds it: the sessions of the same
+    // saved agent (any revision) linked by `launchedBy` before and after the asked one, plus its
+    // agent + story thread, oldest first; a session ends when the next one starts.
+    list_role_chat: (args: Record<string, unknown>) => {
+      const asked = String(args.sessionId ?? "");
+      const savedAgent = (s: AgentSessionRow) => (s.agentRevision ?? "").split("@")[0]!;
+      const start = sessions.find((s) => s.sessionId === asked || s.handle === asked);
+      if (!start || !savedAgent(start)) return { sessions: [], messages: [] };
+      const same = sessions.filter((s) => savedAgent(s) === savedAgent(start));
+      const chain = new Set<AgentSessionRow>([start]);
+      for (let grew = true; grew; ) {
+        grew = false;
+        for (const s of same) {
+          if (chain.has(s)) continue;
+          const linked = [...chain].some(
+            (c) =>
+              s.launchedBy === c.handle ||
+              c.launchedBy === s.handle ||
+              (!!start.story && s.story === start.story && c === start),
+          );
+          if (linked) {
+            chain.add(s);
+            grew = true;
+          }
+        }
+      }
+      const ordered = [...chain].sort((a, b) => (a.startedAtMs ?? 0) - (b.startedAtMs ?? 0));
+      const handles = new Set(ordered.flatMap((s) => [s.handle, s.sessionId]));
+      return {
+        sessions: ordered.map((s, i) => ({
+          sessionId: s.sessionId,
+          handle: s.handle,
+          startedAtMs: s.startedAtMs ?? 0,
+          endedAtMs: s.alive ? null : (ordered[i + 1]?.startedAtMs ?? Date.now()),
+        })),
+        messages: [...rows]
+          .filter((r) => handles.has(r.from) || handles.has(r.to))
           .sort((a, b) => a.createdAtMs - b.createdAtMs)
           .map(toConversation),
       };
